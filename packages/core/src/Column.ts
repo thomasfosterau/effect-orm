@@ -39,6 +39,11 @@ export interface ColumnConfig {
   /** Application side default, evaluated for every inserted row. */
   readonly defaultFn: (() => unknown) | undefined;
   readonly references: (() => ColumnRef<unknown>) | undefined;
+  /**
+   * Schema objects the column's type needs, e.g. a Postgres enum type. The
+   * migrator creates them before the table.
+   */
+  readonly dependsOn: ReadonlyArray<object>;
 }
 
 export class ColumnBuilder<
@@ -119,8 +124,13 @@ const base = (sqlType: string): ColumnConfig => ({
   defaultSql: undefined,
   defaultFn: undefined,
   references: undefined,
+  dependsOn: [],
 });
 
 /** Any codec, stored with the given SQL type. The escape hatch for everything else. */
-export const custom = <S extends AnyCodec>(sqlType: string, schema: S): ColumnBuilder<S> =>
-  new ColumnBuilder(schema, base(sqlType));
+export const custom = <S extends AnyCodec>(
+  sqlType: string,
+  schema: S,
+  options?: { readonly dependsOn?: ReadonlyArray<object> },
+): ColumnBuilder<S> =>
+  new ColumnBuilder(schema, { ...base(sqlType), dependsOn: options?.dependsOn ?? [] });

@@ -1,10 +1,16 @@
 /**
- * The connection a query runs on: an `effect/sql` client plus the dialect
- * used to render SQL. Clients (see `Client.ts`) carry one, so queries built
- * from a client need nothing from the environment.
+ * The connections a query runs on: a primary `effect/sql` client, optional
+ * read replicas, and the dialect used to render SQL. Clients (see
+ * `Client.ts`) carry one per database, so queries built from a client need
+ * nothing from the environment.
+ *
+ * Reads go to a replica (round robin) unless there are none, the query runs
+ * inside a transaction, or the effect asked for primary reads with
+ * `Client.readFromPrimary`. Writes always go to the primary.
  *
  * @internal
  */
+import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -13,9 +19,33 @@ import type { SqlError } from "effect/sql/SqlError";
 import type { Compiled, Dialect } from "./Dialect.ts";
 
 export interface Connection {
-  readonly sql: SqlClient.SqlClient;
+  readonly primary: SqlClient.SqlClient;
+  readonly replicas: ReadonlyArray<SqlClient.SqlClient>;
   readonly dialect: Dialect;
 }
+
+export type Access = "read" | "write";
+
+/** When `true`, reads in this effect go to the primary. */
+export const ReadFromPrimary = Context.Reference<boolean>("effect-orm/ReadFromPrimary", {
+  defaultValue: () => false,
+});
+
+const cursors = new WeakMap<Connection, number>();
+
+/** The client a statement should run on. */
+export const clientFor = (conn: Connection, access: Access): Effect.Effect<SqlClient.SqlClient> => {
+  if (access === "write" || conn.replicas.length === 0) return Effect.succeed(conn.primary);
+  return Effect.gen(function* () {
+    if (yield* ReadFromPrimary) return conn.primary;
+    // Inside a transaction, read what the transaction wrote.
+    const tx = yield* Effect.serviceOption(conn.primary.transactionService);
+    if (tx._tag === "Some") return conn.primary;
+    const i = cursors.get(conn) ?? 0;
+    cursors.set(conn, i + 1);
+    return conn.replicas[i % conn.replicas.length]!;
+  });
+};
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -64,6 +94,7 @@ export const executeRaw = (
   conn: Connection,
   operation: string,
   compile: (dialect: Dialect) => Compiled,
+  access: Access = "write",
 ): Effect.Effect<{ readonly rows: RawRows; readonly sql: string }, SqlError | EncodeError> =>
   Effect.gen(function* () {
     const compiled = compile(conn.dialect);
@@ -72,8 +103,8 @@ export const executeRaw = (
       "db.system.name": conn.dialect.name,
     });
     const params = yield* encodeParams(compiled);
-    const rows = yield* conn.sql.unsafe<Record<string, unknown>>(compiled.sql, params)
-      .withoutTransform;
+    const sql = yield* clientFor(conn, access);
+    const rows = yield* sql.unsafe<Record<string, unknown>>(compiled.sql, params).withoutTransform;
     return { rows, sql: compiled.sql };
   }).pipe(Effect.withSpan(`effect-orm.${operation}`));
 
@@ -84,8 +115,9 @@ export const executeDecoded = <A>(
   compile: (dialect: Dialect) => Compiled,
   prepare: (rows: RawRows) => ReadonlyArray<unknown>,
   schema: Schema.Codec<A, any, never, never>,
+  access: Access = "write",
 ): Effect.Effect<ReadonlyArray<A>, QueryError> =>
-  Effect.flatMap(executeRaw(conn, operation, compile), ({ rows, sql }) =>
+  Effect.flatMap(executeRaw(conn, operation, compile, access), ({ rows, sql }) =>
     Schema.decodeUnknownEffect(Schema.Array(schema))(prepare(rows)).pipe(
       Effect.mapError((cause) => new DecodeError({ cause, sql })),
     ),

@@ -3,9 +3,13 @@ export * as Column from "./Column.ts";
 export * as Database from "./Database.ts";
 export * as Dialect from "./Dialect.ts";
 export * as Expr from "./Expr.ts";
+export * as Index from "./TableIndex.ts";
+export * as Migration from "./Migration.ts";
 export * as Query from "./Query.ts";
+export * as SchemaObject from "./SchemaObject.ts";
 export * as Snapshot from "./Snapshot.ts";
 export * as Table from "./Table.ts";
+export * as View from "./View.ts";
 export { DecodeError, EncodeError, NotFoundError, type QueryError } from "./Connection.ts";
 
 // Drizzle-style flat imports for the things you type all day.

@@ -1,17 +1,10 @@
 /**
  * SQLite DDL rendering from schema snapshots.
  */
-import type { Snapshot } from "@effect-orm/core";
+import { Dialect, type Snapshot } from "@effect-orm/core";
 
-export const quote = (id: string) => `"${id.replace(/"/g, '""')}"`;
-
-export const literal = (value: unknown): string => {
-  if (value === null) return "NULL";
-  if (typeof value === "number" || typeof value === "bigint") return String(value);
-  if (typeof value === "boolean") return value ? "1" : "0";
-  const text = typeof value === "string" ? value : JSON.stringify(value);
-  return `'${text.replace(/'/g, "''")}'`;
-};
+export const quote = Dialect.sqlite.quote;
+export const literal = Dialect.sqlite.literal;
 
 export const columnDefinition = (col: Snapshot.ColumnSnapshot): string => {
   let line = `${quote(col.name)} ${col.type}`;
@@ -28,4 +21,4 @@ export const columnDefinition = (col: Snapshot.ColumnSnapshot): string => {
 };
 
 export const createTable = (table: Snapshot.TableSnapshot, name: string = table.name): string =>
-  `CREATE TABLE ${quote(name)} (\n  ${table.columns.map(columnDefinition).join(",\n  ")}\n)`;
+  `CREATE TABLE ${quote(name)} (\n  ${table.definition.columns.map(columnDefinition).join(",\n  ")}\n)`;

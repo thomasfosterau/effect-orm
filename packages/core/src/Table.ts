@@ -247,3 +247,9 @@ export const primaryKey = (table: AnyTable): AnyColumn | undefined => {
   const pks = Object.values(meta(table).columns).filter((c) => c.config.primaryKey);
   return pks.length === 1 ? pks[0] : undefined;
 };
+
+/** @internal Build a table-like value from column schemas and configs (used by views). */
+export const unsafeMake = (
+  name: string,
+  defs: Record<string, { schema: AnyCodec; config: ColumnConfig }>,
+): AnyTable => build(name, name, defs) as unknown as AnyTable;

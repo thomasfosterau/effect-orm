@@ -6,7 +6,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { Client, count, Database, desc, eq, gt, sql, Table } from "@effect-orm/core";
+import { Client, count, Database, desc, eq, gt, Index, sql, Table, View } from "@effect-orm/core";
 import { Column, layer, Migrator } from "../src/index.ts";
 
 // --- Schema ----------------------------------------------------------------
@@ -33,7 +33,17 @@ export type User = Table.Select<typeof users>;
 
 // --- The database, and a service holding its client ---------------------------
 
-const app = Database.make("app", { users, posts });
+// A view, typed from its query, and an index. The migrator creates both.
+const popularPosts = View.make("popular_posts", (q) =>
+  q
+    .select({ title: posts.title, author: users.name, views: posts.views })
+    .from(posts)
+    .innerJoin(users, eq(posts.authorId, users.id))
+    .where(gt(posts.views, 10)),
+);
+const postsByAuthor = Index.make("posts_author_idx", posts, [posts.authorId]);
+
+const app = Database.make("app", { users, posts, popularPosts, postsByAuthor });
 
 class Db extends Context.Service<Db, Client.Client<typeof app>>()("example/Db") {
   static readonly layer = Layer.effect(Db, Client.make(app));
@@ -58,12 +68,7 @@ const program = Effect.gen(function* () {
     { authorId: bob!.id, title: "Hello", views: 3 },
   ]);
 
-  const popular = yield* db
-    .select({ title: posts.title, author: users.name, views: posts.views })
-    .from(posts)
-    .innerJoin(users, eq(posts.authorId, users.id))
-    .where(gt(posts.views, 10))
-    .orderBy(desc(posts.views));
+  const popular = yield* db.select().from(popularPosts).orderBy(desc(popularPosts.views));
   yield* Console.log("popular:", popular);
 
   const perAuthor = yield* db

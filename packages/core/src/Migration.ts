@@ -1,0 +1,401 @@
+/**
+ * The migration engine, shared by the dialect packages.
+ *
+ * A migrator keeps the schema state in a table (`_effect_orm_schema`): one
+ * row per applied migration, holding the database's name, the snapshot of
+ * all its objects afterwards and the statements that ran. To migrate, it
+ * diffs the latest stored snapshot against the declaration and asks the
+ * dialect's `Renderer` for SQL:
+ *
+ * 1. Objects that go away, are replaced by drop-and-create, or depend on
+ *    something that is, are dropped first, dependents before dependencies.
+ * 2. Then, in dependency order, objects are created, altered in place, or
+ *    recreated.
+ *
+ * So changing a table that a view reads, or a type a table uses, rebuilds
+ * exactly the objects that need it. Everything runs in one transaction with
+ * the state update. Dropping tables or columns is refused unless
+ * `allowDestructive` is set, and changes a dialect cannot express fail with
+ * `UnsupportedChangeError` before anything runs.
+ */
+import * as Data from "effect/Data";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
+import type * as Database from "./Database.ts";
+import type { Dialect } from "./Dialect.ts";
+import * as Snapshot from "./Snapshot.ts";
+
+// ---------------------------------------------------------------------------
+// Renderers
+// ---------------------------------------------------------------------------
+
+type ObjectSnapshot = Snapshot.ObjectSnapshot;
+
+export interface KindRenderer {
+  readonly create: (object: ObjectSnapshot) => ReadonlyArray<string>;
+  readonly drop: (object: ObjectSnapshot) => ReadonlyArray<string>;
+  /**
+   * Change an object in place, keeping its dependents. Return `undefined`
+   * to drop and recreate it (and its dependents) instead.
+   */
+  readonly replace?: (
+    before: ObjectSnapshot,
+    after: ObjectSnapshot,
+  ) => ReadonlyArray<string> | undefined;
+}
+
+export interface TableRenderer {
+  readonly create: (table: Snapshot.TableSnapshot) => ReadonlyArray<string>;
+  readonly drop: (table: Snapshot.TableSnapshot) => ReadonlyArray<string>;
+  readonly alter: (
+    before: Snapshot.TableSnapshot,
+    after: Snapshot.TableSnapshot,
+    changes: ReadonlyArray<Snapshot.ColumnChange>,
+  ) => {
+    readonly statements: ReadonlyArray<string>;
+    /** Which dependents (views, indexes, triggers...) the alteration invalidates. */
+    readonly invalidates: (dependent: ObjectSnapshot) => boolean;
+  };
+}
+
+export interface Renderer {
+  readonly dialect: Dialect;
+  readonly table: TableRenderer;
+  /** Renderers for other kinds. `view`, `index` and `raw` have defaults. */
+  readonly kinds: Record<string, KindRenderer>;
+}
+
+/** A change the dialect cannot make. Nothing was applied. */
+export class UnsupportedChangeError extends Data.TaggedError("UnsupportedChangeError")<{
+  readonly reason: string;
+}> {
+  override get message() {
+    return this.reason;
+  }
+}
+
+export const unsupported = (reason: string): never => {
+  throw new UnsupportedChangeError({ reason });
+};
+
+const defaultKinds = (dialect: Dialect): Record<string, KindRenderer> => {
+  const q = dialect.quote;
+  return {
+    view: {
+      create: (o) => [`CREATE VIEW ${q(o.name)} AS ${(o.definition as { sql: string }).sql}`],
+      drop: (o) => [`DROP VIEW IF EXISTS ${q(o.name)}`],
+    },
+    index: {
+      create: (o) => {
+        const d = o.definition as {
+          table: string;
+          on: Array<string>;
+          unique: boolean;
+          where?: string;
+        };
+        return [
+          `CREATE ${d.unique ? "UNIQUE " : ""}INDEX ${q(o.name)} ON ${q(d.table)} (${d.on.join(", ")})${d.where ? ` WHERE ${d.where}` : ""}`,
+        ];
+      },
+      drop: (o) => [`DROP INDEX IF EXISTS ${q(o.name)}`],
+    },
+    raw: {
+      create: (o) => (o.definition as { create: Array<string> }).create,
+      drop: (o) => (o.definition as { drop: Array<string> }).drop,
+    },
+  };
+};
+
+// ---------------------------------------------------------------------------
+// Planning
+// ---------------------------------------------------------------------------
+
+export interface Plan {
+  readonly database: string;
+  readonly from: Snapshot.Snapshot;
+  readonly to: Snapshot.Snapshot;
+  readonly changes: ReadonlyArray<Snapshot.Change>;
+  /** Unchanged objects that are dropped and recreated because something they depend on changed. */
+  readonly recreated: ReadonlyArray<string>;
+  readonly statements: ReadonlyArray<string>;
+  /** True when the plan drops tables or columns. */
+  readonly destructive: boolean;
+}
+
+/** Render a diff. Throws `UnsupportedChangeError`. */
+export const render = (
+  renderer: Renderer,
+  from: Snapshot.Snapshot,
+  to: Snapshot.Snapshot,
+  changes: ReadonlyArray<Snapshot.Change>,
+): { readonly statements: ReadonlyArray<string>; readonly recreated: ReadonlyArray<string> } => {
+  const kinds = { ...defaultKinds(renderer.dialect), ...renderer.kinds };
+  const kind = (o: ObjectSnapshot): KindRenderer => {
+    const k = kinds[o.kind];
+    if (!k) return unsupported(`${renderer.dialect.name} has no ${o.kind} objects (${o.name})`);
+    return k;
+  };
+  const create = (o: ObjectSnapshot) =>
+    Snapshot.isTable(o) ? renderer.table.create(o) : kind(o).create(o);
+  const drop = (o: ObjectSnapshot) =>
+    Snapshot.isTable(o) ? renderer.table.drop(o) : kind(o).drop(o);
+
+  const key = Snapshot.keyOf;
+  const dependents = new Map<string, Array<ObjectSnapshot>>();
+  for (const o of to.objects) {
+    for (const d of o.dependsOn) dependents.set(d, [...(dependents.get(d) ?? []), o]);
+  }
+  const oldByKey = new Map(from.objects.map((o) => [key(o), o]));
+  const changed = new Set(
+    changes.map((c) => key(c._tag === "Create" || c._tag === "Drop" ? c.object : c.after)),
+  );
+
+  const dropFirst = new Set<string>(); // keys of old objects to drop in phase 1
+  const recreate = new Set<string>(); // unchanged objects to drop and create again
+  const inPlace = new Map<string, ReadonlyArray<string>>();
+  const alters = new Map<string, ReadonlyArray<string>>();
+
+  // Drop and recreate the dependents of `k`. Tables are never recreated: a
+  // table only depends on other tables by name (foreign keys), and on types
+  // that must then be changed in place.
+  const invalidate = (k: string, which: (d: ObjectSnapshot) => boolean = () => true) => {
+    for (const d of dependents.get(k) ?? []) {
+      const dk = key(d);
+      if (!which(d) || recreate.has(dk) || !oldByKey.has(dk)) continue;
+      if (Snapshot.isTable(d)) {
+        if (k.startsWith("table:")) continue;
+        unsupported(
+          `Changing ${k} would mean recreating table ${d.name}; it can only be changed in place`,
+        );
+      }
+      recreate.add(dk);
+      dropFirst.add(dk);
+      invalidate(dk);
+    }
+  };
+
+  for (const c of changes) {
+    switch (c._tag) {
+      case "Create":
+        break;
+      case "Drop":
+        dropFirst.add(key(c.object));
+        break;
+      case "Replace": {
+        const statements = kind(c.after).replace?.(c.before, c.after);
+        if (statements) inPlace.set(key(c.after), statements);
+        else {
+          dropFirst.add(key(c.before));
+          invalidate(key(c.after));
+        }
+        break;
+      }
+      case "AlterTable": {
+        const r = renderer.table.alter(c.before, c.after, c.columns);
+        alters.set(key(c.after), r.statements);
+        invalidate(key(c.after), r.invalidates);
+        break;
+      }
+    }
+  }
+  // A changed object that also has to be recreated is simply dropped and created.
+  for (const k of recreate) if (changed.has(k)) recreate.delete(k);
+  for (const k of inPlace.keys()) {
+    if (dropFirst.has(k)) inPlace.delete(k);
+  }
+
+  const statements: Array<string> = [];
+  for (const o of [...from.objects].reverse())
+    if (dropFirst.has(key(o))) statements.push(...drop(o));
+  const created = new Set(changes.flatMap((c) => (c._tag === "Create" ? [key(c.object)] : [])));
+  for (const o of to.objects) {
+    const k = key(o);
+    if (created.has(k) || (dropFirst.has(k) && !alters.has(k))) statements.push(...create(o));
+    else if (inPlace.has(k)) statements.push(...inPlace.get(k)!);
+    else if (alters.has(k)) statements.push(...alters.get(k)!);
+  }
+  return { statements, recreated: [...recreate] };
+};
+
+// ---------------------------------------------------------------------------
+// Errors
+// ---------------------------------------------------------------------------
+
+export class DestructiveMigrationError extends Data.TaggedError("DestructiveMigrationError")<{
+  readonly database: string;
+  readonly changes: ReadonlyArray<Snapshot.Change>;
+}> {
+  override get message() {
+    return `Migrating "${this.database}" would ${this.changes.map(Snapshot.describe).join(", ")}. Pass { allowDestructive: true } to allow it.`;
+  }
+}
+
+/** The stored schema state could not be read. */
+export class StateError extends Data.TaggedError("StateError")<{
+  readonly database: string;
+  readonly cause: Schema.SchemaError;
+}> {}
+
+/** The migrated data no longer satisfies the foreign keys. Nothing was applied. */
+export class ForeignKeyError extends Data.TaggedError("ForeignKeyError")<{
+  readonly database: string;
+  readonly violations: ReadonlyArray<unknown>;
+}> {}
+
+export type MigrationError =
+  | SqlError
+  | DestructiveMigrationError
+  | StateError
+  | ForeignKeyError
+  | UnsupportedChangeError;
+
+// ---------------------------------------------------------------------------
+// Migrators
+// ---------------------------------------------------------------------------
+
+export interface ApplyOptions {
+  /** Allow plans that drop tables or columns. */
+  readonly allowDestructive?: boolean;
+}
+
+export interface HistoryEntry {
+  readonly id: number;
+  readonly statements: ReadonlyArray<string>;
+  readonly appliedAt: Date;
+}
+
+export interface Migrator {
+  /** What `apply` would do, without changing anything (besides creating the state table). */
+  readonly plan: (
+    database: Database.AnyDatabase,
+  ) => Effect.Effect<Plan, SqlError | StateError | UnsupportedChangeError, SqlClient.SqlClient>;
+  /** Migrate the database to its declaration. Returns the plan that was applied. */
+  readonly apply: (
+    database: Database.AnyDatabase,
+    options?: ApplyOptions,
+  ) => Effect.Effect<Plan, MigrationError, SqlClient.SqlClient>;
+  /** Migrations applied to a database, oldest first. */
+  readonly history: (
+    database: Database.AnyDatabase,
+  ) => Effect.Effect<ReadonlyArray<HistoryEntry>, SqlError, SqlClient.SqlClient>;
+}
+
+export const stateTable = "_effect_orm_schema";
+
+export interface MigratorOptions {
+  readonly renderer: Renderer;
+  /** `CREATE TABLE IF NOT EXISTS` for the state table, in the dialect's SQL. */
+  readonly stateTableDdl: string;
+  /** Wraps the whole migration, outside its transaction (e.g. to switch foreign keys off). */
+  readonly around?: <A, E, R>(
+    sql: SqlClient.SqlClient,
+    effect: Effect.Effect<A, E, R>,
+  ) => Effect.Effect<A, E | SqlError, R>;
+  /** Runs first inside the transaction, e.g. to take a lock so migrations do not race. */
+  readonly begin?: (sql: SqlClient.SqlClient) => Effect.Effect<void, SqlError>;
+  /** Runs inside the transaction after the statements, before the state is recorded. */
+  readonly check?: (
+    sql: SqlClient.SqlClient,
+    database: string,
+  ) => Effect.Effect<void, MigrationError>;
+}
+
+export const make = (options: MigratorOptions): Migrator => {
+  const { renderer } = options;
+  const d = renderer.dialect;
+  const q = d.quote;
+  const ensureStateTable = (sql: SqlClient.SqlClient) => sql.unsafe(options.stateTableDdl);
+
+  const currentSnapshot = (sql: SqlClient.SqlClient, database: string) =>
+    Effect.gen(function* () {
+      const rows = yield* sql.unsafe<{ snapshot: string }>(
+        `SELECT ${q("snapshot")} FROM ${q(stateTable)} WHERE ${q("database")} = ${d.placeholder(0)} ORDER BY ${q("id")} DESC LIMIT 1`,
+        [database],
+      ).withoutTransform;
+      if (rows.length === 0) return Snapshot.empty;
+      return yield* Schema.decodeUnknownEffect(Snapshot.SnapshotFromJson)(rows[0]!.snapshot).pipe(
+        Effect.mapError((cause) => new StateError({ database, cause })),
+      );
+    });
+
+  const makePlan = (sql: SqlClient.SqlClient, database: Database.AnyDatabase) =>
+    Effect.gen(function* () {
+      yield* ensureStateTable(sql);
+      const from = yield* currentSnapshot(sql, database.name);
+      const to = Snapshot.fromDatabase(database, d);
+      const changes = Snapshot.diff(from, to);
+      const rendered = yield* Effect.try({
+        try: () => render(renderer, from, to, changes),
+        catch: (e) =>
+          e instanceof UnsupportedChangeError
+            ? e
+            : new UnsupportedChangeError({ reason: String(e) }),
+      });
+      const plan: Plan = {
+        database: database.name,
+        from,
+        to,
+        changes,
+        recreated: rendered.recreated,
+        statements: rendered.statements,
+        destructive: changes.some(Snapshot.isDestructive),
+      };
+      return plan;
+    });
+
+  const plan: Migrator["plan"] = (database) =>
+    Effect.gen(function* () {
+      return yield* makePlan(yield* SqlClient.SqlClient, database);
+    });
+
+  const apply: Migrator["apply"] = (database, applyOptions) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const migrate = sql.withTransaction(
+        Effect.gen(function* () {
+          if (options.begin) yield* options.begin(sql);
+          const p = yield* makePlan(sql, database);
+          if (p.changes.length === 0) return p;
+          if (p.destructive && !applyOptions?.allowDestructive) {
+            return yield* new DestructiveMigrationError({
+              database: database.name,
+              changes: p.changes.filter(Snapshot.isDestructive),
+            });
+          }
+          for (const statement of p.statements) yield* sql.unsafe(statement);
+          if (options.check) yield* options.check(sql, database.name);
+          yield* sql.unsafe(
+            `INSERT INTO ${q(stateTable)} (${q("database")}, ${q("snapshot")}, ${q("statements")}, ${q("applied_at")}) VALUES (${[0, 1, 2, 3].map(d.placeholder).join(", ")})`,
+            [database.name, JSON.stringify(p.to), JSON.stringify(p.statements), Date.now()],
+          );
+          return p;
+        }),
+      );
+      return yield* options.around ? options.around(sql, migrate) : migrate;
+    }).pipe(
+      Effect.withSpan("effect-orm.migrate", { attributes: { "db.namespace": database.name } }),
+    );
+
+  const history: Migrator["history"] = (database) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* ensureStateTable(sql);
+      const rows = yield* sql.unsafe<{
+        id: number;
+        statements: string;
+        applied_at: number | string;
+      }>(
+        `SELECT ${q("id")}, ${q("statements")}, ${q("applied_at")} FROM ${q(stateTable)} WHERE ${q("database")} = ${d.placeholder(0)} ORDER BY ${q("id")}`,
+        [database.name],
+      ).withoutTransform;
+      return rows.map((r) => ({
+        id: Number(r.id),
+        statements: JSON.parse(r.statements) as ReadonlyArray<string>,
+        appliedAt: new Date(Number(r.applied_at)),
+      }));
+    });
+
+  return { plan, apply, history };
+};

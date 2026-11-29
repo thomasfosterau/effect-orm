@@ -289,7 +289,8 @@ describe("update / delete", () => {
 
 describe("toSQL", () => {
   it("renders sqlite and postgres", () => {
-    const db = Client.fromSqlClient(app, {} as SqlClient.SqlClient, { dialect: Dialect.sqlite });
+    const fake = { driver: "sqlite" } as SqlClient.SqlClient;
+    const db = Effect.runSync(Client.make(Client.connect(app, { primary: Effect.succeed(fake) })));
     const q = db
       .select({ id: users.id })
       .from(users)
@@ -305,7 +306,9 @@ describe("toSQL", () => {
   });
 
   it("renders DDL from the declaration", () => {
-    const table = Snapshot.fromDatabase(app).tables.find((t) => t.name === "posts")!;
+    const table = Snapshot.fromDatabase(app, Dialect.sqlite).objects.find(
+      (o): o is Snapshot.TableSnapshot => o.name === "posts",
+    )!;
     expect(Ddl.createTable(table)).toMatchInlineSnapshot(`
       "CREATE TABLE "posts" (
         "id" INTEGER PRIMARY KEY AUTOINCREMENT,

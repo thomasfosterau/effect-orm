@@ -102,7 +102,7 @@ describe("Migrator", () => {
         });
         const v2 = Database.make("library", { authors: authors2, books: books1 });
         const plan = yield* Migrator.apply(v2);
-        expect(plan.changes.map((c) => c._tag)).toEqual(["AlterColumn"]);
+        expect(plan.changes.map((c) => c._tag)).toEqual(["AlterTable"]);
         expect(plan.statements).toContain(`ALTER TABLE "__new_authors" RENAME TO "authors"`);
         const db = yield* Client.make(v2);
         expect(yield* db.select({ name: authors2.name }).from(authors2)).toEqual([{ name: "Ada" }]);
@@ -184,7 +184,7 @@ describe("Migrator", () => {
       Effect.gen(function* () {
         yield* Migrator.apply(app);
         const plan = yield* Migrator.apply(analytics);
-        expect(plan.changes.map((c) => c._tag)).toEqual(["CreateTable"]);
+        expect(plan.changes.map((c) => c._tag)).toEqual(["Create"]);
         expect((yield* Migrator.plan(app)).changes).toEqual([]);
         expect(yield* tableNames).toEqual(["_effect_orm_schema", "events", "posts", "users"]);
       }),

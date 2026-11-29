@@ -1,0 +1,44 @@
+/**
+ * Column constructors for Postgres types, over the dialect-neutral
+ * `ColumnBuilder` from `@effect-orm/core`.
+ */
+import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
+import { Dialect } from "@effect-orm/core";
+import { type AnyCodec, custom } from "@effect-orm/core/Column";
+import type { DomainType, EnumType } from "./Type.ts";
+
+export { custom };
+
+export const integer = () => custom("integer", Schema.Int);
+export const bigint = () => custom("bigint", Schema.Int);
+export const doublePrecision = () => custom("double precision", Schema.Number);
+export const text = () => custom("text", Schema.String);
+export const varchar = (length: number) => custom(`varchar(${length})`, Schema.String);
+export const boolean = () => custom("boolean", Schema.Boolean);
+export const uuid = () => custom("uuid", Schema.String);
+
+/** A text column restricted to a set of literals. For a real enum type, see `enumOf`. */
+export const literals = <const L extends ReadonlyArray<string>>(values: L) =>
+  custom("text", Schema.Literals(values));
+
+/** `timestamptz`, decoded as an Effect `DateTime.Utc`. */
+export const timestamp = () => custom("timestamptz", Schema.DateTimeUtcFromDate);
+
+/** Any schema, stored as `jsonb`. */
+export const jsonb = <S extends AnyCodec>(schema: S) => custom("jsonb", schema);
+
+/** A column of a Postgres enum type. */
+export const enumOf = <const Values extends ReadonlyArray<string>>(type: EnumType<Values>) =>
+  custom(Dialect.postgres.quote(type.name), Schema.Literals(type.values), { dependsOn: [type] });
+
+/** A column of a Postgres domain, decoded with the domain's schema. */
+export const domainOf = <S extends AnyCodec>(type: DomainType<S>) =>
+  custom(Dialect.postgres.quote(type.name), type.schema, { dependsOn: [type] });
+
+/** SQL defaults. */
+export const nowSql = "now()";
+export const randomUuidSql = "gen_random_uuid()";
+
+/** Application side "now", handy with `.defaultFn(now)`. */
+export const now = (): DateTime.Utc => DateTime.nowUnsafe();

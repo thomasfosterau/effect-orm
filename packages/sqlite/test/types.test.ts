@@ -11,6 +11,8 @@ import type { SqlError } from "effect/sql/SqlError";
 import { describe, expectTypeOf, it } from "vite-plus/test";
 import {
   type Client,
+  Database,
+  View,
   count,
   type DecodeError,
   type EncodeError,
@@ -28,6 +30,19 @@ import { type analytics, type app, events, PostMeta, posts, users } from "./sche
 
 declare const db: Client.Client<typeof app>;
 declare const metrics: Client.Client<typeof analytics>;
+declare const both: Client.Client<typeof app | typeof analytics>;
+const tenantA = Database.make("tenant_a", { users, posts });
+const tenantB = Database.make("tenant_b", { users, posts });
+declare const tenants: Client.Client<typeof tenantA | typeof tenantB>;
+declare const withView: Client.Client<
+  Database.Database<
+    "v",
+    {
+      users: typeof users;
+      authorsView: Table.AnyTable & { readonly [View.ViewTypeId]: View.ViewTypeId };
+    }
+  >
+>;
 
 describe("types", () => {
   it("compiles", () => {});
@@ -236,4 +251,48 @@ export const typeTests = () => {
   db.select().from(Table.alias(users, "u"));
   const counted = metrics.select({ n: count() }).from(events);
   expectTypeOf<Success<typeof counted>>().toEqualTypeOf<ReadonlyArray<{ readonly n: number }>>();
+
+  // --- one client, several databases -----------------------------------------
+
+  // Builders route by table, and their types follow.
+  const appUsers = both.select({ name: users.name }).from(users);
+  expectTypeOf<Success<typeof appUsers>>().toEqualTypeOf<
+    ReadonlyArray<{ readonly name: string }>
+  >();
+  both.insert(events).values({ name: "signup" });
+  // @ts-expect-error a query stays within the database of its FROM table
+  both.select().from(users).innerJoin(events, eq(events.id, users.id));
+  // @ts-expect-error a table no database declares
+  both.select().from(Table.make("nope", { id: Column.integer() }));
+  // Per-database clients, and database-level operations live under `databases`.
+  both.databases.analytics.transaction(Effect.void);
+  // @ts-expect-error a multi-database client has no single transaction
+  both.transaction(Effect.void);
+
+  // A table declared in two databases (say, per-tenant copies) must be addressed explicitly.
+  // @ts-expect-error ambiguous
+  tenants.select().from(users);
+  tenants.databases.tenant_a.select().from(users);
+
+  // --- views -----------------------------------------------------------------
+
+  const authorsView = View.make("authors_view", (q) =>
+    q
+      .select({ id: users.id, posts: count(posts.id), latest: posts.title })
+      .from(users)
+      .leftJoin(posts, eq(posts.authorId, users.id))
+      .groupBy(users.id),
+  );
+  expectTypeOf<Table.Select<typeof authorsView>>().toEqualTypeOf<{
+    readonly id: number;
+    readonly posts: number;
+    readonly latest: string | null; // from the left join
+  }>();
+  // Columns of a view are expressions like any other.
+  void gt(authorsView.posts, 1);
+  // @ts-expect-error a view's selection must come from tables in its query
+  View.make("bad", (q) => q.select({ title: posts.title }).from(users));
+  // @ts-expect-error views cannot be written to
+  withView.insert(authorsView);
+  withView.select().from(authorsView).where(gt(authorsView.posts, 1));
 };

@@ -6,6 +6,9 @@ settings:
 
 catalogs:
   default:
+    '@effect/sql-pglite':
+      specifier: ^4.1.7
+      version: 4.1.7
     '@effect/sql-sqlite-node':
       specifier: ^4.1.7
       version: 4.1.7
@@ -42,6 +45,19 @@ importers:
         specifier: 'catalog:'
         version: 4.1.7
 
+  packages/pg:
+    dependencies:
+      '@effect-orm/core':
+        specifier: workspace:*
+        version: link:../core
+      effect:
+        specifier: 'catalog:'
+        version: 4.1.7
+    devDependencies:
+      '@effect/sql-pglite':
+        specifier: 'catalog:'
+        version: 4.1.7(effect@4.1.7)
+
   packages/sqlite:
     dependencies:
       '@effect-orm/core':
@@ -71,10 +87,18 @@ packages:
   '@blazediff/core@1.10.0':
     resolution: {integrity: sha512-AOQff0zgR7cGsZL+4E7hVkmujoPUpm0J9xzWGWZj5wCjd3gmxESXAPfKyuzs93VdpQNFhHlBhfOjrcZ+XTERtQ==}
 
+  '@effect/sql-pglite@4.1.7':
+    resolution: {integrity: sha512-k68BCOvk3hIlxBELo/ecnWYmZsaaUqRapL/XR26jOjiDO7hcYe51hNALerr7XYPl6JR634J+4Pw80xShrLbPRg==}
+    peerDependencies:
+      effect: ^4.1.7
+
   '@effect/sql-sqlite-node@4.1.7':
     resolution: {integrity: sha512-xefsa1OXteTe4zJBFt0ze0B0lE7kHq6OYtyqqgACv8CzwEhuGw/0HDLrms3FbEr2ZDJn8t+HGtUQAjO5dvfcpA==}
     peerDependencies:
       effect: ^4.1.7
+
+  '@electric-sql/pglite@0.5.17':
+    resolution: {integrity: sha512-8SvKjiUjaU+0O0dbxjOfN+jXz14TEqDWbwDkYOW1aQ11y/ph2JvFVI27ABBo5nfw+ZfSqy4hKCNlbnbB1TDE+g==}
 
   '@jridgewell/resolve-uri@3.1.3':
     resolution: {integrity: sha512-lhTtjtoEArWBjismtfS761S9Hlyn+nIZqOZVYoZ1Xn82PMNMVnk+jj/NhC4fAXGTs7ydONcJiR5vyQBTMDu27g==}
@@ -978,9 +1002,16 @@ snapshots:
 
   '@blazediff/core@1.10.0': {}
 
+  '@effect/sql-pglite@4.1.7(effect@4.1.7)':
+    dependencies:
+      '@electric-sql/pglite': 0.5.17
+      effect: 4.1.7
+
   '@effect/sql-sqlite-node@4.1.7(effect@4.1.7)':
     dependencies:
       effect: 4.1.7
+
+  '@electric-sql/pglite@0.5.17': {}
 
   '@jridgewell/resolve-uri@3.1.3': {}
 

@@ -1,6 +1,6 @@
 # effect-orm (prototype)
 
-A Drizzle-style ORM for **Effect 4** (`effect@4.1.x`). You define tables, group them into declared databases, and get typed SQL builders and migrations. Every query is an `Effect`, rows go through Effect Schemas, and errors are typed.
+A Drizzle-style ORM for **Effect 4** (`effect@4.1.x`). You define tables (and views, indexes, types, functions, triggers), group them into declared databases, and get typed SQL builders, a client that routes over several databases and their read replicas, and migrations. Every query is an `Effect`, rows go through Effect Schemas, and errors are typed.
 
 ```ts
 import { Client, Database, Table, count, desc, eq, gt } from "@effect-orm/core";
@@ -23,10 +23,10 @@ const posts = Table.make("posts", {
   views: Column.integer().default(0),
 });
 
-// Declare a database: a name and the tables in it.
+// Declare a database: a name and the objects in it.
 const app = Database.make("app", { users, posts });
 
-// A client is bound to one database. Wrap it in a service to share it.
+// A client for one database, using the SqlClient in the environment. Wrap it in a service to share it.
 class Db extends Context.Service<Db, Client.Client<typeof app>>()("app/Db") {
   static readonly layer = Layer.effect(Db, Client.make(app)); // requires SqlClient
 }
@@ -55,35 +55,83 @@ The repo is a pnpm workspace that uses [Vite+](https://viteplus.dev):
 ```sh
 vp install   # or pnpm install
 vp check     # format, lint and type check, including the type tests
-vp test      # 28 tests against in-memory SQLite
+vp test      # 41 tests against in-memory SQLite and PGlite (in-process Postgres)
 vp run --filter @effect-orm/sqlite example   # or: vpx packages/sqlite/examples/basic.ts
 ```
 
-## Declared databases and clients
+## Declared databases
 
-`Database.make(name, tables)` declares a database. Drizzle has no equivalent: there, a schema is just whatever tables you import. Declaring databases means a program can talk to several (app, analytics, a per-tenant database) without mixing their tables up.
+`Database.make(name, objects)` declares a database: its tables, plus views, indexes and whatever else it holds. Drizzle has no equivalent: there, a schema is just whatever tables you import. With declared databases, one program can talk to several databases (app, analytics, one per tenant) without mixing their tables up, and each one migrates on its own.
 
-`Client.make(database)` needs an `SqlClient` and returns a client whose builders are bound to it:
+```ts
+const app = Database.make("app", { users, posts, popularPosts, postsByAuthor, touchPosts });
+const analytics = Database.make("analytics", { events });
+```
 
-- **Bound.** Queries built from a client carry its connection, so they require nothing from the environment. Their type is `Effect<Rows, QueryError, never>`.
-- **Limited to the database's tables.** `db.insert(events)`, `db.select().from(events)` and joins on `events` are type errors when `events` belongs to another database. The message reads "Table "events" is not part of database "app"". Aliases (`Table.alias(users, "reviewer")`) count as their table.
-- **`db.transaction(effect)`** is `SqlClient.withTransaction`, so nested calls become savepoints. **`db.sql`** is the raw `effect/sql` client, for anything the builders don't cover.
+## Clients: several databases, read replicas
 
-## Migrations
+`Client.make(...)` takes one or more databases and says how to reach each one:
 
-`Migrator.apply(database)` brings a database up to its declaration. It works like this:
+```ts
+const db =
+  yield *
+  Client.make(
+    Client.connect(app, {
+      primary: PgClient.make({ url: primaryUrl }),
+      replicas: [PgClient.make({ url: replicaUrl1 }), PgClient.make({ url: replicaUrl2 })],
+    }),
+    Client.connect(analytics, { primary: PgClient.make({ url: analyticsUrl }) }),
+  );
 
-1. The schema state lives in a table, `_effect_orm_schema`. Each applied migration adds one row: the database's name, a JSON snapshot of its tables afterwards, the statements that ran, and the time.
-2. The migrator diffs the latest snapshot for that database against `Snapshot.fromDatabase(database)` and renders the changes as SQLite DDL:
-   - New tables become `CREATE TABLE`, in foreign-key dependency order.
-   - New columns become `ALTER TABLE … ADD COLUMN` when SQLite allows it, i.e. the column is nullable or has a constant default, and isn't a primary key or unique.
-   - Anything else is done by rebuilding the table. That covers changed or dropped columns, new unique or primary key columns, and expression defaults. A rebuild creates a copy with the new definition, copies the rows, drops the old table and renames the copy. Foreign keys are switched off during the rebuild and checked with `PRAGMA foreign_key_check` before commit.
-3. Statements and the state row are written in one transaction, so a failed migration leaves both the schema and the state untouched.
-4. Dropping tables or columns fails with `DestructiveMigrationError` unless you pass `{ allowDestructive: true }`. Renames are not detected: a renamed column shows up as a drop plus an add, which is the safe reading.
+yield * db.select().from(users); // app, on a replica
+yield * db.insert(events).values({ name: "signup" }); // analytics, on its primary
+yield * db.databases.app.transaction(effect); // per-database operations
+```
 
-`Migrator.plan(database)` is the dry run: it returns the changes and the SQL without applying them. `Migrator.history(database)` lists past migrations. Each declared database has its own state, so `app` and `analytics` can share a file and migrate independently.
+`Client.make(app)` on its own uses the `SqlClient` from the environment, as before.
 
-Snapshotting and diffing (`Snapshot` in core) are dialect-neutral. Only the rendering and the state table are in `@effect-orm/sqlite`.
+- **Routing by table.** Each query runs on the database that declares its `FROM` (or `INSERT`/`UPDATE`/`DELETE`) table. Joins have to stay inside that database. A table that no database declares is a type error. So is a table declared in two databases (say, per-tenant copies); address those through `db.databases.<name>`.
+- **Read replicas.** Reads go to the replicas, round robin. Writes, including `RETURNING` queries, go to the primary, and so does every read inside a transaction on that database. To read your own writes outside a transaction, wrap the effect in `Client.readFromPrimary(effect)`.
+- **Bound.** Queries carry their connection, so their type is `Effect<Rows, QueryError, never>`. Wrap the client in a `Context.Service` to share it.
+- **With a single database,** the client is also that database's client: `db.sql` is the raw `effect/sql` client, and `db.transaction(effect)` is `withTransaction`, so nested calls become savepoints.
+
+## Migrations: tables, views, types, functions, triggers
+
+`Migrator.apply(database)` brings a database up to its declaration. Each dialect package has its own `Migrator`, and both share the engine in core (`Migration`).
+
+It handles these kinds of object:
+
+| Kind                                               | Declared with                        | SQLite                         | Postgres                |
+| -------------------------------------------------- | ------------------------------------ | ------------------------------ | ----------------------- |
+| Tables                                             | `Table.make`                         | yes                            | yes                     |
+| Views, typed from a query                          | `View.make`                          | yes                            | yes                     |
+| Indexes, including unique and partial              | `Index.make`                         | yes                            | yes                     |
+| Triggers                                           | `Trigger.make`                       | statements in the trigger body | runs a trigger function |
+| Functions, including trigger functions             | `Function.make` / `.trigger`         | –                              | yes                     |
+| Enum types                                         | `Type.enum`                          | –                              | yes                     |
+| Domains                                            | `Type.domain`                        | –                              | yes                     |
+| Anything else (extensions, policies, sequences...) | `SchemaObject.raw({ create, drop })` | yes                            | yes                     |
+
+How it works:
+
+1. **State.** The schema state lives in a table, `_effect_orm_schema`. Each applied migration adds one row, holding the database's name, a JSON snapshot of all its objects afterwards, the statements that ran, and the time. Every declared database keeps its own history.
+2. **Diff.** Every object snapshots itself to a kind, a name, its dependencies and a definition. Views depend on the tables they read, triggers on their table and function, and tables on the types their columns use. Types a column uses are included even if you don't declare them. The engine diffs the stored snapshot against the declaration.
+3. **Order.** Removed or replaced objects are dropped first, dependents before what they depend on. Then objects are created or altered in dependency order.
+4. **Dependents.** When a change invalidates other objects, the engine drops and recreates exactly those (`plan.recreated`):
+   - A SQLite table rebuild loses the table's indexes and triggers and breaks views over it, so all of those are recreated around the rebuild.
+   - A Postgres column type change, or a dropped column, recreates the views over that table. Indexes and triggers are kept.
+5. **In place where possible.** These changes are made without dropping anything:
+   - New enum values become `ALTER TYPE … ADD VALUE … BEFORE …`.
+   - Domain constraints and defaults become `ALTER DOMAIN`.
+   - A function body change with the same signature uses `CREATE OR REPLACE`, so its triggers stay.
+   - Postgres columns are changed with `ALTER COLUMN` (`TYPE … USING`, `NOT NULL`, defaults, unique and foreign key constraints).
+   - SQLite uses `ADD COLUMN` where it can, and a table rebuild (copy, drop, rename) where it can't.
+6. **Refusals.** A change the dialect can't express fails with `UnsupportedChangeError` before anything runs, for example removing an enum value or changing a domain's base type. Dropping tables or columns fails with `DestructiveMigrationError` unless you pass `{ allowDestructive: true }`. Dropping a view, index, trigger or function is not destructive.
+7. **Transactions.** Everything runs in one transaction with the state update.
+   - On SQLite, foreign keys are switched off for the migration and checked with `PRAGMA foreign_key_check` before commit.
+   - On Postgres, DDL is transactional, and concurrent migrators queue on an advisory lock.
+
+`Migrator.plan(database)` is the dry run: it returns the changes, the objects it would recreate and the SQL. `Migrator.history(database)` lists past migrations. Renames are not detected: a renamed column shows up as a drop plus an add, which is the safe reading.
 
 ## How it leans on Effect
 
@@ -94,7 +142,8 @@ Snapshotting and diffing (`Snapshot` in core) are dialect-neutral. Only the rend
 | Parameters   | Encoded with the column's schema at run time, so `true` is sent as `1` and JSON as text. Bad values fail with `EncodeError`.                                                                       |
 | Rows         | Decoded with a schema built from the selection. Unexpected data fails with `DecodeError`.                                                                                                          |
 | Errors       | `SqlError` from `effect/sql`, with reasons like `UniqueViolation`, plus `EncodeError`, `DecodeError` and `NotFoundError` from `.one()`. Inserts without `returning` can't fail with `DecodeError`. |
-| Services     | A `Client` is a plain value built by an effect that needs `SqlClient`. Wrap it in a `Context.Service` and `Layer.effect`, one per declared database.                                               |
+| Services     | A `Client` is a plain value built by an effect from the connections you give it (any `Effect<SqlClient>`, scoped or not). Wrap it in a `Context.Service` and `Layer.effect`.                       |
+| Replicas     | Whether a read may go to a replica comes from the fiber's context: the SqlClient's transaction service, and a `Context.Reference` set by `Client.readFromPrimary`.                                 |
 | Tracing      | Every query runs in an `effect-orm.<operation>` span carrying `db.query.text`, and migrations run in `effect-orm.migrate`.                                                                         |
 
 ## What the types catch
@@ -108,21 +157,27 @@ All of these are asserted in `packages/sqlite/test/types.test.ts`, either with `
 - **Comparisons.** Values are typed against the column, and comparing columns of different types is an error.
 - **Inserts and updates.** Required columns are enforced, unknown keys are rejected, and JSON columns are typed by their schema. `set` expressions must be over the updated table.
 - **No accidental full-table writes.** `update().set()` and `deleteFrom()` aren't runnable until you call `.where(...)` or `.all()`.
-- **Databases.** A client only accepts its own database's tables.
+- **Databases.** A client only accepts tables its databases declare, a query can't join across databases, and a table declared in two databases must be addressed through `db.databases.<name>`.
+- **Views.** A view's columns are typed from its query, including nullability from left joins. A view whose selection reads a table that isn't in its query is rejected, and views can't be written to.
 
 ## Layout
 
 ```
 packages/core     @effect-orm/core: dialect-neutral, depends only on effect
-  src/Column.ts     ColumnBuilder and custom(sqlType, codec)
-  src/Table.ts      Table.make / alias, row types, derived Schemas
-  src/Expr.ts       typed expressions: eq, and, like, count, sum, sql`...`.as(schema), ...
-  src/Query.ts      select / insert / update / delete builders
-  src/Database.ts   Database.make declarations
-  src/Client.ts     Client.make: builders bound to a connection and a database
-  src/Snapshot.ts   schema snapshots and diffs for migrations
-packages/sqlite   @effect-orm/sqlite: SQLite columns, DDL, migrator, driver (@effect/sql-sqlite-node)
-  test/, examples/
+  src/Column.ts       ColumnBuilder and custom(sqlType, codec)
+  src/Table.ts        Table.make / alias, row types, derived Schemas
+  src/Expr.ts         typed expressions: eq, and, like, count, sum, sql`...`.as(schema), ...
+  src/Query.ts        select / insert / update / delete builders
+  src/View.ts         views typed from a query
+  src/TableIndex.ts   indexes (exported as Index)
+  src/SchemaObject.ts the schema object protocol, and raw objects
+  src/Database.ts     Database.make declarations
+  src/Client.ts       clients over several databases, with read replicas
+  src/Snapshot.ts     snapshots and diffs
+  src/Migration.ts    the migration engine: ordering, dependents, state table
+packages/sqlite   @effect-orm/sqlite: SQLite columns, triggers, migrator, driver (@effect/sql-sqlite-node)
+packages/pg       @effect-orm/pg: Postgres columns, enum/domain types, functions, triggers, migrator
+                  (tests run on PGlite; use @effect/sql-pg or any Postgres SqlClient in production)
 ```
 
 ## Design notes
@@ -130,12 +185,13 @@ packages/sqlite   @effect-orm/sqlite: SQLite columns, DDL, migrator, driver (@ef
 - **Columns are NOT NULL by default**, the reverse of Drizzle. Use `.nullable()` to allow nulls.
 - **Inserts and SQL defaults.** SQLite has no `DEFAULT` inside `VALUES`, so when rows in a batch provide different columns, the missing ones get their default inlined.
 - **No relational query API for now.** There is no `findMany({ with })`. Joins go through the builder.
-- **Concurrent migrations.** Two processes migrating the same file at once are serialised by SQLite's write lock, but the second one only sees the first one's state once it gets the lock. That's fine for a prototype. A real version would `BEGIN IMMEDIATE`.
+- **Concurrent migrations.** Postgres migrators take an advisory lock. On SQLite, the write lock serialises migrations, but a second process only reads the state once it gets the lock, so a real version would `BEGIN IMMEDIATE`.
+- **Migrations run on the primary.** With several databases, provide each one's primary, e.g. `Migrator.apply(app).pipe(Effect.provideService(SqlClient.SqlClient, db.databases.app.sql))`.
 
 ## Next steps
 
-1. A `@effect-orm/pg` package next to `@effect-orm/sqlite`: Postgres columns (`uuid`, `timestamptz`, `jsonb`, arrays, enums), a Postgres migrator (which can `ALTER COLUMN` in place) and tests against PGlite. The builders already render `$n` placeholders.
-2. Rename hints for migrations (`Column.text().renamedFrom("old")`), and indexes and composite keys in table definitions.
-3. Generated migration files, for teams that want to review SQL before it runs, using the same snapshots.
+1. Rename hints for migrations (`Column.text().renamedFrom("old")`), composite keys and check constraints in table definitions, and composite Postgres types.
+2. Generated migration files, for teams that want to review SQL before it runs, using the same snapshots and renderers.
+3. Replica policies beyond round robin: lag-aware selection, health checks, and sticky reads after a write.
 4. Prepared statements and `SqlResolver`-backed lookups, so concurrent `findById`-style queries share a batch.
 5. A relational query API on top of the builder, if it turns out to be worth it.

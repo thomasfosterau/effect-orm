@@ -55,6 +55,7 @@ import {
   raw,
   tablesOf,
 } from "./Expr.ts";
+import type * as Database from "./Database.ts";
 import * as Table from "./Table.ts";
 
 type Simplify<A> = { [K in keyof A]: A[K] } & {};
@@ -124,11 +125,16 @@ type Requirements<Sel, Sources extends string> = [MissingTables<Sel, Sources>] e
 
 interface Plan {
   readonly fields: ReadonlyArray<{ readonly alias: string; readonly node: Node }>;
+  readonly fieldSchemas: Record<string, AnyCodec>;
   readonly prepare: (rows: ReadonlyArray<Record<string, unknown>>) => ReadonlyArray<unknown>;
   readonly schema: AnyCodec;
 }
 
-const planSelection = (selection: Selection, nullable: ReadonlySet<string>): Plan => {
+const planSelection = (
+  selection: Selection,
+  nullable: ReadonlySet<string>,
+  aliasFor?: (key: string) => string,
+): Plan => {
   const fields: Array<{ alias: string; node: Node }> = [];
   const shapers: Array<(raw: Record<string, unknown>, out: Record<string, unknown>) => void> = [];
   const schemaFields: Record<string, Schema.Top> = {};
@@ -155,7 +161,7 @@ const planSelection = (selection: Selection, nullable: ReadonlySet<string>): Pla
       const s = Table.selectSchema(field);
       schemaFields[key] = isNullable ? Schema.NullOr(s) : s;
     } else {
-      const alias = nextAlias();
+      const alias = aliasFor ? aliasFor(key) : nextAlias();
       fields.push({ alias, node: field.node });
       shapers.push((raw, out) => {
         out[key] = raw[alias];
@@ -168,6 +174,7 @@ const planSelection = (selection: Selection, nullable: ReadonlySet<string>): Pla
 
   return {
     fields,
+    fieldSchemas: schemaFields as Record<string, AnyCodec>,
     schema: Schema.Struct(schemaFields) as unknown as AnyCodec,
     prepare: (rows) =>
       rows.map((raw) => {
@@ -269,9 +276,9 @@ const planSelect = (s: SelectState) =>
   );
 
 const compileSelect =
-  (s: SelectState, plan: Plan) =>
+  (s: SelectState, plan: Plan, inline = false) =>
   (dialect: Dialect): Compiled => {
-    const c = new Compiler(dialect);
+    const c = new Compiler(dialect, inline);
     let sql = `SELECT ${s.distinct ? "DISTINCT " : ""}${renderFields(c, plan, true)} FROM ${renderTable(c, s.from)}`;
     for (const j of s.joins) sql += ` ${j.kind} JOIN ${renderTable(c, j.table)} ON ${c.node(j.on)}`;
     if (s.where.length) sql += ` WHERE ${andAll(c, s.where)}`;
@@ -280,7 +287,7 @@ const compileSelect =
     if (s.orderBy.length)
       sql += ` ORDER BY ${s.orderBy.map((o) => `${c.node(o.node)} ${o.direction}`).join(", ")}`;
     if (s.limit !== undefined || s.offset !== undefined) {
-      sql += ` LIMIT ${c.node(param(s.limit ?? -1, Schema.Number))}`;
+      sql += ` LIMIT ${s.limit === undefined ? dialect.noLimit : c.node(param(s.limit, Schema.Number))}`;
       if (s.offset !== undefined) sql += ` OFFSET ${c.node(param(s.offset, Schema.Number))}`;
     }
     return c.done(sql);
@@ -288,7 +295,7 @@ const compileSelect =
 
 type DuplicateTableError<N extends string> =
   `Table "${N}" is already in this query. Use Table.alias for self joins.`;
-type NotInDatabaseError<N extends string> = `Table "${N}" is not part of this client's database.`;
+type NotInDatabaseError<N extends string> = `Table "${N}" is not part of this query's database.`;
 type JoinTarget<T extends Table.AnyTable, Sources extends string, DB extends string> =
   Table.SqlName<T> extends DB
     ? Table.Name<T> extends Sources
@@ -404,26 +411,69 @@ export class SelectQuery<
       compileSelect(this.state, plan),
       plan.prepare,
       plan.schema,
+      "read",
     ) as any;
   }
 
   toSQL(dialect: Dialect = this.state.conn.dialect): SqlPreview {
     return preview(compileSelect(this.state, planSelect(this.state))(dialect));
   }
+
+  /** @internal What `View.make` needs: the SQL with inlined values, and the column schemas. */
+  viewDefinition(): ViewDefinition {
+    const selection = this.state.selection;
+    if (!selection || Object.values(selection).some(Table.isTable)) {
+      throw new Error("A view needs a flat selection: select({ a: t.a, ... })");
+    }
+    const plan = planSelection(
+      selection,
+      new Set(
+        this.state.joins.filter((j) => j.kind === "LEFT").map((j) => Table.meta(j.table).name),
+      ),
+      (key) => key,
+    );
+    return {
+      sql: (dialect) => compileSelect(this.state, plan, true)(dialect).sql,
+      columns: plan.fieldSchemas,
+      sources: [this.state.from, ...this.state.joins.map((j) => j.table)].map(
+        (t) => Table.meta(t).sqlName,
+      ),
+    };
+  }
 }
 
-export class SelectBuilder<Sel extends Selection | undefined, DB extends string = string> {
+export interface ViewDefinition {
+  readonly sql: (dialect: Dialect) => string;
+  readonly columns: Record<string, AnyCodec>;
+  /** SQL names of the tables (and views) the query reads. */
+  readonly sources: ReadonlyArray<string>;
+}
+
+/** A source to select from: a table or a view, which belongs to one of the client's databases. */
+type FromTarget<T extends Table.AnyTable, Dbs extends Database.AnyDatabase> = [Dbs] extends [never]
+  ? unknown
+  : Database.Routable<T, Dbs>;
+/** The tables a query may join: those of the database that declares its FROM table. */
+type QueryTables<T extends Table.AnyTable, Dbs extends Database.AnyDatabase> = [Dbs] extends [never]
+  ? string
+  : Database.TableNames<Database.Owning<T, Dbs>>;
+
+export class SelectBuilder<
+  Sel extends Selection | undefined,
+  Dbs extends Database.AnyDatabase = Database.AnyDatabase,
+> {
   constructor(
-    private readonly conn: Connection,
+    private readonly route: (table: Table.AnyTable) => Connection,
     private readonly selection: Sel,
     private readonly distinct: boolean,
   ) {}
 
+  /** The query runs on the database that declares `table`; joins must stay in that database. */
   from<T extends Table.AnyTable>(
-    table: T & (Table.SqlName<T> extends DB ? unknown : NotInDatabaseError<Table.SqlName<T>>),
-  ): SelectQuery<Sel, { readonly [K in Table.Name<T>]: T }, never, false, DB> {
+    table: T & FromTarget<T, Dbs>,
+  ): SelectQuery<Sel, { readonly [K in Table.Name<T>]: T }, never, false, QueryTables<T, Dbs>> {
     return new SelectQuery({
-      conn: this.conn,
+      conn: this.route(table),
       selection: this.selection,
       from: table,
       joins: [],
