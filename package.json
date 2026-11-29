@@ -1,0 +1,26 @@
+{
+  "name": "effect-orm",
+  "version": "0.0.0",
+  "description": "",
+  "scripts": {
+    "check": "tsc",
+    "test": "vitest run",
+    "example": "tsx examples/basic.ts"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@effect/sql-sqlite-node": "^4.1.7",
+    "effect": "^4.1.7"
+  },
+  "devDependencies": {
+    "@effect/vitest": "^4.1.7",
+    "@types/node": "^22.20.7",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  },
+  "type": "module",
+  "private": true
+}

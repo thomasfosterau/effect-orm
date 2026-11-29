@@ -1,0 +1,618 @@
+/**
+ * Query builders.
+ *
+ * Builders are immutable and every finished builder IS an `Effect`: there is
+ * no `.execute()`, you `yield*` the query (or pipe it, retry it, race it...).
+ *
+ *     const rows = yield* Query.select({ id: users.id, title: posts.title })
+ *       .from(users)
+ *       .leftJoin(posts, eq(posts.authorId, users.id))
+ *       .where(eq(users.isAdmin, true))
+ *     // ReadonlyArray<{ readonly id: number; readonly title: string | null }>
+ *
+ * Type-level guarantees:
+ *
+ * - `where`, `orderBy`, `groupBy`, `having` and join conditions only accept
+ *   expressions over tables that are already in the query.
+ * - Columns selected from a table that is not in the query surface as an
+ *   unsatisfiable requirement, `TableNotInQuery<"posts">`, so the effect
+ *   cannot be run until the table is joined.
+ * - Outer joins make the joined table's columns nullable in the result.
+ * - Joining the same table twice is rejected; use `Table.alias`.
+ * - `update` and `deleteFrom` are not runnable until you say which rows:
+ *   `.where(...)` or an explicit `.all()`.
+ * - Errors are precise: inserts without `returning` cannot fail with a
+ *   `DecodeError`, `.one()` adds `NotFoundError`.
+ */
+import * as Arr from "effect/Array"
+import * as Effect from "effect/Effect"
+import * as Effectable from "effect/Effectable"
+import type * as Option from "effect/Option"
+import * as Schema from "effect/Schema"
+import type { SqlError } from "effect/sql/SqlError"
+import {
+  type Database,
+  type DecodeError,
+  type EncodeError,
+  executeDecoded,
+  executeRaw,
+  NotFoundError,
+  type QueryError
+} from "./Database.ts"
+import { type Compiled, Compiler, type Dialect, sqlite } from "./Dialect.ts"
+import {
+  type Aggregate,
+  type AnyCodec,
+  type AnyExpr,
+  type Expr,
+  type ExprTables,
+  isExpr,
+  make as makeExpr,
+  type Node,
+  type OrderTerm,
+  param,
+  type Predicate,
+  raw,
+  tablesOf
+} from "./Expr.ts"
+import * as Table from "./Table.ts"
+
+type Simplify<A> = { [K in keyof A]: A[K] } & {}
+
+// ---------------------------------------------------------------------------
+// Selections
+// ---------------------------------------------------------------------------
+
+/** A selection field is an expression, or a whole table (nested object). */
+export type SelectionField = AnyExpr | Table.AnyTable
+export type Selection = Record<string, SelectionField>
+
+type TablesMap = Record<string, Table.AnyTable>
+
+type FieldTables<F> = F extends Table.AnyTable ? Table.Name<F> : ExprTables<F>
+type SelectionTables<S> = { [K in keyof S]: FieldTables<S[K]> }[keyof S]
+
+type FieldResult<F, Nullable extends string> = F extends Table.AnyTable
+  ? Table.Name<F> extends Nullable ? Table.Select<F> | null : Table.Select<F>
+  : F extends Aggregate<infer T, any> ? T
+  : F extends Expr<infer T, infer Tb> ? [Extract<Tb, Nullable>] extends [never] ? T : T | null
+  : never
+
+export type SelectionResult<S, Nullable extends string> = Simplify<
+  { readonly [K in keyof S]: FieldResult<S[K], Nullable> }
+>
+
+type ImplicitResult<TM extends TablesMap, Nullable extends string, Joined extends boolean> = Joined extends false
+  ? Table.Select<TM[keyof TM]>
+  : Simplify<{ readonly [K in keyof TM]: FieldResult<TM[K], Nullable> }>
+
+type RowOf<Sel, TM extends TablesMap, Nullable extends string, Joined extends boolean> = Sel extends Selection
+  ? SelectionResult<Sel, Nullable>
+  : ImplicitResult<TM, Nullable, Joined>
+
+/**
+ * A requirement that can never be provided: a selected column belongs to a
+ * table that is not in the query. Join the table to make it go away.
+ */
+export interface TableNotInQuery<out Name extends string> {
+  readonly _TableNotInQuery: Name
+}
+
+type MissingTables<Sel, Sources extends string> = Sel extends Selection ? Exclude<SelectionTables<Sel>, Sources> : never
+type Requirements<Sel, Sources extends string> = [MissingTables<Sel, Sources>] extends [never] ? Database
+  : Database | TableNotInQuery<MissingTables<Sel, Sources>>
+
+// ---------------------------------------------------------------------------
+// Selection plans: aliasing, row reshaping and decoding
+// ---------------------------------------------------------------------------
+
+interface Plan {
+  readonly fields: ReadonlyArray<{ readonly alias: string; readonly node: Node }>
+  readonly prepare: (rows: ReadonlyArray<Record<string, unknown>>) => ReadonlyArray<unknown>
+  readonly schema: AnyCodec
+}
+
+const planSelection = (selection: Selection, nullable: ReadonlySet<string>): Plan => {
+  const fields: Array<{ alias: string; node: Node }> = []
+  const shapers: Array<(raw: Record<string, unknown>, out: Record<string, unknown>) => void> = []
+  const schemaFields: Record<string, Schema.Top> = {}
+  const nextAlias = () => `c${fields.length}`
+
+  for (const [key, field] of Object.entries(selection)) {
+    if (Table.isTable(field)) {
+      const m = Table.meta(field)
+      const cols = Object.values(m.columns).map((c) => {
+        const alias = nextAlias()
+        fields.push({ alias, node: c.node })
+        return { key: c.key, alias }
+      })
+      const isNullable = nullable.has(m.name)
+      shapers.push((raw, out) => {
+        if (isNullable && cols.every((c) => raw[c.alias] === null)) {
+          out[key] = null
+          return
+        }
+        const obj: Record<string, unknown> = {}
+        for (const c of cols) obj[c.key] = raw[c.alias]
+        out[key] = obj
+      })
+      const s = Table.selectSchema(field)
+      schemaFields[key] = isNullable ? Schema.NullOr(s) : s
+    } else {
+      const alias = nextAlias()
+      fields.push({ alias, node: field.node })
+      shapers.push((raw, out) => {
+        out[key] = raw[alias]
+      })
+      const isNullable = field.propagatesNull && [...tablesOf(field.node)].some((t) => nullable.has(t))
+      schemaFields[key] = isNullable ? Schema.NullOr(field.schema) : field.schema
+    }
+  }
+
+  return {
+    fields,
+    schema: Schema.Struct(schemaFields) as unknown as AnyCodec,
+    prepare: (rows) =>
+      rows.map((raw) => {
+        const out: Record<string, unknown> = {}
+        for (const shape of shapers) shape(raw, out)
+        return out
+      })
+  }
+}
+
+const renderFields = (c: Compiler, plan: Plan, qualify: boolean) =>
+  plan.fields.map((f) => `${c.node(f.node, qualify)} AS ${c.quote(f.alias)}`).join(", ")
+
+const renderTable = (c: Compiler, table: Table.AnyTable) => {
+  const m = Table.meta(table)
+  return m.sqlName === m.name ? c.quote(m.name) : `${c.quote(m.sqlName)} AS ${c.quote(m.name)}`
+}
+
+const andAll = (c: Compiler, nodes: ReadonlyArray<Node>, qualify = true) =>
+  nodes.map((n) => nodes.length > 1 ? `(${c.node(n, qualify)})` : c.node(n, qualify)).join(" AND ")
+
+/** Parameters as plain values, for `toSQL()`. */
+export interface SqlPreview {
+  readonly sql: string
+  readonly params: ReadonlyArray<unknown>
+}
+
+const preview = (compiled: Compiled): SqlPreview => ({ sql: compiled.sql, params: compiled.params.map((p) => p.value) })
+
+// ---------------------------------------------------------------------------
+// Returning queries (shared by insert / update / delete)
+// ---------------------------------------------------------------------------
+
+export class ReturningQuery<Row> extends Effectable.Class<ReadonlyArray<Row>, QueryError, Database> {
+  constructor(
+    private readonly operation: string,
+    private readonly compile: (dialect: Dialect) => Compiled,
+    private readonly plan: Plan
+  ) {
+    super()
+  }
+  asEffect(): Effect.Effect<ReadonlyArray<Row>, QueryError, Database> {
+    return executeDecoded(this.operation, this.compile, this.plan.prepare, this.plan.schema)
+  }
+  toSQL(dialect: Dialect = sqlite): SqlPreview {
+    return preview(this.compile(dialect))
+  }
+}
+
+const returningPlan = (table: Table.AnyTable, selection?: Record<string, AnyExpr>) =>
+  planSelection(selection ?? Table.meta(table).columns, new Set())
+
+// ---------------------------------------------------------------------------
+// SELECT
+// ---------------------------------------------------------------------------
+
+interface SelectState {
+  readonly selection: Selection | undefined
+  readonly from: Table.AnyTable
+  readonly joins: ReadonlyArray<{ readonly kind: "INNER" | "LEFT"; readonly table: Table.AnyTable; readonly on: Node }>
+  readonly where: ReadonlyArray<Node>
+  readonly groupBy: ReadonlyArray<Node>
+  readonly having: ReadonlyArray<Node>
+  readonly orderBy: ReadonlyArray<{ readonly node: Node; readonly direction: "ASC" | "DESC" }>
+  readonly limit: number | undefined
+  readonly offset: number | undefined
+  readonly distinct: boolean
+}
+
+const effectiveSelection = (s: SelectState): Selection => {
+  if (s.selection) return s.selection
+  if (s.joins.length === 0) return Table.meta(s.from).columns
+  const out: Selection = { [Table.meta(s.from).name]: s.from }
+  for (const j of s.joins) out[Table.meta(j.table).name] = j.table
+  return out
+}
+
+const planSelect = (s: SelectState) =>
+  planSelection(
+    effectiveSelection(s),
+    new Set(s.joins.filter((j) => j.kind === "LEFT").map((j) => Table.meta(j.table).name))
+  )
+
+const compileSelect = (s: SelectState, plan: Plan) => (dialect: Dialect): Compiled => {
+  const c = new Compiler(dialect)
+  let sql = `SELECT ${s.distinct ? "DISTINCT " : ""}${renderFields(c, plan, true)} FROM ${renderTable(c, s.from)}`
+  for (const j of s.joins) sql += ` ${j.kind} JOIN ${renderTable(c, j.table)} ON ${c.node(j.on)}`
+  if (s.where.length) sql += ` WHERE ${andAll(c, s.where)}`
+  if (s.groupBy.length) sql += ` GROUP BY ${s.groupBy.map((n) => c.node(n)).join(", ")}`
+  if (s.having.length) sql += ` HAVING ${andAll(c, s.having)}`
+  if (s.orderBy.length) sql += ` ORDER BY ${s.orderBy.map((o) => `${c.node(o.node)} ${o.direction}`).join(", ")}`
+  if (s.limit !== undefined || s.offset !== undefined) {
+    sql += ` LIMIT ${c.node(param(s.limit ?? -1, Schema.Number))}`
+    if (s.offset !== undefined) sql += ` OFFSET ${c.node(param(s.offset, Schema.Number))}`
+  }
+  return c.done(sql)
+}
+
+type DuplicateTableError<N extends string> = `Table "${N}" is already in this query. Use Table.alias for self joins.`
+type JoinTarget<T extends Table.AnyTable, Sources extends string> = Table.Name<T> extends Sources
+  ? DuplicateTableError<Table.Name<T>>
+  : T
+
+export class SelectQuery<
+  Sel extends Selection | undefined,
+  TM extends TablesMap,
+  Nullable extends string,
+  Joined extends boolean
+> extends Effectable.Class<
+  ReadonlyArray<RowOf<Sel, TM, Nullable, Joined>>,
+  QueryError,
+  Requirements<Sel, keyof TM & string>
+> {
+  constructor(private readonly state: SelectState) {
+    super()
+  }
+
+  private with(patch: Partial<SelectState>): any {
+    return new SelectQuery({ ...this.state, ...patch })
+  }
+
+  where(predicate: Predicate<keyof TM & string>): SelectQuery<Sel, TM, Nullable, Joined> {
+    return this.with({ where: [...this.state.where, predicate.node] })
+  }
+
+  innerJoin<T extends Table.AnyTable>(
+    table: T & JoinTarget<T, keyof TM & string>,
+    on: Predicate<(keyof TM & string) | Table.Name<T>>
+  ): SelectQuery<Sel, TM & { readonly [K in Table.Name<T>]: T }, Nullable, true> {
+    return this.with({ joins: [...this.state.joins, { kind: "INNER", table, on: on.node }] })
+  }
+
+  /** The joined table's columns become nullable in the result. */
+  leftJoin<T extends Table.AnyTable>(
+    table: T & JoinTarget<T, keyof TM & string>,
+    on: Predicate<(keyof TM & string) | Table.Name<T>>
+  ): SelectQuery<Sel, TM & { readonly [K in Table.Name<T>]: T }, Nullable | Table.Name<T>, true> {
+    return this.with({ joins: [...this.state.joins, { kind: "LEFT", table, on: on.node }] })
+  }
+
+  orderBy(
+    ...terms: ReadonlyArray<OrderTerm<keyof TM & string> | Expr<unknown, keyof TM & string>>
+  ): SelectQuery<Sel, TM, Nullable, Joined> {
+    const order = terms.map((t) =>
+      isExpr(t) ? { node: t.node, direction: "ASC" as const } : { node: t.expr.node, direction: t.direction }
+    )
+    return this.with({ orderBy: [...this.state.orderBy, ...order] })
+  }
+
+  groupBy(...exprs: ReadonlyArray<Expr<unknown, keyof TM & string>>): SelectQuery<Sel, TM, Nullable, Joined> {
+    return this.with({ groupBy: [...this.state.groupBy, ...exprs.map((e) => e.node)] })
+  }
+
+  having(predicate: Predicate<keyof TM & string>): SelectQuery<Sel, TM, Nullable, Joined> {
+    return this.with({ having: [...this.state.having, predicate.node] })
+  }
+
+  limit(n: number): SelectQuery<Sel, TM, Nullable, Joined> {
+    return this.with({ limit: n })
+  }
+
+  offset(n: number): SelectQuery<Sel, TM, Nullable, Joined> {
+    return this.with({ offset: n })
+  }
+
+  /** The first row, if any. */
+  first(): Effect.Effect<
+    Option.Option<RowOf<Sel, TM, Nullable, Joined>>,
+    QueryError,
+    Requirements<Sel, keyof TM & string>
+  > {
+    return Effect.map(this.limit(1).asEffect(), Arr.head) as any
+  }
+
+  /** Exactly the first row, failing with `NotFoundError` when there is none. */
+  one(): Effect.Effect<
+    RowOf<Sel, TM, Nullable, Joined>,
+    QueryError | NotFoundError,
+    Requirements<Sel, keyof TM & string>
+  > {
+    const q = this.limit(1)
+    return Effect.flatMap(q.asEffect(), (rows) =>
+      rows.length > 0 ? Effect.succeed(rows[0]) : Effect.fail(new NotFoundError({ sql: q.toSQL().sql }))) as any
+  }
+
+  asEffect(): Effect.Effect<
+    ReadonlyArray<RowOf<Sel, TM, Nullable, Joined>>,
+    QueryError,
+    Requirements<Sel, keyof TM & string>
+  > {
+    const plan = planSelect(this.state)
+    return executeDecoded("select", compileSelect(this.state, plan), plan.prepare, plan.schema) as any
+  }
+
+  toSQL(dialect: Dialect = sqlite): SqlPreview {
+    return preview(compileSelect(this.state, planSelect(this.state))(dialect))
+  }
+}
+
+export class SelectBuilder<Sel extends Selection | undefined> {
+  constructor(private readonly selection: Sel, private readonly distinct: boolean) {}
+
+  from<T extends Table.AnyTable>(table: T): SelectQuery<Sel, { readonly [K in Table.Name<T>]: T }, never, false> {
+    return new SelectQuery({
+      selection: this.selection,
+      from: table,
+      joins: [],
+      where: [],
+      groupBy: [],
+      having: [],
+      orderBy: [],
+      limit: undefined,
+      offset: undefined,
+      distinct: this.distinct
+    })
+  }
+}
+
+/**
+ * `select()` returns whole rows (nested by table name once you join),
+ * `select({ ... })` returns exactly the fields you ask for.
+ */
+export function select(): SelectBuilder<undefined>
+export function select<const S extends Selection>(selection: S): SelectBuilder<S>
+export function select(selection?: Selection): SelectBuilder<any> {
+  return new SelectBuilder(selection, false)
+}
+
+export function selectDistinct(): SelectBuilder<undefined>
+export function selectDistinct<const S extends Selection>(selection: S): SelectBuilder<S>
+export function selectDistinct(selection?: Selection): SelectBuilder<any> {
+  return new SelectBuilder(selection, true)
+}
+
+// ---------------------------------------------------------------------------
+// INSERT
+// ---------------------------------------------------------------------------
+
+type ColumnsOf<T extends Table.AnyTable> = Table.Columns<T>
+type ReturningSelection<T extends Table.AnyTable> = Record<string, Expr<any, Table.Name<T>>>
+
+type OnConflict =
+  | { readonly _tag: "Nothing"; readonly target: ReadonlyArray<string> }
+  | { readonly _tag: "Update"; readonly target: ReadonlyArray<string>; readonly set: Record<string, unknown> }
+
+interface InsertState {
+  readonly table: Table.AnyTable
+  readonly rows: ReadonlyArray<Record<string, unknown>>
+  readonly onConflict: OnConflict | undefined
+}
+
+/** Render `SET a = ?, b = expr` for update and upsert. */
+const renderSet = (c: Compiler, table: Table.AnyTable, values: Record<string, unknown>) => {
+  const cols = Table.meta(table).columns
+  const parts: Array<string> = []
+  for (const [key, value] of Object.entries(values)) {
+    const col = cols[key]
+    if (!col || value === undefined) continue
+    const rhs = isExpr(value) ? value.node : param(value, col.schema)
+    parts.push(`${c.quote(col.name)} = ${c.node(rhs, false)}`)
+  }
+  if (parts.length === 0) throw new Error(`Empty SET for table ${Table.meta(table).sqlName}`)
+  return parts.join(", ")
+}
+
+const compileInsert = (s: InsertState, returning: Plan | undefined) => (dialect: Dialect): Compiled => {
+  const c = new Compiler(dialect)
+  const m = Table.meta(s.table)
+  // Apply application-side defaults first, then pick every column some row provides.
+  const rows = s.rows.map((row) => {
+    const out: Record<string, unknown> = { ...row }
+    for (const col of Object.values(m.columns)) {
+      if (out[col.key] === undefined && col.config.defaultFn) out[col.key] = col.config.defaultFn()
+    }
+    return out
+  })
+  const columns = Object.values(m.columns).filter((col) => rows.some((r) => r[col.key] !== undefined))
+  // A row that omits a column another row provides gets that column's default.
+  // (SQLite has no `DEFAULT` keyword inside VALUES, so defaults are inlined.)
+  const fill = (col: Table.AnyColumn): string => {
+    if (col.config.defaultValue) return c.node(param(col.config.defaultValue.value, col.schema))
+    if (col.config.defaultSql) return col.config.defaultSql
+    return "NULL"
+  }
+  const values = rows.map((row) =>
+    `(${columns.map((col) => row[col.key] === undefined ? fill(col) : c.node(param(row[col.key], col.schema))).join(", ")})`
+  )
+  let sql = columns.length === 0
+    ? `INSERT INTO ${c.quote(m.sqlName)} DEFAULT VALUES`
+    : `INSERT INTO ${c.quote(m.sqlName)} (${columns.map((col) => c.quote(col.name)).join(", ")}) VALUES ${values.join(", ")}`
+  if (s.onConflict) {
+    const target = s.onConflict.target.length ? ` (${s.onConflict.target.map((t) => c.quote(t)).join(", ")})` : ""
+    sql += s.onConflict._tag === "Nothing"
+      ? ` ON CONFLICT${target} DO NOTHING`
+      : ` ON CONFLICT${target} DO UPDATE SET ${renderSet(c, s.table, s.onConflict.set)}`
+  }
+  if (returning) sql += ` RETURNING ${renderFields(c, returning, false)}`
+  return c.done(sql)
+}
+
+type ColumnOf<T extends Table.AnyTable> = ColumnsOf<T>[keyof ColumnsOf<T>]
+
+export class InsertQuery<T extends Table.AnyTable> extends Effectable.Class<void, SqlError | EncodeError, Database> {
+  constructor(private readonly state: InsertState) {
+    super()
+  }
+
+  onConflictDoNothing(options?: { readonly target?: ColumnOf<T> | ReadonlyArray<ColumnOf<T>> }): InsertQuery<T> {
+    return new InsertQuery({ ...this.state, onConflict: { _tag: "Nothing", target: targetNames(options?.target) } })
+  }
+
+  /** Upsert. Use `excluded(column)` to refer to the row that failed to insert. */
+  onConflictDoUpdate(options: {
+    readonly target: ColumnOf<T> | ReadonlyArray<ColumnOf<T>>
+    readonly set: Table.Update<T>
+  }): InsertQuery<T> {
+    return new InsertQuery({
+      ...this.state,
+      onConflict: { _tag: "Update", target: targetNames(options.target), set: options.set }
+    })
+  }
+
+  returning(): ReturningQuery<Table.Select<T>>
+  returning<const S extends ReturningSelection<T>>(selection: S): ReturningQuery<SelectionResult<S, never>>
+  returning(selection?: Record<string, AnyExpr>): ReturningQuery<any> {
+    const plan = returningPlan(this.state.table, selection)
+    return new ReturningQuery("insert", compileInsert(this.state, plan), plan)
+  }
+
+  asEffect(): Effect.Effect<void, SqlError | EncodeError, Database> {
+    return Effect.asVoid(executeRaw("insert", compileInsert(this.state, undefined)))
+  }
+
+  toSQL(dialect: Dialect = sqlite): SqlPreview {
+    return preview(compileInsert(this.state, undefined)(dialect))
+  }
+}
+
+const targetNames = (target: Table.AnyColumn | ReadonlyArray<Table.AnyColumn> | undefined): ReadonlyArray<string> =>
+  target === undefined ? [] : Array.isArray(target) ? target.map((t) => t.name) : [(target as Table.AnyColumn).name]
+
+export class InsertBuilder<T extends Table.AnyTable> {
+  constructor(private readonly table: T) {}
+  values(rows: Table.Insert<T> | ReadonlyArray<Table.Insert<T>>): InsertQuery<T> {
+    const list = (Array.isArray(rows) ? rows : [rows]) as ReadonlyArray<Record<string, unknown>>
+    return new InsertQuery({ table: this.table, rows: list, onConflict: undefined })
+  }
+}
+
+export const insert = <T extends Table.AnyTable>(table: T): InsertBuilder<T> => new InsertBuilder(table)
+
+/** In `onConflictDoUpdate`, the value that was proposed for insertion. */
+export const excluded = <T, N extends string>(column: Table.Column<N, any, any, any> & Expr<T, N>): Expr<T, N> =>
+  makeExpr(raw(`excluded."${column.name.replace(/"/g, "\"\"")}"`), column.schema)
+
+// ---------------------------------------------------------------------------
+// UPDATE
+// ---------------------------------------------------------------------------
+
+interface MutationState {
+  readonly table: Table.AnyTable
+  readonly set: Record<string, unknown>
+  /** `undefined` means "every row", which must be asked for explicitly. */
+  readonly where: ReadonlyArray<Node>
+}
+
+const compileUpdate = (s: MutationState, returning: Plan | undefined) => (dialect: Dialect): Compiled => {
+  const c = new Compiler(dialect)
+  let sql = `UPDATE ${c.quote(Table.meta(s.table).sqlName)} SET ${renderSet(c, s.table, s.set)}`
+  if (s.where.length) sql += ` WHERE ${andAll(c, s.where, false)}`
+  if (returning) sql += ` RETURNING ${renderFields(c, returning, false)}`
+  return c.done(sql)
+}
+
+export class UpdateQuery<T extends Table.AnyTable> extends Effectable.Class<void, SqlError | EncodeError, Database> {
+  constructor(private readonly state: MutationState) {
+    super()
+  }
+  where(predicate: Predicate<Table.Name<T>>): UpdateQuery<T> {
+    return new UpdateQuery({ ...this.state, where: [...this.state.where, predicate.node] })
+  }
+  returning(): ReturningQuery<Table.Select<T>>
+  returning<const S extends ReturningSelection<T>>(selection: S): ReturningQuery<SelectionResult<S, never>>
+  returning(selection?: Record<string, AnyExpr>): ReturningQuery<any> {
+    const plan = returningPlan(this.state.table, selection)
+    return new ReturningQuery("update", compileUpdate(this.state, plan), plan)
+  }
+  asEffect(): Effect.Effect<void, SqlError | EncodeError, Database> {
+    return Effect.asVoid(executeRaw("update", compileUpdate(this.state, undefined)))
+  }
+  toSQL(dialect: Dialect = sqlite): SqlPreview {
+    return preview(compileUpdate(this.state, undefined)(dialect))
+  }
+}
+
+/** Not runnable yet: choose rows with `.where(...)`, or `.all()`. */
+export class UpdateSet<T extends Table.AnyTable> {
+  constructor(private readonly table: T, private readonly values: Table.Update<T>) {}
+  where(predicate: Predicate<Table.Name<T>>): UpdateQuery<T> {
+    return new UpdateQuery({ table: this.table, set: this.values, where: [predicate.node] })
+  }
+  /** Update every row in the table. */
+  all(): UpdateQuery<T> {
+    return new UpdateQuery({ table: this.table, set: this.values, where: [] })
+  }
+}
+
+export class UpdateBuilder<T extends Table.AnyTable> {
+  constructor(private readonly table: T) {}
+  set(values: Table.Update<T>): UpdateSet<T> {
+    return new UpdateSet(this.table, values)
+  }
+}
+
+export const update = <T extends Table.AnyTable>(table: T): UpdateBuilder<T> => new UpdateBuilder(table)
+
+// ---------------------------------------------------------------------------
+// DELETE
+// ---------------------------------------------------------------------------
+
+const compileDelete = (s: MutationState, returning: Plan | undefined) => (dialect: Dialect): Compiled => {
+  const c = new Compiler(dialect)
+  let sql = `DELETE FROM ${c.quote(Table.meta(s.table).sqlName)}`
+  if (s.where.length) sql += ` WHERE ${andAll(c, s.where, false)}`
+  if (returning) sql += ` RETURNING ${renderFields(c, returning, false)}`
+  return c.done(sql)
+}
+
+export class DeleteQuery<T extends Table.AnyTable> extends Effectable.Class<void, SqlError | EncodeError, Database> {
+  constructor(private readonly state: MutationState) {
+    super()
+  }
+  where(predicate: Predicate<Table.Name<T>>): DeleteQuery<T> {
+    return new DeleteQuery({ ...this.state, where: [...this.state.where, predicate.node] })
+  }
+  returning(): ReturningQuery<Table.Select<T>>
+  returning<const S extends ReturningSelection<T>>(selection: S): ReturningQuery<SelectionResult<S, never>>
+  returning(selection?: Record<string, AnyExpr>): ReturningQuery<any> {
+    const plan = returningPlan(this.state.table, selection)
+    return new ReturningQuery("delete", compileDelete(this.state, plan), plan)
+  }
+  asEffect(): Effect.Effect<void, SqlError | EncodeError, Database> {
+    return Effect.asVoid(executeRaw("delete", compileDelete(this.state, undefined)))
+  }
+  toSQL(dialect: Dialect = sqlite): SqlPreview {
+    return preview(compileDelete(this.state, undefined)(dialect))
+  }
+}
+
+/** Not runnable yet: choose rows with `.where(...)`, or `.all()`. */
+export class DeleteBuilder<T extends Table.AnyTable> {
+  constructor(private readonly table: T) {}
+  where(predicate: Predicate<Table.Name<T>>): DeleteQuery<T> {
+    return new DeleteQuery({ table: this.table, set: {}, where: [predicate.node] })
+  }
+  /** Delete every row in the table. */
+  all(): DeleteQuery<T> {
+    return new DeleteQuery({ table: this.table, set: {}, where: [] })
+  }
+}
+
+export const deleteFrom = <T extends Table.AnyTable>(table: T): DeleteBuilder<T> => new DeleteBuilder(table)
+
+/** Exported for type tests. */
+export type { DecodeError }
