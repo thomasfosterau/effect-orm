@@ -1,34 +1,47 @@
 /**
- * Type-level tests, checked by `tsc` (npm run check). Every `@ts-expect-error`
- * asserts that a mistake is rejected at compile time. Nothing here runs.
+ * Type-level tests, checked by `vp check`. The runtime body only exists so
+ * the test runner picks the file up. Every `@ts-expect-error` is an
+ * assertion that a mistake is rejected at compile time.
  */
-import type * as Cause from "effect/Cause";
 import type * as DateTime from "effect/DateTime";
-import type * as Effect from "effect/Effect";
+import * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
-import type * as Schema from "effect/Schema";
+import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
 import { describe, expectTypeOf, it } from "vite-plus/test";
-import { Orm, Table } from "@effect-orm/core";
+import {
+  type Client,
+  count,
+  type DecodeError,
+  type EncodeError,
+  eq,
+  gt,
+  isNull,
+  type NotFoundError,
+  sql,
+  sum,
+  Table,
+} from "@effect-orm/core";
+import type { TableNotInQuery } from "@effect-orm/core/Query";
 import { Column } from "../src/index.ts";
-import { type makeDb, PostMeta, posts, users } from "./schema.ts";
+import { type analytics, type app, events, PostMeta, posts, users } from "./schema.ts";
 
-type Db = Effect.Success<typeof makeDb>;
-type Success<E> = E extends Effect.Effect<infer A, any, any> ? A : never;
-type Failure<E> = E extends Effect.Effect<any, infer Err, any> ? Err : never;
-
-type User = Table.Select<typeof users>;
-type Post = Table.Select<typeof posts>;
+declare const db: Client.Client<typeof app>;
+declare const metrics: Client.Client<typeof analytics>;
 
 describe("types", () => {
   it("compiles", () => {});
 });
 
-// The checks live in a function that is never called.
-export const typeTests = (db: Db) => {
-  // --- Row types -------------------------------------------------------------
+// Never called: these statements are only here to be type checked.
+export const typeTests = () => {
+  type Success<E> = E extends Effect.Effect<infer A, any, any> ? A : never;
+  type Failure<E> = E extends Effect.Effect<any, infer Err, any> ? Err : never;
+  type Requires<E> = E extends Effect.Effect<any, any, infer R> ? R : never;
 
-  expectTypeOf<User>().toEqualTypeOf<{
+  // --- Table row types -------------------------------------------------------
+
+  expectTypeOf<Table.Select<typeof users>>().toEqualTypeOf<{
     readonly id: number;
     readonly name: string;
     readonly email: string;
@@ -46,119 +59,181 @@ export const typeTests = (db: Db) => {
     readonly createdAt?: DateTime.Utc;
   }>();
 
-  expectTypeOf<Post["status"]>().toEqualTypeOf<"draft" | "published">();
-  expectTypeOf<Post["meta"]>().toEqualTypeOf<typeof PostMeta.Type>();
+  expectTypeOf<Table.Select<typeof posts>["status"]>().toEqualTypeOf<"draft" | "published">();
+  expectTypeOf<Table.Select<typeof posts>["meta"]>().toEqualTypeOf<typeof PostMeta.Type>();
 
-  // --- Derived schemas: the Encoded side is the database row --------------------
-
-  const UserRow = Table.selectSchema(users);
-  expectTypeOf<Schema.Schema.Type<typeof UserRow>>().toEqualTypeOf<User>();
+  // Derived schemas line up with the row types.
+  const UserSelect = Table.selectSchema(users);
+  expectTypeOf<typeof UserSelect.Type>().toEqualTypeOf<Table.Select<typeof users>>();
   const UserInsert = Table.insertSchema(users);
   expectTypeOf<typeof UserInsert.Type>().toEqualTypeOf<Table.Insert<typeof users>>();
+  // The encoded side is what the driver sees.
+  expectTypeOf<(typeof UserInsert.Encoded)["isAdmin"]>().toEqualTypeOf<0 | 1 | undefined>();
 
   // --- Column definitions ----------------------------------------------------
 
   // @ts-expect-error a foreign key must have the same type as the referenced column
   Column.text().references(() => users.id);
+
   // @ts-expect-error typed defaults
   Column.boolean().default("yes");
 
-  // --- Relations -------------------------------------------------------------
+  // --- select ----------------------------------------------------------------
 
-  Orm.make(
-    { users, posts },
-    {
-      // @ts-expect-error `to` must have the same type as `from` (name is a string, authorId a number)
-      posts: (r) => ({ author: r.one("users", { from: "authorId", to: "name" }) }),
-    },
-  );
-  Orm.make(
-    { users, posts },
-    {
-      // @ts-expect-error unknown target table
-      posts: (r) => ({ author: r.one("authors", { from: "authorId", to: "id" }) }),
-    },
-  );
-  Orm.make(
-    { users, posts },
-    {
-      // @ts-expect-error unknown column on the owning table
-      posts: (r) => ({ author: r.one("users", { from: "writerId", to: "id" }) }),
-    },
-  );
-  // @ts-expect-error tables must be registered under their own name
-  Orm.make({ people: users });
-
-  // --- findMany ----------------------------------------------------------------
-
-  const all = db.users.findMany();
-  expectTypeOf<Success<typeof all>>().toEqualTypeOf<ReadonlyArray<User>>();
-  expectTypeOf<Failure<typeof all>>().toEqualTypeOf<SqlError | Schema.SchemaError>();
-
-  const nested = db.posts.findMany({ with: { author: { with: { posts: true } }, reviewer: true } });
-  expectTypeOf<Success<typeof nested>[number]["title"]>().toEqualTypeOf<string>();
-  expectTypeOf<Success<typeof nested>[number]["author"]["name"]>().toEqualTypeOf<string>();
-  expectTypeOf<Success<typeof nested>[number]["author"]["posts"]>().toEqualTypeOf<
-    ReadonlyArray<Post>
+  const allUsers = db.select().from(users);
+  expectTypeOf<Success<typeof allUsers>>().toEqualTypeOf<
+    ReadonlyArray<Table.Select<typeof users>>
   >();
-  expectTypeOf<Success<typeof nested>[number]["reviewer"]>().toEqualTypeOf<User | null>();
+  expectTypeOf<Failure<typeof allUsers>>().toEqualTypeOf<SqlError | EncodeError | DecodeError>();
+  // Bound to the client's connection: nothing left to provide.
+  expectTypeOf<Requires<typeof allUsers>>().toEqualTypeOf<never>();
 
-  // @ts-expect-error not a relation
-  db.posts.findMany({ with: { comments: true } });
-  // @ts-expect-error not a relation, one level down
-  db.posts.findMany({ with: { author: { with: { comments: true } } } });
+  const partial = db.select({ id: users.id, n: sql`1`.as(Schema.Number) }).from(users);
+  expectTypeOf<Success<typeof partial>>().toEqualTypeOf<
+    ReadonlyArray<{ readonly id: number; readonly n: number }>
+  >();
 
-  // Filters are typed by column
-  db.posts.findMany({ where: { views: Orm.gt(1), status: "published", reviewerId: null } });
-  // @ts-expect-error views is a number
-  db.posts.findMany({ where: { views: "many" } });
+  // where only accepts predicates over tables in the query
+  // @ts-expect-error posts is not in this query
+  db.select().from(users).where(eq(posts.id, 1));
+
+  // comparisons are typed against the column
+  // @ts-expect-error name is a string
+  db.select().from(users).where(eq(users.name, 1));
   // @ts-expect-error status is "draft" | "published"
-  db.posts.findMany({ where: { status: "archived" } });
-  // @ts-expect-error operators are typed too
-  db.posts.findMany({ where: { views: Orm.gt("1") } });
-  // @ts-expect-error authorId is not nullable
-  db.posts.findMany({ where: { authorId: null } });
-  // @ts-expect-error unknown column
-  db.posts.findMany({ where: { nope: 1 } });
-  // @ts-expect-error orderBy is by column
-  db.posts.findMany({ orderBy: { nope: "asc" } });
-  // Fragments get typed column identifiers
-  db.posts.findMany({ where: (c, sql) => sql`${c.views} > ${1}` });
-  // @ts-expect-error unknown column identifier
-  db.posts.findMany({ where: (c, sql) => sql`${c.nope} > ${1}` });
+  db.select().from(posts).where(eq(posts.status, "archived"));
+  // @ts-expect-error comparing columns of different types
+  db.select().from(posts).innerJoin(users, eq(posts.title, users.id));
 
-  // --- findFirst / findById ----------------------------------------------------
+  // orderBy / groupBy are scoped too
+  // @ts-expect-error posts is not in this query
+  db.select().from(users).orderBy(posts.id);
 
-  expectTypeOf<Success<ReturnType<typeof db.users.findFirst<{}>>>>().toEqualTypeOf<
-    Option.Option<User>
+  // Selecting a column from a table that is not joined: the query can be built,
+  // but it requires a service that can never be provided.
+  const missing = db.select({ title: posts.title }).from(users);
+  expectTypeOf<Requires<typeof missing>>().toEqualTypeOf<TableNotInQuery<"posts">>();
+  // @ts-expect-error not runnable
+  void (() => Effect.runPromise(missing));
+  // ...joining the table fixes it.
+  const fixed = missing.innerJoin(posts, eq(posts.authorId, users.id));
+  expectTypeOf<Requires<typeof fixed>>().toEqualTypeOf<never>();
+
+  // Joins
+  const joined = db.select().from(posts).innerJoin(users, eq(posts.authorId, users.id));
+  expectTypeOf<Success<typeof joined>[number]>().toEqualTypeOf<{
+    readonly posts: Table.Select<typeof posts>;
+    readonly users: Table.Select<typeof users>;
+  }>();
+
+  const left = db.select().from(users).leftJoin(posts, eq(posts.authorId, users.id));
+  expectTypeOf<Success<typeof left>[number]>().toEqualTypeOf<{
+    readonly users: Table.Select<typeof users>;
+    readonly posts: Table.Select<typeof posts> | null;
+  }>();
+
+  const leftFields = db
+    .select({
+      name: users.name,
+      title: posts.title,
+      posts: count(posts.id),
+      views: sum(posts.views),
+    })
+    .from(users)
+    .leftJoin(posts, eq(posts.authorId, users.id))
+    .groupBy(users.id);
+  expectTypeOf<Success<typeof leftFields>[number]>().toEqualTypeOf<{
+    readonly name: string;
+    readonly title: string | null; // outer join makes it nullable
+    readonly posts: number; // count is never null
+    readonly views: number | null; // sum over nothing is null
+  }>();
+
+  // @ts-expect-error joining the same table twice needs an alias
+  db.select().from(users).innerJoin(users, eq(users.id, users.id));
+
+  const reviewer = Table.alias(users, "reviewer");
+  const selfJoin = db
+    .select({ author: users.name, reviewer: reviewer.name })
+    .from(posts)
+    .innerJoin(users, eq(posts.authorId, users.id))
+    .leftJoin(reviewer, eq(posts.reviewerId, reviewer.id));
+  expectTypeOf<Success<typeof selfJoin>[number]>().toEqualTypeOf<{
+    readonly author: string;
+    readonly reviewer: string | null;
+  }>();
+  // @ts-expect-error the alias is a different table as far as scoping goes
+  db.select().from(users).where(eq(reviewer.id, 1));
+
+  // first / one
+  expectTypeOf<Success<ReturnType<typeof allUsers.first>>>().toEqualTypeOf<
+    Option.Option<Table.Select<typeof users>>
+  >();
+  expectTypeOf<Failure<ReturnType<typeof allUsers.one>>>().toEqualTypeOf<
+    SqlError | EncodeError | DecodeError | NotFoundError
   >();
 
-  const byId = db.users.findById(1, { with: { posts: true } });
-  expectTypeOf<Success<typeof byId>["posts"]>().toEqualTypeOf<ReadonlyArray<Post>>();
-  expectTypeOf<Failure<typeof byId>>().toEqualTypeOf<
-    SqlError | Schema.SchemaError | Cause.NoSuchElementError
-  >();
-  // @ts-expect-error the primary key is a number
-  db.users.findById("1");
+  // --- insert ----------------------------------------------------------------
 
-  // --- insert / update / delete ------------------------------------------------
+  const ins = db.insert(users).values({ name: "Ada", email: "a@b.c" });
+  // No returning: nothing to decode, so no DecodeError.
+  expectTypeOf<Success<typeof ins>>().toEqualTypeOf<void>();
+  expectTypeOf<Failure<typeof ins>>().toEqualTypeOf<SqlError | EncodeError>();
 
-  expectTypeOf<Success<ReturnType<typeof db.users.insert>>>().toEqualTypeOf<User>();
+  const insRet = ins.returning({ id: users.id });
+  expectTypeOf<Success<typeof insRet>>().toEqualTypeOf<ReadonlyArray<{ readonly id: number }>>();
+
   // @ts-expect-error email is required
-  db.users.insert({ name: "Ada" });
+  db.insert(users).values({ name: "Ada" });
   // @ts-expect-error wrong type
-  db.users.insert({ name: "Ada", email: "a@b.c", isAdmin: "yes" });
+  db.insert(users).values({ name: "Ada", email: "a@b.c", isAdmin: "yes" });
   // @ts-expect-error unknown column
-  db.users.insert({ name: "Ada", email: "a@b.c", nope: 1 });
+  db.insert(users).values({ name: "Ada", email: "a@b.c", nope: 1 });
   // @ts-expect-error json columns are typed by their schema
-  db.posts.insert({ authorId: 1, title: "t", meta: { tags: [1] } });
+  db.insert(posts).values({ authorId: 1, title: "t", meta: { tags: [1] } });
+  // @ts-expect-error returning only from the inserted table
+  ins.returning({ title: posts.title });
 
-  db.posts.update({ id: 1 }, { views: 2 });
-  db.posts.update(Orm.all, { views: 0 });
-  // @ts-expect-error a filter (or Orm.all) is required
-  db.posts.update({ views: 2 });
-  // @ts-expect-error wrong type in values
-  db.posts.update({ id: 1 }, { views: "many" });
-  // @ts-expect-error a filter (or Orm.all) is required
-  db.posts.delete();
+  // --- update / delete -------------------------------------------------------
+
+  // @ts-expect-error an update is not runnable until you choose rows
+  void (() => Effect.runPromise(db.update(users).set({ name: "x" })));
+  // @ts-expect-error same for delete
+  void (() => Effect.runPromise(db.deleteFrom(users)));
+
+  const upd = db
+    .update(posts)
+    .set({ views: sql`${posts.views} + 1`.as(Schema.Int) })
+    .where(gt(posts.views, 0));
+  expectTypeOf<Success<typeof upd>>().toEqualTypeOf<void>();
+  // @ts-expect-error wrong type in set
+  db.update(posts).set({ views: "many" });
+  // @ts-expect-error set expressions must be over the same table
+  db.update(posts).set({ title: users.name });
+  // @ts-expect-error where must be over the updated table
+  db.update(posts).set({ views: 1 }).where(eq(users.id, 1));
+
+  const del = db.deleteFrom(posts).where(isNull(posts.reviewerId)).returning();
+  expectTypeOf<Success<typeof del>>().toEqualTypeOf<ReadonlyArray<Table.Select<typeof posts>>>();
+
+  // --- declared databases ----------------------------------------------------
+
+  // A client only accepts its own database's tables...
+  // @ts-expect-error events belongs to the analytics database
+  db.insert(events);
+  // @ts-expect-error ...in every builder
+  db.select().from(events);
+  // @ts-expect-error ...including joins
+  db.select().from(users).innerJoin(events, eq(events.id, users.id));
+  // @ts-expect-error
+  db.update(events);
+  // @ts-expect-error
+  db.deleteFrom(events);
+  // @ts-expect-error and the other way round
+  metrics.select().from(users);
+
+  // Aliases of a declared table are fine.
+  db.select().from(Table.alias(users, "u"));
+  const counted = metrics.select({ n: count() }).from(events);
+  expectTypeOf<Success<typeof counted>>().toEqualTypeOf<ReadonlyArray<{ readonly n: number }>>();
 };

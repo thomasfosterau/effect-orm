@@ -6,8 +6,8 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { Orm, Table } from "@effect-orm/core";
-import { Column, Ddl, layer } from "../src/index.ts";
+import { Client, count, Database, desc, eq, gt, sql, Table } from "@effect-orm/core";
+import { Column, layer, Migrator } from "../src/index.ts";
 
 // --- Schema ----------------------------------------------------------------
 
@@ -31,18 +31,12 @@ const posts = Table.make("posts", {
 
 export type User = Table.Select<typeof users>;
 
-// --- The database service, generated from schema + relations -----------------
+// --- The database, and a service holding its client ---------------------------
 
-const makeDb = Orm.make(
-  { users, posts },
-  {
-    users: (r) => ({ posts: r.many("posts", { from: "id", to: "authorId" }) }),
-    posts: (r) => ({ author: r.one("users", { from: "authorId", to: "id" }) }),
-  },
-);
+const app = Database.make("app", { users, posts });
 
-class Db extends Context.Service<Db, Effect.Success<typeof makeDb>>()("app/Db") {
-  static readonly layer = Layer.effect(Db, makeDb);
+class Db extends Context.Service<Db, Client.Client<typeof app>>()("example/Db") {
+  static readonly layer = Layer.effect(Db, Client.make(app));
 }
 
 // --- Program ---------------------------------------------------------------
@@ -50,51 +44,54 @@ class Db extends Context.Service<Db, Effect.Success<typeof makeDb>>()("app/Db") 
 const program = Effect.gen(function* () {
   const db = yield* Db;
 
-  // Derived Schemas validate untrusted input before it reaches the table.
-  // (`toType` drops the database encoding: validate the shape your code sees.)
-  const NewUser = Schema.toType(Table.insertSchema(users));
-  const body = yield* Schema.decodeUnknownEffect(NewUser)({
-    name: "Ada",
-    email: "ada@example.com",
-    isAdmin: true,
-  });
-  const ada = yield* db.users.insert(body);
+  const [ada, bob] = yield* db
+    .insert(users)
+    .values([
+      { name: "Ada", email: "ada@example.com", isAdmin: true },
+      { name: "Bob", email: "bob@example.com" },
+    ])
+    .returning();
 
-  yield* db.posts.insertMany([
-    { authorId: ada.id, title: "Effect all the things", tags: ["effect"] },
-    { authorId: ada.id, title: "Drizzle, but Effect", views: 10 },
+  yield* db.insert(posts).values([
+    { authorId: ada!.id, title: "Notes on the Analytical Engine", tags: ["math"], views: 120 },
+    { authorId: ada!.id, title: "On Bernoulli numbers", views: 30 },
+    { authorId: bob!.id, title: "Hello", views: 3 },
   ]);
 
-  const feed = yield* db.posts.findMany({
-    where: { views: Orm.gte(0) },
-    orderBy: { views: "desc" },
-    with: { author: true },
-  });
-  yield* Console.log(feed.map((p) => `${p.title} by ${p.author.name} (${p.views} views)`));
+  const popular = yield* db
+    .select({ title: posts.title, author: users.name, views: posts.views })
+    .from(posts)
+    .innerJoin(users, eq(posts.authorId, users.id))
+    .where(gt(posts.views, 10))
+    .orderBy(desc(posts.views));
+  yield* Console.log("popular:", popular);
 
-  // Anything else: the sql tag, with typed column identifiers, decoded as rows.
-  const popular = yield* db.posts.query(
-    (c, sql) => sql`SELECT * FROM ${c.$table} WHERE ${c.views} * 2 > ${5}`,
-  );
-  yield* Console.log(popular.map((p) => p.title));
+  const perAuthor = yield* db
+    .select({ author: users.name, posts: count(posts.id) })
+    .from(users)
+    .leftJoin(posts, eq(posts.authorId, users.id))
+    .groupBy(users.id);
+  yield* Console.log("posts per author:", perAuthor);
 
-  // Concurrent lookups are batched into one query by SqlResolver.
-  const [a, b] = yield* Effect.all([db.users.findById(ada.id), db.users.findById(ada.id)], {
-    concurrency: 2,
-  });
-  yield* Console.log(a.name === b.name);
+  yield* db
+    .update(posts)
+    .set({ views: sql`${posts.views} + 1`.as(Schema.Int) })
+    .where(eq(posts.authorId, bob!.id));
 
-  // Typed errors straight from effect/sql.
-  yield* db.users
-    .insert({ name: "Imposter", email: "ada@example.com" })
-    .pipe(Effect.catchTag("SqlError", (e) => Console.log(`Rejected: ${e.reason._tag}`)));
+  // Typed constraint errors from effect/sql.
+  yield* db
+    .insert(users)
+    .values({ name: "Ada again", email: "ada@example.com" })
+    .pipe(Effect.catchTag("SqlError", (e) => Console.log("insert failed:", e.reason._tag)));
 });
 
-const SqlLive = layer({ filename: ":memory:" });
+const main = Effect.gen(function* () {
+  const applied = yield* Migrator.apply(app);
+  yield* Console.log(`migrated "${applied.database}":`, applied.statements.length, "statements");
+  yield* program.pipe(Effect.provide(Db.layer));
+});
 
-void Effect.runPromise(
-  Effect.gen(function* () {
-    yield* Ddl.create(users, posts);
-    yield* program.pipe(Effect.provide(Db.layer));
-  }).pipe(Effect.provide(SqlLive)),
-);
+Effect.runPromise(main.pipe(Effect.provide(layer({ filename: ":memory:" })))).catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});

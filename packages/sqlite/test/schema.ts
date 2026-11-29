@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { Orm, Table } from "@effect-orm/core";
+import { Database, Table } from "@effect-orm/core";
 import { Column } from "../src/index.ts";
 
 export const users = Table.make("users", {
@@ -31,16 +31,13 @@ export const posts = Table.make("posts", {
     .references(() => users.id),
 });
 
-export const makeDb = Orm.make(
-  { users, posts },
-  {
-    users: (r) => ({
-      posts: r.many("posts", { from: "id", to: "authorId" }),
-      reviews: r.many("posts", { from: "id", to: "reviewerId" }),
-    }),
-    posts: (r) => ({
-      author: r.one("users", { from: "authorId", to: "id" }),
-      reviewer: r.one("users", { from: "reviewerId", to: "id" }),
-    }),
-  },
-);
+export const app = Database.make("app", { users, posts });
+
+/** A second database, to check that clients keep their tables apart. */
+export const events = Table.make("events", {
+  id: Column.integer().autoIncrement(),
+  name: Column.text(),
+  at: Column.timestamp().defaultFn(Column.now),
+});
+
+export const analytics = Database.make("analytics", { events });

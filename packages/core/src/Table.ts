@@ -1,22 +1,19 @@
 /**
- * Table definitions:
+ * Table definitions, in the style of Drizzle's `sqliteTable`:
  *
  *     const users = Table.make("users", {
  *       id: Column.integer().autoIncrement(),
  *       name: Column.text(),
- *       createdAt: Column.timestamp().named("created_at")
+ *       bio: Column.text().nullable()
  *     })
  *
- *     Table.Select<typeof users>  // { readonly id: number; readonly name: string; readonly createdAt: DateTime.Utc }
- *     Table.selectSchema(users)   // the same row as an Effect Schema whose Encoded side is the
- *                                 // database row: { id: number; name: string; created_at: number }
- *
- * Because the derived schemas rename keys with `Schema.encodeKeys`, rows from
- * `SELECT *` decode directly and encoded inserts can go straight into
- * `sql.insert(...)`: no mapping layer.
+ *     users.name                 // Column<"users", ...>, also an Expr<string, "users">
+ *     Table.Select<typeof users> // { readonly id: number; readonly name: string; readonly bio: string | null }
+ *     Table.selectSchema(users)  // the same row, as an Effect Schema
  */
 import * as Schema from "effect/Schema";
-import type { AnyCodec, AnyColumnBuilder, ColumnBuilder, ColumnConfig } from "./Column.ts";
+import type { AnyColumnBuilder, ColumnBuilder, ColumnConfig } from "./Column.ts";
+import { type AnyCodec, type Expr, ExprTypeId, type ExprType } from "./Expr.ts";
 
 export const TableTypeId: unique symbol = Symbol.for("effect-orm/Table");
 export type TableTypeId = typeof TableTypeId;
@@ -33,16 +30,16 @@ export interface Column<
   out NotNull extends boolean,
   out HasDefault extends boolean,
   out PrimaryKey extends boolean = false,
-> {
+> extends Expr<NotNull extends true ? S["Type"] : S["Type"] | null, TName> {
   readonly _tag: "Column";
   /** The property key in the table definition. */
   readonly key: string;
   /** The column name in the database. */
   readonly name: string;
+  /** The table name, or alias, this column is bound to. */
   readonly table: TName;
   /** The column's codec, without nullability. */
   readonly codec: S;
-  /** The codec including nullability. */
   readonly schema: NotNull extends true ? S : Schema.NullOr<S>;
   readonly config: ColumnConfig;
   readonly _NotNull: NotNull;
@@ -53,29 +50,30 @@ export interface Column<
 export type AnyColumn = Column<string, AnyCodec, boolean, boolean, boolean>;
 
 /** The decoded type of a column, including `null` for nullable columns. */
-export type ColumnType<C> =
-  C extends Column<any, infer S, infer NN, any, any>
-    ? NN extends true
-      ? S["Type"]
-      : S["Type"] | null
-    : never;
+export type ColumnType<C> = C extends Expr<infer T, any> ? T : never;
 
 // ---------------------------------------------------------------------------
 // Tables
 // ---------------------------------------------------------------------------
 
-export interface TableMeta<Name extends string, Cols> {
+export interface TableMeta<Name extends string, Cols, SqlName extends string = Name> {
+  /** The name used to qualify columns: the table name, or its alias. */
   readonly name: Name;
+  /** The table's real name in the database (the same for an alias). */
+  readonly sqlName: SqlName;
   readonly columns: Cols;
 }
 
-export type Table<Name extends string, Cols> = Cols & {
-  readonly [TableTypeId]: TableMeta<Name, Cols>;
+export type Table<Name extends string, Cols, SqlName extends string = Name> = Cols & {
+  readonly [TableTypeId]: TableMeta<Name, Cols, SqlName>;
 };
 
 export interface AnyTable {
-  readonly [TableTypeId]: TableMeta<string, Record<string, AnyColumn>>;
+  readonly [TableTypeId]: TableMeta<string, Record<string, AnyColumn>, string>;
 }
+
+/** The real table name, which an alias shares with its table. */
+export type SqlName<T extends AnyTable> = T[TableTypeId]["sqlName"];
 
 export type Name<T extends AnyTable> = T[TableTypeId]["name"];
 export type Columns<T extends AnyTable> = T[TableTypeId]["columns"];
@@ -90,35 +88,66 @@ type BindColumns<TName extends string, B> = {
     : never;
 };
 
+type RebindColumns<TName extends string, Cols> = {
+  readonly [K in keyof Cols]: Cols[K] extends Column<any, infer S, infer NN, infer HD, infer PK>
+    ? Column<TName, S, NN, HD, PK>
+    : never;
+};
+
+const phantom = {} as Expr<any, any>[ExprTypeId];
+
+const bindColumn = (
+  table: string,
+  key: string,
+  schema: AnyCodec,
+  config: ColumnConfig,
+): AnyColumn => {
+  const name = config.name ?? key;
+  return {
+    [ExprTypeId]: phantom,
+    _tag: "Column",
+    node: { _tag: "Column", table, name },
+    propagatesNull: true,
+    key,
+    name,
+    table,
+    codec: schema,
+    schema: config.notNull ? schema : Schema.NullOr(schema),
+    config,
+  } as unknown as AnyColumn;
+};
+
+const build = (
+  name: string,
+  sqlName: string,
+  defs: Record<string, { schema: AnyCodec; config: ColumnConfig }>,
+) => {
+  const columns: Record<string, AnyColumn> = {};
+  for (const [key, def] of Object.entries(defs))
+    columns[key] = bindColumn(name, key, def.schema, def.config);
+  return { ...columns, [TableTypeId]: { name, sqlName, columns } };
+};
+
 export const make = <const TName extends string, const B extends Record<string, AnyColumnBuilder>>(
   name: TName,
   columns: B,
-): Table<TName, BindColumns<TName, B>> => {
-  const bound: Record<string, AnyColumn> = {};
-  for (const [key, builder] of Object.entries(columns)) {
-    const config = builder.config;
-    bound[key] = {
-      _tag: "Column",
-      key,
-      name: config.name ?? key,
-      table: name,
-      codec: builder.schema,
-      schema: config.notNull ? builder.schema : Schema.NullOr(builder.schema),
-      config,
-    } as unknown as AnyColumn;
-  }
-  return { ...bound, [TableTypeId]: { name, columns: bound } } as any;
-};
+): Table<TName, BindColumns<TName, B>> => build(name, name, columns) as any;
 
-/** The key of the primary key column (`never` if there is none). */
-export type PrimaryKey<T extends AnyTable> = {
-  [K in keyof Columns<T>]: Columns<T>[K] extends Column<any, any, any, any, true> ? K : never;
-}[keyof Columns<T>];
-
-/** The primary key column, if the table has exactly one. */
-export const primaryKey = (table: AnyTable): AnyColumn | undefined => {
-  const pks = Object.values(meta(table).columns).filter((c) => c.config.primaryKey);
-  return pks.length === 1 ? pks[0] : undefined;
+/**
+ * Re-bind a table under another name, for self joins:
+ *
+ *     const author = Table.alias(users, "author")
+ *     // FROM "users" AS "author"; author.id is Expr<number, "author">
+ */
+export const alias = <T extends AnyTable, const A extends string>(
+  table: T,
+  alias: A,
+): Table<A, RebindColumns<A, Columns<T>>, SqlName<T>> => {
+  const m = meta(table);
+  const defs: Record<string, { schema: AnyCodec; config: ColumnConfig }> = {};
+  for (const [key, col] of Object.entries(m.columns))
+    defs[key] = { schema: col.codec, config: col.config };
+  return build(alias, m.sqlName, defs) as any;
 };
 
 // ---------------------------------------------------------------------------
@@ -127,6 +156,7 @@ export const primaryKey = (table: AnyTable): AnyColumn | undefined => {
 
 type IsOptionalOnInsert<C> =
   C extends Column<any, any, infer NN, infer HD, any> ? (NN extends true ? HD : true) : never;
+
 type OptionalInsertKeys<Cols> = {
   [K in keyof Cols]: IsOptionalOnInsert<Cols[K]> extends true ? K : never;
 }[keyof Cols];
@@ -134,45 +164,53 @@ type RequiredInsertKeys<Cols> = Exclude<keyof Cols, OptionalInsertKeys<Cols>>;
 
 /** A decoded row. */
 export type Select<T extends AnyTable> = Simplify<{
-  readonly [K in keyof Columns<T>]: ColumnType<Columns<T>[K]>;
+  readonly [K in keyof Columns<T>]: ExprType<Columns<T>[K]>;
 }>;
 
-/** An insert payload: defaulted and nullable columns are optional. */
+/** What `insert(table).values(...)` accepts: defaulted and nullable columns are optional. */
 export type Insert<T extends AnyTable> = Simplify<
-  { readonly [K in RequiredInsertKeys<Columns<T>>]: ColumnType<Columns<T>[K]> } & {
-    readonly [K in OptionalInsertKeys<Columns<T>>]?: ColumnType<Columns<T>[K]>;
+  { readonly [K in RequiredInsertKeys<Columns<T>>]: ExprType<Columns<T>[K]> } & {
+    readonly [K in OptionalInsertKeys<Columns<T>>]?: ExprType<Columns<T>[K]>;
   }
 >;
 
-/** A partial update payload. */
-export type Update<T extends AnyTable> = Simplify<{
-  readonly [K in keyof Columns<T>]?: ColumnType<Columns<T>[K]>;
-}>;
+/** What `update(table).set(...)` accepts: a value, or an expression over the same table. */
+export type Update<T extends AnyTable> = {
+  readonly [K in keyof Columns<T>]?:
+    | ExprType<Columns<T>[K]>
+    | Expr<ExprType<Columns<T>[K]>, Name<T>>;
+};
 
 // ---------------------------------------------------------------------------
 // Derived Effect Schemas (the drizzle-zod idea, but native)
 // ---------------------------------------------------------------------------
 
-type SchemaOf<C> = C extends { readonly schema: infer S extends AnyCodec } ? S : never;
-type ColumnNames<Cols> = {
-  readonly [K in keyof Cols]: Cols[K] extends { readonly name: infer N } ? N : never;
+type SelectFields<Cols> = {
+  readonly [K in keyof Cols]: Cols[K] extends { readonly schema: infer S extends AnyCodec }
+    ? S
+    : never;
 };
-
-type SelectFields<Cols> = { readonly [K in keyof Cols]: SchemaOf<Cols[K]> };
 type InsertFields<Cols> = {
-  readonly [K in keyof Cols]: IsOptionalOnInsert<Cols[K]> extends true
-    ? Schema.optionalKey<SchemaOf<Cols[K]>>
-    : SchemaOf<Cols[K]>;
+  readonly [K in keyof Cols]: Cols[K] extends { readonly schema: infer S extends AnyCodec }
+    ? IsOptionalOnInsert<Cols[K]> extends true
+      ? Schema.optionalKey<S>
+      : S
+    : never;
 };
-type UpdateFields<Cols> = { readonly [K in keyof Cols]: Schema.optionalKey<SchemaOf<Cols[K]>> };
+type UpdateFields<Cols> = {
+  readonly [K in keyof Cols]: Cols[K] extends { readonly schema: infer S extends AnyCodec }
+    ? Schema.optionalKey<S>
+    : never;
+};
 
-/** A struct whose decoded keys are property keys and whose encoded keys are column names. */
-export type RowSchema<Fields extends Schema.Struct.Fields> = Schema.Codec<
-  Schema.Struct<Fields>["Type"],
-  any,
-  never,
-  never
->;
+const mapColumns = (
+  table: AnyTable,
+  f: (c: AnyColumn) => Schema.Top,
+): Record<string, Schema.Top> => {
+  const out: Record<string, Schema.Top> = {};
+  for (const [k, c] of Object.entries(meta(table).columns)) out[k] = f(c);
+  return out;
+};
 
 const isOptionalOnInsert = (c: AnyColumn) =>
   !c.config.notNull ||
@@ -181,31 +219,31 @@ const isOptionalOnInsert = (c: AnyColumn) =>
   c.config.defaultSql !== undefined ||
   c.config.defaultFn !== undefined;
 
-const struct = (table: AnyTable, f: (c: AnyColumn) => Schema.Top): AnyCodec => {
-  const fields: Record<string, Schema.Top> = {};
-  const names: Record<string, string> = {};
-  for (const [k, c] of Object.entries(meta(table).columns)) {
-    fields[k] = f(c);
-    if (c.name !== k) names[k] = c.name;
-  }
-  return Schema.Struct(fields).pipe(Schema.encodeKeys(names)) as unknown as AnyCodec;
-};
+/** The decoded row as a Schema. Its `Encoded` side is the driver row. */
+export const selectSchema = <T extends AnyTable>(
+  table: T,
+): Schema.Struct<SelectFields<Columns<T>>> =>
+  Schema.Struct(mapColumns(table, (c) => c.schema)) as any;
 
-/** The decoded row. Its `Encoded` side is the database row, keyed by column name. */
-export const selectSchema = <T extends AnyTable>(table: T): RowSchema<SelectFields<Columns<T>>> =>
-  struct(table, (c) => c.schema);
+/** The insert payload as a Schema, e.g. to validate an HTTP request body. */
+export const insertSchema = <T extends AnyTable>(
+  table: T,
+): Schema.Struct<InsertFields<Columns<T>>> =>
+  Schema.Struct(
+    mapColumns(table, (c) => (isOptionalOnInsert(c) ? Schema.optionalKey(c.schema) : c.schema)),
+  ) as any;
 
-/** The insert payload, e.g. to validate an HTTP request body. */
-export const insertSchema = <T extends AnyTable>(table: T): RowSchema<InsertFields<Columns<T>>> =>
-  struct(table, (c) => (isOptionalOnInsert(c) ? Schema.optionalKey(c.schema) : c.schema));
+/** A partial update payload as a Schema. */
+export const updateSchema = <T extends AnyTable>(
+  table: T,
+): Schema.Struct<UpdateFields<Columns<T>>> =>
+  Schema.Struct(mapColumns(table, (c) => Schema.optionalKey(c.schema))) as any;
 
-/** A partial update payload. */
-export const updateSchema = <T extends AnyTable>(table: T): RowSchema<UpdateFields<Columns<T>>> =>
-  struct(table, (c) => Schema.optionalKey(c.schema));
+/** @internal */
+export const columnIsOptionalOnInsert = isOptionalOnInsert;
 
-/** Column names keyed by property, e.g. `{ createdAt: "created_at" }`. */
-export const columnNames = <T extends AnyTable>(table: T): ColumnNames<Columns<T>> => {
-  const out: Record<string, string> = {};
-  for (const [k, c] of Object.entries(meta(table).columns)) out[k] = c.name;
-  return out as any;
+/** The primary key column, if the table has exactly one. */
+export const primaryKey = (table: AnyTable): AnyColumn | undefined => {
+  const pks = Object.values(meta(table).columns).filter((c) => c.config.primaryKey);
+  return pks.length === 1 ? pks[0] : undefined;
 };

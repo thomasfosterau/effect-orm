@@ -5,5 +5,5 @@ import { SqliteClient } from "@effect/sql-sqlite-node";
 
 export { SqliteClient };
 
-/** A `SqlClient` layer for `Orm.make`, backed by `node:sqlite`. */
+/** A `SqlClient` layer for `Client.make`, backed by `node:sqlite`. */
 export const layer = SqliteClient.layer;
