@@ -1,6 +1,8 @@
 # effect-orm (prototype)
 
-A Drizzle-shaped ORM built from Effect's own parts. It targets **Effect 4** (`effect@4.1.x`), where `effect/sql` is part of core.
+An Effect-native take on Drizzle's schema layer for **Effect 4** (`effect@4.1.x`). You define tables and relations, and `Orm.make` generates a typed data-access API.
+
+There is no SQL query builder. Statements are written with `effect/sql`'s own `sql` tag, rows go through Effect Schemas derived from your tables, and `SqlResolver` takes care of batching.
 
 ```ts
 const users = Table.make("users", {
@@ -15,77 +17,83 @@ const posts = Table.make("posts", {
   id: Column.integer().autoIncrement(),
   authorId: Column.integer().named("author_id").references(() => users.id),
   title: Column.text(),
-  tags: Column.json(Schema.Array(Schema.String)).default([])
+  views: Column.integer().default(0)
 })
+
+const makeDb = Orm.make({ users, posts }, {
+  users: (r) => ({ posts: r.many("posts", { from: "id", to: "authorId" }) }),
+  posts: (r) => ({ author: r.one("users", { from: "authorId", to: "id" }) })
+})
+
+class Db extends Context.Service<Db, Effect.Success<typeof makeDb>>()("app/Db") {
+  static readonly layer = Layer.effect(Db, makeDb) // requires SqlClient
+}
 
 const program = Effect.gen(function*() {
-  const [ada] = yield* insert(users).values({ name: "Ada", email: "ada@example.com" }).returning()
+  const db = yield* Db
+  const ada = yield* db.users.insert({ name: "Ada", email: "ada@example.com" })
 
-  const feed = yield* select({ title: posts.title, author: users.name })
-    .from(posts)
-    .leftJoin(users, eq(posts.authorId, users.id))
-    .where(gt(posts.views, 0))
-  //    ^? ReadonlyArray<{ readonly title: string; readonly author: string | null }>
+  const feed = yield* db.posts.findMany({
+    where: { views: Orm.gt(10) },
+    orderBy: { views: "desc" },
+    with: { author: { with: { posts: true } } }
+  })
+  // ReadonlyArray<Post & { author: User & { posts: ReadonlyArray<Post> } }>
+
+  const popular = yield* db.posts.query((c, sql) =>
+    sql`SELECT * FROM ${c.$table} WHERE ${c.views} * 2 > ${5}`
+  ) // ReadonlyArray<Post>
 })
-
-program.pipe(
-  Effect.provide(Database.layer().pipe(Layer.provide(SqliteClient.layer({ filename: "app.db" }))))
-)
 ```
 
-`npm run check` type checks everything, including the type tests. `npm test` runs them against in-memory SQLite. `npm run example` runs `examples/basic.ts`.
+`npm run check` type checks everything, including the type tests. `npm test` runs 22 tests against in-memory SQLite. `npm run example` runs `examples/basic.ts`.
 
-## What Effect brings
+## How it leans on Effect
 
-| Concern | Drizzle | Here |
-| --- | --- | --- |
-| Column types | Hand-written TS types plus mappers | One Effect `Schema` codec per column. `Type` is what your code sees, `Encoded` is what the driver stores. `boolean()` is `BooleanFromBit`, `timestamp()` is `DateTimeUtcFromMillis`, `json(S)` is `fromJsonString(S)`, `custom(sqlType, anyCodec)` covers everything else. |
-| Validation | `drizzle-zod` | `Table.selectSchema / insertSchema / updateSchema` derive real Effect Schemas from the table, with the encoded side included. |
-| Running a query | `await` a thenable | Every finished builder **is an `Effect`** (`Effectable.Class`), so you `yield*` it, or retry, time out, race or trace it like any other effect. |
-| Errors | Thrown | Typed and precise: `SqlError` (with structured reasons such as `UniqueViolation`), `EncodeError` when a parameter fails its column schema, `DecodeError` when a row doesn't match, `NotFoundError` from `.one()`. An insert without `returning` can't fail with `DecodeError`, and the types say so. |
-| Connection | A `db` object you pass around | A `Database` service in context, layered on `SqlClient`, so any `effect/sql` driver works and the database shows up in each effect's `R`. |
-| Transactions | `db.transaction(tx => …)` | `Database.transaction(effect)`, which delegates to `SqlClient.withTransaction`. Nested calls become savepoints, and you get no `tx` handle to thread through. |
-| Tracing | n/a | Each query runs in an `effect-orm.<op>` span annotated with `db.query.text`. |
+| Piece | What does the work |
+| --- | --- |
+| Column types | One `Schema` codec per column. `boolean()` is `BooleanFromBit`, `timestamp()` is `DateTimeUtcFromMillis`, `json(S)` is `fromJsonString(S)`, and `custom(sqlType, codec)` covers anything else. |
+| Row mapping | `Table.selectSchema / insertSchema / updateSchema` are `Struct`s piped through `Schema.encodeKeys`. Their Encoded side is the actual database row (`created_at`, `0/1`, JSON text), so `SELECT *` decodes directly and encoded inserts go straight into `sql.insert(...)`. `Schema.toType(Table.insertSchema(users))` validates request bodies. |
+| SQL | The `sql` tag and its helpers: `sql.insert(...).returning("*")`, `sql.update`, `sql.in`, `sql.and`, `sql.csv`, and identifiers. Dialect handling comes from the driver. |
+| Lookups by id | `SqlResolver.findById`. Concurrent `findById` calls collapse into a single `WHERE id IN (...)` query, and a test asserts exactly one query. |
+| Relations | Each `with` level is one `WHERE fk IN (...)` query, with no N+1. Children are grouped by `Equal` in a `MutableHashMap`. |
+| Errors | The library's own types: `SqlError` (with reasons like `UniqueViolation`), `Schema.SchemaError` for bad input or bad rows, and `Cause.NoSuchElementError` from `findById`. |
+| Transactions | `db.transaction(effect)` is `SqlClient.withTransaction`, so nested calls become savepoints. |
+| Tracing | Each call runs in a `<table>.<operation>` span, with the driver's spans underneath. |
 
-## Type-level guarantees
+## What the types catch
 
-All of these are asserted in `test/types.test.ts` using `@ts-expect-error` and `expectTypeOf`:
+All of these are asserted in `test/types.test.ts`, either with `@ts-expect-error` or `expectTypeOf`:
 
-- **Scoping.** `where`, `orderBy`, `groupBy`, `having` and join conditions accept only expressions over tables already in the query. Every `Expr<T, Tables>` carries the set of tables it references.
-- **Selecting from a table that isn't joined.** `select({ title: posts.title }).from(users)` still builds, because Drizzle's select-first order means TypeScript can't know the joins yet. Its requirements become `Database | TableNotInQuery<"posts">`, which nothing can provide, so the query can't run until you join `posts`.
-- **Outer-join nullability.** `leftJoin` makes the joined table's fields `T | null`, and a whole-table field becomes `Row | null`. Aggregates opt out: `count` stays `number`, and `sum` is `number | null` because SQL says so.
-- **Self joins** need `Table.alias(users, "reviewer")`. Joining the same table twice fails with a readable message.
-- **Operands.** `eq(users.name, 1)` and `eq(posts.status, "archived")` are rejected (status is a `literals([...])` column), and so is comparing columns of different types.
-- **Inserts.** Nullable and defaulted columns are optional, unknown keys are rejected, and JSON columns are typed by their schema.
-- **Foreign keys.** `.references(() => users.id)` must point at a column with the same decoded type.
-- **No accidental full-table writes.** `update(t).set(...)` and `deleteFrom(t)` aren't effects until you call `.where(...)` or an explicit `.all()`.
-- **`returning({...})`** only accepts columns of the table being written.
+- **Relations.** The target table must be registered. `from` must be a column of the owning table. `to` must be a column of the target with the same decoded type. A `one` over a nullable FK yields `Row | null`.
+- **`with`.** Only declared relations are accepted, at any depth, and the result type nests accordingly: `many` produces `ReadonlyArray<Row>`, `one` produces `Row` or `Row | null`.
+- **Filters.** Values are typed per column. `null` is only allowed on nullable columns, and operators (`Orm.gt`, `inArray`, `like`, …) are typed too. Unknown columns are rejected in `where` and `orderBy`. Fragment filters get typed column identifiers, so `c.nope` is an error.
+- **Inserts.** Defaulted and nullable columns are optional, required columns are enforced, unknown keys are rejected, and JSON columns are typed by their schema.
+- **Ids.** `findById` takes the primary key's type.
+- **No accidental full-table writes.** `update` and `delete` require a filter, or an explicit `Orm.all`. An empty filter object is a defect at runtime.
 
 ## Layout
 
 ```
-src/Column.ts    column builders (SQLite storage classes) over Schema codecs
-src/Table.ts     Table.make / alias, row types, derived Schemas
-src/Expr.ts      typed expression AST, operators, aggregates, sql`` tag
-src/Query.ts     select / insert / update / deleteFrom builders (Effects)
-src/Database.ts  Database service, layer, transaction, typed errors, execution
-src/Dialect.ts   SQL rendering (sqlite + postgres placeholders)
-src/Ddl.ts       CREATE TABLE from definitions
+src/Column.ts     column builders (SQLite storage classes) over Schema codecs
+src/Table.ts      Table.make, row types, derived Schemas (encodeKeys)
+src/Relations.ts  one / many relation builders and their types
+src/Orm.ts        Orm.make: the generated repositories
+src/Ddl.ts        CREATE TABLE from definitions
 ```
 
-## Design choices worth arguing about
+## Design notes
 
-- **Columns are NOT NULL by default**, the reverse of Drizzle. Use `.nullable()` to allow nulls. It's the safer default when the type is derived.
-- **Parameters are encoded at execution time**, inside the effect, rather than while the query is built. Building stays pure, and encoding failures land in the error channel as `EncodeError`.
-- **Selected columns are aliased by position** (`c0`, `c1`, …) and reshaped before decoding. That keeps nested and joined selections unambiguous, and it makes left-join nulls detectable per table.
-- **SQLite has no `DEFAULT` inside `VALUES`.** A multi-row insert where only some rows set a column fills the gaps from the column's typed default or its SQL default, or with `NULL`.
-- **The `TableNotInQuery` requirement trick** keeps Drizzle's `select(...).from(...)` order. The alternative is Kysely's `selectFrom(t).select(...)`, which can reject the mistake at the call site with a nicer error. It would be cheap to offer both.
+- **Columns are NOT NULL by default**, the reverse of Drizzle. Use `.nullable()` to allow nulls.
+- **Relations are declared per owning table** as `(r) => ({ ... })`, so `from` columns autocomplete against that table.
+- **Inserts and SQL defaults.** SQLite has no `DEFAULT` inside `VALUES`. Defaults the application knows about (`.default(v)`, `.defaultFn`, `null`) are filled in before encoding. Rows that still rely on SQL defaults (autoincrement, `.defaultSql`) are inserted in groups by shape.
+- **Relation filters.** Nested `with` accepts `where`, `orderBy` and `with`, but not a per-parent `limit`. That needs window functions and is left for later.
+- **The earlier Drizzle-style builder** (`select().from().where(eq(...))`) is in this branch's first commit, in case parts of it are worth keeping.
 
-## Not done yet (natural next steps)
+## Next steps
 
-1. **Relational queries.** A `relations()` DSL with `findMany({ with: { posts: true } })` that compiles to JSON aggregation, decoded by composed Schemas.
-2. **A Postgres column set** (`pg-core`: `uuid`, `timestamptz`, `jsonb`, arrays, enums) and a test run against PGlite. The dialect layer is in place, and only SQLite columns exist today.
-3. **Migrations.** Diff table definitions against a snapshot to generate files for `effect/sql/Migrator`.
-4. **Subqueries and CTEs** as typed `Expr`s, `exists`, `union`, window functions.
-5. **Prepared or cached statements**, plus streaming selects via `SqlClient` streams.
-6. **Model integration.** Bridge to `effect/sql/SqlModel` and `SqlResolver` for request batching (N+1-free `findById`).
+1. Per-parent `limit` on relations, plus `columns` selection, i.e. partial rows typed by `Pick`.
+2. A Postgres column set (`uuid`, `timestamptz`, `jsonb`, arrays, enums) and a test run against PGlite. Nothing in `Orm.ts` is SQLite-specific except the grouped insert.
+3. Migrations: diff the definitions against a snapshot and generate files for `effect/sql/Migrator`.
+4. Resolver-backed relation loaders, so separate `findById(..., { with })` calls also share batches.
+5. Integration with `effect/sql/SqlModel` and HttpApi, e.g. deriving endpoints' payload schemas from tables.

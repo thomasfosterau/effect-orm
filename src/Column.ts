@@ -13,7 +13,17 @@
  */
 import * as DateTime from "effect/DateTime"
 import * as Schema from "effect/Schema"
-import type { AnyCodec, Expr } from "./Expr.ts"
+
+/** A codec with no service requirements. */
+export type AnyCodec = Schema.Codec<any, any, never, never>
+
+/** Anything that looks like a column with decoded type `T` (used by `references`). */
+export interface ColumnRef<out T> {
+  readonly _tag: "Column"
+  readonly table: string
+  readonly name: string
+  readonly codec: Schema.Codec<T, any, never, never>
+}
 
 export interface ColumnConfig {
   readonly sqlType: string
@@ -28,68 +38,70 @@ export interface ColumnConfig {
   readonly defaultSql: string | undefined
   /** Application side default, evaluated for every inserted row. */
   readonly defaultFn: (() => unknown) | undefined
-  readonly references: (() => Expr<any, string>) | undefined
+  readonly references: (() => ColumnRef<unknown>) | undefined
 }
 
 export class ColumnBuilder<
   out S extends AnyCodec,
   out NotNull extends boolean = true,
-  out HasDefault extends boolean = false
+  out HasDefault extends boolean = false,
+  out PrimaryKey extends boolean = false
 > {
   declare readonly _NotNull: NotNull
   declare readonly _HasDefault: HasDefault
+  declare readonly _PrimaryKey: PrimaryKey
 
   constructor(readonly schema: S, readonly config: ColumnConfig) {}
 
-  private with<N extends boolean, D extends boolean>(patch: Partial<ColumnConfig>): ColumnBuilder<S, N, D> {
+  private with<N extends boolean, D extends boolean, P extends boolean>(patch: Partial<ColumnConfig>): ColumnBuilder<S, N, D, P> {
     return new ColumnBuilder(this.schema, { ...this.config, ...patch })
   }
 
   /** Override the database column name (defaults to the property key). */
-  named(name: string): ColumnBuilder<S, NotNull, HasDefault> {
+  named(name: string): ColumnBuilder<S, NotNull, HasDefault, PrimaryKey> {
     return this.with({ name })
   }
 
   /** Allow `NULL`: the column decodes to `T | null` and becomes optional on insert. */
-  nullable(): ColumnBuilder<S, false, HasDefault> {
+  nullable(): ColumnBuilder<S, false, HasDefault, PrimaryKey> {
     return this.with({ notNull: false })
   }
 
-  primaryKey(): ColumnBuilder<S, NotNull, HasDefault> {
+  primaryKey(): ColumnBuilder<S, NotNull, HasDefault, true> {
     return this.with({ primaryKey: true })
   }
 
   /** `INTEGER PRIMARY KEY AUTOINCREMENT`; the column becomes optional on insert. */
-  autoIncrement(): ColumnBuilder<S, NotNull, true> {
+  autoIncrement(): ColumnBuilder<S, NotNull, true, true> {
     return this.with({ primaryKey: true, autoIncrement: true })
   }
 
-  unique(): ColumnBuilder<S, NotNull, HasDefault> {
+  unique(): ColumnBuilder<S, NotNull, HasDefault, PrimaryKey> {
     return this.with({ unique: true })
   }
 
   /** A typed default. It is encoded with the column's schema. */
-  default(value: S["Type"]): ColumnBuilder<S, NotNull, true> {
+  default(value: S["Type"]): ColumnBuilder<S, NotNull, true, PrimaryKey> {
     return this.with({ defaultValue: { value } })
   }
 
   /** A raw SQL default expression. */
-  defaultSql(expression: string): ColumnBuilder<S, NotNull, true> {
+  defaultSql(expression: string): ColumnBuilder<S, NotNull, true, PrimaryKey> {
     return this.with({ defaultSql: expression })
   }
 
   /** An application side default, evaluated per inserted row (like Drizzle's `$defaultFn`). */
-  defaultFn(fn: () => S["Type"]): ColumnBuilder<S, NotNull, true> {
+  defaultFn(fn: () => S["Type"]): ColumnBuilder<S, NotNull, true, PrimaryKey> {
     return this.with({ defaultFn: fn })
   }
 
   /** A foreign key. The referenced column must have the same decoded type. */
-  references(ref: () => Expr<S["Type"], string>): ColumnBuilder<S, NotNull, HasDefault> {
+  references(ref: () => ColumnRef<S["Type"]>): ColumnBuilder<S, NotNull, HasDefault, PrimaryKey> {
     return this.with({ references: ref })
   }
 }
 
-export type AnyColumnBuilder = ColumnBuilder<AnyCodec, boolean, boolean>
+export type AnyColumnBuilder = ColumnBuilder<AnyCodec, boolean, boolean, boolean>
 
 const base = (sqlType: string): ColumnConfig => ({
   sqlType,

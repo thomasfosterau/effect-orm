@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema"
-import { Column, Table } from "../src/index.ts"
+import { Column, Orm, Table } from "../src/index.ts"
 
 export const users = Table.make("users", {
   id: Column.integer().autoIncrement(),
@@ -23,4 +23,15 @@ export const posts = Table.make("posts", {
   views: Column.integer().default(0),
   meta: Column.json(PostMeta).default({ tags: [] }),
   reviewerId: Column.integer().named("reviewer_id").nullable().references(() => users.id)
+})
+
+export const makeDb = Orm.make({ users, posts }, {
+    users: (r) => ({
+      posts: r.many("posts", { from: "id", to: "authorId" }),
+      reviews: r.many("posts", { from: "id", to: "reviewerId" })
+    }),
+    posts: (r) => ({
+      author: r.one("users", { from: "authorId", to: "id" }),
+      reviewer: r.one("users", { from: "reviewerId", to: "id" })
+    })
 })
