@@ -1,0 +1,124 @@
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Reactivity from "effect/reactivity/Reactivity";
+import * as SqlClient from "effect/sql/SqlClient";
+import { describe, expect, it } from "vite-plus/test";
+import { Client, eq } from "@effect-orm/core";
+import { Migrator, SqliteClient } from "../src/index.ts";
+import { analytics, app, events, users } from "./schema.ts";
+
+const memory = () => SqliteClient.make({ filename: ":memory:" });
+
+const run = <A, E>(
+  effect: Effect.Effect<A, E, Reactivity.Reactivity | import("effect/Scope").Scope>,
+) => Effect.runPromise(Effect.scoped(effect).pipe(Effect.provide(Reactivity.layer)));
+
+const migrate = (database: typeof app | typeof analytics, sql: SqlClient.SqlClient) =>
+  Migrator.apply(database).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+
+describe("Client", () => {
+  it("routes each query to the database that declares its table", () =>
+    run(
+      Effect.gen(function* () {
+        const appSql = yield* memory();
+        const analyticsSql = yield* memory();
+        yield* migrate(app, appSql);
+        yield* migrate(analytics, analyticsSql);
+
+        const db = yield* Client.make(
+          Client.connect(app, { primary: Effect.succeed(appSql) }),
+          Client.connect(analytics, { primary: Effect.succeed(analyticsSql) }),
+        );
+        yield* db.insert(users).values({ name: "Ada", email: "ada@example.com" });
+        yield* db.insert(events).values({ name: "signup" });
+
+        expect(yield* db.select({ name: users.name }).from(users)).toEqual([{ name: "Ada" }]);
+        expect(yield* db.select({ name: events.name }).from(events)).toEqual([{ name: "signup" }]);
+        // Each table landed in its own database.
+        expect(
+          yield* analyticsSql.unsafe(`SELECT name FROM sqlite_master WHERE name = 'users'`),
+        ).toEqual([]);
+        expect(
+          yield* appSql.unsafe(`SELECT name FROM sqlite_master WHERE name = 'events'`),
+        ).toEqual([]);
+
+        // Per-database clients, e.g. for transactions.
+        const failed = yield* db.databases.app
+          .transaction(
+            Effect.gen(function* () {
+              yield* db.update(users).set({ name: "Changed" }).all();
+              return yield* Effect.fail("boom" as const);
+            }),
+          )
+          .pipe(Effect.flip);
+        expect(failed).toBe("boom");
+        expect(yield* db.databases.app.select({ name: users.name }).from(users)).toEqual([
+          { name: "Ada" },
+        ]);
+      }),
+    ));
+
+  it("reads from replicas, except in transactions and under readFromPrimary", () =>
+    run(
+      Effect.gen(function* () {
+        // Two separate in-memory databases stand in for a primary and a lagging replica.
+        const primary = yield* memory();
+        const replica = yield* memory();
+        yield* migrate(app, primary);
+        yield* migrate(app, replica);
+
+        const db = yield* Client.make(
+          Client.connect(app, {
+            primary: Effect.succeed(primary),
+            replicas: [Effect.succeed(replica)],
+          }),
+        );
+        yield* db.insert(users).values({ name: "Ada", email: "ada@example.com" });
+        const names = db.select({ name: users.name }).from(users);
+
+        expect(yield* names).toEqual([]); // the replica has not caught up
+        expect(yield* Client.readFromPrimary(names)).toEqual([{ name: "Ada" }]);
+        expect(yield* db.transaction(names)).toEqual([{ name: "Ada" }]);
+        // Writes with RETURNING go to the primary too.
+        const renamed = yield* db
+          .update(users)
+          .set({ name: "Ada L." })
+          .where(eq(users.id, 1))
+          .returning({ name: users.name });
+        expect(renamed).toEqual([{ name: "Ada L." }]);
+      }),
+    ));
+
+  it("spreads reads over replicas, round robin", () =>
+    run(
+      Effect.gen(function* () {
+        const primary = yield* memory();
+        const replicas = [yield* memory(), yield* memory()];
+        for (const [i, sql] of replicas.entries()) {
+          yield* migrate(app, sql);
+          yield* sql.unsafe(
+            `INSERT INTO users (name, email) VALUES ('replica ${i}', 'r${i}@example.com')`,
+          );
+        }
+        const db = yield* Client.make(
+          Client.connect(app, {
+            primary: Effect.succeed(primary),
+            replicas: replicas.map(Effect.succeed),
+          }),
+        );
+        const name = db.select({ name: users.name }).from(users).one();
+        const seen = [yield* name, yield* name, yield* name].map((r) => r.name);
+        expect(seen).toEqual(["replica 0", "replica 1", "replica 0"]);
+      }),
+    ));
+
+  it("uses the SqlClient in the environment by default", () =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        yield* Migrator.apply(app);
+        const db = yield* Client.make(app);
+        yield* db.insert(users).values({ name: "Ada", email: "ada@example.com" });
+        expect(yield* db.select({ n: users.id }).from(users)).toEqual([{ n: 1 }]);
+      }).pipe(Effect.provide(Layer.fresh(SqliteClient.layer({ filename: ":memory:" })))),
+    ));
+});

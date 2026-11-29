@@ -1,0 +1,263 @@
+import { PgliteClient } from "@effect/sql-pglite";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+import { describe, expect, it } from "vite-plus/test";
+import { Client, count, Database, desc, eq, excluded, Table, View } from "@effect-orm/core";
+import { Column, Function, Migrator, Trigger, Type } from "../src/index.ts";
+import {
+  app,
+  email,
+  happyPeople,
+  notes,
+  notesByPerson,
+  people,
+  peopleTouch,
+  touch,
+} from "./schema.ts";
+
+const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
+  Effect.runPromise(effect.pipe(Effect.provide(PgliteClient.layer())));
+
+const objects = Effect.flatMap(
+  SqlClient.SqlClient,
+  (sql) =>
+    sql.unsafe<{ o: string }>(`
+    SELECT 'type:' || typname AS o FROM pg_type WHERE typname IN ('mood', 'email')
+    UNION ALL SELECT 'function:' || proname FROM pg_proc WHERE proname = 'touch_updated_at'
+    UNION ALL SELECT 'table:' || tablename FROM pg_tables WHERE schemaname = 'public' AND tablename NOT LIKE '\\_%'
+    UNION ALL SELECT 'view:' || viewname FROM pg_views WHERE schemaname = 'public'
+    UNION ALL SELECT 'index:' || indexname FROM pg_indexes WHERE indexname = 'notes_person_idx'
+    UNION ALL SELECT 'trigger:' || tgname FROM pg_trigger WHERE NOT tgisinternal
+    ORDER BY 1`).withoutTransform,
+).pipe(Effect.map((rows) => rows.map((r) => r.o)));
+
+const head = (statement: string) => statement.split(/[\s(]/).slice(0, 3).join(" ");
+
+describe("Postgres migrator", () => {
+  it("creates types and functions before the tables, views, indexes and triggers that use them", () =>
+    run(
+      Effect.gen(function* () {
+        const plan = yield* Migrator.apply(app);
+        expect(plan.statements.map(head)).toEqual([
+          `CREATE DOMAIN "email"`,
+          `CREATE TYPE "mood"`,
+          `CREATE TABLE "people"`,
+          `CREATE TABLE "notes"`,
+          `CREATE VIEW "happy_people"`,
+          `CREATE INDEX "notes_person_idx"`,
+          `CREATE OR REPLACE`,
+          `CREATE TRIGGER "people_touch"`,
+        ]);
+        expect(plan.statements[0]).toBe(
+          `CREATE DOMAIN "email" AS text CONSTRAINT "email_check" CHECK (VALUE ~ '^[^@]+@[^@]+$')`,
+        );
+        expect(yield* objects).toEqual([
+          "function:touch_updated_at",
+          "index:notes_person_idx",
+          "table:notes",
+          "table:people",
+          "trigger:people_touch",
+          "type:email",
+          "type:mood",
+          "view:happy_people",
+        ]);
+        expect((yield* Migrator.apply(app)).changes).toEqual([]);
+      }),
+    ));
+
+  it("runs typed queries: enums, domains, jsonb, timestamps and triggers", () =>
+    run(
+      Effect.gen(function* () {
+        yield* Migrator.apply(app);
+        const db = yield* Client.make(app);
+        const [ada] = yield* db
+          .insert(people)
+          .values({ name: "Ada", email: "ada@example.com", age: 36 })
+          .returning();
+        expect(ada).toMatchObject({ mood: "happy", settings: { theme: "light" }, updatedAt: null });
+        yield* db.insert(people).values({ name: "Bob", email: "bob@example.com", mood: "sad" });
+        yield* db.insert(notes).values([
+          { personId: ada!.id, body: "one", pinned: true },
+          { personId: ada!.id, body: "two" },
+        ]);
+
+        // The domain's CHECK holds.
+        const bad = yield* db.insert(people).values({ name: "X", email: "nope" }).pipe(Effect.flip);
+        expect(bad._tag).toBe("SqlError");
+
+        // The trigger sets updated_at.
+        const [updated] = yield* db
+          .update(people)
+          .set({ settings: { theme: "dark" } })
+          .where(eq(people.id, ada!.id))
+          .returning({ settings: people.settings, updatedAt: people.updatedAt });
+        expect(updated!.settings).toEqual({ theme: "dark" });
+        expect(updated!.updatedAt).not.toBeNull();
+
+        expect(yield* db.select().from(happyPeople)).toEqual([{ id: 1, name: "Ada", age: 36 }]);
+        const counts = yield* db
+          .select({ name: people.name, notes: count(notes.id) })
+          .from(people)
+          .leftJoin(notes, eq(notes.personId, people.id))
+          .groupBy(people.id)
+          .orderBy(desc(count(notes.id)));
+        expect(counts).toEqual([
+          { name: "Ada", notes: 2 },
+          { name: "Bob", notes: 0 },
+        ]);
+        expect(
+          yield* db.select({ body: notes.body }).from(notes).orderBy(notes.id).offset(1),
+        ).toEqual([{ body: "two" }]);
+        const [upserted] = yield* db
+          .insert(people)
+          .values({ name: "Ada Lovelace", email: "ada@example.com" })
+          .onConflictDoUpdate({ target: people.email, set: { name: excluded(people.name) } })
+          .returning({ id: people.id, name: people.name });
+        expect(upserted).toEqual({ id: 1, name: "Ada Lovelace" });
+      }),
+    ));
+
+  it("adds enum values in place, and refuses to remove them", () =>
+    run(
+      Effect.gen(function* () {
+        yield* Migrator.apply(app);
+        const mood2 = Type.enum("mood", ["happy", "ok", "sad"]);
+        const people2 = Table.make("people", {
+          ...peopleColumns(),
+          mood: Column.enumOf(mood2).default("happy"),
+        });
+        const v2 = redeclare({ people: people2 });
+        const plan = yield* Migrator.apply(v2);
+        expect(plan.statements).toEqual([`ALTER TYPE "mood" ADD VALUE 'ok' BEFORE 'sad'`]);
+        expect(plan.recreated).toEqual([]);
+
+        const mood3 = Type.enum("mood", ["happy", "ok"]);
+        const people3 = Table.make("people", {
+          ...peopleColumns(),
+          mood: Column.enumOf(mood3).default("happy"),
+        });
+        const error = yield* Migrator.apply(redeclare({ people: people3 })).pipe(Effect.flip);
+        expect(error._tag).toBe("UnsupportedChangeError");
+        expect(error.message).toContain("values can only be added");
+      }),
+    ));
+
+  it("replaces function bodies in place, and recreates functions whose signature changes", () =>
+    run(
+      Effect.gen(function* () {
+        yield* Migrator.apply(app);
+        const touch2 = Function.trigger(
+          "touch_updated_at",
+          `BEGIN
+  NEW.updated_at := now() + interval '1 second';
+  RETURN NEW;
+END`,
+        );
+        const trigger2 = Trigger.make("people_touch", {
+          table: people,
+          timing: "BEFORE",
+          events: ["UPDATE"],
+          function: touch2,
+        });
+        const plan = yield* Migrator.apply(redeclare({ touch: touch2, peopleTouch: trigger2 }));
+        expect(plan.statements.map(head)).toEqual([`CREATE OR REPLACE`]);
+        expect(plan.recreated).toEqual([]);
+
+        // A new signature: the function is dropped and created.
+        const audit = Function.make("audit", {
+          args: "msg text",
+          returns: "void",
+          language: "sql",
+          body: "SELECT 1",
+        });
+        const audit2 = Function.make("audit", {
+          args: "msg text, level int",
+          returns: "void",
+          language: "sql",
+          body: "SELECT 1",
+        });
+        yield* Migrator.apply(redeclare({ audit }));
+        const plan2 = yield* Migrator.apply(redeclare({ audit: audit2 }));
+        expect(plan2.statements).toEqual([
+          `DROP FUNCTION IF EXISTS "audit"(msg text)`,
+          expect.stringMatching(/^CREATE OR REPLACE FUNCTION "audit"\(msg text, level int\)/),
+        ]);
+      }),
+    ));
+
+  it("recreates views around a column type change, keeping the data", () =>
+    run(
+      Effect.gen(function* () {
+        yield* Migrator.apply(app);
+        const db = yield* Client.make(app);
+        yield* db.insert(people).values({ name: "Ada", email: "ada@example.com", age: 36 });
+
+        const people2 = Table.make("people", {
+          ...peopleColumns(),
+          age: Column.bigint().nullable(),
+        });
+        const view2 = View.make("happy_people", (q) =>
+          q
+            .select({ id: people2.id, name: people2.name, age: people2.age })
+            .from(people2)
+            .where(eq(people2.mood, "happy")),
+        );
+        const plan = yield* Migrator.apply(redeclare({ people: people2, happyPeople: view2 }));
+        expect(plan.statements).toEqual([
+          `DROP VIEW IF EXISTS "happy_people"`,
+          `ALTER TABLE "people" ALTER COLUMN "age" TYPE bigint USING "age"::bigint`,
+          expect.stringMatching(/^CREATE VIEW "happy_people"/),
+        ]);
+        const db2 = yield* Client.make(redeclare({ people: people2, happyPeople: view2 }));
+        expect(yield* db2.select().from(view2)).toEqual([{ id: 1, name: "Ada", age: 36 }]);
+      }),
+    ));
+
+  it("alters domains in place", () =>
+    run(
+      Effect.gen(function* () {
+        yield* Migrator.apply(app);
+        const email2 = Type.domain("email", "text", Schema.String, { check: "VALUE LIKE '%@%'" });
+        const people2 = Table.make("people", {
+          ...peopleColumns(),
+          email: Column.domainOf(email2).unique(),
+        });
+        const plan = yield* Migrator.apply(redeclare({ people: people2 }));
+        expect(plan.statements).toEqual([
+          `ALTER DOMAIN "email" DROP CONSTRAINT IF EXISTS "email_check"`,
+          `ALTER DOMAIN "email" ADD CONSTRAINT "email_check" CHECK (VALUE LIKE '%@%')`,
+        ]);
+        void email;
+      }),
+    ));
+});
+
+// --- helpers -----------------------------------------------------------------
+
+function peopleColumns() {
+  return {
+    id: Column.integer().autoIncrement(),
+    name: Column.text(),
+    email: Column.domainOf(email).unique(),
+    mood: Column.enumOf(Type.enum("mood", ["happy", "sad"])).default("happy"),
+    age: Column.integer().nullable(),
+    settings: Column.jsonb(Schema.Struct({ theme: Schema.Literals(["light", "dark"]) })).default({
+      theme: "light",
+    }),
+    updatedAt: Column.timestamp().named("updated_at").nullable(),
+  };
+}
+
+/** The app database with some objects swapped out. */
+function redeclare(overrides: Record<string, object>) {
+  return Database.make("app", {
+    people,
+    notes,
+    happyPeople,
+    notesByPerson,
+    touch,
+    peopleTouch,
+    ...overrides,
+  } as typeof app.objects);
+}

@@ -1,0 +1,19 @@
+{
+  "name": "@effect-orm/pg",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Postgres column types, schema objects and migrator for @effect-orm/core",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "@effect-orm/core": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/sql-pglite": "catalog:"
+  }
+}

@@ -1,0 +1,268 @@
+/**
+ * Schema snapshots and diffs, the dialect-neutral half of migrations.
+ *
+ * A snapshot is plain JSON describing every object a declared database
+ * holds (tables, views, indexes, types, functions, triggers...) as the
+ * database sees it: SQL names, SQL types, encoded defaults, rendered SQL.
+ * Migrators store the snapshot they last applied, diff it against the
+ * current declaration and render the changes for their dialect.
+ */
+import * as Schema from "effect/Schema";
+import type * as Database from "./Database.ts";
+import type { Dialect } from "./Dialect.ts";
+import * as SchemaObject from "./SchemaObject.ts";
+import * as Table from "./Table.ts";
+import { isView } from "./View.ts";
+
+export type ObjectSnapshot = SchemaObject.ObjectSnapshot;
+
+export interface ColumnSnapshot {
+  readonly name: string;
+  readonly type: string;
+  readonly notNull: boolean;
+  readonly primaryKey: boolean;
+  readonly autoIncrement: boolean;
+  readonly unique: boolean;
+  /** A constant default, already encoded for the database. */
+  readonly default?: { readonly value: unknown };
+  /** A SQL expression default. */
+  readonly defaultSql?: string;
+  readonly references?: { readonly table: string; readonly column: string };
+}
+
+export interface TableDefinition {
+  readonly columns: ReadonlyArray<ColumnSnapshot>;
+}
+
+export interface TableSnapshot extends ObjectSnapshot {
+  readonly kind: "table";
+  readonly definition: TableDefinition;
+}
+
+export interface Snapshot {
+  readonly version: 2;
+  /** In dependency order: every object comes after the objects it depends on. */
+  readonly objects: ReadonlyArray<ObjectSnapshot>;
+}
+
+export const empty: Snapshot = { version: 2, objects: [] };
+
+export const keyOf = (o: ObjectSnapshot): string => SchemaObject.key(o.kind, o.name);
+
+export const isTable = (o: ObjectSnapshot): o is TableSnapshot => o.kind === "table";
+
+// ---------------------------------------------------------------------------
+// From a declaration
+// ---------------------------------------------------------------------------
+
+const columnSnapshot = (col: Table.AnyColumn): ColumnSnapshot => {
+  const cfg = col.config;
+  const ref = cfg.references?.();
+  return {
+    name: col.name,
+    type: cfg.sqlType,
+    notNull: cfg.notNull,
+    primaryKey: cfg.primaryKey,
+    autoIncrement: cfg.autoIncrement,
+    unique: cfg.unique,
+    ...(cfg.defaultValue
+      ? { default: { value: Schema.encodeUnknownSync(col.schema)(cfg.defaultValue.value) } }
+      : {}),
+    ...(cfg.defaultSql !== undefined ? { defaultSql: cfg.defaultSql } : {}),
+    ...(ref ? { references: { table: ref.table, column: ref.name } } : {}),
+  };
+};
+
+/** Snapshot a declaration, rendering SQL (views, index expressions) for `dialect`. */
+export const fromDatabase = (database: Database.AnyDatabase, dialect: Dialect): Snapshot => {
+  const objects = Object.values(database.objects);
+  const relations = new Map<string, string>();
+  for (const o of objects) {
+    if (Table.isTable(o)) {
+      const name = Table.meta(o).sqlName;
+      relations.set(name, SchemaObject.key(isView(o) ? "view" : "table", name));
+    }
+  }
+  const relationKey = (name: string) => relations.get(name) ?? SchemaObject.key("table", name);
+  const objectKey = (o: object): string => {
+    if (Table.isTable(o)) return relationKey(Table.meta(o).sqlName);
+    if (SchemaObject.isSchemaObject(o)) {
+      const d = SchemaObject.get(o);
+      return SchemaObject.key(d.kind, d.name);
+    }
+    throw new Error("Not a schema object");
+  };
+  const ctx: SchemaObject.SnapshotContext = { dialect, keyOf: objectKey, relationKey };
+
+  const snapshots = objects.map((o): ObjectSnapshot => {
+    if (isView(o)) return SchemaObject.snapshot(o, ctx);
+    if (Table.isTable(o)) {
+      const m = Table.meta(o);
+      const cols = Object.values(m.columns);
+      const deps = new Set<string>();
+      for (const c of cols) {
+        const ref = c.config.references?.();
+        if (ref && ref.table !== m.sqlName) deps.add(relationKey(ref.table));
+        for (const d of c.config.dependsOn) deps.add(objectKey(d));
+      }
+      return {
+        kind: "table",
+        name: m.sqlName,
+        dependsOn: [...deps],
+        definition: { columns: cols.map(columnSnapshot) } satisfies TableDefinition,
+      };
+    }
+    return SchemaObject.snapshot(o as SchemaObject.SchemaObject, ctx);
+  });
+
+  // Column types can be schema objects that are not declared on their own
+  // (an enum used by a column): include them.
+  const known = new Set(snapshots.map(keyOf));
+  for (const o of objects) {
+    if (!Table.isTable(o) || isView(o)) continue;
+    for (const c of Object.values(Table.meta(o).columns)) {
+      for (const d of c.config.dependsOn) {
+        if (SchemaObject.isSchemaObject(d) && !known.has(objectKey(d))) {
+          snapshots.push(SchemaObject.snapshot(d, ctx));
+          known.add(objectKey(d));
+        }
+      }
+    }
+  }
+  return { version: 2, objects: sortByDependency(snapshots) };
+};
+
+/** Topological order; ties keep declaration order. Cycles are left to the database. */
+export const sortByDependency = (
+  objects: ReadonlyArray<ObjectSnapshot>,
+): ReadonlyArray<ObjectSnapshot> => {
+  const byKey = new Map(objects.map((o) => [keyOf(o), o]));
+  const out: Array<ObjectSnapshot> = [];
+  const seen = new Set<string>();
+  const visit = (o: ObjectSnapshot) => {
+    const k = keyOf(o);
+    if (seen.has(k)) return;
+    seen.add(k);
+    for (const d of o.dependsOn) {
+      const dep = byKey.get(d);
+      if (dep) visit(dep);
+    }
+    out.push(o);
+  };
+  objects.forEach(visit);
+  return out;
+};
+
+// ---------------------------------------------------------------------------
+// Diff
+// ---------------------------------------------------------------------------
+
+export type ColumnChange =
+  | { readonly _tag: "AddColumn"; readonly column: ColumnSnapshot }
+  | { readonly _tag: "DropColumn"; readonly column: ColumnSnapshot }
+  | {
+      readonly _tag: "AlterColumn";
+      readonly before: ColumnSnapshot;
+      readonly after: ColumnSnapshot;
+    };
+
+export type Change =
+  | { readonly _tag: "Create"; readonly object: ObjectSnapshot }
+  | { readonly _tag: "Drop"; readonly object: ObjectSnapshot }
+  | { readonly _tag: "Replace"; readonly before: ObjectSnapshot; readonly after: ObjectSnapshot }
+  | {
+      readonly _tag: "AlterTable";
+      readonly before: TableSnapshot;
+      readonly after: TableSnapshot;
+      readonly columns: ReadonlyArray<ColumnChange>;
+    };
+
+/** Changes that can lose data. Migrators refuse them unless asked. */
+export const isDestructive = (change: Change): boolean =>
+  (change._tag === "Drop" && change.object.kind === "table") ||
+  (change._tag === "AlterTable" && change.columns.some((c) => c._tag === "DropColumn"));
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+const diffColumns = (before: TableSnapshot, after: TableSnapshot): ReadonlyArray<ColumnChange> => {
+  const oldCols = new Map(before.definition.columns.map((c) => [c.name, c]));
+  const newNames = new Set(after.definition.columns.map((c) => c.name));
+  const changes: Array<ColumnChange> = [];
+  for (const column of after.definition.columns) {
+    const prev = oldCols.get(column.name);
+    if (!prev) changes.push({ _tag: "AddColumn", column });
+    else if (!same(prev, column))
+      changes.push({ _tag: "AlterColumn", before: prev, after: column });
+  }
+  for (const column of before.definition.columns) {
+    if (!newNames.has(column.name)) changes.push({ _tag: "DropColumn", column });
+  }
+  return changes;
+};
+
+/**
+ * The changes that turn `from` into `to`. Renames are not detected: a
+ * renamed column or table shows up as a drop plus an add (and is therefore
+ * destructive), which is the safe reading.
+ */
+export const diff = (from: Snapshot, to: Snapshot): ReadonlyArray<Change> => {
+  const before = new Map(from.objects.map((o) => [keyOf(o), o]));
+  const after = new Set(to.objects.map(keyOf));
+  const changes: Array<Change> = [];
+  for (const object of to.objects) {
+    const old = before.get(keyOf(object));
+    if (!old) changes.push({ _tag: "Create", object });
+    else if (isTable(old) && isTable(object)) {
+      const columns = diffColumns(old, object);
+      if (columns.length > 0)
+        changes.push({ _tag: "AlterTable", before: old, after: object, columns });
+    } else if (!same(old.definition, object.definition) || !same(old.dependsOn, object.dependsOn)) {
+      changes.push({ _tag: "Replace", before: old, after: object });
+    }
+  }
+  for (const object of [...from.objects].reverse()) {
+    if (!after.has(keyOf(object))) changes.push({ _tag: "Drop", object });
+  }
+  return changes;
+};
+
+/** A one-line, human readable description of a change. */
+export const describe = (change: Change): string => {
+  switch (change._tag) {
+    case "Create":
+      return `create ${change.object.kind} ${change.object.name}`;
+    case "Drop":
+      return `drop ${change.object.kind} ${change.object.name}`;
+    case "Replace":
+      return `replace ${change.after.kind} ${change.after.name}`;
+    case "AlterTable":
+      return change.columns
+        .map((c) =>
+          c._tag === "AddColumn"
+            ? `add column ${change.after.name}.${c.column.name}`
+            : c._tag === "DropColumn"
+              ? `drop column ${change.after.name}.${c.column.name}`
+              : `alter column ${change.after.name}.${c.after.name}`,
+        )
+        .join(", ");
+  }
+};
+
+// ---------------------------------------------------------------------------
+// Storage
+// ---------------------------------------------------------------------------
+
+/** Decodes a snapshot stored as JSON text, as migrators keep it. */
+export const SnapshotFromJson: Schema.Codec<Snapshot, string> = Schema.fromJsonString(
+  Schema.Struct({
+    version: Schema.Literal(2),
+    objects: Schema.Array(
+      Schema.Struct({
+        kind: Schema.String,
+        name: Schema.String,
+        dependsOn: Schema.Array(Schema.String),
+        definition: Schema.Unknown,
+      }),
+    ),
+  }),
+) as any;
