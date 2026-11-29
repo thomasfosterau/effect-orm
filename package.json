@@ -1,26 +1,20 @@
 {
   "name": "effect-orm",
   "version": "0.0.0",
+  "private": true,
   "description": "Prototype of an Effect-native, Drizzle-style ORM",
-  "scripts": {
-    "check": "tsc",
-    "test": "vitest run",
-    "example": "tsx examples/basic.ts"
-  },
-  "keywords": [],
-  "author": "",
   "license": "MIT",
-  "dependencies": {
-    "@effect/sql-sqlite-node": "^4.1.7",
-    "effect": "^4.1.7"
+  "type": "module",
+  "scripts": {
+    "ready": "vp check && vp test"
   },
   "devDependencies": {
-    "@effect/vitest": "^4.1.7",
-    "@types/node": "^22.20.7",
-    "tsx": "^4.23.15",
-    "typescript": "^5.9.3",
-    "vitest": "^5.1.2"
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vite-plus": "catalog:"
   },
-  "type": "module",
-  "private": true
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "packageManager": "pnpm@10.28.0"
 }

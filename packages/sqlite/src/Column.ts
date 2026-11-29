@@ -1,0 +1,33 @@
+/**
+ * Column constructors for SQLite storage classes, over the dialect-neutral
+ * `ColumnBuilder` from `effect-orm`.
+ */
+import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
+import { type AnyCodec, custom } from "@effect-orm/core/Column";
+
+export { custom };
+
+export const integer = () => custom("INTEGER", Schema.Int);
+export const real = () => custom("REAL", Schema.Number);
+export const text = () => custom("TEXT", Schema.String);
+
+/** A text column restricted to a set of literals, e.g. `literals(["draft", "published"])`. */
+export const literals = <const L extends ReadonlyArray<string>>(values: L) =>
+  custom("TEXT", Schema.Literals(values));
+
+/** Stored as `0 | 1`, decoded as `boolean`. */
+export const boolean = () => custom("INTEGER", Schema.BooleanFromBit);
+
+/** Stored as epoch milliseconds, decoded as an Effect `DateTime.Utc`. */
+export const timestamp = () => custom("INTEGER", Schema.DateTimeUtcFromMillis);
+
+/** SQL default for `timestamp()` columns: the current time in epoch milliseconds. */
+export const nowMillis = "(CAST(unixepoch('subsec') * 1000 AS INTEGER))";
+
+/** Application side "now", handy with `.defaultFn(now)`. */
+export const now = (): DateTime.Utc => DateTime.nowUnsafe();
+
+/** Any schema, stored as JSON text and validated on the way in and out. */
+export const json = <S extends AnyCodec>(schema: S) =>
+  custom("TEXT", Schema.fromJsonString(schema));

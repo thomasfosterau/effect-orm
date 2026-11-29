@@ -1,0 +1,11 @@
+packages:
+  - packages/*
+
+catalogMode: prefer
+
+catalog:
+  "@effect/sql-sqlite-node": ^4.1.7
+  "@types/node": ^22.20.7
+  effect: ^4.1.7
+  typescript: ^5.9.3
+  vite-plus: ^1.8.0
