@@ -1,0 +1,56 @@
+{
+  "name": "@effect-orm/alchemy",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Alchemy resources and bindings for @effect-orm: migrations from declared databases, and clients over Alchemy-managed databases",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "@effect-orm/core": "workspace:*",
+    "@effect-orm/pg": "workspace:*",
+    "@effect-orm/sqlite": "workspace:*"
+  },
+  "devDependencies": {
+    "@alchemy.run/cloudflare": "catalog:",
+    "@alchemy.run/sql": "catalog:",
+    "@cloudflare/workers-types": "catalog:",
+    "@effect/platform-node": "catalog:",
+    "@effect/sql-d1": "catalog:",
+    "@effect/sql-libsql": "catalog:",
+    "@effect/sql-pg": "catalog:",
+    "@effect/sql-pglite": "catalog:",
+    "@effect/sql-sqlite-node": "catalog:",
+    "alchemy": "catalog:",
+    "effect": "catalog:"
+  },
+  "peerDependencies": {
+    "@alchemy.run/cloudflare": "catalog:",
+    "@alchemy.run/sql": "catalog:",
+    "@effect/sql-d1": "catalog:",
+    "@effect/sql-libsql": "catalog:",
+    "@effect/sql-pg": "catalog:",
+    "alchemy": "catalog:",
+    "effect": "catalog:"
+  },
+  "peerDependenciesMeta": {
+    "@alchemy.run/cloudflare": {
+      "optional": true
+    },
+    "@alchemy.run/sql": {
+      "optional": true
+    },
+    "@effect/sql-d1": {
+      "optional": true
+    },
+    "@effect/sql-libsql": {
+      "optional": true
+    },
+    "@effect/sql-pg": {
+      "optional": true
+    }
+  }
+}
