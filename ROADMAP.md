@@ -252,6 +252,33 @@ Goal: anything that today means a hand-written SQL file is declared instead, pla
 
 This phase builds on the engine that already exists (state table, dependency graph, `plan`) and on Phase 2's constraints. Design work can start alongside Phase 1. Postgres comes first. SQLite gets the extensions, data migrations, backfills and trigger-based transitions, but most of the online-safety work doesn't apply to it.
 
+**Design anchor: a version chain, borrowed from `@effect/platform-browser`'s IndexedDB modules**
+
+`IndexedDbVersion` and `IndexedDbDatabase` (effect 4.2) model migrations in a way that suits Phase 3 well:
+
+- A version is a typed set of tables (`IndexedDbVersion.make(...tables)`).
+- A database is a chain: `IndexedDbDatabase.make(v1, init).add(v2, (from, to) => migrate)`. The version number is the step's position in the chain, and opening a database runs only the steps after its stored version.
+- Each step's migration gets **two query builders**: `from`, typed against the previous version, and `to`, typed against the new one. Both run in the upgrade transaction, so moving data from the old shape to the new one is ordinary typed code.
+- Error types accumulate along the chain. The schema value is itself an `Effect` that yields the query builder for the latest version, and `.layer(name)` provides it as a service.
+- `rebuild` deletes and reopens the database and replays the chain, which is handy in development.
+
+We keep what IndexedDB lacks, a declarative diff: DDL between two versions is still planned automatically, and nobody calls `createObjectStore` by hand. What we borrow is the chain, for the changes a diff can't infer: data movement, renames and transitions. A `Database` stays a single declaration until it needs one. Then `.add(next, step)` appends a version:
+
+```ts
+const v1 = Database.make("app", { users }); // users.name
+const app = v1.add({ users: usersV2 }, (from, to) =>
+  // users.name split into firstName / lastName
+  Backfill.make(to.users, {
+    set: { firstName: splitFirst(from.users.name), lastName: splitLast(from.users.name) },
+  }),
+);
+```
+
+- **Typed on both sides.** `from` and `to` are clients typed against the two versions, the same way `IndexedDbDatabase` hands a migration two `Transaction`s. During an expand/contract window, both shapes physically exist, so `from` and `to` are both real.
+- **The chain is the history.** The state table records the step index next to the snapshot, so a database only runs the steps it is missing, as IndexedDB does with `oldVersion`. Steps without data movement need no `.add`: editing the latest declaration and letting the diff do the work stays the default.
+- **Squash old steps.** Once every database has passed a step (`Migrator.status` knows), it can be folded into the base declaration, so the chain stays short. This also answers open question 6: transitions and renames live in a chain step, not as permanent hints on columns.
+- **`rebuild` for development and tests.** `Migrator.rebuild(db)` drops everything and replays the chain from scratch, so the chain is tested every time the test suite runs.
+
 **3a. Declarative objects instead of custom migrations**
 
 1. **Extensions** (S). `Extension.make("vector", { schema, version })` is created before anything that uses it and upgraded with `ALTER EXTENSION ... UPDATE`. Column types that come from extensions, such as `vector(1536)`, `citext`, PostGIS `geometry` and `hstore`, depend on their extension automatically, so you can't forget it. On SQLite, loadable extensions are a connection concern, so they go in the connection layer, not the schema.
@@ -260,13 +287,13 @@ This phase builds on the engine that already exists (state table, dependency gra
 
 **3b. Data migrations as first-class steps**
 
-4. **Declared data migrations** (M). `DataMigration.make("backfill-display-names", { after: [users.displayName], run })` is declared in the `Database`, where `run` is an `Effect`. It runs exactly once per database and is recorded in the state table with its result. The planner orders it against the schema changes it depends on: for example, after a column is added and before that column becomes `NOT NULL`. `run` gets a client typed against the schema at that point in the plan, and its errors are typed. When it shares a transaction with its schema step, a failure rolls both back.
+4. **Data migrations as chain steps** (M). A data migration is the step function of `.add(next, (from, to) => ...)`, so it runs exactly once per database and is recorded in the state table with its result. The planner puts it between the expand DDL and the contract DDL of its step: for example, after a column is added and before that column becomes `NOT NULL`. `from` and `to` are clients typed against the old and new versions, and its errors are typed and accumulate along the chain, as in `IndexedDbDatabase`. When it shares a transaction with its schema step, a failure rolls both back.
 5. **Batched backfills** (M). `Backfill.make(users, { set: { displayName: sql`...` }, where: isNull(users.displayName), batchSize: 1000, schedule })` runs in key-ordered batches, each in its own transaction, instead of one long transaction that locks the table. It resumes from the last key recorded in the state table, is throttled by an Effect `Schedule`, and reports progress through spans and logs. Because `where` only selects rows that haven't been filled, rerunning it is safe.
 6. **Testing data migrations** (S). `Migrator.test` sets up a database at the previous snapshot, seeds it (with Phase 7's seeding), runs the plan and lets you assert on the rows.
 
 **3c. Expand/contract made easy**
 
-7. **Declared transitions** (L). You declare the target schema plus a hint about where it came from, for example `fullName: Column.text().renamedFrom("name", { strategy: "expand-contract" })`, or `.changedFrom(Column.integer(), { forward: sql`...`, backward: sql`...` })`. The planner splits any change that would break running code into phases:
+7. **Declared transitions** (L). A transition is a chain step that says how the new version relates to the old one, for example `.add(next, { rename: { "users.name": "users.fullName" }, strategy: "expand-contract" })`, or a step with `forward` and `backward` functions over `from` and `to` for a type change. The planner splits any change that would break running code into phases:
    - **Expand:** add the new column or table without its final constraints, keep the old and new shapes in sync on every write, backfill existing rows in batches (3b), and add constraints as `NOT VALID`, then `VALIDATE`.
    - **Deploy:** release the app version that uses the new shape.
    - **Contract:** remove the sync, drop the old shape, and apply the final `NOT NULL` and constraints.
@@ -307,7 +334,7 @@ Goal: production concerns that Drizzle covers through its driver layer.
 3. **Request batching** (M). `SqlResolver`-backed lookups so concurrent `findById`-style queries in one fiber tree become one `IN (...)` query. This is an Effect-native answer to N+1 that Drizzle does not have.
 4. **Batch and bulk** (M). `db.batch([...])` as one transaction and, where possible, one round trip; `bulkInsert` with chunking; Postgres `bulkUpdate` via `unnest`.
 5. **Replica policies** (M). Lag-aware selection (`routing: Replicas.lagAware({ maxLag: "1 second" })`), health checks and ejection, and LSN-based catch-up for automatic read-your-writes (Phase 1, item 2): a request that wrote goes back to a replica once that replica has replayed past its write.
-6. **Caching** (M). Opt-in per-query caching via Effect `Cache`, with invalidation on writes to the same tables (the client already knows which tables a write touches).
+6. **Caching and reactive queries** (M). Opt-in per-query caching via Effect `Cache`, with invalidation on writes to the same tables (the client already knows which tables a write touches). Use effect's `Reactivity` service for the invalidation keys, as the IndexedDB query builder does (`reactive`, `invalidate`), so `query.reactive()` can return a `Stream` that re-runs when a write in the same process touches its tables.
 7. **Logging and error hygiene** (S). Query logging through Effect `Logger` at debug level; parameters redacted from errors and spans by default with an opt-in; SQL comments/tags via `.comment()` that also land on the span.
 8. **Performance pass** (M). Benchmarks against Drizzle on the same driver; precompiled decoders per query shape if decoding shows up in profiles.
 
@@ -357,5 +384,5 @@ The prototype chose the SQL builder over `findMany({ with })`. This phase is pla
 3. **Constraint API shape.** A third argument to `Table.make` (Drizzle style), or chained table methods. The former is familiar; the latter keeps the column record clean.
 4. **Relational API.** Build Drizzle-compatible RQB v2, an Effect-native `include`, or neither (Phase 8).
 5. **Package layout per dialect.** Keep one package per dialect (`@effect-orm/pg`) with drivers as peer dependencies, or split driver adapters out (`@effect-orm/pg-neon`)?
-6. **Transition API.** Hints on columns (`renamedFrom`, `changedFrom`) keep the declaration as the single source of truth, but a transition is temporary. Should hints be removed once contracted (with `check` warning about stale ones), or live in a separate `transitions` list on the `Database`?
+6. **Transition API (proposed answer).** Transitions and renames live in version-chain steps (`Database.add`, after `@effect/platform-browser`'s `IndexedDbDatabase`), not as permanent hints on columns, and steps that every database has passed get squashed. Still open: whether simple renames should also accept a lighter `renamedFrom` hint.
 7. **Sync default during a transition.** Triggers cover every writer but add DDL and write cost. Client-side dual writes are invisible to other writers. Proposal: triggers by default, client-side as an opt-in for databases only this library writes to.
