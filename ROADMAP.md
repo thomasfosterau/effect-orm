@@ -6,9 +6,10 @@ The baseline is **Drizzle ORM / Drizzle Kit v1.0.0-rc.6** (November 2026), check
 
 The direction stays the one the prototype set:
 
-- A **Drizzle-style SQL builder** is the primary API. A relational query API (`findMany({ with })`) is a deliberate deferral, planned last (Phase 7).
+- A **Drizzle-style SQL builder** is the primary API. A relational query API (`findMany({ with })`) is a deliberate deferral, planned last (Phase 8).
 - The entry point is **`Client`**, built over **declared databases** (`Database.make`), with **several databases per client** and **read replicas**.
 - **Migrations are driven by a state table** and cover more than tables: views, indexes, types, functions, triggers, raw objects.
+- **Migrations should never need hand-written SQL.** Extensions, data migrations and expand/contract changes are declared and planned by the migrator. This is the headline differentiator (Phase 3).
 - Every query is an `Effect`, every column is a `Schema` codec, errors are typed.
 
 ## Contents
@@ -47,12 +48,12 @@ Status: ✅ done · 🟡 partial · ❌ missing · ⏸ deliberately deferred · 
 | Drizzle                                                       | Status | Notes                                                                                                             | Phase |
 | ------------------------------------------------------------- | ------ | ----------------------------------------------------------------------------------------------------------------- | ----- |
 | PostgreSQL                                                    | 🟡     | Works, but only tested on PGlite. Needs a real-server suite on `@effect/sql-pg`.                                  | 1     |
-| SQLite                                                        | 🟡     | Node driver only. libSQL / Turso, Bun, D1, Durable Objects, Expo, OP-SQLite are all Drizzle drivers.              | 5     |
-| MySQL                                                         | ❌     | `@effect/sql-mysql2` exists, so this is mostly a dialect, column set and migrator.                                | 5     |
-| MSSQL                                                         | ❌     | New in Drizzle v1. `@effect/sql-mssql` exists.                                                                    | 5     |
-| CockroachDB                                                   | ❌     | New in Drizzle v1. Mostly the Postgres dialect with a different migrator (no transactional DDL for some changes). | 5     |
-| SingleStore                                                   | ❌     | Low priority.                                                                                                     | 8     |
-| Serverless HTTP drivers (Neon, Vercel, Data API, PlanetScale) | ❌     | Depends on `effect/sql` clients existing for them. We should not write our own drivers.                           | 5     |
+| SQLite                                                        | 🟡     | Node driver only. libSQL / Turso, Bun, D1, Durable Objects, Expo, OP-SQLite are all Drizzle drivers.              | 6     |
+| MySQL                                                         | ❌     | `@effect/sql-mysql2` exists, so this is mostly a dialect, column set and migrator.                                | 6     |
+| MSSQL                                                         | ❌     | New in Drizzle v1. `@effect/sql-mssql` exists.                                                                    | 6     |
+| CockroachDB                                                   | ❌     | New in Drizzle v1. Mostly the Postgres dialect with a different migrator (no transactional DDL for some changes). | 6     |
+| SingleStore                                                   | ❌     | Low priority.                                                                                                     | 9     |
+| Serverless HTTP drivers (Neon, Vercel, Data API, PlanetScale) | ❌     | Depends on `effect/sql` clients existing for them. We should not write our own drivers.                           | 6     |
 | Drizzle Proxy (custom HTTP driver)                            | ❌     | Equivalent: a `SqlClient` built from a function.                                                                  | 5     |
 
 ### 2.2 Schema declaration
@@ -76,7 +77,7 @@ Status: ✅ done · 🟡 partial · ❌ missing · ⏸ deliberately deferred · 
 | Sequences                                                                                                                                                       | 🟡     | Only via `SchemaObject.raw`.                                                                                                           | 2     |
 | Views                                                                                                                                                           | ✅     | Typed from a query. Add `existing()` (declared, not managed) and view options (`securityInvoker`, `checkOption`).                      | 2     |
 | Materialized views (+ `refresh`)                                                                                                                                | ❌     |                                                                                                                                        | 2     |
-| Row-level security: `withRLS`, `pgPolicy`, `pgRole`, Neon and Supabase helpers                                                                                  | ❌     |                                                                                                                                        | 6     |
+| Row-level security: `withRLS`, `pgPolicy`, `pgRole`, Neon and Supabase helpers                                                                                  | ❌     |                                                                                                                                        | 7     |
 | Casing (`snakeCase.table(...)`)                                                                                                                                 | ❌     | Today every column is `named(...)` by hand.                                                                                            | 2     |
 | Table and column comments                                                                                                                                       | ❌     |                                                                                                                                        | 2     |
 | SQLite: `STRICT`, `WITHOUT ROWID`, blob                                                                                                                         | ❌     |                                                                                                                                        | 2     |
@@ -103,54 +104,57 @@ Status: ✅ done · 🟡 partial · ❌ missing · ⏸ deliberately deferred · 
 | Dynamic query building (`$dynamic()`)                                                                                                            | ↔      | Our builders are immutable and multi-call by default, so `$dynamic` is unnecessary. We still need exported generic types for helpers (`SelectQuery.Any`, `withPagination(qb)`). | 1     |
 | Standalone `QueryBuilder` (build SQL without a client)                                                                                           | 🟡     | `toSQL()` exists on bound queries.                                                                                                                                              | 1     |
 | Insert: `values`, `returning`, `onConflictDoNothing`, `onConflictDoUpdate`                                                                       | ✅     |                                                                                                                                                                                 | —     |
-| Insert: `insert ... select`, `onDuplicateKeyUpdate` (MySQL), `$returningId` (MySQL)                                                              | ❌     |                                                                                                                                                                                 | 1, 5  |
+| Insert: `insert ... select`, `onDuplicateKeyUpdate` (MySQL), `$returningId` (MySQL)                                                              | ❌     |                                                                                                                                                                                 | 1, 6  |
 | Update: `update ... from`, joins in update, `limit`/`orderBy` (MySQL/SQLite)                                                                     | ❌     |                                                                                                                                                                                 | 1     |
 | Delete: `using`, `limit`/`orderBy`                                                                                                               | ❌     |                                                                                                                                                                                 | 1     |
-| SQL comments / tags (`.comment()`, sqlcommenter)                                                                                                 | ❌     | Fits naturally with span attributes.                                                                                                                                            | 4     |
+| SQL comments / tags (`.comment()`, sqlcommenter)                                                                                                 | ❌     | Fits naturally with span attributes.                                                                                                                                            | 5     |
 
 ### 2.4 Runtime
 
-| Drizzle                                                                            | Status | Notes                                                                                                                                                                                                                                     | Phase |
-| ---------------------------------------------------------------------------------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
-| Transactions, nested savepoints, rollback                                          | ✅     | Via `effect/sql`. Rollback is just failing the effect.                                                                                                                                                                                    | —     |
-| Transaction config: isolation level, access mode, deferrable                       | ❌     |                                                                                                                                                                                                                                           | 4     |
-| Prepared statements (`.prepare()`, `sql.placeholder`, `.execute(params)`)          | ❌     | We should compile once and cache the SQL text and codecs; real server-side preparation depends on the driver.                                                                                                                             | 4     |
-| Batch API (`db.batch`), `pipeline`, `parallel`                                     | ❌     | In Effect, `parallel` is `Effect.all` with concurrency; `batch` is a transaction plus one round trip where the driver allows it.                                                                                                          | 4     |
-| `bulkInsert` (chunked) and `bulkUpdate` (via `unnest`)                             | ❌     |                                                                                                                                                                                                                                           | 4     |
-| Read replicas (`withReplicas`, `$replica`)                                         | ↔      | Ours goes further: several databases per client and context-driven routing. Note: Drizzle v1 now sends reads to the primary by default and opts in with `db.$replica`; we default to replicas. Revisit that default (see open questions). | 4     |
-| Query cache (`cache`, `withCache`)                                                 | ❌     | Use Effect's `Cache` / `Request` machinery rather than a pluggable KV interface.                                                                                                                                                          | 4     |
-| Logger                                                                             | 🟡     | Spans exist; a `Logger`-level query log is missing.                                                                                                                                                                                       | 4     |
-| Error type with params redacted by default (`DrizzleQueryError`, `paramsInErrors`) | 🟡     | Typed errors exist; redaction policy is unspecified.                                                                                                                                                                                      | 4     |
-| JIT row mappers (`jit: true`)                                                      | ❌     | Equivalent: precompile the decode schema per query shape. Measure first.                                                                                                                                                                  | 4     |
+| Drizzle                                                                            | Status | Notes                                                                                                                                                                                                                  | Phase |
+| ---------------------------------------------------------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| Transactions, nested savepoints, rollback                                          | ✅     | Via `effect/sql`. Rollback is just failing the effect.                                                                                                                                                                 | —     |
+| Transaction config: isolation level, access mode, deferrable                       | ❌     |                                                                                                                                                                                                                        | 5     |
+| Prepared statements (`.prepare()`, `sql.placeholder`, `.execute(params)`)          | ❌     | We should compile once and cache the SQL text and codecs; real server-side preparation depends on the driver.                                                                                                          | 5     |
+| Batch API (`db.batch`), `pipeline`, `parallel`                                     | ❌     | In Effect, `parallel` is `Effect.all` with concurrency; `batch` is a transaction plus one round trip where the driver allows it.                                                                                       | 5     |
+| `bulkInsert` (chunked) and `bulkUpdate` (via `unnest`)                             | ❌     |                                                                                                                                                                                                                        | 5     |
+| Read replicas (`withReplicas`, `$replica`)                                         | ↔      | Ours goes further: several databases per client and context-driven routing. Drizzle v1 now sends reads to the primary by default and opts in with `db.$replica`. We keep replicas as the default (decided 2026-12-05). | 5     |
+| Query cache (`cache`, `withCache`)                                                 | ❌     | Use Effect's `Cache` / `Request` machinery rather than a pluggable KV interface.                                                                                                                                       | 5     |
+| Logger                                                                             | 🟡     | Spans exist; a `Logger`-level query log is missing.                                                                                                                                                                    | 5     |
+| Error type with params redacted by default (`DrizzleQueryError`, `paramsInErrors`) | 🟡     | Typed errors exist; redaction policy is unspecified.                                                                                                                                                                   | 5     |
+| JIT row mappers (`jit: true`)                                                      | ❌     | Equivalent: precompile the decode schema per query shape. Measure first.                                                                                                                                               | 5     |
 
 ### 2.5 Migrations and tooling (Drizzle Kit)
 
-| Drizzle Kit                                                                              | Status | Notes                                                                                                                        | Phase |
-| ---------------------------------------------------------------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------- | ----- |
-| `migrate` (apply generated files)                                                        | ↔      | Ours applies the declaration directly, driven by the state table. Generated files come in Phase 3 for teams that review SQL. | 3     |
-| `push` (sync schema without files)                                                       | ✅     | `Migrator.apply` is effectively `push`, with destructive guard.                                                              | —     |
-| `push --explain`                                                                         | ✅     | `Migrator.plan`.                                                                                                             | —     |
-| `generate` (SQL migration folders, `<timestamp>_<name>/migration.sql` + `snapshot.json`) | ❌     |                                                                                                                              | 3     |
-| Rename prompts / `--hints`                                                               | ❌     | We want declarative hints (`renamedFrom`).                                                                                   | 3     |
-| Custom / data migrations (empty migration to fill in)                                    | ❌     |                                                                                                                              | 3     |
-| `pull` (introspect an existing DB to TypeScript)                                         | ❌     | Large job per dialect; key for adoption.                                                                                     | 3     |
-| `check` (non-commutative migrations across branches)                                     | ❌     |                                                                                                                              | 3     |
-| `export` (print full DDL)                                                                | 🟡     | `plan` against an empty state gives the DDL; needs a CLI.                                                                    | 3     |
-| `up` (upgrade file formats)                                                              | ❌     | Only needed once we have files.                                                                                              | 3     |
-| CLI and config file (`drizzle.config.ts`)                                                | ❌     |                                                                                                                              | 3     |
-| Studio                                                                                   | ❌     | Out of scope (section 5).                                                                                                    | —     |
-| Views, functions, triggers, types in migrations                                          | ↔      | We already cover more than Drizzle Kit here.                                                                                 | —     |
+| Drizzle Kit                                                                                      | Status | Notes                                                                                                                        | Phase |
+| ------------------------------------------------------------------------------------------------ | ------ | ---------------------------------------------------------------------------------------------------------------------------- | ----- |
+| `migrate` (apply generated files)                                                                | ↔      | Ours applies the declaration directly, driven by the state table. Generated files come in Phase 4 for teams that review SQL. | 4     |
+| `push` (sync schema without files)                                                               | ✅     | `Migrator.apply` is effectively `push`, with destructive guard.                                                              | —     |
+| `push --explain`                                                                                 | ✅     | `Migrator.plan`.                                                                                                             | —     |
+| `generate` (SQL migration folders, `<timestamp>_<name>/migration.sql` + `snapshot.json`)         | ❌     |                                                                                                                              | 4     |
+| Rename prompts / `--hints`                                                                       | ❌     | We want declarative hints (`renamedFrom`), which double as expand/contract transitions.                                      | 3     |
+| Custom / data migrations (empty migration to fill in)                                            | ❌     | Declared data migrations and resumable batched backfills instead of hand-written files.                                      | 3     |
+| Extensions, grants, roles, comments and the like (hand-written custom migrations in Drizzle Kit) | 🟡     | Only via `SchemaObject.raw` today. Declared objects with dependencies instead.                                               | 3     |
+| Expand/contract (zero-downtime, multi-deploy) migrations                                         | ❌     | Drizzle Kit has none. Declared transitions with dual-write sync and batched backfill.                                        | 3     |
+| Online-safe DDL (`lock_timeout`, concurrent indexes, `NOT VALID` constraints)                    | ❌     | Drizzle v1 removed `.concurrently()` from indexes. Ours plans safe DDL by default and flags locking steps.                   | 3     |
+| `pull` (introspect an existing DB to TypeScript)                                                 | ❌     | Large job per dialect; key for adoption.                                                                                     | 4     |
+| `check` (non-commutative migrations across branches)                                             | ❌     |                                                                                                                              | 4     |
+| `export` (print full DDL)                                                                        | 🟡     | `plan` against an empty state gives the DDL; needs a CLI.                                                                    | 4     |
+| `up` (upgrade file formats)                                                                      | ❌     | Only needed once we have files.                                                                                              | 4     |
+| CLI and config file (`drizzle.config.ts`)                                                        | ❌     |                                                                                                                              | 4     |
+| Studio                                                                                           | ❌     | Out of scope (section 5).                                                                                                    | —     |
+| Views, functions, triggers, types in migrations                                                  | ↔      | We already cover more than Drizzle Kit here.                                                                                 | —     |
 
 ### 2.6 Ecosystem
 
 | Drizzle                                                                                                | Status | Notes                                                                                                                                                                                | Phase |
 | ------------------------------------------------------------------------------------------------------ | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----- |
-| Validators (`drizzle-orm/zod`, valibot, typebox, arktype, effect-schema)                               | ↔      | Every table already _is_ Effect Schemas (`selectSchema`, `insertSchema`, `updateSchema`). Add `refine`/override options and Standard Schema export so zod-style users are not stuck. | 6     |
-| `drizzle-seed` (deterministic seeding, generators, refinements)                                        | ❌     | Build on `Schema` arbitraries and `FastCheck`, seeded.                                                                                                                               | 6     |
-| Relational queries v2 (`defineRelations`, `with`, object `where`, `through`, `extras`, nested `limit`) | ⏸      | Deliberately deferred. Design in Phase 7.                                                                                                                                            | 7     |
-| Neon / Supabase RLS helpers                                                                            | ❌     |                                                                                                                                                                                      | 6     |
-| MCP server, agent skills                                                                               | ❌     | Low priority.                                                                                                                                                                        | 8     |
-| Documentation site with per-dialect pages                                                              | ❌     |                                                                                                                                                                                      | 8     |
+| Validators (`drizzle-orm/zod`, valibot, typebox, arktype, effect-schema)                               | ↔      | Every table already _is_ Effect Schemas (`selectSchema`, `insertSchema`, `updateSchema`). Add `refine`/override options and Standard Schema export so zod-style users are not stuck. | 7     |
+| `drizzle-seed` (deterministic seeding, generators, refinements)                                        | ❌     | Build on `Schema` arbitraries and `FastCheck`, seeded.                                                                                                                               | 7     |
+| Relational queries v2 (`defineRelations`, `with`, object `where`, `through`, `extras`, nested `limit`) | ⏸      | Deliberately deferred. Design in Phase 8.                                                                                                                                            | 8     |
+| Neon / Supabase RLS helpers                                                                            | ❌     |                                                                                                                                                                                      | 7     |
+| MCP server, agent skills                                                                               | ❌     | Low priority.                                                                                                                                                                        | 9     |
+| Documentation site with per-dialect pages                                                              | ❌     |                                                                                                                                                                                      | 9     |
 
 ## 3. Where we deliberately differ from Drizzle
 
@@ -165,8 +169,9 @@ These are choices, not gaps. Each one should be stated in the docs so a Drizzle 
 7. **Declared databases and multi-database clients.** Drizzle's schema is "whatever you import"; ours is `Database.make`, and the type system routes and checks queries per database.
 8. **Replica routing from context.** `Client.readFromPrimary(effect)` and transaction state decide routing, instead of choosing `db` vs `db.$replica` at each call site.
 9. **State-table migrations as the default.** `Migrator.apply` reconciles the database against its declaration, covering views, functions, triggers and types, with dependency-aware recreation. Generated files are an optional review step layered on the same engine, not the source of truth.
-10. **Relations are not part of the schema (for now).** Joins go through the builder. A relational API, if it comes, is a layer on top (Phase 7), not a requirement for using the library.
-11. **Effect services over global config.** Logger, cache, tracing and the connection come from layers, not a `drizzle({ ... })` options bag.
+10. **No hand-written migrations.** Extensions and similar objects are declared, data migrations and batched backfills are steps in the plan, and expand/contract changes are declared transitions the migrator carries through expand, deploy and contract. In Drizzle Kit each of these is a custom SQL file you write and sequence yourself.
+11. **Relations are not part of the schema (for now).** Joins go through the builder. A relational API, if it comes, is a layer on top (Phase 8), not a requirement for using the library.
+12. **Effect services over global config.** Logger, cache, tracing and the connection come from layers, not a `drizzle({ ... })` options bag.
 
 ## 4. Phases
 
@@ -207,22 +212,59 @@ Goal: any Drizzle schema can be ported, and the migrator manages everything it d
 
 Exit criteria: Drizzle's column types, indexes and constraints, sequences, views, schemas and generated columns pages all have equivalents, each covered by a migrator test that creates, alters and drops it.
 
-### Phase 3: Migration workflow and CLI (Drizzle Kit parity)
+### Phase 3: Migrations you never hand-write (headline differentiator)
 
-Goal: teams that review migrations as files, and teams with existing databases, can adopt the library.
+Goal: anything that today means a hand-written SQL file is declared instead, planned by the migrator and tracked in the state table. In Drizzle Kit, and most ORMs, three kinds of change still need hand-written SQL: extensions and other objects the schema DSL doesn't model, data migrations, and zero-downtime changes that span several deploys (expand/contract). This phase makes all three declarative.
 
-1. **Rename hints** (S). `Column.text().renamedFrom("old")`, `Table.make(...).renamedFrom("old")`, turning a drop plus add into a rename. Stale hints are ignored once applied.
-2. **CLI** (M). An `@effect-orm/cli` package on `@effect/cli`, with a config module (`effect-orm.config.ts`) that names the databases and their connections. Commands: `plan` (≈ `push --explain`), `apply` (≈ `push`), `history`, `export`.
-3. **Generated migration files** (L). `generate` writes `migrations/<database>/<timestamp>_<name>/migration.sql` plus `snapshot.json` using the existing renderers. `migrate` applies them in order and records them in the same state table. Applying files and applying declarations are two front ends to one history.
-4. **Custom and data migrations** (M). `generate --custom` for an empty SQL file, and Effect-based migrations (`Migration.effect(name, effect)`) for data backfills that need code.
-5. **Introspection: `pull`** (L, per dialect). Read `information_schema`/`pg_catalog`/`sqlite_master` into snapshots, then print TypeScript `Table.make`/`View.make`/`Type.enum` declarations. Also `baseline`: mark an existing database as matching its declaration without running anything.
-6. **`check`** (M). Detect migration folders from different branches that touch the same objects, and conflicting snapshots.
-7. **Drift detection** (S). `verify`: compare the live database (via introspection) to the recorded state and report drift. Drizzle Kit's `check` does not look at the database; this is a chance to do better.
-8. **Concurrency on SQLite** (S). `BEGIN IMMEDIATE` for the migrator, as noted in the README.
+This phase builds on the engine that already exists (state table, dependency graph, `plan`) and on Phase 2's constraints. Design work can start alongside Phase 1. Postgres comes first. SQLite gets the extensions, data migrations, backfills and trigger-based transitions, but most of the online-safety work doesn't apply to it.
+
+**3a. Declarative objects instead of custom migrations**
+
+1. **Extensions** (S). `Extension.make("vector", { schema, version })` is created before anything that uses it and upgraded with `ALTER EXTENSION ... UPDATE`. Column types that come from extensions, such as `vector(1536)`, `citext`, PostGIS `geometry` and `hstore`, depend on their extension automatically, so you can't forget it. On SQLite, loadable extensions are a connection concern, so they go in the connection layer, not the schema.
+2. **Other objects people hand-write** (M). Roles and grants, default privileges, comments, collations, publications for logical replication, event triggers, and database-level settings (`ALTER DATABASE ... SET`). Each is a `SchemaObject` with create, alter and drop, plus dependencies. The test is that common setup scripts (Supabase and Neon starters, pgvector and PostGIS guides) need no raw SQL.
+3. **Better raw objects** (S). `SchemaObject.raw` gains `dependsOn`, an optional `alter`, and a fingerprint of its SQL. A changed raw object is then replaced instead of silently ignored, and it is ordered correctly against everything else.
+
+**3b. Data migrations as first-class steps**
+
+4. **Declared data migrations** (M). `DataMigration.make("backfill-display-names", { after: [users.displayName], run })` is declared in the `Database`, where `run` is an `Effect`. It runs exactly once per database and is recorded in the state table with its result. The planner orders it against the schema changes it depends on: for example, after a column is added and before that column becomes `NOT NULL`. `run` gets a client typed against the schema at that point in the plan, and its errors are typed. When it shares a transaction with its schema step, a failure rolls both back.
+5. **Batched backfills** (M). `Backfill.make(users, { set: { displayName: sql`...` }, where: isNull(users.displayName), batchSize: 1000, schedule })` runs in key-ordered batches, each in its own transaction, instead of one long transaction that locks the table. It resumes from the last key recorded in the state table, is throttled by an Effect `Schedule`, and reports progress through spans and logs. Because `where` only selects rows that haven't been filled, rerunning it is safe.
+6. **Testing data migrations** (S). `Migrator.test` sets up a database at the previous snapshot, seeds it (with Phase 7's seeding), runs the plan and lets you assert on the rows.
+
+**3c. Expand/contract made easy**
+
+7. **Declared transitions** (L). You declare the target schema plus a hint about where it came from, for example `fullName: Column.text().renamedFrom("name", { strategy: "expand-contract" })`, or `.changedFrom(Column.integer(), { forward: sql`...`, backward: sql`...` })`. The planner splits any change that would break running code into phases:
+   - **Expand:** add the new column or table without its final constraints, keep the old and new shapes in sync on every write, backfill existing rows in batches (3b), and add constraints as `NOT VALID`, then `VALIDATE`.
+   - **Deploy:** release the app version that uses the new shape.
+   - **Contract:** remove the sync, drop the old shape, and apply the final `NOT NULL` and constraints.
+
+   The state table records transitions that are in flight. `Migrator.status` lists them. `Migrator.apply(db, { phase: "expand" })` and `{ phase: "contract" }` (CLI: `expand` and `contract`) move them on. Until you contract, you can cheaply undo an expand, and contracting always takes an explicit step.
+
+8. **Keeping both shapes in sync** (M). There are two strategies. Generated triggers, built on the existing `Trigger` support, cover every writer and are the default. Client-side sync uses the fact that the `Client` knows about the transition from the declaration, so during the window it writes both shapes itself. That needs no triggers, but it only covers writes that go through this library.
+9. **Versioned read paths** (M, stretch). Optionally expose the old and new shapes as views in versioned schemas, as pgroll and Reshape do, so old and new app versions can run against one database at the same time. A client picks its version with `Client.connect(app, { schemaVersion })`.
+10. **Recipes** (M). Each of these is a documented, tested transition: rename a column, rename a table, change a column's type, split a column, merge columns, make an existing column `NOT NULL`, add a foreign key or unique constraint to a large table, and move a column to another table.
+11. **Online-safe DDL by default** (M). The planner knows which statements take heavy locks or rewrite a table. It sets `lock_timeout` and retries on a `Schedule`. It uses `CREATE INDEX CONCURRENTLY` outside the transaction, and tracks it so a failed build is cleaned up. It adds constraints as `NOT VALID`, then `VALIDATE CONSTRAINT`. `Migrator.plan` flags any step that would lock or rewrite a table, and CI fails on it unless the step is acknowledged.
+
+Exit criteria:
+
+- A column on a busy Postgres table is renamed with zero downtime using only declarations and two commands (`expand`, `contract`). A test runs writers of the old and new shapes concurrently across the whole window.
+- Enabling pgvector and adding a vector column needs no raw SQL.
+- A backfill over a million rows resumes correctly after being killed halfway through.
+
+### Phase 4: Migration workflow and CLI (Drizzle Kit parity)
+
+Goal: teams that review migrations as files, and teams with existing databases, can adopt the library. Everything from Phase 3 (extensions, data migrations, transitions) shows up in generated files and the CLI too.
+
+1. **CLI** (M). An `@effect-orm/cli` package on `@effect/cli`, with a config module (`effect-orm.config.ts`) that names the databases and their connections. Commands: `plan` (≈ `push --explain`), `apply` (≈ `push`), `expand`, `contract`, `status`, `history`, `export`.
+2. **Generated migration files** (L). `generate` writes `migrations/<database>/<timestamp>_<name>/migration.sql` plus `snapshot.json` using the existing renderers. Expand/contract transitions become paired folders, and data migrations are referenced by name. `migrate` applies them in order and records them in the same state table, so applying files and applying declarations are two front ends to one history.
+3. **Escape hatch** (S). `generate --custom` writes an empty SQL file for whatever Phase 3 doesn't model yet. Each use is a sign that a declarative object is missing.
+4. **Introspection: `pull`** (L, per dialect). Read `information_schema`/`pg_catalog`/`sqlite_master` into snapshots, then print TypeScript `Table.make`/`View.make`/`Type.enum`/`Extension.make` declarations. Also `baseline`: mark an existing database as matching its declaration without running anything.
+5. **`check`** (M). Detect migration folders from different branches that touch the same objects, and conflicting snapshots.
+6. **Drift detection** (S). `verify`: compare the live database (via introspection) to the recorded state and report drift. Drizzle Kit's `check` does not look at the database; this is a chance to do better.
+7. **Concurrency on SQLite** (S). `BEGIN IMMEDIATE` for the migrator, as noted in the README.
 
 Exit criteria: a project can go `pull` → edit schema → `generate` → review SQL → `migrate` in CI, and also run `apply` locally, without the two diverging.
 
-### Phase 4: Runtime features
+### Phase 5: Runtime features
 
 Goal: production concerns that Drizzle covers through its driver layer.
 
@@ -230,12 +272,12 @@ Goal: production concerns that Drizzle covers through its driver layer.
 2. **Prepared queries and placeholders** (M). `Placeholder.make("id", schema)` in expressions; `query.prepare()` returns `(params) => Effect`, compiling SQL and codecs once. Server-side prepared statements where the driver supports them.
 3. **Request batching** (M). `SqlResolver`-backed lookups so concurrent `findById`-style queries in one fiber tree become one `IN (...)` query. This is an Effect-native answer to N+1 that Drizzle does not have.
 4. **Batch and bulk** (M). `db.batch([...])` as one transaction and, where possible, one round trip; `bulkInsert` with chunking; Postgres `bulkUpdate` via `unnest`.
-5. **Replica policies** (M). Lag-aware selection, health checks and ejection, sticky reads after a write within a request scope, and an explicit `Client.readFromReplica` opt-in. Decide the default (open question 1).
+5. **Replica policies** (M). Lag-aware selection, health checks and ejection, sticky reads after a write within a request scope,. Reads keep going to replicas by default. The connection and read-your-writes API is being redesigned (see open questions).
 6. **Caching** (M). Opt-in per-query caching via Effect `Cache`, with invalidation on writes to the same tables (the client already knows which tables a write touches).
 7. **Logging and error hygiene** (S). Query logging through Effect `Logger` at debug level; parameters redacted from errors and spans by default with an opt-in; SQL comments/tags via `.comment()` that also land on the span.
 8. **Performance pass** (M). Benchmarks against Drizzle on the same driver; precompiled decoders per query shape if decoding shows up in profiles.
 
-### Phase 5: More dialects and drivers
+### Phase 6: More dialects and drivers
 
 Goal: cover Drizzle's dialect list, starting with the ones people use most.
 
@@ -246,14 +288,14 @@ Goal: cover Drizzle's dialect list, starting with the ones people use most.
 5. **CockroachDB** (M). Postgres dialect plus a migrator that respects Cockroach's online schema change rules.
 6. **Driver contract tests** (M). One shared suite every dialect package runs, so behaviour (nullability, codecs, errors) is identical across drivers.
 
-### Phase 6: Ecosystem
+### Phase 7: Ecosystem
 
 1. **Schema derivation options** (S). `insertSchema(table, { refine: { email: Schema.pattern(...) } })`, omit/pick helpers, and Standard Schema interop for libraries that expect it.
 2. **Seeding** (M). `@effect-orm/seed`: deterministic data from column codecs via `Schema` arbitraries and a seeded `FastCheck`, respecting foreign keys, uniques and enums, with per-column refinements, `count` and weighted values. Plus `reset(database)`.
 3. **Row-level security** (M). `Policy.make`, `Role.make`, `Table.withRls`, managed by the migrator; Supabase and Neon helper modules.
 4. **Testing helpers** (S). A layer that gives each test a fresh database or a rolled-back transaction.
 
-### Phase 7: Relational query API (deliberately deferred)
+### Phase 8: Relational query API (deliberately deferred)
 
 The prototype chose the SQL builder over `findMany({ with })`. This phase is planned last and should only start once Phases 1 and 2 are done, because it is easiest to build on subqueries, lateral joins and JSON aggregation.
 
@@ -261,7 +303,7 @@ The prototype chose the SQL builder over `findMany({ with })`. This phase is pla
 2. **Relations declaration** (M). Separate from tables, and attached to a `Database`, so relations can be validated against the declared database (and never cross databases).
 3. **Query layer** (L). One query per call using lateral joins and `json_agg` (Postgres) / `json_group_array` (SQLite), decoded through Schemas; filters reuse the builder's expressions rather than a second filter language where possible.
 
-### Phase 8: Polish and long tail
+### Phase 9: Polish and long tail
 
 - Documentation site with dialect-specific pages, a Drizzle migration guide, and the deliberate differences from section 3.
 - SingleStore dialect, if there is demand.
@@ -276,8 +318,10 @@ The prototype chose the SQL builder over `findMany({ with })`. This phase is pla
 
 ## 6. Open questions
 
-1. **Replica default.** Drizzle v1 changed `withReplicas` to read from the primary by default, with `db.$replica` to opt in, because silent replica lag surprised people. We currently default to replicas with `readFromPrimary` to opt out. Keep, flip, or make it a client option?
-2. **Files vs state as the source of truth.** If teams use generated files (Phase 3), is the state table's snapshot or the latest `snapshot.json` authoritative for the next diff? Proposal: the state table for `apply`, the files for `generate`, and `verify` to catch drift between them.
+1. **Replica default (decided).** Reads go to replicas by default, with an explicit opt-out for read-your-writes, unlike Drizzle v1, which reads from the primary unless you use `db.$replica`. Still open: a cleaner API for connecting databases and replicas than `Client.make(Client.connect(db, { primary, replicas }))` and `Client.readFromPrimary`.
+2. **Files vs state as the source of truth.** If teams use generated files (Phase 4), is the state table's snapshot or the latest `snapshot.json` authoritative for the next diff? Proposal: the state table for `apply`, the files for `generate`, and `verify` to catch drift between them.
 3. **Constraint API shape.** A third argument to `Table.make` (Drizzle style), or chained table methods. The former is familiar; the latter keeps the column record clean.
-4. **Relational API.** Build Drizzle-compatible RQB v2, an Effect-native `include`, or neither (Phase 7).
+4. **Relational API.** Build Drizzle-compatible RQB v2, an Effect-native `include`, or neither (Phase 8).
 5. **Package layout per dialect.** Keep one package per dialect (`@effect-orm/pg`) with drivers as peer dependencies, or split driver adapters out (`@effect-orm/pg-neon`)?
+6. **Transition API.** Hints on columns (`renamedFrom`, `changedFrom`) keep the declaration as the single source of truth, but a transition is temporary. Should hints be removed once contracted (with `check` warning about stale ones), or live in a separate `transitions` list on the `Database`?
+7. **Sync default during a transition.** Triggers cover every writer but add DDL and write cost. Client-side dual writes are invisible to other writers. Proposal: triggers by default, client-side as an opt-in for databases only this library writes to.
