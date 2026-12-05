@@ -167,7 +167,7 @@ These are choices, not gaps. Each one should be stated in the docs so a Drizzle 
 5. **No accidental full-table writes.** `update().set()` and `deleteFrom()` need `.where(...)` or `.all()` before they run.
 6. **Immutable builders.** Every method returns a new builder, so there is no `$dynamic()` mode and partial queries are safe to share.
 7. **Declared databases and multi-database clients.** Drizzle's schema is "whatever you import"; ours is `Database.make`, and the type system routes and checks queries per database.
-8. **Replica routing from context.** `Client.readFromPrimary(effect)` and transaction state decide routing, instead of choosing `db` vs `db.$replica` at each call site.
+8. **Replica routing from context.** `db.fresh(effect)` and transaction state decide routing, instead of choosing `db` vs `db.$replica` at each call site. Reads go to replicas by default.
 9. **State-table migrations as the default.** `Migrator.apply` reconciles the database against its declaration, covering views, functions, triggers and types, with dependency-aware recreation. Generated files are an optional review step layered on the same engine, not the source of truth.
 10. **No hand-written migrations.** Extensions and similar objects are declared, data migrations and batched backfills are steps in the plan, and expand/contract changes are declared transitions the migrator carries through expand, deploy and contract. In Drizzle Kit each of these is a custom SQL file you write and sequence yourself.
 11. **Relations are not part of the schema (for now).** Joins go through the builder. A relational API, if it comes, is a layer on top (Phase 8), not a requirement for using the library.
@@ -182,17 +182,39 @@ Phases are ordered by what unblocks real use. Within a phase, items are in prior
 Goal: anything you can write in Drizzle's `select`/`insert`/`update`/`delete` builders you can write here, with the same or better type safety.
 
 1. **Real Postgres test suite** (S). Run the Postgres tests against a real server (`@effect/sql-pg`, testcontainers or a CI service) as well as PGlite, so dialect gaps show up early.
-2. **Operators** (S). `ilike`, `notLike`, `notIlike`, `notInArray`, `notBetween`, `isDistinctFrom`, Postgres array operators, `coalesce`, `case`/`when`, `cast`. `avgDistinct`, `sumDistinct`. Types follow the existing operand rules.
-3. **`sql` template completion** (S). `sql.raw`, `sql.identifier`, `sql.join`, `sql.empty`, `.mapWith(schema)` alias of `.as`.
-4. **Subqueries** (L). `query.as("sq")` usable in `from` and joins with its own scope name; scalar subqueries as expressions (`Expr<T | null>`); `inArray(col, subquery)`, `exists`, `notExists`. Correlated subqueries must type-check against the outer scope.
-5. **More joins** (M). `rightJoin`, `fullJoin`, `crossJoin` with correct nullability on both sides; then lateral joins over subqueries.
-6. **Nested selections** (M). `{ author: { id: users.id, name: users.name } }`, with the whole object nullable on outer joins, decoded by a nested Schema.
-7. **CTEs** (M). `$with("name").as(query)` and `db.with(cte).select()...`; data-modifying CTEs (`insert/update/delete ... returning`); `withRecursive` with a typed recursive term.
-8. **Set operations** (M). `union`, `unionAll`, `intersect`, `intersectAll`, `except`, `exceptAll`, as functions and methods, with a selection-shape check.
-9. **Row locking** (S). `.for("update" | "no key update" | "share" | "key share", { noWait, skipLocked, of })`. Locking reads always go to the primary.
-10. **Writes** (M). `insert().select(query)`; `update().from(...)` and `delete().using(...)` (Postgres); `limit`/`orderBy` on update/delete where the dialect allows; `onConflict` with `where` on target and set.
-11. **Distinct on, `$count`** (S). `selectDistinctOn([cols])` (Postgres); `db.$count(table, where?)` that is also usable as a subquery.
-12. **Public generic types** (S). Exported `SelectQuery.Any`-style types so users can write `withPagination(query)` helpers; a standalone builder for compiling SQL without a client.
+2. **Service-first client** (M). Replace `Client.make(Client.connect(db, { primary, replicas }))` and the hand-written `Context.Service` wrapper with a client service declared over its databases and connected by a layer:
+
+   ```ts
+   class Db extends Client.Service<Db>()("app/Db", [app, analytics]) {}
+
+   const DbLive = Db.layer({
+     app: {
+       primary: PgClient.layer(primaryUrl),
+       replicas: [PgClient.layer(r1), PgClient.layer(r2)],
+     },
+     analytics: PgClient.layer(analyticsUrl), // primary only
+   });
+   // Db.layerFromEnv: use the SqlClient already in the environment
+
+   const db = yield * Db;
+   yield * db.select().from(users); // a replica
+   yield * db.fresh(loadProfile); // read-your-writes (was Client.readFromPrimary)
+   yield * db.app.transaction(effect); // per database (was db.databases.app)
+   ```
+
+   The layer's config is keyed by database name and type-checked against the declared databases. `fresh` is a working name. Done early, before the API has users.
+
+3. **Operators** (S). `ilike`, `notLike`, `notIlike`, `notInArray`, `notBetween`, `isDistinctFrom`, Postgres array operators, `coalesce`, `case`/`when`, `cast`. `avgDistinct`, `sumDistinct`. Types follow the existing operand rules.
+4. **`sql` template completion** (S). `sql.raw`, `sql.identifier`, `sql.join`, `sql.empty`, `.mapWith(schema)` alias of `.as`.
+5. **Subqueries** (L). `query.as("sq")` usable in `from` and joins with its own scope name; scalar subqueries as expressions (`Expr<T | null>`); `inArray(col, subquery)`, `exists`, `notExists`. Correlated subqueries must type-check against the outer scope.
+6. **More joins** (M). `rightJoin`, `fullJoin`, `crossJoin` with correct nullability on both sides; then lateral joins over subqueries.
+7. **Nested selections** (M). `{ author: { id: users.id, name: users.name } }`, with the whole object nullable on outer joins, decoded by a nested Schema.
+8. **CTEs** (M). `$with("name").as(query)` and `db.with(cte).select()...`; data-modifying CTEs (`insert/update/delete ... returning`); `withRecursive` with a typed recursive term.
+9. **Set operations** (M). `union`, `unionAll`, `intersect`, `intersectAll`, `except`, `exceptAll`, as functions and methods, with a selection-shape check.
+10. **Row locking** (S). `.for("update" | "no key update" | "share" | "key share", { noWait, skipLocked, of })`. Locking reads always go to the primary.
+11. **Writes** (M). `insert().select(query)`; `update().from(...)` and `delete().using(...)` (Postgres); `limit`/`orderBy` on update/delete where the dialect allows; `onConflict` with `where` on target and set.
+12. **Distinct on, `$count`** (S). `selectDistinctOn([cols])` (Postgres); `db.$count(table, where?)` that is also usable as a subquery.
+13. **Public generic types** (S). Exported `SelectQuery.Any`-style types so users can write `withPagination(query)` helpers; a standalone builder for compiling SQL without a client.
 
 Exit criteria: Drizzle's select, joins, set operations, CTE and insert/update/delete docs pages each have a test file here mirroring their examples.
 
@@ -318,7 +340,7 @@ The prototype chose the SQL builder over `findMany({ with })`. This phase is pla
 
 ## 6. Open questions
 
-1. **Replica default (decided).** Reads go to replicas by default, with an explicit opt-out for read-your-writes, unlike Drizzle v1, which reads from the primary unless you use `db.$replica`. Still open: a cleaner API for connecting databases and replicas than `Client.make(Client.connect(db, { primary, replicas }))` and `Client.readFromPrimary`.
+1. **Replica default and client API (decided 2026-12-05).** Reads go to replicas by default, unlike Drizzle v1, which reads from the primary unless you use `db.$replica`. The client becomes service-first (Phase 1, item 2). Still open: the final name for `fresh`.
 2. **Files vs state as the source of truth.** If teams use generated files (Phase 4), is the state table's snapshot or the latest `snapshot.json` authoritative for the next diff? Proposal: the state table for `apply`, the files for `generate`, and `verify` to catch drift between them.
 3. **Constraint API shape.** A third argument to `Table.make` (Drizzle style), or chained table methods. The former is familiar; the latter keeps the column record clean.
 4. **Relational API.** Build Drizzle-compatible RQB v2, an Effect-native `include`, or neither (Phase 8).
