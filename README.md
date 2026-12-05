@@ -188,10 +188,6 @@ packages/pg       @effect-orm/pg: Postgres columns, enum/domain types, functions
 - **Concurrent migrations.** Postgres migrators take an advisory lock. On SQLite, the write lock serialises migrations, but a second process only reads the state once it gets the lock, so a real version would `BEGIN IMMEDIATE`.
 - **Migrations run on the primary.** With several databases, provide each one's primary, e.g. `Migrator.apply(app).pipe(Effect.provideService(SqlClient.SqlClient, db.databases.app.sql))`.
 
-## Next steps
+## Roadmap
 
-1. Rename hints for migrations (`Column.text().renamedFrom("old")`), composite keys and check constraints in table definitions, and composite Postgres types.
-2. Generated migration files, for teams that want to review SQL before it runs, using the same snapshots and renderers.
-3. Replica policies beyond round robin: lag-aware selection, health checks, and sticky reads after a write.
-4. Prepared statements and `SqlResolver`-backed lookups, so concurrent `findById`-style queries share a batch.
-5. A relational query API on top of the builder, if it turns out to be worth it.
+See [ROADMAP.md](ROADMAP.md) for the plan to reach Drizzle feature parity: a gap analysis against Drizzle v1, where this library differs on purpose, and phased next steps.
