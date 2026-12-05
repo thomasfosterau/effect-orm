@@ -167,7 +167,7 @@ These are choices, not gaps. Each one should be stated in the docs so a Drizzle 
 5. **No accidental full-table writes.** `update().set()` and `deleteFrom()` need `.where(...)` or `.all()` before they run.
 6. **Immutable builders.** Every method returns a new builder, so there is no `$dynamic()` mode and partial queries are safe to share.
 7. **Declared databases and multi-database clients.** Drizzle's schema is "whatever you import"; ours is `Database.make`, and the type system routes and checks queries per database.
-8. **Replica routing from context.** `db.fresh(effect)` and transaction state decide routing, instead of choosing `db` vs `db.$replica` at each call site. Reads go to replicas by default.
+8. **Automatic read-your-writes.** Reads go to replicas by default, and a request that has written to a table reads that table from the primary (or, on Postgres, from a replica that has caught up). Drizzle makes you choose `db` or `db.$replica` at each call site and remember it after writes.
 9. **State-table migrations as the default.** `Migrator.apply` reconciles the database against its declaration, covering views, functions, triggers and types, with dependency-aware recreation. Generated files are an optional review step layered on the same engine, not the source of truth.
 10. **No hand-written migrations.** Extensions and similar objects are declared, data migrations and batched backfills are steps in the plan, and expand/contract changes are declared transitions the migrator carries through expand, deploy and contract. In Drizzle Kit each of these is a custom SQL file you write and sequence yourself.
 11. **Relations are not part of the schema (for now).** Joins go through the builder. A relational API, if it comes, is a layer on top (Phase 8), not a requirement for using the library.
@@ -196,13 +196,25 @@ Goal: anything you can write in Drizzle's `select`/`insert`/`update`/`delete` bu
    });
    // Db.layerFromEnv: use the SqlClient already in the environment
 
-   const db = yield * Db;
-   yield * db.select().from(users); // a replica
-   yield * db.fresh(loadProfile); // read-your-writes (was Client.readFromPrimary)
-   yield * db.app.transaction(effect); // per database (was db.databases.app)
+   const program = Effect.gen(function* () {
+     const db = yield* Db;
+     yield* db.select().from(users); // a replica
+     yield* db.insert(orders).values(order);
+     yield* db.select().from(orders); // the primary: this request just wrote to orders
+     yield* db.select().from(products); // still a replica: nothing touched products
+     yield* db.select().from(users).primary(); // manual override for one query
+     yield* db.app.transaction(effect); // per database (was db.databases.app)
+   });
    ```
 
-   The layer's config is keyed by database name and type-checked against the declared databases. `fresh` is a working name. Done early, before the API has users.
+   The layer's config is keyed by database name and type-checked against the declared databases. Done early, before the API has users.
+
+   **Automatic read-your-writes** replaces `Client.readFromPrimary` (decided 2026-12-05). Reads go to replicas by default. Once a request writes to a table, that request's later reads of the same table go to the primary, so code never has to remember to opt out after a write. `.primary()` on a query (and `Db.primary(effect)` for a block) remains as a manual override. The pieces:
+
+   - **Request scope.** Writes are tracked in a `Scope`-bound service that `Db.layer` creates per request by default (an `HttpRouter` middleware, or `Db.request(effect)` for anything else). Child fibers share their parent's request, so a write in a forked fiber counts.
+   - **Granularity.** Per table to start (the client already knows which tables a write touches). Transactions already run on the primary.
+   - **Catching up (Postgres, Phase 5).** Record the primary's WAL position after each write (`pg_current_wal_lsn()`), and send a read back to a replica once that replica's `pg_last_wal_replay_lsn()` has passed it, instead of pinning the request to the primary for its lifetime.
+   - **Across requests (later).** Optionally carry the last write position to the next request (a cookie or header), so a redirect after a POST also sees its own write.
 
 3. **Operators** (S). `ilike`, `notLike`, `notIlike`, `notInArray`, `notBetween`, `isDistinctFrom`, Postgres array operators, `coalesce`, `case`/`when`, `cast`. `avgDistinct`, `sumDistinct`. Types follow the existing operand rules.
 4. **`sql` template completion** (S). `sql.raw`, `sql.identifier`, `sql.join`, `sql.empty`, `.mapWith(schema)` alias of `.as`.
@@ -294,7 +306,7 @@ Goal: production concerns that Drizzle covers through its driver layer.
 2. **Prepared queries and placeholders** (M). `Placeholder.make("id", schema)` in expressions; `query.prepare()` returns `(params) => Effect`, compiling SQL and codecs once. Server-side prepared statements where the driver supports them.
 3. **Request batching** (M). `SqlResolver`-backed lookups so concurrent `findById`-style queries in one fiber tree become one `IN (...)` query. This is an Effect-native answer to N+1 that Drizzle does not have.
 4. **Batch and bulk** (M). `db.batch([...])` as one transaction and, where possible, one round trip; `bulkInsert` with chunking; Postgres `bulkUpdate` via `unnest`.
-5. **Replica policies** (M). Lag-aware selection, health checks and ejection, sticky reads after a write within a request scope,. Reads keep going to replicas by default. The connection and read-your-writes API is being redesigned (see open questions).
+5. **Replica policies** (M). Lag-aware selection (`routing: Replicas.lagAware({ maxLag: "1 second" })`), health checks and ejection, and LSN-based catch-up for automatic read-your-writes (Phase 1, item 2): a request that wrote goes back to a replica once that replica has replayed past its write.
 6. **Caching** (M). Opt-in per-query caching via Effect `Cache`, with invalidation on writes to the same tables (the client already knows which tables a write touches).
 7. **Logging and error hygiene** (S). Query logging through Effect `Logger` at debug level; parameters redacted from errors and spans by default with an opt-in; SQL comments/tags via `.comment()` that also land on the span.
 8. **Performance pass** (M). Benchmarks against Drizzle on the same driver; precompiled decoders per query shape if decoding shows up in profiles.
@@ -340,7 +352,7 @@ The prototype chose the SQL builder over `findMany({ with })`. This phase is pla
 
 ## 6. Open questions
 
-1. **Replica default and client API (decided 2026-12-05).** Reads go to replicas by default, unlike Drizzle v1, which reads from the primary unless you use `db.$replica`. The client becomes service-first (Phase 1, item 2). Still open: the final name for `fresh`.
+1. **Replica default and client API (decided 2026-12-05).** Reads go to replicas by default, unlike Drizzle v1, which reads from the primary unless you use `db.$replica`. The client becomes service-first (Phase 1, item 2). Replicas use automatic read-your-writes per request, with `.primary()` as the manual override (Phase 1, item 2).
 2. **Files vs state as the source of truth.** If teams use generated files (Phase 4), is the state table's snapshot or the latest `snapshot.json` authoritative for the next diff? Proposal: the state table for `apply`, the files for `generate`, and `verify` to catch drift between them.
 3. **Constraint API shape.** A third argument to `Table.make` (Drizzle style), or chained table methods. The former is familiar; the latter keeps the column record clean.
 4. **Relational API.** Build Drizzle-compatible RQB v2, an Effect-native `include`, or neither (Phase 8).
