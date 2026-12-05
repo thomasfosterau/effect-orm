@@ -133,6 +133,41 @@ How it works:
 
 `Migrator.plan(database)` is the dry run: it returns the changes, the objects it would recreate and the SQL. `Migrator.history(database)` lists past migrations. Renames are not detected: a renamed column shows up as a drop plus an add, which is the safe reading.
 
+## Alchemy
+
+`@effect-orm/alchemy` is the counterpart of [Alchemy](https://alchemy.run)'s `@alchemy.run/drizzle`: a resource that turns a declared database into migration files on every deploy, and bindings that open a `Client` over Alchemy-managed databases.
+
+```ts
+import * as EffectOrm from "@effect-orm/alchemy";
+
+// In the stack: providers: Layer.mergeAll(EffectOrm.providers(), Neon.providers(), ...)
+const schema = yield * EffectOrm.Schema("app-schema", { database: app }); // dialect: "postgres" by default
+const branch = yield * Neon.Branch("app-branch", { project, migrations: schema });
+
+const d1Schema =
+  yield *
+  EffectOrm.Schema("d1-schema", { database: app, dialect: "sqlite", out: "./migrations/d1" });
+const Db = yield * Cloudflare.D1.Database("Db", { migrations: d1Schema });
+```
+
+`EffectOrm.Schema` diffs the declaration against the `snapshot.json` stored with the newest migration under `out` (default `./migrations`) and, when they differ, writes the next one as `{out}/{YYYYMMDDHHMMSS}_{database}/migration.sql`. That is drizzle-kit's v1 layout, so every Alchemy database resource with a `migrations` prop (`Neon.Branch`, `Cloudflare.D1.Database`, `Fly.Postgres`, ...) applies it in the same deploy and tracks it in `__alchemy_migrations`. The SQL comes from the same renderers as `Migrator.apply`, so views, indexes, triggers and types are rebuilt around table changes the same way. Drops of tables or columns are refused unless `allowDestructive: true`. Removing the resource keeps the files.
+
+At runtime, the bindings build a `Client` over Alchemy's deferred drivers, which connect once per request and never at deploy time:
+
+```ts
+import { Postgres } from "@effect-orm/alchemy/Postgres"; // also /D1 and /LibSQL
+const db = yield * Postgres(app, hyperdrive.connectionString, { client: { prepare: false } });
+// fetch: db.select().from(users)
+```
+
+| Binding    | Source                                           | Driver (optional peer)                             |
+| ---------- | ------------------------------------------------ | -------------------------------------------------- |
+| `Postgres` | a connection string, or an Effect of one         | `@alchemy.run/sql` + `@effect/sql-pg`              |
+| `D1`       | `Cloudflare.D1.QueryDatabase(db)` or its `raw`   | `@alchemy.run/cloudflare` (D1 has no transactions) |
+| `LibSQL`   | `Turso.Connect(db)`, or any `{ url, authToken }` | `@alchemy.run/sql` + `@effect/sql-libsql`          |
+
+Two caveats of the file-based path. The migration history is Alchemy's table, not `_effect_orm_schema`, so pick one way to migrate each database. And on SQLite the files run without the migrator's `PRAGMA foreign_keys = OFF` wrapper, so a table rebuild of a table that other tables reference can fail; additive changes are fine.
+
 ## How it leans on Effect
 
 | Piece        | What does the work                                                                                                                                                                                 |
@@ -178,6 +213,8 @@ packages/core     @effect-orm/core: dialect-neutral, depends only on effect
 packages/sqlite   @effect-orm/sqlite: SQLite columns, triggers, migrator, driver (@effect/sql-sqlite-node)
 packages/pg       @effect-orm/pg: Postgres columns, enum/domain types, functions, triggers, migrator
                   (tests run on PGlite; use @effect/sql-pg or any Postgres SqlClient in production)
+packages/alchemy  @effect-orm/alchemy: the EffectOrm.Schema resource (migration files) and
+                  Postgres / D1 / LibSQL client bindings for Alchemy stacks
 ```
 
 ## Design notes
@@ -191,7 +228,7 @@ packages/pg       @effect-orm/pg: Postgres columns, enum/domain types, functions
 ## Next steps
 
 1. Rename hints for migrations (`Column.text().renamedFrom("old")`), composite keys and check constraints in table definitions, and composite Postgres types.
-2. Generated migration files, for teams that want to review SQL before it runs, using the same snapshots and renderers.
+2. A command to generate migration files outside Alchemy (the logic is `Generate` in `@effect-orm/alchemy`), and an Alchemy resource that runs `Migrator.apply` against a live database instead of writing files.
 3. Replica policies beyond round robin: lag-aware selection, health checks, and sticky reads after a write.
 4. Prepared statements and `SqlResolver`-backed lookups, so concurrent `findById`-style queries share a batch.
 5. A relational query API on top of the builder, if it turns out to be worth it.

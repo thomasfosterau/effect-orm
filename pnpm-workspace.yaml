@@ -4,9 +4,17 @@ packages:
 catalogMode: prefer
 
 catalog:
-  "@effect/sql-pglite": ^4.1.7
-  "@effect/sql-sqlite-node": ^4.1.7
+  "@effect/sql-pglite": ^4.2.0
+  "@effect/sql-sqlite-node": ^4.2.0
   "@types/node": ^22.20.7
-  effect: ^4.1.7
+  effect: ^4.2.0
   typescript: ^5.9.3
   vite-plus: ^1.8.0
+  "@alchemy.run/cloudflare": 2.0.0-beta.88
+  "@alchemy.run/sql": 2.0.0-beta.88
+  "@cloudflare/workers-types": ^5.20261117.1
+  "@effect/platform-node": ^4.2.0
+  "@effect/sql-d1": ^4.2.0
+  "@effect/sql-libsql": ^4.2.0
+  "@effect/sql-pg": ^4.2.0
+  alchemy: 2.0.0-beta.88
