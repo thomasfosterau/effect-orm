@@ -39,6 +39,7 @@
   "devDependencies": {
     "@effect/platform-node": "catalog:",
     "@effect/sql-pglite": "catalog:",
-    "@electric-sql/pglite": "catalog:"
+    "@electric-sql/pglite": "catalog:",
+    "@electric-sql/pglite-postgis": "catalog:"
   }
 }

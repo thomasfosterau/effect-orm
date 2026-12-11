@@ -24,7 +24,7 @@ const posts = Table.make("posts", {
 });
 
 // Declare a database: a name and the objects in it.
-const app = Database.make("app", { users, posts });
+const app = Database.make("app", users, posts);
 
 // A client service over the declared databases. Db.layerFromEnv uses the SqlClient in the environment.
 class Db extends Client.Service<Db>()("app/Db", [app]) {}
@@ -61,12 +61,22 @@ node packages/integration/bench/types/run.ts   # type-check a 200-table, 150-vie
 
 ## Declared databases
 
-`Database.make(name, objects)` declares a database: its tables, plus views, indexes and whatever else it holds. Drizzle has no equivalent: there, a schema is just whatever tables you import. With declared databases, one program can talk to several databases (app, analytics, one per tenant) without mixing their tables up, and each one migrates on its own.
+`Database.make(name, ...objects)` declares a database: its tables, plus views, indexes, extensions and whatever else it holds. Each object is known by its own name. Drizzle has no equivalent: there, a schema is just whatever tables you import. With declared databases, one program can talk to several databases (app, analytics, one per tenant) without mixing their tables up, and each one migrates on its own.
 
 ```ts
-const app = Database.make("app", { users, posts, popularPosts, postsByAuthor, touchPosts });
-const analytics = Database.make("analytics", { events });
+const app = Database.make("app", users, posts, popularPosts, postsByAuthor, touchPosts);
+const analytics = Database.make("analytics", events);
 ```
+
+A large database is easier to declare in groups, one per domain, like Effect's `HttpApiGroup` and `RpcGroup`. Groups are flattened, so they cost nothing at run time:
+
+```ts
+export const auth = Database.group(users, sessions, sessionsByUser);
+export const geo = Database.group(postgis, places, placesByLocation);
+const app = Database.make("app", auth, geo, billing);
+```
+
+A record also works, e.g. a module of tables: `Database.make("app", schema)` after `import * as schema from "./schema.ts"`.
 
 ## Clients: several databases, read replicas
 
@@ -387,7 +397,7 @@ When the newest `snapshot.json` is drizzle-kit's, the resource replays drizzle-k
 
 ### Custom migrations
 
-For what declarations can't express yet (data migrations, seeds), `Generate.custom({ out, name })` (or `effect-orm generate --custom <name>`) writes an empty `{timestamp}_{name}/migration.sql` to fill in, timestamped after every migration so it runs after the schema it builds on. Its `snapshot.json` is the previous one unchanged, so `generate` and `check` carry on as if it weren't there. Fill it in before the next deploy, because Alchemy applies it as soon as it exists. Extensions need none of this: declare them with `Extension.make`, and a column made with `ext.type("vector(1024)", schema)` brings its extension along.
+For what declarations can't express yet (data migrations, seeds), `Generate.custom({ out, name })` (or `effect-orm generate --custom <name>`) writes an empty `{timestamp}_{name}/migration.sql` to fill in, timestamped after every migration so it runs after the schema it builds on. Its `snapshot.json` is the previous one unchanged, so `generate` and `check` carry on as if it weren't there. Fill it in before the next deploy, because Alchemy applies it as soon as it exists. Extensions need none of this: declare them with `Extension.make`, and a column made with `ext.type("vector(1024)", schema)` depends on its extension, so it is created first.
 
 ### Checking migrations in CI
 
@@ -455,6 +465,24 @@ db.select().from(items).orderBy(Search.cosineDistance(items.embedding, embedding
 ```
 
 Full-text: `matches` (`@@`), `websearchToTsquery`, `plaintoTsquery`, `phrasetoTsquery`, `toTsquery`, `toTsvector`, `setweight`, `tsRank`, `tsRankCd` (with `weights` and `normalization`) and `tsHeadline`. A query must come from one of the `*Tsquery` functions. Trigram (`pg_trgm`): `similarity`, `wordSimilarity`, `similar` (`%`) and `wordSimilar` (`<%`). Vectors (pgvector): `l2Distance` (`<->`), `cosineDistance` (`<=>`), `negativeInnerProduct` (`<#>`) and `l1Distance` (`<+>`), against another vector or an array of numbers. Declare the extensions with `Extension.make("pg_trgm")` and `Extension.make("vector")`.
+
+### Extension requirements
+
+A column whose type comes from an extension requires it of the database its table is declared in, and `Database.make` doesn't type check until the database declares it:
+
+```ts
+const postgis = Extension.make("postgis");
+const places = Table.make("places", {
+  id: Column.integer().autoIncrement(),
+  at: Postgis.point(4326),
+});
+
+Database.make("app", places);
+// Table "places" needs extension "postgis". Declare it in the database: ...
+Database.make("app", postgis, places); // ok
+```
+
+`Table.Requirements<typeof places>` is `"postgis"`. For a need the column types don't show, such as a default or check that calls an extension's function, add it with `Table.requires(table, extension)`; for an index whose method or operator class comes from an extension, pass `requires: [trgm]` to `Index.make`. Either way the extension is also created before the table or index. `Postgis` has `point` and `geometry` columns and `dwithin`, `distance`, `makePoint` and `asText`.
 
 ## Subqueries, raw SQL and row locks
 

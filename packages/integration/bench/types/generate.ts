@@ -61,7 +61,13 @@ const schema = () => {
     ...Array.from({ length: TABLES }, (_, i) => `t${i}`),
     ...Array.from({ length: VIEWS }, (_, v) => `v${v}`),
   ];
-  out.push(`export const app = Database.make("app", {\n  ${objects.join(",\n  ")},\n});`);
+  // Declared the way a large schema would be: one group per domain of 25 objects.
+  const groups: Array<string> = [];
+  for (let g = 0; g * 25 < objects.length; g++) {
+    out.push(`const g${g} = Database.group(${objects.slice(g * 25, g * 25 + 25).join(", ")});`);
+    groups.push(`g${g}`);
+  }
+  out.push(`export const app = Database.make("app", ${groups.join(", ")});`);
   return out.join("\n") + "\n";
 };
 

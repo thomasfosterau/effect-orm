@@ -12,11 +12,17 @@
  * The migrator creates an extension before anything that depends on it,
  * moves it with `ALTER EXTENSION ... UPDATE` or `SET SCHEMA`, and drops it
  * when it is no longer declared. A column made with `type` depends on its
- * extension, so the extension can't be forgotten. Declare an extension on
- * the database, or let a column bring it in.
+ * extension, so the extension can't be forgotten.
+ *
+ * An extension provides its name as a requirement (see `Requirement`), and
+ * a column made with `type` requires it: `Database.make` fails to type check
+ * when a table uses a column of an extension the database doesn't declare.
+ * For needs a column type doesn't show (a default or check that calls an
+ * extension's function), use `Table.requires(table, extension)`.
  */
 import type { AnyCodec, ColumnBuilder } from "@thomasfosterau/effect-orm/Column";
 import { custom } from "@thomasfosterau/effect-orm/Column";
+import type { Requirement } from "@thomasfosterau/effect-orm";
 import { SchemaObject } from "@thomasfosterau/effect-orm";
 
 export interface ExtensionOptions {
@@ -31,14 +37,25 @@ export interface ExtensionDefinition {
   readonly version?: string;
 }
 
-export interface Extension extends SchemaObject.SchemaObject {
-  readonly name: string;
-  /** A column of a type the extension provides, depending on the extension. */
-  readonly type: <S extends AnyCodec>(sqlType: string, schema: S) => ColumnBuilder<S>;
+export interface Extension<Name extends string = string>
+  extends SchemaObject.SchemaObject, Requirement.Provides<Name> {
+  readonly name: Name;
+  /**
+   * A column of a type the extension provides. It depends on the extension,
+   * and requires it of the database its table is declared in.
+   */
+  readonly type: <S extends AnyCodec>(
+    sqlType: string,
+    schema: S,
+    options?: { readonly readAs?: string },
+  ) => ColumnBuilder<Requirement.With<S, Name>>;
 }
 
-export const make = (name: string, options: ExtensionOptions = {}): Extension => {
-  const extension: Extension = SchemaObject.make(
+export const make = <const Name extends string>(
+  name: Name,
+  options: ExtensionOptions = {},
+): Extension<Name> => {
+  const extension = SchemaObject.make(
     {
       kind: "extension",
       name,
@@ -52,9 +69,16 @@ export const make = (name: string, options: ExtensionOptions = {}): Extension =>
     },
     {
       name,
-      type: <S extends AnyCodec>(sqlType: string, schema: S) =>
-        custom(sqlType, schema, { dependsOn: [extension] }),
+      type: <S extends AnyCodec>(
+        sqlType: string,
+        schema: S,
+        typeOptions?: { readonly readAs?: string },
+      ) =>
+        custom(sqlType, schema, {
+          dependsOn: [extension],
+          ...(typeOptions?.readAs !== undefined ? { readAs: typeOptions.readAs } : {}),
+        }) as ColumnBuilder<Requirement.With<S, Name>>,
     },
-  );
+  ) as unknown as Extension<Name>;
   return extension;
 };

@@ -28,10 +28,10 @@ const docs = Table.make("docs", {
 });
 
 describe("Postgres extensions", () => {
-  it("creates an extension before the columns that use it, without declaring it", () =>
+  it("creates an extension before the columns that use it", () =>
     run(
       Effect.gen(function* () {
-        const plan = yield* Migrator.apply(Database.make("app", { docs }));
+        const plan = yield* Migrator.apply(Database.make("app", { ci, docs }));
         expect(plan.statements[0]).toBe(`CREATE EXTENSION IF NOT EXISTS "citext"`);
         expect(plan.statements[1]).toMatch(/^CREATE TABLE "docs"/);
         expect(yield* installed).toEqual(["citext@public"]);
@@ -39,7 +39,7 @@ describe("Postgres extensions", () => {
         yield* sql.unsafe(`INSERT INTO "docs" ("email") VALUES ('Ada@Example.com')`);
         const found = yield* sql.unsafe(`SELECT 1 FROM "docs" WHERE "email" = 'ada@example.com'`);
         expect(found).toHaveLength(1);
-        expect(yield* Catalog.verify(Database.make("app", { docs }))).toEqual({
+        expect(yield* Catalog.verify(Database.make("app", { ci, docs }))).toEqual({
           differences: [],
           unchecked: [],
         });
