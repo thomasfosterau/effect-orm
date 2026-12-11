@@ -56,19 +56,19 @@ export const combining = (h: Harness) => {
     seeded("fields are matched by name, not by position", (db, s) =>
       Effect.gen(function* () {
         const rows = yield* db
-          .select({ name: s.users.name, n: sql`1`.mapWith(Schema.Number) })
+          .select({ name: s.users.name, n: sql`'a'`.mapWith(Schema.String) })
           .from(s.users)
           .where(eq(s.users.id, 1))
           .union(
             db
-              .select({ n: sql`2`.mapWith(Schema.Number), name: s.posts.title })
+              .select({ n: sql`'b'`.mapWith(Schema.String), name: s.posts.title })
               .from(s.posts)
               .where(eq(s.posts.id, 4)),
           )
           .orderBy("n");
         expect(rows).toEqual([
-          { name: "Ada", n: 1 },
-          { name: "Prisma", n: 2 },
+          { name: "Ada", n: "a" },
+          { name: "Prisma", n: "b" },
         ]);
       }),
     );
