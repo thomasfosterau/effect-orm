@@ -522,7 +522,7 @@ interface SelectState {
   readonly selection: Selection | undefined;
   readonly from: Table.AnyTable;
   readonly joins: ReadonlyArray<{
-    readonly kind: "INNER" | "LEFT" | "CROSS";
+    readonly kind: "INNER" | "LEFT" | "RIGHT" | "FULL" | "CROSS";
     readonly lateral: boolean;
     readonly table: Table.AnyTable;
     readonly on: Node | undefined;
@@ -588,7 +588,7 @@ const effectiveSelection = (s: SelectState): Selection => {
 };
 
 const planSelect = (s: SelectState, aliasFor?: (path: ReadonlyArray<string>) => string) =>
-  planSelection(effectiveSelection(s), leftJoined(s), aliasFor);
+  planSelection(effectiveSelection(s), outerJoined(s), aliasFor);
 
 const postgresOnly = (c: Compiler, what: string) => {
   if (c.dialect.name !== "postgres")
@@ -724,8 +724,21 @@ const subqueryNode = (s: SelectState, plan: Plan): SubqueryNode => ({
   keys: keysOf(s),
 });
 
-const leftJoined = (s: SelectState) =>
-  new Set(s.joins.filter((j) => j.kind === "LEFT").map((j) => Table.meta(j.table).name));
+/**
+ * The tables on the nullable side of an outer join: a LEFT JOIN's table, the
+ * tables before a RIGHT JOIN, and both sides of a FULL JOIN.
+ */
+const outerJoined = (s: SelectState): Set<string> => {
+  const before: Array<string> = [Table.meta(s.from).name];
+  const nullable = new Set<string>();
+  for (const j of s.joins) {
+    const name = Table.meta(j.table).name;
+    if (j.kind === "RIGHT" || j.kind === "FULL") for (const t of before) nullable.add(t);
+    if (j.kind === "LEFT" || j.kind === "FULL") nullable.add(name);
+    before.push(name);
+  }
+  return nullable;
+};
 
 /** A flat selection, its columns named by their keys (for views and subqueries in FROM). */
 const planFlat = (s: SelectState, what: string): Plan => {
@@ -733,7 +746,7 @@ const planFlat = (s: SelectState, what: string): Plan => {
   if (!selection || Object.values(selection).some(Table.isTable)) {
     throw new Error(`${what} needs a flat selection: select({ a: t.a, ... })`);
   }
-  return planSelection(selection, leftJoined(s), ([key]) => key!);
+  return planSelection(selection, outerJoined(s), ([key]) => key!);
 };
 
 /** Subqueries in FROM / JOIN, and the connection of the query they came from. */
@@ -940,6 +953,46 @@ export class SelectQuery<
   > {
     return this.with({
       joins: [...this.state.joins, { kind: "LEFT", lateral: false, table, on: on.node }],
+    });
+  }
+
+  /**
+   * `RIGHT JOIN`: every row of `table`, so the columns of the tables joined
+   * before it become nullable in the result.
+   */
+  rightJoin<T extends Table.AnyTable>(
+    table: T & JoinTarget<T, InScope<TM>, DB>,
+    on: Predicate<JoinScope<TM, T> | Outer>,
+  ): SelectQuery<
+    Sel,
+    TM & { readonly [K in Table.Name<T>]: T },
+    Nullable | (keyof TM & string),
+    true,
+    DB,
+    Outer
+  > {
+    return this.with({
+      joins: [...this.state.joins, { kind: "RIGHT", lateral: false, table, on: on.node }],
+    });
+  }
+
+  /**
+   * `FULL JOIN`: every row of both sides, so every table's columns become
+   * nullable. Postgres needs an equality (merge- or hash-joinable) condition.
+   */
+  fullJoin<T extends Table.AnyTable>(
+    table: T & JoinTarget<T, InScope<TM>, DB>,
+    on: Predicate<JoinScope<TM, T> | Outer>,
+  ): SelectQuery<
+    Sel,
+    TM & { readonly [K in Table.Name<T>]: T },
+    Nullable | (keyof TM & string) | Table.Name<T>,
+    true,
+    DB,
+    Outer
+  > {
+    return this.with({
+      joins: [...this.state.joins, { kind: "FULL", lateral: false, table, on: on.node }],
     });
   }
 
@@ -1495,7 +1548,7 @@ const planOrdered = (s: SelectState, keys: ReadonlyArray<string>): Plan => {
   }
   const ordered: Selection = {};
   for (const k of keys) ordered[k] = selection[k]!;
-  return planSelection(ordered, leftJoined(s), (path) => path.join("."));
+  return planSelection(ordered, outerJoined(s), (path) => path.join("."));
 };
 
 const operandOf = (q: AnySetOperand): Operand =>

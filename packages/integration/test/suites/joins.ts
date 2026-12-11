@@ -1,5 +1,5 @@
 /**
- * Joins: inner, left (nullable sides), self joins through aliases, several
+ * Joins: inner, left, right and full (nullable sides), self joins through aliases, several
  * joins, filters and ordering over joined tables.
  */
 import * as Effect from "effect/Effect";
@@ -93,6 +93,57 @@ export const joins = (h: Harness) => {
           .leftJoin(s.posts, eq(s.posts.authorId, s.users.id))
           .where(eq(s.posts.title, "Drizzle"));
         expect(rows[0]!.post).toMatchObject({ title: "Drizzle", rating: null });
+      }),
+    );
+
+    seeded("rightJoin keeps every row of the joined table, the earlier ones nullable", (db, s) =>
+      Effect.gen(function* () {
+        const rows = yield* db
+          .select({ body: s.comments.body, name: s.users.name })
+          .from(s.comments)
+          .rightJoin(s.users, eq(s.comments.authorId, s.users.id))
+          .orderBy(s.users.id, s.comments.id);
+        expect(rows).toEqual([
+          { body: "Welcome", name: "Ada" },
+          { body: "Nice", name: "Bob" },
+          { body: "+1", name: "Cy" },
+          { body: null, name: "Dee" },
+        ]);
+        // Whole rows: the tables before a RIGHT JOIN are null when unmatched.
+        const [dee] = yield* db
+          .select()
+          .from(s.posts)
+          .innerJoin(s.comments, eq(s.comments.postId, s.posts.id))
+          .rightJoin(s.users, eq(s.comments.authorId, s.users.id))
+          .where(eq(s.users.name, "Dee"));
+        expect(dee).toMatchObject({ posts: null, comments: null, users: { name: "Dee" } });
+      }),
+    );
+
+    seeded("fullJoin keeps unmatched rows of both sides", (db, s) =>
+      Effect.gen(function* () {
+        const rows = yield* db
+          .select({ title: s.posts.title, reviewer: s.users.name })
+          .from(s.posts)
+          .fullJoin(s.users, eq(s.posts.reviewerId, s.users.id));
+        // NULLs sort differently on each database: sort here.
+        const key = (r: { title: string | null; reviewer: string | null }) =>
+          `${r.title ?? "~"}/${r.reviewer ?? "~"}`;
+        expect([...rows].sort((a, b) => (key(a) < key(b) ? -1 : 1))).toEqual([
+          { title: "Drizzle", reviewer: "Bob" },
+          { title: "Effect", reviewer: null },
+          { title: "Hello world", reviewer: null },
+          { title: "Prisma", reviewer: null },
+          { title: "SQL", reviewer: null },
+          { title: null, reviewer: "Ada" },
+          { title: null, reviewer: "Cy" },
+          { title: null, reviewer: "Dee" },
+        ]);
+        const [n] = yield* db
+          .select({ n: count() })
+          .from(s.posts)
+          .fullJoin(s.users, eq(s.posts.reviewerId, s.users.id));
+        expect(n).toEqual({ n: 8 });
       }),
     );
 

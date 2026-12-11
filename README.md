@@ -835,6 +835,8 @@ const ranked = db
 db.select({ title: ranked.title }).from(ranked).where(eq(ranked.r, 1)); // top post per author
 ```
 
+Besides `innerJoin` and `leftJoin`, `rightJoin` keeps every row of the table it joins and makes the tables before it nullable, and `fullJoin` keeps unmatched rows of both sides. Postgres needs an equality condition for a full join. `crossJoin` takes no condition.
+
 Selects combine with `union`, `unionAll`, `intersect` and `except` (methods or functions, left to right, fields matched by name), and the result is a query and a subquery in turn. A correlated subquery in a join needs a lateral join (Postgres):
 
 ```ts
@@ -960,7 +962,7 @@ All of these are asserted in `packages/sqlite/test/types.test.ts`, either with `
 
 - **Scope.** `where`, `orderBy`, `groupBy`, `having` and join conditions only accept expressions over tables that are already in the query, or that a subquery `correlate`s with. A correlated subquery requires `TableNotInQuery<...>` until it is used in a query that has those tables.
 - **Tables you forgot to join.** Selecting `posts.title` from `users` alone shows up as an unsatisfiable requirement, `TableNotInQuery<"posts">`, so the effect can't be run until you join `posts`.
-- **Outer joins.** A left join makes the joined table's columns nullable. `count` stays non-null, while `sum` and `max` become nullable.
+- **Outer joins.** A left join makes the joined table's columns nullable, a right join the columns of every table joined before it, and a full join both. `count` stays non-null, while `sum` and `max` become nullable. See `join-types.test.ts`.
 - **Self joins.** Joining the same table twice is rejected unless you use `Table.alias`.
 - **Comparisons.** Values are typed against the column, and comparing columns of different types is an error.
 - **Inserts and updates.** Required columns are enforced, unknown keys are rejected, and JSON columns are typed by their schema. `set` expressions must be over the updated table.
