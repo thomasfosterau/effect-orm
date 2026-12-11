@@ -16,9 +16,9 @@
  *
  * The queries are ordinary builder queries, so they run on the database
  * that declares the table, read from a replica outside transactions, and
- * read from the primary inside one or under `Client.readFromPrimary`.
+ * read from the primary inside one or under `Client.primary`.
  * Lookups are only batched with others in the same transaction (as
- * `SqlResolver` does) and with the same `readFromPrimary` setting.
+ * `SqlResolver` does) and with the same `Client.primary` setting.
  *
  * Make a resolver once (e.g. when you build a service) and share it: each
  * resolver batches only its own lookups.
@@ -111,7 +111,7 @@ const passthrough = <A>(): Schema.Codec<A, A> => Schema.Unknown as any;
 
 /**
  * Keep `SqlResolver`'s batch key (the active transaction), and also keep
- * lookups under `Client.readFromPrimary` apart from the rest: a batch runs
+ * lookups under `Client.primary` apart from the rest: a batch runs
  * with its first lookup's context, which decides primary or replica.
  */
 const byReadTarget = <A extends Request.Any>(
