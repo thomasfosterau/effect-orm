@@ -417,6 +417,10 @@ describe("Generate.baseline", () => {
 });
 
 describe("Generate.check", () => {
+  const problems = (e: { readonly _tag: string }) => {
+    expect(e._tag).toBe("MigrationCheckError");
+    return (e as Generate.MigrationCheckError).problems;
+  };
   const pgV3 = (() => {
     const users = Table.make("users", {
       id: Pg.integer().autoIncrement(),
@@ -436,7 +440,7 @@ describe("Generate.check", () => {
         yield* Generate.generate(options(pgV1, "postgres", out));
         yield* Generate.check(options(pgV1, "postgres", out));
         const failed = yield* Effect.flip(Generate.check(options(pgV2, "postgres", out)));
-        expect(failed.problems).toEqual([
+        expect(problems(failed)).toEqual([
           "the declaration has changes without a migration: add column users.email. Generate it",
         ]);
         yield* Generate.generate(options(pgV2, "postgres", out));
@@ -464,7 +468,7 @@ describe("Generate.check", () => {
         yield* fs.writeFileString(`${out}/${aDir}/snapshot.json`, aFiles.snapshot);
 
         const failed = yield* Effect.flip(Generate.check(options(pgV3, "postgres", out)));
-        expect(failed.problems).toEqual([
+        expect(problems(failed)).toEqual([
           `${b.written}: generated from another snapshot than ${aDir}'s, so it misses changes (two branches each added a migration). Delete it and generate it again`,
         ]);
       }),
@@ -475,7 +479,7 @@ describe("Generate.check", () => {
       Effect.gen(function* () {
         yield* writeDrizzleKitFolder(out);
         const failed = yield* Effect.flip(Generate.check(options(pgV1, "postgres", out)));
-        expect(failed.problems).toEqual([
+        expect(problems(failed)).toEqual([
           "20260102000000_active: the newest snapshot is drizzle-kit's; baseline the folder first",
         ]);
         yield* Generate.baseline({
