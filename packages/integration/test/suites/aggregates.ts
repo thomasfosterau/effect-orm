@@ -3,7 +3,7 @@
  */
 import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";
-import { avg, count, countDistinct, desc, eq, gt, max, min, sum } from "@effect-orm/core";
+import { avg, count, countDistinct, desc, eq, gt, max, min, sum } from "@thomasfosterau/effect-orm";
 import * as DateTime from "effect/DateTime";
 import type { Harness } from "../harness.ts";
 import { fixture } from "../schema.ts";

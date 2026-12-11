@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { Database, Table } from "@effect-orm/core";
+import { Database, Table } from "@thomasfosterau/effect-orm";
 import { Column } from "../src/index.ts";
 
 export const users = Table.make("users", {

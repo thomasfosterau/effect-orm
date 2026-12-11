@@ -5,7 +5,7 @@
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";
-import { eq, isNull } from "@effect-orm/core";
+import { eq, isNull } from "@thomasfosterau/effect-orm";
 import { failure, type Harness } from "../harness.ts";
 import { fixture } from "../schema.ts";
 

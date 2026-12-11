@@ -1,4 +1,4 @@
-import { type Database, Dialect as Dialects, Snapshot } from "@effect-orm/core";
+import { type Database, Dialect as Dialects, Snapshot } from "@thomasfosterau/effect-orm";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -89,7 +89,7 @@ export const SchemaResource = Resource<Schema>("EffectOrm.Schema");
  * deploy:
  *
  * ```typescript
- * import * as EffectOrm from "@effect-orm/alchemy";
+ * import * as EffectOrm from "@thomasfosterau/effect-orm-alchemy";
  * import { app } from "./src/db.ts";
  *
  * const schema = yield* EffectOrm.Schema("app-schema", { database: app });

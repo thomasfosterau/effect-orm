@@ -1,7 +1,7 @@
 /**
  * SQLite DDL rendering from schema snapshots.
  */
-import { Dialect, type Snapshot } from "@effect-orm/core";
+import { Dialect, type Snapshot } from "@thomasfosterau/effect-orm";
 
 export const quote = Dialect.sqlite.quote;
 export const literal = Dialect.sqlite.literal;

@@ -65,13 +65,13 @@ importers:
 
   packages/alchemy:
     dependencies:
-      '@effect-orm/core':
+      '@thomasfosterau/effect-orm':
         specifier: workspace:*
         version: link:../core
-      '@effect-orm/pg':
+      '@thomasfosterau/effect-orm-pg':
         specifier: workspace:*
         version: link:../pg
-      '@effect-orm/sqlite':
+      '@thomasfosterau/effect-orm-sqlite':
         specifier: workspace:*
         version: link:../sqlite
     devDependencies:
@@ -117,15 +117,6 @@ importers:
 
   packages/integration:
     devDependencies:
-      '@effect-orm/core':
-        specifier: workspace:*
-        version: link:../core
-      '@effect-orm/pg':
-        specifier: workspace:*
-        version: link:../pg
-      '@effect-orm/sqlite':
-        specifier: workspace:*
-        version: link:../sqlite
       '@effect/sql-pg':
         specifier: 'catalog:'
         version: 4.2.0(effect@4.2.0)
@@ -135,13 +126,22 @@ importers:
       '@effect/sql-sqlite-node':
         specifier: 'catalog:'
         version: 4.2.0(effect@4.2.0)
+      '@thomasfosterau/effect-orm':
+        specifier: workspace:*
+        version: link:../core
+      '@thomasfosterau/effect-orm-pg':
+        specifier: workspace:*
+        version: link:../pg
+      '@thomasfosterau/effect-orm-sqlite':
+        specifier: workspace:*
+        version: link:../sqlite
       effect:
         specifier: 'catalog:'
         version: 4.2.0
 
   packages/pg:
     dependencies:
-      '@effect-orm/core':
+      '@thomasfosterau/effect-orm':
         specifier: workspace:*
         version: link:../core
       effect:
@@ -154,12 +154,12 @@ importers:
 
   packages/sqlite:
     dependencies:
-      '@effect-orm/core':
-        specifier: workspace:*
-        version: link:../core
       '@effect/sql-sqlite-node':
         specifier: 'catalog:'
         version: 4.2.0(effect@4.2.0)
+      '@thomasfosterau/effect-orm':
+        specifier: workspace:*
+        version: link:../core
       effect:
         specifier: 'catalog:'
         version: 4.2.0

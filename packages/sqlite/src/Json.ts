@@ -1,6 +1,6 @@
 /**
  * SQLite-only JSON functions, typed by the column's schema. The portable
- * functions are in `Json` from `@effect-orm/core`.
+ * functions are in `Json` from `@thomasfosterau/effect-orm`.
  */
 import * as Schema from "effect/Schema";
 import {
@@ -11,8 +11,8 @@ import {
   raw,
   SqlBoolean,
   make as makeExpr,
-} from "@effect-orm/core/Expr";
-import * as Json from "@effect-orm/core/Json";
+} from "@thomasfosterau/effect-orm/Expr";
+import * as Json from "@thomasfosterau/effect-orm/Json";
 
 /** A JSON Merge Patch (RFC 7396) for a `T`: nested partial objects, `null` deletes a key. */
 export type MergePatch<T> =

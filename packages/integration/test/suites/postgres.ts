@@ -8,8 +8,8 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect, it } from "vite-plus/test";
-import { Client, Database, eq, inArray, like, sql, Table } from "@effect-orm/core";
-import { Column, Function, Migrator, Trigger, Type } from "@effect-orm/pg";
+import { Client, Database, eq, inArray, like, sql, Table } from "@thomasfosterau/effect-orm";
+import { Column, Function, Migrator, Trigger, Type } from "@thomasfosterau/effect-orm-pg";
 import type { BugId } from "../bugs.ts";
 import {
   type Env,

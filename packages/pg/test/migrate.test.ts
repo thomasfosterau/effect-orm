@@ -3,7 +3,16 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect, it } from "vite-plus/test";
-import { Client, count, Database, desc, eq, excluded, Table, View } from "@effect-orm/core";
+import {
+  Client,
+  count,
+  Database,
+  desc,
+  eq,
+  excluded,
+  Table,
+  View,
+} from "@thomasfosterau/effect-orm";
 import { Column, Function, Migrator, Trigger, Type } from "../src/index.ts";
 import {
   app,

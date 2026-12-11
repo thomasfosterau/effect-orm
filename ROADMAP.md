@@ -315,8 +315,8 @@ Exit criteria:
 
 Goal: teams that review migrations as files, and teams with existing databases, can adopt the library. Everything from Phase 3 (extensions, data migrations, transitions) shows up in generated files and the CLI too.
 
-1. **CLI** (M). An `@effect-orm/cli` package on `@effect/cli`, with a config module (`effect-orm.config.ts`) that names the databases and their connections. Commands: `plan` (≈ `push --explain`), `apply` (≈ `push`), `expand`, `contract`, `status`, `history`, `export`.
-2. **Generated migration files** (L). `generate` writes `migrations/<database>/<timestamp>_<name>/migration.sql` plus `snapshot.json` using the existing renderers. Expand/contract transitions become paired folders, and data migrations are referenced by name. `migrate` applies them in order and records them in the same state table, so applying files and applying declarations are two front ends to one history. A first version exists: `Generate` in `@effect-orm/alchemy` writes this layout (one folder per deploy) for Alchemy's database resources, which record it in Alchemy's own history table rather than ours.
+1. **CLI** (M). An `@thomasfosterau/effect-orm-cli` package on `@effect/cli`, with a config module (`effect-orm.config.ts`) that names the databases and their connections. Commands: `plan` (≈ `push --explain`), `apply` (≈ `push`), `expand`, `contract`, `status`, `history`, `export`.
+2. **Generated migration files** (L). `generate` writes `migrations/<database>/<timestamp>_<name>/migration.sql` plus `snapshot.json` using the existing renderers. Expand/contract transitions become paired folders, and data migrations are referenced by name. `migrate` applies them in order and records them in the same state table, so applying files and applying declarations are two front ends to one history. A first version exists: `Generate` in `@thomasfosterau/effect-orm-alchemy` writes this layout (one folder per deploy) for Alchemy's database resources, which record it in Alchemy's own history table rather than ours.
 3. **Escape hatch** (S). `generate --custom` writes an empty SQL file for whatever Phase 3 doesn't model yet. Each use is a sign that a declarative object is missing.
 4. **Introspection: `pull`** (L, per dialect). Read `information_schema`/`pg_catalog`/`sqlite_master` into snapshots, then print TypeScript `Table.make`/`View.make`/`Type.enum`/`Extension.make` declarations. Also `baseline`: mark an existing database as matching its declaration without running anything.
 5. **`check`** (M). Detect migration folders from different branches that touch the same objects, and conflicting snapshots.
@@ -342,17 +342,17 @@ Goal: production concerns that Drizzle covers through its driver layer.
 
 Goal: cover Drizzle's dialect list, starting with the ones people use most.
 
-1. **MySQL** (L). `@effect-orm/mysql` on `@effect/sql-mysql2`: dialect quoting and placeholders, column catalogue (inline enums, unsigned ints, `datetime` modes), `onDuplicateKeyUpdate`, `$returningId` (MySQL has no `RETURNING`), and a migrator that accepts non-transactional DDL (state recorded per statement, resumable).
+1. **MySQL** (L). `@thomasfosterau/effect-orm-mysql` on `@effect/sql-mysql2`: dialect quoting and placeholders, column catalogue (inline enums, unsigned ints, `datetime` modes), `onDuplicateKeyUpdate`, `$returningId` (MySQL has no `RETURNING`), and a migrator that accepts non-transactional DDL (state recorded per statement, resumable).
 2. **SQLite drivers** (M). libSQL/Turso, Bun SQLite, Cloudflare D1 and Durable Objects, Expo, wherever an `effect/sql` client exists or is small to write. D1's batch-only transactions need a design note.
 3. **Postgres drivers** (S). Document and test `@effect/sql-pg`, Neon serverless, and PGlite as first-class targets.
-4. **MSSQL** (L). `@effect-orm/mssql` on `@effect/sql-mssql`: `OUTPUT` for returning, `TOP`/`OFFSET FETCH`, identity columns.
+4. **MSSQL** (L). `@thomasfosterau/effect-orm-mssql` on `@effect/sql-mssql`: `OUTPUT` for returning, `TOP`/`OFFSET FETCH`, identity columns.
 5. **CockroachDB** (M). Postgres dialect plus a migrator that respects Cockroach's online schema change rules.
 6. **Driver contract tests** (M). One shared suite every dialect package runs, so behaviour (nullability, codecs, errors) is identical across drivers.
 
 ### Phase 7: Ecosystem
 
 1. **Schema derivation options** (S). `insertSchema(table, { refine: { email: Schema.pattern(...) } })`, omit/pick helpers, and Standard Schema interop for libraries that expect it.
-2. **Seeding** (M). `@effect-orm/seed`: deterministic data from column codecs via `Schema` arbitraries and a seeded `FastCheck`, respecting foreign keys, uniques and enums, with per-column refinements, `count` and weighted values. Plus `reset(database)`.
+2. **Seeding** (M). `@thomasfosterau/effect-orm-seed`: deterministic data from column codecs via `Schema` arbitraries and a seeded `FastCheck`, respecting foreign keys, uniques and enums, with per-column refinements, `count` and weighted values. Plus `reset(database)`.
 3. **Row-level security** (M). `Policy.make`, `Role.make`, `Table.withRls`, managed by the migrator; Supabase and Neon helper modules.
 4. **Testing helpers** (S). A layer that gives each test a fresh database or a rolled-back transaction.
 
@@ -383,6 +383,6 @@ The prototype chose the SQL builder over `findMany({ with })`. This phase is pla
 2. **Files vs state as the source of truth.** If teams use generated files (Phase 4), is the state table's snapshot or the latest `snapshot.json` authoritative for the next diff? Proposal: the state table for `apply`, the files for `generate`, and `verify` to catch drift between them.
 3. **Constraint API shape.** A third argument to `Table.make` (Drizzle style), or chained table methods. The former is familiar; the latter keeps the column record clean.
 4. **Relational API.** Build Drizzle-compatible RQB v2, an Effect-native `include`, or neither (Phase 8).
-5. **Package layout per dialect.** Keep one package per dialect (`@effect-orm/pg`) with drivers as peer dependencies, or split driver adapters out (`@effect-orm/pg-neon`)?
+5. **Package layout per dialect.** Keep one package per dialect (`@thomasfosterau/effect-orm-pg`) with drivers as peer dependencies, or split driver adapters out (`@thomasfosterau/effect-orm-pg-neon`)?
 6. **Transition API (proposed answer).** Transitions and renames live in version-chain steps (`Database.add`, after `@effect/platform-browser`'s `IndexedDbDatabase`), not as permanent hints on columns, and steps that every database has passed get squashed. Still open: whether simple renames should also accept a lighter `renamedFrom` hint.
 7. **Sync default during a transition.** Triggers cover every writer but add DDL and write cost. Client-side dual writes are invisible to other writers. Proposal: triggers by default, client-side as an opt-in for databases only this library writes to.

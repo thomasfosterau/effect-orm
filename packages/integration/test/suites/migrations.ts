@@ -9,7 +9,16 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { describe, expect } from "vite-plus/test";
-import { Client, Database, eq, Index, SchemaObject, sql, Table, View } from "@effect-orm/core";
+import {
+  Client,
+  Database,
+  eq,
+  Index,
+  SchemaObject,
+  sql,
+  Table,
+  View,
+} from "@thomasfosterau/effect-orm";
 import { type Env, failure, type Harness, rawQuery, test as registerTest } from "../harness.ts";
 
 export const migrations = (h: Harness) => {

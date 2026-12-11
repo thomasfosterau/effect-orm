@@ -8,9 +8,18 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect, it } from "vite-plus/test";
-import { Client, Database, Dialect, eq, Index, Snapshot, Table, View } from "@effect-orm/core";
-import { Column as Pg } from "@effect-orm/pg";
-import { Column as Lite } from "@effect-orm/sqlite";
+import {
+  Client,
+  Database,
+  Dialect,
+  eq,
+  Index,
+  Snapshot,
+  Table,
+  View,
+} from "@thomasfosterau/effect-orm";
+import { Column as Pg } from "@thomasfosterau/effect-orm-pg";
+import { Column as Lite } from "@thomasfosterau/effect-orm-sqlite";
 import { LibSQL } from "../src/LibSQL.ts";
 import { Generate, SchemaProvider, SchemaResource, type SchemaProps } from "../src/index.ts";
 

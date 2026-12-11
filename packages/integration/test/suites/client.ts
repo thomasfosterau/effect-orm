@@ -8,7 +8,7 @@ import * as Reactivity from "effect/reactivity/Reactivity";
 import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect } from "vite-plus/test";
-import { Client, count, Database, eq, Table } from "@effect-orm/core";
+import { Client, count, Database, eq, Table } from "@thomasfosterau/effect-orm";
 import type { BugId } from "../bugs.ts";
 import { type Harness, register } from "../harness.ts";
 import { makeSchema } from "../schema.ts";

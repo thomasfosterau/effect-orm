@@ -6,7 +6,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { describe, expect } from "vite-plus/test";
-import { count, eq, sql } from "@effect-orm/core";
+import { count, eq, sql } from "@thomasfosterau/effect-orm";
 import { failure, type Harness } from "../harness.ts";
 import { fixture } from "../schema.ts";
 

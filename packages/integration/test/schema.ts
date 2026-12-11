@@ -5,7 +5,7 @@
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { type Client, Database, Table } from "@effect-orm/core";
+import { type Client, Database, Table } from "@thomasfosterau/effect-orm";
 import type { BugId } from "./bugs.ts";
 import {
   type Columns,

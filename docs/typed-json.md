@@ -1,6 +1,6 @@
 # Typed JSON: design and prototype
 
-Status: prototype, in `@effect-orm/core` (`Json`), `@effect-orm/pg` (`Pg.Json`, `Pg.Column.json`) and `@effect-orm/sqlite` (`Sqlite.Json`). Tested on SQLite, PGlite and a real Postgres server.
+Status: prototype, in `@thomasfosterau/effect-orm` (`Json`), `@thomasfosterau/effect-orm-pg` (`Pg.Json`, `Pg.Column.json`) and `@thomasfosterau/effect-orm-sqlite` (`Sqlite.Json`). Tested on SQLite, PGlite and a real Postgres server.
 
 ## The goal
 

@@ -1,4 +1,4 @@
-# @effect-orm/integration
+# @thomasfosterau/effect-orm-integration
 
 Integration tests that run one suite against every database the ORM supports,
 the way Drizzle runs `pg-common.ts` against each Postgres driver and Prisma

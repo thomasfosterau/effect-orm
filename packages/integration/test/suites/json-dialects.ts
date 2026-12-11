@@ -6,10 +6,10 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { describe, expect } from "vite-plus/test";
-import { Client, Database, eq, Json, not, Table } from "@effect-orm/core";
-import type { Predicate } from "@effect-orm/core/Expr";
-import * as Pg from "@effect-orm/pg";
-import * as Sqlite from "@effect-orm/sqlite";
+import { Client, Database, eq, Json, not, Table } from "@thomasfosterau/effect-orm";
+import type { Predicate } from "@thomasfosterau/effect-orm/Expr";
+import * as Pg from "@thomasfosterau/effect-orm-pg";
+import * as Sqlite from "@thomasfosterau/effect-orm-sqlite";
 import { type Env, type Harness, setup, test as registerTest } from "../harness.ts";
 
 const Item = Schema.Struct({

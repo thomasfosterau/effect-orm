@@ -9,7 +9,7 @@
  * in to `null`.
  *
  * This module is dialect-neutral: `custom(sqlType, codec)` is the only
- * constructor. Dialect packages such as `@effect-orm/sqlite` ship the
+ * constructor. Dialect packages such as `@thomasfosterau/effect-orm-sqlite` ship the
  * familiar `integer()`, `text()`, `boolean()`, ... on top of it.
  */
 import * as Schema from "effect/Schema";

@@ -11,7 +11,7 @@
  * The migrator creates a trigger after its table and function, and
  * recreates it when either is recreated.
  */
-import { SchemaObject, Table } from "@effect-orm/core";
+import { SchemaObject, Table } from "@thomasfosterau/effect-orm";
 import type { PgFunction } from "./Function.ts";
 
 export interface TriggerOptions<T extends Table.AnyTable> {

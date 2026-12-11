@@ -20,7 +20,7 @@ import {
   Snapshot,
   sql,
   Table,
-} from "@effect-orm/core";
+} from "@thomasfosterau/effect-orm";
 import { Ddl } from "../src/index.ts";
 import { app, posts, users } from "./schema.ts";
 import { type Db, run, runExit } from "./setup.ts";

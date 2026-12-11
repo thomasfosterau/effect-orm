@@ -19,7 +19,7 @@
  * `CREATE OR REPLACE`, so triggers using the function stay. A changed
  * signature drops and recreates the function and everything that uses it.
  */
-import { SchemaObject } from "@effect-orm/core";
+import { SchemaObject } from "@thomasfosterau/effect-orm";
 
 export interface FunctionOptions {
   /** The argument list, e.g. `"a integer, b integer"`. */

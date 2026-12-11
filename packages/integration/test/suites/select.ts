@@ -23,8 +23,8 @@ import {
   not,
   or,
   sql,
-} from "@effect-orm/core";
-import type { Predicate } from "@effect-orm/core/Expr";
+} from "@thomasfosterau/effect-orm";
+import type { Predicate } from "@thomasfosterau/effect-orm/Expr";
 import { failure, type Harness } from "../harness.ts";
 import { fixture } from "../schema.ts";
 

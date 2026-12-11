@@ -16,7 +16,7 @@ import {
   sum,
   Table,
   View,
-} from "@effect-orm/core";
+} from "@thomasfosterau/effect-orm";
 import type { BugId } from "../bugs.ts";
 import { type Env, failure, type Harness, rawQuery, test as registerTest } from "../harness.ts";
 import { makeSchema, seed } from "../schema.ts";

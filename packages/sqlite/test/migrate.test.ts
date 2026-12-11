@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect, it } from "vite-plus/test";
-import { Client, Database, Table } from "@effect-orm/core";
+import { Client, Database, Table } from "@thomasfosterau/effect-orm";
 import { Column, layer, Migrator } from "../src/index.ts";
 import { analytics, app } from "./schema.ts";
 

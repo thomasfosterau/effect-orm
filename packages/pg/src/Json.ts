@@ -1,7 +1,7 @@
 /**
  * Postgres-only JSON operators, typed by the column's schema. The portable
  * functions (paths, updates, building, aggregation, `elements` / `entries`)
- * are in `Json` from `@effect-orm/core`.
+ * are in `Json` from `@thomasfosterau/effect-orm`.
  *
  *     Pg.Json.contains(users.profile, { tags: ["admin"] })  // profile @> '{"tags":["admin"]}'
  *     Pg.Json.hasKey(users.profile, "nickname")             // profile ? 'nickname'
@@ -25,8 +25,8 @@ import {
   SqlBoolean,
   make as makeExpr,
   type Expr,
-} from "@effect-orm/core/Expr";
-import * as Json from "@effect-orm/core/Json";
+} from "@thomasfosterau/effect-orm/Expr";
+import * as Json from "@thomasfosterau/effect-orm/Json";
 
 /** A JSON value that `@>` can find inside a `T`: any part of it, arrays matching a subset of elements. */
 export type Containable<T> = T extends null | undefined

@@ -1,7 +1,7 @@
 // `@alchemy.run/cloudflare` is an optional peer: its value import is
 // deferred to the call so this package resolves without it.
 import type { D1Config, D1DatabaseSource } from "@alchemy.run/cloudflare/D1/SQL";
-import { Client, type Database } from "@effect-orm/core";
+import { Client, type Database } from "@thomasfosterau/effect-orm";
 import * as Effect from "effect/Effect";
 
 export interface D1Options {

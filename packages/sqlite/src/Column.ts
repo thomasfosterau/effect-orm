@@ -4,8 +4,8 @@
  */
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
-import { type AnyCodec, custom } from "@effect-orm/core/Column";
-import * as Json from "@effect-orm/core/Json";
+import { type AnyCodec, custom } from "@thomasfosterau/effect-orm/Column";
+import * as Json from "@thomasfosterau/effect-orm/Json";
 
 export { custom };
 

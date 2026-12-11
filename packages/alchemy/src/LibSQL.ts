@@ -2,7 +2,7 @@
 // underneath) are optional peers: value imports are deferred to the call so
 // this package resolves without them installed.
 import type { LibSQLConfig, LibSQLSource } from "@alchemy.run/sql/SQLite";
-import { Client, type Database } from "@effect-orm/core";
+import { Client, type Database } from "@thomasfosterau/effect-orm";
 import * as Effect from "effect/Effect";
 
 export interface LibSQLOptions {

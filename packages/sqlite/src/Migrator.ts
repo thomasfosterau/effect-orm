@@ -2,7 +2,7 @@
  * Migrations for declared SQLite databases.
  *
  * The engine (state table, diffing, ordering, dependents) is
- * `Migration` in `@effect-orm/core`; this module renders SQLite DDL:
+ * `Migration` in `@thomasfosterau/effect-orm`; this module renders SQLite DDL:
  *
  * - tables: `CREATE TABLE`, `ALTER TABLE ... ADD COLUMN` where SQLite
  *   allows it, and otherwise a table rebuild (create a copy with the new
@@ -20,7 +20,7 @@
  *     const plan = yield* Migrator.plan(app)     // or look first: plan.statements
  */
 import * as Effect from "effect/Effect";
-import { Dialect, Migration, type Snapshot } from "@effect-orm/core";
+import { Dialect, Migration, type Snapshot } from "@thomasfosterau/effect-orm";
 import { columnDefinition, createTable, quote } from "./Ddl.ts";
 import type { TriggerDefinition } from "./Trigger.ts";
 

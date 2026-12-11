@@ -1,7 +1,7 @@
 /**
  * Migration files from declared databases.
  *
- * The migrators in `@effect-orm/pg` and `@effect-orm/sqlite` migrate a live
+ * The migrators in `@thomasfosterau/effect-orm-pg` and `@thomasfosterau/effect-orm-sqlite` migrate a live
  * database, keeping their state in a table. Alchemy's database resources
  * (`Neon.Branch`, `Cloudflare.D1.Database`, `Fly.Postgres`, ...)
  * apply migration *files* instead, tracking them in `__alchemy_migrations`.
@@ -16,9 +16,9 @@
  * Statements are separated by `--> statement-breakpoint` markers.
  */
 import * as crypto from "node:crypto";
-import { Migration, Snapshot } from "@effect-orm/core";
-import { renderer as pgRenderer } from "@effect-orm/pg/Migrator";
-import { renderer as sqliteRenderer } from "@effect-orm/sqlite/Migrator";
+import { Migration, Snapshot } from "@thomasfosterau/effect-orm";
+import { renderer as pgRenderer } from "@thomasfosterau/effect-orm-pg/Migrator";
+import { renderer as sqliteRenderer } from "@thomasfosterau/effect-orm-sqlite/Migrator";
 import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";

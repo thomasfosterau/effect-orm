@@ -1,8 +1,8 @@
 {
-  "name": "@effect-orm/sqlite",
+  "name": "@thomasfosterau/effect-orm-sqlite",
   "version": "0.0.0",
   "private": true,
-  "description": "SQLite column types, DDL and driver for @effect-orm/core",
+  "description": "SQLite column types, DDL and driver for @thomasfosterau/effect-orm",
   "license": "MIT",
   "type": "module",
   "exports": {
@@ -13,8 +13,8 @@
     "example": "vpx examples/basic.ts"
   },
   "dependencies": {
-    "@effect-orm/core": "workspace:*",
     "@effect/sql-sqlite-node": "catalog:",
+    "@thomasfosterau/effect-orm": "workspace:*",
     "effect": "catalog:"
   }
 }
