@@ -497,6 +497,23 @@ All of these are asserted in `packages/sqlite/test/types.test.ts`, either with `
 - **Databases.** A client only accepts tables its databases declare, a query can't join across databases, and a table declared in two databases must be addressed through `db.databases.<name>`.
 - **Views.** A view's columns are typed from its query, including nullability from left joins. A view whose selection reads a table that isn't in its query is rejected, and views can't be written to.
 
+## Repositories
+
+`Repository.make(db, table)` is the counterpart of `SqlModel.makeRepository` from `effect/unstable/sql`: typed CRUD by primary key, with types taken from the table.
+
+```ts
+const Users = Repository.make(db, users, { softDelete: users.deletedAt });
+
+const ada = yield * Users.insert({ name: "Ada", email: "a@x" }); // Table.Select<typeof users>
+yield * Users.update({ id: ada.id, name: "Ada L." }); // partial update by primary key
+yield * Users.findById(ada.id); // fails with NotFoundError when missing
+yield * Users.findByIdOption(ada.id); // Option
+yield * Users.delete(ada.id); // sets deletedAt, because of softDelete
+Users.reactiveById(ada.id); // Stream<Option<row>>, re-runs on writes to the row
+```
+
+It is built on the query builders, so it routes like them (the table's database, replicas for reads) and joins transactions: inside `db.transaction(...)`, or `sql.withTransaction` on the same `SqlClient`, its writes roll back with the rest and its reads go to the primary. Its writes invalidate `Reactivity` row keys (`{ users: [id] }`, after the commit inside a transaction), and `Users.reactiveById(id)` is a `Stream` of the row that re-runs when it changes. `insertVoid` and `updateVoid` skip reading the row back. The table needs exactly one column marked `.primaryKey()`, and `softDelete` takes a nullable timestamp column; anything else is a type error. Batched `findById` (#47) is still to come.
+
 ## Layout
 
 ```
@@ -510,6 +527,7 @@ packages/core     @thomasfosterau/effect-orm: dialect-neutral, depends on effect
   src/SchemaObject.ts the schema object protocol, and raw objects
   src/Database.ts     Database.make declarations
   src/Client.ts       clients over several databases, with read replicas
+  src/Repository.ts   Repository.make: CRUD by primary key, transaction-aware
   src/Snapshot.ts     snapshots and diffs
   src/Migration.ts    the migration engine: ordering, dependents, state table
   src/MigrationFiles.ts migration folders: generate, check, baseline, custom

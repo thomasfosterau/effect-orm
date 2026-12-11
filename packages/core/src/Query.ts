@@ -267,7 +267,8 @@ export class ReturningQuery<Row> extends Effectable.Class<ReadonlyArray<Row>, Qu
     private readonly target: Target,
     private readonly compileWith: (plan: Plan) => (dialect: Dialect) => Compiled,
     private readonly makePlan: (aliasFor?: (path: ReadonlyArray<string>) => string) => Plan,
-    private readonly keys: Keys,
+    /** Static keys, or keys computed from the returned rows. */
+    private readonly keys: Keys | ((rows: ReadonlyArray<unknown>) => Keys),
   ) {
     super();
   }
@@ -275,7 +276,8 @@ export class ReturningQuery<Row> extends Effectable.Class<ReadonlyArray<Row>, Qu
     const plan = this.makePlan();
     return Effect.tap(
       executeDecoded(this.conn, this.target, this.compileWith(plan), plan.prepare, plan.schema),
-      invalidate(this.conn, this.keys),
+      (rows) =>
+        invalidate(this.conn, typeof this.keys === "function" ? this.keys(rows) : this.keys),
     );
   }
   toSQL(dialect: Dialect = this.conn.dialect): SqlPreview {
@@ -297,7 +299,7 @@ export class ReturningQuery<Row> extends Effectable.Class<ReadonlyArray<Row>, Qu
       conn: this.conn,
       compiled: this.compileWith(plan)(this.conn.dialect),
       decode: decodeRows(plan.prepare, plan.schema),
-      keys: this.keys,
+      keys: this.keys as BatchStep<unknown>["keys"],
     };
   }
 }
@@ -312,6 +314,23 @@ const returningPlan =
   (table: Table.AnyTable, selection?: Record<string, AnyExpr>) =>
   (aliasFor?: (path: ReadonlyArray<string>) => string) =>
     planSelection(selection ?? Table.meta(table).columns, new Set(), aliasFor);
+
+/**
+ * The keys a `RETURNING` write invalidates. When the write did not pin its
+ * rows' ids (an insert with a generated key, an update by another column)
+ * but returns whole rows, the returned primary keys name the rows, so
+ * row-level listeners (`["users:1"]`) hear about it too.
+ */
+const returningKeys =
+  (table: Table.AnyTable, keys: Keys, selection: Record<string, AnyExpr> | undefined) =>
+  (rows: ReadonlyArray<unknown>): Keys => {
+    const pk = Table.primaryKey(table);
+    if (!Array.isArray(keys) || selection !== undefined || !pk) return keys;
+    return writeKeys(
+      table,
+      rows.map((r) => (r as Record<string, unknown>)[pk.key]),
+    );
+  };
 
 // ---------------------------------------------------------------------------
 // Reactivity keys
@@ -1267,7 +1286,7 @@ export class InsertQuery<T extends Table.AnyTable> extends Effectable.Class<
       mutationTarget("INSERT", this.state.table),
       (plan) => compileInsert(this.state, plan),
       returningPlan(this.state.table, selection),
-      insertKeys(this.state),
+      returningKeys(this.state.table, insertKeys(this.state), selection),
     );
   }
 
@@ -1375,7 +1394,7 @@ export class UpdateQuery<T extends Table.AnyTable> extends Effectable.Class<
       mutationTarget("UPDATE", this.state.table),
       (plan) => compileUpdate(this.state, plan),
       returningPlan(this.state.table, selection),
-      mutationKeys(this.state),
+      returningKeys(this.state.table, mutationKeys(this.state), selection),
     );
   }
   asEffect(): Effect.Effect<void, SqlError | EncodeError, never> {
@@ -1474,7 +1493,7 @@ export class DeleteQuery<T extends Table.AnyTable> extends Effectable.Class<
       mutationTarget("DELETE", this.state.table),
       (plan) => compileDelete(this.state, plan),
       returningPlan(this.state.table, selection),
-      mutationKeys(this.state),
+      returningKeys(this.state.table, mutationKeys(this.state), selection),
     );
   }
   asEffect(): Effect.Effect<void, SqlError | EncodeError, never> {

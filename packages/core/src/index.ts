@@ -9,6 +9,7 @@ export * as Json from "./Json.ts";
 export * as Migration from "./Migration.ts";
 export * as Observability from "./Observability.ts";
 export * as Query from "./Query.ts";
+export * as Repository from "./Repository.ts";
 export * as SchemaObject from "./SchemaObject.ts";
 export * as Snapshot from "./Snapshot.ts";
 export * as Table from "./Table.ts";
