@@ -9,6 +9,7 @@
  *     yield* Users.findById(ada.id)                                   // NotFoundError if missing
  *     yield* Users.findByIdOption(ada.id)                             // Option
  *     yield* Users.delete(ada.id)                                     // sets deletedAt
+ *     Users.reactiveById(ada.id)                                      // Stream<Option<row>>
  *
  * A repository is a thin layer over the client's query builders, so it
  * behaves exactly like them:
@@ -18,6 +19,8 @@
  * - inside `db.transaction(...)` (or `sql.withTransaction` on the same
  *   `SqlClient`) every call joins the transaction, and its reads go to the
  *   primary so they see the transaction's writes;
+ * - its writes invalidate `Reactivity` row keys (`{ users: [id] }`), after
+ *   the commit inside a transaction, and `reactiveById` listens to them;
  * - it fails with the same errors (`SqlError`, `EncodeError`,
  *   `DecodeError`, `NotFoundError`).
  *
@@ -27,8 +30,10 @@
  * a table whose key is a table-level `Constraint.primaryKey`, for now.
  */
 import * as DateTime from "effect/DateTime";
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import type { SqlError } from "effect/sql/SqlError";
 import type * as Client from "./Client.ts";
 import type { EncodeError, NotFoundError, QueryError } from "./Connection.ts";
@@ -106,6 +111,13 @@ export interface Repository<T extends Table.AnyTable> {
   findByIdOption(id: Id<T>): Effect.Effect<Option.Option<Table.Select<T>>, QueryError>;
   /** Delete the row with this primary key; soft delete when configured. */
   delete(id: Id<T>): Effect.Effect<void, SqlError | EncodeError>;
+  /**
+   * The row with this primary key now, then again each time it is written:
+   * by this repository, or by any builder write that pins its id (see
+   * `SelectQuery.reactive`). Writes inside a transaction show up once it
+   * commits.
+   */
+  reactiveById(id: Id<T>): Stream.Stream<Option.Option<Table.Select<T>>, QueryError>;
 }
 
 // ---------------------------------------------------------------------------
@@ -153,6 +165,8 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
 
   const findByIdOption = (id: unknown) =>
     b.select().from(t).where(byId(id)).first().pipe(span("findByIdOption", id));
+
+  const rowKey = (id: unknown) => `${Table.qualifiedName(table)}:${String(id)}`;
 
   const repository: Repository<any> = {
     table,
@@ -204,6 +218,14 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
           )
         : b.deleteFrom(t).where(byId(id)).asEffect()
       ).pipe(span("delete", id)),
+    reactiveById: (id) =>
+      b
+        .select()
+        .from(t)
+        .where(byId(id))
+        .limit(1)
+        .reactive({ keys: [rowKey(id)] })
+        .pipe(Stream.map(Arr.head)),
   };
   return repository as Repository<T>;
 };

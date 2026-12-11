@@ -6,12 +6,14 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Reactivity from "effect/reactivity/Reactivity";
 import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 import { describe, expect } from "vite-plus/test";
 import { Client, Database, Repository, Table } from "@thomasfosterau/effect-orm";
-import { type Harness, register, setup, test as registerTest } from "../harness.ts";
+import { type Env, type Harness, register, setup, test as registerTest } from "../harness.ts";
 
 export const repository = (h: Harness) => {
   const c = h.columns;
@@ -35,7 +37,7 @@ export const repository = (h: Harness) => {
 
   const test = <A, E>(
     name: string,
-    f: (db: Client.Client<typeof app>) => Effect.Effect<A, E, SqlClient.SqlClient | Scope.Scope>,
+    f: (db: Client.Client<typeof app>) => Effect.Effect<A, E, Env>,
   ) => registerTest(h, name, () => Effect.flatMap(setup(h, app), f));
 
   /** For tests that open their own databases. */
@@ -212,6 +214,83 @@ export const repository = (h: Harness) => {
           );
           const names = yield* db.select({ name: accounts.name }).from(accounts);
           expect(names).toEqual([{ name: "Outer" }]);
+        }));
+    });
+
+    describe("reactivity", () => {
+      /** Count the invalidations of each key, synchronously as they happen. */
+      const listen = (...keys: ReadonlyArray<string>) =>
+        Effect.gen(function* () {
+          const reactivity = yield* Reactivity.Reactivity;
+          const counts: Record<string, number> = Object.fromEntries(keys.map((k) => [k, 0]));
+          for (const key of keys) {
+            const cancel = reactivity.registerUnsafe([key], () => counts[key]!++);
+            yield* Effect.addFinalizer(() => Effect.sync(cancel));
+          }
+          return counts;
+        });
+
+      test("reactiveById follows one row through insert, update and soft delete", (db) =>
+        Effect.gen(function* () {
+          const Accounts = Repository.make(db, accounts, { softDelete: accounts.deletedAt });
+          const rows = yield* Accounts.reactiveById(1).pipe(
+            Stream.toQueue({ capacity: "unbounded" }),
+          );
+          expect(yield* Queue.take(rows)).toEqual(Option.none());
+          // A generated id still reaches the row's listeners, through RETURNING.
+          const ada = yield* Accounts.insert({ name: "Ada", email: "a@x" });
+          expect(yield* Queue.take(rows)).toEqual(Option.some(ada));
+          yield* Accounts.update({ id: 1, name: "Ada L." });
+          expect(Option.map(yield* Queue.take(rows), (r) => r.name)).toEqual(Option.some("Ada L."));
+          yield* Accounts.delete(1);
+          expect(yield* Queue.take(rows)).toEqual(Option.none());
+        }));
+
+      test("writes invalidate the table and only the rows they touch", (db) =>
+        Effect.gen(function* () {
+          const Accounts = Repository.make(db, accounts);
+          const counts = yield* listen("accounts", "accounts:1", "accounts:2");
+          yield* Accounts.insert({ name: "Ada", email: "a@x" });
+          yield* Accounts.insertVoid({ id: 2, name: "Bob", email: "b@x" });
+          expect(counts).toEqual({ accounts: 2, "accounts:1": 1, "accounts:2": 1 });
+          yield* Accounts.update({ id: 1, name: "Ada L." });
+          yield* Accounts.updateVoid({ id: 1, plan: "pro" });
+          yield* Accounts.delete(1);
+          expect(counts).toEqual({ accounts: 5, "accounts:1": 4, "accounts:2": 1 });
+        }));
+
+      test("a reactive select over the table re-runs after repository writes", (db) =>
+        Effect.gen(function* () {
+          const Accounts = Repository.make(db, accounts);
+          const names = yield* db.select({ name: accounts.name }).from(accounts).reactiveMailbox();
+          expect(yield* Queue.take(names)).toEqual([]);
+          yield* Accounts.insert({ name: "Ada", email: "a@x" });
+          expect(yield* Queue.take(names)).toEqual([{ name: "Ada" }]);
+          yield* Accounts.delete(1);
+          expect(yield* Queue.take(names)).toEqual([]);
+        }));
+
+      test("inside a transaction, invalidation waits for the commit and is dropped on rollback", (db) =>
+        Effect.gen(function* () {
+          const Accounts = Repository.make(db, accounts);
+          const counts = yield* listen("accounts:1");
+          yield* db
+            .transaction(
+              Effect.gen(function* () {
+                yield* Accounts.insert({ name: "Ada", email: "a@x" });
+                return yield* Effect.fail("rollback" as const);
+              }),
+            )
+            .pipe(Effect.ignore);
+          expect(counts["accounts:1"]).toBe(0);
+          yield* db.transaction(
+            Effect.gen(function* () {
+              yield* Accounts.insert({ id: 1, name: "Ada", email: "a@x" });
+              yield* Accounts.update({ id: 1, name: "Ada L." });
+              expect(counts["accounts:1"]).toBe(0);
+            }),
+          );
+          expect(counts["accounts:1"]).toBe(2);
         }));
     });
 

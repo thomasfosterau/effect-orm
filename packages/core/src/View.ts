@@ -15,7 +15,7 @@
  */
 import type * as Effect from "effect/Effect";
 import type { Connection } from "./Connection.ts";
-import { SelectBuilder, type SelectQuery, type Selection } from "./Query.ts";
+import { SelectBuilder, type SelectQuery, type Selection, SourceKeys } from "./Query.ts";
 import * as SchemaObject from "./SchemaObject.ts";
 import * as Table from "./Table.ts";
 
@@ -96,6 +96,7 @@ const makeView = (
     ...table,
     [Table.TableTypeId]: Table.meta(table),
     [ViewTypeId]: ViewTypeId,
+    [SourceKeys]: definition.keys,
   };
 };
 

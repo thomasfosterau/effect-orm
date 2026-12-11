@@ -205,6 +205,23 @@ const noteVersions = Table.make(
 - `Table.primaryKeyColumns(table)` gives the key's columns, composite or not.
 - `nullsNotDistinct` needs Postgres 15 or later; SQLite refuses it.
 
+## Reactive queries
+
+Builder writes invalidate effect's `Reactivity` keys, and `.reactive()` on a select returns a `Stream` that re-runs the query when a table it reads changes:
+
+```ts
+const titles = db.select({ title: posts.title }).from(posts).reactive();
+// Stream<ReadonlyArray<{ title: string }>, QueryError>: the rows now, then after every write to posts
+
+yield * db.insert(posts).values({ authorId: 1, title: "Hello" }); // titles re-runs
+```
+
+- **Keys.** A write invalidates its table's SQL name (`"posts"`). When it pins primary key values (`where(eq(posts.id, 1))`, `inArray(posts.id, ids)`, or an insert that gives the ids), it invalidates `{ posts: [1] }`, which also fires row keys like `"posts:1"`. A select listens to the tables it reads, including the tables behind a view; pass `.reactive({ keys: ["posts:1"] })` to listen to one row (only writes that pin that id fire it).
+- **Transactions.** Writes inside `db.transaction` invalidate after the outermost commit, and not at all if it, or the savepoint they ran in, rolls back.
+- **Replicas.** Re-runs read from the primary, so they see the write that triggered them.
+- **Which `Reactivity`.** The one in `Client.make`'s environment, so `Reactivity.invalidate` and `sql.reactive` on the same service work with the builders. Without one, clients over the same primary `SqlClient` share a private one.
+- `.reactiveMailbox()` gives the results as a scoped `Queue` instead of a `Stream`.
+
 ## Migrations: tables, views, types, functions, triggers
 
 `Migrator.apply(database)` brings a database up to its declaration. Each dialect package has its own `Migrator`, and both share the engine in core (`Migration`).
@@ -377,9 +394,10 @@ yield * Users.update({ id: ada.id, name: "Ada L." }); // partial update by prima
 yield * Users.findById(ada.id); // fails with NotFoundError when missing
 yield * Users.findByIdOption(ada.id); // Option
 yield * Users.delete(ada.id); // sets deletedAt, because of softDelete
+Users.reactiveById(ada.id); // Stream<Option<row>>, re-runs on writes to the row
 ```
 
-It is built on the query builders, so it routes like them (the table's database, replicas for reads) and joins transactions: inside `db.transaction(...)`, or `sql.withTransaction` on the same `SqlClient`, its writes roll back with the rest and its reads go to the primary. `insertVoid` and `updateVoid` skip reading the row back. The table needs exactly one primary key column, and `softDelete` takes a nullable timestamp column; anything else is a type error. Reactivity invalidation (#40) and batched `findById` (#47) are still to come.
+It is built on the query builders, so it routes like them (the table's database, replicas for reads) and joins transactions: inside `db.transaction(...)`, or `sql.withTransaction` on the same `SqlClient`, its writes roll back with the rest and its reads go to the primary. Its writes invalidate `Reactivity` row keys (`{ users: [id] }`, after the commit inside a transaction), and `Users.reactiveById(id)` is a `Stream` of the row that re-runs when it changes. `insertVoid` and `updateVoid` skip reading the row back. The table needs exactly one column marked `.primaryKey()`, and `softDelete` takes a nullable timestamp column; anything else is a type error. Batched `findById` (#47) is still to come.
 
 ## Layout
 
@@ -405,6 +423,8 @@ packages/alchemy  @thomasfosterau/effect-orm-alchemy: the EffectOrm.Schema resou
 packages/integration  one integration suite run against SQLite, PGlite and real Postgres;
                   bugs it found (now fixed) are in packages/integration/BUGS.md
 ```
+
+`pnpm run build` compiles the four library packages to `lib/`; [docs/releasing.md](docs/releasing.md) covers publishing them to npm.
 
 ## Design notes
 

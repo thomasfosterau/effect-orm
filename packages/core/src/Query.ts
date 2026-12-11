@@ -23,12 +23,21 @@
  *   `.where(...)` or an explicit `.all()`.
  * - Errors are precise: inserts without `returning` cannot fail with a
  *   `DecodeError`, `.one()` adds `NotFoundError`.
+ *
+ * Reactivity: inserts, updates and deletes invalidate the `Reactivity` key
+ * of their table (its SQL name), plus row keys (`{ users: [1] }`) when the
+ * statement pins primary key values. Inside a transaction that happens at
+ * the outermost commit, and not at all on rollback. A select's `.reactive()`
+ * stream re-runs the query whenever a table it reads is invalidated.
  */
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Effectable from "effect/Effectable";
 import type * as Option from "effect/Option";
+import type * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
+import type * as Stream from "effect/Stream";
 import type { SqlError } from "effect/sql/SqlError";
 import {
   type Connection,
@@ -36,8 +45,11 @@ import {
   type EncodeError,
   executeDecoded,
   executeRaw,
+  invalidate,
+  type Keys,
   NotFoundError,
   type QueryError,
+  ReadFromPrimary,
 } from "./Connection.ts";
 import { type Compiled, Compiler, type Dialect, quoteQualified } from "./Dialect.ts";
 import {
@@ -242,16 +254,16 @@ export class ReturningQuery<Row> extends Effectable.Class<ReadonlyArray<Row>, Qu
     private readonly operation: string,
     private readonly compile: (dialect: Dialect) => Compiled,
     private readonly plan: Plan,
+    /** Static keys, or keys computed from the returned rows. */
+    private readonly keys: Keys | ((rows: ReadonlyArray<unknown>) => Keys),
   ) {
     super();
   }
   asEffect(): Effect.Effect<ReadonlyArray<Row>, QueryError, never> {
-    return executeDecoded(
-      this.conn,
-      this.operation,
-      this.compile,
-      this.plan.prepare,
-      this.plan.schema,
+    return Effect.tap(
+      executeDecoded(this.conn, this.operation, this.compile, this.plan.prepare, this.plan.schema),
+      (rows) =>
+        invalidate(this.conn, typeof this.keys === "function" ? this.keys(rows) : this.keys),
     );
   }
   toSQL(dialect: Dialect = this.conn.dialect): SqlPreview {
@@ -261,6 +273,108 @@ export class ReturningQuery<Row> extends Effectable.Class<ReadonlyArray<Row>, Qu
 
 const returningPlan = (table: Table.AnyTable, selection?: Record<string, AnyExpr>) =>
   planSelection(selection ?? Table.meta(table).columns, new Set());
+
+/**
+ * The keys a `RETURNING` write invalidates. When the write did not pin its
+ * rows' ids (an insert with a generated key, an update by another column)
+ * but returns whole rows, the returned primary keys name the rows, so
+ * row-level listeners (`["users:1"]`) hear about it too.
+ */
+const returningKeys =
+  (table: Table.AnyTable, keys: Keys, selection: Record<string, AnyExpr> | undefined) =>
+  (rows: ReadonlyArray<unknown>): Keys => {
+    const pk = Table.primaryKey(table);
+    if (!Array.isArray(keys) || selection !== undefined || !pk) return keys;
+    return writeKeys(
+      table,
+      rows.map((r) => (r as Record<string, unknown>)[pk.key]),
+    );
+  };
+
+// ---------------------------------------------------------------------------
+// Reactivity keys
+// ---------------------------------------------------------------------------
+
+/** @internal On a view: the tables it reads, which are what invalidate it. */
+export const SourceKeys: unique symbol = Symbol.for("effect-orm/SourceKeys");
+
+/** The table keys a source is invalidated by: its SQL name, or a view's sources. */
+const sourceKeys = (table: Table.AnyTable): ReadonlyArray<string> => {
+  const keys = (table as { readonly [SourceKeys]?: ReadonlyArray<string> })[SourceKeys];
+  if (keys) return keys;
+  // Table-valued functions (e.g. `Json.elements`) have no SQL name.
+  return Table.meta(table).sqlName === "" ? [] : [Table.qualifiedName(table)];
+};
+
+/** `pk = v` or `pk IN (v, ...)` with bound values, or a conjunction containing one. */
+const pinnedIds = (pk: Table.AnyColumn, node: Node): ReadonlyArray<unknown> | undefined => {
+  if (node._tag !== "Raw") return undefined;
+  const parts = node.parts;
+  const isPk = (p: string | Node | undefined) =>
+    typeof p === "object" && p._tag === "Column" && p.table === pk.table && p.name === pk.name;
+  if (parts.length === 3 && isPk(parts[0]) && parts[1] === " = ") {
+    const v = parts[2]!;
+    return typeof v === "object" && v._tag === "Param" ? [v.value] : undefined;
+  }
+  if (isPk(parts[0]) && parts[1] === " IN (" && parts[parts.length - 1] === ")") {
+    const values: Array<unknown> = [];
+    for (let i = 2; i < parts.length - 1; i += 2) {
+      const v = parts[i]!;
+      if (typeof v !== "object" || v._tag !== "Param") return undefined;
+      if (i + 1 < parts.length - 1 && parts[i + 1] !== ", ") return undefined;
+      values.push(v.value);
+    }
+    return values;
+  }
+  // `and(...)` renders as "(", p1, " AND ", p2, ..., ")".
+  if (parts[0] === "(" && parts[parts.length - 1] === ")" && parts[2] === " AND ") {
+    for (let i = 1; i < parts.length - 1; i += 2) {
+      const p = parts[i]!;
+      if (typeof p !== "object") return undefined;
+      const ids = pinnedIds(pk, p);
+      if (ids) return ids;
+    }
+  }
+  return undefined;
+};
+
+/** Keys a write invalidates: its table, and rows when `ids` names them. */
+const writeKeys = (table: Table.AnyTable, ids: ReadonlyArray<unknown> | undefined): Keys => {
+  const name = Table.qualifiedName(table);
+  return ids ? { [name]: ids } : [name];
+};
+
+const mutationKeys = (s: MutationState): Keys => {
+  const pk = Table.primaryKey(s.table);
+  let ids: ReadonlyArray<unknown> | undefined;
+  if (pk) {
+    for (const node of s.where) {
+      ids = pinnedIds(pk, node);
+      if (ids) break;
+    }
+  }
+  return writeKeys(s.table, ids);
+};
+
+const insertKeys = (s: InsertState): Keys => {
+  const pk = Table.primaryKey(s.table);
+  const ids = pk ? s.rows.map((r) => r[pk.key]) : [];
+  return writeKeys(
+    s.table,
+    pk && ids.every((id) => id !== undefined && id !== null) ? ids : undefined,
+  );
+};
+
+/** Options for `.reactive()` and `.reactiveMailbox()`. */
+export interface ReactiveOptions {
+  /**
+   * The `Reactivity` keys to listen to. Defaults to the SQL names of the
+   * tables the query reads (a view's are the tables it reads). Row keys look
+   * like `["users:1"]`, and only writes that pin that primary key value
+   * (`where(eq(users.id, 1))`, inserts that give the id) invalidate them.
+   */
+  readonly keys?: Keys;
+}
 
 // ---------------------------------------------------------------------------
 // SELECT
@@ -347,13 +461,45 @@ const compileSelect =
   };
 
 /** The SQL names of every table and view a query reads, through its subqueries too. */
-const sourcesOf = (s: SelectState): ReadonlyArray<string> => {
+const sourcesOf = (s: SelectState): ReadonlyArray<string> =>
+  readsOf(
+    s,
+    (t) => (Table.meta(t).sqlName === "" ? [] : [Table.qualifiedName(t)]),
+    subquerySources,
+  );
+
+/**
+ * The `Reactivity` keys of the tables a query reads, through its subqueries
+ * too: like `sourcesOf`, with each view replaced by the tables behind it.
+ */
+const keysOf = (s: SelectState): ReadonlyArray<string> => readsOf(s, sourceKeys, subqueryKeys);
+
+const subqueryKeys = (node: Node, acc: Set<string> = new Set()): Set<string> => {
+  switch (node._tag) {
+    case "Subquery":
+      for (const k of node.keys ?? node.sources) acc.add(k);
+      break;
+    case "Raw":
+      for (const p of node.parts) if (typeof p !== "string") subqueryKeys(p, acc);
+      break;
+    case "Variant":
+      for (const v of Object.values(node.variants)) subqueryKeys(v, acc);
+      break;
+  }
+  return acc;
+};
+
+const readsOf = (
+  s: SelectState,
+  names: (table: Table.AnyTable) => ReadonlyArray<string>,
+  walk: (node: Node, acc: Set<string>) => unknown,
+): ReadonlyArray<string> => {
   const acc = new Set<string>();
   const tables = [s.from, ...s.joins.map((j) => j.table)];
   for (const t of tables) {
-    const m = Table.meta(t);
-    if (m.sqlName !== "") acc.add(Table.qualifiedName(t));
-    if (m.source) subquerySources(m.source, acc);
+    for (const name of names(t)) acc.add(name);
+    const source = Table.meta(t).source;
+    if (source) walk(source, acc);
   }
   const nodes: Array<Node> = [
     ...s.where,
@@ -364,7 +510,7 @@ const sourcesOf = (s: SelectState): ReadonlyArray<string> => {
   ];
   for (const field of Object.values(effectiveSelection(s)))
     if (!Table.isTable(field)) nodes.push(field.selectNode ?? field.node);
-  for (const n of nodes) subquerySources(n, acc);
+  for (const n of nodes) walk(n, acc);
   return [...acc];
 };
 
@@ -372,6 +518,7 @@ const subqueryNode = (s: SelectState, plan: Plan): SubqueryNode => ({
   _tag: "Subquery",
   render: (c) => renderSelect(c, s, plan),
   sources: sourcesOf(s),
+  keys: keysOf(s),
 });
 
 const leftJoined = (s: SelectState) =>
@@ -623,6 +770,43 @@ export class SelectQuery<
     return preview(compileSelect(this.state, planSelect(this.state))(dialect));
   }
 
+  /**
+   * The rows now, then again each time a table the query reads is written
+   * through this client: by a builder `insert` / `update` / `deleteFrom`, or
+   * `Reactivity.invalidate` on the client's `Reactivity`. Writes inside a
+   * transaction re-run it once the transaction commits, and never if it
+   * rolls back. Re-runs read from the primary, so they see the write that
+   * triggered them even with lagging replicas.
+   */
+  reactive(
+    options?: ReactiveOptions,
+  ): Stream.Stream<
+    ReadonlyArray<RowOf<Sel, TM, Nullable, Joined>>,
+    QueryError,
+    Requirements<Sel, keyof TM & string, Outer>
+  > {
+    return this.state.conn.reactivity.stream(this.reactiveKeys(options), this.fromPrimary()) as any;
+  }
+
+  /** Like `.reactive()`, as a queue of results that lives as long as the scope. */
+  reactiveMailbox(
+    options?: ReactiveOptions,
+  ): Effect.Effect<
+    Queue.Dequeue<ReadonlyArray<RowOf<Sel, TM, Nullable, Joined>>, QueryError>,
+    never,
+    Requirements<Sel, keyof TM & string, Outer> | Scope.Scope
+  > {
+    return this.state.conn.reactivity.query(this.reactiveKeys(options), this.fromPrimary()) as any;
+  }
+
+  private reactiveKeys(options: ReactiveOptions | undefined): Keys {
+    return options?.keys ?? keysOf(this.state);
+  }
+
+  private fromPrimary() {
+    return Effect.provideService(this.asEffect(), ReadFromPrimary, true);
+  }
+
   /** @internal What `View.make` needs: the SQL with inlined values, and the column schemas. */
   viewDefinition(): ViewDefinition {
     const plan = planFlat(this.state, "A view");
@@ -630,6 +814,7 @@ export class SelectQuery<
       sql: (dialect) => compileSelect(this.state, plan, true)(dialect).sql,
       columns: plan.fieldSchemas,
       sources: sourcesOf(this.state),
+      keys: keysOf(this.state),
     };
   }
 }
@@ -639,6 +824,8 @@ export interface ViewDefinition {
   readonly columns: Record<string, AnyCodec>;
   /** SQL names of the tables (and views) the query reads. */
   readonly sources: ReadonlyArray<string>;
+  /** The tables whose writes change the view's rows (through views it reads, too). */
+  readonly keys: ReadonlyArray<string>;
 }
 
 /** A source to select from: a table or a view, which belongs to one of the client's databases. */
@@ -817,12 +1004,18 @@ export class InsertQuery<T extends Table.AnyTable> extends Effectable.Class<
   ): ReturningQuery<SelectionResult<S, never>>;
   returning(selection?: Record<string, AnyExpr>): ReturningQuery<any> {
     const plan = returningPlan(this.state.table, selection);
-    return new ReturningQuery(this.state.conn, "insert", compileInsert(this.state, plan), plan);
+    return new ReturningQuery(
+      this.state.conn,
+      "insert",
+      compileInsert(this.state, plan),
+      plan,
+      returningKeys(this.state.table, insertKeys(this.state), selection),
+    );
   }
 
   asEffect(): Effect.Effect<void, SqlError | EncodeError, never> {
-    return Effect.asVoid(
-      executeRaw(this.state.conn, "insert", compileInsert(this.state, undefined)),
+    return executeRaw(this.state.conn, "insert", compileInsert(this.state, undefined)).pipe(
+      Effect.andThen(invalidate(this.state.conn, insertKeys(this.state))),
     );
   }
 
@@ -900,11 +1093,17 @@ export class UpdateQuery<T extends Table.AnyTable> extends Effectable.Class<
   ): ReturningQuery<SelectionResult<S, never>>;
   returning(selection?: Record<string, AnyExpr>): ReturningQuery<any> {
     const plan = returningPlan(this.state.table, selection);
-    return new ReturningQuery(this.state.conn, "update", compileUpdate(this.state, plan), plan);
+    return new ReturningQuery(
+      this.state.conn,
+      "update",
+      compileUpdate(this.state, plan),
+      plan,
+      returningKeys(this.state.table, mutationKeys(this.state), selection),
+    );
   }
   asEffect(): Effect.Effect<void, SqlError | EncodeError, never> {
-    return Effect.asVoid(
-      executeRaw(this.state.conn, "update", compileUpdate(this.state, undefined)),
+    return executeRaw(this.state.conn, "update", compileUpdate(this.state, undefined)).pipe(
+      Effect.andThen(invalidate(this.state.conn, mutationKeys(this.state))),
     );
   }
   toSQL(dialect: Dialect = this.state.conn.dialect): SqlPreview {
@@ -974,11 +1173,17 @@ export class DeleteQuery<T extends Table.AnyTable> extends Effectable.Class<
   ): ReturningQuery<SelectionResult<S, never>>;
   returning(selection?: Record<string, AnyExpr>): ReturningQuery<any> {
     const plan = returningPlan(this.state.table, selection);
-    return new ReturningQuery(this.state.conn, "delete", compileDelete(this.state, plan), plan);
+    return new ReturningQuery(
+      this.state.conn,
+      "delete",
+      compileDelete(this.state, plan),
+      plan,
+      returningKeys(this.state.table, mutationKeys(this.state), selection),
+    );
   }
   asEffect(): Effect.Effect<void, SqlError | EncodeError, never> {
-    return Effect.asVoid(
-      executeRaw(this.state.conn, "delete", compileDelete(this.state, undefined)),
+    return executeRaw(this.state.conn, "delete", compileDelete(this.state, undefined)).pipe(
+      Effect.andThen(invalidate(this.state.conn, mutationKeys(this.state))),
     );
   }
   toSQL(dialect: Dialect = this.state.conn.dialect): SqlPreview {
