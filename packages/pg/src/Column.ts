@@ -74,11 +74,19 @@ export const json = <S extends AnyCodec>(schema: S) =>
 
 /** A column of a Postgres enum type. */
 export const enumOf = <const Values extends ReadonlyArray<string>>(type: EnumType<Values>) =>
-  custom(Dialect.postgres.quote(type.name), Schema.Literals(type.values), { dependsOn: [type] });
+  custom(
+    Dialect.quoteQualified(Dialect.postgres, type.namespace, type.name),
+    Schema.Literals(type.values),
+    {
+      dependsOn: [type],
+    },
+  );
 
 /** A column of a Postgres domain, decoded with the domain's schema. */
 export const domainOf = <S extends AnyCodec>(type: DomainType<S>) =>
-  custom(Dialect.postgres.quote(type.name), type.schema, { dependsOn: [type] });
+  custom(Dialect.quoteQualified(Dialect.postgres, type.namespace, type.name), type.schema, {
+    dependsOn: [type],
+  });
 
 /** SQL defaults. */
 export const nowSql = "now()";
