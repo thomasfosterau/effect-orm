@@ -75,7 +75,7 @@ export const fragments = (h: Harness) => {
           .where(eq(s.users.name, "Bob"))
           .returning({ age: s.users.age })
           .toFragment();
-        // Raw driver rows: with SQLite safeIntegers, integers come back as bigint.
+        // Raw driver rows: a bigint under SafeIntegers.
         const rows = yield* sql<{ age: number | bigint }>`${update}`;
         expect(rows.map((r) => Number(r.age))).toEqual([26]);
       }),
