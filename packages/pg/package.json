@@ -1,13 +1,36 @@
 {
   "name": "@thomasfosterau/effect-orm-pg",
   "version": "0.0.0",
-  "private": true,
   "description": "Postgres column types, schema objects and migrator for @thomasfosterau/effect-orm",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/thomasfosterau/effect-orm.git",
+    "directory": "packages/pg"
+  },
+  "files": [
+    "lib",
+    "src"
+  ],
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./*": "./src/*.ts"
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./lib/index.d.ts",
+        "default": "./lib/index.js"
+      },
+      "./*": {
+        "types": "./lib/*.d.ts",
+        "default": "./lib/*.js"
+      },
+      "./package.json": "./package.json"
+    },
+    "access": "public"
   },
   "dependencies": {
     "@thomasfosterau/effect-orm": "workspace:*",
