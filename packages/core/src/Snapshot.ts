@@ -212,6 +212,7 @@ export const fromDatabase = (database: Database.AnyDatabase, dialect: Dialect): 
         if (ref) dependOn(ref.table, ref.namespace);
         for (const d of c.config.dependsOn) deps.add(objectKey(d));
       }
+      for (const d of m.dependsOn ?? []) deps.add(objectKey(d));
       for (const c of constraints) {
         if (c.type === "foreignKey") dependOn(c.references.table, c.references.namespace);
       }

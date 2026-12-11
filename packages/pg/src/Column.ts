@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
-import { Dialect } from "@thomasfosterau/effect-orm";
+import { Dialect, type Requirement } from "@thomasfosterau/effect-orm";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import { type AnyCodec, type ColumnBuilder, custom } from "@thomasfosterau/effect-orm/Column";
 import * as Json from "@thomasfosterau/effect-orm/Json";
@@ -341,23 +341,23 @@ const vectorCodec = (dimensions: number): Schema.Codec<ReadonlyArray<number>, st
 
 /**
  * A pgvector `vector(dimensions)`, decoded as an array of numbers. The
- * `vector` extension must exist: pass the schema object that creates it as
- * `extension`, and the migrator creates it before the table.
+ * `vector` extension must exist: pass it as `extension`, and the migrator
+ * creates it before the table. An `Extension` is then also required of the
+ * database the table is declared in (see `Requirement`).
  *
- *     const pgvector = SchemaObject.raw("vector", {
- *       create: "CREATE EXTENSION IF NOT EXISTS vector",
- *       drop: "DROP EXTENSION IF EXISTS vector",
- *     })
+ *     const pgvector = Extension.make("vector")
  *     embedding: Column.vector({ dimensions: 1536, extension: pgvector })
  */
-export const vector = (options: {
+export const vector = <E extends object = never>(options: {
   readonly dimensions: number;
-  readonly extension?: object | undefined;
-}) =>
+  readonly extension?: E | undefined;
+}): ColumnBuilder<
+  Requirement.With<Schema.Codec<ReadonlyArray<number>, string>, Requirement.ProvidedBy<E>>
+> =>
   custom(`vector(${options.dimensions})`, vectorCodec(options.dimensions), {
     dependsOn: options.extension ? [options.extension] : [],
     readAs: "text",
-  });
+  }) as any;
 
 /** SQL defaults. */
 export const nowSql = "now()";

@@ -25,6 +25,8 @@
 import type * as Effect from "effect/Effect";
 import type * as Client from "./Client.ts";
 import * as Option from "effect/Option";
+import { type Pipeable, pipeArguments } from "effect/Pipeable";
+import type * as Requirement from "./Requirement.ts";
 import * as SchemaObject from "./SchemaObject.ts";
 import * as Table from "./Table.ts";
 import type { ViewTypeId } from "./View.ts";
@@ -35,9 +37,20 @@ export type TypeId = typeof TypeId;
 /** Tables, views and other schema objects, keyed however you like. */
 export type Objects = Record<string, object>;
 
-type TablesOf<O> = { readonly [K in keyof O as O[K] extends Table.AnyTable ? K : never]: O[K] };
+// For `Members<X>` (variadic `make`), the one index signature holds the tables among `X`.
+type TablesOf<O> = {
+  readonly [K in keyof O as [Extract<O[K], Table.AnyTable>] extends [never] ? never : K]: Extract<
+    O[K],
+    Table.AnyTable
+  >;
+};
 
-export interface Database<Name extends string, O extends Objects, E = never, R = never> {
+export interface Database<
+  Name extends string,
+  O extends Objects,
+  E = never,
+  R = never,
+> extends Pipeable {
   readonly [TypeId]: TypeId;
   readonly name: Name;
   /** Everything declared in the database. */
@@ -74,11 +87,9 @@ export type StepContext<D extends AnyDatabase> =
   D extends Database<any, any, any, infer R> ? R : never;
 
 /** The SQL names of every table and view in `D` (aliases share their table's name). */
-export type TableNames<D extends AnyDatabase> = {
-  [K in keyof D["tables"]]: D["tables"][K] extends Table.AnyTable
-    ? Table.SqlName<D["tables"][K]>
-    : never;
-}[keyof D["tables"]];
+export type TableNames<D extends AnyDatabase> = Table.SqlName<
+  Extract<D["objects"][keyof D["objects"]], Table.AnyTable>
+>;
 
 /** The databases among `Dbs` that declare `T`. */
 export type Owning<T extends Table.AnyTable, Dbs extends AnyDatabase> = Dbs extends AnyDatabase
@@ -105,9 +116,149 @@ export type Writable<T extends Table.AnyTable, Dbs extends AnyDatabase> = T exte
   ? `"${Table.SqlName<T>}" is a view, which cannot be written to.`
   : Routable<T, Dbs>;
 
-export const make = <const Name extends string, const O extends Objects>(
+/** What the objects of `O` provide, e.g. the extensions declared among them. */
+export type Provided<O extends Objects> = Requirement.ProvidedBy<O[keyof O]>;
+
+type Needs<A> = A extends Table.AnyTable ? Table.Requirements<A> : Requirement.Of<A>;
+
+type Describe<A, K> = A extends Table.AnyTable ? `Table "${Table.SqlName<A>}"` : `"${K & string}"`;
+
+/** One message per object of `O` that needs something `O` does not provide. */
+export type Uncovered<O extends Objects> = {
+  [K in keyof O]: Exclude<Needs<O[K]>, Provided<O>> extends infer M extends string
+    ? [M] extends [never]
+      ? never
+      : `${Describe<O[K], K>} needs extension "${M}". Declare it in the database: Database.make(name, { ${M}: Extension.make("${M}"), ... }).`
+    : never;
+}[keyof O];
+
+/**
+ * Fails to type check unless every table and index of `O` has what it
+ * needs (see `Table.Requirements`) from the objects declared beside it.
+ */
+export type Covered<O extends Objects> = [Exclude<Needs<O[keyof O]>, Provided<O>>] extends [never]
+  ? unknown
+  : Uncovered<O>;
+
+export const GroupTypeId: unique symbol = Symbol.for("effect-orm/Database/Group");
+export type GroupTypeId = typeof GroupTypeId;
+
+/** Something a database can declare: a table, a view, or any schema object. */
+export type Declarable = Table.AnyTable | SchemaObject.SchemaObject;
+
+/**
+ * Schema objects declared together, such as one domain's tables, indexes and
+ * the extensions they need. Pass groups to `make` (or to other groups) like
+ * single objects; they are flattened.
+ */
+export interface Group<out X extends Declarable = Declarable> extends Pipeable {
+  readonly [GroupTypeId]: GroupTypeId;
+  readonly objects: ReadonlyArray<X>;
+}
+
+/** A table, schema object or group, as `make` and `group` take them. */
+export type Item = Declarable | Group<any>;
+
+/** The objects of `X`, with groups flattened. */
+export type Flatten<X> = X extends Group<infer I> ? I : X;
+
+/**
+ * The objects of a database declared with `make(name, ...items)`, keyed by
+ * name at run time. An index signature rather than a mapped type: it keeps
+ * type checking linear in the number of objects.
+ */
+export interface Members<out X> {
+  readonly [key: string]: X;
+}
+
+type ItemCovered<X, P> = [Exclude<Needs<Flatten<X>>, P>] extends [infer M extends string]
+  ? [M] extends [never]
+    ? unknown
+    : `${X extends Table.AnyTable ? `Table "${Table.SqlName<X>}"` : X extends Group<any> ? "A table or index in this group" : "This object"} needs extension "${M}". Declare it in the database: Database.make(name, Extension.make("${M}"), ...).`
+  : unknown;
+
+/** Each item, or a message naming what it needs that no item provides. */
+export type CheckItems<I extends ReadonlyArray<Item>> = {
+  readonly [K in keyof I]: I[K] & ItemCovered<I[K], Requirement.ProvidedBy<Flatten<I[number]>>>;
+};
+
+const isGroup = (u: unknown): u is Group<any> =>
+  typeof u === "object" && u !== null && GroupTypeId in u;
+
+const flatten = (items: ReadonlyArray<unknown>): Array<object> =>
+  items.flatMap((i) => (isGroup(i) ? flatten(i.objects) : [i as object]));
+
+const keyOf = (object: unknown): string => {
+  if (Table.isTable(object)) return Table.qualifiedName(object);
+  if (SchemaObject.isSchemaObject(object)) {
+    const d = SchemaObject.get(object);
+    return SchemaObject.key(d.kind, d.name, d.namespace);
+  }
+  throw new Error("Not a table or schema object");
+};
+
+/**
+ * Declare objects together, like `RpcGroup.make` or `HttpApiGroup`: one
+ * domain's tables, indexes and extensions, to pass to `make` beside other
+ * groups.
+ *
+ *     export const geo = Database.group(postgis, places, placesByLocation)
+ *     export const auth = Database.group(users, sessions)
+ *     const app = Database.make("app", auth, geo)
+ */
+export const group = <const I extends ReadonlyArray<Item>>(
+  ...items: I
+): Group<Flatten<I[number]>> => ({
+  [GroupTypeId]: GroupTypeId,
+  objects: flatten(items) as Array<Flatten<I[number]>>,
+  pipe() {
+    return pipeArguments(this, arguments);
+  },
+});
+
+export const make: {
+  /**
+   * Declare a database: its tables, views, indexes, extensions and other
+   * schema objects, singly or in groups (see `group`). Each object is known
+   * by its own name. Fails to type check when a table or index needs an
+   * extension no item declares.
+   *
+   *     const app = Database.make("app", postgis, users, posts, places, postsByAuthor)
+   */
+  <const Name extends string, const I extends ReadonlyArray<Item>>(
+    name: Name,
+    ...items: CheckItems<I>
+  ): Database<Name, { readonly [key: string]: Flatten<I[number]> }>;
+  /**
+   * A database of the objects in a record, keyed however you like, such as
+   * a module of tables: `Database.make("app", schema)` after
+   * `import * as schema from "./schema.ts"`.
+   */
+  <const Name extends string, const O extends Objects>(
+    name: Name,
+    objects: O & Covered<O>,
+  ): Database<Name, O>;
+} = (name: string, ...args: ReadonlyArray<unknown>): any => {
+  const record =
+    args.length === 1 &&
+    !Table.isTable(args[0]) &&
+    !SchemaObject.isSchemaObject(args[0]) &&
+    !isGroup(args[0]);
+  const objects: Record<string, object> = record
+    ? (args[0] as Record<string, object>)
+    : Object.fromEntries(
+        flatten(args).map((o) => {
+          const key = keyOf(o);
+          return [Table.isTable(o) && !key.includes(".") ? Table.meta(o).sqlName : key, o];
+        }),
+      );
+  return fromRecord(name, objects, record ? undefined : flatten(args).length);
+};
+
+const fromRecord = <Name extends string, O extends Objects>(
   name: Name,
   objects: O,
+  count?: number,
 ): Database<Name, O> => {
   const seen = new Set<string>();
   const tables: Record<string, Table.AnyTable> = {};
@@ -129,6 +280,9 @@ export const make = <const Name extends string, const O extends Objects>(
     if (seen.has(id)) throw new Error(`Database "${name}": ${id} is declared twice`);
     seen.add(id);
   }
+  if (count !== undefined && count !== seen.size) {
+    throw new Error(`Database "${name}": an object is declared twice`);
+  }
   return withSteps(name, objects, tables as TablesOf<O>, []);
 };
 
@@ -144,10 +298,14 @@ const withSteps = <Name extends string, O extends Objects, E, R>(
   objects,
   tables,
   steps,
+  pipe() {
+    return pipeArguments(this, arguments);
+  },
 });
 
 /**
- * Declare the next version of a database, with a step that moves the data
+ * Declare the next version of a database (its objects, or a database built
+ * with `pipe`), with a step that moves the data
  * from the previous version's shape to the next. A migrator runs it once per
  * database, in the migration's transaction: after the DDL that adds the next
  * version's tables and columns (new `NOT NULL` columns still nullable),
@@ -164,13 +322,19 @@ export const add = <
   R2 = never,
 >(
   previous: Database<Name, O, E, R>,
-  objects: O2,
+  objects: (O2 & Covered<O2>) | Database<Name, O2>,
   step: (
     from: Client.Client<Database<Name, O>>,
     to: Client.Client<Database<Name, O2>>,
   ) => Effect.Effect<unknown, E2, R2>,
 ): Database<Name, O2, E | E2, R | R2> => {
-  const after = make(previous.name, objects);
+  if (isDatabase(objects)) {
+    if (objects.name !== previous.name) {
+      throw new Error(`Database.add: "${objects.name}" is not a version of "${previous.name}"`);
+    }
+    objects = objects.objects as O2 & Covered<O2>;
+  }
+  const after = fromRecord<Name, O2>(previous.name, objects);
   const before = withSteps(previous.name, previous.objects, previous.tables, []);
   return withSteps<Name, O2, E | E2, R | R2>(previous.name, objects, after.tables, [
     ...previous.steps,
