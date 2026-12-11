@@ -22,7 +22,8 @@
  * - `update` and `deleteFrom` are not runnable until you say which rows:
  *   `.where(...)` or an explicit `.all()`.
  * - Errors are precise: inserts without `returning` cannot fail with a
- *   `DecodeError`, `.one()` adds `NotFoundError`.
+ *   `DecodeError`, `.one()` adds `Cause.NoSuchElementError` (as
+ *   `effect/sql`'s `SqlSchema.findOne` does).
  *
  * Reactivity: inserts, updates and deletes invalidate the `Reactivity` key
  * of their table (its SQL name), plus row keys (`{ users: [1] }`) when the
@@ -31,6 +32,7 @@
  * stream re-runs the query whenever a table it reads is invalidated.
  */
 import * as Arr from "effect/Array";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Effectable from "effect/Effectable";
 import * as Option from "effect/Option";
@@ -51,7 +53,6 @@ import {
   type Target,
   invalidate,
   type Keys,
-  NotFoundError,
   type BatchStep,
   BatchStepId,
   decodeRows,
@@ -932,17 +933,22 @@ export class SelectQuery<
     return Effect.map(this.limit(1).asEffect(), Arr.head) as any;
   }
 
-  /** Exactly the first row, failing with `NotFoundError` when there is none. */
+  /**
+   * Exactly the first row, failing with `Cause.NoSuchElementError` when there
+   * is none, like `SqlSchema.findOne`, so `Effect.catchNoSuchElement` and
+   * `Effect.catchTag("NoSuchElementError", ...)` handle it. The message names
+   * the SQL that found nothing.
+   */
   one(): Effect.Effect<
     RowOf<Sel, TM, Nullable, Joined>,
-    QueryError | NotFoundError,
+    QueryError | Cause.NoSuchElementError,
     Requirements<Sel, keyof TM & string, Outer>
   > {
     const q = this.limit(1);
     return Effect.flatMap(q.asEffect(), (rows) =>
       rows.length > 0
         ? Effect.succeed(rows[0])
-        : Effect.fail(new NotFoundError({ sql: q.toSQL().sql })),
+        : Effect.fail(new Cause.NoSuchElementError(`No row returned by: ${q.toSQL().sql}`)),
     ) as any;
   }
 

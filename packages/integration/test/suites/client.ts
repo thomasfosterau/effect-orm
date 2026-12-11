@@ -435,7 +435,7 @@ export const client = (h: Harness) => {
         expect(yield* users).toEqual([{ name: "replica" }]);
         expect(yield* users.primary()).toEqual([]);
         expect(yield* users.primary().one().pipe(Effect.flip)).toMatchObject({
-          _tag: "NotFoundError",
+          _tag: "NoSuchElementError",
         });
         expect(yield* Client.primary(users)).toEqual([]);
       }),

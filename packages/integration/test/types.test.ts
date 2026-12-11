@@ -8,6 +8,7 @@
  * `known bug Bn` would assert an open bug (see bugs.ts): once it is fixed the
  * directive becomes unused, `vp check` fails, and the marker goes.
  */
+import type * as Cause from "effect/Cause";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
@@ -40,7 +41,6 @@ import {
   not,
   notBetween,
   notExists,
-  type NotFoundError,
   notIlike,
   notInArray,
   notLike,
@@ -220,7 +220,7 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
     Option.Option<{ readonly status: "draft" | "published" | "archived" }>
   >();
   expectTypeOf<Failure<ReturnType<typeof distinct.one>>>().toEqualTypeOf<
-    SqlError | EncodeError | DecodeError | NotFoundError
+    SqlError | EncodeError | DecodeError | Cause.NoSuchElementError
   >();
 
   // --- raw sql -------------------------------------------------------------------
@@ -269,7 +269,7 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
   const tx = db.transaction(db.select().from(s.users).one());
   expectTypeOf<Success<typeof tx>>().toEqualTypeOf<Table.Select<typeof s.users>>();
   expectTypeOf<Failure<typeof tx>>().toEqualTypeOf<
-    SqlError | EncodeError | DecodeError | NotFoundError
+    SqlError | EncodeError | DecodeError | Cause.NoSuchElementError
   >();
 
   // --- derived schemas -----------------------------------------------------------
@@ -431,7 +431,7 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
   expectTypeOf<Failure<typeof inserted>>().toEqualTypeOf<SqlError | EncodeError | DecodeError>();
   const found = Users.findById(1);
   expectTypeOf<Failure<typeof found>>().toEqualTypeOf<
-    SqlError | EncodeError | DecodeError | NotFoundError
+    SqlError | EncodeError | DecodeError | Cause.NoSuchElementError
   >();
   expectTypeOf<Success<ReturnType<typeof Users.findByIdOption>>>().toEqualTypeOf<
     Option.Option<Table.Select<typeof s.users>>
