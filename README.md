@@ -137,6 +137,40 @@ const program = Effect.gen(function* () {
 - Repeated keys are fetched once. `batchSize` (default 1000) caps the keys in one query.
 - Make a resolver once and share it: each one batches only its own lookups. `.resolver` is the underlying `RequestResolver`, e.g. for `RequestResolver.withCache`.
 
+## Relations
+
+A foreign key is the relation: there is no separate declaration. Use the column from either side, name the relation where you load it, and load it onto rows you already have. Each relation, and each level of nesting, is one batched query (through `Resolver`, so it joins transactions and reads where other queries would):
+
+```ts
+import { asc, Relation } from "@thomasfosterau/effect-orm";
+
+Relation.one(posts.authorId); // a post's author (`| null` when the key is nullable)
+Relation.many(posts.authorId, { orderBy: [asc(posts.id)] }); // a user's posts
+Relation.through(postTags.postId, postTags.tagId); // a post's tags, over a junction table
+
+const ada =
+  yield *
+  Users.findById(1).pipe(
+    Relation.load(db, {
+      posts: Relation.many(posts.authorId).with({ comments: Relation.many(comments.postId) }),
+    }),
+  );
+ada.posts[0].comments; // ReadonlyArray<Table.Select<typeof comments>>
+
+yield *
+  db
+    .select()
+    .from(posts)
+    .limit(20)
+    .pipe(Relation.load(db, { author: Relation.one(posts.authorId) }));
+
+db.select().from(posts).innerJoin(users, Relation.on(posts.authorId)); // ON posts.author_id = users.id
+```
+
+- `load` takes an effect of a row, an array of rows or an `Option` (from `findByIdOption`). The rows must be whole rows of the relation's source table; anything else, a column that isn't a foreign key, or a target table the client doesn't route to, is a type error.
+- `.references(() => users.id)` now carries the referenced column in its type, which is how `one`/`many` know both tables. A self-reference needs its usual annotation (`(): AnyColumn => emps.id`), which hides the table, so pass it: `Relation.one(emps.managerId, { to: emps })`, `Relation.many(emps.managerId, { from: emps })`.
+- Not yet: nested JSON in a single query (`Relation.json`), and named relations on tables. See issue #78.
+
 ## Postgres schemas
 
 Tables, views, enums, domains and functions can live in a Postgres schema other than `public`:
