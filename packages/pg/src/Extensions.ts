@@ -12,7 +12,12 @@
  * `Column.vector({ dimensions })`), and each requires its extension.
  *
  * Every extension that ships with Postgres (contrib, the procedural
- * languages and their transforms) is here, plus the PostGIS family. An extension that needs another (`earthdistance` needs `cube`)
+ * languages and their transforms) is here, plus the PostGIS family. The
+ * third-party extensions PlanetScale offers have modules of their own:
+ * `Pgvector`, `Pgvectorscale`, `Tin` (with `Tinql`), `PgCron`,
+ * `Timescaledb`, `PgPartman`, `Hypopg`, `PgSqueeze`, `Roaringbitmap`,
+ * `PgHintPlan`, `PgDuckdb` and `Wal2json` (see
+ * docs/planetscale-extensions.md). An extension that needs another (`earthdistance` needs `cube`)
  * requires it of the database, and the migrator creates it first. For any
  * other extension, use `Extension.make(name)`.
  */

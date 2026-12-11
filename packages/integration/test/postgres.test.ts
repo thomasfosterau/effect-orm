@@ -11,6 +11,7 @@ import { postgresJson } from "./suites/json-dialects.ts";
 import { postgresFunctions } from "./suites/pg-functions.ts";
 import { postgresColumns } from "./suites/pg-columns.ts";
 import { postgresExtensions } from "./suites/pg-extensions.ts";
+import { postgresOpsExtensions } from "./suites/pg-ops-extensions.ts";
 import { postgresPostgis } from "./suites/pg-postgis.ts";
 import { postgresSearch } from "./suites/pg-search.ts";
 import { postgresOnly } from "./suites/postgres.ts";
@@ -24,4 +25,5 @@ describe.skipIf(!h.available)(h.name, () => {
   postgresSearch(h);
   postgresPostgis(h);
   postgresExtensions(h);
+  postgresOpsExtensions(h);
 });

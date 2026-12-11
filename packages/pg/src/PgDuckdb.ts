@@ -1,0 +1,192 @@
+/**
+ * pg_duckdb: DuckDB's analytical engine inside Postgres, to query Parquet,
+ * CSV, JSON, Iceberg and Delta files (local or on object storage) and to
+ * run heavy aggregates over Postgres tables.
+ *
+ *     const sales = PgDuckdb.readParquet("s3://bucket/sales/*.parquet", "sales", {
+ *       region: Column.text(),
+ *       amount: Column.doublePrecision(),
+ *     })
+ *     db.select({ region: sales.region, total: sum(sales.amount) })
+ *       .from(sales)
+ *       .groupBy(sales.region)
+ *
+ * A file source is a table you select from: its columns are typed by what
+ * you declare (DuckDB checks nothing until the query runs). Give object
+ * storage credentials with `createSimpleSecret`.
+ *
+ * PlanetScale recommends against running analytics on the database itself
+ * (MotherDuck is their suggestion), and pg_duckdb is loaded at server start:
+ * on PlanetScale, enable it on the cluster first. Its functions are only
+ * for the role in `duckdb.postgres_role`.
+ */
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
+import { Dialect, Table } from "@thomasfosterau/effect-orm";
+import type { AnyColumnBuilder } from "@thomasfosterau/effect-orm/Column";
+import { type Node, raw } from "@thomasfosterau/effect-orm/Expr";
+import * as Extension from "./Extension.ts";
+import { withLocalSettings } from "./internal/settings.ts";
+import * as PgTable from "./Table.ts";
+
+const pg = Dialect.postgres;
+
+/** The `pg_duckdb` extension. */
+export const extension: Extension.Extension<"pg_duckdb"> = Extension.make("pg_duckdb");
+
+/** Options passed to DuckDB's reader as `name := value`: strings, numbers, booleans. */
+export type ReaderOptions = Readonly<Record<string, string | number | boolean>>;
+
+const literal = (v: string | number | boolean | ReadonlyArray<string>) =>
+  Array.isArray(v)
+    ? `ARRAY[${v.map((x) => pg.literal(x)).join(", ")}]`
+    : typeof v === "string"
+      ? pg.literal(v)
+      : String(v);
+
+/**
+ * A DuckDB reader's rows, as a table to select from. Its SQL name is
+ * `never`: it belongs to no database, so any client can read it.
+ */
+export type Source<A extends string, B extends Record<string, AnyColumnBuilder>> = PgTable.Of<
+  Table.Table<A, Table.BindColumns<A, B>, never>
+>;
+
+const source = <const A extends string, const B extends Record<string, AnyColumnBuilder>>(
+  fn: string,
+  path: string | ReadonlyArray<string>,
+  alias: A,
+  columns: B,
+  options: ReaderOptions,
+) => {
+  const table = PgTable.make(alias, columns);
+  const m = Table.meta(table);
+  const q = pg.quote(alias);
+  const args = [
+    literal(path),
+    ...Object.entries(options).map(([k, v]) => `${k} := ${literal(v)}`),
+  ].join(", ");
+  const rebound: Record<string, unknown> = {};
+  for (const [key, column] of Object.entries(m.columns)) {
+    const c = column as unknown as {
+      readonly name: string;
+      readonly config: { readonly sqlType: string; readonly readAs?: string };
+    };
+    // A DuckDB row's column is `r['name']`, of an unresolved type until cast.
+    const node: Node = raw(`(${q}[${pg.literal(c.name)}])::${c.config.sqlType}`);
+    rebound[key] = {
+      ...column,
+      node,
+      selectNode: c.config.readAs ? raw("CAST(", node, ` AS ${c.config.readAs})`) : undefined,
+    };
+  }
+  return {
+    ...table,
+    ...rebound,
+    [Table.TableTypeId]: {
+      ...m,
+      sqlName: "",
+      columns: rebound,
+      source: raw(`${fn}(${args}) AS ${q}`),
+    },
+  } as unknown as Source<A, B>;
+};
+
+/** Parquet files (a path, a glob, or several paths), as a table to select from. */
+export const readParquet = <
+  const A extends string,
+  const B extends Record<string, AnyColumnBuilder>,
+>(
+  path: string | ReadonlyArray<string>,
+  alias: A,
+  columns: B,
+  options: ReaderOptions = {},
+) => source("read_parquet", path, alias, columns, options);
+
+/** CSV files, as a table to select from. */
+export const readCsv = <const A extends string, const B extends Record<string, AnyColumnBuilder>>(
+  path: string | ReadonlyArray<string>,
+  alias: A,
+  columns: B,
+  options: ReaderOptions = {},
+) => source("read_csv", path, alias, columns, options);
+
+/** JSON files (newline-delimited or arrays), as a table to select from. */
+export const readJson = <const A extends string, const B extends Record<string, AnyColumnBuilder>>(
+  path: string | ReadonlyArray<string>,
+  alias: A,
+  columns: B,
+  options: ReaderOptions = {},
+) => source("read_json", path, alias, columns, options);
+
+/** An Iceberg table, as a table to select from. */
+export const icebergScan = <
+  const A extends string,
+  const B extends Record<string, AnyColumnBuilder>,
+>(
+  path: string,
+  alias: A,
+  columns: B,
+  options: ReaderOptions = {},
+) => source("iceberg_scan", path, alias, columns, options);
+
+/** A Delta table, as a table to select from. */
+export const deltaScan = <const A extends string, const B extends Record<string, AnyColumnBuilder>>(
+  path: string,
+  alias: A,
+  columns: B,
+  options: ReaderOptions = {},
+) => source("delta_scan", path, alias, columns, options);
+
+/**
+ * Run `effect` in a transaction with `duckdb.force_execution` on, so that
+ * queries over Postgres tables alone run in DuckDB too.
+ */
+export const withForceExecution = <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | SqlError, R | SqlClient.SqlClient> =>
+  withLocalSettings(effect, [["duckdb.force_execution", "true"]]);
+
+/** `duckdb.install_extension(name)`: install a DuckDB extension (`iceberg`, `delta`...). */
+export const installExtension = (
+  name: string,
+): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    Effect.asVoid(sql`SELECT duckdb.install_extension(${name})`),
+  );
+
+/**
+ * `duckdb.create_simple_secret`: credentials for S3, GCS or R2 storage.
+ * Returns the secret's name.
+ */
+export const createSimpleSecret = (options: {
+  readonly type: "S3" | "GCS" | "R2";
+  readonly keyId: string;
+  readonly secret: string;
+  readonly region?: string;
+  readonly sessionToken?: string;
+  readonly endpoint?: string;
+}): Effect.Effect<string, SqlError, SqlClient.SqlClient> =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    sql<{ name: string }>`SELECT duckdb.create_simple_secret(
+      type := ${options.type},
+      key_id := ${options.keyId},
+      secret := ${options.secret},
+      region := ${options.region ?? ""},
+      session_token := ${options.sessionToken ?? ""},
+      endpoint := ${options.endpoint ?? ""}
+    ) AS name`.pipe(Effect.map((rows) => String(rows[0]?.name))),
+  );
+
+/**
+ * `duckdb.query(sql)`: run a SELECT in DuckDB's own SQL dialect, returning
+ * plain rows.
+ */
+export const query = (
+  duckdbSql: string,
+): Effect.Effect<ReadonlyArray<Record<string, unknown>>, SqlError, SqlClient.SqlClient> =>
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql<Record<string, unknown>>`SELECT * FROM duckdb.query(${duckdbSql})`,
+  );
