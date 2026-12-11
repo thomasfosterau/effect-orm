@@ -122,6 +122,29 @@ const decodeSnapshot = Schema.decodeUnknownEffect(Snapshot.SnapshotFromJson);
 export const snapshotJson = (snapshot: Snapshot.Snapshot): string =>
   JSON.stringify(JSON.parse(encodeSnapshot(snapshot)), null, 2);
 
+/**
+ * `snapshot.json` as written: the snapshot, plus the snapshot its migration
+ * was generated from (its sha256, or `drizzle-kit:<id>` after a baseline),
+ * so that `check` can tell when two branches each added a migration.
+ */
+const fileJson = (snapshot: Snapshot.Snapshot, parent: string | undefined): string => {
+  const { version, objects } = JSON.parse(encodeSnapshot(snapshot)) as {
+    version: number;
+    objects: unknown;
+  };
+  return JSON.stringify({ version, ...(parent === undefined ? {} : { parent }), objects }, null, 2);
+};
+
+/** The `parent` a migration written after `latest` records. */
+const parentOf = (
+  latest: StoredSnapshot | undefined,
+): Effect.Effect<string | undefined, InvalidSnapshotError> =>
+  latest === undefined
+    ? Effect.succeed(undefined)
+    : latest.writer === "drizzle-kit"
+      ? Effect.succeed(`drizzle-kit:${String((latest.json as { id: unknown }).id)}`)
+      : Effect.map(decodeStored(latest), (snapshot) => sha256(snapshotJson(snapshot)));
+
 /** Migration directories under `out`, oldest first. Empty when `out` does not exist. */
 export const listMigrations = Effect.fn("effect-orm.listMigrations")(function* (out: string) {
   const fs = yield* FileSystem.FileSystem;
@@ -231,6 +254,7 @@ const writeMigration = Effect.fn("effect-orm.writeMigration")(function* (
   sql: string,
   snapshot: Snapshot.Snapshot,
 ) {
+  const parent = yield* parentOf((yield* readSnapshots(out)).at(-1));
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const newest = (yield* listMigrations(out)).at(-1)?.match(migrationDir)?.[1];
@@ -240,7 +264,7 @@ const writeMigration = Effect.fn("effect-orm.writeMigration")(function* (
   const dir = path.join(out, written);
   yield* fs.makeDirectory(dir, { recursive: true });
   yield* fs.writeFileString(path.join(dir, "migration.sql"), sql);
-  yield* fs.writeFileString(path.join(dir, "snapshot.json"), snapshotJson(snapshot) + "\n");
+  yield* fs.writeFileString(path.join(dir, "snapshot.json"), fileJson(snapshot, parent) + "\n");
   return written;
 });
 
@@ -351,4 +375,74 @@ export const baseline = Effect.fn("effect-orm.baseline")(function* (options: Bas
     options.snapshot,
   );
   return { written, comparison } as Baselined;
+});
+
+// ---------------------------------------------------------------------------
+// Checking a folder in CI
+// ---------------------------------------------------------------------------
+
+/** What `check` found wrong with a migrations folder. */
+export class MigrationCheckError extends Data.TaggedError("MigrationCheckError")<{
+  readonly database: string;
+  readonly problems: ReadonlyArray<string>;
+}> {
+  override get message() {
+    return `The migrations of "${this.database}" need attention:\n${this.problems.map((p) => `  - ${p}`).join("\n")}`;
+  }
+}
+
+/**
+ * Check a migrations folder against the declaration, without a database:
+ * the CI gate for generated migrations. It fails with
+ * {@link MigrationCheckError} when
+ *
+ * - the declaration has changes no migration holds yet (a schema change
+ *   committed without its migration);
+ * - a migration was generated from another snapshot than the one before it,
+ *   which happens when two branches each add a migration and both merge:
+ *   the later one misses the earlier one's changes. Delete it and generate
+ *   it again;
+ * - drizzle-kit wrote a migration after the folder was baselined, or the
+ *   folder still ends in drizzle-kit's snapshots.
+ *
+ * Migrations written before snapshots recorded their parent are not
+ * checked for the second.
+ */
+export const check = Effect.fn("effect-orm.check")(function* (options: GenerateOptions) {
+  const stored = yield* readSnapshots(options.out);
+  const problems: Array<string> = [];
+  let previous: StoredSnapshot | undefined;
+  for (const s of stored) {
+    if (s.writer === "drizzle-kit") {
+      if (previous?.writer === "effect-orm") {
+        problems.push(
+          `${s.dir}: drizzle-kit wrote it after the folder was taken over; generate it with effect-orm instead`,
+        );
+      }
+    } else {
+      const parent = (s.json as { parent?: unknown }).parent;
+      const expected = yield* parentOf(previous);
+      if (typeof parent === "string" && parent !== expected) {
+        problems.push(
+          `${s.dir}: generated from another snapshot than ${previous?.dir ?? "an empty folder"}'s, so it misses changes (two branches each added a migration). Delete it and generate it again`,
+        );
+      }
+    }
+    previous = s;
+  }
+  if (previous?.writer === "drizzle-kit") {
+    problems.push(
+      `${previous.dir}: the newest snapshot is drizzle-kit's; baseline the folder first`,
+    );
+  } else {
+    const next = yield* pending(options);
+    if (next.changes.length > 0) {
+      problems.push(
+        `the declaration has changes without a migration: ${next.changes.map(Snapshot.describe).join(", ")}. Generate it`,
+      );
+    }
+  }
+  if (problems.length > 0) {
+    return yield* new MigrationCheckError({ database: options.database, problems });
+  }
 });

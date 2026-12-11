@@ -416,6 +416,78 @@ describe("Generate.baseline", () => {
     ));
 });
 
+describe("Generate.check", () => {
+  const pgV3 = (() => {
+    const users = Table.make("users", {
+      id: Pg.integer().autoIncrement(),
+      name: Pg.text(),
+      active: Pg.boolean().default(true),
+      role: Pg.text().default("user"),
+    });
+    return Database.make("app", {
+      users,
+      usersByName: Index.make("users_name_idx", users, [users.name]),
+    });
+  })();
+
+  it("passes while every change has its migration, and fails on one without", () =>
+    run((out) =>
+      Effect.gen(function* () {
+        yield* Generate.generate(options(pgV1, "postgres", out));
+        yield* Generate.check(options(pgV1, "postgres", out));
+        const failed = yield* Effect.flip(Generate.check(options(pgV2, "postgres", out)));
+        expect(failed.problems).toEqual([
+          "the declaration has changes without a migration: add column users.email. Generate it",
+        ]);
+        yield* Generate.generate(options(pgV2, "postgres", out));
+        yield* Generate.check(options(pgV2, "postgres", out));
+      }),
+    ));
+
+  it("finds a migration generated on a branch that missed another branch's migration", () =>
+    run((out) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        yield* Generate.generate(options(pgV1, "postgres", out));
+        // Two branches off the first migration, each adding one.
+        const a = yield* Generate.generate(options(pgV2, "postgres", out));
+        const aFiles = {
+          sql: yield* readFile(`${out}/${a.written}/migration.sql`),
+          snapshot: yield* readFile(`${out}/${a.written}/snapshot.json`),
+        };
+        yield* fs.remove(`${out}/${a.written}`, { recursive: true });
+        const b = yield* Generate.generate(options(pgV3, "postgres", out));
+        // Merging both branches: a's folder comes back, ordered before b's.
+        const aDir = `${b.written!.slice(0, 14)}_a`;
+        yield* fs.makeDirectory(`${out}/${aDir}`);
+        yield* fs.writeFileString(`${out}/${aDir}/migration.sql`, aFiles.sql);
+        yield* fs.writeFileString(`${out}/${aDir}/snapshot.json`, aFiles.snapshot);
+
+        const failed = yield* Effect.flip(Generate.check(options(pgV3, "postgres", out)));
+        expect(failed.problems).toEqual([
+          `${b.written}: generated from another snapshot than ${aDir}'s, so it misses changes (two branches each added a migration). Delete it and generate it again`,
+        ]);
+      }),
+    ));
+
+  it("flags a drizzle-kit folder that is not taken over yet", () =>
+    run((out) =>
+      Effect.gen(function* () {
+        yield* writeDrizzleKitFolder(out);
+        const failed = yield* Effect.flip(Generate.check(options(pgV1, "postgres", out)));
+        expect(failed.problems).toEqual([
+          "20260102000000_active: the newest snapshot is drizzle-kit's; baseline the folder first",
+        ]);
+        yield* Generate.baseline({
+          database: "app",
+          snapshot: options(pgV1, "postgres", out).snapshot,
+          out,
+        });
+        yield* Generate.check(options(pgV1, "postgres", out));
+      }),
+    ));
+});
+
 describe("EffectOrm.Schema provider", () => {
   const session = { note: () => Effect.void } as any;
   const base = { id: "app-schema", fqn: "app-schema", instanceId: "1" };
