@@ -17,6 +17,9 @@ export { DecodeError, EncodeError, type QueryError } from "./Connection.ts";
 // Drizzle-style flat imports for the things you type all day.
 export {
   and,
+  arrayContained,
+  arrayContains,
+  arrayOverlaps,
   asc,
   avg,
   between,

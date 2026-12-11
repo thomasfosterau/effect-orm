@@ -40,7 +40,7 @@ import {
   executeRaw,
   type QueryError,
 } from "./Connection.ts";
-import { type Compiled, Compiler, type Dialect } from "./Dialect.ts";
+import { type Compiled, Compiler, type Dialect, quoteQualified } from "./Dialect.ts";
 import {
   type Aggregate,
   type AnyCodec,
@@ -204,10 +204,17 @@ const planSelection = (
 const renderFields = (c: Compiler, plan: Plan, qualify: boolean) =>
   plan.fields.map((f) => `${c.node(f.node, qualify)} AS ${c.quote(f.alias)}`).join(", ");
 
+/** The table's real, namespace-qualified name, for INSERT / UPDATE / DELETE. */
+const quoteTable = (c: Compiler, table: Table.AnyTable) => {
+  const m = Table.meta(table);
+  return quoteQualified(c.dialect, m.namespace, m.sqlName);
+};
+
 const renderTable = (c: Compiler, table: Table.AnyTable) => {
   const m = Table.meta(table);
   if (m.source) return c.node(m.source);
-  return m.sqlName === m.name ? c.quote(m.name) : `${c.quote(m.sqlName)} AS ${c.quote(m.name)}`;
+  const real = quoteQualified(c.dialect, m.namespace, m.sqlName);
+  return m.sqlName === m.name ? real : `${real} AS ${c.quote(m.name)}`;
 };
 
 const andAll = (c: Compiler, nodes: ReadonlyArray<Node>, qualify = true) =>
@@ -346,7 +353,7 @@ const sourcesOf = (s: SelectState): ReadonlyArray<string> => {
   const tables = [s.from, ...s.joins.map((j) => j.table)];
   for (const t of tables) {
     const m = Table.meta(t);
-    if (m.sqlName !== "") acc.add(m.sqlName);
+    if (m.sqlName !== "") acc.add(Table.qualifiedName(t));
     if (m.source) subquerySources(m.source, acc);
   }
   const nodes: Array<Node> = [
@@ -764,8 +771,8 @@ const compileInsert =
     );
     let sql =
       columns.length === 0
-        ? `INSERT INTO ${c.quote(m.sqlName)} DEFAULT VALUES`
-        : `INSERT INTO ${c.quote(m.sqlName)} (${columns.map((col) => c.quote(col.name)).join(", ")}) VALUES ${values.join(", ")}`;
+        ? `INSERT INTO ${quoteQualified(dialect, m.namespace, m.sqlName)} DEFAULT VALUES`
+        : `INSERT INTO ${quoteQualified(dialect, m.namespace, m.sqlName)} (${columns.map((col) => c.quote(col.name)).join(", ")}) VALUES ${values.join(", ")}`;
     if (s.onConflict) {
       const target = s.onConflict.target.length
         ? ` (${s.onConflict.target.map((t) => c.quote(t)).join(", ")})`
@@ -876,7 +883,7 @@ const compileUpdate =
   (s: MutationState, returning: Plan | undefined) =>
   (dialect: Dialect): Compiled => {
     const c = new Compiler(dialect);
-    let sql = `UPDATE ${c.quote(Table.meta(s.table).sqlName)} SET ${renderSet(c, s.table, s.set)}`;
+    let sql = `UPDATE ${quoteTable(c, s.table)} SET ${renderSet(c, s.table, s.set)}`;
     if (s.where.length) sql += ` WHERE ${andAll(c, s.where, false)}`;
     if (returning) sql += ` RETURNING ${renderFields(c, returning, false)}`;
     return c.done(sql);
@@ -950,7 +957,7 @@ const compileDelete =
   (s: MutationState, returning: Plan | undefined) =>
   (dialect: Dialect): Compiled => {
     const c = new Compiler(dialect);
-    let sql = `DELETE FROM ${c.quote(Table.meta(s.table).sqlName)}`;
+    let sql = `DELETE FROM ${quoteTable(c, s.table)}`;
     if (s.where.length) sql += ` WHERE ${andAll(c, s.where, false)}`;
     if (returning) sql += ` RETURNING ${renderFields(c, returning, false)}`;
     return c.done(sql);
