@@ -1,0 +1,287 @@
+import * as Schema from "effect/Schema";
+import { describe, expect, it } from "vite-plus/test";
+import { Database, Dialect, eq, Index, Snapshot, Table, View } from "@thomasfosterau/effect-orm";
+import { Column, DrizzleKit, Type } from "../src/index.ts";
+
+// drizzle-kit 1.0 rows, as its snapshot.json files hold them.
+const table = (name: string) => ({
+  entityType: "tables",
+  schema: "public",
+  name,
+  isRlsEnabled: false,
+});
+const column = (
+  tableName: string,
+  name: string,
+  type: string,
+  extra: Partial<{
+    notNull: boolean;
+    default: string | null;
+    identity: unknown;
+    typeSchema: string | null;
+    generated: unknown;
+  }> = {},
+) => ({
+  entityType: "columns",
+  schema: "public",
+  table: tableName,
+  name,
+  type,
+  typeSchema: null,
+  notNull: false,
+  dimensions: 0,
+  default: null,
+  generated: null,
+  identity: null,
+  ...extra,
+});
+const pk = (tableName: string, columns: Array<string>) => ({
+  entityType: "pks",
+  schema: "public",
+  table: tableName,
+  name: `${tableName}_pkey`,
+  columns,
+  nameExplicit: false,
+});
+const index = (tableName: string, name: string, columns: Array<string>, extra = {}) => ({
+  entityType: "indexes",
+  schema: "public",
+  table: tableName,
+  name,
+  nameExplicit: true,
+  columns: columns.map((value) => ({
+    value,
+    isExpression: false,
+    asc: true,
+    nullsFirst: false,
+    opclass: null,
+  })),
+  isUnique: false,
+  where: null,
+  with: "",
+  method: "btree",
+  ...extra,
+});
+const key = (entityType: string, ...identity: Array<string>) =>
+  `${entityType}\0${JSON.stringify(["public", ...identity])}`;
+
+const identity = { name: "users_id_seq", type: "byDefault" };
+
+const base = {
+  version: "9",
+  dialect: "postgres",
+  type: "base",
+  id: "a",
+  prevIds: ["00000000-0000-0000-0000-000000000000"],
+  footprints: [],
+  ddl: [
+    table("users"),
+    column("users", "id", "integer", { notNull: true, identity }),
+    column("users", "name", "text", { notNull: true }),
+    column("users", "nickname", "varchar(20)"),
+    pk("users", ["id"]),
+  ],
+};
+const diff = (id: string, prevIds: Array<string>, deltas: Array<unknown>) => ({
+  version: "10",
+  dialect: "postgres",
+  type: "diff",
+  id,
+  prevIds,
+  footprints: [],
+  deltas,
+});
+
+// Two branches off `a`, merged by `d`.
+const files: Array<DrizzleKit.SnapshotFile> = [
+  { folder: "20260101000000_init", snapshot: base },
+  {
+    folder: "20260102000000_active",
+    snapshot: diff(
+      "b",
+      ["a"],
+      [
+        {
+          op: "create",
+          row: column("users", "active", "boolean", { notNull: true, default: "true" }),
+        },
+        { op: "alter", key: key("columns", "users", "nickname"), set: { notNull: false } },
+      ],
+    ),
+  },
+  {
+    folder: "20260103000000_index",
+    snapshot: diff(
+      "c",
+      ["a"],
+      [
+        { op: "create", row: index("users", "users_name_idx", ["name"]) },
+        { op: "rename", key: key("columns", "users", "nickname"), set: { name: "handle" } },
+      ],
+    ),
+  },
+  { folder: "20260104000000_merge", snapshot: diff("d", ["b", "c"], []) },
+];
+
+const users = Table.make("users", {
+  id: Column.integer().autoIncrement(),
+  name: Column.text(),
+  handle: Column.varchar(20).nullable(),
+  active: Column.boolean().default(true),
+});
+const declared = (database: Database.AnyDatabase) =>
+  Snapshot.fromDatabase(database, Dialect.postgres);
+const app = Database.make("app", {
+  users,
+  usersByName: Index.make("users_name_idx", users, [users.name]),
+});
+
+describe("DrizzleKit.reconstruct", () => {
+  it("replays deltas over the base, merging both parents of a merge", () => {
+    const state = DrizzleKit.reconstruct(files);
+    expect(state.id).toBe("d");
+    const columns = state.rows.filter((r) => r.entityType === "columns").map((r) => r.name);
+    expect(new Set(columns)).toEqual(new Set(["active", "handle", "id", "name"]));
+    expect(state.rows.some((r) => r.name === "users_name_idx")).toBe(true);
+  });
+
+  it("refuses unmerged heads, missing parents and pre-1.0 folders", () => {
+    expect(() => DrizzleKit.reconstruct(files.slice(0, 3))).toThrow(/2 heads/);
+    expect(() => DrizzleKit.reconstruct([files[0]!, files[3]!])).toThrow(/parent b .* missing/);
+    expect(() =>
+      DrizzleKit.reconstruct([
+        {
+          folder: "0000_old",
+          snapshot: { id: "x", dialect: "postgres", version: "7", tables: {} },
+        },
+      ]),
+    ).toThrow(/before drizzle-kit 1.0/);
+  });
+
+  it("refuses two migrations creating different entities under one name", () => {
+    const clash = diff("b", ["a"], [{ op: "create", row: column("users", "name", "integer") }]);
+    expect(() =>
+      DrizzleKit.reconstruct([files[0]!, { folder: "20260102000000_x", snapshot: clash }]),
+    ).toThrow(/creates columns .* already exists/);
+  });
+});
+
+describe("DrizzleKit.compare", () => {
+  it("finds no differences when the declaration matches", () => {
+    const result = DrizzleKit.compare(declared(app), DrizzleKit.reconstruct(files));
+    expect(result).toEqual({ differences: [], unchecked: [] });
+  });
+
+  it("reports each difference on its own line", () => {
+    const other = Table.make("users", {
+      id: Column.integer().autoIncrement(),
+      name: Column.text().nullable(),
+      handle: Column.text().nullable(),
+      active: Column.boolean().default(false),
+      email: Column.text().unique(),
+    });
+    const result = DrizzleKit.compare(
+      declared(
+        Database.make("app", { users: other, posts: Table.make("posts", { id: Column.uuid() }) }),
+      ),
+      DrizzleKit.reconstruct(files),
+    );
+    expect(result.differences).toEqual([
+      "column users.name: declared text, but the database has text not null",
+      "column users.handle: declared text, but the database has character varying(20)",
+      "column users.active: declared boolean not null default false, but the database has boolean not null default true",
+      "column users.email: declared, but not in the database",
+      "table posts: declared, but not in the database",
+      "unique users(email): declared, but not in the database",
+      "index users_name_idx: in the database (on users name), but not declared",
+    ]);
+  });
+
+  it("lists what neither side can describe instead of failing on it", () => {
+    const state: DrizzleKit.State = {
+      id: "x",
+      rows: [
+        ...base.ddl,
+        column("users", "search", "tsvector", {
+          generated: { type: "stored", as: "to_tsvector(name)" },
+        }),
+        {
+          entityType: "checks",
+          schema: "public",
+          table: "users",
+          name: "users_name_check",
+          value: "name <> ''",
+        },
+        index("users", "users_search_idx", ["search"], { method: "gin" }),
+        table("logs"),
+        { ...table("audit"), schema: "core" },
+        { ...column("audit", "id", "uuid"), schema: "core" },
+      ],
+    };
+    const logs = Table.make("logs", {});
+    const search = Table.make("users", {
+      id: Column.integer().autoIncrement(),
+      name: Column.text(),
+      nickname: Column.varchar(20),
+      search: Column.custom("tsvector", Schema.String).nullable(),
+    });
+    const result = DrizzleKit.compare(
+      declared(Database.make("app", { users: search, logs, mood: Type.enum("mood", ["a"]) })),
+      state,
+    );
+    expect(result.differences).toEqual([
+      "column users.nickname: declared character varying(20) not null, but the database has character varying(20)",
+      "enum mood: declared, but not in the database",
+    ]);
+    expect(result.unchecked).toEqual([
+      "table core.audit: only the public schema is compared",
+      "column users.search: generated column",
+      "check users_name_check on users",
+      "index users_search_idx: method, operator class, order or storage options",
+    ]);
+  });
+});
+
+describe("DrizzleKit normalization", () => {
+  it("spells types and defaults one way", () => {
+    expect(DrizzleKit.normalizeType("VARCHAR( 8 )")).toBe("character varying(8)");
+    expect(DrizzleKit.normalizeType("timestamptz")).toBe("timestamp with time zone");
+    expect(DrizzleKit.normalizeType("int4[]")).toBe("integer[]");
+    expect(DrizzleKit.normalizeType(`"mood"`)).toBe("mood");
+    expect(DrizzleKit.normalizeDefault("TRUE")).toBe("true");
+    expect(DrizzleKit.normalizeDefault("'a'::text")).toBe("'a'");
+    expect(DrizzleKit.normalizeDefault("('{}'::jsonb)")).toBe("'{}'");
+    expect(DrizzleKit.normalizeDefault("'0.50'")).toBe("0.5");
+    expect(DrizzleKit.normalizeDefault("NOW()")).toBe("now()");
+  });
+});
+
+describe("DrizzleKit views", () => {
+  it("compares views by name, and says their bodies are not compared", () => {
+    const active = View.make("active_users", (q) =>
+      q.select({ id: users.id }).from(users).where(eq(users.active, true)),
+    );
+    const state = DrizzleKit.reconstruct(files);
+    const withView: DrizzleKit.State = {
+      ...state,
+      rows: [
+        ...state.rows,
+        {
+          entityType: "views",
+          schema: "public",
+          name: "active_users",
+          definition: "select 1",
+          materialized: false,
+        },
+      ],
+    };
+    const result = DrizzleKit.compare(
+      declared(Database.make("app", { ...app.objects, active })),
+      withView,
+    );
+    expect(result).toEqual({
+      differences: [],
+      unchecked: ["views (active_users): bodies are not compared"],
+    });
+  });
+});

@@ -325,7 +325,8 @@ const migrator = Migration.make({
     Effect.asVoid(sql.unsafe(`SELECT pg_advisory_xact_lock(hashtext('effect-orm/migrate'))`)),
 });
 
-export const { plan, apply, history } = migrator;
+export const { plan, apply, baseline, history } = migrator;
 export const stateTable = Migration.stateTable;
 export type Plan = Migration.Plan;
-export const { DestructiveMigrationError, StateError, UnsupportedChangeError } = Migration;
+export const { BaselineError, DestructiveMigrationError, StateError, UnsupportedChangeError } =
+  Migration;

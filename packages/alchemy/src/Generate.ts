@@ -17,6 +17,7 @@
  */
 import * as crypto from "node:crypto";
 import { Migration, Snapshot } from "@thomasfosterau/effect-orm";
+import * as DrizzleKit from "@thomasfosterau/effect-orm-pg/DrizzleKit";
 import { renderer as pgRenderer } from "@thomasfosterau/effect-orm-pg/Migrator";
 import { renderer as sqliteRenderer } from "@thomasfosterau/effect-orm-sqlite/Migrator";
 import * as Clock from "effect/Clock";
@@ -64,10 +65,36 @@ export class DestructiveMigrationError extends Data.TaggedError("DestructiveMigr
 /** A stored `snapshot.json` could not be read. */
 export class InvalidSnapshotError extends Data.TaggedError("InvalidSnapshotError")<{
   readonly file: string;
-  readonly cause: Schema.SchemaError;
+  /** Why it failed to decode; undefined when it is not JSON at all. */
+  readonly cause: Schema.SchemaError | undefined;
 }> {
   override get message() {
-    return `Invalid effect-orm snapshot at ${this.file}: ${this.cause.message}`;
+    return `Invalid effect-orm snapshot at ${this.file}: ${this.cause?.message ?? "not JSON"}`;
+  }
+}
+
+/**
+ * The newest snapshot under `out` was written by drizzle-kit. Nothing was
+ * written: take the folder over with {@link baseline} first.
+ */
+export class DrizzleKitFolderError extends Data.TaggedError("DrizzleKitFolderError")<{
+  readonly file: string;
+}> {
+  override get message() {
+    return `The newest snapshot, ${this.file}, was written by drizzle-kit. Take the folder over first: set baseline: true on EffectOrm.Schema, or run Generate.baseline.`;
+  }
+}
+
+/**
+ * The declaration does not match the database drizzle-kit's migrations
+ * left. Nothing was written.
+ */
+export class BaselineMismatchError extends Data.TaggedError("BaselineMismatchError")<{
+  readonly database: string;
+  readonly differences: ReadonlyArray<string>;
+}> {
+  override get message() {
+    return `The declaration of "${this.database}" does not match drizzle-kit's migrations:\n${this.differences.map((d) => `  - ${d}`).join("\n")}\nChange the declaration to match, or pass force: true to baseline anyway.`;
   }
 }
 
@@ -102,22 +129,57 @@ export const listMigrations = Effect.fn("effect-orm.listMigrations")(function* (
   return (yield* fs.readDirectory(out)).filter((name) => migrationDir.test(name)).sort();
 });
 
-/** The snapshot stored with the newest migration that has one, or the empty snapshot. */
-export const readLatestSnapshot = Effect.fn("effect-orm.readLatestSnapshot")(function* (
-  out: string,
-) {
+/** A migration's `snapshot.json`, parsed, and who wrote it. */
+export interface StoredSnapshot {
+  readonly dir: string;
+  readonly file: string;
+  readonly writer: "effect-orm" | "drizzle-kit";
+  readonly json: unknown;
+}
+
+/** Every migration's `snapshot.json` under `out`, oldest first. Folders without one are skipped. */
+export const readSnapshots = Effect.fn("effect-orm.readSnapshots")(function* (out: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  for (const dir of (yield* listMigrations(out)).reverse()) {
+  const stored: Array<StoredSnapshot> = [];
+  for (const dir of yield* listMigrations(out)) {
     const file = path.join(out, dir, "snapshot.json");
     if (!(yield* fs.exists(file))) continue;
     const text = yield* fs.readFileString(file);
-    const snapshot = yield* decodeSnapshot(text).pipe(
-      Effect.mapError((cause) => new InvalidSnapshotError({ file, cause })),
-    );
-    return { snapshot, hash: sha256(snapshotJson(snapshot)) };
+    const json = yield* Effect.try({
+      try: (): unknown => JSON.parse(text),
+      catch: () => new InvalidSnapshotError({ file, cause: undefined }),
+    });
+    stored.push({
+      dir,
+      file,
+      writer: DrizzleKit.isSnapshot(json) ? "drizzle-kit" : "effect-orm",
+      json,
+    });
   }
-  return { snapshot: Snapshot.empty, hash: sha256(snapshotJson(Snapshot.empty)) };
+  return stored as ReadonlyArray<StoredSnapshot>;
+});
+
+const decodeStored = (stored: StoredSnapshot) =>
+  decodeSnapshot(JSON.stringify(stored.json)).pipe(
+    Effect.mapError((cause) => new InvalidSnapshotError({ file: stored.file, cause })),
+  );
+
+/**
+ * The snapshot stored with the newest migration that has one, or the empty
+ * snapshot. Fails with {@link DrizzleKitFolderError} when drizzle-kit wrote it.
+ */
+export const readLatestSnapshot = Effect.fn("effect-orm.readLatestSnapshot")(function* (
+  out: string,
+) {
+  const latest = (yield* readSnapshots(out)).at(-1);
+  if (latest === undefined) {
+    return { snapshot: Snapshot.empty, hash: sha256(snapshotJson(Snapshot.empty)) };
+  }
+  if (latest.writer === "drizzle-kit")
+    return yield* new DrizzleKitFolderError({ file: latest.file });
+  const snapshot = yield* decodeStored(latest);
+  return { snapshot, hash: sha256(snapshotJson(snapshot)) };
 });
 
 /** What the next migration would hold, without writing anything. */
@@ -160,13 +222,34 @@ const parseTimestamp = (prefix: string) =>
 const slug = (name: string) => name.replace(/[^A-Za-z0-9_-]+/g, "_") || "migration";
 
 /**
+ * Write a migration folder named after `name`, timestamped after every
+ * existing migration so the folder's history stays linear. Returns its name.
+ */
+const writeMigration = Effect.fn("effect-orm.writeMigration")(function* (
+  out: string,
+  name: string,
+  sql: string,
+  snapshot: Snapshot.Snapshot,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const newest = (yield* listMigrations(out)).at(-1)?.match(migrationDir)?.[1];
+  const now = yield* Clock.currentTimeMillis;
+  const millis = newest === undefined ? now : Math.max(now, parseTimestamp(newest) + 1000);
+  const written = `${timestamp(millis)}_${slug(name)}`;
+  const dir = path.join(out, written);
+  yield* fs.makeDirectory(dir, { recursive: true });
+  yield* fs.writeFileString(path.join(dir, "migration.sql"), sql);
+  yield* fs.writeFileString(path.join(dir, "snapshot.json"), snapshotJson(snapshot) + "\n");
+  return written;
+});
+
+/**
  * Write the next migration for the declaration, if it differs from the
  * newest stored snapshot. Its timestamp always sorts after every existing
  * migration, so the folder's history stays linear.
  */
 export const generate = Effect.fn("effect-orm.generate")(function* (options: GenerateOptions) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
   const next = yield* pending(options);
   let written: string | undefined;
   if (next.changes.length > 0) {
@@ -176,23 +259,14 @@ export const generate = Effect.fn("effect-orm.generate")(function* (options: Gen
         changes: next.changes.filter(Snapshot.isDestructive),
       });
     }
-    const existing = yield* listMigrations(options.out);
-    const newest = existing.at(-1)?.match(migrationDir)?.[1];
-    const now = yield* Clock.currentTimeMillis;
-    const millis = newest === undefined ? now : Math.max(now, parseTimestamp(newest) + 1000);
-    written = `${timestamp(millis)}_${slug(options.database)}`;
-    const dir = path.join(options.out, written);
-    yield* fs.makeDirectory(dir, { recursive: true });
-    yield* fs.writeFileString(
-      path.join(dir, "migration.sql"),
+    written = yield* writeMigration(
+      options.out,
+      options.database,
       // Postgres and SQLite runners send the file whole, so every statement
       // ends with a semicolon; MySQL-style runners split on the markers.
       next.statements.map((s) => `${s.replace(/;\s*$/, "")};`).join(`\n${statementBreakpoint}\n`) +
         "\n",
-    );
-    yield* fs.writeFileString(
-      path.join(dir, "snapshot.json"),
-      snapshotJson(options.snapshot) + "\n",
+      options.snapshot,
     );
   }
   return {
@@ -200,4 +274,81 @@ export const generate = Effect.fn("effect-orm.generate")(function* (options: Gen
     written,
     snapshotHash: sha256(snapshotJson(options.snapshot)),
   } as Generated;
+});
+
+// ---------------------------------------------------------------------------
+// Taking a folder over from drizzle-kit
+// ---------------------------------------------------------------------------
+
+export interface BaselineOptions {
+  /** Name of the declared database. */
+  readonly database: string;
+  /** The declaration, as `Snapshot.fromDatabase` renders it for Postgres. */
+  readonly snapshot: Snapshot.Snapshot;
+  /** Absolute path of the migrations folder drizzle-kit wrote. */
+  readonly out: string;
+  /** Write the baseline even when the declaration does not match drizzle-kit's state. */
+  readonly force?: boolean | undefined;
+}
+
+export interface Baselined {
+  /** The directory written, or undefined when the folder needed no baseline. */
+  readonly written: string | undefined;
+  /** How the declaration compared with drizzle-kit's state, when it was compared. */
+  readonly comparison: DrizzleKit.Comparison | undefined;
+}
+
+/** Whether the newest snapshot under `out` was written by drizzle-kit. */
+export const needsBaseline = Effect.fn("effect-orm.needsBaseline")(function* (out: string) {
+  return (yield* readSnapshots(out)).at(-1)?.writer === "drizzle-kit";
+});
+
+/**
+ * Take over a Postgres migrations folder drizzle-kit (1.0) has been writing,
+ * when its newest snapshot is drizzle-kit's.
+ *
+ * Replays drizzle-kit's snapshots into the state of the database after its
+ * newest migration, checks the declaration against it
+ * (`DrizzleKit.compare`), and writes a migration that runs nothing but
+ * stores the declaration's snapshot. From then on, `generate` diffs against
+ * the declaration, so the first migration after the cutover is empty. The
+ * baseline migration is applied like any other: Alchemy records it in
+ * `__alchemy_migrations` with the drizzle-kit migrations before it.
+ *
+ * Fails with {@link BaselineMismatchError} if the declaration and the
+ * database differ, unless `force` is set. What neither side can describe
+ * (CHECK constraints, generated columns, other schemas...) is reported in
+ * `comparison.unchecked` and stays in the database as it is.
+ */
+export const baseline = Effect.fn("effect-orm.baseline")(function* (options: BaselineOptions) {
+  const stored = yield* readSnapshots(options.out);
+  if (stored.at(-1)?.writer !== "drizzle-kit") {
+    return { written: undefined, comparison: undefined } as Baselined;
+  }
+  const state = yield* Effect.try({
+    try: () =>
+      DrizzleKit.reconstruct(
+        stored
+          .filter((s) => s.writer === "drizzle-kit")
+          .map((s) => ({ folder: s.dir, snapshot: s.json })),
+      ),
+    catch: (e) =>
+      e instanceof DrizzleKit.DrizzleKitError
+        ? e
+        : new DrizzleKit.DrizzleKitError({ reason: String(e) }),
+  });
+  const comparison = DrizzleKit.compare(options.snapshot, state);
+  if (comparison.differences.length > 0 && !options.force) {
+    return yield* new BaselineMismatchError({
+      database: options.database,
+      differences: comparison.differences,
+    });
+  }
+  const written = yield* writeMigration(
+    options.out,
+    `${options.database}_baseline`,
+    `-- effect-orm baseline: the declaration of "${options.database}" takes over from drizzle-kit\n-- after snapshot ${state.id}. Nothing to run.\n`,
+    options.snapshot,
+  );
+  return { written, comparison } as Baselined;
 });

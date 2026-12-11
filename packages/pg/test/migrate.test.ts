@@ -240,6 +240,31 @@ END`,
         void email;
       }),
     ));
+
+  it("baselines a database another tool migrated, so the next plan is empty", () =>
+    run(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        // As another tool would have left it: the statements, but no state.
+        const first = yield* Migrator.plan(app);
+        for (const statement of first.statements) yield* sql.unsafe(statement);
+
+        const baselined = yield* Migrator.baseline(app);
+        expect(baselined.recorded).toBe(true);
+        expect((yield* Migrator.plan(app)).statements).toEqual([]);
+        expect((yield* Migrator.history(app)).map((h) => h.statements)).toEqual([[]]);
+
+        expect((yield* Migrator.baseline(app)).recorded).toBe(false);
+
+        const people2 = Table.make("people", {
+          ...peopleColumns(),
+          nickname: Column.text().nullable(),
+        });
+        const refused = yield* Effect.flip(Migrator.baseline(redeclare({ people: people2 })));
+        expect(refused._tag).toBe("BaselineError");
+        expect(refused.message).toContain("add column people.nickname");
+      }),
+    ));
 });
 
 // --- helpers -----------------------------------------------------------------

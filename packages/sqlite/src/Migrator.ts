@@ -125,8 +125,13 @@ const migrator = Migration.make({
     }),
 });
 
-export const { plan, apply, history } = migrator;
+export const { plan, apply, baseline, history } = migrator;
 export const stateTable = Migration.stateTable;
 export type Plan = Migration.Plan;
-export const { DestructiveMigrationError, ForeignKeyError, StateError, UnsupportedChangeError } =
-  Migration;
+export const {
+  BaselineError,
+  DestructiveMigrationError,
+  ForeignKeyError,
+  StateError,
+  UnsupportedChangeError,
+} = Migration;

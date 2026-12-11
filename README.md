@@ -265,6 +265,17 @@ const Db = yield * Cloudflare.D1.Database("Db", { migrations: d1Schema });
 
 `EffectOrm.Schema` diffs the declaration against the `snapshot.json` stored with the newest migration under `out` (default `./migrations`) and, when they differ, writes the next one as `{out}/{YYYYMMDDHHMMSS}_{database}/migration.sql`. That is drizzle-kit's v1 layout, so every Alchemy database resource with a `migrations` prop (`Neon.Branch`, `Cloudflare.D1.Database`, `Fly.Postgres`, ...) applies it in the same deploy and tracks it in `__alchemy_migrations`. The SQL comes from the same renderers as `Migrator.apply`, so views, indexes, triggers and types are rebuilt around table changes the same way. Drops of tables or columns are refused unless `allowDestructive: true`. Removing the resource keeps the files.
 
+### Taking over from drizzle-kit
+
+A database drizzle-kit (1.0) has been migrating keeps its folder. Point `EffectOrm.Schema` at it with `baseline: true`, declare the same schema, and the next deploy takes it over:
+
+```ts
+const schema =
+  yield * EffectOrm.Schema("app-schema", { database: app, out: "./migrations", baseline: true });
+```
+
+When the newest `snapshot.json` is drizzle-kit's, the resource replays drizzle-kit's snapshots (its base snapshot plus each migration's deltas, merges included) into the state the database is in, checks the declaration against it, and writes a `{timestamp}_{database}_baseline` migration that runs nothing but stores the declaration's snapshot. Alchemy records it after the drizzle-kit migrations, and the next migration holds only the next change. If the two differ, the deploy fails and lists each difference; `baseline: "force"` writes the baseline anyway. What neither side can describe (CHECK constraints, generated columns, index methods and operator classes, objects outside `public`) is not compared and stays in the database as it is. `Generate.baseline` does the same outside a deploy, and `Migrator.baseline(app)` records the declaration in `_effect_orm_schema` for databases migrated with `apply`.
+
 At runtime, the bindings build a `Client` over Alchemy's deferred drivers, which connect once per request and never at deploy time:
 
 ```ts
