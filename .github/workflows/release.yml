@@ -1,0 +1,63 @@
+name: Release
+
+# Publishes the four library packages to npm at one shared version, through
+# npm trusted publishing: GitHub OIDC, no stored token. The repository is
+# private, so npm attaches no provenance attestation. See docs/releasing.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to publish, such as 0.1.0 or 0.2.0-rc.1
+        required: true
+        type: string
+      tag:
+        description: npm dist-tag
+        required: true
+        default: latest
+        type: string
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ inputs.version }}
+      TAG: ${{ inputs.tag }}
+      PACKAGES: --filter ./packages/core --filter ./packages/pg --filter ./packages/sqlite --filter ./packages/alchemy
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      # Trusted publishing needs npm 11.5.1 or later, which Node 24 ships.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm vp check
+      - run: pnpm vp test
+      - name: Set the version
+        run: pnpm -r $PACKAGES exec npm version "$VERSION" --no-git-tag-version
+      - run: pnpm run build
+      # pnpm pack swaps workspace: and catalog: specifiers for real versions
+      # and applies publishConfig; npm publish then does the OIDC exchange.
+      - name: Pack
+        run: pnpm -r $PACKAGES pack --pack-destination "$RUNNER_TEMP/packs"
+      - name: Publish
+        run: |
+          for tarball in "$RUNNER_TEMP"/packs/*.tgz; do
+            npm publish "$tarball" --access public --tag "$TAG"
+          done

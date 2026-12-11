@@ -71,6 +71,8 @@ export interface SubqueryNode {
   readonly _tag: "Subquery";
   readonly render: (c: Compiler) => string;
   readonly sources: ReadonlyArray<string>;
+  /** `Reactivity` keys of what it reads: `sources`, with views replaced by their tables. */
+  readonly keys?: ReadonlyArray<string>;
 }
 
 export type Node = ColumnNode | ParamNode | RawNode | VariantNode | IdentifierNode | SubqueryNode;
