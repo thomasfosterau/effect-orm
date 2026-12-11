@@ -83,8 +83,11 @@ export const typeTests = () => {
   expectTypeOf<typeof UserSelect.Type>().toEqualTypeOf<Table.Select<typeof users>>();
   const UserInsert = Table.insertSchema(users);
   expectTypeOf<typeof UserInsert.Type>().toEqualTypeOf<Table.Insert<typeof users>>();
-  // The encoded side is what the driver sees.
-  expectTypeOf<(typeof UserInsert.Encoded)["isAdmin"]>().toEqualTypeOf<0 | 1 | undefined>();
+  // The encoded side is what the driver sees: 0 | 1, or a bigint read under
+  // SqlClient.SafeIntegers.
+  expectTypeOf<(typeof UserInsert.Encoded)["isAdmin"]>().toEqualTypeOf<
+    0 | 1 | bigint | undefined
+  >();
 
   // --- Column definitions ----------------------------------------------------
 

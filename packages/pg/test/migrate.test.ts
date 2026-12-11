@@ -219,7 +219,7 @@ END`,
           expect.stringMatching(/^CREATE VIEW "happy_people"/),
         ]);
         const db2 = yield* Client.make(redeclare({ people: people2, happyPeople: view2 }));
-        expect(yield* db2.select().from(view2)).toEqual([{ id: 1, name: "Ada", age: 36 }]);
+        expect(yield* db2.select().from(view2)).toEqual([{ id: 1, name: "Ada", age: 36n }]);
       }),
     ));
 
