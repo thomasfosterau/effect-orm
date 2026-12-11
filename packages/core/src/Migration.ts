@@ -53,6 +53,7 @@ export interface TableRenderer {
     before: Snapshot.TableSnapshot,
     after: Snapshot.TableSnapshot,
     changes: ReadonlyArray<Snapshot.ColumnChange>,
+    constraints: ReadonlyArray<Snapshot.ConstraintChange>,
   ) => {
     readonly statements: ReadonlyArray<string>;
     /** Which dependents (views, indexes, triggers...) the alteration invalidates. */
@@ -193,7 +194,7 @@ export const render = (
         break;
       }
       case "AlterTable": {
-        const r = renderer.table.alter(c.before, c.after, c.columns);
+        const r = renderer.table.alter(c.before, c.after, c.columns, c.constraints);
         alters.set(key(c.after), r.statements);
         invalidate(key(c.after), r.invalidates);
         break;
