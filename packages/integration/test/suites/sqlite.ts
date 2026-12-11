@@ -5,7 +5,7 @@
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";
-import { Client, Database, eq, like, min, Table } from "@thomasfosterau/effect-orm";
+import { Client, Database, eq, like, min, ne, Query, Table } from "@thomasfosterau/effect-orm";
 import { Column, Migrator, Trigger } from "@thomasfosterau/effect-orm-sqlite";
 import type { BugId } from "../bugs.ts";
 import { type Env, failure, type Harness, rawQuery, test as registerTest } from "../harness.ts";
@@ -35,7 +35,33 @@ export const sqliteOnly = (h: Harness) => {
     id: Column.integer().autoIncrement(),
     points: Column.bigint().default(0n),
   });
+  const renames = Table.make("renames", {
+    id: Column.integer().autoIncrement(),
+    userId: Column.integer().named("user_id"),
+    before: Column.text(),
+    after: Column.text(),
+  });
+  const q = Query.unbound;
+  // Typed: NEW and OLD from the table, statements from the query builder.
+  const logRenames = Trigger.make(
+    "users_log_renames",
+    {
+      table: users,
+      timing: "AFTER",
+      event: "UPDATE",
+      when: ({ NEW, OLD }) => ne(NEW.name, OLD.name),
+    },
+    ({ NEW, OLD }) => [
+      q.insert(renames).values({ userId: NEW.id, before: OLD.name, after: NEW.name }),
+    ],
+  );
+  const noRoot = Trigger.make(
+    "users_no_root",
+    { table: users, timing: "BEFORE", event: "INSERT" },
+    ({ NEW }) => [Trigger.raise("abort", "root is reserved", { when: eq(NEW.name, "root") })],
+  );
   const app = Database.make("app", { users, posts, countEdits });
+  const typed = Database.make("app", { users, posts, countEdits, renames, logRenames, noRoot });
   const scoring = Database.make("scoring", { scores });
 
   const test = <A, E>(
@@ -121,6 +147,22 @@ export const sqliteOnly = (h: Harness) => {
         const row = yield* db.select({ edits: users.edits }).from(users).one();
         expect(row.edits).toBe(1);
       }));
+
+    registerTest(h, "typed triggers: NEW / OLD, a typed WHEN, queries and RAISE", () =>
+      Effect.gen(function* () {
+        yield* Migrator.apply(typed);
+        const db = yield* Client.make(typed);
+        yield* db.insert(users).values({ name: "Ada" });
+        yield* db.update(users).set({ name: "Ada" }).where(eq(users.id, 1));
+        yield* db.update(users).set({ name: "Ada L." }).where(eq(users.id, 1));
+        expect(
+          yield* db.select({ before: renames.before, after: renames.after }).from(renames),
+        ).toEqual([{ before: "Ada", after: "Ada L." }]);
+        let err: any = yield* failure(db.insert(users).values({ name: "root" }));
+        while (err.cause && typeof err.cause === "object") err = err.cause;
+        expect(err.message).toContain("root is reserved");
+      }),
+    );
 
     test("LIKE is case-insensitive for ASCII on SQLite", (db) =>
       Effect.gen(function* () {

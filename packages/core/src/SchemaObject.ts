@@ -54,8 +54,9 @@ export const key = (kind: string, name: string, namespace?: string): string =>
 export const make = <A extends object = {}>(definition: Definition, fields?: A): A & SchemaObject =>
   ({ ...fields, [TypeId]: definition }) as A & SchemaObject;
 
+/** Schema objects may be callable (typed Postgres functions are). */
 export const isSchemaObject = (u: unknown): u is SchemaObject =>
-  typeof u === "object" && u !== null && TypeId in u;
+  (typeof u === "object" || typeof u === "function") && u !== null && TypeId in u;
 
 export const get = (object: SchemaObject): Definition => object[TypeId];
 

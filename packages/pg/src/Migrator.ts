@@ -261,12 +261,34 @@ const domainKind: Migration.KindRenderer = {
   },
 };
 
-const createFunction = (o: Snapshot.ObjectSnapshot, d: FunctionDefinition) =>
-  `CREATE OR REPLACE FUNCTION ${qn(o)}(${d.args}) RETURNS ${d.returns} LANGUAGE ${d.language} ${d.volatility} AS $fn$\n${d.body}\n$fn$`;
+const functionOptions = (d: FunctionDefinition): string =>
+  [
+    d.strict ? " STRICT" : "",
+    d.security ? ` SECURITY ${d.security}` : "",
+    d.parallel ? ` PARALLEL ${d.parallel}` : "",
+    d.leakproof ? " LEAKPROOF" : "",
+    d.cost !== undefined ? ` COST ${Number(d.cost)}` : "",
+    ...Object.entries(d.set ?? {}).map(([name, value]) => ` SET ${q(name)} = ${pg.literal(value)}`),
+  ].join("");
+
+/** A dollar quote the body does not contain. */
+const dollarQuote = (body: string): string => {
+  let tag = "fn";
+  for (let i = 1; body.includes("$" + tag + "$"); i++) tag = "fn" + i;
+  return "$" + tag + "$";
+};
+
+const createFunction = (o: Snapshot.ObjectSnapshot, d: FunctionDefinition) => {
+  const dq = dollarQuote(d.body);
+  return `CREATE OR REPLACE FUNCTION ${qn(o)}(${d.args}) RETURNS ${d.returns} LANGUAGE ${d.language} ${d.volatility}${functionOptions(d)} AS ${dq}\n${d.body}\n${dq}`;
+};
 
 const functionKind: Migration.KindRenderer = {
   create: (o) => [createFunction(o, o.definition as FunctionDefinition)],
-  drop: (o) => [`DROP FUNCTION IF EXISTS ${qn(o)}(${(o.definition as FunctionDefinition).args})`],
+  drop: (o) => {
+    const d = o.definition as FunctionDefinition;
+    return [`DROP FUNCTION IF EXISTS ${qn(o)}(${d.signature ?? d.args})`];
+  },
   replace: (before, after) => {
     const b = before.definition as FunctionDefinition;
     const a = after.definition as FunctionDefinition;
