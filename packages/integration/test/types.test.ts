@@ -10,7 +10,7 @@
  */
 import type * as DateTime from "effect/DateTime";
 import type * as Effect from "effect/Effect";
-import type * as Option from "effect/Option";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
 import { describe, expectTypeOf, it } from "vite-plus/test";
@@ -517,4 +517,23 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
       // @ts-expect-error users is not the inserted table
       setWhere: eq(s.users.id, 1),
     });
+
+  // --- tables and columns by name ------------------------------------------------------
+
+  // Every builder takes a table looked up by name; rows and values are untyped.
+  const byName = Option.getOrThrow(Database.table(s.app, "users"));
+  const emailColumn = Option.getOrThrow(Table.column(byName, "email"));
+  const found = db
+    .select()
+    .from(byName)
+    .where(eq(emailColumn, "a@example.com" as unknown));
+  expectTypeOf<Requires<typeof found>>().toEqualTypeOf<never>();
+  db.insert(byName).values({ email: "x" } as Record<string, unknown>);
+  db.update(byName)
+    .set({ email: "x" } as Record<string, unknown>)
+    .where(eq(emailColumn, "x"));
+  db.deleteFrom(byName).where(inArray(emailColumn, ["x"]));
+  const other = Database.make("other", { t: Table.make("t", {}) });
+  // @ts-expect-error a table of another database
+  db.select().from(Option.getOrThrow(Database.table(other, "t")));
 };

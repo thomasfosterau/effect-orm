@@ -11,6 +11,7 @@
  *     Table.Select<typeof users> // { readonly id: number; readonly name: string; readonly bio: string | null }
  *     Table.selectSchema(users)  // the same row, as an Effect Schema
  */
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { AnyColumnBuilder, ColumnBuilder, ColumnConfig, ReferentialAction } from "./Column.ts";
 import type { AnyConstraint, Check, Constraint, KeyColumn } from "./Constraint.ts";
@@ -455,6 +456,16 @@ export const getConfig = <T extends AnyTable>(table: T): TableConfig<T> => {
     ],
     checks: declared.filter((c): c is Check => c._tag === "Check"),
   };
+};
+
+/**
+ * A column by its key in the table definition or its SQL name, for code that
+ * only knows names at run time. See `Database.table`.
+ */
+export const column = <T extends AnyTable>(table: T, name: string): Option.Option<AnyColumn> => {
+  const columns = meta(table).columns as Record<string, AnyColumn>;
+  const byKey = Object.hasOwn(columns, name) ? columns[name] : undefined;
+  return Option.fromUndefinedOr(byKey ?? Object.values(columns).find((c) => c.name === name));
 };
 
 /** The primary key column, if the key is a single column. */

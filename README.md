@@ -460,6 +460,8 @@ db.selectDistinctOn([versions.docId], { id: versions.docId, v: versions.version 
 
 The `sql` tag takes trusted fragments: `sql.raw(text)`, `sql.identifier(name)`, `sql.join(fragments, separator)` and `sql.empty()`; `.mapWith(schema)` is Drizzle's name for `.as(schema)`. On Postgres, `.for("update" | "no key update" | "share" | "key share", { noWait, skipLocked, of })` locks the rows a select reads, and always runs on the primary.
 
+For code that only knows names at run time, such as an auth library's adapter, `Database.table(app, "users")` and `Table.column(users, "email")` look tables and columns up by key or SQL name (as `Option`s). Every builder accepts them; rows and values are untyped.
+
 ## Streaming selects
 
 `.stream()` turns a select into a `Stream` of decoded rows, for results too large to hold in memory:
