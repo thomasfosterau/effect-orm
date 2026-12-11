@@ -1,0 +1,294 @@
+/**
+ * Type-level tests, checked by `vp check` (the runtime body is empty).
+ * These complement `packages/sqlite/test/types.test.ts`: Postgres column
+ * types, operators, aggregates, upserts, derived schemas and error
+ * channels, over both dialects' columns.
+ *
+ * `@ts-expect-error` lines assert that a mistake is rejected. A line marked
+ * `known bug Bn` asserts a bug (see bugs.ts): when the bug is fixed the
+ * directive becomes unused, `vp check` fails, and the marker goes.
+ */
+import type * as DateTime from "effect/DateTime";
+import type * as Effect from "effect/Effect";
+import type * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import type { SqlError } from "effect/sql/SqlError";
+import { describe, expectTypeOf, it } from "vite-plus/test";
+import {
+  and,
+  avg,
+  between,
+  type Client,
+  count,
+  countDistinct,
+  Database,
+  type DecodeError,
+  type EncodeError,
+  eq,
+  excluded,
+  gt,
+  inArray,
+  isNull,
+  like,
+  max,
+  min,
+  type NotFoundError,
+  or,
+  sql,
+  sum,
+  Table,
+  View,
+} from "@effect-orm/core";
+import type { Predicate } from "@effect-orm/core/Expr";
+import * as Pg from "@effect-orm/pg";
+import * as Sqlite from "@effect-orm/sqlite";
+import type { Columns } from "./harness.ts";
+import { makeSchema } from "./schema.ts";
+
+describe("types", () => {
+  it("compiles", () => {});
+});
+
+type Success<E> = E extends Effect.Effect<infer A, any, any> ? A : never;
+type Failure<E> = E extends Effect.Effect<any, infer Err, any> ? Err : never;
+type Requires<E> = E extends Effect.Effect<any, any, infer R> ? R : never;
+
+// Both dialects' column modules satisfy the shared `Columns` interface, so
+// the shared schema means the same thing everywhere.
+export const sqliteColumns: Columns = {
+  ...Sqlite.Column,
+  nowSql: Sqlite.Column.nowMillis,
+};
+export const pgColumns: Columns = {
+  ...Pg.Column,
+  real: Pg.Column.doublePrecision,
+  json: Pg.Column.jsonb,
+  nowSql: Pg.Column.nowSql,
+};
+
+const s = makeSchema(sqliteColumns);
+const p = makeSchema(pgColumns);
+
+// Never called: only type checked.
+export const typeTests = (db: Client.Client<typeof s.app>) => {
+  // --- the shared schema has the same row types on both dialects -------------
+
+  expectTypeOf<Table.Select<typeof s.users>>().toEqualTypeOf<Table.Select<typeof p.users>>();
+  expectTypeOf<Table.Insert<typeof s.posts>>().toEqualTypeOf<Table.Insert<typeof p.posts>>();
+  expectTypeOf<Table.Select<typeof s.samples>>().toEqualTypeOf<{
+    readonly id: number;
+    readonly int: number | null;
+    readonly real: number | null;
+    readonly text: string | null;
+    readonly bool: boolean | null;
+    readonly ts: DateTime.Utc | null;
+    readonly choice: "a" | "b" | "c" | null;
+  }>();
+
+  // Everything with a default, autoIncrement, defaultFn or NULL is optional on insert.
+  expectTypeOf<Table.Insert<typeof s.defaults>>().toEqualTypeOf<{
+    readonly id?: number;
+    readonly int?: number;
+    readonly text?: string;
+    readonly bool?: boolean;
+    readonly real?: number;
+    readonly sqlTs?: DateTime.Utc;
+    readonly fnText?: string;
+    readonly maybe?: string | null;
+  }>();
+
+  // --- Postgres column types ---------------------------------------------------
+
+  const mood = Pg.Type.enum("mood", ["happy", "sad"]);
+  const email = Pg.Type.domain("email", "text", Schema.String);
+  const pgTable = Table.make("pg_types", {
+    id: Pg.Column.uuid().primaryKey().defaultSql(Pg.Column.randomUuidSql),
+    big: Pg.Column.bigint(),
+    code: Pg.Column.varchar(3),
+    mood: Pg.Column.enumOf(mood),
+    email: Pg.Column.domainOf(email),
+    at: Pg.Column.timestamp(),
+    doc: Pg.Column.jsonb(Schema.Struct({ a: Schema.Number })).nullable(),
+    flag: Pg.Column.boolean(),
+  });
+  expectTypeOf<Table.Select<typeof pgTable>>().toEqualTypeOf<{
+    readonly id: string;
+    readonly big: number;
+    readonly code: string;
+    readonly mood: "happy" | "sad";
+    readonly email: string;
+    readonly at: DateTime.Utc;
+    readonly doc: { readonly a: number } | null;
+    readonly flag: boolean;
+  }>();
+  // @ts-expect-error not an enum value
+  Table.make("x", { m: Pg.Column.enumOf(mood).default("angry") });
+
+  // --- operators -----------------------------------------------------------------
+
+  expectTypeOf(eq(s.users.age, 3)).toEqualTypeOf<Predicate<"users">>();
+  expectTypeOf(and(eq(s.users.id, 1), eq(s.posts.id, 2))).toEqualTypeOf<
+    Predicate<"users" | "posts">
+  >();
+  expectTypeOf(or()).toEqualTypeOf<Predicate<never>>();
+  inArray(s.users.id, [1, 2]);
+  // @ts-expect-error inArray elements are typed by the column
+  inArray(s.users.id, ["1"]);
+  // @ts-expect-error inArray never takes null
+  inArray(s.users.age, [null]);
+  between(s.posts.views, 1, 10);
+  // @ts-expect-error between bounds are typed by the column
+  between(s.posts.views, "a", "z");
+  like(s.users.bio, "%x%");
+  // @ts-expect-error like is for strings
+  like(s.users.age, "%1%");
+  isNull(s.users.bio);
+  // @ts-expect-error comparing with null is isNull's job
+  eq(s.users.bio, null);
+  // @ts-expect-error literal columns compare with their literals only
+  eq(s.posts.status, "deleted");
+  eq(s.posts.status, "archived");
+
+  // --- aggregates ----------------------------------------------------------------
+
+  const agg = db
+    .select({
+      n: count(),
+      c: count(s.users.bio),
+      d: countDistinct(s.users.age),
+      sum: sum(s.users.age),
+      avg: avg(s.users.age),
+      min: min(s.users.name),
+      max: max(s.users.createdAt),
+    })
+    .from(s.users);
+  expectTypeOf<Success<typeof agg>>().toEqualTypeOf<
+    ReadonlyArray<{
+      readonly n: number;
+      readonly c: number;
+      readonly d: number;
+      readonly sum: number | null;
+      readonly avg: number | null;
+      readonly min: string | null;
+      readonly max: DateTime.Utc | null;
+    }>
+  >();
+  // @ts-expect-error sum is for numbers
+  sum(s.users.name);
+  // @ts-expect-error avg is for numbers
+  avg(s.users.createdAt);
+
+  // having / groupBy are scoped to the query's tables.
+  db.select({ n: count() }).from(s.posts).groupBy(s.posts.authorId).having(gt(count(), 1));
+  // @ts-expect-error users is not in this query
+  db.select({ n: count() }).from(s.posts).having(gt(s.users.id, 1));
+
+  // --- selectDistinct, first, one -----------------------------------------------
+
+  const distinct = db.selectDistinct({ status: s.posts.status }).from(s.posts);
+  expectTypeOf<Success<typeof distinct>>().toEqualTypeOf<
+    ReadonlyArray<{ readonly status: "draft" | "published" | "archived" }>
+  >();
+  expectTypeOf<Success<ReturnType<typeof distinct.first>>>().toEqualTypeOf<
+    Option.Option<{ readonly status: "draft" | "published" | "archived" }>
+  >();
+  expectTypeOf<Failure<ReturnType<typeof distinct.one>>>().toEqualTypeOf<
+    SqlError | EncodeError | DecodeError | NotFoundError
+  >();
+
+  // --- raw sql -------------------------------------------------------------------
+
+  const raw = sql`length(${s.users.name})`;
+  expectTypeOf(raw.as(Schema.Number)).toEqualTypeOf<
+    import("@effect-orm/core/Expr").Expr<number, "users">
+  >();
+  // A raw fragment over posts still cannot sneak into a users query.
+  const foreign = sql`${s.posts.id} = 1`.as(Schema.Boolean);
+  // @ts-expect-error posts is not in this query
+  db.select().from(s.users).where(foreign);
+
+  // --- upserts -------------------------------------------------------------------
+
+  db.insert(s.users)
+    .values({ name: "a", email: "b" })
+    .onConflictDoUpdate({ target: s.users.email, set: { name: excluded(s.users.name) } });
+  db.insert(s.users)
+    .values({ name: "a", email: "b" })
+    // @ts-expect-error the conflict target must be a column of the inserted table
+    .onConflictDoNothing({ target: s.posts.id });
+  db.insert(s.users)
+    .values({ name: "a", email: "b" })
+    // @ts-expect-error excluded() of another table's column
+    .onConflictDoUpdate({ target: s.users.email, set: { name: excluded(s.posts.title) } });
+  db.insert(s.users)
+    .values({ name: "a", email: "b" })
+    // @ts-expect-error excluded() of a column of another type
+    .onConflictDoUpdate({ target: s.users.email, set: { name: excluded(s.users.age) } });
+
+  // --- returning -----------------------------------------------------------------
+
+  const ret = db
+    .update(s.users)
+    .set({ name: "x" })
+    .where(eq(s.users.id, 1))
+    .returning({ id: s.users.id, bio: s.users.bio });
+  expectTypeOf<Success<typeof ret>>().toEqualTypeOf<
+    ReadonlyArray<{ readonly id: number; readonly bio: string | null }>
+  >();
+  expectTypeOf<Requires<typeof ret>>().toEqualTypeOf<never>();
+
+  // --- transactions keep the effect's types --------------------------------------
+
+  const tx = db.transaction(db.select().from(s.users).one());
+  expectTypeOf<Success<typeof tx>>().toEqualTypeOf<Table.Select<typeof s.users>>();
+  expectTypeOf<Failure<typeof tx>>().toEqualTypeOf<
+    SqlError | EncodeError | DecodeError | NotFoundError
+  >();
+
+  // --- derived schemas -----------------------------------------------------------
+
+  const insert = Table.insertSchema(s.users);
+  expectTypeOf<typeof insert.Type>().toEqualTypeOf<Table.Insert<typeof s.users>>();
+  const update = Table.updateSchema(s.posts);
+  expectTypeOf<keyof typeof update.Type>().toEqualTypeOf<keyof Table.Select<typeof s.posts>>();
+
+  // --- views and databases -------------------------------------------------------
+
+  const published = View.make("pub", (q) =>
+    q
+      .select({ title: s.posts.title, author: s.users.name, n: count() })
+      .from(s.posts)
+      .innerJoin(s.users, eq(s.posts.authorId, s.users.id))
+      .groupBy(s.posts.title, s.users.name),
+  );
+  expectTypeOf<Table.Select<typeof published>>().toEqualTypeOf<{
+    readonly title: string;
+    readonly author: string;
+    readonly n: number;
+  }>();
+  const withView = Database.make("v", { ...s.app.objects, published });
+  const vdb = null as unknown as Client.Client<typeof withView>;
+  vdb.select().from(published);
+  // @ts-expect-error views cannot be written to
+  vdb.insert(published);
+  // @ts-expect-error a view from another database
+  db.select().from(published);
+
+  // --- known bugs ----------------------------------------------------------------
+
+  // B5: inside select({...}), a comparison with a plain value infers its
+  // tables as `string`, so the query requires `TableNotInQuery<string>` and
+  // cannot be run. The same predicate annotated first works.
+  const b5 = db.select({ old: gt(s.users.age, 30) }).from(s.users);
+  // @ts-expect-error known bug B5: should be never
+  expectTypeOf<Requires<typeof b5>>().toEqualTypeOf<never>();
+  const old: Predicate<"users"> = gt(s.users.age, 30);
+  const annotated = db.select({ old }).from(s.users);
+  expectTypeOf<Requires<typeof annotated>>().toEqualTypeOf<never>();
+
+  // B2: a comparison over a nullable column can be NULL, but decodes as boolean.
+  const b2 = db.select({ old: old }).from(s.users);
+  type B2Row = Success<typeof b2>[number];
+  // @ts-expect-error known bug B2: should be boolean | null
+  expectTypeOf<B2Row["old"]>().toEqualTypeOf<boolean | null>();
+};

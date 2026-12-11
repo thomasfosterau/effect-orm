@@ -1,0 +1,253 @@
+/**
+ * Postgres-only features, run on PGlite and on a real server: enum and
+ * domain types, functions and triggers, uuid / varchar / bigint columns,
+ * jsonb operators, case-sensitive LIKE, and concurrent migrators.
+ */
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+import { describe, expect, it } from "vite-plus/test";
+import { Client, Database, eq, inArray, like, sql, Table } from "@effect-orm/core";
+import { Column, Function, Migrator, Trigger, Type } from "@effect-orm/pg";
+import type { BugId } from "../bugs.ts";
+import {
+  type Env,
+  failure,
+  type Harness,
+  rawQuery,
+  run,
+  test as registerTest,
+  TIMEOUT,
+} from "../harness.ts";
+
+export const postgresOnly = (h: Harness) => {
+  const status = Type.enum("ticket_status", ["open", "in_progress", "closed"]);
+  const email = Type.domain("email_address", "text", Schema.String, {
+    check: "VALUE ~ '^[^@]+@[^@]+$'",
+  });
+  const touch = Function.trigger(
+    "tickets_touch",
+    `BEGIN
+  NEW.updated_at := now();
+  RETURN NEW;
+END`,
+  );
+  const tickets = Table.make("tickets", {
+    id: Column.uuid().primaryKey().defaultSql(Column.randomUuidSql),
+    code: Column.varchar(8).unique(),
+    status: Column.enumOf(status).default("open"),
+    reporter: Column.domainOf(email),
+    createdAt: Column.timestamp().named("created_at").defaultSql(Column.nowSql),
+    updatedAt: Column.timestamp().named("updated_at").nullable(),
+  });
+  const ticketsTouch = Trigger.make("tickets_touch", {
+    table: tickets,
+    timing: "BEFORE",
+    events: ["UPDATE"],
+    function: touch,
+  });
+  const slugify = Function.make("slugify", {
+    args: "input text",
+    returns: "text",
+    language: "sql",
+    volatility: "IMMUTABLE",
+    body: "SELECT lower(regexp_replace(input, '[^a-zA-Z0-9]+', '-', 'g'))",
+  });
+  const docs = Table.make("docs", {
+    id: Column.integer().autoIncrement(),
+    data: Column.jsonb(Schema.Struct({ labels: Schema.Array(Schema.String) })).default({
+      labels: [],
+    }),
+  });
+  /** int8 in a table of its own: see known bug B3. */
+  const scores = Table.make("scores", {
+    id: Column.integer().autoIncrement(),
+    points: Column.bigint().default(0),
+  });
+  const app = Database.make("pgapp", { tickets, touch, ticketsTouch, slugify, docs, scores });
+
+  const test = <A, E>(
+    name: string,
+    f: (db: Client.Client<typeof app>) => Effect.Effect<A, E, Env>,
+    bugs?: ReadonlyArray<BugId>,
+  ) =>
+    registerTest(
+      h,
+      name,
+      () =>
+        Effect.gen(function* () {
+          yield* Migrator.apply(app);
+          return yield* f(yield* Client.make(app));
+        }),
+      bugs,
+    );
+
+  describe("postgres types and objects", () => {
+    test("uuid primary keys from gen_random_uuid()", (db) =>
+      Effect.gen(function* () {
+        const rows = yield* db
+          .insert(tickets)
+          .values([
+            { code: "A-1", reporter: "a@x.io" },
+            { code: "A-2", reporter: "b@x.io" },
+          ])
+          .returning({ id: tickets.id });
+        expect(rows[0]!.id).toMatch(/^[0-9a-f-]{36}$/);
+        expect(rows[0]!.id).not.toBe(rows[1]!.id);
+        const found = yield* db
+          .select({ code: tickets.code })
+          .from(tickets)
+          .where(eq(tickets.id, rows[1]!.id))
+          .one();
+        expect(found.code).toBe("A-2");
+      }));
+
+    test("enum columns: defaults, filters, and values the type rejects", (db) =>
+      Effect.gen(function* () {
+        yield* db.insert(tickets).values([
+          { code: "E-1", reporter: "a@x.io" },
+          { code: "E-2", reporter: "a@x.io", status: "closed" },
+        ]);
+        const rows = yield* db
+          .select({ code: tickets.code, status: tickets.status })
+          .from(tickets)
+          .where(inArray(tickets.status, ["open", "in_progress"]));
+        expect(rows).toEqual([{ code: "E-1", status: "open" }]);
+        const err = yield* failure(
+          rawQuery(`INSERT INTO tickets (code, reporter, status) VALUES ('E-3', 'a@x.io', 'nope')`),
+        );
+        expect(err._tag).toBe("SqlError");
+      }));
+
+    test("domain CHECK constraints are enforced by the database", (db) =>
+      Effect.gen(function* () {
+        const err = yield* failure(
+          db.insert(tickets).values({ code: "D-1", reporter: "not-an-email" }),
+        );
+        expect(err._tag).toBe("SqlError");
+      }));
+
+    test("varchar(n) lengths are enforced by the database", (db) =>
+      Effect.gen(function* () {
+        const err = yield* failure(
+          db.insert(tickets).values({ code: "TOO-LONG-CODE", reporter: "a@x.io" }),
+        );
+        expect(err._tag).toBe("SqlError");
+      }));
+
+    test("trigger functions run on update", (db) =>
+      Effect.gen(function* () {
+        const [t] = yield* db
+          .insert(tickets)
+          .values({ code: "T-1", reporter: "a@x.io" })
+          .returning();
+        expect(t!.updatedAt).toBeNull();
+        const [u] = yield* db
+          .update(tickets)
+          .set({ status: "in_progress" })
+          .where(eq(tickets.code, "T-1"))
+          .returning({ updatedAt: tickets.updatedAt });
+        expect(u!.updatedAt).not.toBeNull();
+        expect(DateTime.isDateTime(u!.updatedAt)).toBe(true);
+      }));
+
+    registerTest(
+      h,
+      "a trigger's function is created even when only the trigger is declared",
+      () =>
+        Effect.gen(function* () {
+          // Like an enum used by a column, the function is a dependency of the trigger.
+          const lonely = Database.make("lonely", { tickets, ticketsTouch });
+          yield* Migrator.apply(lonely);
+          const fns = yield* rawQuery(`SELECT 1 FROM pg_proc WHERE proname = 'tickets_touch'`);
+          expect(fns).toHaveLength(1);
+        }),
+      ["B6"],
+    );
+
+    test("SQL functions are callable from raw expressions", (db) =>
+      Effect.gen(function* () {
+        yield* db.insert(tickets).values({ code: "F-1", reporter: "a@x.io" });
+        const row = yield* db
+          .select({ slug: sql`slugify(${"Hello, World!"})`.as(Schema.String) })
+          .from(tickets)
+          .one();
+        expect(row.slug).toBe("hello-world-");
+      }));
+
+    test(
+      "jsonb operators through sql``",
+      (db) =>
+        Effect.gen(function* () {
+          yield* db
+            .insert(docs)
+            .values([{ data: { labels: ["bug", "ui"] } }, { data: { labels: ["docs"] } }]);
+          const rows = yield* db
+            .select({ id: docs.id })
+            .from(docs)
+            .where(sql`${docs.data} -> 'labels' ? ${"bug"}`.as(Schema.Boolean));
+          expect(rows).toEqual([{ id: 1 }]);
+        }),
+      ["B1"],
+    );
+
+    test(
+      "bigint columns hold values past 2^31",
+      (db) =>
+        Effect.gen(function* () {
+          yield* db.insert(scores).values([{ points: 3_000_000_000 }, { points: -1 }]);
+          const rows = yield* db.select({ points: scores.points }).from(scores).orderBy(scores.id);
+          expect(rows).toEqual([{ points: 3_000_000_000 }, { points: -1 }]);
+        }),
+      ["B3"],
+    );
+
+    test("LIKE is case-sensitive on Postgres", (db) =>
+      Effect.gen(function* () {
+        yield* db.insert(tickets).values({ code: "Abc", reporter: "a@x.io" });
+        expect(yield* db.select().from(tickets).where(like(tickets.code, "abc"))).toEqual([]);
+        expect(yield* db.select().from(tickets).where(like(tickets.code, "Abc"))).toHaveLength(1);
+      }));
+
+    test("timestamptz round-trips regardless of the session time zone", (db) =>
+      Effect.gen(function* () {
+        const at = DateTime.makeUnsafe("2024-06-30T23:30:00.250Z");
+        // One transaction, so the setting applies to the connection the queries use.
+        const row = yield* db.transaction(
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            yield* sql.unsafe(`SET LOCAL TIME ZONE 'Australia/Sydney'`);
+            yield* db.insert(tickets).values({ code: "Z-1", reporter: "a@x.io", createdAt: at });
+            const zone = yield* sql.unsafe<{ tz: string }>(
+              `SELECT current_setting('TimeZone') AS tz`,
+            );
+            expect(zone[0]!.tz).toBe("Australia/Sydney");
+            return yield* db.select({ at: tickets.createdAt }).from(tickets).one();
+          }),
+        );
+        expect(DateTime.formatIso(row.at)).toBe("2024-06-30T23:30:00.250Z");
+      }));
+  });
+
+  if (h.name === "postgres") {
+    describe("postgres server", () => {
+      it(
+        "concurrent migrators serialise on the advisory lock: one applies, the other has nothing to do",
+        () =>
+          run(
+            h,
+            Effect.gen(function* () {
+              const plans = yield* Effect.all([Migrator.apply(app), Migrator.apply(app)], {
+                concurrency: 2,
+              });
+              const applied = plans.filter((p) => p.statements.length > 0);
+              expect(applied).toHaveLength(1);
+              expect(yield* Migrator.history(app)).toHaveLength(1);
+            }),
+          ),
+        TIMEOUT,
+      );
+    });
+  }
+};

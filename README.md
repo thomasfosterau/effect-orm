@@ -55,7 +55,8 @@ The repo is a pnpm workspace that uses [Vite+](https://viteplus.dev):
 ```sh
 vp install   # or pnpm install
 vp check     # format, lint and type check, including the type tests
-vp test      # 41 tests against in-memory SQLite and PGlite (in-process Postgres)
+vp test      # unit and integration tests against in-memory SQLite and PGlite (in-process Postgres)
+POSTGRES_URL=postgres://postgres:postgres@localhost:5432/postgres vp test   # ...and a real Postgres server
 vp run --filter @effect-orm/sqlite example   # or: vpx packages/sqlite/examples/basic.ts
 ```
 
@@ -215,6 +216,8 @@ packages/pg       @effect-orm/pg: Postgres columns, enum/domain types, functions
                   (tests run on PGlite; use @effect/sql-pg or any Postgres SqlClient in production)
 packages/alchemy  @effect-orm/alchemy: the EffectOrm.Schema resource (migration files) and
                   Postgres / D1 / LibSQL client bindings for Alchemy stacks
+packages/integration  one integration suite run against SQLite, PGlite and real Postgres;
+                  known bugs it found are in packages/integration/BUGS.md
 ```
 
 ## Design notes

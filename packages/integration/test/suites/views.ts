@@ -1,0 +1,166 @@
+/**
+ * Views and indexes declared in a database: created by the migrator,
+ * selectable like tables, and enforced (unique and partial indexes).
+ */
+import * as Effect from "effect/Effect";
+import { describe, expect } from "vite-plus/test";
+import {
+  Client,
+  count,
+  Database,
+  desc,
+  eq,
+  gt,
+  Index,
+  isNull,
+  sum,
+  Table,
+  View,
+} from "@effect-orm/core";
+import type { BugId } from "../bugs.ts";
+import { type Env, failure, type Harness, rawQuery, test as registerTest } from "../harness.ts";
+import { makeSchema, seed } from "../schema.ts";
+
+export const views = (h: Harness) => {
+  const s = makeSchema(h.columns);
+
+  const published = View.make("published_posts", (q) =>
+    q
+      .select({ id: s.posts.id, title: s.posts.title, author: s.users.name, views: s.posts.views })
+      .from(s.posts)
+      .innerJoin(s.users, eq(s.posts.authorId, s.users.id))
+      .where(eq(s.posts.status, "published")),
+  );
+  const reviewer = Table.alias(s.users, "reviewer");
+  const withReviewer = View.make("posts_with_reviewer", (q) =>
+    q
+      .select({ title: s.posts.title, reviewer: reviewer.name })
+      .from(s.posts)
+      .leftJoin(reviewer, eq(s.posts.reviewerId, reviewer.id)),
+  );
+  const postsByAuthor = Index.make("posts_author_idx", s.posts, [s.posts.authorId, s.posts.views]);
+  const emailUnique = Index.make("users_name_bio_idx", s.users, [s.users.name], {
+    unique: true,
+    where: isNull(s.users.bio),
+  });
+
+  const app = Database.make("app", {
+    ...s.app.objects,
+    published,
+    withReviewer,
+    postsByAuthor,
+    emailUnique,
+  });
+
+  const test = <A, E>(
+    name: string,
+    f: (db: Client.Client<typeof app>) => Effect.Effect<A, E, Env>,
+    bugs?: ReadonlyArray<BugId>,
+  ) =>
+    registerTest(
+      h,
+      name,
+      () =>
+        Effect.gen(function* () {
+          yield* h.migrator.apply(app);
+          const db = yield* Client.make(app);
+          yield* seed(s, db as never);
+          return yield* f(db);
+        }),
+      bugs,
+    );
+
+  describe("views", () => {
+    test("select from a view, with columns typed from its query", (db) =>
+      Effect.gen(function* () {
+        const rows = yield* db
+          .select({ title: published.title, author: published.author })
+          .from(published)
+          .orderBy(published.id);
+        expect(rows).toEqual([
+          { title: "Effect", author: "Ada" },
+          { title: "Hello world", author: "Bob" },
+          { title: "SQL", author: "Ada" },
+        ]);
+      }));
+
+    test("select() a whole view row", (db) =>
+      Effect.gen(function* () {
+        const rows = yield* db.select().from(published).where(gt(published.views, 50));
+        expect(rows).toEqual([{ id: 1, title: "Effect", author: "Ada", views: 100 }]);
+      }));
+
+    test(
+      "filter, aggregate and order over a view",
+      (db) =>
+        Effect.gen(function* () {
+          const rows = yield* db
+            .select({ author: published.author, n: count(), views: sum(published.views) })
+            .from(published)
+            .groupBy(published.author)
+            .orderBy(desc(count()));
+          expect(rows).toEqual([
+            { author: "Ada", n: 2, views: 130 },
+            { author: "Bob", n: 1, views: 0 },
+          ]);
+        }),
+      ["B3"],
+    );
+
+    test("a view over a left join has nullable columns", (db) =>
+      Effect.gen(function* () {
+        const rows = yield* db.select().from(withReviewer).orderBy(withReviewer.title);
+        expect(rows).toEqual([
+          { title: "Drizzle", reviewer: "Bob" },
+          { title: "Effect", reviewer: null },
+          { title: "Hello world", reviewer: null },
+          { title: "Prisma", reviewer: null },
+          { title: "SQL", reviewer: null },
+        ]);
+      }));
+
+    test("a view can be joined with a table", (db) =>
+      Effect.gen(function* () {
+        const rows = yield* db
+          .select({ title: published.title, email: s.users.email })
+          .from(published)
+          .innerJoin(s.users, eq(published.author, s.users.name))
+          .orderBy(published.id);
+        expect(rows.map((r) => r.email)).toEqual([
+          "ada@example.com",
+          "bob@example.com",
+          "ada@example.com",
+        ]);
+      }));
+
+    test("a view sees writes to its tables", (db) =>
+      Effect.gen(function* () {
+        yield* db.update(s.posts).set({ status: "published" }).where(eq(s.posts.title, "Prisma"));
+        const rows = yield* db.select({ title: published.title }).from(published);
+        expect(rows).toHaveLength(4);
+      }));
+  });
+
+  describe("indexes", () => {
+    test("a partial unique index is enforced only where its predicate holds", (db) =>
+      Effect.gen(function* () {
+        // Cy has a bio, so another "Cy" without one is fine...
+        yield* db.insert(s.users).values({ name: "Cy", email: "cy2@x" });
+        // ...but a second "Cy" without a bio is not.
+        const err = yield* failure(db.insert(s.users).values({ name: "Cy", email: "cy3@x" }));
+        expect(err._tag).toBe("SqlError");
+        // Rows outside the predicate never conflict.
+        yield* db.insert(s.users).values({ name: "Cy", email: "cy4@x", bio: "b" });
+      }));
+
+    test("indexes exist in the database catalog", () =>
+      Effect.gen(function* () {
+        const sql =
+          h.dialect.name === "sqlite"
+            ? `SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('posts_author_idx', 'users_name_bio_idx') ORDER BY name`
+            : `SELECT indexname AS name FROM pg_indexes WHERE indexname IN ('posts_author_idx', 'users_name_bio_idx') AND schemaname = current_schema() ORDER BY indexname`;
+        const rows = yield* rawQuery<{ name: string }>(sql);
+        expect(rows.map((r) => r.name)).toEqual(["posts_author_idx", "users_name_bio_idx"]);
+      }));
+  });
+};
