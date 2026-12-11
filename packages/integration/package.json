@@ -5,6 +5,9 @@
   "description": "Cross-dialect integration tests: one suite run against SQLite, PGlite and a real Postgres server",
   "license": "MIT",
   "type": "module",
+  "scripts": {
+    "bench:types": "node bench/types/run.ts"
+  },
   "devDependencies": {
     "@effect/sql-pg": "catalog:",
     "@effect/sql-pglite": "catalog:",

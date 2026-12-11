@@ -58,6 +58,7 @@ vp check     # format, lint and type check, including the type tests
 vp test      # unit and integration tests against in-memory SQLite and PGlite (in-process Postgres)
 POSTGRES_URL=postgres://postgres:postgres@localhost:5432/postgres vp test   # ...and a real Postgres server
 vp run --filter @thomasfosterau/effect-orm-sqlite example   # or: vpx packages/sqlite/examples/basic.ts
+node packages/integration/bench/types/run.ts   # type-check a 200-table, 150-view schema against bench/types/budget.json
 ```
 
 ## Declared databases
@@ -435,7 +436,32 @@ db.select({ name: users.name, views: top.views })
   .innerJoin(top, eq(top.authorId, users.id));
 ```
 
+Selects combine with `union`, `unionAll`, `intersect` and `except` (methods or functions, left to right, fields matched by name), and the result is a query and a subquery in turn. A correlated subquery in a join needs a lateral join (Postgres):
+
+```ts
+const people = union(
+  db.select({ name: users.name }).from(users),
+  db.select({ name: authors.name }).from(authors),
+).orderBy("name");
+
+const recent = db
+  .select({ body: comments.body })
+  .from(comments)
+  .correlate(posts)
+  .where(eq(comments.postId, posts.id))
+  .orderBy(desc(comments.id))
+  .limit(3)
+  .as("recent");
+db.select({ title: posts.title, body: recent.body }).from(posts).crossJoinLateral(recent);
+
+db.selectDistinctOn([versions.docId], { id: versions.docId, v: versions.version })
+  .from(versions)
+  .orderBy(versions.docId, desc(versions.version));
+```
+
 The `sql` tag takes trusted fragments: `sql.raw(text)`, `sql.identifier(name)`, `sql.join(fragments, separator)` and `sql.empty()`; `.mapWith(schema)` is Drizzle's name for `.as(schema)`. On Postgres, `.for("update" | "no key update" | "share" | "key share", { noWait, skipLocked, of })` locks the rows a select reads, and always runs on the primary.
+
+For code that only knows names at run time, such as an auth library's adapter, `Database.table(app, "users")` and `Table.column(users, "email")` look tables and columns up by key or SQL name (as `Option`s). Every builder accepts them; rows and values are untyped.
 
 ## Streaming selects
 
