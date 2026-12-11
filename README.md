@@ -58,6 +58,7 @@ vp check     # format, lint and type check, including the type tests
 vp test      # unit and integration tests against in-memory SQLite and PGlite (in-process Postgres)
 POSTGRES_URL=postgres://postgres:postgres@localhost:5432/postgres vp test   # ...and a real Postgres server
 vp run --filter @thomasfosterau/effect-orm-sqlite example   # or: vpx packages/sqlite/examples/basic.ts
+node packages/integration/bench/types/run.ts   # type-check a 200-table, 150-view schema against bench/types/budget.json
 ```
 
 ## Declared databases
