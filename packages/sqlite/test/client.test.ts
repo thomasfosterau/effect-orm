@@ -58,7 +58,7 @@ describe("Client", () => {
       }),
     ));
 
-  it("reads from replicas, except in transactions and under readFromPrimary", () =>
+  it("reads from replicas, except in transactions and under Client.primary", () =>
     run(
       Effect.gen(function* () {
         // Two separate in-memory databases stand in for a primary and a lagging replica.
@@ -77,7 +77,7 @@ describe("Client", () => {
         const names = db.select({ name: users.name }).from(users);
 
         expect(yield* names).toEqual([]); // the replica has not caught up
-        expect(yield* Client.readFromPrimary(names)).toEqual([{ name: "Ada" }]);
+        expect(yield* Client.primary(names)).toEqual([{ name: "Ada" }]);
         expect(yield* db.transaction(names)).toEqual([{ name: "Ada" }]);
         // Writes with RETURNING go to the primary too.
         const renamed = yield* db

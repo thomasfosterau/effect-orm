@@ -67,6 +67,11 @@ export interface TableMeta<Name extends string, Cols, SqlName extends string = N
    * that goes in FROM / JOIN, alias included.
    */
   readonly source?: Node | undefined;
+  /**
+   * Set for views: SQL names of the tables they read, so read-your-writes
+   * routing sees a write to a view's table.
+   */
+  readonly reads?: ReadonlyArray<string> | undefined;
 }
 
 export type Table<Name extends string, Cols, SqlName extends string = Name> = Cols & {

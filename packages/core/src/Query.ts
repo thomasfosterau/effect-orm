@@ -31,6 +31,7 @@ import type * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
 import {
+  type Access,
   type Connection,
   type DecodeError,
   type EncodeError,
@@ -38,6 +39,8 @@ import {
   executeRaw,
   NotFoundError,
   type QueryError,
+  read,
+  write,
 } from "./Connection.ts";
 import { type Compiled, Compiler, type Dialect } from "./Dialect.ts";
 import {
@@ -222,6 +225,7 @@ export class ReturningQuery<Row> extends Effectable.Class<ReadonlyArray<Row>, Qu
     private readonly operation: string,
     private readonly compile: (dialect: Dialect) => Compiled,
     private readonly plan: Plan,
+    private readonly access: Access,
   ) {
     super();
   }
@@ -232,6 +236,7 @@ export class ReturningQuery<Row> extends Effectable.Class<ReadonlyArray<Row>, Qu
       this.compile,
       this.plan.prepare,
       this.plan.schema,
+      this.access,
     );
   }
   toSQL(dialect: Dialect = this.conn.dialect): SqlPreview {
@@ -262,7 +267,21 @@ interface SelectState {
   readonly limit: number | undefined;
   readonly offset: number | undefined;
   readonly distinct: boolean;
+  /** Set by `.primary()`: read from the primary even with replicas. */
+  readonly primary: boolean;
 }
+
+/** SQL names of the tables a source reads: a view's tables, or the table itself. */
+export const tablesRead = (table: Table.AnyTable): ReadonlyArray<string> => {
+  const m = Table.meta(table);
+  return m.reads ?? (m.sqlName === "" ? [] : [m.sqlName]);
+};
+
+const readsOf = (s: SelectState) => [
+  ...new Set([s.from, ...s.joins.map((j) => j.table)].flatMap(tablesRead)),
+];
+
+const writeOf = (table: Table.AnyTable) => write(Table.meta(table).sqlName);
 
 const effectiveSelection = (s: SelectState): Selection => {
   if (s.selection) return s.selection;
@@ -400,6 +419,14 @@ export class SelectQuery<
     return this.with({ offset: n });
   }
 
+  /**
+   * Read from the primary, even with read replicas. Reads already go to the
+   * primary inside a transaction and once the request wrote a table they read.
+   */
+  primary(): this {
+    return this.with({ primary: true }) as this;
+  }
+
   /** The first row, if any. */
   first(): Effect.Effect<
     Option.Option<RowOf<Sel, TM, Nullable, Joined>>,
@@ -435,7 +462,7 @@ export class SelectQuery<
       compileSelect(this.state, plan),
       plan.prepare,
       plan.schema,
-      "read",
+      read(readsOf(this.state), this.state.primary),
     ) as any;
   }
 
@@ -462,6 +489,7 @@ export class SelectQuery<
       sources: [this.state.from, ...this.state.joins.map((j) => j.table)]
         .map((t) => Table.meta(t).sqlName)
         .filter((name) => name !== ""),
+      tables: readsOf(this.state),
     };
   }
 }
@@ -471,6 +499,8 @@ export interface ViewDefinition {
   readonly columns: Record<string, AnyCodec>;
   /** SQL names of the tables (and views) the query reads. */
   readonly sources: ReadonlyArray<string>;
+  /** SQL names of the tables the query reads, views resolved to their tables. */
+  readonly tables: ReadonlyArray<string>;
 }
 
 /** A source to select from: a table or a view, which belongs to one of the client's databases. */
@@ -508,6 +538,7 @@ export class SelectBuilder<
       limit: undefined,
       offset: undefined,
       distinct: this.distinct,
+      primary: false,
     });
   }
 }
@@ -641,12 +672,23 @@ export class InsertQuery<T extends Table.AnyTable> extends Effectable.Class<
   ): ReturningQuery<SelectionResult<S, never>>;
   returning(selection?: Record<string, AnyExpr>): ReturningQuery<any> {
     const plan = returningPlan(this.state.table, selection);
-    return new ReturningQuery(this.state.conn, "insert", compileInsert(this.state, plan), plan);
+    return new ReturningQuery(
+      this.state.conn,
+      "insert",
+      compileInsert(this.state, plan),
+      plan,
+      writeOf(this.state.table),
+    );
   }
 
   asEffect(): Effect.Effect<void, SqlError | EncodeError, never> {
     return Effect.asVoid(
-      executeRaw(this.state.conn, "insert", compileInsert(this.state, undefined)),
+      executeRaw(
+        this.state.conn,
+        "insert",
+        compileInsert(this.state, undefined),
+        writeOf(this.state.table),
+      ),
     );
   }
 
@@ -724,11 +766,22 @@ export class UpdateQuery<T extends Table.AnyTable> extends Effectable.Class<
   ): ReturningQuery<SelectionResult<S, never>>;
   returning(selection?: Record<string, AnyExpr>): ReturningQuery<any> {
     const plan = returningPlan(this.state.table, selection);
-    return new ReturningQuery(this.state.conn, "update", compileUpdate(this.state, plan), plan);
+    return new ReturningQuery(
+      this.state.conn,
+      "update",
+      compileUpdate(this.state, plan),
+      plan,
+      writeOf(this.state.table),
+    );
   }
   asEffect(): Effect.Effect<void, SqlError | EncodeError, never> {
     return Effect.asVoid(
-      executeRaw(this.state.conn, "update", compileUpdate(this.state, undefined)),
+      executeRaw(
+        this.state.conn,
+        "update",
+        compileUpdate(this.state, undefined),
+        writeOf(this.state.table),
+      ),
     );
   }
   toSQL(dialect: Dialect = this.state.conn.dialect): SqlPreview {
@@ -798,11 +851,22 @@ export class DeleteQuery<T extends Table.AnyTable> extends Effectable.Class<
   ): ReturningQuery<SelectionResult<S, never>>;
   returning(selection?: Record<string, AnyExpr>): ReturningQuery<any> {
     const plan = returningPlan(this.state.table, selection);
-    return new ReturningQuery(this.state.conn, "delete", compileDelete(this.state, plan), plan);
+    return new ReturningQuery(
+      this.state.conn,
+      "delete",
+      compileDelete(this.state, plan),
+      plan,
+      writeOf(this.state.table),
+    );
   }
   asEffect(): Effect.Effect<void, SqlError | EncodeError, never> {
     return Effect.asVoid(
-      executeRaw(this.state.conn, "delete", compileDelete(this.state, undefined)),
+      executeRaw(
+        this.state.conn,
+        "delete",
+        compileDelete(this.state, undefined),
+        writeOf(this.state.table),
+      ),
     );
   }
   toSQL(dialect: Dialect = this.state.conn.dialect): SqlPreview {

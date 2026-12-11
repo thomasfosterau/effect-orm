@@ -103,7 +103,7 @@ export const make = <
       }),
     }),
     ...table,
-    [Table.TableTypeId]: Table.meta(table),
+    [Table.TableTypeId]: { ...Table.meta(table), reads: definition.tables },
     [ViewTypeId]: ViewTypeId,
   } as any;
 };

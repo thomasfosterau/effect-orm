@@ -4,9 +4,10 @@
  * `Client.ts`) carry one per database, so queries built from a client need
  * nothing from the environment.
  *
- * Reads go to a replica (round robin) unless there are none, the query runs
- * inside a transaction, or the effect asked for primary reads with
- * `Client.readFromPrimary`. Writes always go to the primary.
+ * Reads go to a replica (round robin) unless there are none, the query asked
+ * for the primary (`.primary()`, `Client.primary`), it runs inside a
+ * transaction, or the current request (`Client.request`) already wrote one
+ * of the tables it reads. Writes always go to the primary.
  *
  * @internal
  */
@@ -24,28 +25,79 @@ export interface Connection {
   readonly dialect: Dialect;
 }
 
-export type Access = "read" | "write";
+/**
+ * What a statement does: read some tables (and may be forced to the
+ * primary), or write one table.
+ */
+export type Access =
+  | {
+      readonly _tag: "read";
+      /** SQL names of the tables it reads, views resolved to their tables. */
+      readonly tables: ReadonlyArray<string>;
+      /** Set by `.primary()`. */
+      readonly primary: boolean;
+    }
+  | { readonly _tag: "write"; readonly table: string };
+
+export const read = (tables: ReadonlyArray<string>, primary = false): Access => ({
+  _tag: "read",
+  tables,
+  primary,
+});
+export const write = (table: string): Access => ({ _tag: "write", table });
 
 /** When `true`, reads in this effect go to the primary. */
 export const ReadFromPrimary = Context.Reference<boolean>("effect-orm/ReadFromPrimary", {
   defaultValue: () => false,
 });
 
+/**
+ * The tables the current request wrote, per database (keyed by its primary).
+ * `undefined` outside a request, where writes are not tracked.
+ */
+export const RequestWrites = Context.Reference<Map<SqlClient.SqlClient, Set<string>> | undefined>(
+  "effect-orm/RequestWrites",
+  { defaultValue: () => undefined },
+);
+
+/**
+ * Run `effect` as one request: once it writes a table, its later reads of
+ * that table go to the primary. Fibers it forks share the request. Inside
+ * a request already, `effect` joins it.
+ */
+export const request = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+  Effect.gen(function* () {
+    const writes = yield* RequestWrites;
+    return yield* writes ? effect : Effect.provideService(effect, RequestWrites, new Map());
+  });
+
 const cursors = new WeakMap<Connection, number>();
 
 /** The client a statement should run on. */
-export const clientFor = (conn: Connection, access: Access): Effect.Effect<SqlClient.SqlClient> => {
-  if (access === "write" || conn.replicas.length === 0) return Effect.succeed(conn.primary);
-  return Effect.gen(function* () {
-    if (yield* ReadFromPrimary) return conn.primary;
+export const clientFor = (conn: Connection, access: Access): Effect.Effect<SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const writes = yield* RequestWrites;
+    if (access._tag === "write") {
+      if (writes) {
+        const tables = writes.get(conn.primary) ?? new Set<string>();
+        tables.add(access.table);
+        writes.set(conn.primary, tables);
+      }
+      return conn.primary;
+    }
+    if (conn.replicas.length === 0 || access.primary || (yield* ReadFromPrimary)) {
+      return conn.primary;
+    }
     // Inside a transaction, read what the transaction wrote.
     const tx = yield* Effect.serviceOption(conn.primary.transactionService);
     if (tx._tag === "Some") return conn.primary;
+    // Read your writes: this request wrote one of the tables.
+    const written = writes?.get(conn.primary);
+    if (written && access.tables.some((t) => written.has(t))) return conn.primary;
     const i = cursors.get(conn) ?? 0;
     cursors.set(conn, i + 1);
     return conn.replicas[i % conn.replicas.length]!;
   });
-};
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -94,7 +146,7 @@ export const executeRaw = (
   conn: Connection,
   operation: string,
   compile: (dialect: Dialect) => Compiled,
-  access: Access = "write",
+  access: Access,
 ): Effect.Effect<{ readonly rows: RawRows; readonly sql: string }, SqlError | EncodeError> =>
   Effect.gen(function* () {
     const compiled = compile(conn.dialect);
@@ -115,7 +167,7 @@ export const executeDecoded = <A>(
   compile: (dialect: Dialect) => Compiled,
   prepare: (rows: RawRows) => ReadonlyArray<unknown>,
   schema: Schema.Codec<A, any, never, never>,
-  access: Access = "write",
+  access: Access,
 ): Effect.Effect<ReadonlyArray<A>, QueryError> =>
   Effect.flatMap(executeRaw(conn, operation, compile, access), ({ rows, sql }) =>
     Schema.decodeUnknownEffect(Schema.Array(schema))(prepare(rows)).pipe(

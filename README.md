@@ -26,10 +26,8 @@ const posts = Table.make("posts", {
 // Declare a database: a name and the objects in it.
 const app = Database.make("app", { users, posts });
 
-// A client for one database, using the SqlClient in the environment. Wrap it in a service to share it.
-class Db extends Context.Service<Db, Client.Client<typeof app>>()("app/Db") {
-  static readonly layer = Layer.effect(Db, Client.make(app)); // requires SqlClient
-}
+// A client service over the declared databases. Db.layerFromEnv uses the SqlClient in the environment.
+class Db extends Client.Service<Db>()("app/Db", [app]) {}
 
 const program = Effect.gen(function* () {
   yield* Migrator.apply(app); // brings the schema up to date
@@ -71,29 +69,36 @@ const analytics = Database.make("analytics", { events });
 
 ## Clients: several databases, read replicas
 
-`Client.make(...)` takes one or more databases and says how to reach each one:
+`Client.Service` declares a client service over one or more databases, and `Db.layer` says how to reach each one, keyed by database name (a missing or unknown name is a type error):
 
 ```ts
-const db =
-  yield *
-  Client.make(
-    Client.connect(app, {
-      primary: PgClient.make({ url: primaryUrl }),
-      replicas: [PgClient.make({ url: replicaUrl1 }), PgClient.make({ url: replicaUrl2 })],
-    }),
-    Client.connect(analytics, { primary: PgClient.make({ url: analyticsUrl }) }),
-  );
+class Db extends Client.Service<Db>()("app/Db", [app, analytics]) {}
 
-yield * db.select().from(users); // app, on a replica
-yield * db.insert(events).values({ name: "signup" }); // analytics, on its primary
-yield * db.databases.app.transaction(effect); // per-database operations
+const DbLive = Db.layer({
+  app: {
+    primary: PgClient.layer({ url: primaryUrl }),
+    replicas: [PgClient.layer({ url: replicaUrl1 }), PgClient.layer({ url: replicaUrl2 })],
+  },
+  analytics: PgClient.layer({ url: analyticsUrl }), // primary only
+});
+// Db.layerFromEnv: every database on the SqlClient already in the environment
+
+const program = Effect.gen(function* () {
+  const db = yield* Db;
+  yield* db.select().from(users); // app, on a replica
+  yield* db.insert(events).values({ name: "signup" }); // analytics, on its primary
+  yield* db.select().from(users).primary(); // app, on the primary
+  yield* db.app.transaction(effect); // per-database operations
+});
 ```
 
-`Client.make(app)` on its own uses the `SqlClient` from the environment, as before.
+`Client.make(...)` with `Client.connect(database, { primary, replicas })` builds the same client as a plain value, from effects instead of layers, and `Client.make(app)` on its own uses the `SqlClient` from the environment.
 
-- **Routing by table.** Each query runs on the database that declares its `FROM` (or `INSERT`/`UPDATE`/`DELETE`) table. Joins have to stay inside that database. A table that no database declares is a type error. So is a table declared in two databases (say, per-tenant copies); address those through `db.databases.<name>`.
-- **Read replicas.** Reads go to the replicas, round robin. Writes, including `RETURNING` queries, go to the primary, and so does every read inside a transaction on that database. To read your own writes outside a transaction, wrap the effect in `Client.readFromPrimary(effect)`.
-- **Bound.** Queries carry their connection, so their type is `Effect<Rows, QueryError, never>`. Wrap the client in a `Context.Service` to share it.
+- **Routing by table.** Each query runs on the database that declares its `FROM` (or `INSERT`/`UPDATE`/`DELETE`) table. Joins have to stay inside that database. A table that no database declares is a type error. So is a table declared in two databases (say, per-tenant copies); address those through `db.<name>`.
+- **One client with `effect/sql`.** `Db.layer` also provides `SqlClient.SqlClient`: the first (default) database's primary, the very client the builders use. So `sql.withTransaction(...)` from the environment covers builder queries on that database, and `db.app.sql` is the same client. A transaction on any other `SqlClient`, such as another database's or one you built yourself, does not cover builder queries: use `db.<name>.transaction`. (With `Client.make` and an explicit `primary`, the environment's `SqlClient` is a different client, so the same caveat applies.)
+- **Read replicas.** Reads go to the replicas, round robin. Writes, including `RETURNING` queries, go to the primary, and so does every read inside a transaction on that database, and every read under `.primary()` or `Client.primary(effect)` (`Db.primary`).
+- **Read your writes.** Inside a request, once you write a table, later reads of that table go to the primary, so a request always sees its own writes while other tables keep reading from replicas. Add `Client.middleware` (`Db.middleware`) to an `HttpRouter` app to make every HTTP request one, or wrap any effect in `Client.request(effect)` (`Db.request`). Forked fibers share their request. Tracking is per table and covers the builders' writes; raw SQL through `db.sql` and tables read only in a subquery are not tracked. Outside a request, writes are not tracked.
+- **Bound.** Queries carry their connection, so their type is `Effect<Rows, QueryError, never>`.
 - **With a single database,** the client is also that database's client: `db.sql` is the raw `effect/sql` client, and `db.transaction(effect)` is `withTransaction`, so nested calls become savepoints.
 
 ## Migrations: tables, views, types, functions, triggers
@@ -204,8 +209,8 @@ db.select({ owner: users.id, pet: Json.value(pet.value, "name") })
 | Parameters   | Encoded with the column's schema at run time, so `true` is sent as `1` and JSON as text. Bad values fail with `EncodeError`.                                                                       |
 | Rows         | Decoded with a schema built from the selection. Unexpected data fails with `DecodeError`.                                                                                                          |
 | Errors       | `SqlError` from `effect/sql`, with reasons like `UniqueViolation`, plus `EncodeError`, `DecodeError` and `NotFoundError` from `.one()`. Inserts without `returning` can't fail with `DecodeError`. |
-| Services     | A `Client` is a plain value built by an effect from the connections you give it (any `Effect<SqlClient>`, scoped or not). Wrap it in a `Context.Service` and `Layer.effect`.                       |
-| Replicas     | Whether a read may go to a replica comes from the fiber's context: the SqlClient's transaction service, and a `Context.Reference` set by `Client.readFromPrimary`.                                 |
+| Services     | `Client.Service` is a `Context.Service` whose `layer` builds each database's `SqlClient` layers and the client over them. `Client.make` builds the same client as a plain value from effects.      |
+| Replicas     | Whether a read may go to a replica comes from the fiber's context: the SqlClient's transaction service, a `Context.Reference` set by `Client.primary`, and the request's written tables.           |
 | Tracing      | Every query runs in an `effect-orm.<operation>` span carrying `db.query.text`, and migrations run in `effect-orm.migrate`.                                                                         |
 
 ## What the types catch
@@ -219,7 +224,7 @@ All of these are asserted in `packages/sqlite/test/types.test.ts`, either with `
 - **Comparisons.** Values are typed against the column, and comparing columns of different types is an error.
 - **Inserts and updates.** Required columns are enforced, unknown keys are rejected, and JSON columns are typed by their schema. `set` expressions must be over the updated table.
 - **No accidental full-table writes.** `update().set()` and `deleteFrom()` aren't runnable until you call `.where(...)` or `.all()`.
-- **Databases.** A client only accepts tables its databases declare, a query can't join across databases, and a table declared in two databases must be addressed through `db.databases.<name>`.
+- **Databases.** A client only accepts tables its databases declare, a query can't join across databases, and a table declared in two databases must be addressed through `db.<name>`.
 - **Views.** A view's columns are typed from its query, including nullability from left joins. A view whose selection reads a table that isn't in its query is rejected, and views can't be written to.
 
 ## Layout
@@ -252,7 +257,7 @@ packages/integration  one integration suite run against SQLite, PGlite and real 
 - **Inserts and SQL defaults.** SQLite has no `DEFAULT` inside `VALUES`, so when rows in a batch provide different columns, the missing ones get their default inlined.
 - **No relational query API for now.** There is no `findMany({ with })`. Joins go through the builder.
 - **Concurrent migrations.** Postgres migrators take an advisory lock. On SQLite, the write lock serialises migrations, but a second process only reads the state once it gets the lock, so a real version would `BEGIN IMMEDIATE`.
-- **Migrations run on the primary.** With several databases, provide each one's primary, e.g. `Migrator.apply(app).pipe(Effect.provideService(SqlClient.SqlClient, db.databases.app.sql))`.
+- **Migrations run on the primary.** With several databases, provide each one's primary, e.g. `Migrator.apply(app).pipe(Effect.provideService(SqlClient.SqlClient, db.app.sql))`.
 
 ## Roadmap
 

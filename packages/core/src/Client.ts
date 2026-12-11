@@ -15,26 +15,25 @@
  *     )
  *     yield* db.select().from(users)          // runs on app, on a replica
  *     yield* db.insert(events).values(...)    // runs on analytics' primary
- *     yield* db.databases.app.transaction(...)
+ *     yield* db.app.transaction(...)
  *
  * Every builder routes to the database that declares its table, so tables
  * from different databases cannot be mixed in one query, and a table no
  * database declares is a type error. Reads go to a replica (round robin)
- * except inside a transaction or under `Client.readFromPrimary`; writes go
- * to the primary.
+ * except inside a transaction, under `.primary()` / `Client.primary`, or
+ * when the current `Client.request` already wrote a table they read; writes
+ * go to the primary.
  *
- * To share a client through your application, wrap it in a service:
- *
- *     class Db extends Context.Service<Db, Client.Client<typeof app>>()("app/Db") {
- *       static readonly layer = Layer.effect(Db, Client.make(app))
- *     }
+ * To share a client through your application, declare it as a service with
+ * `Client.Service` (see below).
  */
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
-import { type Connection, ReadFromPrimary } from "./Connection.ts";
+import * as HttpRouter from "effect/http/HttpRouter";
+import { type Connection, ReadFromPrimary, request as requestScope } from "./Connection.ts";
 import * as Database from "./Database.ts";
 import { type Dialect, postgres, sqlite } from "./Dialect.ts";
 import {
@@ -237,8 +236,41 @@ const connectionOf = (client: DatabaseClient<any>): Connection => ({
   dialect: client.dialect,
 });
 
-/** Run `effect` with every read going to the primary (read-your-writes). */
-export const readFromPrimary = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+// ---------------------------------------------------------------------------
+// Read your writes
+// ---------------------------------------------------------------------------
+
+/**
+ * Run `effect` as one request. Reads go to replicas, but once the request
+ * writes a table, its later reads of that table go to the primary, so it
+ * always sees its own writes. Other tables keep reading from replicas.
+ * Fibers it forks share the request; inside a request already, `effect`
+ * joins it.
+ *
+ * Writes are tracked per table, from the builders (`insert`, `update`,
+ * `deleteFrom`). Raw SQL through `db.sql` is not tracked, and neither are
+ * tables a read only touches in a subquery. Use `.primary()` or
+ * `Client.primary` for those.
+ *
+ * Outside a request, writes are not tracked and reads go to replicas.
+ * In an HTTP server, add `Client.middleware` to make every request one.
+ */
+export const request: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R> =
+  requestScope;
+
+/**
+ * Global `HttpRouter` middleware that runs every HTTP request as a
+ * `Client.request`, for automatic read-your-writes:
+ *
+ *     const App = Layer.mergeAll(Routes, Client.middleware)
+ */
+export const middleware: Layer.Layer<never, never, HttpRouter.HttpRouter> = HttpRouter.middleware(
+  (httpEffect) => requestScope(httpEffect),
+  { global: true },
+);
+
+/** Run `effect` with every read going to the primary. */
+export const primary = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
   Effect.provideService(effect, ReadFromPrimary, true);
 
 // ---------------------------------------------------------------------------
@@ -304,6 +336,12 @@ export interface ServiceClass<
    * transactions.
    */
   readonly layerFromEnv: Layer.Layer<Self, never, SqlClient.SqlClient>;
+  /** `Client.request`: run `effect` as one request, for read-your-writes. */
+  readonly request: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+  /** `Client.middleware`: run every HTTP request as a `Client.request`. */
+  readonly middleware: Layer.Layer<never, never, HttpRouter.HttpRouter>;
+  /** `Client.primary`: run `effect` with every read going to the primary. */
+  readonly primary: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
 }
 
 /**
@@ -361,5 +399,12 @@ export const Service =
         }),
       );
     const layerFromEnv = Layer.effect(Tag, make(...databases) as any);
-    return Object.assign(Tag, { databases, layer, layerFromEnv }) as any;
+    return Object.assign(Tag, {
+      databases,
+      layer,
+      layerFromEnv,
+      request,
+      middleware,
+      primary,
+    }) as any;
   };
