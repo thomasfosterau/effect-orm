@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { Database, eq, Index, Table, View } from "@effect-orm/core";
+import { Database, eq, Index, Table, View } from "@thomasfosterau/effect-orm";
 import { Column, Function, Trigger, Type } from "../src/index.ts";
 
 export const mood = Type.enum("mood", ["happy", "sad"]);

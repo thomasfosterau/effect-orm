@@ -12,7 +12,7 @@
  * the table, recreates it when its definition changes, and recreates it
  * when the table is rebuilt.
  */
-import { SchemaObject, Table } from "@effect-orm/core";
+import { SchemaObject, Table } from "@thomasfosterau/effect-orm";
 
 export interface TriggerOptions<T extends Table.AnyTable> {
   readonly table: T;

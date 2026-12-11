@@ -2,7 +2,7 @@
  * Migrations for declared Postgres databases.
  *
  * The engine (state table, diffing, ordering, dependents) is `Migration` in
- * `@effect-orm/core`; this module renders Postgres DDL for:
+ * `@thomasfosterau/effect-orm`; this module renders Postgres DDL for:
  *
  * - tables, altered in place: `ADD COLUMN`, `DROP COLUMN`, and per column
  *   `TYPE ... USING`, `SET/DROP NOT NULL`, `SET/DROP DEFAULT`, unique and
@@ -16,7 +16,7 @@
  * Concurrent migrators serialise on an advisory lock.
  */
 import * as Effect from "effect/Effect";
-import { Dialect, Migration, type Snapshot } from "@effect-orm/core";
+import { Dialect, Migration, type Snapshot } from "@thomasfosterau/effect-orm";
 import type { FunctionDefinition } from "./Function.ts";
 import type { TriggerDefinition } from "./Trigger.ts";
 import type { DomainDefinition, EnumDefinition } from "./Type.ts";

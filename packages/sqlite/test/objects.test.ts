@@ -1,7 +1,16 @@
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect, expectTypeOf, it } from "vite-plus/test";
-import { Client, Database, eq, Index, isNull, SchemaObject, Table, View } from "@effect-orm/core";
+import {
+  Client,
+  Database,
+  eq,
+  Index,
+  isNull,
+  SchemaObject,
+  Table,
+  View,
+} from "@thomasfosterau/effect-orm";
 import { Column, layer, Migrator, Trigger } from "../src/index.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>

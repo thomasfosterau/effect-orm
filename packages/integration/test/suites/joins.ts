@@ -4,7 +4,7 @@
  */
 import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";
-import { and, asc, count, desc, eq, gt, isNull, Table } from "@effect-orm/core";
+import { and, asc, count, desc, eq, gt, isNull, Table } from "@thomasfosterau/effect-orm";
 import type { Harness } from "../harness.ts";
 import { fixture } from "../schema.ts";
 

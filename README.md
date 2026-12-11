@@ -3,8 +3,8 @@
 A Drizzle-style ORM for **Effect 4** (`effect@4.1.x`). You define tables (and views, indexes, types, functions, triggers), group them into declared databases, and get typed SQL builders, a client that routes over several databases and their read replicas, and migrations. Every query is an `Effect`, rows go through Effect Schemas, and errors are typed.
 
 ```ts
-import { Client, Database, Table, count, desc, eq, gt } from "@effect-orm/core";
-import { Column, Migrator, layer } from "@effect-orm/sqlite";
+import { Client, Database, Table, count, desc, eq, gt } from "@thomasfosterau/effect-orm";
+import { Column, Migrator, layer } from "@thomasfosterau/effect-orm-sqlite";
 
 const users = Table.make("users", {
   id: Column.integer().autoIncrement(),
@@ -57,7 +57,7 @@ vp install   # or pnpm install
 vp check     # format, lint and type check, including the type tests
 vp test      # unit and integration tests against in-memory SQLite and PGlite (in-process Postgres)
 POSTGRES_URL=postgres://postgres:postgres@localhost:5432/postgres vp test   # ...and a real Postgres server
-vp run --filter @effect-orm/sqlite example   # or: vpx packages/sqlite/examples/basic.ts
+vp run --filter @thomasfosterau/effect-orm-sqlite example   # or: vpx packages/sqlite/examples/basic.ts
 ```
 
 ## Declared databases
@@ -136,10 +136,10 @@ How it works:
 
 ## Alchemy
 
-`@effect-orm/alchemy` is the counterpart of [Alchemy](https://alchemy.run)'s `@alchemy.run/drizzle`: a resource that turns a declared database into migration files on every deploy, and bindings that open a `Client` over Alchemy-managed databases.
+`@thomasfosterau/effect-orm-alchemy` is the counterpart of [Alchemy](https://alchemy.run)'s `@alchemy.run/drizzle`: a resource that turns a declared database into migration files on every deploy, and bindings that open a `Client` over Alchemy-managed databases.
 
 ```ts
-import * as EffectOrm from "@effect-orm/alchemy";
+import * as EffectOrm from "@thomasfosterau/effect-orm-alchemy";
 
 // In the stack: providers: Layer.mergeAll(EffectOrm.providers(), Neon.providers(), ...)
 const schema = yield * EffectOrm.Schema("app-schema", { database: app }); // dialect: "postgres" by default
@@ -156,7 +156,7 @@ const Db = yield * Cloudflare.D1.Database("Db", { migrations: d1Schema });
 At runtime, the bindings build a `Client` over Alchemy's deferred drivers, which connect once per request and never at deploy time:
 
 ```ts
-import { Postgres } from "@effect-orm/alchemy/Postgres"; // also /D1 and /LibSQL
+import { Postgres } from "@thomasfosterau/effect-orm-alchemy/Postgres"; // also /D1 and /LibSQL
 const db = yield * Postgres(app, hyperdrive.connectionString, { client: { prepare: false } });
 // fetch: db.select().from(users)
 ```
@@ -225,7 +225,7 @@ All of these are asserted in `packages/sqlite/test/types.test.ts`, either with `
 ## Layout
 
 ```
-packages/core     @effect-orm/core: dialect-neutral, depends only on effect
+packages/core     @thomasfosterau/effect-orm: dialect-neutral, depends only on effect
   src/Column.ts       ColumnBuilder and custom(sqlType, codec)
   src/Table.ts        Table.make / alias, row types, derived Schemas
   src/Expr.ts         typed expressions: eq, and, like, count, sum, sql`...`.as(schema), ...
@@ -237,10 +237,10 @@ packages/core     @effect-orm/core: dialect-neutral, depends only on effect
   src/Client.ts       clients over several databases, with read replicas
   src/Snapshot.ts     snapshots and diffs
   src/Migration.ts    the migration engine: ordering, dependents, state table
-packages/sqlite   @effect-orm/sqlite: SQLite columns, triggers, migrator, driver (@effect/sql-sqlite-node)
-packages/pg       @effect-orm/pg: Postgres columns, enum/domain types, functions, triggers, migrator
+packages/sqlite   @thomasfosterau/effect-orm-sqlite: SQLite columns, triggers, migrator, driver (@effect/sql-sqlite-node)
+packages/pg       @thomasfosterau/effect-orm-pg: Postgres columns, enum/domain types, functions, triggers, migrator
                   (tests run on PGlite; use @effect/sql-pg or any Postgres SqlClient in production)
-packages/alchemy  @effect-orm/alchemy: the EffectOrm.Schema resource (migration files) and
+packages/alchemy  @thomasfosterau/effect-orm-alchemy: the EffectOrm.Schema resource (migration files) and
                   Postgres / D1 / LibSQL client bindings for Alchemy stacks
 packages/integration  one integration suite run against SQLite, PGlite and real Postgres;
                   bugs it found (now fixed) are in packages/integration/BUGS.md

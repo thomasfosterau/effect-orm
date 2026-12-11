@@ -3,7 +3,7 @@ import * as Layer from "effect/Layer";
 import * as Reactivity from "effect/reactivity/Reactivity";
 import * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect, it } from "vite-plus/test";
-import { Client, eq } from "@effect-orm/core";
+import { Client, eq } from "@thomasfosterau/effect-orm";
 import { Migrator, SqliteClient } from "../src/index.ts";
 import { analytics, app, events, users } from "./schema.ts";
 

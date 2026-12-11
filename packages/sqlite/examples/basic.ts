@@ -1,12 +1,23 @@
 /**
- * pnpm --filter @effect-orm/sqlite example   (or: vpx packages/sqlite/examples/basic.ts)
+ * pnpm --filter @thomasfosterau/effect-orm-sqlite example   (or: vpx packages/sqlite/examples/basic.ts)
  */
 import * as Console from "effect/Console";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { Client, count, Database, desc, eq, gt, Index, sql, Table, View } from "@effect-orm/core";
+import {
+  Client,
+  count,
+  Database,
+  desc,
+  eq,
+  gt,
+  Index,
+  sql,
+  Table,
+  View,
+} from "@thomasfosterau/effect-orm";
 import { Column, layer, Migrator } from "../src/index.ts";
 
 // --- Schema ----------------------------------------------------------------

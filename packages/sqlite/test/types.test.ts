@@ -23,8 +23,8 @@ import {
   sql,
   sum,
   Table,
-} from "@effect-orm/core";
-import type { TableNotInQuery } from "@effect-orm/core/Query";
+} from "@thomasfosterau/effect-orm";
+import type { TableNotInQuery } from "@thomasfosterau/effect-orm/Query";
 import { Column } from "../src/index.ts";
 import { type analytics, type app, events, PostMeta, posts, users } from "./schema.ts";
 

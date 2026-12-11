@@ -17,7 +17,7 @@
  * needs a hand-written migration.
  */
 import type * as Schema from "effect/Schema";
-import { SchemaObject } from "@effect-orm/core";
+import { SchemaObject } from "@thomasfosterau/effect-orm";
 
 export interface EnumType<Values extends ReadonlyArray<string>> extends SchemaObject.SchemaObject {
   readonly name: string;

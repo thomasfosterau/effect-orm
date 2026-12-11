@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import { Client } from "@effect-orm/core";
+import { Client } from "@thomasfosterau/effect-orm";
 import { layer, Migrator } from "../src/index.ts";
 import { app } from "./schema.ts";
 

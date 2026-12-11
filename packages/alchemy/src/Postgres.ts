@@ -2,7 +2,7 @@
 // peers: value imports are deferred to the call so this package resolves
 // without them installed.
 import type { PostgresConfig } from "@alchemy.run/sql/Postgres";
-import { Client, type Database } from "@effect-orm/core";
+import { Client, type Database } from "@thomasfosterau/effect-orm";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 

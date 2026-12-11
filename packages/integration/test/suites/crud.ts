@@ -4,7 +4,7 @@
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";
-import { asc, count, eq, excluded, gt, inArray, sql } from "@effect-orm/core";
+import { asc, count, eq, excluded, gt, inArray, sql } from "@thomasfosterau/effect-orm";
 import * as Schema from "effect/Schema";
 import { type Harness, rawQuery } from "../harness.ts";
 import { fixture } from "../schema.ts";

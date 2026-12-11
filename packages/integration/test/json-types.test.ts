@@ -7,9 +7,9 @@ import type * as DateTime from "effect/DateTime";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { describe, expectTypeOf, it } from "vite-plus/test";
-import { type Client, Database, eq, type Expr, gt, Json, Table } from "@effect-orm/core";
-import * as Pg from "@effect-orm/pg";
-import * as Sqlite from "@effect-orm/sqlite";
+import { type Client, Database, eq, type Expr, gt, Json, Table } from "@thomasfosterau/effect-orm";
+import * as Pg from "@thomasfosterau/effect-orm-pg";
+import * as Sqlite from "@thomasfosterau/effect-orm-sqlite";
 
 const Profile = Schema.Struct({
   age: Schema.Number,

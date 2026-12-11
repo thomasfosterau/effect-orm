@@ -25,12 +25,18 @@ import * as Reactivity from "effect/reactivity/Reactivity";
 import type * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
-import { Client, type Database, Dialect, type Json, type Migration } from "@effect-orm/core";
-import type { AnyCodec, ColumnBuilder } from "@effect-orm/core/Column";
-import * as Pg from "@effect-orm/pg";
+import {
+  Client,
+  type Database,
+  Dialect,
+  type Json,
+  type Migration,
+} from "@thomasfosterau/effect-orm";
+import type { AnyCodec, ColumnBuilder } from "@thomasfosterau/effect-orm/Column";
+import * as Pg from "@thomasfosterau/effect-orm-pg";
 import { it } from "vite-plus/test";
 import { affecting, type BugId } from "./bugs.ts";
-import * as Sqlite from "@effect-orm/sqlite";
+import * as Sqlite from "@thomasfosterau/effect-orm-sqlite";
 
 type Codec<T> = Schema.Codec<T, any, never, never>;
 

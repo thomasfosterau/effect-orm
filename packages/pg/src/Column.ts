@@ -1,14 +1,14 @@
 /**
  * Column constructors for Postgres types, over the dialect-neutral
- * `ColumnBuilder` from `@effect-orm/core`.
+ * `ColumnBuilder` from `@thomasfosterau/effect-orm`.
  */
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
-import { Dialect } from "@effect-orm/core";
+import { Dialect } from "@thomasfosterau/effect-orm";
 import * as SchemaTransformation from "effect/SchemaTransformation";
-import { type AnyCodec, custom } from "@effect-orm/core/Column";
-import * as Json from "@effect-orm/core/Json";
-import { NumberFromBigInt } from "@effect-orm/core/Expr";
+import { type AnyCodec, custom } from "@thomasfosterau/effect-orm/Column";
+import * as Json from "@thomasfosterau/effect-orm/Json";
+import { NumberFromBigInt } from "@thomasfosterau/effect-orm/Expr";
 import type { DomainType, EnumType } from "./Type.ts";
 
 export { custom };

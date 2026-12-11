@@ -5,8 +5,8 @@
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";
-import { Client, Database, eq, like, Table } from "@effect-orm/core";
-import { Column, Migrator, Trigger } from "@effect-orm/sqlite";
+import { Client, Database, eq, like, Table } from "@thomasfosterau/effect-orm";
+import { Column, Migrator, Trigger } from "@thomasfosterau/effect-orm-sqlite";
 import type { BugId } from "../bugs.ts";
 import { type Env, failure, type Harness, rawQuery, test as registerTest } from "../harness.ts";
 

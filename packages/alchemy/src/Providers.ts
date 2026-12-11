@@ -13,7 +13,7 @@ export type ProviderRequirements = Layer.Services<ReturnType<typeof providers>>;
  * ```typescript
  * import * as Alchemy from "alchemy";
  * import * as Neon from "@alchemy.run/neon";
- * import * as EffectOrm from "@effect-orm/alchemy";
+ * import * as EffectOrm from "@thomasfosterau/effect-orm-alchemy";
  * import * as Effect from "effect/Effect";
  * import * as Layer from "effect/Layer";
  * import { app } from "./src/db.ts";

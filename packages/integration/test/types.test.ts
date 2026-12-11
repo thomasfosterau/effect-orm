@@ -39,10 +39,10 @@ import {
   sum,
   Table,
   View,
-} from "@effect-orm/core";
-import type { Expr, Predicate } from "@effect-orm/core/Expr";
-import * as Pg from "@effect-orm/pg";
-import * as Sqlite from "@effect-orm/sqlite";
+} from "@thomasfosterau/effect-orm";
+import type { Expr, Predicate } from "@thomasfosterau/effect-orm/Expr";
+import * as Pg from "@thomasfosterau/effect-orm-pg";
+import * as Sqlite from "@thomasfosterau/effect-orm-sqlite";
 import type { Columns } from "./harness.ts";
 import { makeSchema } from "./schema.ts";
 
@@ -213,7 +213,7 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
 
   const raw = sql`length(${s.users.name})`;
   expectTypeOf(raw.as(Schema.Number)).toEqualTypeOf<
-    import("@effect-orm/core/Expr").Expr<number, "users">
+    import("@thomasfosterau/effect-orm/Expr").Expr<number, "users">
   >();
   // A raw fragment over posts still cannot sneak into a users query.
   const foreign = sql`${s.posts.id} = 1`.as(Schema.Boolean);

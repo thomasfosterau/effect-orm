@@ -1,5 +1,5 @@
 {
-  "name": "@effect-orm/core",
+  "name": "@thomasfosterau/effect-orm",
   "version": "0.0.0",
   "private": true,
   "description": "Dialect-neutral tables, relations and the Orm.make factory, on effect/sql",

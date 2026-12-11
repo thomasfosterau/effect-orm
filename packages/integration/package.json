@@ -1,17 +1,17 @@
 {
-  "name": "@effect-orm/integration",
+  "name": "@thomasfosterau/effect-orm-integration",
   "version": "0.0.0",
   "private": true,
   "description": "Cross-dialect integration tests: one suite run against SQLite, PGlite and a real Postgres server",
   "license": "MIT",
   "type": "module",
   "devDependencies": {
-    "@effect-orm/core": "workspace:*",
-    "@effect-orm/pg": "workspace:*",
-    "@effect-orm/sqlite": "workspace:*",
     "@effect/sql-pg": "catalog:",
     "@effect/sql-pglite": "catalog:",
     "@effect/sql-sqlite-node": "catalog:",
+    "@thomasfosterau/effect-orm": "workspace:*",
+    "@thomasfosterau/effect-orm-pg": "workspace:*",
+    "@thomasfosterau/effect-orm-sqlite": "workspace:*",
     "effect": "catalog:"
   }
 }

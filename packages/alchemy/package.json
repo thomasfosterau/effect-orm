@@ -1,8 +1,8 @@
 {
-  "name": "@effect-orm/alchemy",
+  "name": "@thomasfosterau/effect-orm-alchemy",
   "version": "0.0.0",
   "private": true,
-  "description": "Alchemy resources and bindings for @effect-orm: migrations from declared databases, and clients over Alchemy-managed databases",
+  "description": "Alchemy resources and bindings for Effect ORM: migrations from declared databases, and clients over Alchemy-managed databases",
   "license": "MIT",
   "type": "module",
   "exports": {
@@ -10,9 +10,9 @@
     "./*": "./src/*.ts"
   },
   "dependencies": {
-    "@effect-orm/core": "workspace:*",
-    "@effect-orm/pg": "workspace:*",
-    "@effect-orm/sqlite": "workspace:*"
+    "@thomasfosterau/effect-orm": "workspace:*",
+    "@thomasfosterau/effect-orm-pg": "workspace:*",
+    "@thomasfosterau/effect-orm-sqlite": "workspace:*"
   },
   "devDependencies": {
     "@alchemy.run/cloudflare": "catalog:",

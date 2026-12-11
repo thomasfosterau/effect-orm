@@ -7,7 +7,17 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { describe, expect } from "vite-plus/test";
-import { asc, Client, Database, desc, eq, gt, isNotNull, Json, Table } from "@effect-orm/core";
+import {
+  asc,
+  Client,
+  Database,
+  desc,
+  eq,
+  gt,
+  isNotNull,
+  Json,
+  Table,
+} from "@thomasfosterau/effect-orm";
 import { type Env, type Harness, setup, test as registerTest } from "../harness.ts";
 
 const Pet = Schema.Struct({ kind: Schema.Literals(["cat", "dog"]), name: Schema.String });

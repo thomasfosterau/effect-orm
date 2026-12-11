@@ -1,8 +1,8 @@
 {
-  "name": "@effect-orm/pg",
+  "name": "@thomasfosterau/effect-orm-pg",
   "version": "0.0.0",
   "private": true,
-  "description": "Postgres column types, schema objects and migrator for @effect-orm/core",
+  "description": "Postgres column types, schema objects and migrator for @thomasfosterau/effect-orm",
   "license": "MIT",
   "type": "module",
   "exports": {
@@ -10,7 +10,7 @@
     "./*": "./src/*.ts"
   },
   "dependencies": {
-    "@effect-orm/core": "workspace:*",
+    "@thomasfosterau/effect-orm": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {
