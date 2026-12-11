@@ -1,0 +1,227 @@
+/**
+ * Batched lookups (Resolver, on effect/sql's SqlResolver): concurrent
+ * lookups share one `IN (...)` query, missing keys, one-to-many groups,
+ * batch size, transactions and replica routing.
+ */
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Reactivity from "effect/reactivity/Reactivity";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Tracer from "effect/Tracer";
+import { describe, expect } from "vite-plus/test";
+import { Client, desc, Resolver, Table } from "@thomasfosterau/effect-orm";
+import { type Harness, register } from "../harness.ts";
+import { fixture } from "../schema.ts";
+
+/** Run `effect`, counting the SELECT statements it sends. */
+const countingSelects = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const base = yield* Effect.tracer;
+    let selects = 0;
+    const tracer = Tracer.make({
+      span(options) {
+        if (/^SELECT\b/.test(options.name)) selects++;
+        return base.span(options);
+      },
+      context: base.context,
+    });
+    const result = yield* Effect.withTracer(effect, tracer);
+    return { result, selects };
+  });
+
+const unbounded = { concurrency: "unbounded" } as const;
+
+export const resolver = (h: Harness) => {
+  const { test, seeded, ...s } = fixture(h);
+
+  describe("resolver", () => {
+    seeded("findById: concurrent lookups share one query", (db, s, { ada, bob, cy }) =>
+      Effect.gen(function* () {
+        const userById = Resolver.findById(db, s.users);
+        const { result, selects } = yield* countingSelects(
+          Effect.all([cy.id, ada.id, bob.id].map(userById.execute), unbounded),
+        );
+        expect(result.map((u) => u.name)).toEqual(["Cy", "Ada", "Bob"]);
+        expect(result[1]).toEqual(ada);
+        expect(selects).toBe(1);
+      }),
+    );
+
+    seeded("findById: a repeated id is fetched once and answers every caller", (db, s, { ada }) =>
+      Effect.gen(function* () {
+        const userById = Resolver.findById(db, s.users);
+        const { result, selects } = yield* countingSelects(
+          Effect.all([ada.id, ada.id, ada.id].map(userById.execute), unbounded),
+        );
+        expect(result.map((u) => u.name)).toEqual(["Ada", "Ada", "Ada"]);
+        expect(selects).toBe(1);
+      }),
+    );
+
+    seeded(
+      "findById: a missing id fails with NoSuchElementError, others succeed",
+      (db, s, { ada }) =>
+        Effect.gen(function* () {
+          const userById = Resolver.findById(db, s.users);
+          const [found, missing] = yield* Effect.all(
+            [userById.execute(ada.id), Effect.flip(userById.execute(999))],
+            unbounded,
+          );
+          expect(found.name).toBe("Ada");
+          expect(missing._tag).toBe("NoSuchElementError");
+          const options = yield* Effect.all(
+            [userById.executeOption(ada.id), userById.executeOption(999)],
+            unbounded,
+          );
+          expect(options).toEqual([Option.some(ada), Option.none()]);
+        }),
+    );
+
+    seeded("findById: sequential lookups each run their own query", (db, s, { ada, bob }) =>
+      Effect.gen(function* () {
+        const userById = Resolver.findById(db, s.users);
+        const { selects } = yield* countingSelects(
+          Effect.forEach([ada.id, bob.id], userById.execute),
+        );
+        expect(selects).toBe(2);
+      }),
+    );
+
+    seeded("batchSize splits a large batch over several queries", (db, s, people) =>
+      Effect.gen(function* () {
+        const userById = Resolver.findById(db, s.users, { batchSize: 2 });
+        const ids = Object.values(people).map((p) => p.id);
+        const { result, selects } = yield* countingSelects(
+          Effect.forEach(ids, userById.execute, unbounded),
+        );
+        expect(result.map((u) => u.name)).toEqual(["Ada", "Bob", "Cy", "Dee"]);
+        expect(selects).toBe(2);
+      }),
+    );
+
+    seeded("findBy looks rows up by a unique column", (db, s) =>
+      Effect.gen(function* () {
+        const userByEmail = Resolver.findBy(db, s.users, s.users.email);
+        const { result, selects } = yield* countingSelects(
+          Effect.all(
+            [
+              userByEmail.execute("bob@example.com"),
+              userByEmail.executeOption("nobody@example.com"),
+            ],
+            unbounded,
+          ),
+        );
+        expect(result[0].name).toBe("Bob");
+        expect(Option.isNone(result[1])).toBe(true);
+        expect(selects).toBe(1);
+      }),
+    );
+
+    seeded("grouped returns every row per key, and [] for a key with none", (db, s, people) =>
+      Effect.gen(function* () {
+        const postsByAuthor = Resolver.grouped(db, s.posts, s.posts.authorId, {
+          orderBy: [desc(s.posts.id)],
+        });
+        const { ada, bob, dee } = people;
+        const { result, selects } = yield* countingSelects(
+          Effect.all([ada.id, bob.id, dee.id].map(postsByAuthor.execute), unbounded),
+        );
+        expect(result.map((posts) => posts.map((p) => p.title))).toEqual([
+          ["SQL", "Drizzle", "Effect"],
+          ["Hello world"],
+          [],
+        ]);
+        expect(selects).toBe(1);
+      }),
+    );
+
+    seeded("grouped over a nullable column", (db, s, { bob, cy }) =>
+      Effect.gen(function* () {
+        const reviewedBy = Resolver.grouped(db, s.posts, s.posts.reviewerId);
+        const [byBob, byCy] = yield* Effect.all(
+          [reviewedBy.execute(bob.id), reviewedBy.execute(cy.id)],
+          unbounded,
+        );
+        expect(byBob.map((p) => p.title)).toEqual(["Drizzle"]);
+        expect(byCy).toEqual([]);
+      }),
+    );
+
+    seeded("lookups in a transaction see its writes and are rolled back with it", (db, s) =>
+      Effect.gen(function* () {
+        const userById = Resolver.findById(db, s.users);
+        let seen: ReadonlyArray<string> = [];
+        let eveId = 0;
+        yield* db
+          .transaction(
+            Effect.gen(function* () {
+              const [eve] = yield* db
+                .insert(s.users)
+                .values({ name: "Eve", email: "eve@example.com" })
+                .returning({ id: s.users.id });
+              eveId = eve!.id;
+              const found = yield* Effect.all(
+                [userById.execute(eveId), userById.execute(1)],
+                unbounded,
+              );
+              seen = found.map((u) => u.name);
+              return yield* Effect.fail("rollback" as const);
+            }),
+          )
+          .pipe(Effect.flip);
+        expect(seen).toEqual(["Eve", "Ada"]);
+        expect(Option.isNone(yield* userById.executeOption(eveId))).toBe(true);
+      }),
+    );
+
+    test("a table without a single primary key cannot use findById", (db, s) =>
+      Effect.sync(() => {
+        const tags = Table.make("tags", { name: h.columns.text() });
+        const noKey: [Resolver.PrimaryKey<typeof tags>] extends [never] ? true : false = true;
+        expect(noKey).toBe(true);
+        expect(() => Resolver.findById(db, tags as any)).toThrow(/exactly one primary key/);
+        const userById = Resolver.findById(db, s.users);
+        // @ts-expect-error ids of users are numbers
+        expect(() => userById.execute("1")).not.toThrow();
+        // @ts-expect-error tags is not part of this client's database
+        expect(() => Resolver.findById(db, tags)).toThrow();
+        // @ts-expect-error posts.title is not a column of users
+        expect(() => Resolver.findBy(db, s.users, s.posts.title)).toThrow(/not a column/);
+      }));
+  });
+
+  // Replica routing needs two databases, so these open their own.
+  const open = Effect.gen(function* () {
+    const sql = yield* h.connect;
+    yield* h.migrator.apply(s.app).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+    return sql;
+  });
+
+  register(h, "resolver: reads go to the replica, except under readFromPrimary", () =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        // Two separate databases stand in for a primary and a lagging replica.
+        const primary = yield* open;
+        const replica = yield* open;
+        const db = yield* Client.make(
+          Client.connect(s.app, {
+            primary: Effect.succeed(primary),
+            replicas: [Effect.succeed(replica)],
+          }),
+        );
+        yield* db.insert(s.users).values({ name: "Ada", email: "a@x" });
+        const userById = Resolver.findById(db, s.users);
+        expect(Option.isNone(yield* userById.executeOption(1))).toBe(true);
+        // Batched together, but a primary read is not answered from the replica.
+        const [fromReplica, fromPrimary] = yield* Effect.all(
+          [userById.executeOption(1), Client.readFromPrimary(userById.executeOption(1))],
+          unbounded,
+        );
+        expect(Option.isNone(fromReplica)).toBe(true);
+        expect(Option.map(fromPrimary, (u) => u.name)).toEqual(Option.some("Ada"));
+        const inTx = yield* db.transaction(userById.execute(1));
+        expect(inTx.name).toBe("Ada");
+      }).pipe(Effect.scoped, Effect.provide(Reactivity.layer)) as Effect.Effect<void, unknown>,
+    ),
+  );
+};
