@@ -422,16 +422,16 @@ On Postgres it is one statement read through the driver's `Statement.stream` (`@
 
 ## How it leans on Effect
 
-| Piece        | What does the work                                                                                                                                                                                                                                                                                                      |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Column types | One `Schema` codec per column. `boolean()` is `BooleanFromBit`, `timestamp()` is `DateTimeUtcFromMillis`, `json(S)` is `fromJsonString(S)`, and `custom(sqlType, codec)` covers anything else.                                                                                                                          |
-| Queries      | Builders are immutable, and a finished builder is an `Effect` (`Effectable.Class`). There is no `.execute()`: you `yield*` it, or retry, race or pipe it like any effect.                                                                                                                                               |
-| Parameters   | Encoded with the column's schema at run time, so `true` is sent as `1` and JSON as text. Bad values fail with `EncodeError`.                                                                                                                                                                                            |
-| Rows         | Decoded with a schema built from the selection. Unexpected data fails with `DecodeError`.                                                                                                                                                                                                                               |
-| Errors       | `SqlError` from `effect/sql`, with reasons like `UniqueViolation`, plus `EncodeError` and `DecodeError` (both `Schema.TaggedError`s, so they cross RPC and `HttpApi` boundaries) and `Cause.NoSuchElementError` from `.one()`, as `SqlSchema.findOne` fails. Inserts without `returning` can't fail with `DecodeError`. |
-| Services     | A `Client` is a plain value built by an effect from the connections you give it (any `Effect<SqlClient>`, scoped or not). Wrap it in a `Context.Service` and `Layer.effect`.                                                                                                                                            |
-| Replicas     | Whether a read may go to a replica comes from the fiber's context: the SqlClient's transaction service, and a `Context.Reference` set by `Client.readFromPrimary`.                                                                                                                                                      |
-| Tracing      | Every query runs in a span named per the OpenTelemetry DB conventions (`SELECT users`; rename with `Client.SpanNameGenerator`) carrying `db.operation.name`, `db.collection.name` and `effect_orm.database`; the driver's child span has `db.system.name` and `db.query.text`. Migrations run in `effect-orm.migrate`.  |
+| Piece        | What does the work                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Column types | One `Schema` codec per column. `boolean()` is `BooleanFromBit`, `timestamp()` is `DateTimeUtcFromMillis`, `json(S)` is `fromJsonString(S)`, and `custom(sqlType, codec)` covers anything else.                                                                                                                                                                                                                        |
+| Queries      | Builders are immutable, and a finished builder is an `Effect` (`Effectable.Class`). There is no `.execute()`: you `yield*` it, or retry, race or pipe it like any effect.                                                                                                                                                                                                                                             |
+| Parameters   | Encoded with the column's schema at run time, so `true` is sent as `1` and JSON as text. Bad values fail with `EncodeError`.                                                                                                                                                                                                                                                                                          |
+| Rows         | Decoded with a schema built from the selection. Unexpected data fails with `DecodeError`.                                                                                                                                                                                                                                                                                                                             |
+| Errors       | `SqlError` from `effect/sql`, with reasons like `SerializationError` and `isRetryable`, plus `EncodeError` and `DecodeError` (both `Schema.TaggedError`s, so they cross RPC and `HttpApi` boundaries) and `Cause.NoSuchElementError` from `.one()`, as `SqlSchema.findOne` fails. Writes also fail with a `DatabaseError.ConstraintViolation` (see below). Inserts without `returning` can't fail with `DecodeError`. |
+| Services     | A `Client` is a plain value built by an effect from the connections you give it (any `Effect<SqlClient>`, scoped or not). Wrap it in a `Context.Service` and `Layer.effect`.                                                                                                                                                                                                                                          |
+| Replicas     | Whether a read may go to a replica comes from the fiber's context: the SqlClient's transaction service, and a `Context.Reference` set by `Client.readFromPrimary`.                                                                                                                                                                                                                                                    |
+| Tracing      | Every query runs in a span named per the OpenTelemetry DB conventions (`SELECT users`; rename with `Client.SpanNameGenerator`) carrying `db.operation.name`, `db.collection.name` and `effect_orm.database`; the driver's child span has `db.system.name` and `db.query.text`. Migrations run in `effect-orm.migrate`.                                                                                                |
 
 ## Composing with `effect/sql`
 
@@ -451,6 +451,24 @@ db.select({ label: Expr.sql`${sql`upper(${"x"})`} || ${users.name}`.as(Schema.St
 ```
 
 `.toFragment()` is effectful because parameters are encoded with their columns' schemas. Its columns are named by selection key (`key.column` for a selected table). `toSQL()` stays as a preview.
+
+### Constraint violations
+
+Inserts, updates, deletes (and their `.returning()`, and `db.batch`) turn the database's constraint failures into typed errors: `UniqueViolation` (primary keys included), `ForeignKeyViolation`, `NotNullViolation`, `CheckViolation` and `ExclusionViolation` (Postgres). Each carries `constraint`, `table`, `schema`, `columns`, Postgres's `detail` and the original `SqlError` as `cause`. Selects keep `SqlError | EncodeError | DecodeError`.
+
+```ts
+db.insert(users)
+  .values(u)
+  .pipe(
+    DatabaseError.mapConstraint({
+      users_email_key: () => new EmailTaken({ email: u.email }),
+      posts_author_id_fkey: () => new NoSuchAuthor(),
+    }),
+  );
+// Effect<void, EmailTaken | NoSuchAuthor | ConstraintViolation | SqlError | EncodeError>
+```
+
+SQLite doesn't report constraint names, so they are looked up in the table's declaration: `users_email_key` names the same constraint on both dialects. SQLite gives no detail for foreign keys, so there `constraint` and `columns` are empty. Other failures stay `SqlError`s; retry the transient ones with `Effect.retry({ while: DatabaseError.isRetryable })`. `DatabaseError.fromSqlError(err, dialect)` classifies a raw `db.sql` error.
 
 ## What the types catch
 

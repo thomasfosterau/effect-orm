@@ -49,6 +49,7 @@ import {
   Repository,
   Table,
   View,
+  DatabaseError,
 } from "@thomasfosterau/effect-orm";
 import type { Expr, Predicate } from "@thomasfosterau/effect-orm/Expr";
 import type { TableNotInQuery } from "@thomasfosterau/effect-orm/Query";
@@ -418,7 +419,9 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
   const Users = Repository.make(db, s.users);
   const inserted = Users.insert({ name: "Ada", email: "a@x" });
   expectTypeOf<Success<typeof inserted>>().toEqualTypeOf<Table.Select<typeof s.users>>();
-  expectTypeOf<Failure<typeof inserted>>().toEqualTypeOf<SqlError | EncodeError | DecodeError>();
+  expectTypeOf<Failure<typeof inserted>>().toEqualTypeOf<
+    SqlError | EncodeError | DecodeError | DatabaseError.ConstraintViolation
+  >();
   const found = Users.findById(1);
   expectTypeOf<Failure<typeof found>>().toEqualTypeOf<
     SqlError | EncodeError | DecodeError | NotFoundError

@@ -147,13 +147,15 @@ export interface DatabaseClient<D extends Database.AnyDatabase> extends Builders
    *     ])
    *
    * Takes selects (not `.first()` / `.one()`, use `.limit(1)`), inserts,
-   * updates, deletes and their `.returning(...)`.
+   * updates, deletes and their `.returning(...)`. Fails with what its
+   * queries fail with: a batch with writes can fail with a
+   * `DatabaseError.ConstraintViolation`.
    */
   batch<const Q extends ReadonlyArray<Batchable>>(
     queries: Q,
   ): Effect.Effect<
     { -readonly [K in keyof Q]: Effect.Success<Q[K]> },
-    QueryError,
+    QueryError | Effect.Error<Q[number]>,
     Effect.Services<Q[number]>
   >;
 }

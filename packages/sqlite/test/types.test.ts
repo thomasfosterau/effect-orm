@@ -14,6 +14,7 @@ import {
   type Client,
   Constraint,
   Database,
+  DatabaseError,
   View,
   count,
   type DecodeError,
@@ -197,10 +198,28 @@ export const typeTests = () => {
   const ins = db.insert(users).values({ name: "Ada", email: "a@b.c" });
   // No returning: nothing to decode, so no DecodeError.
   expectTypeOf<Success<typeof ins>>().toEqualTypeOf<void>();
-  expectTypeOf<Failure<typeof ins>>().toEqualTypeOf<SqlError | EncodeError>();
+  // Writes can violate constraints; selects cannot.
+  expectTypeOf<Failure<typeof ins>>().toEqualTypeOf<
+    SqlError | EncodeError | DatabaseError.ConstraintViolation
+  >();
 
   const insRet = ins.returning({ id: users.id });
   expectTypeOf<Success<typeof insRet>>().toEqualTypeOf<ReadonlyArray<{ readonly id: number }>>();
+  expectTypeOf<Failure<typeof insRet>>().toEqualTypeOf<
+    SqlError | EncodeError | DecodeError | DatabaseError.ConstraintViolation
+  >();
+  expectTypeOf<Failure<ReturnType<typeof db.batch<[typeof allUsers]>>>>().toEqualTypeOf<
+    SqlError | EncodeError | DecodeError
+  >();
+  class Taken extends Schema.TaggedError<Taken>()("Taken", {}) {}
+  const mapped = ins.pipe(DatabaseError.mapConstraint({ users_email_key: () => new Taken() }));
+  expectTypeOf<Failure<typeof mapped>>().toEqualTypeOf<
+    SqlError | EncodeError | DatabaseError.ConstraintViolation | Taken
+  >();
+  const readWrite = db.batch([allUsers, ins]);
+  expectTypeOf<Failure<typeof readWrite>>().toEqualTypeOf<
+    SqlError | EncodeError | DecodeError | DatabaseError.ConstraintViolation
+  >();
 
   // @ts-expect-error email is required
   db.insert(users).values({ name: "Ada" });
