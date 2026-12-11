@@ -8,8 +8,8 @@
  * into the state after the newest migration, as drizzle-kit's own
  * `reconstruct` does, and {@link compare} checks a declaration against it.
  */
-import * as Data from "effect/Data";
 import { Dialect, type Snapshot } from "@thomasfosterau/effect-orm";
+import * as MigrationFiles from "@thomasfosterau/effect-orm/MigrationFiles";
 import type { EnumDefinition } from "./Type.ts";
 
 /** One drizzle-kit entity: a table, column, index, constraint, enum, view... */
@@ -30,20 +30,9 @@ export interface State {
   readonly extensions?: boolean;
 }
 
-/** A `snapshot.json` drizzle-kit wrote, with the folder it is in. */
-export interface SnapshotFile {
-  readonly folder: string;
-  readonly snapshot: unknown;
-}
-
-/** drizzle-kit's migration history could not be read. */
-export class DrizzleKitError extends Data.TaggedError("DrizzleKitError")<{
-  readonly reason: string;
-}> {
-  override get message() {
-    return this.reason;
-  }
-}
+export type SnapshotFile = MigrationFiles.SnapshotFile;
+export const DrizzleKitError = MigrationFiles.DrizzleKitError;
+export type DrizzleKitError = MigrationFiles.DrizzleKitError;
 
 const fail = (reason: string): never => {
   throw new DrizzleKitError({ reason });
@@ -202,16 +191,7 @@ export const reconstruct = (files: ReadonlyArray<SnapshotFile>): State => {
 // ---------------------------------------------------------------------------
 
 /** How a declaration and drizzle-kit's state compare. */
-export interface Comparison {
-  /** Where the declaration and the database disagree. Each is one line. */
-  readonly differences: ReadonlyArray<string>;
-  /**
-   * What could not be compared because one side cannot describe it: CHECK
-   * constraints, generated columns, index methods, objects in other
-   * schemas... These stay as they are in the database.
-   */
-  readonly unchecked: ReadonlyArray<string>;
-}
+export type Comparison = MigrationFiles.Comparison;
 
 const pg = Dialect.postgres;
 

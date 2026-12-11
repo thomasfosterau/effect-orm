@@ -248,6 +248,37 @@ How it works:
 
 `Migrator.plan(database)` is the dry run: it returns the changes, the objects it would recreate and the SQL. `Migrator.history(database)` lists past migrations. Renames are not detected: a renamed column shows up as a drop plus an add, which is the safe reading.
 
+## The `effect-orm` command
+
+The core package ships an `effect-orm` bin, a thin [Effect CLI](https://effect.website) over the same functions (`MigrationFiles` in core, and each dialect's `Migrator`). It reads `effect-orm.config.ts` from the working directory, or the file `--config` names:
+
+```ts
+import { defineConfig } from "@thomasfosterau/effect-orm/Cli";
+import { Migrator } from "@thomasfosterau/effect-orm-pg";
+import { PgClient } from "@effect/sql-pg";
+import { Redacted } from "effect";
+import { app } from "./src/schema.ts";
+
+export default defineConfig({
+  database: app,
+  dialect: Migrator.dialect,
+  out: "./migrations", // relative to this file; the default
+  connection: PgClient.layer({ url: Redacted.make(process.env.DATABASE_URL!) }), // for verify, plan and apply
+});
+```
+
+`defineConfig({ databases: [...] })` declares several, and `--database <name>` picks one.
+
+| Command                                           | What it does                                                                |
+| ------------------------------------------------- | --------------------------------------------------------------------------- |
+| `effect-orm generate [--custom <name>]`           | Write the next migration folder, or an empty one to fill in.                |
+| `effect-orm check`                                | Fail when a migration is missing or stale. Needs no database: run it in CI. |
+| `effect-orm baseline [--force]`                   | Take a drizzle-kit folder over (below).                                     |
+| `effect-orm verify`                               | Compare the live database's catalogs with the declaration (Postgres).       |
+| `effect-orm plan` / `apply [--allow-destructive]` | Show or run the statements `Migrator.apply` would run, without files.       |
+
+The config is a TypeScript module, so run the command on Node 22.18 or later, which strips types.
+
 ## Alchemy
 
 `@thomasfosterau/effect-orm-alchemy` is the counterpart of [Alchemy](https://alchemy.run)'s `@alchemy.run/drizzle`: a resource that turns a declared database into migration files on every deploy, and bindings that open a `Client` over Alchemy-managed databases.
@@ -276,17 +307,17 @@ const schema =
   yield * EffectOrm.Schema("app-schema", { database: app, out: "./migrations", baseline: true });
 ```
 
-When the newest `snapshot.json` is drizzle-kit's, the resource replays drizzle-kit's snapshots (its base snapshot plus each migration's deltas, merges included) into the state the database is in, checks the declaration against it, and writes a `{timestamp}_{database}_baseline` migration that runs nothing but stores the declaration's snapshot. Alchemy records it after the drizzle-kit migrations, and the next migration holds only the next change. If the two differ, the deploy fails and lists each difference; `baseline: "force"` writes the baseline anyway. What neither side can describe (CHECK constraints, generated columns, index methods and operator classes, objects outside `public`) is not compared and stays in the database as it is. `Generate.baseline` does the same outside a deploy, and `Migrator.baseline(app)` records the declaration in `_effect_orm_schema` for databases migrated with `apply`.
+When the newest `snapshot.json` is drizzle-kit's, the resource replays drizzle-kit's snapshots (its base snapshot plus each migration's deltas, merges included) into the state the database is in, checks the declaration against it, and writes a `{timestamp}_{database}_baseline` migration that runs nothing but stores the declaration's snapshot. Alchemy records it after the drizzle-kit migrations, and the next migration holds only the next change. If the two differ, the deploy fails and lists each difference; `baseline: "force"` writes the baseline anyway. What neither side can describe (CHECK constraints, generated columns, index methods and operator classes, objects outside `public`) is not compared and stays in the database as it is. `Generate.baseline` (or `effect-orm baseline`) does the same outside a deploy, and `Migrator.baseline(app)` records the declaration in `_effect_orm_schema` for databases migrated with `apply`.
 
 ### Custom migrations
 
-For what declarations can't express yet (data migrations, seeds), `Generate.custom({ out, name })` writes an empty `{timestamp}_{name}/migration.sql` to fill in, timestamped after every migration so it runs after the schema it builds on. Its `snapshot.json` is the previous one unchanged, so `generate` and `check` carry on as if it weren't there. Fill it in before the next deploy, because Alchemy applies it as soon as it exists. Extensions need none of this: declare them with `Extension.make`, and a column made with `ext.type("vector(1024)", schema)` brings its extension along.
+For what declarations can't express yet (data migrations, seeds), `Generate.custom({ out, name })` (or `effect-orm generate --custom <name>`) writes an empty `{timestamp}_{name}/migration.sql` to fill in, timestamped after every migration so it runs after the schema it builds on. Its `snapshot.json` is the previous one unchanged, so `generate` and `check` carry on as if it weren't there. Fill it in before the next deploy, because Alchemy applies it as soon as it exists. Extensions need none of this: declare them with `Extension.make`, and a column made with `ext.type("vector(1024)", schema)` brings its extension along.
 
 ### Checking migrations in CI
 
-`Generate.check` takes the same options as `generate` and needs no database. It fails when the declaration has changes no migration holds yet (a schema change committed without its migration), when a migration was generated from another snapshot than the one before it (two branches each added one and both merged, so the later one misses the earlier one's changes), and when the folder still ends in drizzle-kit's snapshots. Each `snapshot.json` records the snapshot it was generated from for this.
+`effect-orm check` (or `Generate.check`, which takes the same options as `generate`) needs no database. It fails when the declaration has changes no migration holds yet (a schema change committed without its migration), when a migration was generated from another snapshot than the one before it (two branches each added one and both merged, so the later one misses the earlier one's changes), and when the folder still ends in drizzle-kit's snapshots. Each `snapshot.json` records the snapshot it was generated from for this.
 
-`Catalog.verify(app)` (`@thomasfosterau/effect-orm-pg`) looks at the live database instead: it reads the catalogs and lists where they differ from the declaration, or from a recorded snapshot you pass, with the same comparison as `baseline`.
+`Catalog.verify(app)` (`@thomasfosterau/effect-orm-pg`) (`effect-orm verify`) looks at the live database instead: it reads the catalogs and lists where they differ from the declaration, or from a recorded snapshot you pass, with the same comparison as `baseline`.
 
 At runtime, the bindings build a `Client` over Alchemy's deferred drivers, which connect once per request and never at deploy time:
 
@@ -391,7 +422,7 @@ All of these are asserted in `packages/sqlite/test/types.test.ts`, either with `
 ## Layout
 
 ```
-packages/core     @thomasfosterau/effect-orm: dialect-neutral, depends only on effect
+packages/core     @thomasfosterau/effect-orm: dialect-neutral, depends on effect (and @effect/platform-node for the bin)
   src/Column.ts       ColumnBuilder and custom(sqlType, codec)
   src/Table.ts        Table.make / alias, row types, derived Schemas
   src/Expr.ts         typed expressions: eq, and, like, count, sum, sql`...`.as(schema), ...
@@ -403,6 +434,8 @@ packages/core     @thomasfosterau/effect-orm: dialect-neutral, depends only on e
   src/Client.ts       clients over several databases, with read replicas
   src/Snapshot.ts     snapshots and diffs
   src/Migration.ts    the migration engine: ordering, dependents, state table
+  src/MigrationFiles.ts migration folders: generate, check, baseline, custom
+  src/Cli.ts          the effect-orm command and defineConfig
 packages/sqlite   @thomasfosterau/effect-orm-sqlite: SQLite columns, triggers, migrator, driver (@effect/sql-sqlite-node)
 packages/pg       @thomasfosterau/effect-orm-pg: Postgres columns, enum/domain types, functions, triggers, migrator
                   (tests run on PGlite; use @effect/sql-pg or any Postgres SqlClient in production)

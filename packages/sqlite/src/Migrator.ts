@@ -19,6 +19,7 @@
  *     yield* Migrator.apply(app)                 // migrate to the declaration
  *     const plan = yield* Migrator.plan(app)     // or look first: plan.statements
  */
+import type * as MigrationFiles from "@thomasfosterau/effect-orm/MigrationFiles";
 import * as Effect from "effect/Effect";
 import { Dialect, Migration, type Snapshot } from "@thomasfosterau/effect-orm";
 import { columnDefinition, createTable, quote } from "./Ddl.ts";
@@ -127,6 +128,9 @@ const migrator = Migration.make({
 
 export const { plan, apply, baseline, history } = migrator;
 export const stateTable = Migration.stateTable;
+
+/** SQLite for migration files and the `effect-orm` command. */
+export const dialect: MigrationFiles.Dialect = { renderer, migrator };
 export type Plan = Migration.Plan;
 export const {
   BaselineError,

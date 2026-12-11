@@ -19,6 +19,9 @@
  */
 import * as Effect from "effect/Effect";
 import { Dialect, Migration, Snapshot } from "@thomasfosterau/effect-orm";
+import type * as MigrationFiles from "@thomasfosterau/effect-orm/MigrationFiles";
+import * as Catalog from "./Catalog.ts";
+import * as DrizzleKit from "./DrizzleKit.ts";
 import type { ExtensionDefinition } from "./Extension.ts";
 import type { FunctionDefinition } from "./Function.ts";
 import type { MaterializedViewDefinition } from "./MaterializedView.ts";
@@ -358,6 +361,21 @@ const migrator = Migration.make({
 
 export const { plan, apply, baseline, history } = migrator;
 export const stateTable = Migration.stateTable;
+
+/**
+ * Postgres for migration files and the `effect-orm` command: its renderer,
+ * this migrator, drizzle-kit's snapshots for `baseline`, and the catalogs
+ * for `verify`.
+ */
+export const dialect: MigrationFiles.Dialect = {
+  renderer,
+  migrator,
+  drizzleKit: (files, declared) => {
+    const state = DrizzleKit.reconstruct(files);
+    return { id: state.id, comparison: DrizzleKit.compare(declared, state) };
+  },
+  verify: (declared) => Catalog.verify(declared),
+};
 export type Plan = Migration.Plan;
 export const { BaselineError, DestructiveMigrationError, StateError, UnsupportedChangeError } =
   Migration;

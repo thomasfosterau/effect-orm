@@ -114,6 +114,9 @@ importers:
 
   packages/core:
     dependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.0(effect@4.2.0)(redis@6.4.0)
       effect:
         specifier: 'catalog:'
         version: 4.2.0
@@ -151,6 +154,9 @@ importers:
         specifier: 'catalog:'
         version: 4.2.0
     devDependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.0(effect@4.2.0)(redis@6.4.0)
       '@effect/sql-pglite':
         specifier: 'catalog:'
         version: 4.2.0(effect@4.2.0)
