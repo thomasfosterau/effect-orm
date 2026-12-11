@@ -174,6 +174,7 @@ const generate = Command.make(
           const written = yield* MigrationFiles.custom({ out: t.out, name: custom.value });
           return yield* Console.log(`${t.database.name}: wrote ${written}, to fill in`);
         }
+        yield* MigrationFiles.withoutSteps(t.database);
         const generated = yield* MigrationFiles.generate(fileOptions(t));
         yield* Console.log(
           generated.written

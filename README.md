@@ -265,6 +265,34 @@ How it works:
 
 `Migrator.plan(database)` is the dry run: it returns the changes, the objects it would recreate and the SQL. `Migrator.history(database)` lists past migrations. Renames are not detected: a renamed column shows up as a drop plus an add, which is the safe reading.
 
+### Data migrations: version steps
+
+When a change needs data moved, not just DDL, declare the next version with `Database.add` and a step that moves it:
+
+```ts
+const v1 = Database.make("app", { users }); // users.name
+const app = Database.add(v1, { users: usersV2 }, (from, to) =>
+  // users.name split into first_name and last_name
+  to
+    .update(usersV2)
+    .set({
+      firstName: sql`split_part(${users.name}, ' ', 1)`.as(Schema.String),
+      lastName: sql`split_part(${users.name}, ' ', 2)`.as(Schema.String),
+    })
+    .all(),
+);
+```
+
+`Migrator.apply(app)` runs each step the database has not run yet, once, in the migration's transaction:
+
+1. **Expand.** The DDL that adds the next version's tables, columns and objects. A new `NOT NULL` column without a default is added nullable, and nothing is dropped or changed yet.
+2. **Step.** `from` and `to` are clients typed against the two versions, on the migration's connection.
+3. **Contract.** The DDL that finishes the next version: `SET NOT NULL`, dropped columns and tables, changed columns, constraints, and changed views and indexes.
+
+A step's failure rolls the whole migration back, with the step's own typed error: `apply`'s error and requirement types include every step's. Steps run are recorded in `_effect_orm_steps`, so a step never runs twice. A new database replays the chain from its first version, and a database migrated before it had a chain starts at the version its recorded schema matches. `plan.steps` shows each step's expand and contract statements. Chain as many versions as you need, `Database.add(Database.add(v1, v2Objects, step1), v3Objects, step2)`, and keep editing the latest declaration as usual: only a change that moves data needs a step.
+
+Migration folders (`effect-orm generate`, `EffectOrm.Schema`) hold SQL, so they can't run a step and refuse a database that has one. Write the data change as a custom migration there instead.
+
 ## The `effect-orm` command
 
 The core package ships an `effect-orm` bin, a thin [Effect CLI](https://effect.website) over the same functions (`MigrationFiles` in core, and each dialect's `Migrator`). It reads `effect-orm.config.ts` from the working directory, or the file `--config` names:
