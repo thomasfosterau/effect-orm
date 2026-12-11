@@ -1,18 +1,27 @@
 import { citext } from "@electric-sql/pglite/contrib/citext";
 import { cube } from "@electric-sql/pglite/contrib/cube";
 import { earthdistance } from "@electric-sql/pglite/contrib/earthdistance";
+import { hstore } from "@electric-sql/pglite/contrib/hstore";
+import { isn } from "@electric-sql/pglite/contrib/isn";
+import { lo } from "@electric-sql/pglite/contrib/lo";
+import { ltree } from "@electric-sql/pglite/contrib/ltree";
+import { seg } from "@electric-sql/pglite/contrib/seg";
 import { PgliteClient } from "@effect/sql-pglite";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect, expectTypeOf, it } from "vite-plus/test";
-import { Database, SchemaObject, Table } from "@thomasfosterau/effect-orm";
-import { Extension, Extensions, Migrator, Postgis } from "../src/index.ts";
+import { Client, Database, eq, SchemaObject, Table } from "@thomasfosterau/effect-orm";
+import { Column, Extension, Extensions, Migrator, Pgvector, Postgis } from "../src/index.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
   Effect.runPromise(
     effect.pipe(
-      Effect.provide(PgliteClient.layer({ extensions: { citext, cube, earthdistance } })),
+      Effect.provide(
+        PgliteClient.layer({
+          extensions: { citext, cube, earthdistance, hstore, isn, lo, ltree, seg },
+        }),
+      ),
     ),
   );
 
@@ -20,7 +29,7 @@ describe("Extensions", () => {
   it("are typed by their SQL names", () => {
     expectTypeOf(Extensions.uuidOssp.name).toEqualTypeOf<"uuid-ossp">();
     expect(Extensions.uuidOssp.name).toBe("uuid-ossp");
-    expectTypeOf(Extensions.vector).toEqualTypeOf<Extension.Extension<"vector">>();
+    expectTypeOf(Pgvector.extension).toEqualTypeOf<Extension.Extension<"vector">>();
     expectTypeOf(Postgis.extension.name).toEqualTypeOf<"postgis">();
   });
 
@@ -54,22 +63,13 @@ describe("Extensions", () => {
     expect(Extensions.earthdistance.requires).toEqual([Extensions.cube]);
   });
 
-  it("carry their column types and functions as members", () => {
-    expect(Postgis.extension.point).toBe(Postgis.point);
-    expect(Postgis.extension.dwithin).toBe(Postgis.dwithin);
+  it("keep their functions on their module, not on the extension", () => {
+    expect("point" in Postgis.extension).toBe(false);
+    expect(Column.geometryPoint).toBe(Postgis.point);
+    // A column depends on the extension by name, so a moved one covers it.
     const moved = Postgis.extension.with({ schema: "extensions" });
-    expectTypeOf(moved).toEqualTypeOf<typeof Postgis.extension>();
-    expect(moved.dwithin).toBe(Postgis.dwithin);
-    // A column of the moved extension depends on it, not on the original.
-    const places = Table.make("places", { at: moved.point(4326) });
-    expect(Table.meta(places).columns.at.config.dependsOn).toEqual([moved]);
-    expectTypeOf<Table.Requirements<typeof places>>().toEqualTypeOf<"postgis">();
-
-    const mine = Extension.make("mine", {
-      members: (extension) => ({ thing: () => extension.type("thing", Schema.String) }),
-    });
-    expectTypeOf(mine.thing).toBeFunction();
-    expect(mine.with({ version: "2" }).thing).toBeTypeOf("function");
+    const places = Table.make("places", { at: Column.geometryPoint(4326) });
+    Database.make("app", moved, places);
   });
 
   it("are created after, and dropped before, what they depend on", () =>
@@ -108,4 +108,54 @@ describe("Extensions", () => {
     // @ts-expect-error: users needs citext
     Database.make("app", users);
   });
+
+  it("round-trip the column types on Column", () =>
+    run(
+      Effect.gen(function* () {
+        const things = Table.make("things", {
+          id: Column.integer().autoIncrement(),
+          email: Column.citext(),
+          attrs: Column.hstore(),
+          path: Column.ltree(),
+          box: Column.cube(),
+          range: Column.seg(),
+          book: Column.isn("isbn13"),
+          blob: Column.lo().nullable(),
+        });
+        const app = Database.make(
+          "app",
+          Extensions.citext,
+          Extensions.hstore,
+          Extensions.ltree,
+          Extensions.cube,
+          Extensions.seg,
+          Extensions.isn,
+          Extensions.lo,
+          things,
+        );
+        yield* Migrator.apply(app);
+        const db = yield* Client.make(app);
+        const attrs = { plain: "1", 'quo"te': 'back\\slash "x"', none: null };
+        yield* db.insert(things).values({
+          email: "Ada@Example.com",
+          attrs,
+          path: "top.science.physics",
+          box: "(1, 2),(3, 4)",
+          range: "1.5 .. 2",
+          book: "978-0-13-468599-1",
+          blob: null,
+        });
+        const row = yield* db
+          .select()
+          .from(things)
+          .where(eq(things.email, "ada@example.com"))
+          .one();
+        expect(row.attrs).toEqual(attrs);
+        expect(row.path).toBe("top.science.physics");
+        expect(row.box).toBe("(1, 2),(3, 4)");
+        expect(row.range).toBe("1.5 .. 2");
+        expect(row.book).toBe("978-0-13-468599-1");
+        expect(row.blob).toBeNull();
+      }),
+    ));
 });

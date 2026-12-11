@@ -5,8 +5,8 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect, expectTypeOf, it } from "vite-plus/test";
-import { Client, Database, Index, SchemaObject, Table } from "@thomasfosterau/effect-orm";
-import { Column, Extensions, Migrator, Postgis } from "../src/index.ts";
+import { Client, Database, Index, Table } from "@thomasfosterau/effect-orm";
+import { Column, Extensions, Migrator, Pgvector, Postgis } from "../src/index.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
   Effect.runPromise(
@@ -16,7 +16,7 @@ const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
 const postgis = Postgis.extension;
 const ci = Extensions.citext;
 const trgm = Extensions.pgTrgm;
-const pgvector = Extensions.vector;
+const pgvector = Pgvector.extension;
 
 const places = Table.make("places", {
   id: Column.integer().autoIncrement(),
@@ -29,12 +29,27 @@ describe("extension requirements", () => {
     expectTypeOf<Table.Requirements<typeof places>>().toEqualTypeOf<"postgis" | "citext">();
     const plain = Table.make("plain", { id: Column.integer() });
     expectTypeOf<Table.Requirements<typeof plain>>().toEqualTypeOf<never>();
-    // A raw schema object provides nothing, so it adds no requirement.
-    const rawVector = SchemaObject.raw("vector", { create: [], drop: [] });
-    const a = Table.make("a", { v: Column.vector({ dimensions: 3, extension: rawVector }) });
-    expectTypeOf<Table.Requirements<typeof a>>().toEqualTypeOf<never>();
-    const b = Table.make("b", { v: Column.vector({ dimensions: 3, extension: pgvector }) });
+    // Extension column types on Column require their extension.
+    const b = Table.make("b", {
+      v: Column.vector({ dimensions: 3 }),
+      w: Pgvector.vector(3),
+      moved: Column.vector({ dimensions: 3, extension: pgvector.with({ schema: "x" }) }),
+    });
     expectTypeOf<Table.Requirements<typeof b>>().toEqualTypeOf<"vector">();
+    const c = Table.make("c", {
+      a: Column.citext(),
+      b: Column.hstore(),
+      c: Column.ltree(),
+      d: Column.cube(),
+      e: Column.seg(),
+      f: Column.isn("isbn13"),
+      g: Column.lo(),
+      h: Column.geometry("Polygon", 4326),
+      i: Column.geometryPoint(),
+    });
+    expectTypeOf<Table.Requirements<typeof c>>().toEqualTypeOf<
+      "citext" | "hstore" | "ltree" | "cube" | "seg" | "isn" | "lo" | "postgis"
+    >();
   });
 
   it("rejects a database that doesn't declare what its tables need", () => {
