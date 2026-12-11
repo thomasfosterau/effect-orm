@@ -1,9 +1,10 @@
 /**
  * The Client over real connections: routing between declared databases,
  * read replicas, primary reads in transactions and under readFromPrimary,
- * and dialect detection.
+ * dialect detection, and the `Client.Service` layers.
  */
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Reactivity from "effect/reactivity/Reactivity";
 import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -193,6 +194,123 @@ export const client = (h: Harness) => {
             Client.connect(s.app, { primary: open(s.app) }),
             Client.connect(s.app, { primary: open(s.app) }),
           ),
+        );
+        expect(exit._tag).toBe("Failure");
+      }),
+    );
+  });
+
+  describe("Client.Service", () => {
+    class Db extends Client.Service<Db>()("test/Db", [s.app, analytics]) {}
+    const primaryOf = (database: Database.AnyDatabase) =>
+      Layer.effect(SqlClient.SqlClient, open(database));
+    const countUsers = Effect.gen(function* () {
+      const db = yield* Db;
+      return yield* db.select({ n: count() }).from(s.users).one();
+    });
+
+    test(
+      "a transaction on the SqlClient from Db.layer covers builder queries",
+      Effect.gen(function* () {
+        const db = yield* Db;
+        const sql = yield* SqlClient.SqlClient;
+        expect(sql).toBe(db.app.sql);
+        yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              yield* db.insert(s.users).values({ name: "lost", email: "l@x" });
+              return yield* Effect.fail("boom");
+            }),
+          )
+          .pipe(Effect.ignore);
+        expect(yield* countUsers).toEqual({ n: 0 });
+        yield* sql.withTransaction(db.insert(s.users).values({ name: "Ada", email: "a@x" }));
+        expect(yield* countUsers).toEqual({ n: 1 });
+        // Another database's queries are not covered: they run on its own primary.
+        yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              yield* db.insert(events).values({ name: "kept" });
+              return yield* Effect.fail("boom");
+            }),
+          )
+          .pipe(Effect.ignore);
+        expect(yield* db.select({ name: events.name }).from(events)).toEqual([{ name: "kept" }]);
+      }).pipe(Effect.provide(Db.layer({ app: primaryOf(s.app), analytics: primaryOf(analytics) }))),
+    );
+
+    test(
+      "db.<name> runs on that database; builders route by table",
+      Effect.gen(function* () {
+        const db = yield* Db;
+        yield* db.analytics.transaction(db.insert(events).values({ name: "signup" }));
+        yield* db.app.insert(s.users).values({ name: "Ada", email: "a@x" });
+        expect(yield* db.analytics.select({ n: count() }).from(events).one()).toEqual({ n: 1 });
+        expect(yield* countUsers).toEqual({ n: 1 });
+        expect(db.app.database).toBe(s.app);
+        expect(db.app.dialect.name).toBe(h.dialect.name);
+        expect(db.databases.analytics).toBe(db.analytics);
+        expect(Db.databases).toEqual([s.app, analytics]);
+      }).pipe(Effect.provide(Db.layer({ app: primaryOf(s.app), analytics: primaryOf(analytics) }))),
+    );
+
+    test(
+      "Db.layer connects read replicas",
+      Effect.gen(function* () {
+        const replica = yield* open(s.app);
+        yield* replica.unsafe(`INSERT INTO users (name, email) VALUES ('replica', 'r@x')`);
+        const names = Effect.gen(function* () {
+          const db = yield* Db;
+          yield* db.insert(s.users).values({ name: "Ada", email: "a@x" });
+          return {
+            replica: yield* db.select({ name: s.users.name }).from(s.users),
+            primary: yield* db.app.transaction(db.select({ name: s.users.name }).from(s.users)),
+          };
+        });
+        const live = Db.layer({
+          app: {
+            primary: primaryOf(s.app),
+            replicas: [Layer.succeed(SqlClient.SqlClient, replica)],
+          },
+          analytics: primaryOf(analytics),
+        });
+        expect(yield* names.pipe(Effect.provide(live))).toEqual({
+          replica: [{ name: "replica" }],
+          primary: [{ name: "Ada" }],
+        });
+      }),
+    );
+
+    test(
+      "Db.layerFromEnv shares the environment's SqlClient and its transactions",
+      Effect.gen(function* () {
+        class AppDb extends Client.Service<AppDb>()("test/AppDb", [s.app]) {}
+        const sql = yield* open(s.app);
+        yield* Effect.gen(function* () {
+          const db = yield* AppDb;
+          expect(db.sql).toBe(sql);
+          yield* sql
+            .withTransaction(
+              Effect.gen(function* () {
+                yield* db.insert(s.users).values({ name: "lost", email: "l@x" });
+                return yield* Effect.fail("boom");
+              }),
+            )
+            .pipe(Effect.ignore);
+          expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 0 });
+        }).pipe(
+          Effect.provide(AppDb.layerFromEnv),
+          Effect.provideService(SqlClient.SqlClient, sql),
+        );
+      }),
+    );
+
+    test(
+      "refuses a database named like a client property",
+      Effect.gen(function* () {
+        const select = Database.make("select", { events });
+        const exit = yield* Effect.exit(
+          Client.make(Client.connect(select, { primary: open(select) })),
         );
         expect(exit._tag).toBe("Failure");
       }),

@@ -29,7 +29,9 @@
  *       static readonly layer = Layer.effect(Db, Client.make(app))
  *     }
  */
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { type Connection, ReadFromPrimary } from "./Connection.ts";
@@ -82,8 +84,29 @@ type IsUnion<U, A = U> = U extends unknown ? ([A] extends [U] ? false : true) : 
  * database's `DatabaseClient` (`db.sql`, `db.transaction`, ...).
  */
 export type Client<Dbs extends Database.AnyDatabase> = Builders<Dbs> & {
+  /** @deprecated Use `db.<name>`. */
   readonly databases: { readonly [D in Dbs as D["name"]]: DatabaseClient<D> };
-} & (true extends IsUnion<Dbs> ? {} : DatabaseClient<Dbs>);
+} & { readonly [D in Dbs as D["name"]]: DatabaseClient<D> } & (true extends IsUnion<Dbs>
+    ? {}
+    : DatabaseClient<Dbs>);
+
+/**
+ * Names a database cannot have, because the client already uses them. Its
+ * per-database client would be shadowed: `db.select`, `db.sql`, ...
+ */
+const reservedNames = new Set([
+  "select",
+  "selectDistinct",
+  "insert",
+  "update",
+  "deleteFrom",
+  "databases",
+  "database",
+  "sql",
+  "replicas",
+  "dialect",
+  "transaction",
+]);
 
 // ---------------------------------------------------------------------------
 // Connections
@@ -174,6 +197,10 @@ export const make = <const I extends ReadonlyArray<Input>>(
         ? { database: input, options: {} as ConnectOptions<any, any> }
         : input;
       if (clients[database.name]) throw new Error(`Database "${database.name}" is connected twice`);
+      if (reservedNames.has(database.name))
+        throw new Error(
+          `Database "${database.name}" cannot be connected: its name is already a client property`,
+        );
       const primary = options.primary ? yield* options.primary : yield* SqlClient.SqlClient;
       const replicas = yield* Effect.all(options.replicas ?? []);
       const conn: Connection = {
@@ -195,13 +222,13 @@ export const make = <const I extends ReadonlyArray<Input>>(
         throw new Error(
           found.length === 0
             ? `Table "${name}" is not part of any database of this client`
-            : `Table "${name}" is declared in more than one database; use client.databases.<name>`,
+            : `Table "${name}" is declared in more than one database; use client.<database name>`,
         );
       }
       return connectionOf(found[0]!);
     });
     const single = inputs.length === 1 ? Object.values(clients)[0] : undefined;
-    return { ...single, ...routed, databases: clients } as any;
+    return { ...single, ...routed, ...clients, databases: clients } as any;
   }) as any;
 
 const connectionOf = (client: DatabaseClient<any>): Connection => ({
@@ -213,3 +240,126 @@ const connectionOf = (client: DatabaseClient<any>): Connection => ({
 /** Run `effect` with every read going to the primary (read-your-writes). */
 export const readFromPrimary = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
   Effect.provideService(effect, ReadFromPrimary, true);
+
+// ---------------------------------------------------------------------------
+// Service
+// ---------------------------------------------------------------------------
+
+/** How `Db.layer` reaches one database. */
+export interface DatabaseConfig<E = never, R = never> {
+  /** A layer that provides the primary's `SqlClient`, e.g. `PgClient.layer(...)`. */
+  readonly primary: Layer.Layer<SqlClient.SqlClient, E, R>;
+  /** Read replicas. Reads are spread over them, round robin. */
+  readonly replicas?: ReadonlyArray<Layer.Layer<SqlClient.SqlClient, E, R>>;
+  /** Defaults to the dialect matching the primary's driver. */
+  readonly dialect?: Dialect;
+}
+
+/**
+ * `Db.layer`'s argument: for every declared database, the layer of its
+ * primary, or a `DatabaseConfig` with replicas.
+ */
+export type LayerConfig<Dbs extends Database.AnyDatabase> = {
+  readonly [D in Dbs as D["name"]]:
+    | Layer.Layer<SqlClient.SqlClient, any, any>
+    | DatabaseConfig<any, any>;
+};
+
+type LayersIn<V> =
+  V extends DatabaseConfig<any, any>
+    ? | V["primary"]
+      | (V extends { readonly replicas: ReadonlyArray<infer L extends Layer.Any> } ? L : never)
+    : V extends Layer.Any
+      ? V
+      : never;
+type ConfigLayers<C> = { [K in keyof C]: LayersIn<C[K]> }[keyof C];
+
+/** The static side of a class made with `Client.Service`. */
+export interface ServiceClass<
+  Self,
+  Id extends string,
+  Dbs extends Database.AnyDatabase,
+> extends Context.ServiceClass<Self, Id, Client<Dbs>> {
+  /** The declared databases, in order. The first one is the default. */
+  readonly databases: ReadonlyArray<Dbs>;
+  /**
+   * Connect every declared database from layers, keyed by database name.
+   *
+   * The layer also provides `SqlClient.SqlClient`: the default (first)
+   * database's primary, the same client the builders use for it. So
+   * `sql.withTransaction(...)` from the environment covers builder queries
+   * on that database. A transaction on any other `SqlClient` (another
+   * database's, or one you built yourself) does not; use `db.<name>.transaction`.
+   */
+  layer<const C extends LayerConfig<Dbs>>(
+    config: C & { readonly [K in Exclude<keyof C, Dbs["name"]>]: never },
+  ): Layer.Layer<
+    Self | SqlClient.SqlClient,
+    Layer.Error<ConfigLayers<C>>,
+    Layer.Services<ConfigLayers<C>>
+  >;
+  /**
+   * Connect every declared database to the `SqlClient` already in the
+   * environment, with no replicas. Builders and that `SqlClient` share
+   * transactions.
+   */
+  readonly layerFromEnv: Layer.Layer<Self, never, SqlClient.SqlClient>;
+}
+
+/**
+ * Declare a client service over one or more databases:
+ *
+ *     class Db extends Client.Service<Db>()("app/Db", [app, analytics]) {}
+ *
+ *     const DbLive = Db.layer({
+ *       app: { primary: PgClient.layer(primaryUrl), replicas: [PgClient.layer(replicaUrl)] },
+ *       analytics: PgClient.layer(analyticsUrl),
+ *     })
+ *
+ *     const program = Effect.gen(function* () {
+ *       const db = yield* Db
+ *       yield* db.select().from(users)
+ *       yield* db.app.transaction(effect)
+ *     })
+ *
+ * `Db.layer` also provides `SqlClient.SqlClient` for the first (default)
+ * database, so code written against `effect/sql` and the builders run on
+ * the same client and share its transactions.
+ */
+export const Service =
+  <Self>() =>
+  <const Id extends string, const Dbs extends ReadonlyArray<Database.AnyDatabase>>(
+    id: Id,
+    databases: Dbs,
+  ): ServiceClass<Self, Id, Dbs[number]> => {
+    if (databases.length === 0) throw new Error(`Client.Service "${id}" declares no databases`);
+    const Tag = Context.Service<Self, Client<Dbs[number]>>()(id);
+    const sqlOf = (layer: Layer.Layer<SqlClient.SqlClient, any, any>) =>
+      Effect.map(Layer.build(layer), (context) => Context.get(context, SqlClient.SqlClient));
+    const layer = (config: Record<string, Layer.Any | DatabaseConfig<any, any>>) =>
+      Layer.effectContext(
+        Effect.gen(function* () {
+          const inputs = databases.map((database) => {
+            const entry = config[database.name];
+            if (entry === undefined)
+              throw new Error(
+                `Client.Service "${id}": no connection for database "${database.name}"`,
+              );
+            const options: DatabaseConfig<any, any> = Layer.isLayer(entry)
+              ? { primary: entry as Layer.Layer<SqlClient.SqlClient, any, any> }
+              : (entry as DatabaseConfig<any, any>);
+            return connect(database, {
+              primary: sqlOf(options.primary),
+              replicas: (options.replicas ?? []).map(sqlOf),
+              ...(options.dialect ? { dialect: options.dialect } : {}),
+            });
+          });
+          const client: any = yield* make(...inputs);
+          return Context.make(Tag, client).pipe(
+            Context.add(SqlClient.SqlClient, client[databases[0]!.name].sql),
+          );
+        }),
+      );
+    const layerFromEnv = Layer.effect(Tag, make(...databases) as any);
+    return Object.assign(Tag, { databases, layer, layerFromEnv }) as any;
+  };
