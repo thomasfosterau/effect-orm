@@ -14,6 +14,10 @@ import { type AnyCodec, type ColumnBuilder, custom } from "@thomasfosterau/effec
 import * as Json from "@thomasfosterau/effect-orm/Json";
 import { BigIntFromInt, NumberFromBigInt, SqlInt } from "@thomasfosterau/effect-orm/Expr";
 import type { DomainType, EnumType } from "./Type.ts";
+import type * as Extension from "./Extension.ts";
+import * as Extensions from "./Extensions.ts";
+import * as Pgvector from "./Pgvector.ts";
+import * as Postgis from "./Postgis.ts";
 
 export { custom };
 
@@ -264,7 +268,7 @@ export function numeric(
 }
 
 // ---------------------------------------------------------------------------
-// bytea, tsvector, vector
+// bytea, tsvector
 // ---------------------------------------------------------------------------
 
 const hexBytes = (text: string): Option.Option<Uint8Array> => {
@@ -315,48 +319,97 @@ export const tsvector = () => custom("tsvector", Schema.String, { readAs: "text"
  */
 export const regconfig = () => custom("regconfig", Schema.String, { readAs: "text" });
 
-/** pgvector's text form, `[1,2,3]`. */
-const vectorCodec = (dimensions: number): Schema.Codec<ReadonlyArray<number>, string> =>
-  Schema.String.pipe(
-    Schema.decodeTo(
-      Schema.Array(Schema.Finite).check(
-        Schema.makeFilter(
-          (v) => v.length === dimensions || `Expected a vector of ${dimensions} dimensions`,
-        ),
-      ),
-      SchemaTransformation.transformEffect<ReadonlyArray<number>, string>({
-        decode: (text) => {
-          const values = text
-            .replace(/^\[|\]$/g, "")
-            .split(",")
-            .map(Number);
-          return text.startsWith("[") && values.every(Number.isFinite)
-            ? Effect.succeed(values)
-            : Effect.fail(new SchemaIssue.InvalidValue({ message: "Expected a vector" }, text));
-        },
-        encode: (values) => Effect.succeed(`[${values.join(",")}]`),
-      }),
-    ),
-  );
+// ---------------------------------------------------------------------------
+// Types from extensions. Each column requires its extension of the database
+// its table is declared in, and the migrator creates the extension first.
+// ---------------------------------------------------------------------------
 
 /**
- * A pgvector `vector(dimensions)`, decoded as an array of numbers. The
- * `vector` extension must exist: pass it as `extension`, and the migrator
- * creates it before the table. An `Extension` is then also required of the
- * database the table is declared in (see `Requirement`).
+ * A pgvector `vector(dimensions)`, decoded as an array of numbers. Requires
+ * `Pgvector.extension`; pass `extension` to depend on a moved one
+ * (`Pgvector.extension.with({ schema: "extensions" })`).
  *
- *     embedding: Column.vector({ dimensions: 1536, extension: Extensions.vector })
+ *     embedding: Column.vector({ dimensions: 1536 })
  */
-export const vector = <E extends object = never>(options: {
+export const vector = (options: {
   readonly dimensions: number;
-  readonly extension?: E | undefined;
-}): ColumnBuilder<
-  Requirement.With<Schema.Codec<ReadonlyArray<number>, string>, Requirement.ProvidedBy<E>>
-> =>
-  custom(`vector(${options.dimensions})`, vectorCodec(options.dimensions), {
-    dependsOn: options.extension ? [options.extension] : [],
-    readAs: "text",
-  }) as any;
+  readonly extension?: Extension.Extension<"vector"> | undefined;
+}): ColumnBuilder<Requirement.With<Schema.Codec<ReadonlyArray<number>, string>, "vector">> =>
+  (options.extension ?? Pgvector.extension).type(
+    `vector(${options.dimensions})`,
+    Pgvector.codec(options.dimensions),
+    { readAs: "text" },
+  );
+
+/** A PostGIS `geometry` column (see `Postgis.geometry`). Requires `Postgis.extension`. */
+export const geometry: typeof Postgis.geometry = Postgis.geometry;
+
+/**
+ * A PostGIS `geometry(Point, srid)` column, decoded as `{ x, y }` (see
+ * `Postgis.point`). Requires `Postgis.extension`. Not Postgres's own `point`.
+ */
+export const geometryPoint: typeof Postgis.point = Postgis.point;
+
+/** `citext`: case-insensitive text. Requires `Extensions.citext`. */
+export const citext = (): ColumnBuilder<Requirement.With<typeof Schema.String, "citext">> =>
+  Extensions.citext.type("citext", Schema.String);
+
+const unquote = (text: string) => text.replace(/\\(.)/g, "$1");
+const quote = (text: string) => `"${text.replace(/["\\]/g, "\\$&")}"`;
+const hstorePair = /"((?:[^"\\]|\\.)*)"\s*=>\s*(?:NULL|"((?:[^"\\]|\\.)*)")/g;
+
+/** `hstore`'s text form, `"a"=>"1", "b"=>NULL`. */
+const HstoreFromText: Schema.Codec<
+  Readonly<Record<string, string | null>>,
+  string
+> = Schema.String.pipe(
+  Schema.decodeTo(
+    Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
+    SchemaTransformation.transform({
+      decode: (text) =>
+        Object.fromEntries(
+          [...text.matchAll(hstorePair)].map((m) => [
+            unquote(m[1]!),
+            m[2] === undefined ? null : unquote(m[2]),
+          ]),
+        ),
+      encode: (map) =>
+        Object.entries(map)
+          .map(([k, v]) => `${quote(k)}=>${v === null ? "NULL" : quote(v)}`)
+          .join(", "),
+    }),
+  ),
+);
+
+/** `hstore`: string keys to string (or `null`) values. Requires `Extensions.hstore`. */
+export const hstore = (): ColumnBuilder<Requirement.With<typeof HstoreFromText, "hstore">> =>
+  Extensions.hstore.type("hstore", HstoreFromText, { readAs: "text" });
+
+/** `ltree`: a label path such as `a.b.c`. Requires `Extensions.ltree`. */
+export const ltree = (): ColumnBuilder<Requirement.With<typeof Schema.String, "ltree">> =>
+  Extensions.ltree.type("ltree", Schema.String, { readAs: "text" });
+
+/** `cube`, in its text form such as `(1, 2),(3, 4)`. Requires `Extensions.cube`. */
+export const cube = (): ColumnBuilder<Requirement.With<typeof Schema.String, "cube">> =>
+  Extensions.cube.type("cube", Schema.String, { readAs: "text" });
+
+/** `seg`, in its text form such as `1.5 .. 2`. Requires `Extensions.seg`. */
+export const seg = (): ColumnBuilder<Requirement.With<typeof Schema.String, "seg">> =>
+  Extensions.seg.type("seg", Schema.String, { readAs: "text" });
+
+/** The types of the `isn` extension. */
+export type IsnType = "ean13" | "isbn13" | "ismn13" | "issn13" | "isbn" | "ismn" | "issn" | "upc";
+
+/**
+ * An international standard number (`isbn13`, `ean13`, `upc`...), in its
+ * hyphenated text form. Requires `Extensions.isn`.
+ */
+export const isn = (type: IsnType): ColumnBuilder<Requirement.With<typeof Schema.String, "isn">> =>
+  Extensions.isn.type(type, Schema.String, { readAs: "text" });
+
+/** `lo`: a large object's OID, for the `lo_manage` trigger. Requires `Extensions.lo`. */
+export const lo = (): ColumnBuilder<Requirement.With<typeof SqlInt, "lo">> =>
+  Extensions.lo.type("lo", SqlInt);
 
 /** SQL defaults. */
 export const nowSql = "now()";

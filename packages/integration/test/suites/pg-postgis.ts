@@ -15,7 +15,7 @@ export const postgresPostgis = (h: Harness) => {
   const places = Table.make("places", {
     id: Column.integer().autoIncrement(),
     name: Column.text(),
-    at: postgis.point(4326),
+    at: Column.geometryPoint(4326),
   });
   const app = Database.make("geo", postgis, places);
 
@@ -39,7 +39,7 @@ export const postgresPostgis = (h: Harness) => {
         const near = yield* db
           .select({ name: places.name, at: places.at })
           .from(places)
-          .where(postgis.dwithin(places.at, { x: 151.2093, y: -33.8688 }, 0.5))
+          .where(Postgis.dwithin(places.at, { x: 151.2093, y: -33.8688 }, 0.5))
           .orderBy(asc(places.name));
         expect(near).toEqual([
           { name: "Parramatta", at: { x: 151.0011, y: -33.815 } },

@@ -10,8 +10,8 @@
  *
  *     db.select().from(items).orderBy(Search.cosineDistance(items.embedding, embedding)).limit(10)
  *
- * Trigram functions need the `pg_trgm` extension and distances the `vector`
- * extension: declare them with `Extension.make`.
+ * Trigram functions need `Extensions.pgTrgm` and distances
+ * `Pgvector.extension`: declare them in the database.
  */
 import * as Schema from "effect/Schema";
 import {

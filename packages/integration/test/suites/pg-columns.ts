@@ -6,8 +6,8 @@ import * as BigDecimal from "effect/BigDecimal";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";
-import { Database, eq, SchemaObject, sql, Table } from "@thomasfosterau/effect-orm";
-import { Column, Migrator } from "@thomasfosterau/effect-orm-pg";
+import { Database, eq, sql, Table } from "@thomasfosterau/effect-orm";
+import { Column, Migrator, Pgvector } from "@thomasfosterau/effect-orm-pg";
 import * as Schema from "effect/Schema";
 import { failure, type Harness, rawQuery, setup, test } from "../harness.ts";
 
@@ -133,15 +133,12 @@ export const postgresColumns = (h: Harness) => {
 
     // pgvector is not in PGlite; the CI servers run the pgvector image.
     if (h.name === "postgres") {
-      const pgvector = SchemaObject.raw("vector", {
-        create: "CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public",
-        drop: "DROP EXTENSION IF EXISTS vector",
-      });
+      const pgvector = Pgvector.extension.with({ schema: "public" });
       const items = Table.make("items", {
         id: Column.integer().autoIncrement(),
         embedding: Column.vector({ dimensions: 3, extension: pgvector }),
       });
-      const vectors = Database.make("vectors", { items });
+      const vectors = Database.make("vectors", { pgvector, items });
 
       test(h, "vector columns round-trip, after their extension", () =>
         Effect.gen(function* () {
