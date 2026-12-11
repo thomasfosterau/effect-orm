@@ -1,0 +1,215 @@
+/**
+ * Typed values for well-known SQLite extensions without tables or columns
+ * of their own, so you import them instead of spelling their names:
+ *
+ *     const app = Database.make("app", Extensions.uuid, Extensions.regexp, users)
+ *     Extensions.uuid.with("/opt/sqlite/ext/uuid")
+ *
+ * An extension with tables and columns of its own lives in its own module,
+ * as that module's `extension`: `Fts5`, `Rtree`, `Geopoly`, `MathFunctions`,
+ * `SqliteVec`, `Spellfix1`, `Sqlean`.
+ *
+ * The built-in ones (compiled into `node:sqlite`, D1 and libSQL) load
+ * nothing. The loadable ones are the extensions in SQLite's own source tree
+ * (`ext/misc`), which you compile yourself or get from your distribution:
+ * each loads the library of its name from the system's library path, or
+ * from the path given with `with`.
+ */
+import * as Schema from "effect/Schema";
+import { Dialect, Table } from "@thomasfosterau/effect-orm";
+import {
+  type Aggregate,
+  type Expr,
+  make,
+  type Predicate,
+  raw,
+  SqlBoolean,
+  SqlInt,
+  SqlNumber,
+} from "@thomasfosterau/effect-orm/Expr";
+import * as Extension from "./Extension.ts";
+import {
+  call,
+  list,
+  type NullIf,
+  type Num,
+  type TablesOf,
+  type Text,
+  type TypeOf,
+} from "./internal/fn.ts";
+
+// Built in
+
+/** FTS3 and FTS4 full-text search (`USING fts4(...)`), the predecessors of `Fts5`. */
+export const fts4: Extension.Extension<"fts4"> = Extension.make("fts4");
+/** The `dbstat` virtual table: disk usage per table and index. */
+export const dbstat: Extension.Extension<"dbstat"> = Extension.make("dbstat");
+
+// ext/misc: loadable
+
+/** A source of `generate_series(start, stop, step)` rows, with an integer `value` column. */
+export type Series<A extends string> = Table.Table<
+  A,
+  Table.DerivedColumns<A, { value: number }>,
+  never
+>;
+
+/**
+ * `generate_series(start, stop, step)` as a source named `alias`: the
+ * integers from `start` to `stop`.
+ *
+ *     const n = Extensions.generateSeries(1, 10, 1, "n")
+ *     db.select({ n: n.value }).from(n)
+ */
+export const generateSeries = <const A extends string>(
+  start: number,
+  stop: number,
+  step: number,
+  alias: A,
+): Series<A> =>
+  Table.unsafeMakeDerived(
+    alias,
+    { value: SqlInt },
+    {
+      sqlName: "",
+      source: raw(
+        call("generate_series", [start, stop, step]),
+        ` AS ${Dialect.sqlite.quote(alias)}`,
+      ),
+    },
+  ) as never;
+
+/** `series`: the `generate_series` table-valued function. (Built into the SQLite shell, not the library.) */
+export const series: Extension.Extension<
+  "series",
+  never,
+  { readonly generateSeries: typeof generateSeries }
+> = Extension.make("series", { load: "series", members: () => ({ generateSeries }) });
+
+const uuidFunctions = {
+  /** `uuid()`: a random (version 4) UUID, as text. */
+  uuid: (): Expr<string> => make(call("uuid", []), Schema.String),
+  /** `uuid_str(x)`: a UUID (text or blob) as canonical text; NULL if it isn't one. */
+  uuidStr: <X extends Text | Expr<Uint8Array | null, string>>(
+    x: X,
+  ): Expr<string | null, TablesOf<X>> => make(call("uuid_str", [x]), Schema.NullOr(Schema.String)),
+  /** `uuid_blob(x)`: a UUID as its 16 bytes; NULL if it isn't one. */
+  uuidBlob: <X extends Text | Expr<Uint8Array | null, string>>(
+    x: X,
+  ): Expr<Uint8Array | null, TablesOf<X>> =>
+    make(call("uuid_blob", [x]), Schema.NullOr(Schema.Uint8Array as never)),
+};
+
+/** `uuid`: `uuid()`, `uuid_str` and `uuid_blob`. */
+export const uuid: Extension.Extension<"uuid", never, typeof uuidFunctions> = Extension.make(
+  "uuid",
+  { load: "uuid", members: () => uuidFunctions },
+);
+
+const regexpFunctions = {
+  /** `text REGEXP pattern`: `text` matches the regular expression. */
+  regexp: <T extends Text, P extends Text>(
+    text: T,
+    pattern: P,
+  ): Predicate<TablesOf<T> | TablesOf<P>> =>
+    make(raw(list([text]), " REGEXP ", list([pattern])), SqlBoolean),
+};
+
+/** `regexp`: the `REGEXP` operator. (`Sqlean.regexp` is a fuller alternative.) */
+export const regexp: Extension.Extension<"regexp", never, typeof regexpFunctions> = Extension.make(
+  "regexp",
+  { load: "regexp", members: () => regexpFunctions },
+);
+
+type Agg<X> = Aggregate<number | null, TablesOf<X>>;
+const agg = (node: ReturnType<typeof call>) =>
+  ({ ...make(node, Schema.NullOr(SqlNumber)), propagatesNull: false }) as never;
+
+const percentileFunctions = {
+  /** `median(x)`. */
+  median: <X extends Num>(x: X): Agg<X> => agg(call("median", [x])),
+  /** `percentile(x, p)`, `p` from 0 to 100. */
+  percentile: <X extends Num>(x: X, p: number): Agg<X> => agg(call("percentile", [x, p])),
+  /** `percentile_cont(x, p)`, `p` from 0 to 1: interpolated. */
+  percentileCont: <X extends Num>(x: X, p: number): Agg<X> => agg(call("percentile_cont", [x, p])),
+  /** `percentile_disc(x, p)`, `p` from 0 to 1: one of the values. */
+  percentileDisc: <X extends Num>(x: X, p: number): Agg<X> => agg(call("percentile_disc", [x, p])),
+};
+
+/**
+ * `percentile`: the `median`, `percentile`, `percentile_cont` and
+ * `percentile_disc` aggregates. SQLite 3.51+ compiled with
+ * `SQLITE_ENABLE_PERCENTILE` has them built in: declare
+ * `Extension.make("percentile")` (which loads nothing) and use these
+ * functions as they are.
+ */
+export const percentile: Extension.Extension<"percentile", never, typeof percentileFunctions> =
+  Extension.make("percentile", { load: "percentile", members: () => percentileFunctions });
+
+const decimalFunctions = {
+  /** `decimal(x)`: `x` as exact decimal text. */
+  decimal: <X extends Text | Num>(x: X): Expr<NullIf<TypeOf<X>, string>, TablesOf<X>> =>
+    make(call("decimal", [x]), Schema.NullOr(Schema.String)),
+  /** `decimal_add(a, b)`. */
+  add: <A extends Text, B extends Text>(
+    a: A,
+    b: B,
+  ): Expr<string | null, TablesOf<A> | TablesOf<B>> =>
+    make(call("decimal_add", [a, b]), Schema.NullOr(Schema.String)),
+  /** `decimal_sub(a, b)`. */
+  sub: <A extends Text, B extends Text>(
+    a: A,
+    b: B,
+  ): Expr<string | null, TablesOf<A> | TablesOf<B>> =>
+    make(call("decimal_sub", [a, b]), Schema.NullOr(Schema.String)),
+  /** `decimal_mul(a, b)`. */
+  mul: <A extends Text, B extends Text>(
+    a: A,
+    b: B,
+  ): Expr<string | null, TablesOf<A> | TablesOf<B>> =>
+    make(call("decimal_mul", [a, b]), Schema.NullOr(Schema.String)),
+  /** `decimal_cmp(a, b)`: -1, 0 or 1. */
+  cmp: <A extends Text, B extends Text>(
+    a: A,
+    b: B,
+  ): Expr<number | null, TablesOf<A> | TablesOf<B>> =>
+    make(call("decimal_cmp", [a, b]), Schema.NullOr(SqlInt)),
+  /** `decimal_sum(x)`: an exact sum. */
+  sum: <X extends Text>(x: X): Aggregate<string | null, TablesOf<X>> =>
+    ({
+      ...make(call("decimal_sum", [x]), Schema.NullOr(Schema.String)),
+      propagatesNull: false,
+    }) as never,
+};
+
+/** `decimal`: exact decimal arithmetic on text. */
+export const decimal: Extension.Extension<"decimal", never, typeof decimalFunctions> =
+  Extension.make("decimal", { load: "decimal", members: () => decimalFunctions });
+
+const sha3Functions = {
+  /** `sha3(x, bits)`: the SHA-3 hash (224, 256, 384 or 512 bits; 256 by default). */
+  sha3: <X extends Text | Expr<Uint8Array | null, string>>(
+    x: X,
+    bits: 224 | 256 | 384 | 512 = 256,
+  ): Expr<Uint8Array | null, TablesOf<X>> =>
+    make(call("sha3", [x, bits]), Schema.NullOr(Schema.Uint8Array as never)),
+};
+
+/** `sha3` (library `shathree`): the `sha3` function. */
+export const sha3: Extension.Extension<"sha3", never, typeof sha3Functions> = Extension.make(
+  "sha3",
+  { load: "shathree", members: () => sha3Functions },
+);
+
+/** `csv`: the `csv` virtual table, over a CSV file or text. */
+export const csv: Extension.Extension<"csv"> = Extension.make("csv", { load: "csv" });
+/** `fileio`: `readfile`, `writefile` and the `fsdir` table. */
+export const fileio: Extension.Extension<"fileio"> = Extension.make("fileio", { load: "fileio" });
+/** `closure`: the `transitive_closure` virtual table, for trees stored as parent links. */
+export const closure: Extension.Extension<"closure"> = Extension.make("closure", {
+  load: "closure",
+});
+/** `zipfile`: read and write ZIP archives as tables. */
+export const zipfile: Extension.Extension<"zipfile"> = Extension.make("zipfile", {
+  load: "zipfile",
+});

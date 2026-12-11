@@ -403,7 +403,8 @@ It handles these kinds of object:
 | Functions, including trigger functions          | `Function.make` / `.trigger`         | –                              | yes                     |
 | Enum types                                      | `Type.enum`                          | –                              | yes                     |
 | Domains                                         | `Type.domain`                        | –                              | yes                     |
-| Extensions, and columns of their types          | `Extension.make` / `ext.type(...)`   | –                              | yes                     |
+| Extensions, and columns of their types          | `Extension.make` / `ext.type(...)`   | loaded per connection          | yes                     |
+| Virtual tables (FTS5, R*Tree, vec0...)          | `Fts5.table`, `VirtualTable.make`... | yes                            | –                       |
 | Anything else (policies, sequences, grants...)  | `SchemaObject.raw({ create, drop })` | yes                            | yes                     |
 
 How it works:
@@ -665,6 +666,23 @@ Database.make("app", postgis, places); // ok
 
 `Table.Requirements<typeof places>` is `"postgis"`. For a need the column types don't show, such as a default or check that calls an extension's function, add it with `Table.requires(table, extension)`; for an index whose method or operator class comes from an extension, pass `requires: [trgm]` to `Index.make`. Either way the extension is also created before the table or index. `Postgis` has `point` and `geometry` columns and `dwithin`, `distance`, `makePoint` and `asText`.
 
+### SQLite extensions
+
+SQLite extensions are typed values too, declared in `Database.make` and type checked the same way. Built-in ones (FTS5, R*Tree, Geopoly, the math functions) load nothing; loadable ones (sqlite-vec, sqlean, spellfix1, SQLite's `ext/misc`) are loaded into the connection by `layer({ filename, extensions: [app] })` and by the migrator. Each brings its virtual tables and typed functions:
+
+```ts
+const fts5 = Fts5.extension;
+const postsSearch = fts5.table("posts_search", { title: Column.text() }, { content: posts });
+const app = Database.make("app", fts5, posts, postsSearch);
+
+db.select({ id: postsSearch.rowid })
+  .from(postsSearch)
+  .where(fts5.match(postsSearch, Fts5.terms(input)))
+  .orderBy(fts5.rank(postsSearch));
+```
+
+See [docs/sqlite-extensions.md](docs/sqlite-extensions.md) for FTS5, R*Tree, Geopoly, math functions, sqlite-vec, spellfix1, sqlean and the rest.
+
 ## Subqueries, raw SQL and row locks
 
 A query is also a subquery. A correlated one names the enclosing query's tables with `correlate`, and can't be run on its own:
@@ -862,7 +880,7 @@ packages/core     @thomasfosterau/effect-orm: dialect-neutral, depends on effect
   src/Migration.ts    the migration engine: ordering, dependents, state table
   src/MigrationFiles.ts migration folders: generate, check, baseline, custom
   src/Cli.ts          the effect-orm command and defineConfig
-packages/sqlite   @thomasfosterau/effect-orm-sqlite: SQLite columns, triggers, migrator, driver (@effect/sql-sqlite-node)
+packages/sqlite   @thomasfosterau/effect-orm-sqlite: SQLite columns, triggers, extensions and virtual tables, migrator, driver (@effect/sql-sqlite-node)
 packages/pg       @thomasfosterau/effect-orm-pg: Postgres columns, enum/domain types, functions, triggers, roles and grants, migrator
                   (tests run on PGlite; use @effect/sql-pg or any Postgres SqlClient in production)
 packages/alchemy  @thomasfosterau/effect-orm-alchemy: the EffectOrm.Schema resource (migration files) and

@@ -20,10 +20,15 @@
  *     const plan = yield* Migrator.plan(app)     // or look first: plan.statements
  */
 import type * as MigrationFiles from "@thomasfosterau/effect-orm/MigrationFiles";
+import { SqliteClient } from "@effect/sql-sqlite-node";
 import * as Effect from "effect/Effect";
-import { Dialect, Migration, type Snapshot } from "@thomasfosterau/effect-orm";
+import * as Option from "effect/Option";
+import type { SqlError } from "effect/sql/SqlError";
+import { type Database, Dialect, Migration, type Snapshot } from "@thomasfosterau/effect-orm";
 import { columnDefinition, createTable, quote } from "./Ddl.ts";
+import * as Extension from "./Extension.ts";
 import type { TriggerDefinition } from "./Trigger.ts";
+import type { VirtualTableDefinition } from "./VirtualTable.ts";
 
 /** Whether SQLite's `ADD COLUMN` can add this column in place. */
 const canAddInPlace = (col: Snapshot.ColumnSnapshot) =>
@@ -88,6 +93,52 @@ const trigger: Migration.KindRenderer = {
   drop: (o) => [`DROP TRIGGER IF EXISTS ${quote(o.name)}`],
 };
 
+// Extensions are loaded per connection, not created: nothing to render.
+const extension: Migration.KindRenderer = { create: () => [], drop: () => [] };
+
+const createVirtual = (o: Snapshot.ObjectSnapshot): Array<string> => {
+  const d = o.definition as VirtualTableDefinition;
+  return [
+    `CREATE VIRTUAL TABLE ${quote(o.name)} USING ${d.module}(${d.args.join(", ")})`,
+    ...d.after,
+  ];
+};
+
+const dropVirtual = (o: Snapshot.ObjectSnapshot): Array<string> => [
+  ...(o.definition as VirtualTableDefinition).drop,
+  `DROP TABLE IF EXISTS ${quote(o.name)}`,
+];
+
+const virtualTable: Migration.KindRenderer = {
+  create: createVirtual,
+  drop: dropVirtual,
+  // A changed virtual table is recreated, keeping its rows.
+  replace: (before, after) => {
+    const b = before.definition as VirtualTableDefinition;
+    const a = after.definition as VirtualTableDefinition;
+    const name = quote(after.name);
+    if (a.copy === "none") return undefined;
+    if (a.copy === "rebuild") {
+      // Its `after` statements index the other table's rows again.
+      return [...dropVirtual(before), ...createVirtual(after)];
+    }
+    const shared = a.columns.filter((c) => b.columns.includes(c)).map(quote);
+    const rowid = a.rowid && b.rowid;
+    const copy = quote(`__copy_${after.name}`);
+    const from = [...(rowid ? [`rowid AS "__rowid"`] : []), ...shared].join(", ");
+    const into = [...(rowid ? ["rowid"] : []), ...shared].join(", ");
+    const back = [...(rowid ? [`"__rowid"`] : []), ...shared].join(", ");
+    if (into === "") return undefined;
+    return [
+      `CREATE TABLE ${copy} AS SELECT ${from} FROM ${quote(before.name)}`,
+      ...dropVirtual(before),
+      ...createVirtual(after),
+      `INSERT INTO ${name} (${into}) SELECT ${back} FROM ${copy}`,
+      `DROP TABLE ${copy}`,
+    ];
+  },
+};
+
 export const renderer: Migration.Renderer = {
   dialect: Dialect.sqlite,
   table: {
@@ -95,7 +146,7 @@ export const renderer: Migration.Renderer = {
     drop: (t) => [`DROP TABLE ${quote(t.name)}`],
     alter: alterTable,
   },
-  kinds: { trigger },
+  kinds: { trigger, extension, virtual_table: virtualTable },
 };
 
 const migrator = Migration.make({
@@ -126,7 +177,26 @@ const migrator = Migration.make({
     }),
 });
 
-export const { plan, apply, baseline, history } = migrator;
+/**
+ * Load the database's loadable extensions first, when the client can load
+ * them (`SqliteClient` of `@effect/sql-sqlite-node`), so its virtual tables
+ * can be created.
+ */
+const withExtensions = <A, E, R>(
+  database: Database.AnyDatabase,
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | SqlError, R> =>
+  Effect.flatMap(Effect.serviceOption(SqliteClient.SqliteClient), (client) =>
+    Option.isSome(client)
+      ? Effect.andThen(Extension.loadInto(client.value, database), effect)
+      : effect,
+  );
+
+export const { plan, baseline, history } = migrator;
+
+/** Migrate to the declaration, after loading its loadable extensions. */
+export const apply: typeof migrator.apply = (database, options) =>
+  withExtensions(database, migrator.apply(database, options)) as never;
 export const stateTable = Migration.stateTable;
 
 /** SQLite for migration files and the `effect-orm` command. */
