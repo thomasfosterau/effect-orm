@@ -1,0 +1,123 @@
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
+import { describe, expect, it } from "vite-plus/test";
+import { Client, Constraint, Database, eq, gte, Table } from "@thomasfosterau/effect-orm";
+import { Column, layer, Migrator } from "../src/index.ts";
+
+const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql.unsafe("PRAGMA foreign_keys = ON");
+      return yield* effect;
+    }).pipe(Effect.provide(layer({ filename: ":memory:" }))),
+  );
+
+const failed = <A, E extends { readonly _tag: string }, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(
+    Effect.flip,
+    Effect.map((e) => e._tag),
+  );
+
+const versionColumns = () => ({
+  id: Column.integer(),
+  version: Column.integer(),
+  words: Column.integer().default(0),
+});
+
+const versions = Table.make("versions", versionColumns(), (t) => [
+  Constraint.primaryKey({ columns: [t.id, t.version] }),
+  Constraint.check("versions_words_check", gte(t.words, 0)),
+]);
+
+const links = Table.make(
+  "links",
+  {
+    versionId: Column.integer().named("version_id"),
+    version: Column.integer(),
+    url: Column.text(),
+  },
+  (t) => [
+    Constraint.unique().on(t.versionId, t.version, t.url),
+    Constraint.foreignKey({
+      columns: [t.versionId, t.version],
+      foreignColumns: [versions.id, versions.version],
+      onDelete: "cascade",
+    }),
+  ],
+);
+
+const app = Database.make("app", { links, versions });
+
+describe("SQLite constraints", () => {
+  it("creates and enforces table-level constraints", () =>
+    run(
+      Effect.gen(function* () {
+        const plan = yield* Migrator.apply(app);
+        expect(plan.statements).toEqual([
+          `CREATE TABLE "versions" (
+  "id" INTEGER NOT NULL,
+  "version" INTEGER NOT NULL,
+  "words" INTEGER NOT NULL DEFAULT 0,
+  CONSTRAINT "versions_pkey" PRIMARY KEY ("id", "version"),
+  CONSTRAINT "versions_words_check" CHECK ("words" >= 0)
+)`,
+          `CREATE TABLE "links" (
+  "version_id" INTEGER NOT NULL,
+  "version" INTEGER NOT NULL,
+  "url" TEXT NOT NULL,
+  CONSTRAINT "links_version_id_version_url_key" UNIQUE ("version_id", "version", "url"),
+  CONSTRAINT "links_version_id_version_fkey" FOREIGN KEY ("version_id", "version") REFERENCES "versions"("id", "version") ON DELETE CASCADE
+)`,
+        ]);
+        const db = yield* Client.make(app);
+        yield* db.insert(versions).values({ id: 1, version: 1 });
+        yield* db.insert(links).values({ versionId: 1, version: 1, url: "a" });
+        expect(yield* failed(db.insert(versions).values({ id: 1, version: 1 }))).toBe("SqlError");
+        expect(yield* failed(db.insert(versions).values({ id: 2, version: 1, words: -1 }))).toBe(
+          "SqlError",
+        );
+        expect(yield* failed(db.insert(links).values({ versionId: 1, version: 1, url: "a" }))).toBe(
+          "SqlError",
+        );
+        expect(yield* failed(db.insert(links).values({ versionId: 1, version: 2, url: "b" }))).toBe(
+          "SqlError",
+        );
+        yield* db.deleteFrom(versions).where(eq(versions.id, 1));
+        expect(yield* db.select().from(links)).toEqual([]);
+      }),
+    ));
+
+  it("rebuilds the table when a constraint changes, keeping its rows", () =>
+    run(
+      Effect.gen(function* () {
+        yield* Migrator.apply(app);
+        const db = yield* Client.make(app);
+        yield* db.insert(versions).values({ id: 1, version: 1, words: 3 });
+        const versions2 = Table.make("versions", versionColumns(), (t) => [
+          Constraint.primaryKey({ columns: [t.id, t.version] }),
+          Constraint.check("versions_words_check", gte(t.words, 1)),
+        ]);
+        const v2 = Database.make("app", { links, versions: versions2 });
+        const plan = yield* Migrator.apply(v2);
+        expect(plan.statements).toContain(`ALTER TABLE "__new_versions" RENAME TO "versions"`);
+        const db2 = yield* Client.make(v2);
+        expect(yield* db2.select({ words: versions2.words }).from(versions2)).toEqual([
+          { words: 3 },
+        ]);
+        expect(yield* failed(db2.insert(versions2).values({ id: 2, version: 1 }))).toBe("SqlError");
+        expect((yield* Migrator.apply(v2)).changes).toEqual([]);
+      }),
+    ));
+
+  it("refuses NULLS NOT DISTINCT", () =>
+    run(
+      Effect.gen(function* () {
+        const t = Table.make("t", { a: Column.integer().nullable() }, (t) => [
+          Constraint.unique().on(t.a).nullsNotDistinct(),
+        ]);
+        const error = yield* Migrator.apply(Database.make("x", { t })).pipe(Effect.flip);
+        expect(error._tag).toBe("UnsupportedChangeError");
+      }),
+    ));
+});
