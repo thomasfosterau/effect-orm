@@ -534,7 +534,7 @@ export const select = (h: Harness) => {
       }),
     );
 
-    seeded("first() is an Option, one() fails with NotFoundError", (db, s) =>
+    seeded("first() is an Option, one() fails with NoSuchElementError", (db, s) =>
       Effect.gen(function* () {
         const q = db.select({ name: s.users.name }).from(s.users).orderBy(desc(s.users.id));
         expect(yield* q.first()).toEqual(Option.some({ name: "Dee" }));
@@ -542,7 +542,7 @@ export const select = (h: Harness) => {
         const none = q.where(eq(s.users.id, 999));
         expect(yield* none.first()).toEqual(Option.none());
         const err = yield* failure(none.one());
-        expect(err._tag).toBe("NotFoundError");
+        expect(err._tag).toBe("NoSuchElementError");
       }),
     );
 
