@@ -250,6 +250,21 @@ const renderFragment = (
     })
     .join("");
 
+/**
+ * A compiled statement as plain SQL, its parameters encoded and inlined as
+ * literals: for statements that live inside DDL (view queries, function
+ * bodies). Embedded Effect fragments must have no parameters of their own.
+ */
+export const inlineSql = (compiled: Compiled, dialect: Dialect): string =>
+  splitSlots(
+    compiled,
+    (t) => t,
+    (slot) =>
+      slot._tag === "Param"
+        ? dialect.literal(Schema.encodeUnknownSync(slot.encoder)(slot.value))
+        : renderFragment(dialect, slot.fragment, (v) => dialect.literal(v), true),
+  ).join("");
+
 export class Compiler {
   readonly slots: Array<Slot> = [];
   /** With `inline`, parameters are encoded and rendered as literals (for views). */

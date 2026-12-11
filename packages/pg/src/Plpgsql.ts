@@ -1,0 +1,727 @@
+/**
+ * Typed PL/pgSQL bodies, for `Function.make` and `Function.trigger`.
+ *
+ * A body is a block of statements, and statements are values: control flow
+ * is combinators, variables come from `declare`, and queries built with
+ * `Query.unbound` are statements too (a SELECT on its own is `PERFORM`ed).
+ *
+ *     const q = Query.unbound
+ *
+ *     const audit = Function.trigger("posts_audit", { table: posts, events: ["INSERT", "UPDATE"] }, (t) =>
+ *       Plpgsql.block([
+ *         Plpgsql.onEvent(t, {
+ *           INSERT: ({ NEW }) => [q.insert(postLog).values({ postId: NEW.id, action: "created" })],
+ *           UPDATE: ({ NEW, OLD }) => [
+ *             Plpgsql.if(ne(NEW.title, OLD.title), [
+ *               q.insert(postLog).values({ postId: NEW.id, action: "renamed" }),
+ *             ]),
+ *           ],
+ *         }),
+ *         Plpgsql.return(null),
+ *       ]))
+ *
+ *     const reserve = Function.make("reserve", {
+ *       args: { item: Column.integer(), wanted: Column.integer() },
+ *       returns: Column.integer(),
+ *     }, ({ item, wanted }) =>
+ *       Plpgsql.block({ declare: { onHand: Column.integer().nullable() } }, ({ onHand }) => [
+ *         Plpgsql.into(q.select({ n: stock.quantity }).from(stock).where(eq(stock.itemId, item)), { n: onHand }),
+ *         Plpgsql.if(lt(onHand, wanted), [Plpgsql.raise.exception`only ${onHand} left`.with({ errcode: "P0001" })]),
+ *         Plpgsql.return(wanted),
+ *       ]))
+ *
+ * Each statement carries the type it returns (`Plpgsql.return(x)` is a
+ * `Statement<typeof x>`), so the block's return type is checked against the
+ * function's `returns`.
+ *
+ * Variables and arguments are written qualified (`"_b1"."total"`,
+ * `"reserve"."item"`), and bodies start with `#variable_conflict use_column`,
+ * so a variable never collides with a column of the same name inside a
+ * query. (In `Plpgsql.raw` SQL, qualify variables too: a bare name that is
+ * also a column means the column.)
+ */
+import type * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { Dialect, Expr, Query, type Table } from "@thomasfosterau/effect-orm";
+import type { AnyCodec } from "@thomasfosterau/effect-orm/Column";
+import * as Function from "./Function.ts";
+
+// ---------------------------------------------------------------------------
+// Statements
+// ---------------------------------------------------------------------------
+
+export const StatementTypeId: unique symbol = Symbol.for("effect-orm-pg/Plpgsql/Statement");
+export type StatementTypeId = typeof StatementTypeId;
+
+interface RenderContext {
+  readonly dialect: Dialect.Dialect;
+  readonly expr: (node: Expr.Node) => string;
+  readonly sources: Set<string>;
+}
+
+/** A PL/pgSQL statement. `R` is what it returns, if it is (or holds) a `RETURN`. */
+export interface Statement<out R = never> {
+  readonly [StatementTypeId]: {
+    readonly R: (_: never) => R;
+    /** Its lines, without indentation. */
+    readonly render: (ctx: RenderContext) => ReadonlyArray<string>;
+  };
+}
+
+/** Anything a statement list holds: statements, and queries from `Query.unbound`. */
+export type Stmt = Statement<unknown> | Query.Embeddable;
+
+/** The union of what the statements in a list return. */
+export type ResultOf<S> = S extends Statement<infer R> ? R : never;
+
+type Results<S extends ReadonlyArray<Stmt>> = ResultOf<S[number]>;
+
+const statement = <R = never>(
+  render: (ctx: RenderContext) => ReadonlyArray<string>,
+): Statement<R> => ({ [StatementTypeId]: { R: undefined as never, render } });
+
+export const isStatement = (u: unknown): u is Statement<unknown> =>
+  typeof u === "object" && u !== null && StatementTypeId in u;
+
+const indent = (lines: ReadonlyArray<string>): Array<string> => lines.map((l) => `  ${l}`);
+
+const embed = (ctx: RenderContext, q: Query.Embeddable): Query.Embedded => {
+  const e = q[Query.EmbedId]();
+  for (const s of e.sources) ctx.sources.add(s);
+  return e;
+};
+
+const performSql = (sql: string): string =>
+  sql.startsWith("SELECT ")
+    ? `PERFORM ${sql.slice("SELECT ".length)}`
+    : `PERFORM * FROM (${sql}) AS "_"`;
+
+const renderStmt = (ctx: RenderContext, s: Stmt): ReadonlyArray<string> => {
+  if (isStatement(s)) return s[StatementTypeId].render(ctx);
+  const e = embed(ctx, s);
+  const sql = e.sql(ctx.dialect);
+  return [`${e.kind === "select" ? performSql(sql) : sql};`];
+};
+
+const renderList = (ctx: RenderContext, list: ReadonlyArray<Stmt>): Array<string> =>
+  list.length === 0 ? ["NULL;"] : list.flatMap((s) => renderStmt(ctx, s));
+
+/** Bare values become literals encoded with `schema`; expressions are inlined. */
+const operand = (value: unknown, schema: AnyCodec): Expr.Node =>
+  Expr.isExpr(value) ? value.node : Expr.param(value, schema);
+
+const literalOf = (value: string | number | boolean | bigint | null): Expr.Node =>
+  Expr.param(value, Schema.Unknown as AnyCodec);
+
+// ---------------------------------------------------------------------------
+// Names: labels and loop variables
+// ---------------------------------------------------------------------------
+
+// Labels are made unique while statements are built, then renumbered in the
+// order they appear when the body renders, so the SQL does not depend on how
+// many bodies were built before this one.
+// Labels are `_b1`, `_b2`..., loop records `_r1`, `_r2`...
+let nextToken = 0;
+const token = (kind: "b" | "r" = "b") => `\u0001${kind}${nextToken++}\u0001`;
+// oxlint-disable-next-line no-control-regex -- the tokens are made of control characters
+const TOKEN = /\u0001([br])\d+\u0001/g;
+
+const renumber = (text: string): string => {
+  const names = new Map<string, string>();
+  const counts = { b: 0, r: 0 };
+  return text.replace(TOKEN, (t, kind: "b" | "r") => {
+    let n = names.get(t);
+    if (n === undefined) names.set(t, (n = `_${kind}${++counts[kind]}`));
+    return n;
+  });
+};
+
+const LABEL = /^[a-z_][a-z0-9_]*$/;
+const checkLabel = (label: string | undefined) => {
+  if (label !== undefined && !LABEL.test(label))
+    throw new Error(`Invalid PL/pgSQL label ${JSON.stringify(label)}: use [a-z_][a-z0-9_]*`);
+  return label;
+};
+
+// ---------------------------------------------------------------------------
+// Blocks
+// ---------------------------------------------------------------------------
+
+/** Variables, by name, typed by column builders. A NOT NULL variable needs a default. */
+export type Declarations = { readonly [name: string]: Function.AnyBuilder };
+
+type CheckDeclarations<D extends Declarations> = {
+  readonly [K in keyof D]: D[K] extends { readonly _NotNull: true; readonly _HasDefault: false }
+    ? "A NOT NULL variable needs a default: add .default(...) or .nullable()"
+    : D[K];
+};
+
+export type Variables<D extends Declarations> = {
+  readonly [K in keyof D]: Function.Var<Function.TypeOf<D[K]>>;
+};
+
+/**
+ * Exception handlers, by condition: a condition name (`unique_violation`,
+ * `others`...), several joined with ` or `, or a five-character SQLSTATE.
+ * Inside, `sqlstate` and `sqlerrm` describe the error.
+ */
+export type Handlers = { readonly [condition: string]: ReadonlyArray<Stmt> };
+
+export interface BlockOptions<D extends Declarations, H extends Handlers> {
+  readonly declare?: D & CheckDeclarations<D>;
+  readonly exception?: H;
+  /** A label, to `exit` the block or qualify its variables yourself. */
+  readonly label?: string;
+}
+
+/** A block: the body of a function, or a statement inside one. */
+export interface Block<out R> extends Statement<R>, Function.Body<R> {}
+
+const SQLSTATE = /^(?=.*\d)[0-9A-Z]{5}$/;
+const CONDITION = /^[a-z_]+$/;
+
+const renderCondition = (dialect: Dialect.Dialect, condition: string): string =>
+  condition
+    .split(/\s+or\s+/i)
+    .map((c) => {
+      if (SQLSTATE.test(c)) return `SQLSTATE ${dialect.literal(c)}`;
+      if (CONDITION.test(c)) return c;
+      throw new Error(`Invalid exception condition ${JSON.stringify(c)}`);
+    })
+    .join(" OR ");
+
+const makeBlock = <R>(
+  label: string | undefined,
+  declarations: ReadonlyArray<readonly [string, Function.AnyBuilder]>,
+  body: ReadonlyArray<Stmt>,
+  handlers: Handlers | undefined,
+): Block<R> => {
+  const render = (ctx: RenderContext, top: boolean): ReadonlyArray<string> => {
+    const lines: Array<string> = [];
+    if (label !== undefined) lines.push(`<<${label}>>`);
+    if (declarations.length) {
+      lines.push("DECLARE");
+      for (const [name, b] of declarations) {
+        const d = b.config.defaultValue
+          ? ctx.dialect.literal(
+              Schema.encodeUnknownSync(b.config.notNull ? b.schema : Schema.NullOr(b.schema))(
+                b.config.defaultValue.value,
+              ),
+            )
+          : b.config.defaultSql;
+        const notNull = b.config.notNull && d !== undefined ? " NOT NULL" : "";
+        lines.push(
+          `  ${ctx.dialect.quote(name)} ${b.config.sqlType}${notNull}${d === undefined ? "" : ` := ${d}`};`,
+        );
+      }
+    }
+    lines.push("BEGIN", ...indent(renderList(ctx, body)));
+    if (handlers && Object.keys(handlers).length) {
+      lines.push("EXCEPTION");
+      for (const [condition, list] of Object.entries(handlers))
+        lines.push(
+          `  WHEN ${renderCondition(ctx.dialect, condition)} THEN`,
+          ...indent(indent(renderList(ctx, list))),
+        );
+    }
+    lines.push(top ? "END" : label !== undefined ? `END ${label};` : "END;");
+    return lines;
+  };
+  const renderTop = (dialect: Dialect.Dialect) => {
+    const ctx = context(dialect);
+    // Arguments and variables are always written qualified, so a bare name
+    // in a query is a column: `use_column` stops it clashing with one.
+    const lines = ["#variable_conflict use_column", ...render(ctx, true)];
+    return { text: renumber(lines.join("\n")), sources: ctx.sources };
+  };
+  return {
+    [StatementTypeId]: { R: undefined as never, render: (ctx) => render(ctx, false) },
+    [Function.BodyTypeId]: { R: undefined as never },
+    language: "plpgsql",
+    render: (dialect) => renderTop(dialect).text,
+    sources: () => [...renderTop(Dialect.postgres).sources],
+  };
+};
+
+const context = (dialect: Dialect.Dialect): RenderContext => {
+  const sources = new Set<string>();
+  return {
+    dialect,
+    sources,
+    expr: (node) => {
+      Expr.subquerySources(node, sources);
+      return new Dialect.Compiler(dialect, true).node(node);
+    },
+  };
+};
+
+/**
+ * A block of statements: a function body, or a nested block.
+ *
+ *     Plpgsql.block([Plpgsql.assign(NEW.updatedAt, now()), Plpgsql.return(NEW)])
+ *
+ *     Plpgsql.block({ declare: { total: Column.integer().default(0) } }, ({ total }) => [...])
+ *
+ *     Plpgsql.block({ exception: { unique_violation: [Plpgsql.return(false)] } }, () => [...])
+ */
+export function block<const S extends ReadonlyArray<Stmt>>(statements: S): Block<Results<S>>;
+export function block<
+  const D extends Declarations = {},
+  const H extends Handlers = {},
+  const S extends ReadonlyArray<Stmt> = [],
+>(
+  options: BlockOptions<D, H>,
+  body: (variables: Variables<D>) => S,
+): Block<Results<S> | Results<H[keyof H]>>;
+export function block(
+  first: ReadonlyArray<Stmt> | BlockOptions<Declarations, Handlers>,
+  body?: (variables: Variables<Declarations>) => ReadonlyArray<Stmt>,
+): Block<unknown> {
+  if (Array.isArray(first))
+    return makeBlock(undefined, [], first as ReadonlyArray<Stmt>, undefined);
+  const options = first as BlockOptions<Declarations, Handlers>;
+  const declarations = Object.entries(options.declare ?? {}) as Array<
+    [string, Function.AnyBuilder]
+  >;
+  const label = checkLabel(options.label) ?? (declarations.length ? token() : undefined);
+  const vars = Object.fromEntries(
+    declarations.map(([name, b]) => [
+      name,
+      Function.makeVar(
+        Expr.raw(Expr.identifier(label!), ".", Expr.identifier(name)),
+        b.config.notNull ? b.schema : (Schema.NullOr(b.schema) as unknown as AnyCodec),
+      ),
+    ]),
+  );
+  return makeBlock(label, declarations, body!(vars as any), options.exception);
+}
+
+// ---------------------------------------------------------------------------
+// Assignment, RETURN, PERFORM, raw
+// ---------------------------------------------------------------------------
+
+/** `target := value`. The target is a variable or a field of `NEW`. */
+export const assign = <T>(
+  target: Function.Var<T>,
+  value: Expr.Expr<NoInfer<T>> | NoInfer<T>,
+): Statement =>
+  statement((ctx) => [`${ctx.expr(target.node)} := ${ctx.expr(operand(value, target.schema))};`]);
+
+function return_(): Statement<void>;
+function return_(value: null): Statement<null>;
+function return_<T extends Table.AnyTable>(row: Function.RowRef<T>): Statement<Function.RowRef<T>>;
+function return_<T>(value: Expr.Expr<T>): Statement<T>;
+function return_<const T extends string | number | boolean | bigint>(
+  value: T,
+): Statement<
+  T extends string ? string : T extends number ? number : T extends boolean ? boolean : bigint
+>;
+function return_(value?: unknown): Statement<unknown> {
+  return statement((ctx) => {
+    if (value === undefined) return ["RETURN;"];
+    if (Function.isRowRef(value)) return [`RETURN ${ctx.expr(value[Function.RowRefTypeId].node)};`];
+    if (Expr.isExpr(value)) return [`RETURN ${ctx.expr(value.node)};`];
+    return [`RETURN ${ctx.expr(literalOf(value as string))};`];
+  });
+}
+
+/** `PERFORM`: run a query or evaluate an expression, discarding the result. Sets `found`. */
+export const perform = (value: Expr.AnyExpr | Query.Embeddable): Statement =>
+  statement((ctx) => {
+    if (Expr.isExpr(value)) return [`PERFORM ${ctx.expr(value.node)};`];
+    const e = embed(ctx, value);
+    const sql = e.sql(ctx.dialect);
+    return [`${e.kind === "select" ? performSql(sql) : sql};`];
+  });
+
+/** A statement written as SQL: text, or `sql\`...\`` with typed interpolations. */
+export const raw = (value: string | Expr.AnyExpr): Statement =>
+  statement((ctx) => {
+    const text = typeof value === "string" ? value : ctx.expr(value.node);
+    return [text.trimEnd().endsWith(";") ? text.trim() : `${text.trim()};`];
+  });
+
+// ---------------------------------------------------------------------------
+// Queries into variables, and loops over their rows
+// ---------------------------------------------------------------------------
+
+type QueryRow<Q> = Q extends { asEffect(): Effect.Effect<ReadonlyArray<infer R>, any, any> }
+  ? R
+  : never;
+
+/** A query whose expressions read only tables it has. */
+type Runnable<Q> =
+  Q extends Effect.Effect<any, any, infer R>
+    ? [R] extends [never]
+      ? unknown
+      : "This query reads a table that is not in it."
+    : unknown;
+
+type Targets<Row> = { readonly [K in keyof Row]: Function.Writable<Row[K]> };
+
+/**
+ * `query INTO target, ...`: the first row's fields, by name, into variables
+ * (or fields of `NEW`) whose types hold them. `strict` fails unless the
+ * query returns exactly one row. Sets `found`.
+ *
+ *     Plpgsql.into(q.select({ n: count() }).from(comments).where(...), { n: total })
+ *     Plpgsql.into(q.insert(posts).values({...}).returning({ id: posts.id }), { id: newId })
+ */
+export const into = <Q extends Query.Embeddable>(
+  query: Q & Runnable<Q>,
+  targets: Targets<QueryRow<Q>>,
+  options?: { readonly strict?: boolean },
+): Statement =>
+  statement((ctx) => {
+    const e = embed(ctx, query);
+    const t = targets as unknown as Readonly<Record<string, Expr.AnyExpr>>;
+    const missing = e.fields.filter(([k]) => !t[k]).map(([k]) => k);
+    if (missing.length) throw new Error(`Plpgsql.into: no target for ${missing.join(", ")}`);
+    const list = e.fields.map(([k]) => ctx.expr(t[k]!.node)).join(", ");
+    return [`${e.sql(ctx.dialect)} INTO ${options?.strict ? "STRICT " : ""}${list};`];
+  });
+
+/** The fields of a row in a `forEach` loop. */
+export type LoopRow<Row> = { readonly [K in keyof Row]: Expr.Expr<Row[K]> };
+
+export interface LoopOptions {
+  /** A label, for `exit` / `continue` of an outer loop. */
+  readonly label?: string;
+}
+
+const loopLabel = (label: string | undefined) => checkLabel(label) ?? token();
+
+const renderLoop = (
+  ctx: RenderContext,
+  label: string | undefined,
+  head: string,
+  body: ReadonlyArray<Stmt>,
+): ReadonlyArray<string> => [
+  ...(label !== undefined ? [`<<${label}>>`] : []),
+  `${head}LOOP`,
+  ...indent(renderList(ctx, body)),
+  label !== undefined ? `END LOOP ${label};` : "END LOOP;",
+];
+
+/**
+ * `FOR row IN query LOOP ... END LOOP`, with the row's fields typed from
+ * the query's selection.
+ */
+export const forEach = <Q extends Query.Embeddable, const S extends ReadonlyArray<Stmt>>(
+  query: Q & Runnable<Q>,
+  body: (row: LoopRow<QueryRow<Q>>) => S,
+  options?: LoopOptions,
+): Statement<Results<S>> => {
+  const e = query[Query.EmbedId]();
+  const record = token("r");
+  const row = Object.fromEntries(
+    e.fields.map(([key, codec]) => [
+      key,
+      Expr.make(Expr.raw(Expr.identifier(record), ".", Expr.identifier(key)), codec),
+    ]),
+  );
+  const list = body(row as any);
+  const label = checkLabel(options?.label);
+  return statement((ctx) => {
+    const sql = embed(ctx, query).sql(ctx.dialect);
+    const name = ctx.dialect.quote(record);
+    return [
+      "DECLARE",
+      `  ${name} record;`,
+      "BEGIN",
+      ...indent(renderLoop(ctx, label, `FOR ${name} IN ${sql} `, list)),
+      "END;",
+    ];
+  });
+};
+
+/**
+ * An integer `FOR` loop: `FOR i IN from..to [BY by] LOOP`, or downwards with
+ * `reverse` (then `from` is the larger bound).
+ */
+function for_<const S extends ReadonlyArray<Stmt>>(
+  range: {
+    readonly from: number | Expr.Expr<number>;
+    readonly to: number | Expr.Expr<number>;
+    readonly by?: number | Expr.Expr<number>;
+    readonly reverse?: boolean;
+  } & LoopOptions,
+  body: (i: Expr.Expr<number>) => S,
+): Statement<Results<S>> {
+  const label = loopLabel(range.label);
+  const i = Expr.make<number>(
+    Expr.raw(Expr.identifier(label), ".", Expr.identifier("i")),
+    Expr.SqlInt as AnyCodec,
+  );
+  const list = body(i);
+  const bound = (v: number | Expr.Expr<number>) => operand(v, Schema.Number as AnyCodec);
+  return statement((ctx) =>
+    renderLoop(
+      ctx,
+      label,
+      `FOR "i" IN ${range.reverse ? "REVERSE " : ""}${ctx.expr(bound(range.from))}..${ctx.expr(bound(range.to))}${
+        range.by === undefined ? "" : ` BY ${ctx.expr(bound(range.by))}`
+      } `,
+      list,
+    ),
+  );
+}
+
+/** `LOOP ... END LOOP`: until an `exit` (or `return`). */
+export const loop = <const S extends ReadonlyArray<Stmt>>(
+  body: S,
+  options?: LoopOptions,
+): Statement<Results<S>> => {
+  const label = checkLabel(options?.label);
+  return statement((ctx) => renderLoop(ctx, label, "", body));
+};
+
+/** `WHILE condition LOOP ... END LOOP`. */
+function while_<const S extends ReadonlyArray<Stmt>>(
+  condition: Expr.Predicate,
+  body: S,
+  options?: LoopOptions,
+): Statement<Results<S>> {
+  const label = checkLabel(options?.label);
+  return statement((ctx) => renderLoop(ctx, label, `WHILE ${ctx.expr(condition.node)} `, body));
+}
+
+const jump =
+  (keyword: "EXIT" | "CONTINUE") =>
+  (options?: { readonly when?: Expr.Predicate; readonly label?: string }): Statement => {
+    const label = checkLabel(options?.label);
+    return statement((ctx) => [
+      `${keyword}${label ? ` ${label}` : ""}${options?.when ? ` WHEN ${ctx.expr(options.when.node)}` : ""};`,
+    ]);
+  };
+
+/** `EXIT [label] [WHEN condition]`: leave a loop (or a labelled block). */
+export const exit = jump("EXIT");
+const continue_ = jump("CONTINUE");
+
+// ---------------------------------------------------------------------------
+// IF and CASE
+// ---------------------------------------------------------------------------
+
+export interface If<out R> extends Statement<R> {
+  readonly elsif: <const S extends ReadonlyArray<Stmt>>(
+    condition: Expr.Predicate,
+    then: S,
+  ) => If<R | Results<S>>;
+  readonly else: <const S extends ReadonlyArray<Stmt>>(otherwise: S) => Statement<R | Results<S>>;
+}
+
+const makeIf = (
+  branches: ReadonlyArray<readonly [Expr.Node, ReadonlyArray<Stmt>]>,
+  otherwise: ReadonlyArray<Stmt> | undefined,
+): If<any> => {
+  const s = statement((ctx) => {
+    const lines: Array<string> = [];
+    branches.forEach(([cond, list], i) => {
+      lines.push(
+        `${i === 0 ? "IF" : "ELSIF"} ${ctx.expr(cond)} THEN`,
+        ...indent(renderList(ctx, list)),
+      );
+    });
+    if (otherwise) lines.push("ELSE", ...indent(renderList(ctx, otherwise)));
+    lines.push("END IF;");
+    return lines;
+  });
+  return {
+    ...s,
+    elsif: (condition, then) => makeIf([...branches, [condition.node, then]], undefined),
+    else: (list) => makeIf(branches, list),
+  };
+};
+
+/** `IF condition THEN ... [ELSIF ...] [ELSE ...] END IF`. A NULL condition is false. */
+function if_<const S extends ReadonlyArray<Stmt>>(
+  condition: Expr.Predicate,
+  then: S,
+): If<Results<S>> {
+  return makeIf([[condition.node, then]], undefined);
+}
+
+export interface Case<T, out R> extends Statement<R> {
+  readonly when: <const S extends ReadonlyArray<Stmt>>(
+    value: NoInfer<T> | ReadonlyArray<NoInfer<T>>,
+    then: S,
+  ) => Case<T, R | Results<S>>;
+  readonly else: <const S extends ReadonlyArray<Stmt>>(otherwise: S) => Statement<R | Results<S>>;
+}
+
+const makeCase = (
+  subject: Expr.AnyExpr,
+  whens: ReadonlyArray<readonly [ReadonlyArray<unknown>, ReadonlyArray<Stmt>]>,
+  otherwise: ReadonlyArray<Stmt> | undefined,
+): Case<any, any> => {
+  const s = statement((ctx) => [
+    `CASE ${ctx.expr(subject.node)}`,
+    ...whens.flatMap(([values, list]) => [
+      `  WHEN ${values.map((v) => ctx.expr(Expr.bindTo(subject, v))).join(", ")} THEN`,
+      ...indent(indent(renderList(ctx, list))),
+    ]),
+    ...(otherwise ? ["  ELSE", ...indent(indent(renderList(ctx, otherwise)))] : []),
+    "END CASE;",
+  ]);
+  return {
+    ...s,
+    when: (value, then) =>
+      makeCase(subject, [...whens, [Array.isArray(value) ? value : [value], then]], otherwise),
+    else: (list) => makeCase(subject, whens, list),
+  };
+};
+
+/**
+ * `CASE subject WHEN value THEN ... END CASE`. Without `else`, a value no
+ * branch matches raises `case_not_found`.
+ */
+function case_<T>(subject: Expr.Expr<T>): Case<T, never> {
+  return makeCase(subject, [], undefined) as Case<T, never>;
+}
+
+// ---------------------------------------------------------------------------
+// Triggers: narrowing by event
+// ---------------------------------------------------------------------------
+
+type EventHandlers<
+  T extends Table.AnyTable,
+  E extends Function.TriggerEvent,
+  F extends Function.ForEach,
+> = {
+  readonly [K in E]?: (ctx: Function.TriggerContext<T, K, F>) => ReadonlyArray<Stmt>;
+};
+
+type HandlerResults<H> = {
+  [K in keyof H]: H[K] extends (ctx: any) => infer S
+    ? S extends ReadonlyArray<Stmt>
+      ? Results<S>
+      : never
+    : never;
+}[keyof H];
+
+/**
+ * `IF TG_OP = 'INSERT' THEN ... ELSIF TG_OP = 'UPDATE' THEN ...`, with each
+ * branch's `NEW` and `OLD` typed for its event.
+ */
+export const onEvent = <
+  T extends Table.AnyTable,
+  E extends Function.TriggerEvent,
+  F extends Function.ForEach,
+  const H extends EventHandlers<T, E, F>,
+>(
+  ctx: Function.TriggerContext<T, E, F>,
+  handlers: H,
+): Statement<HandlerResults<H>> => {
+  const branches = Object.entries(handlers).map(([event, f]) => {
+    const list = (f as (ctx: unknown) => ReadonlyArray<Stmt>)(Function.narrow(ctx, event as E));
+    return [Expr.raw("TG_OP = ", literalOf(event)), list] as const;
+  });
+  return makeIf(branches, undefined) as Statement<any>;
+};
+
+// ---------------------------------------------------------------------------
+// RAISE
+// ---------------------------------------------------------------------------
+
+export type Level = "debug" | "log" | "info" | "notice" | "warning" | "exception";
+
+export interface RaiseOptions {
+  /** A condition name (`unique_violation`) or a SQLSTATE (`P0001`). */
+  readonly errcode?: string;
+  readonly detail?: string | Expr.Expr<string | null>;
+  readonly hint?: string | Expr.Expr<string | null>;
+  readonly column?: string | Expr.Expr<string | null>;
+  readonly constraint?: string | Expr.Expr<string | null>;
+  readonly table?: string | Expr.Expr<string | null>;
+  readonly schema?: string | Expr.Expr<string | null>;
+}
+
+export interface Raise extends Statement {
+  /** `USING ERRCODE = ..., DETAIL = ..., HINT = ...`. */
+  readonly with: (options: RaiseOptions) => Raise;
+}
+
+const makeRaise = (
+  level: Level,
+  format: string,
+  args: ReadonlyArray<unknown>,
+  options: RaiseOptions,
+): Raise => {
+  const s = statement((ctx) => {
+    const using = Object.entries(options)
+      .filter(([, v]) => v !== undefined)
+      .map(([k, v]) => `${k.toUpperCase()} = ${ctx.expr(operand(v, Schema.String as AnyCodec))}`);
+    const params = args
+      .map((a) => `, ${ctx.expr(operand(a, Schema.Unknown as AnyCodec))}`)
+      .join("");
+    return [
+      `RAISE ${level.toUpperCase()} ${ctx.dialect.literal(format)}${params}${using.length ? ` USING ${using.join(", ")}` : ""};`,
+    ];
+  });
+  return { ...s, with: (more) => makeRaise(level, format, args, { ...options, ...more }) };
+};
+
+/** A message: a string, or a template whose interpolations become `%` parameters. */
+export interface RaiseAt {
+  (message: string): Raise;
+  (
+    strings: TemplateStringsArray,
+    ...values: ReadonlyArray<Expr.AnyExpr | string | number | boolean>
+  ): Raise;
+}
+
+const raiseAt =
+  (level: Level): RaiseAt =>
+  (message: string | TemplateStringsArray, ...values: ReadonlyArray<unknown>) => {
+    if (typeof message === "string") return makeRaise(level, message.replace(/%/g, "%%"), [], {});
+    const format = message.map((s) => s.replace(/%/g, "%%")).join("%");
+    return makeRaise(level, format, values, {});
+  };
+
+/**
+ * `RAISE level 'message %', value`. `raise.exception` aborts the statement
+ * (the error reaches the client as an `SqlError`, or `exception` handlers).
+ *
+ *     Plpgsql.raise.exception`post ${NEW.id} is locked`.with({ errcode: "P0001", hint: "unlock it first" })
+ */
+export const raise: { readonly [L in Level]: RaiseAt } = {
+  debug: raiseAt("debug"),
+  log: raiseAt("log"),
+  info: raiseAt("info"),
+  notice: raiseAt("notice"),
+  warning: raiseAt("warning"),
+  exception: raiseAt("exception"),
+};
+
+/** Re-raise the error being handled, in an `exception` handler. */
+export const reraise: Statement = statement(() => ["RAISE;"]);
+
+// ---------------------------------------------------------------------------
+// Special variables
+// ---------------------------------------------------------------------------
+
+/** `FOUND`: whether the last query (or `into`, `perform`) affected or returned a row. */
+export const found: Expr.Expr<boolean> = Expr.make(Expr.raw("FOUND"), Expr.SqlBoolean);
+/** `SQLSTATE` of the error, in an `exception` handler. */
+export const sqlstate: Expr.Expr<string> = Expr.make(
+  Expr.raw("SQLSTATE"),
+  Schema.String as AnyCodec,
+);
+/** `SQLERRM`, the error's message, in an `exception` handler. */
+export const sqlerrm: Expr.Expr<string> = Expr.make(Expr.raw("SQLERRM"), Schema.String as AnyCodec);
+
+/** `GET DIAGNOSTICS target = ROW_COUNT`: the rows the last query processed. */
+export const rowCount = (target: Function.Writable<number>): Statement =>
+  statement((ctx) => [
+    `GET DIAGNOSTICS ${ctx.expr((target as unknown as Expr.AnyExpr).node)} = ROW_COUNT;`,
+  ]);
+
+export {
+  case_ as case,
+  continue_ as continue,
+  for_ as for,
+  if_ as if,
+  return_ as return,
+  while_ as while,
+};

@@ -1,0 +1,206 @@
+/**
+ * Type-level tests for typed functions and PL/pgSQL bodies (issue #83),
+ * checked by `vp check` (the runtime body is empty).
+ */
+import * as Schema from "effect/Schema";
+import { describe, expectTypeOf, it } from "vite-plus/test";
+import { eq, Query, sql, Table } from "@thomasfosterau/effect-orm";
+import type { Expr } from "@thomasfosterau/effect-orm/Expr";
+import { Column, Function, Plpgsql, Trigger } from "@thomasfosterau/effect-orm-pg";
+import {
+  Column as SqliteColumn,
+  Trigger as SqliteTrigger,
+} from "@thomasfosterau/effect-orm-sqlite";
+
+const q = Query.unbound;
+
+const posts = Table.make("posts", {
+  id: Column.integer().primaryKey(),
+  title: Column.text(),
+  body: Column.text().nullable(),
+});
+const comments = Table.make("comments", {
+  id: Column.integer().primaryKey(),
+  postId: Column.integer().named("post_id"),
+});
+
+/** Type assertions only: the bodies are type-checked but never run. */
+const check = (_name: string, _body: () => void): void => {};
+
+describe("function types", () => {
+  it("compiles", () => {});
+});
+
+export const functionTypeTests = () => {
+  check("arguments are typed expressions, calls are typed expressions", () => {
+    const f = Function.make(
+      "f",
+      { args: { a: Column.integer(), b: Column.text().nullable() }, returns: Column.text() },
+      ({ a, b }) => {
+        expectTypeOf(a).toEqualTypeOf<Expr<number>>();
+        expectTypeOf(b).toEqualTypeOf<Expr<string | null>>();
+        return Plpgsql.block([Plpgsql.return("x")]);
+      },
+    );
+    expectTypeOf(f({ a: posts.id, b: null })).toEqualTypeOf<Expr<string, "posts">>();
+    expectTypeOf(f({ a: 1, b: "x" })).toEqualTypeOf<Expr<string, never>>();
+    // @ts-expect-error a is a number
+    f({ a: "1", b: null });
+    // @ts-expect-error b is required
+    f({ a: 1 });
+    // @ts-expect-error body is a string | null, not a number
+    f({ a: 1, b: posts.id });
+  });
+
+  check("arguments with a default are optional", () => {
+    const f = Function.make(
+      "f",
+      { args: { a: Column.integer().default(1) }, returns: Column.integer() },
+      ({ a }) => Function.sql(a),
+    );
+    expectTypeOf(f()).toEqualTypeOf<Expr<number, never>>();
+    expectTypeOf(f({ a: 2 })).toEqualTypeOf<Expr<number, never>>();
+  });
+
+  check("a body's RETURN is checked against `returns`", () => {
+    Function.make("ok", { returns: Column.integer() }, () =>
+      Plpgsql.block([
+        Plpgsql.if(eq(sql`1`.as(Schema.Int), 1), [Plpgsql.return(1)]),
+        Plpgsql.return(2),
+      ]),
+    );
+    // @ts-expect-error returns a string from an integer function
+    Function.make("bad", { returns: Column.integer() }, () => Plpgsql.block([Plpgsql.return("x")]));
+    Function.make("bad2", { returns: Column.integer() }, () =>
+      // @ts-expect-error a nested RETURN counts too
+      Plpgsql.block([Plpgsql.if(eq(sql`1`.as(Schema.Int), 1), [Plpgsql.return("x")])]),
+    );
+    // A nullable return type takes NULL; a NOT NULL one does not.
+    Function.make("n", { returns: Column.integer().nullable() }, () =>
+      Plpgsql.block([Plpgsql.return(null)]),
+    );
+    // @ts-expect-error integer is NOT NULL
+    Function.make("nn", { returns: Column.integer() }, () => Plpgsql.block([Plpgsql.return(null)]));
+  });
+
+  check("variables need a default unless nullable, and assignments are typed", () => {
+    Plpgsql.block(
+      { declare: { n: Column.integer().default(0), s: Column.text().nullable() } },
+      ({ n, s }) => {
+        expectTypeOf(n).toEqualTypeOf<Function.Var<number>>();
+        expectTypeOf(s).toEqualTypeOf<Function.Var<string | null>>();
+        return [
+          Plpgsql.assign(n, 1),
+          Plpgsql.assign(s, null),
+          // @ts-expect-error n is NOT NULL
+          Plpgsql.assign(n, null),
+          // @ts-expect-error n is a number
+          Plpgsql.assign(n, "1"),
+        ];
+      },
+    );
+    // @ts-expect-error a NOT NULL variable without a default
+    Plpgsql.block({ declare: { n: Column.integer() } }, () => []);
+  });
+
+  check("INTO targets must hold the selected fields", () => {
+    Plpgsql.block(
+      { declare: { n: Column.integer().nullable(), t: Column.text().nullable() } },
+      ({ n, t }) => [
+        Plpgsql.into(q.select({ id: posts.id, title: posts.title }).from(posts), {
+          id: n,
+          title: t,
+        }),
+        // @ts-expect-error title is a string, n holds numbers
+        Plpgsql.into(q.select({ title: posts.title }).from(posts), { title: n }),
+        // @ts-expect-error every field needs a target
+        Plpgsql.into(q.select({ id: posts.id, title: posts.title }).from(posts), { id: n }),
+      ],
+    );
+  });
+
+  check("loop rows are typed from the query", () => {
+    Plpgsql.forEach(q.select({ id: posts.id, body: posts.body }).from(posts), (row) => {
+      expectTypeOf(row.id).toEqualTypeOf<Expr<number>>();
+      expectTypeOf(row.body).toEqualTypeOf<Expr<string | null>>();
+      return [];
+    });
+  });
+
+  check("NEW and OLD exist only for the events that have them", () => {
+    Function.trigger("t1", { table: posts, events: ["INSERT", "UPDATE"] }, (t) => {
+      expectTypeOf(t.NEW.title).toEqualTypeOf<Function.Var<string>>();
+      // @ts-expect-error INSERT has no OLD
+      void t.OLD;
+      return Plpgsql.block([Plpgsql.return(t.NEW)]);
+    });
+    Function.trigger("t2", { table: posts, events: ["DELETE"] }, (t) => {
+      expectTypeOf(t.OLD.title).toEqualTypeOf<Expr<string>>();
+      // @ts-expect-error DELETE has no NEW
+      void t.NEW;
+      return Plpgsql.block([Plpgsql.return(t.OLD)]);
+    });
+    Function.trigger("t3", { table: posts, events: ["INSERT", "DELETE"] }, (t) =>
+      Plpgsql.block([
+        Plpgsql.onEvent(t, {
+          INSERT: ({ NEW }) => [Plpgsql.assign(NEW.body, "new")],
+          DELETE: ({ OLD }) => [q.insert(comments).values({ id: OLD.id, postId: OLD.id })],
+        }),
+        Plpgsql.return(null),
+      ]),
+    );
+    Function.trigger(
+      "t4",
+      { table: posts, events: ["INSERT"], forEach: "STATEMENT" },
+      // @ts-expect-error statement-level triggers have no NEW
+      (t) => Plpgsql.block([Plpgsql.return(t.NEW)]),
+    );
+    Function.trigger("t5", { table: posts, events: ["UPDATE"] }, ({ NEW, OLD }) =>
+      Plpgsql.block([
+        // @ts-expect-error OLD is read only
+        Plpgsql.assign(OLD.title, "x"),
+        Plpgsql.return(NEW),
+      ]),
+    );
+    // @ts-expect-error a trigger returns a row or NULL
+    Function.trigger("t6", { table: posts, events: ["UPDATE"] }, () =>
+      Plpgsql.block([Plpgsql.return(1)]),
+    );
+  });
+
+  check("a typed trigger function is attached to its table and events only", () => {
+    const fn = Function.trigger("t", { table: posts, events: ["INSERT", "UPDATE"] }, ({ NEW }) =>
+      Plpgsql.block([Plpgsql.return(NEW)]),
+    );
+    Trigger.make("ok", { table: posts, timing: "BEFORE", events: ["UPDATE"], function: fn });
+    // @ts-expect-error written for posts
+    Trigger.make("other", { table: comments, timing: "BEFORE", events: ["UPDATE"], function: fn });
+    // @ts-expect-error not written for DELETE
+    Trigger.make("del", { table: posts, timing: "BEFORE", events: ["DELETE"], function: fn });
+  });
+
+  check("SQLite typed triggers", () => {
+    const users = Table.make("users", {
+      id: SqliteColumn.integer().autoIncrement(),
+      name: SqliteColumn.text(),
+    });
+    SqliteTrigger.make(
+      "u",
+      {
+        table: users,
+        timing: "AFTER",
+        event: { update: [users.name] },
+        when: ({ NEW, OLD }) => eq(NEW.name, OLD.name),
+      },
+      ({ NEW }) => {
+        expectTypeOf(NEW.name).toEqualTypeOf<Expr<string>>();
+        return [];
+      },
+    );
+    SqliteTrigger.make("i", { table: users, timing: "AFTER", event: "INSERT" }, (ctx) => {
+      // @ts-expect-error INSERT has no OLD
+      void ctx.OLD;
+      return [];
+    });
+  });
+};

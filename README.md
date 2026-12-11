@@ -263,6 +263,78 @@ yield * db.insert(posts).values({ authorId: 1, title: "Hello" }); // titles re-r
 - **Which `Reactivity`.** The one in `Client.make`'s environment, so `Reactivity.invalidate` and `sql.reactive` on the same service work with the builders. Without one, clients over the same primary `SqlClient` share a private one.
 - `.reactiveMailbox()` gives the results as a scoped `Queue` instead of a `Stream`.
 
+## Functions and triggers
+
+Postgres functions are declared in two layers. The declaration is `CREATE FUNCTION` without a language: typed arguments and return type (column builders), volatility, `strict`, `security`, `parallel`, `cost`, `set`. The body is pluggable: `Function.sql(...)` for a SQL function, `Plpgsql.block(...)` for PL/pgSQL. A typed function is callable in queries, with named arguments.
+
+```ts
+import { Column, Function, Plpgsql, Trigger } from "@thomasfosterau/effect-orm-pg";
+const q = Query.unbound; // query builders bound to no database, for bodies
+
+const slugify = Function.make(
+  "slugify",
+  { args: { input: Column.text() }, returns: Column.text(), volatility: "immutable", strict: true },
+  ({ input }) =>
+    Function.sql(sql`lower(regexp_replace(${input}, '[^a-z0-9]+', '-', 'g'))`.as(Schema.String)),
+);
+db.select({ slug: slugify({ input: posts.title }) }).from(posts); // Expr<string, "posts">
+
+const reserve = Function.make(
+  "reserve",
+  {
+    args: { item: Column.integer(), wanted: Column.integer().default(1) },
+    returns: Column.integer(),
+  },
+  ({ item, wanted }) =>
+    Plpgsql.block({ declare: { quantity: Column.integer().nullable() } }, ({ quantity }) => [
+      Plpgsql.into(
+        q.select({ quantity: stock.quantity }).from(stock).where(eq(stock.itemId, item)),
+        { quantity },
+      ),
+      Plpgsql.if(isNull(quantity), [
+        Plpgsql.raise.exception`no stock for item ${item}`.with({ errcode: "P0002" }),
+      ]).elsif(lt(quantity, wanted), [Plpgsql.return(0)]),
+      q
+        .update(stock)
+        .set({ quantity: sql`${stock.quantity} - ${wanted}`.as(Schema.Int) })
+        .where(eq(stock.itemId, item)),
+      Plpgsql.return(wanted), // checked against `returns`
+    ]),
+);
+```
+
+Trigger functions get the trigger's table as typed `NEW` and `OLD`: `NEW` exists when every event has one (INSERT, UPDATE), `OLD` likewise (UPDATE, DELETE), and `Plpgsql.onEvent` narrows by `TG_OP`. Declare the function and its trigger together, or separately: `Trigger.make` then checks the function was written for that table and those events.
+
+```ts
+const touch = Trigger.make(
+  "posts_touch",
+  {
+    table: posts,
+    timing: "BEFORE",
+    events: ["UPDATE"],
+    when: ({ NEW, OLD }) => ne(NEW.title, OLD.title),
+  },
+  ({ NEW }) => Plpgsql.block([Plpgsql.assign(NEW.updatedAt, now), Plpgsql.return(NEW)]),
+);
+
+const audit = Function.trigger(
+  "posts_audit",
+  { table: posts, events: ["INSERT", "UPDATE", "DELETE"] },
+  (t) =>
+    Plpgsql.block([
+      Plpgsql.onEvent(t, {
+        INSERT: ({ NEW }) => [q.insert(postLog).values({ postId: NEW.id, action: "created" })],
+        DELETE: ({ OLD }) => [q.insert(postLog).values({ postId: OLD.id, action: "deleted" })],
+      }),
+      Plpgsql.return(null),
+    ]),
+);
+```
+
+The statements: `assign`, `if` / `elsif` / `else`, `case`, `loop`, `while`, `for` (integer range), `forEach(query, (row) => ...)` (rows typed from the selection), `exit` / `continue`, `return`, `perform`, `into` (from a select or `returning`), `raise.<level>` with `errcode` / `detail` / `hint`, nested `block`s with `declare` and `exception` handlers, `rowCount`, `found`, and `raw` as the escape hatch. Queries from `Query.unbound` are statements too; a bare select is `PERFORM`ed. Arguments and variables are written qualified (`"reserve"."item"`, `"_b1"."quantity"`) and bodies start with `#variable_conflict use_column`, so a variable never clashes with a column of the same name. The tables a body uses become dependencies, created first.
+
+SQLite triggers take the same kind of typed body: statements from `Query.unbound` over typed `NEW` / `OLD`, a typed `when`, and `Trigger.raise("abort", message, { when })`.
+
 ## Migrations: tables, views, types, functions, triggers
 
 `Migrator.apply(database)` brings a database up to its declaration. Each dialect package has its own `Migrator`, and both share the engine in core (`Migration`).
@@ -276,7 +348,7 @@ It handles these kinds of object:
 | Materialized views, with `refresh`              | `MaterializedView.make`              | –                              | yes                     |
 | Indexes: unique, partial, expressions, ordering | `Index.make`, `Index.key`            | yes                            | yes                     |
 | Index methods, operator classes, `WITH`         | `Index.make(..., { using, with })`   | –                              | yes                     |
-| Triggers                                        | `Trigger.make`                       | statements in the trigger body | runs a trigger function |
+| Triggers, typed or as SQL text                  | `Trigger.make`                       | statements in the trigger body | runs a trigger function |
 | Functions, including trigger functions          | `Function.make` / `.trigger`         | –                              | yes                     |
 | Enum types                                      | `Type.enum`                          | –                              | yes                     |
 | Domains                                         | `Type.domain`                        | –                              | yes                     |
