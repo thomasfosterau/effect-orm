@@ -435,6 +435,29 @@ db.select({ name: users.name, views: top.views })
   .innerJoin(top, eq(top.authorId, users.id));
 ```
 
+Selects combine with `union`, `unionAll`, `intersect` and `except` (methods or functions, left to right, fields matched by name), and the result is a query and a subquery in turn. A correlated subquery in a join needs a lateral join (Postgres):
+
+```ts
+const people = union(
+  db.select({ name: users.name }).from(users),
+  db.select({ name: authors.name }).from(authors),
+).orderBy("name");
+
+const recent = db
+  .select({ body: comments.body })
+  .from(comments)
+  .correlate(posts)
+  .where(eq(comments.postId, posts.id))
+  .orderBy(desc(comments.id))
+  .limit(3)
+  .as("recent");
+db.select({ title: posts.title, body: recent.body }).from(posts).crossJoinLateral(recent);
+
+db.selectDistinctOn([versions.docId], { id: versions.docId, v: versions.version })
+  .from(versions)
+  .orderBy(versions.docId, desc(versions.version));
+```
+
 The `sql` tag takes trusted fragments: `sql.raw(text)`, `sql.identifier(name)`, `sql.join(fragments, separator)` and `sql.empty()`; `.mapWith(schema)` is Drizzle's name for `.as(schema)`. On Postgres, `.for("update" | "no key update" | "share" | "key share", { noWait, skipLocked, of })` locks the rows a select reads, and always runs on the primary.
 
 ## Streaming selects
