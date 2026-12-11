@@ -56,6 +56,6 @@ export const make = <T extends Table.AnyTable>(
         ...(options.when ? { when: options.when } : {}),
         body: typeof options.body === "string" ? [options.body] : options.body,
       };
-      return { dependsOn: [ctx.relationKey(m.sqlName)], definition };
+      return { dependsOn: [ctx.relationKey(Table.qualifiedName(options.table))], definition };
     },
   });

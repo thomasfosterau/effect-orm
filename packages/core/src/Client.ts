@@ -165,13 +165,13 @@ const builders = (route: (table: Table.AnyTable) => Connection): Builders<any> =
 
 const databaseClient = (database: Database.AnyDatabase, conn: Connection): DatabaseClient<any> => {
   const names = new Set(
-    (Object.values(database.tables) as ReadonlyArray<Table.AnyTable>).map(
-      (t) => Table.meta(t).sqlName,
+    (Object.values(database.tables) as ReadonlyArray<Table.AnyTable>).map((t) =>
+      Table.qualifiedName(t),
     ),
   );
   return {
     ...builders((table) => {
-      const name = Table.meta(table).sqlName;
+      const name = Table.qualifiedName(table);
       if (!names.has(name))
         throw new Error(`Table "${name}" is not part of database "${database.name}"`);
       return conn;
@@ -210,12 +210,12 @@ export const make = <const I extends ReadonlyArray<Input>>(
       const client = databaseClient(database, conn);
       clients[database.name] = client;
       for (const t of Object.values(database.tables) as ReadonlyArray<Table.AnyTable>) {
-        const name = Table.meta(t).sqlName;
+        const name = Table.qualifiedName(t);
         owners.set(name, [...(owners.get(name) ?? []), client]);
       }
     }
     const routed = builders((table) => {
-      const name = Table.meta(table).sqlName;
+      const name = Table.qualifiedName(table);
       const found = owners.get(name) ?? [];
       if (found.length !== 1) {
         throw new Error(

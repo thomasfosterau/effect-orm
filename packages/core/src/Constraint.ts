@@ -35,6 +35,7 @@ export type TypeId = typeof TypeId;
 export interface KeyColumn {
   readonly _tag: "Column";
   readonly table: string;
+  readonly namespace?: string | undefined;
   readonly name: string;
   readonly codec: AnyCodec;
 }
@@ -187,7 +188,11 @@ export type ConstraintSnapshot =
       readonly type: "foreignKey";
       readonly name: string;
       readonly columns: ReadonlyArray<string>;
-      readonly references: { readonly table: string; readonly columns: ReadonlyArray<string> };
+      readonly references: {
+        readonly table: string;
+        readonly namespace?: string;
+        readonly columns: ReadonlyArray<string>;
+      };
       readonly onDelete?: ReferentialAction;
       readonly onUpdate?: ReferentialAction;
     };
@@ -256,11 +261,16 @@ export const snapshot = (
         );
       }
       const target = foreign[0]!.table;
+      const namespace = foreign[0]!.namespace;
       return {
         type: "foreignKey",
         name: constraint.name ?? defaultName(sqlName, "foreignKey", columns),
         columns,
-        references: { table: target, columns: columnNames(target, label, foreign) },
+        references: {
+          table: target,
+          ...(namespace !== undefined ? { namespace } : {}),
+          columns: columnNames(target, label, foreign),
+        },
         ...(constraint.onDelete ? { onDelete: constraint.onDelete } : {}),
         ...(constraint.onUpdate ? { onUpdate: constraint.onUpdate } : {}),
       };
