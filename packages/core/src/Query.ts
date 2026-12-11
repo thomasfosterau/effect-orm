@@ -37,6 +37,8 @@ import {
   type EncodeError,
   executeDecoded,
   executeRaw,
+  type Operation,
+  type Target,
   NotFoundError,
   toFragment,
   type QueryError,
@@ -238,7 +240,7 @@ const preview = (compiled: Compiled): SqlPreview => ({
 export class ReturningQuery<Row> extends Effectable.Class<ReadonlyArray<Row>, QueryError, never> {
   constructor(
     private readonly conn: Connection,
-    private readonly operation: string,
+    private readonly target: Target,
     private readonly compileWith: (plan: Plan) => (dialect: Dialect) => Compiled,
     private readonly makePlan: (aliasFor?: (path: ReadonlyArray<string>) => string) => Plan,
   ) {
@@ -248,7 +250,7 @@ export class ReturningQuery<Row> extends Effectable.Class<ReadonlyArray<Row>, Qu
     const plan = this.makePlan();
     return executeDecoded(
       this.conn,
-      this.operation,
+      this.target,
       this.compileWith(plan),
       plan.prepare,
       plan.schema,
@@ -319,6 +321,19 @@ interface Lock {
   readonly of: ReadonlyArray<string>;
   readonly wait: "" | " NOWAIT" | " SKIP LOCKED";
 }
+
+/** A select's span target: its table or view, unless it joins or reads a derived table. */
+const selectTarget = (s: SelectState): Target => {
+  const name = Table.meta(s.from).sqlName;
+  return s.joins.length === 0 && name !== ""
+    ? { operation: "SELECT", collection: name }
+    : { operation: "SELECT" };
+};
+
+const mutationTarget = (operation: Operation, table: Table.AnyTable): Target => ({
+  operation,
+  collection: Table.meta(table).sqlName,
+});
 
 const effectiveSelection = (s: SelectState): Selection => {
   if (s.selection) return s.selection;
@@ -629,7 +644,7 @@ export class SelectQuery<
     const plan = planSelect(this.state);
     return executeDecoded(
       this.state.conn,
-      "select",
+      selectTarget(this.state),
       compileSelect(this.state, plan),
       plan.prepare,
       plan.schema,
@@ -851,7 +866,7 @@ export class InsertQuery<T extends Table.AnyTable> extends Effectable.Class<
   returning(selection?: Record<string, AnyExpr>): ReturningQuery<any> {
     return new ReturningQuery(
       this.state.conn,
-      "insert",
+      mutationTarget("INSERT", this.state.table),
       (plan) => compileInsert(this.state, plan),
       returningPlan(this.state.table, selection),
     );
@@ -859,7 +874,11 @@ export class InsertQuery<T extends Table.AnyTable> extends Effectable.Class<
 
   asEffect(): Effect.Effect<void, SqlError | EncodeError, never> {
     return Effect.asVoid(
-      executeRaw(this.state.conn, "insert", compileInsert(this.state, undefined)),
+      executeRaw(
+        this.state.conn,
+        mutationTarget("INSERT", this.state.table),
+        compileInsert(this.state, undefined),
+      ),
     );
   }
 
@@ -947,14 +966,18 @@ export class UpdateQuery<T extends Table.AnyTable> extends Effectable.Class<
   returning(selection?: Record<string, AnyExpr>): ReturningQuery<any> {
     return new ReturningQuery(
       this.state.conn,
-      "update",
+      mutationTarget("UPDATE", this.state.table),
       (plan) => compileUpdate(this.state, plan),
       returningPlan(this.state.table, selection),
     );
   }
   asEffect(): Effect.Effect<void, SqlError | EncodeError, never> {
     return Effect.asVoid(
-      executeRaw(this.state.conn, "update", compileUpdate(this.state, undefined)),
+      executeRaw(
+        this.state.conn,
+        mutationTarget("UPDATE", this.state.table),
+        compileUpdate(this.state, undefined),
+      ),
     );
   }
   toSQL(dialect: Dialect = this.state.conn.dialect): SqlPreview {
@@ -1034,14 +1057,18 @@ export class DeleteQuery<T extends Table.AnyTable> extends Effectable.Class<
   returning(selection?: Record<string, AnyExpr>): ReturningQuery<any> {
     return new ReturningQuery(
       this.state.conn,
-      "delete",
+      mutationTarget("DELETE", this.state.table),
       (plan) => compileDelete(this.state, plan),
       returningPlan(this.state.table, selection),
     );
   }
   asEffect(): Effect.Effect<void, SqlError | EncodeError, never> {
     return Effect.asVoid(
-      executeRaw(this.state.conn, "delete", compileDelete(this.state, undefined)),
+      executeRaw(
+        this.state.conn,
+        mutationTarget("DELETE", this.state.table),
+        compileDelete(this.state, undefined),
+      ),
     );
   }
   toSQL(dialect: Dialect = this.state.conn.dialect): SqlPreview {

@@ -11,6 +11,7 @@ import { migrations } from "./migrations.ts";
 import { select } from "./select.ts";
 import { subqueries } from "./subqueries.ts";
 import { transactions } from "./transactions.ts";
+import { tracing } from "./tracing.ts";
 import { types } from "./types.ts";
 import { views } from "./views.ts";
 
@@ -28,6 +29,7 @@ export const suites: ReadonlyArray<(h: Harness) => void> = [
   errors,
   fragments,
   views,
+  tracing,
   client,
   migrations,
 ];

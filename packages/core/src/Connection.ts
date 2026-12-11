@@ -23,6 +23,8 @@ export interface Connection {
   readonly primary: SqlClient.SqlClient;
   readonly replicas: ReadonlyArray<SqlClient.SqlClient>;
   readonly dialect: Dialect;
+  /** The declared database's name (`Database.make(name, ...)`), for spans. */
+  readonly database?: string | undefined;
 }
 
 export type Access = "read" | "write";
@@ -108,35 +110,101 @@ export const toFragment = (compiled: Compiled): Effect.Effect<Statement.Fragment
     (parts) => Statement.fragment(parts.flat()),
   ).pipe(Effect.mapError((cause) => new EncodeError({ cause, sql: compiled.sql })));
 
+// ---------------------------------------------------------------------------
+// Tracing
+// ---------------------------------------------------------------------------
+
+/** The kind of statement a builder runs, as OpenTelemetry's `db.operation.name`. */
+export type Operation = "SELECT" | "INSERT" | "UPDATE" | "DELETE";
+
+/** What effect-orm knows about a query, beyond what the driver's span records. */
+export interface QuerySpan {
+  /** `db.operation.name`. */
+  readonly operation: Operation;
+  /**
+   * `db.collection.name`: the table or view the statement targets. Left
+   * unset when a select reads more than one (joins) or a derived table.
+   */
+  readonly collection?: string | undefined;
+  /** The declared database's name (`effect_orm.database`). */
+  readonly database?: string | undefined;
+}
+
+/**
+ * The default query span name, per the OpenTelemetry database conventions:
+ * `{db.operation.name} {db.collection.name}` (e.g. `SELECT users`), or the
+ * operation alone when there is no single collection.
+ */
+export const spanName = (span: QuerySpan): string =>
+  span.collection === undefined ? span.operation : `${span.operation} ${span.collection}`;
+
+/**
+ * Names the span effect-orm opens around each query. Provide another function
+ * to change it, as `effect/sql`'s `Statement.SpanNameGenerator` does for the
+ * driver's statement spans. Resolved when each query runs.
+ *
+ * @example
+ *   Effect.provideService(effect, Client.SpanNameGenerator, (span) => `db ${span.operation}`)
+ */
+export const SpanNameGenerator = Context.Reference<(span: QuerySpan) => string>(
+  "effect-orm/SpanNameGenerator",
+  { defaultValue: () => spanName },
+);
+
+/**
+ * The span's attributes: only what the driver's child span does not carry.
+ * The driver records `db.system.name`, `db.namespace`, `db.query.text` and
+ * the server address with their OpenTelemetry values.
+ */
+const spanAttributes = (span: QuerySpan): Record<string, string> => {
+  const attributes: Record<string, string> = { "db.operation.name": span.operation };
+  if (span.collection !== undefined) attributes["db.collection.name"] = span.collection;
+  if (span.database !== undefined) attributes["effect_orm.database"] = span.database;
+  return attributes;
+};
+
+/** What a builder passes to `executeRaw`; the connection adds the database. */
+export type Target = Omit<QuerySpan, "database">;
+
 /** Encode parameters and run a compiled statement, returning raw driver rows. */
-export const executeRaw = (
+export const executeRaw: (
   conn: Connection,
-  operation: string,
+  target: Target,
   compile: (dialect: Dialect) => Compiled,
-  access: Access = "write",
-): Effect.Effect<{ readonly rows: RawRows; readonly sql: string }, SqlError | EncodeError> =>
-  Effect.gen(function* () {
-    const compiled = compile(conn.dialect);
-    yield* Effect.annotateCurrentSpan({
-      "db.query.text": compiled.sql,
-      "db.system.name": conn.dialect.name,
-    });
-    const fragment = yield* toFragment(compiled);
-    const sql = yield* clientFor(conn, access);
-    const rows = yield* sql<Record<string, unknown>>`${fragment}`.withoutTransform;
-    return { rows, sql: compiled.sql };
-  }).pipe(Effect.withSpan(`effect-orm.${operation}`));
+  access?: Access,
+) => Effect.Effect<{ readonly rows: RawRows; readonly sql: string }, SqlError | EncodeError> =
+  Effect.fnUntraced(
+    function* (
+      conn: Connection,
+      _target: Target,
+      compile: (dialect: Dialect) => Compiled,
+      access: Access = "write",
+    ) {
+      const compiled = compile(conn.dialect);
+      const fragment = yield* toFragment(compiled);
+      const sql = yield* clientFor(conn, access);
+      const rows = yield* sql<Record<string, unknown>>`${fragment}`.withoutTransform;
+      return { rows, sql: compiled.sql };
+    },
+    (effect, conn, target) =>
+      Effect.withFiber((fiber) => {
+        const span: QuerySpan = { ...target, database: conn.database };
+        return Effect.withSpan(effect, fiber.getRef(SpanNameGenerator)(span), {
+          attributes: spanAttributes(span),
+        });
+      }),
+  );
 
 /** Run a statement and decode its rows with `schema`. */
 export const executeDecoded = <A>(
   conn: Connection,
-  operation: string,
+  target: Target,
   compile: (dialect: Dialect) => Compiled,
   prepare: (rows: RawRows) => ReadonlyArray<unknown>,
   schema: Schema.Codec<A, any, never, never>,
   access: Access = "write",
 ): Effect.Effect<ReadonlyArray<A>, QueryError> =>
-  Effect.flatMap(executeRaw(conn, operation, compile, access), ({ rows, sql }) =>
+  Effect.flatMap(executeRaw(conn, target, compile, access), ({ rows, sql }) =>
     Schema.decodeUnknownEffect(Schema.Array(schema))(prepare(rows)).pipe(
       Effect.mapError((cause) => new DecodeError({ cause, sql })),
     ),
