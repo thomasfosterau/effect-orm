@@ -12,22 +12,12 @@ import { Dialect } from "@thomasfosterau/effect-orm";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import { type AnyCodec, type ColumnBuilder, custom } from "@thomasfosterau/effect-orm/Column";
 import * as Json from "@thomasfosterau/effect-orm/Json";
-import { NumberFromBigInt, SqlInt } from "@thomasfosterau/effect-orm/Expr";
+import { BigIntFromInt, NumberFromBigInt, SqlInt } from "@thomasfosterau/effect-orm/Expr";
 import type { DomainType, EnumType } from "./Type.ts";
 
 export { custom };
 
 export const integer = () => custom("integer", SqlInt);
-/** An int8 a driver returns as a number (PGlite), decoded as a `bigint`. */
-const BigIntFromInt = Schema.Int.pipe(
-  Schema.decodeTo(
-    Schema.BigInt,
-    SchemaTransformation.transform({
-      decode: (n: number) => BigInt(n),
-      encode: (n: bigint) => Number(n),
-    }),
-  ),
-);
 
 const BigIntInt8 = Schema.Union([Schema.BigInt, Schema.BigIntFromString, BigIntFromInt]);
 
@@ -35,7 +25,6 @@ const BigIntInt8 = Schema.Union([Schema.BigInt, Schema.BigIntFromString, BigIntF
 const NumberFromInt8 = Schema.Union([Schema.Int, NumberFromBigInt, Schema.NumberFromString]).check(
   Schema.isInt(),
 );
-
 /**
  * int8, decoded as a `bigint`, exact over its whole range. Drivers return it
  * as a `bigint` (`@effect/sql-pg`), a number (PGlite) or a string
