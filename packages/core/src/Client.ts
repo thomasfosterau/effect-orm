@@ -41,6 +41,8 @@ import {
   type QueryError,
   ReadFromPrimary,
 } from "./Connection.ts";
+
+export { type Operation, type QuerySpan, SpanNameGenerator, spanName } from "./Connection.ts";
 import * as Database from "./Database.ts";
 import {
   type Dialect,
@@ -213,13 +215,13 @@ const builders = (route: (table: Table.AnyTable) => Connection): Builders<any> =
 
 const databaseClient = (database: Database.AnyDatabase, conn: Connection): DatabaseClient<any> => {
   const names = new Set(
-    (Object.values(database.tables) as ReadonlyArray<Table.AnyTable>).map(
-      (t) => Table.meta(t).sqlName,
+    (Object.values(database.tables) as ReadonlyArray<Table.AnyTable>).map((t) =>
+      Table.qualifiedName(t),
     ),
   );
   return {
     ...builders((table) => {
-      const name = Table.meta(table).sqlName;
+      const name = Table.qualifiedName(table);
       if (!names.has(name))
         throw new Error(`Table "${name}" is not part of database "${database.name}"`);
       return conn;
@@ -298,16 +300,17 @@ export const make = <const I extends ReadonlyArray<Input>>(
         primary,
         replicas,
         dialect: options.dialect ?? dialectFor(primary.driver),
+        database: database.name,
       };
       const client = databaseClient(database, conn);
       clients[database.name] = client;
       for (const t of Object.values(database.tables) as ReadonlyArray<Table.AnyTable>) {
-        const name = Table.meta(t).sqlName;
+        const name = Table.qualifiedName(t);
         owners.set(name, [...(owners.get(name) ?? []), client]);
       }
     }
     const routed = builders((table) => {
-      const name = Table.meta(table).sqlName;
+      const name = Table.qualifiedName(table);
       const found = owners.get(name) ?? [];
       if (found.length !== 1) {
         throw new Error(
@@ -326,6 +329,7 @@ const connectionOf = (client: DatabaseClient<any>): Connection => ({
   primary: client.sql,
   replicas: client.replicas,
   dialect: client.dialect,
+  database: client.database.name,
 });
 
 /** Run `effect` with every read going to the primary (read-your-writes). */

@@ -16,6 +16,8 @@ export type TypeId = typeof TypeId;
 export interface ObjectSnapshot {
   readonly kind: string;
   readonly name: string;
+  /** The Postgres schema the object lives in. Left out for the default one. */
+  readonly namespace?: string;
   /** Keys (`kind:name`) of the objects this one needs. */
   readonly dependsOn: ReadonlyArray<string>;
   /** Plain JSON. Two snapshots with the same definition are the same object. */
@@ -26,13 +28,15 @@ export interface SnapshotContext {
   readonly dialect: Dialect;
   /** The key of a declared object (a table, view or schema object). */
   readonly keyOf: (object: object) => string;
-  /** The key of the table or view with this SQL name. */
-  readonly relationKey: (sqlName: string) => string;
+  /** The key of the table or view with this qualified name (`Table.qualifiedName`). */
+  readonly relationKey: (qualifiedName: string) => string;
 }
 
 export interface Definition {
   readonly kind: string;
   readonly name: string;
+  /** The Postgres schema the object lives in, if not the default one. */
+  readonly namespace?: string | undefined;
   readonly snapshot: (ctx: SnapshotContext) => {
     readonly dependsOn: ReadonlyArray<string>;
     readonly definition: unknown;
@@ -43,7 +47,9 @@ export interface SchemaObject {
   readonly [TypeId]: Definition;
 }
 
-export const key = (kind: string, name: string): string => `${kind}:${name}`;
+/** An object's key: `kind:name`, or `kind:namespace.name`. */
+export const key = (kind: string, name: string, namespace?: string): string =>
+  `${kind}:${namespace === undefined ? name : `${namespace}.${name}`}`;
 
 export const make = <A extends object = {}>(definition: Definition, fields?: A): A & SchemaObject =>
   ({ ...fields, [TypeId]: definition }) as A & SchemaObject;
@@ -55,7 +61,12 @@ export const get = (object: SchemaObject): Definition => object[TypeId];
 
 export const snapshot = (object: SchemaObject, ctx: SnapshotContext): ObjectSnapshot => {
   const d = get(object);
-  return { kind: d.kind, name: d.name, ...d.snapshot(ctx) };
+  return {
+    kind: d.kind,
+    name: d.name,
+    ...(d.namespace !== undefined ? { namespace: d.namespace } : {}),
+    ...d.snapshot(ctx),
+  };
 };
 
 const list = (sql: string | ReadonlyArray<string>): ReadonlyArray<string> =>

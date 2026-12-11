@@ -252,6 +252,13 @@ const binary = (op: string): Comparison =>
     make(raw(left.node, ` ${op} `, operand(left, right)), SqlBoolean)) as Comparison;
 
 export const eq = binary("=");
+
+/** Array operators (Postgres). `left @> right`: `left` has every element of `right`. */
+export const arrayContains = binary("@>");
+/** `left <@ right`: every element of `left` is in `right`. */
+export const arrayContained = binary("<@");
+/** `left && right`: the arrays share an element. */
+export const arrayOverlaps = binary("&&");
 export const ne = binary("<>");
 export const gt = binary(">");
 export const gte = binary(">=");
