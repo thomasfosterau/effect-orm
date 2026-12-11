@@ -13,6 +13,7 @@ import {
   eq,
   gt,
   gte,
+  ilike,
   inArray,
   isNotNull,
   isNull,
@@ -21,10 +22,14 @@ import {
   lte,
   ne,
   not,
+  notBetween,
+  notIlike,
+  notInArray,
+  notLike,
   or,
   sql,
 } from "@thomasfosterau/effect-orm";
-import type { Predicate } from "@thomasfosterau/effect-orm/Expr";
+import { type Predicate, SqlBoolean } from "@thomasfosterau/effect-orm/Expr";
 import { failure, type Harness } from "../harness.ts";
 import { fixture } from "../schema.ts";
 
@@ -224,6 +229,46 @@ export const select = (h: Harness) => {
       }),
     );
 
+    seeded("ilike ignores case; notLike and notIlike negate", (db, s) =>
+      Effect.gen(function* () {
+        const titles = (p: Predicate<"posts">) =>
+          db
+            .select({ title: s.posts.title })
+            .from(s.posts)
+            .where(p)
+            .orderBy(s.posts.id)
+            .pipe(Effect.map((rows) => rows.map((r) => r.title)));
+        expect(yield* titles(ilike(s.posts.title, "%WORLD"))).toEqual(["Hello world"]);
+        expect(yield* titles(ilike(s.posts.title, "sql"))).toEqual(["SQL"]);
+        expect(yield* titles(notIlike(s.posts.title, "%r%"))).toEqual(["Effect", "SQL"]);
+        expect(yield* titles(notLike(s.posts.title, "%e%"))).toEqual(["Prisma", "SQL"]);
+      }),
+    );
+
+    seeded("notInArray, including an empty list (matches everything)", (db, s) =>
+      Effect.gen(function* () {
+        const rows = yield* db
+          .select({ name: s.users.name })
+          .from(s.users)
+          .where(notInArray(s.users.id, [1, 3]))
+          .orderBy(s.users.id);
+        expect(names(rows)).toEqual(["Bob", "Dee"]);
+        const all = yield* db.select().from(s.users).where(notInArray(s.users.id, []));
+        expect(all).toHaveLength(4);
+      }),
+    );
+
+    seeded("notBetween excludes both bounds", (db, s) =>
+      Effect.gen(function* () {
+        const rows = yield* db
+          .select({ views: s.posts.views })
+          .from(s.posts)
+          .where(notBetween(s.posts.views, 10, 50))
+          .orderBy(s.posts.views);
+        expect(rows.map((r) => r.views)).toEqual([0, 100]);
+      }),
+    );
+
     seeded("between is inclusive", (db, s) =>
       Effect.gen(function* () {
         const rows = yield* db
@@ -377,6 +422,59 @@ export const select = (h: Harness) => {
             .where(inArray(s.users.name, [evil, "'; DROP TABLE users; --"])),
         ).toEqual([]);
         expect(yield* db.select().from(s.users)).toHaveLength(4);
+      }),
+    );
+  });
+
+  describe("sql fragments", () => {
+    seeded("sql.raw splices text, sql.identifier quotes a name, mapWith decodes", (db, s) =>
+      Effect.gen(function* () {
+        const row = yield* db
+          .select({
+            two: sql`${sql.raw("1 + 1")}`.mapWith(Schema.Number),
+            name: sql`${sql.identifier("users")}.${sql.identifier("name")}`.mapWith(Schema.String),
+          })
+          .from(s.users)
+          .where(eq(s.users.id, 1))
+          .one();
+        expect(row).toEqual({ two: 2, name: "Ada" });
+      }),
+    );
+
+    seeded("sql.join with a separator binds values and inlines expressions", (db, s) =>
+      Effect.gen(function* () {
+        const ids = [2, 4];
+        const rows = yield* db
+          .select({ name: s.users.name })
+          .from(s.users)
+          .where(
+            sql`${s.users.id} IN (${sql.join(ids, sql`, `)})`.mapWith(
+              SqlBoolean,
+            ) as Predicate<"users">,
+          )
+          .orderBy(s.users.id);
+        expect(rows.map((r) => r.name)).toEqual(["Bob", "Dee"]);
+        const pair = yield* db
+          .select({
+            v: sql`${sql.join([s.users.name, "!"], " || ")}`.mapWith(Schema.String),
+          })
+          .from(s.users)
+          .where(eq(s.users.id, 3))
+          .one();
+        expect(pair).toEqual({ v: "Cy!" });
+      }),
+    );
+
+    seeded("sql.empty() adds nothing", (db, s) =>
+      Effect.gen(function* () {
+        const filter = (adminsOnly: boolean) =>
+          sql`${s.users.id} > 0${adminsOnly ? sql` AND ${s.users.isAdmin}` : sql.empty()}`.mapWith(
+            SqlBoolean,
+          );
+        const all = yield* db.select().from(s.users).where(filter(false));
+        expect(all).toHaveLength(4);
+        const admins = yield* db.select({ name: s.users.name }).from(s.users).where(filter(true));
+        expect(admins.map((r) => r.name)).toEqual(["Ada"]);
       }),
     );
   });

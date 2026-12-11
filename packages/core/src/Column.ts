@@ -26,6 +26,16 @@ export interface ColumnRef<out T> {
   readonly codec: Schema.Codec<T, any, never, never>;
 }
 
+/** What a foreign key does when the referenced row is deleted or its key updated. */
+export type ReferentialAction = "cascade" | "restrict" | "no action" | "set null" | "set default";
+
+export interface ReferenceOptions {
+  readonly onDelete?: ReferentialAction | undefined;
+  readonly onUpdate?: ReferentialAction | undefined;
+  /** The constraint's name. Defaults to Postgres's `<table>_<column>_fkey`. */
+  readonly name?: string | undefined;
+}
+
 export interface ColumnConfig {
   readonly sqlType: string;
   readonly name: string | undefined;
@@ -40,6 +50,7 @@ export interface ColumnConfig {
   /** Application side default, evaluated for every inserted row. */
   readonly defaultFn: (() => unknown) | undefined;
   readonly references: (() => ColumnRef<unknown>) | undefined;
+  readonly referenceOptions?: ReferenceOptions | undefined;
   /**
    * Schema objects the column's type needs, e.g. a Postgres enum type. The
    * migrator creates them before the table.
@@ -111,9 +122,16 @@ export class ColumnBuilder<
     return this.with({ defaultFn: fn });
   }
 
-  /** A foreign key. The referenced column must have the same decoded type. */
-  references(ref: () => ColumnRef<S["Type"]>): ColumnBuilder<S, NotNull, HasDefault, PrimaryKey> {
-    return this.with({ references: ref });
+  /**
+   * A foreign key. The referenced column must have the same decoded type.
+   *
+   *     authorId: Column.integer().references(() => users.id, { onDelete: "cascade" })
+   */
+  references(
+    ref: () => ColumnRef<S["Type"]>,
+    options?: ReferenceOptions,
+  ): ColumnBuilder<S, NotNull, HasDefault, PrimaryKey> {
+    return this.with({ references: ref, referenceOptions: options });
   }
 }
 

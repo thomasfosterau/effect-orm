@@ -96,6 +96,41 @@ yield * db.databases.app.transaction(effect); // per-database operations
 - **Bound.** Queries carry their connection, so their type is `Effect<Rows, QueryError, never>`. Wrap the client in a `Context.Service` to share it.
 - **With a single database,** the client is also that database's client: `db.sql` is the raw `effect/sql` client, and `db.transaction(effect)` is `withTransaction`, so nested calls become savepoints.
 
+## Constraints
+
+Columns take `.primaryKey()`, `.unique()` and `.references(() => col, { onDelete, onUpdate, name })`. Everything else goes in `Table.make`'s third argument, which returns the table's constraints:
+
+```ts
+import { Constraint, gte, sql } from "@thomasfosterau/effect-orm";
+
+const noteVersions = Table.make(
+  "note_versions",
+  {
+    noteId: Column.integer().named("note_id"),
+    version: Column.integer(),
+    slug: Column.text().nullable(),
+    words: Column.integer().default(0),
+  },
+  (t) => [
+    Constraint.primaryKey({ columns: [t.noteId, t.version] }),
+    Constraint.unique("note_versions_slug_key").on(t.noteId, t.slug).nullsNotDistinct(),
+    Constraint.check("note_versions_words_check", gte(t.words, 0)),
+    Constraint.foreignKey({
+      columns: [t.noteId],
+      foreignColumns: [notes.id],
+      onDelete: "cascade",
+      onUpdate: "cascade",
+    }),
+  ],
+);
+```
+
+- The callback runs on first use, so it can name tables declared further down.
+- Constraints may only use the table's own columns, and a foreign key's `foreignColumns` must match its `columns` type for type. Both are compile errors.
+- Unnamed constraints get Postgres's names: `<table>_pkey`, `<table>_<columns>_key`, `<table>_<columns>_fkey`. A check needs a name.
+- `Table.primaryKeyColumns(table)` gives the key's columns, composite or not.
+- `nullsNotDistinct` needs Postgres 15 or later; SQLite refuses it.
+
 ## Migrations: tables, views, types, functions, triggers
 
 `Migrator.apply(database)` brings a database up to its declaration. Each dialect package has its own `Migrator`, and both share the engine in core (`Migration`).
@@ -126,7 +161,8 @@ How it works:
    - Domain constraints and defaults become `ALTER DOMAIN`.
    - A function body change with the same signature uses `CREATE OR REPLACE`, so its triggers stay.
    - Postgres columns are changed with `ALTER COLUMN` (`TYPE … USING`, `NOT NULL`, defaults, unique and foreign key constraints).
-   - SQLite uses `ADD COLUMN` where it can, and a table rebuild (copy, drop, rename) where it can't.
+   - Postgres table constraints are dropped and added by name when they change, including foreign key actions and the primary key. A foreign key's referenced table is created first.
+   - SQLite uses `ADD COLUMN` where it can, and a table rebuild (copy, drop, rename) where it can't, which includes any constraint change.
 6. **Refusals.** A change the dialect can't express fails with `UnsupportedChangeError` before anything runs, for example removing an enum value or changing a domain's base type. Dropping tables or columns fails with `DestructiveMigrationError` unless you pass `{ allowDestructive: true }`. Dropping a view, index, trigger or function is not destructive.
 7. **Transactions.** Everything runs in one transaction with the state update.
    - On SQLite, foreign keys are switched off for the migration and checked with `PRAGMA foreign_key_check` before commit.
@@ -195,6 +231,37 @@ db.select({ owner: users.id, pet: Json.value(pet.value, "name") })
 
 `Json.object` / `Json.agg` build typed nested results, and `Pg.Json` adds containment, key existence and SQL/JSON path. See [docs/typed-json.md](docs/typed-json.md) for the design and the full list.
 
+## Subqueries, raw SQL and row locks
+
+A query is also a subquery. A correlated one names the enclosing query's tables with `correlate`, and can't be run on its own:
+
+```ts
+const commented = db.select().from(comments).correlate(posts).where(eq(comments.postId, posts.id));
+
+db.select().from(posts).where(exists(commented)); // also notExists
+db.select()
+  .from(users)
+  .where(inArray(users.id, db.select({ id: comments.authorId }).from(comments)));
+db.select({
+  title: posts.title,
+  comments: scalar(
+    db.select({ n: count() }).from(comments).correlate(posts).where(eq(comments.postId, posts.id)),
+  ),
+}).from(posts);
+
+// A grouped subquery, joined under an alias
+const top = db
+  .select({ authorId: posts.authorId, views: max(posts.views) })
+  .from(posts)
+  .groupBy(posts.authorId)
+  .as("top");
+db.select({ name: users.name, views: top.views })
+  .from(users)
+  .innerJoin(top, eq(top.authorId, users.id));
+```
+
+The `sql` tag takes trusted fragments: `sql.raw(text)`, `sql.identifier(name)`, `sql.join(fragments, separator)` and `sql.empty()`; `.mapWith(schema)` is Drizzle's name for `.as(schema)`. On Postgres, `.for("update" | "no key update" | "share" | "key share", { noWait, skipLocked, of })` locks the rows a select reads, and always runs on the primary.
+
 ## How it leans on Effect
 
 | Piece        | What does the work                                                                                                                                                                                                                                                                                                      |
@@ -212,7 +279,7 @@ db.select({ owner: users.id, pet: Json.value(pet.value, "name") })
 
 All of these are asserted in `packages/sqlite/test/types.test.ts`, either with `@ts-expect-error` or with `expectTypeOf`:
 
-- **Scope.** `where`, `orderBy`, `groupBy`, `having` and join conditions only accept expressions over tables that are already in the query.
+- **Scope.** `where`, `orderBy`, `groupBy`, `having` and join conditions only accept expressions over tables that are already in the query, or that a subquery `correlate`s with. A correlated subquery requires `TableNotInQuery<...>` until it is used in a query that has those tables.
 - **Tables you forgot to join.** Selecting `posts.title` from `users` alone shows up as an unsatisfiable requirement, `TableNotInQuery<"posts">`, so the effect can't be run until you join `posts`.
 - **Outer joins.** A left join makes the joined table's columns nullable. `count` stays non-null, while `sum` and `max` become nullable.
 - **Self joins.** Joining the same table twice is rejected unless you use `Table.alias`.

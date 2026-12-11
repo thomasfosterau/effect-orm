@@ -12,6 +12,7 @@ import type { SqlError } from "effect/sql/SqlError";
 import { describe, expectTypeOf, it } from "vite-plus/test";
 import {
   type Client,
+  Constraint,
   Database,
   View,
   count,
@@ -295,4 +296,21 @@ export const typeTests = () => {
   // @ts-expect-error views cannot be written to
   withView.insert(authorsView);
   withView.select().from(authorsView).where(gt(authorsView.posts, 1));
+
+  // --- Table-level constraints -----------------------------------------------
+
+  const parent = Table.make("parent", { id: Column.integer(), tag: Column.text() });
+  Table.make("child", { pid: Column.integer(), ptag: Column.text() }, (t) => [
+    Constraint.primaryKey({ columns: [t.pid, t.ptag] }),
+    Constraint.foreignKey({ columns: [t.pid, t.ptag], foreignColumns: [parent.id, parent.tag] }),
+    // @ts-expect-error the foreign columns' types must line up with the columns'
+    Constraint.foreignKey({ columns: [t.pid, t.ptag], foreignColumns: [parent.tag, parent.id] }),
+  ]);
+  // @ts-expect-error a key over another table's column
+  Table.make("c2", { a: Column.integer() }, () => [Constraint.unique().on(parent.id)]);
+  // @ts-expect-error a check over another table
+  Table.make("c3", { a: Column.integer() }, () => [Constraint.check("c", gt(parent.id, 0))]);
+  Column.integer().references(() => users.id, { onDelete: "cascade", onUpdate: "set null" });
+  // @ts-expect-error not a referential action
+  Column.integer().references(() => users.id, { onDelete: "explode" });
 };
