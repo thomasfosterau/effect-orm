@@ -25,7 +25,7 @@ import * as Reactivity from "effect/reactivity/Reactivity";
 import type * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
-import { Client, type Database, Dialect, type Migration } from "@effect-orm/core";
+import { Client, type Database, Dialect, type Json, type Migration } from "@effect-orm/core";
 import type { AnyCodec, ColumnBuilder } from "@effect-orm/core/Column";
 import * as Pg from "@effect-orm/pg";
 import { it } from "vite-plus/test";
@@ -45,7 +45,8 @@ export interface Columns {
   readonly text: () => ColumnBuilder<Codec<string>>;
   readonly boolean: () => ColumnBuilder<Codec<boolean>>;
   readonly timestamp: () => ColumnBuilder<Codec<DateTime.Utc>>;
-  readonly json: <S extends AnyCodec>(schema: S) => ColumnBuilder<Codec<S["Type"]>>;
+  /** `TEXT` on SQLite, `jsonb` on Postgres; works with the typed `Json` functions. */
+  readonly json: <S extends AnyCodec>(schema: S) => ColumnBuilder<Json.JsonCodec<Json.Kind, S>>;
   readonly literals: <const L extends ReadonlyArray<string>>(
     values: L,
   ) => ColumnBuilder<Codec<L[number]>>;

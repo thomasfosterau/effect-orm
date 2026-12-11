@@ -1,28 +1,32 @@
-# Known bugs found by the integration suites
+# Bugs found by the integration suites
 
-Each bug has an id. Tests that hit it are marked with that id (`["B3"]` as the
-last argument of `test` / `seeded`, or `// @ts-expect-error known bug Bn` in
-type tests) and run as **expected failures** on the affected databases only,
-listed in [`test/bugs.ts`](test/bugs.ts). CI stays green while a bug is open
-and goes red with an "unexpected pass" as soon as it is fixed: then delete the
-entry in `bugs.ts` and the markers. To see how the marked tests fail today, run
-them as ordinary tests with `KNOWN_BUGS=show pnpm vp test -t "known bug"`.
+All seven are fixed. The reproductions below are kept as a record, and each
+one has a regression test in the suites.
 
-| Id  | Area      | Databases           | Summary                                                                                      |
-| --- | --------- | ------------------- | -------------------------------------------------------------------------------------------- |
-| B1  | pg driver | Postgres (`sql-pg`) | `Column.jsonb` values are sent as JS objects, which `@effect/sql-pg` cannot bind             |
-| B2  | core      | all                 | A predicate over a NULL value is NULL, but predicates decode as non-null `boolean`           |
-| B3  | pg driver | Postgres (`sql-pg`) | int8 results come back as `bigint`: `count`, `countDistinct`, `sum` and `Column.bigint` fail |
-| B4  | core      | PGlite, Postgres    | Upsert `SET` expressions render unqualified columns, ambiguous with `excluded`               |
-| B5  | types     | all (compile time)  | In `select({...})`, `gt(col, 30)` infers its tables as `string`: the query cannot run        |
-| B6  | migrator  | PGlite, Postgres    | A trigger whose function is not declared in the database is created without the function     |
-| B7  | core      | PGlite, Postgres    | Multi-row insert where only some rows give an autoIncrement key sends `NULL` for the others  |
+New bugs follow the same process. Give the bug an id, add it to
+[`test/bugs.ts`](test/bugs.ts) with the databases it affects, and mark the
+tests that hit it (`["B8"]` as the last argument of `test` / `seeded`, or
+`// @ts-expect-error known bug B8` in type tests). Marked tests run as
+**expected failures** on those databases only, so CI stays green while the bug
+is open and goes red with an "unexpected pass" once it is fixed. Then delete the
+entry and the markers. `KNOWN_BUGS=show pnpm vp test -t "known bug"` runs the
+marked tests as ordinary tests to show how they fail.
 
-PGlite hides B1 and B3: it binds objects as JSON and returns int8 as numbers. A
+| Id  | Area      | Databases           | Summary                                                                                      | Fix                                                                                |
+| --- | --------- | ------------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| B1  | pg driver | Postgres (`sql-pg`) | `Column.jsonb` values are sent as JS objects, which `@effect/sql-pg` cannot bind             | `jsonb` encodes to JSON text and decodes from the parsed value the driver returns  |
+| B2  | core      | all                 | A predicate over a NULL value is NULL, but predicates decode as non-null `boolean`           | Comparisons over nullable operands are typed and decoded as `boolean \| null`      |
+| B3  | pg driver | Postgres (`sql-pg`) | int8 results come back as `bigint`: `count`, `countDistinct`, `sum` and `Column.bigint` fail | Numeric aggregates and `Column.bigint` accept a number, numeric string or `bigint` |
+| B4  | core      | PGlite, Postgres    | Upsert `SET` expressions render unqualified columns, ambiguous with `excluded`               | `ON CONFLICT DO UPDATE SET` qualifies column references with the table name        |
+| B5  | types     | all (compile time)  | In `select({...})`, `gt(col, 30)` infers its tables as `string`: the query cannot run        | Comparison operators are overloads that keep the column's table set                |
+| B6  | migrator  | PGlite, Postgres    | A trigger whose function is not declared in the database is created without the function     | Snapshots include every schema object referenced by another, transitively          |
+| B7  | core      | PGlite, Postgres    | Multi-row insert where only some rows give an autoIncrement key sends `NULL` for the others  | On Postgres, omitted values in a multi-row insert are filled with `DEFAULT`        |
+
+PGlite hid B1 and B3: it binds objects as JSON and returns int8 as numbers. A
 real server with `@effect/sql-pg` (the driver a production app uses) does not,
 which is why the suites run against both.
 
-## B1. `jsonb` values cannot be bound by `@effect/sql-pg`
+## B1. (fixed) `jsonb` values could not be bound by `@effect/sql-pg`
 
 ```ts
 const docs = Table.make("docs", { data: Pg.Column.jsonb(Schema.Struct({ a: Schema.Number })) });
@@ -43,7 +47,7 @@ returns parsed `jsonb`).
 
 Tests: `json > *` (shared), `jsonb operators through sql` (Postgres suite).
 
-## B2. Predicates over NULL decode as `boolean`
+## B2. (fixed) Predicates over NULL decode as `boolean`
 
 ```ts
 db.select({ old: gt(users.age, 30) }).from(users);
@@ -62,7 +66,7 @@ never NULL and can stay `boolean`.
 Tests: `filters > a selected comparison over a NULL column is NULL, not a
 DecodeError`, and the B2 type test.
 
-## B3. int8 values come back as `bigint` on `@effect/sql-pg`
+## B3. (fixed) int8 values come back as `bigint` on `@effect/sql-pg`
 
 ```ts
 yield * db.select({ n: count() }).from(users).one();
@@ -83,7 +87,7 @@ decode to `bigint` (exact) or `number` (convenient, lossy past 2^53).
 Tests: everything that uses `count`, `countDistinct` or `sum` over integers,
 and `bigint columns hold values past 2^31` (Postgres suite).
 
-## B4. Upsert `SET` expressions are ambiguous on Postgres
+## B4. (fixed) Upsert `SET` expressions are ambiguous on Postgres
 
 ```ts
 db.insert(posts)
@@ -106,7 +110,7 @@ when added) with the table name.
 Tests: `upsert > onConflictDoUpdate with a constant and an expression over the
 existing row`.
 
-## B5. Comparisons with a plain value widen their tables inside `select({...})`
+## B5. (fixed) Comparisons with a plain value widen their tables inside `select({...})`
 
 ```ts
 const q = db.select({ old: gt(users.age, 30) }).from(users);
@@ -125,7 +129,7 @@ expression operand; or `NoInfer` on the return type.
 
 Tests: the B5 type test. Runtime tests annotate the predicate as a workaround.
 
-## B6. A trigger's undeclared function is not created
+## B6. (fixed) A trigger's undeclared function is not created
 
 ```ts
 const touch = Function.trigger("touch", "BEGIN ... END");
@@ -146,7 +150,7 @@ early with a clear error naming the missing object.
 Tests: `a trigger's function is created even when only the trigger is
 declared` (Postgres suite).
 
-## B7. Multi-row inserts send `NULL` for omitted autoIncrement keys
+## B7. (fixed) Multi-row inserts send `NULL` for omitted autoIncrement keys
 
 ```ts
 db.insert(users).values([{ id: 100, name: "A" }, { name: "B" }]);

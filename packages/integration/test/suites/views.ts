@@ -90,22 +90,18 @@ export const views = (h: Harness) => {
         expect(rows).toEqual([{ id: 1, title: "Effect", author: "Ada", views: 100 }]);
       }));
 
-    test(
-      "filter, aggregate and order over a view",
-      (db) =>
-        Effect.gen(function* () {
-          const rows = yield* db
-            .select({ author: published.author, n: count(), views: sum(published.views) })
-            .from(published)
-            .groupBy(published.author)
-            .orderBy(desc(count()));
-          expect(rows).toEqual([
-            { author: "Ada", n: 2, views: 130 },
-            { author: "Bob", n: 1, views: 0 },
-          ]);
-        }),
-      ["B3"],
-    );
+    test("filter, aggregate and order over a view", (db) =>
+      Effect.gen(function* () {
+        const rows = yield* db
+          .select({ author: published.author, n: count(), views: sum(published.views) })
+          .from(published)
+          .groupBy(published.author)
+          .orderBy(desc(count()));
+        expect(rows).toEqual([
+          { author: "Ada", n: 2, views: 130 },
+          { author: "Bob", n: 1, views: 0 },
+        ]);
+      }));
 
     test("a view over a left join has nullable columns", (db) =>
       Effect.gen(function* () {

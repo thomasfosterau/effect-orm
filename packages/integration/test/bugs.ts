@@ -9,18 +9,7 @@
 import type { Harness } from "./harness.ts";
 
 export const bugs = {
-  /** `Column.jsonb` hands objects to the driver; `@effect/sql-pg` cannot infer a type for them. */
-  B1: ["postgres"],
-  /** Comparisons and other predicates over NULL yield NULL, but decode as non-null booleans. */
-  B2: ["sqlite", "pglite", "postgres"],
-  /** `count`, `countDistinct` and `sum` over integers return int8 as `bigint` on `@effect/sql-pg`. */
-  B3: ["postgres"],
-  /** Upsert `SET` expressions render unqualified columns: ambiguous with `excluded` on Postgres. */
-  B4: ["pglite", "postgres"],
-  /** A trigger whose function is not declared in the database is created without it. */
-  B6: ["pglite", "postgres"],
-  /** A multi-row insert where only some rows give an autoIncrement key sends NULL for the others. */
-  B7: ["pglite", "postgres"],
+  // None open. All of B1 to B7 in BUGS.md are fixed.
 } as const satisfies Record<string, ReadonlyArray<Harness["name"]>>;
 
 export type BugId = keyof typeof bugs;

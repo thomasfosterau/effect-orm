@@ -13,7 +13,7 @@
  */
 import * as Schema from "effect/Schema";
 import type { AnyColumnBuilder, ColumnBuilder, ColumnConfig } from "./Column.ts";
-import { type AnyCodec, type Expr, ExprTypeId, type ExprType } from "./Expr.ts";
+import { type AnyCodec, type Expr, ExprTypeId, type ExprType, type Node } from "./Expr.ts";
 
 export const TableTypeId: unique symbol = Symbol.for("effect-orm/Table");
 export type TableTypeId = typeof TableTypeId;
@@ -62,6 +62,11 @@ export interface TableMeta<Name extends string, Cols, SqlName extends string = N
   /** The table's real name in the database (the same for an alias). */
   readonly sqlName: SqlName;
   readonly columns: Cols;
+  /**
+   * Set for sources that are not tables, e.g. `Json.elements(...)`: the SQL
+   * that goes in FROM / JOIN, alias included.
+   */
+  readonly source?: Node | undefined;
 }
 
 export type Table<Name extends string, Cols, SqlName extends string = Name> = Cols & {

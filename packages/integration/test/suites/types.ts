@@ -175,25 +175,21 @@ export const types = (h: Harness) => {
       flag: false,
     };
 
-    test(
-      "round-trips nested objects, arrays, unicode and nulls",
-      (db, s) =>
-        Effect.gen(function* () {
-          const [row] = yield* db
-            .insert(s.documents)
-            .values({ payload, list: [3, 2, 1] })
-            .returning();
-          expect(row).toEqual({
-            id: 1,
-            payload,
-            meta: { tags: ["x"], featured: true },
-            list: [3, 2, 1],
-          });
-          const read = yield* db.select().from(s.documents).one();
-          expect(read).toEqual(row);
-        }),
-      ["B1"],
-    );
+    test("round-trips nested objects, arrays, unicode and nulls", (db, s) =>
+      Effect.gen(function* () {
+        const [row] = yield* db
+          .insert(s.documents)
+          .values({ payload, list: [3, 2, 1] })
+          .returning();
+        expect(row).toEqual({
+          id: 1,
+          payload,
+          meta: { tags: ["x"], featured: true },
+          list: [3, 2, 1],
+        });
+        const read = yield* db.select().from(s.documents).one();
+        expect(read).toEqual(row);
+      }));
 
     test("a nullable json column stores SQL NULL", (db, s) =>
       Effect.gen(function* () {
@@ -205,34 +201,26 @@ export const types = (h: Harness) => {
         expect(rows).toEqual([{ id: 1 }]);
       }));
 
-    test(
-      "empty arrays and objects",
-      (db, s) =>
-        Effect.gen(function* () {
-          yield* db.insert(s.documents).values({ list: [], meta: { tags: [] } });
-          const row = yield* db
-            .select({ list: s.documents.list, meta: s.documents.meta })
-            .from(s.documents)
-            .one();
-          expect(row).toEqual({ list: [], meta: { tags: [] } });
-        }),
-      ["B1"],
-    );
+    test("empty arrays and objects", (db, s) =>
+      Effect.gen(function* () {
+        yield* db.insert(s.documents).values({ list: [], meta: { tags: [] } });
+        const row = yield* db
+          .select({ list: s.documents.list, meta: s.documents.meta })
+          .from(s.documents)
+          .one();
+        expect(row).toEqual({ list: [], meta: { tags: [] } });
+      }));
 
-    test(
-      "updates a json column",
-      (db, s) =>
-        Effect.gen(function* () {
-          yield* db.insert(s.documents).values({});
-          yield* db
-            .update(s.documents)
-            .set({ meta: { tags: ["a", "b"] } })
-            .all();
-          const row = yield* db.select({ meta: s.documents.meta }).from(s.documents).one();
-          expect(row.meta).toEqual({ tags: ["a", "b"] });
-        }),
-      ["B1"],
-    );
+    test("updates a json column", (db, s) =>
+      Effect.gen(function* () {
+        yield* db.insert(s.documents).values({});
+        yield* db
+          .update(s.documents)
+          .set({ meta: { tags: ["a", "b"] } })
+          .all();
+        const row = yield* db.select({ meta: s.documents.meta }).from(s.documents).one();
+        expect(row.meta).toEqual({ tags: ["a", "b"] });
+      }));
 
     test("json that does not match the schema is rejected on the way in", (db, s) =>
       Effect.gen(function* () {

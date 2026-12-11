@@ -152,18 +152,14 @@ END`,
         expect(DateTime.isDateTime(u!.updatedAt)).toBe(true);
       }));
 
-    registerTest(
-      h,
-      "a trigger's function is created even when only the trigger is declared",
-      () =>
-        Effect.gen(function* () {
-          // Like an enum used by a column, the function is a dependency of the trigger.
-          const lonely = Database.make("lonely", { tickets, ticketsTouch });
-          yield* Migrator.apply(lonely);
-          const fns = yield* rawQuery(`SELECT 1 FROM pg_proc WHERE proname = 'tickets_touch'`);
-          expect(fns).toHaveLength(1);
-        }),
-      ["B6"],
+    registerTest(h, "a trigger's function is created even when only the trigger is declared", () =>
+      Effect.gen(function* () {
+        // Like an enum used by a column, the function is a dependency of the trigger.
+        const lonely = Database.make("lonely", { tickets, ticketsTouch });
+        yield* Migrator.apply(lonely);
+        const fns = yield* rawQuery(`SELECT 1 FROM pg_proc WHERE proname = 'tickets_touch'`);
+        expect(fns).toHaveLength(1);
+      }),
     );
 
     test("SQL functions are callable from raw expressions", (db) =>
@@ -176,32 +172,24 @@ END`,
         expect(row.slug).toBe("hello-world-");
       }));
 
-    test(
-      "jsonb operators through sql``",
-      (db) =>
-        Effect.gen(function* () {
-          yield* db
-            .insert(docs)
-            .values([{ data: { labels: ["bug", "ui"] } }, { data: { labels: ["docs"] } }]);
-          const rows = yield* db
-            .select({ id: docs.id })
-            .from(docs)
-            .where(sql`${docs.data} -> 'labels' ? ${"bug"}`.as(Schema.Boolean));
-          expect(rows).toEqual([{ id: 1 }]);
-        }),
-      ["B1"],
-    );
+    test("jsonb operators through sql``", (db) =>
+      Effect.gen(function* () {
+        yield* db
+          .insert(docs)
+          .values([{ data: { labels: ["bug", "ui"] } }, { data: { labels: ["docs"] } }]);
+        const rows = yield* db
+          .select({ id: docs.id })
+          .from(docs)
+          .where(sql`${docs.data} -> 'labels' ? ${"bug"}`.as(Schema.Boolean));
+        expect(rows).toEqual([{ id: 1 }]);
+      }));
 
-    test(
-      "bigint columns hold values past 2^31",
-      (db) =>
-        Effect.gen(function* () {
-          yield* db.insert(scores).values([{ points: 3_000_000_000 }, { points: -1 }]);
-          const rows = yield* db.select({ points: scores.points }).from(scores).orderBy(scores.id);
-          expect(rows).toEqual([{ points: 3_000_000_000 }, { points: -1 }]);
-        }),
-      ["B3"],
-    );
+    test("bigint columns hold values past 2^31", (db) =>
+      Effect.gen(function* () {
+        yield* db.insert(scores).values([{ points: 3_000_000_000 }, { points: -1 }]);
+        const rows = yield* db.select({ points: scores.points }).from(scores).orderBy(scores.id);
+        expect(rows).toEqual([{ points: 3_000_000_000 }, { points: -1 }]);
+      }));
 
     test("LIKE is case-sensitive on Postgres", (db) =>
       Effect.gen(function* () {

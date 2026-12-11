@@ -13,6 +13,7 @@
  * familiar `integer()`, `text()`, `boolean()`, ... on top of it.
  */
 import * as Schema from "effect/Schema";
+import type { JsonInfo } from "./Json.ts";
 
 /** A codec with no service requirements. */
 export type AnyCodec = Schema.Codec<any, any, never, never>;
@@ -44,6 +45,8 @@ export interface ColumnConfig {
    * migrator creates them before the table.
    */
   readonly dependsOn: ReadonlyArray<object>;
+  /** Set for JSON columns: what the typed functions in `Json` need. */
+  readonly json?: JsonInfo | undefined;
 }
 
 export class ColumnBuilder<
@@ -74,7 +77,10 @@ export class ColumnBuilder<
 
   /** Allow `NULL`: the column decodes to `T | null` and becomes optional on insert. */
   nullable(): ColumnBuilder<S, false, HasDefault, PrimaryKey> {
-    return this.with({ notNull: false });
+    return this.with({
+      notNull: false,
+      json: this.config.json ? { ...this.config.json, nullable: true } : undefined,
+    });
   }
 
   primaryKey(): ColumnBuilder<S, NotNull, HasDefault, true> {
@@ -131,6 +137,13 @@ const base = (sqlType: string): ColumnConfig => ({
 export const custom = <S extends AnyCodec>(
   sqlType: string,
   schema: S,
-  options?: { readonly dependsOn?: ReadonlyArray<object> },
+  options?: {
+    readonly dependsOn?: ReadonlyArray<object>;
+    readonly json?: Pick<JsonInfo, "kind" | "schema">;
+  },
 ): ColumnBuilder<S> =>
-  new ColumnBuilder(schema, { ...base(sqlType), dependsOn: options?.dependsOn ?? [] });
+  new ColumnBuilder(schema, {
+    ...base(sqlType),
+    dependsOn: options?.dependsOn ?? [],
+    json: options?.json ? { ...options.json, nullable: false } : undefined,
+  });

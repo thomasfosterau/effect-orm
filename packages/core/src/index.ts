@@ -4,6 +4,7 @@ export * as Database from "./Database.ts";
 export * as Dialect from "./Dialect.ts";
 export * as Expr from "./Expr.ts";
 export * as Index from "./TableIndex.ts";
+export * as Json from "./Json.ts";
 export * as Migration from "./Migration.ts";
 export * as Query from "./Query.ts";
 export * as SchemaObject from "./SchemaObject.ts";

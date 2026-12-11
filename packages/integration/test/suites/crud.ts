@@ -89,16 +89,12 @@ export const crud = (h: Harness) => {
         expect(c).toBe("explicit");
       }));
 
-    test(
-      "an insert without returning yields nothing",
-      (db, s) =>
-        Effect.gen(function* () {
-          const result = yield* db.insert(s.users).values({ name: "Ada", email: "a@x" });
-          expect(result).toBeUndefined();
-          expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 1 });
-        }),
-      ["B3"],
-    );
+    test("an insert without returning yields nothing", (db, s) =>
+      Effect.gen(function* () {
+        const result = yield* db.insert(s.users).values({ name: "Ada", email: "a@x" });
+        expect(result).toBeUndefined();
+        expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 1 });
+      }));
 
     test("returning selects expressions over the inserted row", (db, s) =>
       Effect.gen(function* () {
@@ -118,23 +114,19 @@ export const crud = (h: Harness) => {
         expect(yield* db.select({ id: s.users.id }).from(s.users)).toEqual([{ id: 42 }]);
       }));
 
-    test(
-      "rows that omit an autoIncrement key another row provides get generated keys",
-      (db, s) =>
-        Effect.gen(function* () {
-          const rows = yield* db
-            .insert(s.users)
-            .values([
-              { id: 100, name: "A", email: "a@x" },
-              { name: "B", email: "b@x" },
-            ])
-            .returning({ id: s.users.id, name: s.users.name });
-          expect(rows[0]).toEqual({ id: 100, name: "A" });
-          expect(rows[1]!.name).toBe("B");
-          expect(typeof rows[1]!.id).toBe("number");
-        }),
-      ["B7"],
-    );
+    test("rows that omit an autoIncrement key another row provides get generated keys", (db, s) =>
+      Effect.gen(function* () {
+        const rows = yield* db
+          .insert(s.users)
+          .values([
+            { id: 100, name: "A", email: "a@x" },
+            { name: "B", email: "b@x" },
+          ])
+          .returning({ id: s.users.id, name: s.users.name });
+        expect(rows[0]).toEqual({ id: 100, name: "A" });
+        expect(rows[1]!.name).toBe("B");
+        expect(typeof rows[1]!.id).toBe("number");
+      }));
 
     test("stores quotes, unicode and empty strings verbatim", (db, s) =>
       Effect.gen(function* () {
@@ -144,36 +136,29 @@ export const crud = (h: Harness) => {
         expect(rows.map((r) => r.name)).toEqual(names);
       }));
 
-    test(
-      "inserts many rows (500) in one statement",
-      (db, s) =>
-        Effect.gen(function* () {
-          yield* db
-            .insert(s.users)
-            .values(Array.from({ length: 500 }, (_, i) => ({ name: `u${i}`, email: `u${i}@x` })));
-          expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 500 });
-        }),
-      ["B3"],
-    );
+    test("inserts many rows (500) in one statement", (db, s) =>
+      Effect.gen(function* () {
+        yield* db
+          .insert(s.users)
+          .values(Array.from({ length: 500 }, (_, i) => ({ name: `u${i}`, email: `u${i}@x` })));
+        expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 500 });
+      }));
   });
 
   describe("upsert", () => {
-    seeded(
-      "onConflictDoNothing skips conflicting rows and inserts the rest",
-      (db, s) =>
-        Effect.gen(function* () {
-          const inserted = yield* db
-            .insert(s.users)
-            .values([
-              { name: "Dup", email: "ada@example.com" },
-              { name: "New", email: "new@example.com" },
-            ])
-            .onConflictDoNothing()
-            .returning({ name: s.users.name });
-          expect(inserted).toEqual([{ name: "New" }]);
-          expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 5 });
-        }),
-      ["B3"],
+    seeded("onConflictDoNothing skips conflicting rows and inserts the rest", (db, s) =>
+      Effect.gen(function* () {
+        const inserted = yield* db
+          .insert(s.users)
+          .values([
+            { name: "Dup", email: "ada@example.com" },
+            { name: "New", email: "new@example.com" },
+          ])
+          .onConflictDoNothing()
+          .returning({ name: s.users.name });
+        expect(inserted).toEqual([{ name: "New" }]);
+        expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 5 });
+      }),
     );
 
     seeded("onConflictDoNothing with a target", (db, s) =>
@@ -211,21 +196,18 @@ export const crud = (h: Harness) => {
       }),
     );
 
-    seeded(
-      "onConflictDoUpdate with a constant and an expression over the existing row",
-      (db, s) =>
-        Effect.gen(function* () {
-          const [row] = yield* db
-            .insert(s.posts)
-            .values({ id: 1, authorId: 1, title: "ignored" })
-            .onConflictDoUpdate({
-              target: s.posts.id,
-              set: { status: "archived", views: sql`${s.posts.views} + 1`.as(Schema.Number) },
-            })
-            .returning({ title: s.posts.title, status: s.posts.status, views: s.posts.views });
-          expect(row).toEqual({ title: "Effect", status: "archived", views: 101 });
-        }),
-      ["B4"],
+    seeded("onConflictDoUpdate with a constant and an expression over the existing row", (db, s) =>
+      Effect.gen(function* () {
+        const [row] = yield* db
+          .insert(s.posts)
+          .values({ id: 1, authorId: 1, title: "ignored" })
+          .onConflictDoUpdate({
+            target: s.posts.id,
+            set: { status: "archived", views: sql`${s.posts.views} + 1`.as(Schema.Number) },
+          })
+          .returning({ title: s.posts.title, status: s.posts.status, views: s.posts.views });
+        expect(row).toEqual({ title: "Effect", status: "archived", views: 101 });
+      }),
     );
   });
 
@@ -334,18 +316,15 @@ export const crud = (h: Harness) => {
       }),
     );
 
-    seeded(
-      "returning() gives the deleted rows",
-      (db, s) =>
-        Effect.gen(function* () {
-          const rows = yield* db
-            .deleteFrom(s.comments)
-            .where(eq(s.comments.postId, 1))
-            .returning({ body: s.comments.body });
-          expect(rows.map((r) => r.body).sort()).toEqual(["+1", "Nice"]);
-          expect(yield* db.select({ n: count() }).from(s.comments).one()).toEqual({ n: 1 });
-        }),
-      ["B3"],
+    seeded("returning() gives the deleted rows", (db, s) =>
+      Effect.gen(function* () {
+        const rows = yield* db
+          .deleteFrom(s.comments)
+          .where(eq(s.comments.postId, 1))
+          .returning({ body: s.comments.body });
+        expect(rows.map((r) => r.body).sort()).toEqual(["+1", "Nice"]);
+        expect(yield* db.select({ n: count() }).from(s.comments).one()).toEqual({ n: 1 });
+      }),
     );
 
     seeded("all() deletes every row", (db, s) =>
@@ -355,16 +334,13 @@ export const crud = (h: Harness) => {
       }),
     );
 
-    seeded(
-      "a delete without returning yields nothing and leaves other tables alone",
-      (db, s) =>
-        Effect.gen(function* () {
-          const result = yield* db.deleteFrom(s.comments).where(eq(s.comments.id, 1));
-          expect(result).toBeUndefined();
-          expect(yield* rawQuery(`SELECT count(*) AS n FROM users`)).toHaveLength(1);
-          expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 4 });
-        }),
-      ["B3"],
+    seeded("a delete without returning yields nothing and leaves other tables alone", (db, s) =>
+      Effect.gen(function* () {
+        const result = yield* db.deleteFrom(s.comments).where(eq(s.comments.id, 1));
+        expect(result).toBeUndefined();
+        expect(yield* rawQuery(`SELECT count(*) AS n FROM users`)).toHaveLength(1);
+        expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 4 });
+      }),
     );
   });
 };

@@ -178,24 +178,21 @@ export const joins = (h: Harness) => {
       }),
     );
 
-    seeded(
-      "aggregates over a left join (count of the nullable side)",
-      (db, s) =>
-        Effect.gen(function* () {
-          const rows = yield* db
-            .select({ name: s.users.name, posts: count(s.posts.id) })
-            .from(s.users)
-            .leftJoin(s.posts, eq(s.posts.authorId, s.users.id))
-            .groupBy(s.users.id, s.users.name)
-            .orderBy(asc(s.users.id));
-          expect(rows).toEqual([
-            { name: "Ada", posts: 3 },
-            { name: "Bob", posts: 1 },
-            { name: "Cy", posts: 1 },
-            { name: "Dee", posts: 0 },
-          ]);
-        }),
-      ["B3"],
+    seeded("aggregates over a left join (count of the nullable side)", (db, s) =>
+      Effect.gen(function* () {
+        const rows = yield* db
+          .select({ name: s.users.name, posts: count(s.posts.id) })
+          .from(s.users)
+          .leftJoin(s.posts, eq(s.posts.authorId, s.users.id))
+          .groupBy(s.users.id, s.users.name)
+          .orderBy(asc(s.users.id));
+        expect(rows).toEqual([
+          { name: "Ada", posts: 3 },
+          { name: "Bob", posts: 1 },
+          { name: "Cy", posts: 1 },
+          { name: "Dee", posts: 0 },
+        ]);
+      }),
     );
 
     seeded("ambiguous column names across tables decode into the right keys", (db, s) =>

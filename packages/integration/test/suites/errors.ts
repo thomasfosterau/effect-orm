@@ -14,20 +14,17 @@ export const errors = (h: Harness) => {
   const { test, seeded } = fixture(h);
 
   describe("errors", () => {
-    seeded(
-      "a unique violation is a SqlError and inserts nothing",
-      (db, s) =>
-        Effect.gen(function* () {
-          const err = yield* failure(
-            db.insert(s.users).values([
-              { name: "New", email: "new@example.com" },
-              { name: "Dup", email: "ada@example.com" },
-            ]),
-          );
-          expect(err._tag).toBe("SqlError");
-          expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 4 });
-        }),
-      ["B3"],
+    seeded("a unique violation is a SqlError and inserts nothing", (db, s) =>
+      Effect.gen(function* () {
+        const err = yield* failure(
+          db.insert(s.users).values([
+            { name: "New", email: "new@example.com" },
+            { name: "Dup", email: "ada@example.com" },
+          ]),
+        );
+        expect(err._tag).toBe("SqlError");
+        expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 4 });
+      }),
     );
 
     seeded("a unique violation on update is a SqlError", (db, s) =>
@@ -46,26 +43,20 @@ export const errors = (h: Harness) => {
       }),
     );
 
-    seeded(
-      "a foreign key violation on insert is a SqlError",
-      (db, s) =>
-        Effect.gen(function* () {
-          const err = yield* failure(db.insert(s.posts).values({ authorId: 999, title: "orphan" }));
-          expect(err._tag).toBe("SqlError");
-          expect(yield* db.select({ n: count() }).from(s.posts).one()).toEqual({ n: 5 });
-        }),
-      ["B3"],
+    seeded("a foreign key violation on insert is a SqlError", (db, s) =>
+      Effect.gen(function* () {
+        const err = yield* failure(db.insert(s.posts).values({ authorId: 999, title: "orphan" }));
+        expect(err._tag).toBe("SqlError");
+        expect(yield* db.select({ n: count() }).from(s.posts).one()).toEqual({ n: 5 });
+      }),
     );
 
-    seeded(
-      "deleting a referenced row is a SqlError",
-      (db, s) =>
-        Effect.gen(function* () {
-          const err = yield* failure(db.deleteFrom(s.users).where(eq(s.users.name, "Ada")));
-          expect(err._tag).toBe("SqlError");
-          expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 4 });
-        }),
-      ["B3"],
+    seeded("deleting a referenced row is a SqlError", (db, s) =>
+      Effect.gen(function* () {
+        const err = yield* failure(db.deleteFrom(s.users).where(eq(s.users.name, "Ada")));
+        expect(err._tag).toBe("SqlError");
+        expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 4 });
+      }),
     );
 
     test("a NOT NULL violation from raw SQL is a SqlError", (db) =>

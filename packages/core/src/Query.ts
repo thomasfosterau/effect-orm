@@ -46,6 +46,7 @@ import {
   type AnyExpr,
   type Expr,
   type ExprTables,
+  bindTo,
   isExpr,
   make as makeExpr,
   type Node,
@@ -56,6 +57,7 @@ import {
   tablesOf,
 } from "./Expr.ts";
 import type * as Database from "./Database.ts";
+import type * as Json from "./Json.ts";
 import * as Table from "./Table.ts";
 
 type Simplify<A> = { [K in keyof A]: A[K] } & {};
@@ -145,7 +147,7 @@ const planSelection = (
       const m = Table.meta(field);
       const cols = Object.values(m.columns).map((c) => {
         const alias = nextAlias();
-        fields.push({ alias, node: c.node });
+        fields.push({ alias, node: c.selectNode ?? c.node });
         return { key: c.key, alias };
       });
       const isNullable = nullable.has(m.name);
@@ -162,7 +164,7 @@ const planSelection = (
       schemaFields[key] = isNullable ? Schema.NullOr(s) : s;
     } else {
       const alias = aliasFor ? aliasFor(key) : nextAlias();
-      fields.push({ alias, node: field.node });
+      fields.push({ alias, node: field.selectNode ?? field.node });
       shapers.push((raw, out) => {
         out[key] = raw[alias];
       });
@@ -190,6 +192,7 @@ const renderFields = (c: Compiler, plan: Plan, qualify: boolean) =>
 
 const renderTable = (c: Compiler, table: Table.AnyTable) => {
   const m = Table.meta(table);
+  if (m.source) return c.node(m.source);
   return m.sqlName === m.name ? c.quote(m.name) : `${c.quote(m.sqlName)} AS ${c.quote(m.name)}`;
 };
 
@@ -248,9 +251,9 @@ interface SelectState {
   readonly selection: Selection | undefined;
   readonly from: Table.AnyTable;
   readonly joins: ReadonlyArray<{
-    readonly kind: "INNER" | "LEFT";
+    readonly kind: "INNER" | "LEFT" | "CROSS";
     readonly table: Table.AnyTable;
-    readonly on: Node;
+    readonly on: Node | undefined;
   }>;
   readonly where: ReadonlyArray<Node>;
   readonly groupBy: ReadonlyArray<Node>;
@@ -280,7 +283,8 @@ const compileSelect =
   (dialect: Dialect): Compiled => {
     const c = new Compiler(dialect, inline);
     let sql = `SELECT ${s.distinct ? "DISTINCT " : ""}${renderFields(c, plan, true)} FROM ${renderTable(c, s.from)}`;
-    for (const j of s.joins) sql += ` ${j.kind} JOIN ${renderTable(c, j.table)} ON ${c.node(j.on)}`;
+    for (const j of s.joins)
+      sql += ` ${j.kind} JOIN ${renderTable(c, j.table)}${j.on ? ` ON ${c.node(j.on)}` : ""}`;
     if (s.where.length) sql += ` WHERE ${andAll(c, s.where)}`;
     if (s.groupBy.length) sql += ` GROUP BY ${s.groupBy.map((n) => c.node(n)).join(", ")}`;
     if (s.having.length) sql += ` HAVING ${andAll(c, s.having)}`;
@@ -296,11 +300,21 @@ const compileSelect =
 type DuplicateTableError<N extends string> =
   `Table "${N}" is already in this query. Use Table.alias for self joins.`;
 type NotInDatabaseError<N extends string> = `Table "${N}" is not part of this query's database.`;
+type MissingSourceError<N extends string> =
+  `This source reads table "${N}": join it before this source.`;
+/** A table-valued source (e.g. `Json.elements`) reads tables that must already be in the query. */
+type SourceDeps<T, Sources extends string> = T extends {
+  readonly [Json.SourceDepsTypeId]: (_: never) => infer D extends string;
+}
+  ? [Exclude<D, Sources>] extends [never]
+    ? T
+    : MissingSourceError<Exclude<D, Sources>>
+  : T;
 type JoinTarget<T extends Table.AnyTable, Sources extends string, DB extends string> =
   Table.SqlName<T> extends DB
     ? Table.Name<T> extends Sources
       ? DuplicateTableError<Table.Name<T>>
-      : T
+      : SourceDeps<T, Sources>
     : NotInDatabaseError<Table.SqlName<T>>;
 
 export class SelectQuery<
@@ -331,6 +345,16 @@ export class SelectQuery<
     on: Predicate<(keyof TM & string) | Table.Name<T>>,
   ): SelectQuery<Sel, TM & { readonly [K in Table.Name<T>]: T }, Nullable, true, DB> {
     return this.with({ joins: [...this.state.joins, { kind: "INNER", table, on: on.node }] });
+  }
+
+  /**
+   * `CROSS JOIN`: every combination of rows. Mostly for table-valued sources
+   * that read the rows already joined, e.g. `crossJoin(Json.elements(posts.tags, "tag"))`.
+   */
+  crossJoin<T extends Table.AnyTable>(
+    table: T & JoinTarget<T, keyof TM & string, DB>,
+  ): SelectQuery<Sel, TM & { readonly [K in Table.Name<T>]: T }, Nullable, true, DB> {
+    return this.with({ joins: [...this.state.joins, { kind: "CROSS", table, on: undefined }] });
   }
 
   /** The joined table's columns become nullable in the result. */
@@ -435,9 +459,9 @@ export class SelectQuery<
     return {
       sql: (dialect) => compileSelect(this.state, plan, true)(dialect).sql,
       columns: plan.fieldSchemas,
-      sources: [this.state.from, ...this.state.joins.map((j) => j.table)].map(
-        (t) => Table.meta(t).sqlName,
-      ),
+      sources: [this.state.from, ...this.state.joins.map((j) => j.table)]
+        .map((t) => Table.meta(t).sqlName)
+        .filter((name) => name !== ""),
     };
   }
 }
@@ -510,15 +534,24 @@ interface InsertState {
   readonly onConflict: OnConflict | undefined;
 }
 
-/** Render `SET a = ?, b = expr` for update and upsert. */
-const renderSet = (c: Compiler, table: Table.AnyTable, values: Record<string, unknown>) => {
+/**
+ * Render `SET a = ?, b = expr` for update and upsert. Upserts qualify the
+ * column references in expressions: in `ON CONFLICT DO UPDATE` Postgres has
+ * both the target row and `excluded` in scope, so a bare name is ambiguous.
+ */
+const renderSet = (
+  c: Compiler,
+  table: Table.AnyTable,
+  values: Record<string, unknown>,
+  qualify = false,
+) => {
   const cols = Table.meta(table).columns;
   const parts: Array<string> = [];
   for (const [key, value] of Object.entries(values)) {
     const col = cols[key];
     if (!col || value === undefined) continue;
-    const rhs = isExpr(value) ? value.node : param(value, col.schema);
-    parts.push(`${c.quote(col.name)} = ${c.node(rhs, false)}`);
+    const rhs = isExpr(value) ? value.node : bindTo(col, value);
+    parts.push(`${c.quote(col.name)} = ${c.node(rhs, qualify)}`);
   }
   if (parts.length === 0) throw new Error(`Empty SET for table ${Table.meta(table).sqlName}`);
   return parts.join(", ");
@@ -542,8 +575,10 @@ const compileInsert =
       rows.some((r) => r[col.key] !== undefined),
     );
     // A row that omits a column another row provides gets that column's default.
-    // (SQLite has no `DEFAULT` keyword inside VALUES, so defaults are inlined.)
+    // SQLite has no `DEFAULT` keyword inside VALUES, so defaults are inlined there
+    // (an omitted INTEGER PRIMARY KEY given NULL is still assigned a rowid).
     const fill = (col: Table.AnyColumn): string => {
+      if (dialect.defaultInValues) return "DEFAULT";
       if (col.config.defaultValue) return c.node(param(col.config.defaultValue.value, col.schema));
       if (col.config.defaultSql) return col.config.defaultSql;
       return "NULL";
@@ -563,7 +598,7 @@ const compileInsert =
       sql +=
         s.onConflict._tag === "Nothing"
           ? ` ON CONFLICT${target} DO NOTHING`
-          : ` ON CONFLICT${target} DO UPDATE SET ${renderSet(c, s.table, s.onConflict.set)}`;
+          : ` ON CONFLICT${target} DO UPDATE SET ${renderSet(c, s.table, s.onConflict.set, true)}`;
     }
     if (returning) sql += ` RETURNING ${renderFields(c, returning, false)}`;
     return c.done(sql);

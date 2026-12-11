@@ -15,6 +15,7 @@
  * used to decode it when it appears in a select list.
  */
 import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 
 export const ExprTypeId: unique symbol = Symbol.for("effect-orm/Expr");
 export type ExprTypeId = typeof ExprTypeId;
@@ -44,7 +45,23 @@ export interface RawNode {
   readonly parts: ReadonlyArray<string | Node>;
 }
 
-export type Node = ColumnNode | ParamNode | RawNode;
+/**
+ * A node that renders differently per dialect, keyed by `Dialect.name`. Used
+ * by portable functions whose SQL differs between databases (e.g. JSON path
+ * access: `->` chains on Postgres, `-> '$.a.b'` on SQLite).
+ */
+export interface VariantNode {
+  readonly _tag: "Variant";
+  readonly variants: Readonly<Record<string, Node>>;
+}
+
+export type Node = ColumnNode | ParamNode | RawNode | VariantNode;
+
+/** One node per dialect name. Compiling for a dialect with no variant throws. */
+export const variant = (variants: Readonly<Record<string, Node>>): VariantNode => ({
+  _tag: "Variant",
+  variants,
+});
 
 export const raw = (...parts: ReadonlyArray<string | Node>): RawNode => ({ _tag: "Raw", parts });
 export const param = (value: unknown, encoder: AnyCodec): ParamNode => ({
@@ -61,6 +78,9 @@ export const tablesOf = (node: Node, acc: Set<string> = new Set()): Set<string> 
       break;
     case "Raw":
       for (const p of node.parts) if (typeof p !== "string") tablesOf(p, acc);
+      break;
+    case "Variant":
+      for (const v of Object.values(node.variants)) tablesOf(v, acc);
       break;
   }
   return acc;
@@ -84,6 +104,17 @@ export interface Expr<out T, out Tables extends string = never> {
    * Aggregates such as `count` set this to `false`.
    */
   readonly propagatesNull: boolean;
+  /**
+   * How to render the expression in a select list, when that differs from
+   * `node` (e.g. Postgres `jsonb` results are selected as `::text`, so every
+   * driver returns JSON text for `schema` to parse).
+   */
+  readonly selectNode?: Node | undefined;
+  /**
+   * How to bind a plain value compared with this expression. Defaults to a
+   * parameter encoded with `schema` (e.g. `jsonb` expressions add a cast).
+   */
+  readonly bind?: ((value: unknown) => Node) | undefined;
 }
 
 export type AnyExpr = Expr<any, string>;
@@ -113,25 +144,50 @@ export const isExpr = (u: unknown): u is AnyExpr =>
 
 /**
  * Comparisons produce SQL booleans. SQLite returns them as `0 | 1`, Postgres
- * as `boolean`, so the decoder accepts both.
+ * as `boolean`, and both return NULL when an operand is NULL (three-valued
+ * logic), so the decoder accepts all of these.
  */
-const SqlBoolean: AnyCodec = Schema.Union([Schema.Boolean, Schema.BooleanFromBit]);
+export const SqlBoolean: AnyCodec = Schema.NullOr(
+  Schema.Union([Schema.Boolean, Schema.BooleanFromBit]),
+);
 
-export type Predicate<Tables extends string = never> = Expr<boolean, Tables>;
+/**
+ * A condition, for `where`, `having`, join conditions... It may be NULL
+ * (unknown), which filters treat like `false`.
+ */
+export type Predicate<Tables extends string = never> = Expr<boolean | null, Tables>;
+
+/** The result of a comparison over a `T`: NULL when `T` can be. */
+export type Truth<T> = null extends T ? boolean | null : boolean;
 
 /** A value that can stand on the right hand side of a comparison with `Expr<T>`. */
 export type Operand<T, Tables extends string> = Expr<T, Tables> | NonNullable<T>;
 
-const operand = (left: AnyExpr, right: unknown): Node =>
-  isExpr(right) ? right.node : param(right, left.schema);
+/** A plain value bound against `e`: a parameter, cast if `e` asks for it. */
+export const bindTo = (e: AnyExpr, value: unknown): Node =>
+  e.bind ? e.bind(value) : param(value, e.schema);
 
-const binary =
-  (op: string) =>
-  <T, L extends string, R extends string = never>(
+const operand = (left: AnyExpr, right: unknown): Node =>
+  isExpr(right) ? right.node : bindTo(left, right);
+
+/**
+ * Comparison operators. Two signatures, so that a plain value on the right
+ * adds no tables: with one generic `R` and nothing to infer it from,
+ * TypeScript would take it from the expected return type (inside a
+ * `select({...})`, any table) and the query would require tables it does
+ * not have.
+ */
+export interface Comparison {
+  <T, L extends string>(left: Expr<T, L>, right: NoInfer<NonNullable<T>>): Expr<Truth<T>, L>;
+  <T, L extends string, R extends string>(
     left: Expr<T, L>,
-    right: Operand<NoInfer<T>, R>,
-  ): Predicate<L | R> =>
-    make(raw(left.node, ` ${op} `, operand(left, right)), SqlBoolean);
+    right: Expr<NoInfer<T>, R>,
+  ): Expr<Truth<T>, L | R>;
+}
+
+const binary = (op: string): Comparison =>
+  ((left: AnyExpr, right: unknown) =>
+    make(raw(left.node, ` ${op} `, operand(left, right)), SqlBoolean)) as Comparison;
 
 export const eq = binary("=");
 export const ne = binary("<>");
@@ -140,26 +196,28 @@ export const gte = binary(">=");
 export const lt = binary("<");
 export const lte = binary("<=");
 
-export const like = <L extends string>(
-  left: Expr<string | null, L>,
+export const like = <T extends string | null, L extends string>(
+  left: Expr<T, L>,
   pattern: string,
-): Predicate<L> => make(raw(left.node, " LIKE ", param(pattern, Schema.String)), SqlBoolean);
+): Expr<Truth<T>, L> => make(raw(left.node, " LIKE ", param(pattern, Schema.String)), SqlBoolean);
 
-export const isNull = <L extends string>(e: Expr<unknown, L>): Predicate<L> =>
+/** Never NULL. */
+export const isNull = <L extends string>(e: Expr<unknown, L>): Expr<boolean, L> =>
   make(raw(e.node, " IS NULL"), SqlBoolean);
 
-export const isNotNull = <L extends string>(e: Expr<unknown, L>): Predicate<L> =>
+/** Never NULL. */
+export const isNotNull = <L extends string>(e: Expr<unknown, L>): Expr<boolean, L> =>
   make(raw(e.node, " IS NOT NULL"), SqlBoolean);
 
 export const inArray = <T, L extends string>(
   left: Expr<T, L>,
   values: ReadonlyArray<NoInfer<NonNullable<T>>>,
-): Predicate<L> => {
+): Expr<Truth<T>, L> => {
   if (values.length === 0) return make(raw("1 = 0"), SqlBoolean);
   const parts: Array<string | Node> = [left.node, " IN ("];
   values.forEach((v, i) => {
     if (i > 0) parts.push(", ");
-    parts.push(param(v, left.schema));
+    parts.push(bindTo(left, v));
   });
   parts.push(")");
   return make(raw(...parts), SqlBoolean);
@@ -169,14 +227,14 @@ export const between = <T, L extends string>(
   e: Expr<T, L>,
   low: NoInfer<NonNullable<T>>,
   high: NoInfer<NonNullable<T>>,
-): Predicate<L> =>
-  make(raw(e.node, " BETWEEN ", param(low, e.schema), " AND ", param(high, e.schema)), SqlBoolean);
+): Expr<Truth<T>, L> =>
+  make(raw(e.node, " BETWEEN ", bindTo(e, low), " AND ", bindTo(e, high)), SqlBoolean);
 
 const junction =
   (op: "AND" | "OR") =>
   <Ps extends ReadonlyArray<Predicate<string>>>(
     ...predicates: Ps
-  ): Predicate<ExprTables<Ps[number]>> => {
+  ): Expr<Truth<ExprType<Ps[number]>>, ExprTables<Ps[number]>> => {
     if (predicates.length === 0) return make(raw(op === "AND" ? "1 = 1" : "1 = 0"), SqlBoolean);
     const parts: Array<string | Node> = ["("];
     predicates.forEach((p, i) => {
@@ -190,15 +248,35 @@ const junction =
 export const and = junction("AND");
 export const or = junction("OR");
 
-export const not = <L extends string>(p: Predicate<L>): Predicate<L> =>
+export const not = <T extends boolean | null, L extends string>(p: Expr<T, L>): Expr<T, L> =>
   make(raw("NOT (", p.node, ")"), SqlBoolean);
 
 // ---------------------------------------------------------------------------
 // Aggregates
 // ---------------------------------------------------------------------------
 
-/** SQLite returns numbers, node-postgres returns `count(*)` as a string. */
-const SqlNumber: AnyCodec = Schema.Union([Schema.Number, Schema.NumberFromString]);
+/**
+ * An int8 the driver returns as a `bigint` (as `@effect/sql-pg` does),
+ * decoded as a `number`. Exact up to `Number.MAX_SAFE_INTEGER`.
+ */
+export const NumberFromBigInt = Schema.BigInt.pipe(
+  Schema.decodeTo(
+    Schema.Number,
+    SchemaTransformation.transform({
+      decode: (n: bigint) => Number(n),
+      encode: (n: number) => BigInt(n),
+    }),
+  ),
+);
+
+/**
+ * A numeric result, however the driver returns it: SQLite and PGlite as a
+ * number, `@effect/sql-pg` int8 as a `bigint`, numeric (e.g. `avg`) and
+ * node-postgres int8 as a string.
+ */
+export const SqlNumber: Schema.Codec<number, number | string | bigint, never, never> = Schema.Union(
+  [Schema.Number, Schema.NumberFromString, NumberFromBigInt],
+);
 
 const aggregate = <T, Tables extends string>(node: Node, schema: AnyCodec): Aggregate<T, Tables> =>
   make<T, Tables>(node, schema, false) as Aggregate<T, Tables>;

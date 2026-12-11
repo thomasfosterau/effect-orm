@@ -5,6 +5,7 @@
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { type AnyCodec, custom } from "@effect-orm/core/Column";
+import * as Json from "@effect-orm/core/Json";
 
 export { custom };
 
@@ -28,6 +29,9 @@ export const nowMillis = "(CAST(unixepoch('subsec') * 1000 AS INTEGER))";
 /** Application side "now", handy with `.defaultFn(now)`. */
 export const now = (): DateTime.Utc => DateTime.nowUnsafe();
 
-/** Any schema, stored as JSON text and validated on the way in and out. */
+/**
+ * Any schema, stored as JSON text and validated on the way in and out. The
+ * column works with the typed functions in `Json` (core) and `Sqlite.Json`.
+ */
 export const json = <S extends AnyCodec>(schema: S) =>
-  custom("TEXT", Schema.fromJsonString(schema));
+  Json.column("TEXT", "json", schema, Schema.fromJsonString(schema));
