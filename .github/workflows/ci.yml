@@ -22,6 +22,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm vp check
+      - run: pnpm run build
 
   test:
     # SQLite and PGlite always run; the real-Postgres suite runs against the
