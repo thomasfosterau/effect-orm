@@ -11,8 +11,10 @@ import * as Schema from "effect/Schema";
 import { describe, expect } from "vite-plus/test";
 import {
   Client,
+  Constraint,
   Database,
   eq,
+  gte,
   Index,
   SchemaObject,
   sql,
@@ -360,6 +362,76 @@ export const migrations = (h: Harness) => {
         yield* rawQuery(`UPDATE books SET editor_id = 2 WHERE id = 1`);
         const err = yield* failure(rawQuery(`UPDATE books SET editor_id = 99 WHERE id = 1`));
         expect(err._tag).toBe("SqlError");
+      }));
+
+    test("table-level constraints: composite keys, checks and cascades, added and changed", () =>
+      Effect.gen(function* () {
+        const versionColumns = () => ({
+          id: c.integer(),
+          version: c.integer(),
+          words: c.integer().default(0),
+        });
+        const versions1 = Table.make("versions", versionColumns(), (t) => [
+          Constraint.primaryKey({ columns: [t.id, t.version] }),
+          Constraint.check("versions_words_check", gte(t.words, 0)),
+        ]);
+        const linkColumns = () => ({
+          versionId: c.integer().named("version_id"),
+          version: c.integer(),
+          url: c.text(),
+        });
+        const links1 = Table.make("links", linkColumns(), (t) => [
+          Constraint.unique().on(t.versionId, t.url),
+          Constraint.foreignKey({
+            columns: [t.versionId, t.version],
+            foreignColumns: [versions1.id, versions1.version],
+            onDelete: "cascade",
+            onUpdate: "cascade",
+          }),
+        ]);
+        yield* m.apply(Database.make("lib", { links: links1, versions: versions1 }));
+        yield* rawQuery(`INSERT INTO versions (id, version) VALUES (1, 1), (2, 1)`);
+        yield* rawQuery(
+          `INSERT INTO links (version_id, version, url) VALUES (1, 1, 'a'), (2, 1, 'b')`,
+        );
+        for (const bad of [
+          `INSERT INTO versions (id, version) VALUES (1, 1)`,
+          `INSERT INTO versions (id, version, words) VALUES (3, 1, -1)`,
+          `INSERT INTO links (version_id, version, url) VALUES (1, 1, 'a')`,
+          `INSERT INTO links (version_id, version, url) VALUES (1, 7, 'c')`,
+        ]) {
+          expect((yield* failure(rawQuery(bad)))._tag).toBe("SqlError");
+        }
+        yield* rawQuery(`UPDATE versions SET version = 2 WHERE id = 1`);
+        yield* rawQuery(`DELETE FROM versions WHERE id = 2`);
+        const rows = yield* rawQuery<{ version: number; url: string }>(
+          `SELECT version, url FROM links ORDER BY url`,
+        );
+        expect(rows.map((r) => [Number(r.version), r.url])).toEqual([[2, "a"]]);
+
+        // v2: a stricter check, no unique constraint, a RESTRICT foreign key.
+        const versions2 = Table.make("versions", versionColumns(), (t) => [
+          Constraint.primaryKey({ columns: [t.id, t.version] }),
+          Constraint.check("versions_words_check", gte(t.words, 1)),
+        ]);
+        const links2 = Table.make("links", linkColumns(), (t) => [
+          Constraint.foreignKey({
+            columns: [t.versionId, t.version],
+            foreignColumns: [versions2.id, versions2.version],
+            onDelete: "restrict",
+          }),
+        ]);
+        yield* rawQuery(`UPDATE versions SET words = 1`);
+        const v2 = Database.make("lib", { links: links2, versions: versions2 });
+        yield* m.apply(v2);
+        expect((yield* m.plan(v2)).changes).toEqual([]);
+        yield* rawQuery(`INSERT INTO links (version_id, version, url) VALUES (1, 2, 'a')`);
+        for (const bad of [
+          `INSERT INTO versions (id, version) VALUES (5, 1)`,
+          `DELETE FROM versions WHERE id = 1`,
+        ]) {
+          expect((yield* failure(rawQuery(bad)))._tag).toBe("SqlError");
+        }
       }));
 
     test("creates views after their tables and recreates them when the tables change", () =>

@@ -1,10 +1,18 @@
 /**
  * SQLite DDL rendering from schema snapshots.
  */
-import { Dialect, type Snapshot } from "@thomasfosterau/effect-orm";
+import { Dialect, Migration, type Snapshot } from "@thomasfosterau/effect-orm";
 
 export const quote = Dialect.sqlite.quote;
 export const literal = Dialect.sqlite.literal;
+
+const columnList = (columns: ReadonlyArray<string>) => columns.map(quote).join(", ");
+
+const actions = (fk: {
+  readonly onDelete?: string | undefined;
+  readonly onUpdate?: string | undefined;
+}): string =>
+  `${fk.onDelete ? ` ON DELETE ${fk.onDelete.toUpperCase()}` : ""}${fk.onUpdate ? ` ON UPDATE ${fk.onUpdate.toUpperCase()}` : ""}`;
 
 export const columnDefinition = (col: Snapshot.ColumnSnapshot): string => {
   let line = `${quote(col.name)} ${col.type}`;
@@ -15,10 +23,35 @@ export const columnDefinition = (col: Snapshot.ColumnSnapshot): string => {
   if (col.default) line += ` DEFAULT ${literal(col.default.value)}`;
   if (col.defaultSql !== undefined) line += ` DEFAULT ${col.defaultSql}`;
   if (col.references) {
-    line += ` REFERENCES ${quote(col.references.table)}(${quote(col.references.column)})`;
+    if (col.references.name !== undefined) line += ` CONSTRAINT ${quote(col.references.name)}`;
+    line += ` REFERENCES ${quote(col.references.table)}(${quote(col.references.column)})${actions(col.references)}`;
   }
   return line;
 };
 
+export const constraintDefinition = (table: string, c: Snapshot.ConstraintSnapshot): string => {
+  const body = (() => {
+    switch (c.type) {
+      case "primaryKey":
+        return `PRIMARY KEY (${columnList(c.columns)})`;
+      case "unique":
+        if (c.nullsNotDistinct) {
+          return Migration.unsupported(
+            `SQLite has no UNIQUE NULLS NOT DISTINCT (${table}.${c.name})`,
+          );
+        }
+        return `UNIQUE (${columnList(c.columns)})`;
+      case "check":
+        return `CHECK (${c.expression})`;
+      case "foreignKey":
+        return `FOREIGN KEY (${columnList(c.columns)}) REFERENCES ${quote(c.references.table)}(${columnList(c.references.columns)})${actions(c)}`;
+    }
+  })();
+  return `CONSTRAINT ${quote(c.name)} ${body}`;
+};
+
 export const createTable = (table: Snapshot.TableSnapshot, name: string = table.name): string =>
-  `CREATE TABLE ${quote(name)} (\n  ${table.definition.columns.map(columnDefinition).join(",\n  ")}\n)`;
+  `CREATE TABLE ${quote(name)} (\n  ${[
+    ...table.definition.columns.map(columnDefinition),
+    ...(table.definition.constraints ?? []).map((c) => constraintDefinition(table.name, c)),
+  ].join(",\n  ")}\n)`;

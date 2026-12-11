@@ -8,6 +8,7 @@
  * current declaration and render the changes for their dialect.
  */
 import * as Schema from "effect/Schema";
+import * as Constraint from "./Constraint.ts";
 import type * as Database from "./Database.ts";
 import type { Dialect } from "./Dialect.ts";
 import * as SchemaObject from "./SchemaObject.ts";
@@ -15,6 +16,7 @@ import * as Table from "./Table.ts";
 import { isView } from "./View.ts";
 
 export type ObjectSnapshot = SchemaObject.ObjectSnapshot;
+export type ConstraintSnapshot = Constraint.ConstraintSnapshot;
 
 export interface ColumnSnapshot {
   readonly name: string;
@@ -27,11 +29,20 @@ export interface ColumnSnapshot {
   readonly default?: { readonly value: unknown };
   /** A SQL expression default. */
   readonly defaultSql?: string;
-  readonly references?: { readonly table: string; readonly column: string };
+  readonly references?: {
+    readonly table: string;
+    readonly column: string;
+    /** Only set when declared: otherwise the default name and `NO ACTION`. */
+    readonly name?: string;
+    readonly onDelete?: Constraint.ReferentialAction;
+    readonly onUpdate?: Constraint.ReferentialAction;
+  };
 }
 
 export interface TableDefinition {
   readonly columns: ReadonlyArray<ColumnSnapshot>;
+  /** Table-level constraints. Left out when there are none. */
+  readonly constraints?: ReadonlyArray<ConstraintSnapshot>;
 }
 
 export interface TableSnapshot extends ObjectSnapshot {
@@ -69,8 +80,29 @@ const columnSnapshot = (col: Table.AnyColumn): ColumnSnapshot => {
       ? { default: { value: Schema.encodeUnknownSync(col.schema)(cfg.defaultValue.value) } }
       : {}),
     ...(cfg.defaultSql !== undefined ? { defaultSql: cfg.defaultSql } : {}),
-    ...(ref ? { references: { table: ref.table, column: ref.name } } : {}),
+    ...(ref ? { references: referenceSnapshot(ref, cfg.referenceOptions) } : {}),
   };
+};
+
+const referenceSnapshot = (
+  ref: { readonly table: string; readonly name: string },
+  options: Table.AnyColumn["config"]["referenceOptions"],
+): NonNullable<ColumnSnapshot["references"]> => ({
+  table: ref.table,
+  column: ref.name,
+  ...(options?.name !== undefined ? { name: options.name } : {}),
+  ...(options?.onDelete ? { onDelete: options.onDelete } : {}),
+  ...(options?.onUpdate ? { onUpdate: options.onUpdate } : {}),
+});
+
+/** The table's primary key columns: a table-level constraint's, or those marked on columns. */
+export const primaryKeyOf = (
+  table: TableSnapshot,
+): { readonly name: string | undefined; readonly columns: ReadonlyArray<string> } | undefined => {
+  const pk = table.definition.constraints?.find((c) => c.type === "primaryKey");
+  if (pk) return { name: pk.name, columns: pk.columns };
+  const columns = table.definition.columns.filter((c) => c.primaryKey).map((c) => c.name);
+  return columns.length > 0 ? { name: undefined, columns } : undefined;
 };
 
 /** Snapshot a declaration, rendering SQL (views, index expressions) for `dialect`. */
@@ -104,17 +136,41 @@ export const fromDatabase = (database: Database.AnyDatabase, dialect: Dialect): 
     if (Table.isTable(o)) {
       const m = Table.meta(o);
       const cols = Object.values(m.columns);
+      const constraints = Table.constraints(o).map((c) =>
+        Constraint.snapshot(c, m.name, m.sqlName, dialect),
+      );
+      const names = new Set<string>();
+      for (const c of constraints) {
+        if (names.has(c.name))
+          throw new Error(`Table ${m.sqlName}: two constraints named ${c.name}`);
+        names.add(c.name);
+      }
+      if (
+        constraints.some((c) => c.type === "primaryKey") &&
+        cols.some((c) => c.config.primaryKey)
+      ) {
+        throw new Error(
+          `Table ${m.sqlName} declares a primary key constraint and a .primaryKey() column; use one`,
+        );
+      }
       const deps = new Set<string>();
       for (const c of cols) {
         const ref = c.config.references?.();
         if (ref && ref.table !== m.sqlName) deps.add(relationKey(ref.table));
         for (const d of c.config.dependsOn) deps.add(objectKey(d));
       }
+      for (const c of constraints) {
+        if (c.type === "foreignKey" && c.references.table !== m.sqlName)
+          deps.add(relationKey(c.references.table));
+      }
       return {
         kind: "table",
         name: m.sqlName,
         dependsOn: [...deps],
-        definition: { columns: cols.map(columnSnapshot) } satisfies TableDefinition,
+        definition: {
+          columns: cols.map(columnSnapshot),
+          ...(constraints.length > 0 ? { constraints } : {}),
+        } satisfies TableDefinition,
       };
     }
     return SchemaObject.snapshot(o as SchemaObject.SchemaObject, ctx);
@@ -165,6 +221,10 @@ export type ColumnChange =
       readonly after: ColumnSnapshot;
     };
 
+export type ConstraintChange =
+  | { readonly _tag: "AddConstraint"; readonly constraint: ConstraintSnapshot }
+  | { readonly _tag: "DropConstraint"; readonly constraint: ConstraintSnapshot };
+
 export type Change =
   | { readonly _tag: "Create"; readonly object: ObjectSnapshot }
   | { readonly _tag: "Drop"; readonly object: ObjectSnapshot }
@@ -174,6 +234,7 @@ export type Change =
       readonly before: TableSnapshot;
       readonly after: TableSnapshot;
       readonly columns: ReadonlyArray<ColumnChange>;
+      readonly constraints: ReadonlyArray<ConstraintChange>;
     };
 
 /** Changes that can lose data. Migrators refuse them unless asked. */
@@ -199,6 +260,25 @@ const diffColumns = (before: TableSnapshot, after: TableSnapshot): ReadonlyArray
   return changes;
 };
 
+/** A changed constraint is dropped and added again, matched by name. */
+const diffConstraints = (
+  before: TableSnapshot,
+  after: TableSnapshot,
+): ReadonlyArray<ConstraintChange> => {
+  const old = new Map((before.definition.constraints ?? []).map((c) => [c.name, c]));
+  const next = new Map((after.definition.constraints ?? []).map((c) => [c.name, c]));
+  const changes: Array<ConstraintChange> = [];
+  for (const [name, constraint] of old) {
+    const n = next.get(name);
+    if (!n || !same(n, constraint)) changes.push({ _tag: "DropConstraint", constraint });
+  }
+  for (const [name, constraint] of next) {
+    const o = old.get(name);
+    if (!o || !same(o, constraint)) changes.push({ _tag: "AddConstraint", constraint });
+  }
+  return changes;
+};
+
 /**
  * The changes that turn `from` into `to`. Renames are not detected: a
  * renamed column or table shows up as a drop plus an add (and is therefore
@@ -213,8 +293,9 @@ export const diff = (from: Snapshot, to: Snapshot): ReadonlyArray<Change> => {
     if (!old) changes.push({ _tag: "Create", object });
     else if (isTable(old) && isTable(object)) {
       const columns = diffColumns(old, object);
-      if (columns.length > 0)
-        changes.push({ _tag: "AlterTable", before: old, after: object, columns });
+      const constraints = diffConstraints(old, object);
+      if (columns.length > 0 || constraints.length > 0)
+        changes.push({ _tag: "AlterTable", before: old, after: object, columns, constraints });
     } else if (!same(old.definition, object.definition) || !same(old.dependsOn, object.dependsOn)) {
       changes.push({ _tag: "Replace", before: old, after: object });
     }
@@ -234,16 +315,22 @@ export const describe = (change: Change): string => {
       return `drop ${change.object.kind} ${change.object.name}`;
     case "Replace":
       return `replace ${change.after.kind} ${change.after.name}`;
-    case "AlterTable":
-      return change.columns
-        .map((c) =>
+    case "AlterTable": {
+      const t = change.after.name;
+      return [
+        ...change.columns.map((c) =>
           c._tag === "AddColumn"
-            ? `add column ${change.after.name}.${c.column.name}`
+            ? `add column ${t}.${c.column.name}`
             : c._tag === "DropColumn"
-              ? `drop column ${change.after.name}.${c.column.name}`
-              : `alter column ${change.after.name}.${c.after.name}`,
-        )
-        .join(", ");
+              ? `drop column ${t}.${c.column.name}`
+              : `alter column ${t}.${c.after.name}`,
+        ),
+        ...change.constraints.map(
+          (c) =>
+            `${c._tag === "AddConstraint" ? "add" : "drop"} constraint ${t}.${c.constraint.name}`,
+        ),
+      ].join(", ");
+    }
   }
 };
 

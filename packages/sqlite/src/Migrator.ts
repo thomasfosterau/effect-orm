@@ -5,7 +5,7 @@
  * `Migration` in `@thomasfosterau/effect-orm`; this module renders SQLite DDL:
  *
  * - tables: `CREATE TABLE`, `ALTER TABLE ... ADD COLUMN` where SQLite
- *   allows it, and otherwise a table rebuild (create a copy with the new
+ *   allows it, and otherwise (constraint changes included) a table rebuild (create a copy with the new
  *   definition, copy the rows, drop the old table, rename). A rebuild drops
  *   the table's indexes and triggers and breaks views over it, so the
  *   engine recreates those around it;
@@ -36,8 +36,12 @@ const alterTable = (
   _before: Snapshot.TableSnapshot,
   table: Snapshot.TableSnapshot,
   changes: ReadonlyArray<Snapshot.ColumnChange>,
+  constraints: ReadonlyArray<Snapshot.ConstraintChange>,
 ) => {
-  const rebuild = changes.some((c) => c._tag !== "AddColumn" || !canAddInPlace(c.column));
+  // SQLite cannot add or drop a constraint in place.
+  const rebuild =
+    constraints.length > 0 ||
+    changes.some((c) => c._tag !== "AddColumn" || !canAddInPlace(c.column));
   if (!rebuild) {
     return {
       statements: changes.map((c) =>

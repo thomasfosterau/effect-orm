@@ -13,6 +13,7 @@
  */
 import * as Schema from "effect/Schema";
 import type { AnyColumnBuilder, ColumnBuilder, ColumnConfig } from "./Column.ts";
+import type { AnyConstraint, Constraint } from "./Constraint.ts";
 import { type AnyCodec, type Expr, ExprTypeId, type ExprType, type Node } from "./Expr.ts";
 
 export const TableTypeId: unique symbol = Symbol.for("effect-orm/Table");
@@ -67,6 +68,8 @@ export interface TableMeta<Name extends string, Cols, SqlName extends string = N
    * that goes in FROM / JOIN, alias included.
    */
   readonly source?: Node | undefined;
+  /** Table-level constraints, built on first use (see `Constraint`). */
+  readonly constraints?: (() => ReadonlyArray<AnyConstraint>) | undefined;
 }
 
 export type Table<Name extends string, Cols, SqlName extends string = Name> = Cols & {
@@ -126,17 +129,41 @@ const build = (
   name: string,
   sqlName: string,
   defs: Record<string, { schema: AnyCodec; config: ColumnConfig }>,
+  constraintsOf?: (table: any) => ReadonlyArray<AnyConstraint>,
 ) => {
   const columns: Record<string, AnyColumn> = {};
   for (const [key, def] of Object.entries(defs))
     columns[key] = bindColumn(name, key, def.schema, def.config);
-  return { ...columns, [TableTypeId]: { name, sqlName, columns } };
+  let built: ReadonlyArray<AnyConstraint> | undefined;
+  const table: Record<string | symbol, unknown> = {
+    ...columns,
+    [TableTypeId]: {
+      name,
+      sqlName,
+      columns,
+      ...(constraintsOf ? { constraints: () => (built ??= constraintsOf(table)) } : {}),
+    },
+  };
+  return table;
 };
 
+/**
+ * Declare a table. The optional third argument returns its table-level
+ * constraints (see `Constraint`); it runs on first use, so it may refer to
+ * tables declared later:
+ *
+ *     const follows = Table.make("follows", {
+ *       followerId: Column.integer().named("follower_id"),
+ *       followeeId: Column.integer().named("followee_id"),
+ *     }, (t) => [Constraint.primaryKey({ columns: [t.followerId, t.followeeId] })])
+ */
 export const make = <const TName extends string, const B extends Record<string, AnyColumnBuilder>>(
   name: TName,
   columns: B,
-): Table<TName, BindColumns<TName, B>> => build(name, name, columns) as any;
+  constraints?: (
+    table: Table<TName, BindColumns<TName, B>>,
+  ) => ReadonlyArray<Constraint<NoInfer<TName>>>,
+): Table<TName, BindColumns<TName, B>> => build(name, name, columns, constraints) as any;
 
 /**
  * Re-bind a table under another name, for self joins:
@@ -247,14 +274,63 @@ export const updateSchema = <T extends AnyTable>(
 /** @internal */
 export const columnIsOptionalOnInsert = isOptionalOnInsert;
 
-/** The primary key column, if the table has exactly one. */
+/** The table-level constraints declared with `make`'s third argument. */
+export const constraints = (table: AnyTable): ReadonlyArray<AnyConstraint> =>
+  meta(table).constraints?.() ?? [];
+
+/**
+ * The primary key's columns, in key order: those of a table-level
+ * `Constraint.primaryKey`, or the column marked `.primaryKey()`. Empty when
+ * the table has no primary key.
+ */
+export const primaryKeyColumns = (table: AnyTable): ReadonlyArray<AnyColumn> => {
+  const m = meta(table);
+  const all = Object.values(m.columns);
+  const pk = constraints(table).find((c) => c._tag === "PrimaryKey");
+  if (pk) return pk.columns.map((k) => all.find((c) => c.name === k.name)!);
+  return all.filter((c) => c.config.primaryKey);
+};
+
+/** The primary key column, if the key is a single column. */
 export const primaryKey = (table: AnyTable): AnyColumn | undefined => {
-  const pks = Object.values(meta(table).columns).filter((c) => c.config.primaryKey);
+  const pks = primaryKeyColumns(table);
   return pks.length === 1 ? pks[0] : undefined;
 };
 
-/** @internal Build a table-like value from column schemas and configs (used by views). */
-export const unsafeMake = (
+/** The columns of a relation derived from a query (a view or a subquery), typed by its row. */
+export type DerivedColumns<Name extends string, Row> = {
+  readonly [K in keyof Row]: Column<Name, Schema.Codec<Row[K], any, never, never>, true, false>;
+};
+
+const derivedConfig = (name: string): ColumnConfig => ({
+  sqlType: "",
+  name,
+  notNull: true,
+  primaryKey: false,
+  autoIncrement: false,
+  unique: false,
+  defaultValue: undefined,
+  defaultSql: undefined,
+  defaultFn: undefined,
+  references: undefined,
+  dependsOn: [],
+});
+
+/**
+ * @internal A table-like value over the result of a query: a view (`sqlName`
+ * is its name) or a subquery in FROM (`source` is its SQL, `sqlName` empty).
+ */
+export const unsafeMakeDerived = (
   name: string,
-  defs: Record<string, { schema: AnyCodec; config: ColumnConfig }>,
-): AnyTable => build(name, name, defs) as unknown as AnyTable;
+  columns: Record<string, AnyCodec>,
+  options: { readonly sqlName: string; readonly source?: Node } = { sqlName: name },
+): AnyTable => {
+  const defs: Record<string, { schema: AnyCodec; config: ColumnConfig }> = {};
+  for (const [key, schema] of Object.entries(columns))
+    defs[key] = { schema, config: derivedConfig(key) };
+  const table = build(name, options.sqlName, defs);
+  return {
+    ...table,
+    [TableTypeId]: { ...table[TableTypeId], source: options.source },
+  } as unknown as AnyTable;
+};
