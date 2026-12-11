@@ -44,14 +44,49 @@ export const sqlite: Dialect = {
   defaultInValues: false,
 };
 
+const pgElementText = (v: unknown): string =>
+  v instanceof Date
+    ? v.toISOString()
+    : typeof v === "object"
+      ? JSON.stringify(v)
+      : String(v as string | number | bigint | boolean);
+
+/** A Postgres array value in its text form: `{"a","b"}`, nested for more dimensions. */
+const pgArrayText = (values: ReadonlyArray<unknown>): string =>
+  `{${values
+    .map((v) =>
+      v === null || v === undefined
+        ? "NULL"
+        : Array.isArray(v)
+          ? pgArrayText(v)
+          : `"${pgElementText(v).replace(/["\\]/g, "\\$&")}"`,
+    )
+    .join(",")}}`;
+
+const pgLiteral = literalWith((b) => (b ? "TRUE" : "FALSE"));
+
 export const postgres: Dialect = {
   name: "postgres",
   quote: doubleQuote,
   placeholder: (i) => `$${i + 1}`,
-  literal: literalWith((b) => (b ? "TRUE" : "FALSE")),
+  literal: (value) => (Array.isArray(value) ? quoteString(pgArrayText(value)) : pgLiteral(value)),
   noLimit: "ALL",
   defaultInValues: true,
 };
+
+/** An identity string for an object in a namespace (Postgres schema): `core.node`, or `node`. */
+export const qualifiedName = (namespace: string | undefined, name: string): string =>
+  namespace === undefined ? name : `${namespace}.${name}`;
+
+/** A quoted, namespace-qualified name: `"core"."node"`. */
+export const quoteQualified = (
+  dialect: Dialect,
+  namespace: string | undefined,
+  name: string,
+): string =>
+  namespace === undefined
+    ? dialect.quote(name)
+    : `${dialect.quote(namespace)}.${dialect.quote(name)}`;
 
 /** A parameter or an embedded Effect fragment, in the order they appear. */
 export type Slot = ParamNode | FragmentNode;

@@ -26,11 +26,13 @@ export interface TriggerOptions<T extends Table.AnyTable> {
 
 export interface TriggerDefinition {
   readonly table: string;
+  readonly tableNamespace?: string;
   readonly timing: string;
   readonly events: ReadonlyArray<string>;
   readonly forEach: string;
   readonly when?: string;
   readonly function: string;
+  readonly functionNamespace?: string;
 }
 
 export const make = <T extends Table.AnyTable>(
@@ -41,16 +43,22 @@ export const make = <T extends Table.AnyTable>(
     kind: "trigger",
     name,
     snapshot: (ctx) => {
-      const table = Table.meta(options.table).sqlName;
+      const m = Table.meta(options.table);
+      const fn = SchemaObject.get(options.function);
       return {
-        dependsOn: [ctx.relationKey(table), ctx.keyOf(options.function)],
+        dependsOn: [
+          ctx.relationKey(Table.qualifiedName(options.table)),
+          ctx.keyOf(options.function),
+        ],
         definition: {
-          table,
+          table: m.sqlName,
+          ...(m.namespace !== undefined ? { tableNamespace: m.namespace } : {}),
           timing: options.timing,
           events: options.events,
           forEach: options.forEach ?? "ROW",
           ...(options.when ? { when: options.when } : {}),
           function: options.function.name,
+          ...(fn.namespace !== undefined ? { functionNamespace: fn.namespace } : {}),
         } satisfies TriggerDefinition,
       };
     },
