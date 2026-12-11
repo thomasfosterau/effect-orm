@@ -35,7 +35,7 @@ jobs:
         postgres: ["14", "17"]
     services:
       postgres:
-        image: postgres:${{ matrix.postgres }}
+        image: pgvector/pgvector:pg${{ matrix.postgres }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres

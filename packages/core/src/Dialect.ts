@@ -86,13 +86,17 @@ const checkValues = (options: TransactionOptions): void => {
 const doubleQuote = (id: string) => `"${id.replace(/"/g, '""')}"`;
 const quoteString = (text: string) => `'${text.replace(/'/g, "''")}'`;
 
+const hex = (bytes: Uint8Array) =>
+  Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+
 const literalWith =
-  (bool: (b: boolean) => string) =>
+  (bool: (b: boolean) => string, bytes: (b: Uint8Array) => string) =>
   (value: unknown): string => {
     if (value === null || value === undefined) return "NULL";
     if (typeof value === "number" || typeof value === "bigint") return String(value);
     if (typeof value === "boolean") return bool(value);
     if (value instanceof Date) return quoteString(value.toISOString());
+    if (value instanceof Uint8Array) return bytes(value);
     return quoteString(typeof value === "string" ? value : JSON.stringify(value));
   };
 
@@ -100,7 +104,10 @@ export const sqlite: Dialect = {
   name: "sqlite",
   quote: doubleQuote,
   placeholder: () => "?",
-  literal: literalWith((b) => (b ? "1" : "0")),
+  literal: literalWith(
+    (b) => (b ? "1" : "0"),
+    (b) => `X'${hex(b)}'`,
+  ),
   noLimit: "-1",
   defaultInValues: false,
   beginTransaction: (options) => {
@@ -133,7 +140,10 @@ const pgArrayText = (values: ReadonlyArray<unknown>): string =>
     )
     .join(",")}}`;
 
-const pgLiteral = literalWith((b) => (b ? "TRUE" : "FALSE"));
+const pgLiteral = literalWith(
+  (b) => (b ? "TRUE" : "FALSE"),
+  (b) => `'\\x${hex(b)}'::bytea`,
+);
 
 export const postgres: Dialect = {
   name: "postgres",

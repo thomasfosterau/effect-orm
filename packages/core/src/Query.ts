@@ -693,7 +693,7 @@ export class SelectQuery<
     ...terms: ReadonlyArray<
       OrderTerm<(keyof TM & string) | Outer> | Expr<unknown, (keyof TM & string) | Outer>
     >
-  ): SelectQuery<Sel, TM, Nullable, Joined, DB, Outer> {
+  ): this {
     const order = terms.map((t) =>
       isExpr(t)
         ? { node: t.node, direction: "ASC" as const }
@@ -702,23 +702,19 @@ export class SelectQuery<
     return this.with({ orderBy: [...this.state.orderBy, ...order] });
   }
 
-  groupBy(
-    ...exprs: ReadonlyArray<Expr<unknown, (keyof TM & string) | Outer>>
-  ): SelectQuery<Sel, TM, Nullable, Joined, DB, Outer> {
+  groupBy(...exprs: ReadonlyArray<Expr<unknown, (keyof TM & string) | Outer>>): this {
     return this.with({ groupBy: [...this.state.groupBy, ...exprs.map((e) => e.node)] });
   }
 
-  having(
-    predicate: Predicate<(keyof TM & string) | Outer>,
-  ): SelectQuery<Sel, TM, Nullable, Joined, DB, Outer> {
+  having(predicate: Predicate<(keyof TM & string) | Outer>): this {
     return this.with({ having: [...this.state.having, predicate.node] });
   }
 
-  limit(n: number): SelectQuery<Sel, TM, Nullable, Joined, DB, Outer> {
+  limit(n: number): this {
     return this.with({ limit: n });
   }
 
-  offset(n: number): SelectQuery<Sel, TM, Nullable, Joined, DB, Outer> {
+  offset(n: number): this {
     return this.with({ offset: n });
   }
 
@@ -1080,6 +1076,26 @@ const streamPages = (
     page,
   );
 };
+
+/**
+ * Any select query, for helpers that work on queries generically. Clauses
+ * that keep the query's shape (`where`, `orderBy`, `groupBy`, `having`,
+ * `limit`, `offset`) return the same type, so a helper keeps its caller's
+ * row type:
+ *
+ *     const page = <Q extends Query.AnySelect>(query: Q, n: number, size: number): Q =>
+ *       query.limit(size).offset(n * size)
+ */
+export type AnySelect = SelectQuery<any, any, any, any, any>;
+
+/** The row type of a select query (or any query that returns rows). */
+export type Row<Q> = Q extends { asEffect(): Effect.Effect<ReadonlyArray<infer R>, any, any> }
+  ? R
+  : never;
+
+/** The table names a select query reads: what its `where` and `orderBy` accept. */
+export type Sources<Q> =
+  Q extends SelectQuery<any, infer TM, any, any, any> ? keyof TM & string : never;
 
 export interface ViewDefinition {
   readonly sql: (dialect: Dialect) => string;

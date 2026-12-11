@@ -160,7 +160,8 @@ export const postgres: Harness = {
     return yield* PgClient.make({
       url,
       maxConnections: 4,
-      startupParameters: { search_path: schema },
+      // public last, for extension types (pgvector) installed there.
+      startupParameters: { search_path: `${schema}, public` },
     });
   }),
 };
