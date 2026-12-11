@@ -5,6 +5,7 @@
 import * as Schema from "effect/Schema";
 import { describe, expectTypeOf, it } from "vite-plus/test";
 import { eq, Query, sql, Table } from "@thomasfosterau/effect-orm";
+import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
 import { Column, Function, Plpgsql, Trigger } from "@thomasfosterau/effect-orm-pg";
 import {
@@ -42,8 +43,8 @@ export const functionTypeTests = () => {
         return Plpgsql.block([Plpgsql.return("x")]);
       },
     );
-    expectTypeOf(f({ a: posts.id, b: null })).toEqualTypeOf<Expr<string, "posts">>();
-    expectTypeOf(f({ a: 1, b: "x" })).toEqualTypeOf<Expr<string, never>>();
+    expectTypeOf(f({ a: posts.id, b: null })).toEqualTypeOf<Expr<string, "posts" | PostgresOnly>>();
+    expectTypeOf(f({ a: 1, b: "x" })).toEqualTypeOf<Expr<string, PostgresOnly>>();
     // @ts-expect-error a is a number
     f({ a: "1", b: null });
     // @ts-expect-error b is required
@@ -58,8 +59,8 @@ export const functionTypeTests = () => {
       { args: { a: Column.integer().default(1) }, returns: Column.integer() },
       ({ a }) => Function.sql(a),
     );
-    expectTypeOf(f()).toEqualTypeOf<Expr<number, never>>();
-    expectTypeOf(f({ a: 2 })).toEqualTypeOf<Expr<number, never>>();
+    expectTypeOf(f()).toEqualTypeOf<Expr<number, PostgresOnly>>();
+    expectTypeOf(f({ a: 2 })).toEqualTypeOf<Expr<number, PostgresOnly>>();
   });
 
   check("a body's RETURN is checked against `returns`", () => {

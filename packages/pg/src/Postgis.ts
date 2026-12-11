@@ -24,12 +24,13 @@
  * Leaving `postgis` out of the database is a type error that names the
  * table and the extension.
  */
+import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import type * as Brand from "effect/Brand";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 import * as SchemaTransformation from "effect/SchemaTransformation";
-import type { Requirement } from "@thomasfosterau/effect-orm";
+import type { Dialect, Requirement } from "@thomasfosterau/effect-orm";
 import type { ColumnBuilder } from "@thomasfosterau/effect-orm/Column";
 import {
   type Expr,
@@ -99,7 +100,7 @@ type PostgisExtension = Extension.Extension<"postgis", never, unknown>;
 export type GeometryColumn = (
   subtype?: string,
   srid?: number,
-) => ColumnBuilder<Requirement.With<typeof Geometry, "postgis">>;
+) => ColumnBuilder<Dialect.With<Requirement.With<typeof Geometry, "postgis">, "postgres">>;
 
 const geometryOf =
   (extension: PostgisExtension): GeometryColumn =>
@@ -116,7 +117,9 @@ const geometryOf =
 /** A `geometry(Point, srid)` column, decoded as `{ x, y }`. */
 export type PointColumn = (
   srid?: number,
-) => ColumnBuilder<Requirement.With<Schema.Codec<Point, string>, "postgis">>;
+) => ColumnBuilder<
+  Dialect.With<Requirement.With<Schema.Codec<Point, string>, "postgis">, "postgres">
+>;
 
 const pointOf =
   (extension: PostgisExtension): PointColumn =>
@@ -169,18 +172,18 @@ export const dwithin = <A extends Operand<string>, B extends Operand<string>>(
   a: A,
   b: B,
   distance: number,
-): Expr<NullIf<TypeOf<A> | TypeOf<B>, boolean>, TablesOf<A> | TablesOf<B>> =>
+): Expr<NullIf<TypeOf<A> | TypeOf<B>, boolean>, TablesOf<A> | TablesOf<B> | PostgresOnly> =>
   make(call("ST_DWithin", [...pairNodes(a, b), param(distance, Schema.Number)]), SqlBoolean);
 
 /** `ST_Distance(a, b)`, in the units of their SRID. */
 export const distance = <A extends Operand<string>, B extends Operand<string>>(
   a: A,
   b: B,
-): Expr<NullIf<TypeOf<A> | TypeOf<B>, number>, TablesOf<A> | TablesOf<B>> =>
+): Expr<NullIf<TypeOf<A> | TypeOf<B>, number>, TablesOf<A> | TablesOf<B> | PostgresOnly> =>
   make(call("ST_Distance", pairNodes(a, b)), Schema.NullOr(SqlNumber));
 
 /** `ST_SetSRID(ST_MakePoint(x, y), srid)`: a point, as a value to compare with. */
-export const makePoint = (x: number, y: number, srid = 4326): Expr<Point> => {
+export const makePoint = (x: number, y: number, srid = 4326): Expr<Point, PostgresOnly> => {
   const node = call("ST_SetSRID", [
     call("ST_MakePoint", [param(x, Schema.Number), param(y, Schema.Number)]),
     param(srid, Schema.Number),
@@ -192,7 +195,7 @@ export const makePoint = (x: number, y: number, srid = 4326): Expr<Point> => {
 /** `ST_AsText(g)`: the geometry as WKT. */
 export const asText = <A extends Operand<string>>(
   g: A,
-): Expr<NullIf<TypeOf<A>, string>, TablesOf<A>> =>
+): Expr<NullIf<TypeOf<A>, string>, TablesOf<A> | PostgresOnly> =>
   make(call("ST_AsText", [operandNode(g)]), Schema.NullOr(Schema.String));
 
 // ---------------------------------------------------------------------------

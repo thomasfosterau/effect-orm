@@ -23,7 +23,8 @@
  * extension's function), use `Table.requires(table, extension)`.
  */
 import type { AnyCodec, ColumnBuilder } from "@thomasfosterau/effect-orm/Column";
-import { custom } from "@thomasfosterau/effect-orm/Column";
+import { custom } from "./Column.ts";
+import type * as Dialect from "@thomasfosterau/effect-orm/Dialect";
 import type { Requirement } from "@thomasfosterau/effect-orm";
 import { SchemaObject } from "@thomasfosterau/effect-orm";
 
@@ -77,7 +78,7 @@ export interface ExtensionBase<Name extends string, Deps extends string, Members
     sqlType: string,
     schema: S,
     options?: { readonly readAs?: string },
-  ) => ColumnBuilder<Requirement.With<S, Name>>;
+  ) => ColumnBuilder<Dialect.With<Requirement.With<S, Name>, "postgres">>;
   /**
    * The same extension, installed in another schema or at another version:
    * `Postgis.extension.with({ schema: "extensions" })`.
@@ -123,7 +124,7 @@ export const make = <
         custom(sqlType, schema, {
           dependsOn: [extension],
           ...(typeOptions?.readAs !== undefined ? { readAs: typeOptions.readAs } : {}),
-        }) as ColumnBuilder<Requirement.With<S, Name>>,
+        }) as ColumnBuilder<Dialect.With<Requirement.With<S, Name>, "postgres">>,
       with: (next: Omit<ExtensionOptions, "requires" | "members">) =>
         make(name, { ...options, ...next, requires }),
     },

@@ -18,7 +18,7 @@ import { hasProperty } from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Statement from "effect/sql/Statement";
-import type { Compiler } from "./Dialect.ts";
+import type { Compiler, PostgresOnly } from "./Dialect.ts";
 
 export const ExprTypeId: unique symbol = Symbol.for("effect-orm/Expr");
 export type ExprTypeId = typeof ExprTypeId;
@@ -314,12 +314,24 @@ const binary = (op: string): Comparison =>
 
 export const eq = binary("=");
 
+/** A comparison only Postgres has: its tables include `Dialect.PostgresOnly`. */
+export interface PostgresComparison {
+  <T, L extends string>(
+    left: Expr<T, L>,
+    right: NoInfer<NonNullable<T>>,
+  ): Expr<Truth<T>, L | PostgresOnly>;
+  <T, L extends string, R extends string, U extends NoInfer<T> | null>(
+    left: Expr<T, L>,
+    right: Expr<U, R>,
+  ): Expr<Truth<T | U>, L | R | PostgresOnly>;
+}
+
 /** Array operators (Postgres). `left @> right`: `left` has every element of `right`. */
-export const arrayContains = binary("@>");
+export const arrayContains = binary("@>") as PostgresComparison;
 /** `left <@ right`: every element of `left` is in `right`. */
-export const arrayContained = binary("<@");
+export const arrayContained = binary("<@") as PostgresComparison;
 /** `left && right`: the arrays share an element. */
-export const arrayOverlaps = binary("&&");
+export const arrayOverlaps = binary("&&") as PostgresComparison;
 export const ne = binary("<>");
 export const gt = binary(">");
 export const gte = binary(">=");

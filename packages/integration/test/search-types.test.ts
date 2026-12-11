@@ -6,6 +6,7 @@ import type * as Effect from "effect/Effect";
 import { describe, expectTypeOf, it } from "vite-plus/test";
 import { type Client, Database, Table } from "@thomasfosterau/effect-orm";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
+import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import { Column, Search } from "@thomasfosterau/effect-orm-pg";
 
 const docs = Table.make("docs", {
@@ -33,14 +34,26 @@ describe("search types", () => {
 export const searchTypeTests = () => {
   check("types full-text search", () => {
     const q = Search.websearchToTsquery(docs.config, "cats");
-    expectTypeOf(q).toEqualTypeOf<Expr<Search.TsQuery, "docs">>();
-    expectTypeOf(Search.plaintoTsquery("cats")).toEqualTypeOf<Expr<Search.TsQuery>>();
-    expectTypeOf(Search.matches(docs.search, q)).toEqualTypeOf<Expr<boolean, "docs">>();
-    expectTypeOf(Search.matches(docs.draft, q)).toEqualTypeOf<Expr<boolean | null, "docs">>();
-    expectTypeOf(Search.tsRank(docs.search, q)).toEqualTypeOf<Expr<number, "docs">>();
-    expectTypeOf(Search.tsRankCd(docs.draft, q)).toEqualTypeOf<Expr<number | null, "docs">>();
-    expectTypeOf(Search.toTsvector("english", notes.body)).toEqualTypeOf<Expr<string, "notes">>();
-    expectTypeOf(Search.tsHeadline("english", docs.title, q)).toEqualTypeOf<Expr<string, "docs">>();
+    expectTypeOf(q).toEqualTypeOf<Expr<Search.TsQuery, "docs" | PostgresOnly>>();
+    expectTypeOf(Search.plaintoTsquery("cats")).toEqualTypeOf<Expr<Search.TsQuery, PostgresOnly>>();
+    expectTypeOf(Search.matches(docs.search, q)).toEqualTypeOf<
+      Expr<boolean, "docs" | PostgresOnly>
+    >();
+    expectTypeOf(Search.matches(docs.draft, q)).toEqualTypeOf<
+      Expr<boolean | null, "docs" | PostgresOnly>
+    >();
+    expectTypeOf(Search.tsRank(docs.search, q)).toEqualTypeOf<
+      Expr<number, "docs" | PostgresOnly>
+    >();
+    expectTypeOf(Search.tsRankCd(docs.draft, q)).toEqualTypeOf<
+      Expr<number | null, "docs" | PostgresOnly>
+    >();
+    expectTypeOf(Search.toTsvector("english", notes.body)).toEqualTypeOf<
+      Expr<string, "notes" | PostgresOnly>
+    >();
+    expectTypeOf(Search.tsHeadline("english", docs.title, q)).toEqualTypeOf<
+      Expr<string, "docs" | PostgresOnly>
+    >();
     // @ts-expect-error a query must be built with a *Tsquery function, not a string
     Search.matches(docs.search, "cats");
     // @ts-expect-error a query must be built with a *Tsquery function, not text
@@ -57,18 +70,22 @@ export const searchTypeTests = () => {
   });
 
   check("types trigram similarity", () => {
-    expectTypeOf(Search.similarity(docs.title, "cat")).toEqualTypeOf<Expr<number, "docs">>();
-    expectTypeOf(Search.similar("cat", notes.body)).toEqualTypeOf<Expr<boolean, "notes">>();
+    expectTypeOf(Search.similarity(docs.title, "cat")).toEqualTypeOf<
+      Expr<number, "docs" | PostgresOnly>
+    >();
+    expectTypeOf(Search.similar("cat", notes.body)).toEqualTypeOf<
+      Expr<boolean, "notes" | PostgresOnly>
+    >();
     // @ts-expect-error similarity compares text
     Search.similarity(docs.id, "cat");
   });
 
   check("types vector distances", () => {
     expectTypeOf(Search.cosineDistance(docs.embedding, [1, 2, 3])).toEqualTypeOf<
-      Expr<number, "docs">
+      Expr<number, "docs" | PostgresOnly>
     >();
     expectTypeOf(Search.l2Distance(docs.embedding, docs.maybe)).toEqualTypeOf<
-      Expr<number | null, "docs">
+      Expr<number | null, "docs" | PostgresOnly>
     >();
     const nearest = db
       .select({ id: docs.id, d: Search.negativeInnerProduct(docs.embedding, [0, 0, 1]) })

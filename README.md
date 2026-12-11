@@ -763,7 +763,7 @@ const page = <Q extends Query.AnySelect>(query: Q, n: number, size: number): Q =
 const query = page(db.select({ name: users.name }).from(users), 2, 20); // still yields { name: string }[]
 ```
 
-`Query.Row<Q>` is a query's row type, `Query.Sources<Q>` the tables its clauses may use.
+`Query.Row<Q>` is a query's row type, `Query.Sources<Q>` the tables it reads, and `Query.Scope<Q>` what its clauses accept (those tables, plus the markers of its dialect's own syntax).
 
 ## Query metrics and hooks
 
@@ -845,6 +845,7 @@ All of these are asserted in `packages/sqlite/test/types.test.ts`, either with `
 - **Inserts and updates.** Required columns are enforced, unknown keys are rejected, and JSON columns are typed by their schema. `set` expressions must be over the updated table.
 - **No accidental full-table writes.** `update().set()` and `deleteFrom()` aren't runnable until you call `.where(...)` or `.all()`.
 - **Databases.** A client only accepts tables its databases declare, a query can't join across databases, and a table declared in two databases must be addressed through `db.<name>`.
+- **Dialects.** A table knows its dialect from its column types (`Pg.Column.*` or `Sqlite.Column.*`). Postgres-only syntax (`Search`, `Postgis`, typed functions, array operators, `selectDistinctOn`, lateral joins, row locks, `intersectAll`/`exceptAll`) is rejected in a query over SQLite tables, and SQLite-only syntax (`Sqlite.Json`) in one over Postgres tables. A misplaced expression in `where`, `set` or an index fails where it is written; in a selection or a clause, the query requires `TableNotInQuery<"(Postgres only)">` and can't be run. Tables built only from `Column.custom` accept both. See `dialect-types.test.ts`.
 - **Views.** A view's columns are typed from its query, including nullability from left joins. A view whose selection reads a table that isn't in its query is rejected, and views can't be written to.
 
 ## Repositories

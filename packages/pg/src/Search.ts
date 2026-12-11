@@ -13,6 +13,7 @@
  * Trigram functions need the `pg_trgm` extension and distances the `vector`
  * extension: declare them with `Extension.make`.
  */
+import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import * as Schema from "effect/Schema";
 import {
   type AnyExpr,
@@ -68,12 +69,12 @@ const number = <T, L extends string>(node: Node): Expr<T, L> =>
 
 type QueryBuilder = {
   /** Parse `query` with the database's `default_text_search_config`. */
-  <Q extends Text<string>>(query: Q): Expr<NullIf<TypeOf<Q>, TsQuery>, TablesOf<Q>>;
+  <Q extends Text<string>>(query: Q): Expr<NullIf<TypeOf<Q>, TsQuery>, TablesOf<Q> | PostgresOnly>;
   /** Parse `query` with a configuration's parser and dictionaries. */
   <C extends Config<string>, Q extends Text<string>>(
     config: C,
     query: Q,
-  ): Expr<NullIf<TypeOf<C> | TypeOf<Q>, TsQuery>, TablesOf<C> | TablesOf<Q>>;
+  ): Expr<NullIf<TypeOf<C> | TypeOf<Q>, TsQuery>, TablesOf<C> | TablesOf<Q> | PostgresOnly>;
 };
 
 const queryBuilder =
@@ -97,11 +98,13 @@ export const toTsquery: QueryBuilder = queryBuilder("to_tsquery");
 
 /** `to_tsvector`: a document from text, for a `tsvector` column's generated value or a query. */
 export const toTsvector: {
-  <D extends Text<string>>(document: D): Expr<NullIf<TypeOf<D>, string>, TablesOf<D>>;
+  <D extends Text<string>>(
+    document: D,
+  ): Expr<NullIf<TypeOf<D>, string>, TablesOf<D> | PostgresOnly>;
   <C extends Config<string>, D extends Text<string>>(
     config: C,
     document: D,
-  ): Expr<NullIf<TypeOf<C> | TypeOf<D>, string>, TablesOf<C> | TablesOf<D>>;
+  ): Expr<NullIf<TypeOf<C> | TypeOf<D>, string>, TablesOf<C> | TablesOf<D> | PostgresOnly>;
 } = ((...args: ReadonlyArray<Config<string>>) =>
   make(
     args.length === 1
@@ -114,7 +117,8 @@ export const toTsvector: {
 export const setweight = <T extends string | null, L extends string>(
   document: Expr<T, L>,
   weight: "A" | "B" | "C" | "D",
-): Expr<T, L> => make(call("setweight", [document.node, raw(`'${weight}'`)]), Schema.String);
+): Expr<T, L | PostgresOnly> =>
+  make(call("setweight", [document.node, raw(`'${weight}'`)]), Schema.String);
 
 /**
  * `document @@ query`: the document matches. `document` is a `tsvector`
@@ -129,7 +133,7 @@ export const matches = <
 >(
   document: Expr<T, L>,
   query: Expr<Q, R>,
-): Expr<NullIf<T | Q, boolean>, L | R> =>
+): Expr<NullIf<T | Q, boolean>, L | R | PostgresOnly> =>
   make(raw("(", document.node, " @@ ", query.node, ")"), SqlBoolean);
 
 /** Options for `tsRank` and `tsRankCd`. */
@@ -146,7 +150,7 @@ const rank =
     document: Expr<T, L>,
     query: Expr<Q, R>,
     options: RankOptions = {},
-  ): Expr<NullIf<T | Q, number>, L | R> => {
+  ): Expr<NullIf<T | Q, number>, L | R | PostgresOnly> => {
     const args: Array<Node> = [];
     if (options.weights) {
       if (options.weights.some((w) => !Number.isFinite(w)))
@@ -181,7 +185,7 @@ export const tsHeadline = <
   document: D,
   query: Expr<Q, R>,
   options?: string,
-): Expr<NullIf<TypeOf<C> | TypeOf<D> | Q, string>, TablesOf<C> | TablesOf<D> | R> =>
+): Expr<NullIf<TypeOf<C> | TypeOf<D> | Q, string>, TablesOf<C> | TablesOf<D> | R | PostgresOnly> =>
   make(
     call("ts_headline", [
       configNode(config),
@@ -199,7 +203,7 @@ export const tsHeadline = <
 type TextPair = <A extends Text<string>, B extends Text<string>>(
   a: A,
   b: B,
-) => Expr<NullIf<TypeOf<A> | TypeOf<B>, number>, TablesOf<A> | TablesOf<B>>;
+) => Expr<NullIf<TypeOf<A> | TypeOf<B>, number>, TablesOf<A> | TablesOf<B> | PostgresOnly>;
 
 const textPair =
   (name: string): TextPair =>
@@ -214,7 +218,7 @@ export const wordSimilarity: TextPair = textPair("word_similarity");
 type TextMatch = <A extends Text<string>, B extends Text<string>>(
   a: A,
   b: B,
-) => Expr<NullIf<TypeOf<A> | TypeOf<B>, boolean>, TablesOf<A> | TablesOf<B>>;
+) => Expr<NullIf<TypeOf<A> | TypeOf<B>, boolean>, TablesOf<A> | TablesOf<B> | PostgresOnly>;
 
 const textMatch =
   (op: string): TextMatch =>
@@ -245,7 +249,7 @@ type Distance = <
 >(
   left: Expr<T, L>,
   right: V,
-) => Expr<NullIf<T | TypeOf<V>, number>, L | TablesOf<V>>;
+) => Expr<NullIf<T | TypeOf<V>, number>, L | TablesOf<V> | PostgresOnly>;
 
 const vectorNode = (left: AnyExpr, right: VectorOperand<string>): Node =>
   isExpr(right) ? right.node : raw(bindTo(left, right), "::vector");

@@ -40,6 +40,7 @@
  * query. (In `Plpgsql.raw` SQL, qualify variables too: a bare name that is
  * also a column means the column.)
  */
+import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Dialect, Expr, Query, type Table } from "@thomasfosterau/effect-orm";
@@ -303,14 +304,14 @@ export function block(
 /** `target := value`. The target is a variable or a field of `NEW`. */
 export const assign = <T>(
   target: Function.Var<T>,
-  value: Expr.Expr<NoInfer<T>> | NoInfer<T>,
+  value: Expr.Expr<NoInfer<T>, PostgresOnly> | NoInfer<T>,
 ): Statement =>
   statement((ctx) => [`${ctx.expr(target.node)} := ${ctx.expr(operand(value, target.schema))};`]);
 
 function return_(): Statement<void>;
 function return_(value: null): Statement<null>;
 function return_<T extends Table.AnyTable>(row: Function.RowRef<T>): Statement<Function.RowRef<T>>;
-function return_<T>(value: Expr.Expr<T>): Statement<T>;
+function return_<T>(value: Expr.Expr<T, PostgresOnly>): Statement<T>;
 function return_<const T extends string | number | boolean | bigint>(
   value: T,
 ): Statement<
@@ -441,9 +442,9 @@ export const forEach = <Q extends Query.Embeddable, const S extends ReadonlyArra
  */
 function for_<const S extends ReadonlyArray<Stmt>>(
   range: {
-    readonly from: number | Expr.Expr<number>;
-    readonly to: number | Expr.Expr<number>;
-    readonly by?: number | Expr.Expr<number>;
+    readonly from: number | Expr.Expr<number, PostgresOnly>;
+    readonly to: number | Expr.Expr<number, PostgresOnly>;
+    readonly by?: number | Expr.Expr<number, PostgresOnly>;
     readonly reverse?: boolean;
   } & LoopOptions,
   body: (i: Expr.Expr<number>) => S,
@@ -454,7 +455,8 @@ function for_<const S extends ReadonlyArray<Stmt>>(
     Expr.SqlInt as AnyCodec,
   );
   const list = body(i);
-  const bound = (v: number | Expr.Expr<number>) => operand(v, Schema.Number as AnyCodec);
+  const bound = (v: number | Expr.Expr<number, PostgresOnly>) =>
+    operand(v, Schema.Number as AnyCodec);
   return statement((ctx) =>
     renderLoop(
       ctx,
@@ -478,7 +480,7 @@ export const loop = <const S extends ReadonlyArray<Stmt>>(
 
 /** `WHILE condition LOOP ... END LOOP`. */
 function while_<const S extends ReadonlyArray<Stmt>>(
-  condition: Expr.Predicate,
+  condition: Expr.Predicate<PostgresOnly>,
   body: S,
   options?: LoopOptions,
 ): Statement<Results<S>> {
@@ -488,7 +490,10 @@ function while_<const S extends ReadonlyArray<Stmt>>(
 
 const jump =
   (keyword: "EXIT" | "CONTINUE") =>
-  (options?: { readonly when?: Expr.Predicate; readonly label?: string }): Statement => {
+  (options?: {
+    readonly when?: Expr.Predicate<PostgresOnly>;
+    readonly label?: string;
+  }): Statement => {
     const label = checkLabel(options?.label);
     return statement((ctx) => [
       `${keyword}${label ? ` ${label}` : ""}${options?.when ? ` WHEN ${ctx.expr(options.when.node)}` : ""};`,
@@ -505,7 +510,7 @@ const continue_ = jump("CONTINUE");
 
 export interface If<out R> extends Statement<R> {
   readonly elsif: <const S extends ReadonlyArray<Stmt>>(
-    condition: Expr.Predicate,
+    condition: Expr.Predicate<PostgresOnly>,
     then: S,
   ) => If<R | Results<S>>;
   readonly else: <const S extends ReadonlyArray<Stmt>>(otherwise: S) => Statement<R | Results<S>>;
@@ -536,7 +541,7 @@ const makeIf = (
 
 /** `IF condition THEN ... [ELSIF ...] [ELSE ...] END IF`. A NULL condition is false. */
 function if_<const S extends ReadonlyArray<Stmt>>(
-  condition: Expr.Predicate,
+  condition: Expr.Predicate<PostgresOnly>,
   then: S,
 ): If<Results<S>> {
   return makeIf([[condition.node, then]], undefined);
@@ -576,7 +581,7 @@ const makeCase = (
  * `CASE subject WHEN value THEN ... END CASE`. Without `else`, a value no
  * branch matches raises `case_not_found`.
  */
-function case_<T>(subject: Expr.Expr<T>): Case<T, never> {
+function case_<T>(subject: Expr.Expr<T, PostgresOnly>): Case<T, never> {
   return makeCase(subject, [], undefined) as Case<T, never>;
 }
 
@@ -629,12 +634,12 @@ export type Level = "debug" | "log" | "info" | "notice" | "warning" | "exception
 export interface RaiseOptions {
   /** A condition name (`unique_violation`) or a SQLSTATE (`P0001`). */
   readonly errcode?: string;
-  readonly detail?: string | Expr.Expr<string | null>;
-  readonly hint?: string | Expr.Expr<string | null>;
-  readonly column?: string | Expr.Expr<string | null>;
-  readonly constraint?: string | Expr.Expr<string | null>;
-  readonly table?: string | Expr.Expr<string | null>;
-  readonly schema?: string | Expr.Expr<string | null>;
+  readonly detail?: string | Expr.Expr<string | null, PostgresOnly>;
+  readonly hint?: string | Expr.Expr<string | null, PostgresOnly>;
+  readonly column?: string | Expr.Expr<string | null, PostgresOnly>;
+  readonly constraint?: string | Expr.Expr<string | null, PostgresOnly>;
+  readonly table?: string | Expr.Expr<string | null, PostgresOnly>;
+  readonly schema?: string | Expr.Expr<string | null, PostgresOnly>;
 }
 
 export interface Raise extends Statement {

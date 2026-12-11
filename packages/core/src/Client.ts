@@ -37,6 +37,7 @@
  * To share a client through your application, declare it as a service with
  * `Client.Service` (see below).
  */
+import type * as DialectTypes from "./Dialect.ts";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -101,11 +102,11 @@ export interface Builders<Dbs extends Database.AnyDatabase> {
    */
   selectDistinctOn<const On extends ReadonlyArray<AnyExpr>>(
     on: On,
-  ): SelectBuilder<undefined, Dbs, ExprTables<On[number]>>;
+  ): SelectBuilder<undefined, Dbs, ExprTables<On[number]> | DialectTypes.PostgresOnly>;
   selectDistinctOn<const On extends ReadonlyArray<AnyExpr>, const S extends Selection>(
     on: On,
     selection: S,
-  ): SelectBuilder<S, Dbs, ExprTables<On[number]>>;
+  ): SelectBuilder<S, Dbs, ExprTables<On[number]> | DialectTypes.PostgresOnly>;
 
   insert<T extends Table.AnyTable>(table: T & Database.Writable<T, Dbs>): InsertBuilder<T>;
   update<T extends Table.AnyTable>(table: T & Database.Writable<T, Dbs>): UpdateBuilder<T>;

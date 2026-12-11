@@ -13,6 +13,7 @@
  * declare it in a database and the migrator creates it after the tables it
  * reads, and recreates it when they change.
  */
+import type * as DialectTypes from "./Dialect.ts";
 import type * as Effect from "effect/Effect";
 import type { Connection } from "./Connection.ts";
 import type { Dialect } from "./Dialect.ts";
@@ -53,7 +54,7 @@ export interface QueryBuilders {
   selectDistinctOn<const On extends ReadonlyArray<AnyExpr>, const S extends Selection>(
     on: On,
     selection: S,
-  ): SelectBuilder<S, never, ExprTables<On[number]>>;
+  ): SelectBuilder<S, never, ExprTables<On[number]> | DialectTypes.PostgresOnly>;
 }
 
 const unbound: Connection = new Proxy({} as Connection, {

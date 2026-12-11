@@ -326,3 +326,51 @@ export class Compiler {
     return { ...partial, sql };
   }
 }
+
+// ---------------------------------------------------------------------------
+// Dialects in types
+// ---------------------------------------------------------------------------
+
+/**
+ * Dialect-only syntax is checked when the code is type checked, not when the
+ * SQL is compiled.
+ *
+ * A column type of a dialect package records its dialect on its codec
+ * (`Dialect.Of<"postgres">`), so a table knows its dialect from its columns.
+ * An expression or clause that only one dialect has carries a marker among
+ * its tables (`Dialect.PostgresOnly`), which a query accepts only when none
+ * of its tables belongs to the other dialect. Tables whose columns are all
+ * dialect-neutral (`Column.custom`) accept both: their dialect is not known.
+ *
+ *     Search.matches(docs.search, q)        // Expr<boolean, "docs" | Dialect.PostgresOnly>
+ *     db.select().from(sqliteTable).where(Search.matches(...)) // type error
+ */
+export const OfTypeId: unique symbol = Symbol.for("effect-orm/Dialect/Of");
+export type OfTypeId = typeof OfTypeId;
+
+/** The dialects with syntax of their own. */
+export type Name = "postgres" | "sqlite";
+
+/** A codec (or anything) of dialect `D`: a phantom, never present at run time. */
+export interface Of<D extends Name> {
+  readonly [OfTypeId]: { readonly [K in D]: true };
+}
+
+/** The dialects `A` is of. */
+export type DialectsOf<A> = A extends { readonly [OfTypeId]: infer M } ? keyof M & Name : never;
+
+/** The marker of syntax only Postgres has, among an expression's tables. */
+export type PostgresOnly = "(Postgres only)";
+/** The marker of syntax only SQLite has, among an expression's tables. */
+export type SqliteOnly = "(SQLite only)";
+
+/** The marker of syntax only `D` has. */
+export type Only<D extends Name> = D extends "postgres" ? PostgresOnly : SqliteOnly;
+
+/** The dialect-only markers a query over tables of dialects `D` accepts. */
+export type Allowed<D extends string> = 0 extends 1 & D
+  ? PostgresOnly | SqliteOnly
+  : ("sqlite" extends D ? never : PostgresOnly) | ("postgres" extends D ? never : SqliteOnly);
+
+/** `A`, of dialect `D` as well. */
+export type With<A, D extends Name> = A & Of<D>;

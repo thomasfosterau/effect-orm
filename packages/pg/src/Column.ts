@@ -10,12 +10,25 @@ import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 import { Dialect, type Requirement } from "@thomasfosterau/effect-orm";
 import * as SchemaTransformation from "effect/SchemaTransformation";
-import { type AnyCodec, type ColumnBuilder, custom } from "@thomasfosterau/effect-orm/Column";
+import {
+  type AnyCodec,
+  type ColumnBuilder,
+  custom as neutral,
+} from "@thomasfosterau/effect-orm/Column";
 import * as Json from "@thomasfosterau/effect-orm/Json";
 import { BigIntFromInt, NumberFromBigInt, SqlInt } from "@thomasfosterau/effect-orm/Expr";
 import type { DomainType, EnumType } from "./Type.ts";
 
-export { custom };
+/**
+ * Any codec, stored with the given SQL type: `Column.custom`, as a column of
+ * Postgres (see `Dialect.Of`), so its table only accepts the syntax Postgres has.
+ */
+export const custom = <S extends AnyCodec>(
+  sqlType: string,
+  schema: S,
+  options?: Parameters<typeof neutral>[2],
+): ColumnBuilder<Dialect.With<S, "postgres">> =>
+  neutral(sqlType, schema as Dialect.With<S, "postgres">, options);
 
 export const integer = () => custom("integer", SqlInt);
 
@@ -31,8 +44,12 @@ const NumberFromInt8 = Schema.Union([Schema.Int, NumberFromBigInt, Schema.Number
  * (node-postgres); all three decode. Values are bound as a `bigint`.
  * `{ mode: "number" }` decodes to a `number` instead.
  */
-export function bigint(options?: { readonly mode?: "bigint" }): ColumnBuilder<typeof BigIntInt8>;
-export function bigint(options: { readonly mode: "number" }): ColumnBuilder<typeof NumberFromInt8>;
+export function bigint(options?: {
+  readonly mode?: "bigint";
+}): ColumnBuilder<Dialect.With<typeof BigIntInt8, "postgres">>;
+export function bigint(options: {
+  readonly mode: "number";
+}): ColumnBuilder<Dialect.With<typeof NumberFromInt8, "postgres">>;
 export function bigint(options?: { readonly mode?: "bigint" | "number" }): ColumnBuilder<AnyCodec> {
   return options?.mode === "number"
     ? custom("bigint", NumberFromInt8)
@@ -130,10 +147,12 @@ const DateTimeFromDate: Schema.Codec<DateTime.Utc, string | Date> = DateString.p
  * `YYYY-MM-DD` text; `{ mode: "datetime" }` decodes to a `DateTime.Utc` at
  * midnight UTC (and stores the UTC date of any `DateTime` you write).
  */
-export function date(options?: { readonly mode?: "string" }): ColumnBuilder<typeof DateString>;
+export function date(options?: {
+  readonly mode?: "string";
+}): ColumnBuilder<Dialect.With<typeof DateString, "postgres">>;
 export function date(options: {
   readonly mode: "datetime";
-}): ColumnBuilder<typeof DateTimeFromDate>;
+}): ColumnBuilder<Dialect.With<typeof DateTimeFromDate, "postgres">>;
 export function date(options?: { readonly mode?: "string" | "datetime" }): ColumnBuilder<AnyCodec> {
   return options?.mode === "datetime"
     ? custom("date", DateTimeFromDate)
@@ -163,12 +182,16 @@ const jsonCodec = <S extends AnyCodec>(schema: S): AnyCodec =>
  * Any schema, stored as `jsonb`. The column works with the typed functions in
  * `Json` (core) and `Pg.Json` (containment, key existence, SQL/JSON path).
  */
-export const jsonb = <S extends AnyCodec>(schema: S) =>
-  Json.column("jsonb", "jsonb", schema, jsonCodec(schema));
+export const jsonb = <S extends AnyCodec>(
+  schema: S,
+): ColumnBuilder<Dialect.With<Json.JsonCodec<"jsonb", S>, "postgres">> =>
+  Json.column("jsonb", "jsonb", schema, jsonCodec(schema)) as any;
 
 /** Any schema, stored as `json` (text, kept as written). Prefer `jsonb`. */
-export const json = <S extends AnyCodec>(schema: S) =>
-  Json.column("json", "json", schema, jsonCodec(schema));
+export const json = <S extends AnyCodec>(
+  schema: S,
+): ColumnBuilder<Dialect.With<Json.JsonCodec<"json", S>, "postgres">> =>
+  Json.column("json", "json", schema, jsonCodec(schema)) as any;
 
 /** A column of a Postgres enum type. */
 export const enumOf = <const Values extends ReadonlyArray<string>>(type: EnumType<Values>) =>
@@ -242,13 +265,13 @@ const numericType = (options: NumericOptions | undefined) =>
  */
 export function numeric(
   options?: NumericOptions & { readonly mode?: "bigdecimal" },
-): ColumnBuilder<typeof BigDecimalFromNumeric>;
+): ColumnBuilder<Dialect.With<typeof BigDecimalFromNumeric, "postgres">>;
 export function numeric(
   options: NumericOptions & { readonly mode: "number" },
-): ColumnBuilder<typeof NumberFromNumeric>;
+): ColumnBuilder<Dialect.With<typeof NumberFromNumeric, "postgres">>;
 export function numeric(
   options: NumericOptions & { readonly mode: "string" },
-): ColumnBuilder<typeof NumericText>;
+): ColumnBuilder<Dialect.With<typeof NumericText, "postgres">>;
 export function numeric(
   options?: NumericOptions & { readonly mode?: "bigdecimal" | "number" | "string" },
 ): ColumnBuilder<AnyCodec> {
@@ -351,7 +374,10 @@ export const vector = <E extends object = never>(options: {
   readonly dimensions: number;
   readonly extension?: E | undefined;
 }): ColumnBuilder<
-  Requirement.With<Schema.Codec<ReadonlyArray<number>, string>, Requirement.ProvidedBy<E>>
+  Dialect.With<
+    Requirement.With<Schema.Codec<ReadonlyArray<number>, string>, Requirement.ProvidedBy<E>>,
+    "postgres"
+  >
 > =>
   custom(`vector(${options.dimensions})`, vectorCodec(options.dimensions), {
     dependsOn: options.extension ? [options.extension] : [],
