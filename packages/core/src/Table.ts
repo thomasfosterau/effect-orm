@@ -253,8 +253,40 @@ export const primaryKey = (table: AnyTable): AnyColumn | undefined => {
   return pks.length === 1 ? pks[0] : undefined;
 };
 
-/** @internal Build a table-like value from column schemas and configs (used by views). */
-export const unsafeMake = (
+/** The columns of a relation derived from a query (a view or a subquery), typed by its row. */
+export type DerivedColumns<Name extends string, Row> = {
+  readonly [K in keyof Row]: Column<Name, Schema.Codec<Row[K], any, never, never>, true, false>;
+};
+
+const derivedConfig = (name: string): ColumnConfig => ({
+  sqlType: "",
+  name,
+  notNull: true,
+  primaryKey: false,
+  autoIncrement: false,
+  unique: false,
+  defaultValue: undefined,
+  defaultSql: undefined,
+  defaultFn: undefined,
+  references: undefined,
+  dependsOn: [],
+});
+
+/**
+ * @internal A table-like value over the result of a query: a view (`sqlName`
+ * is its name) or a subquery in FROM (`source` is its SQL, `sqlName` empty).
+ */
+export const unsafeMakeDerived = (
   name: string,
-  defs: Record<string, { schema: AnyCodec; config: ColumnConfig }>,
-): AnyTable => build(name, name, defs) as unknown as AnyTable;
+  columns: Record<string, AnyCodec>,
+  options: { readonly sqlName: string; readonly source?: Node } = { sqlName: name },
+): AnyTable => {
+  const defs: Record<string, { schema: AnyCodec; config: ColumnConfig }> = {};
+  for (const [key, schema] of Object.entries(columns))
+    defs[key] = { schema, config: derivedConfig(key) };
+  const table = build(name, options.sqlName, defs);
+  return {
+    ...table,
+    [TableTypeId]: { ...table[TableTypeId], source: options.source },
+  } as unknown as AnyTable;
+};

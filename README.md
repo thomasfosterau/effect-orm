@@ -195,6 +195,37 @@ db.select({ owner: users.id, pet: Json.value(pet.value, "name") })
 
 `Json.object` / `Json.agg` build typed nested results, and `Pg.Json` adds containment, key existence and SQL/JSON path. See [docs/typed-json.md](docs/typed-json.md) for the design and the full list.
 
+## Subqueries, raw SQL and row locks
+
+A query is also a subquery. A correlated one names the enclosing query's tables with `correlate`, and can't be run on its own:
+
+```ts
+const commented = db.select().from(comments).correlate(posts).where(eq(comments.postId, posts.id));
+
+db.select().from(posts).where(exists(commented)); // also notExists
+db.select()
+  .from(users)
+  .where(inArray(users.id, db.select({ id: comments.authorId }).from(comments)));
+db.select({
+  title: posts.title,
+  comments: scalar(
+    db.select({ n: count() }).from(comments).correlate(posts).where(eq(comments.postId, posts.id)),
+  ),
+}).from(posts);
+
+// A grouped subquery, joined under an alias
+const top = db
+  .select({ authorId: posts.authorId, views: max(posts.views) })
+  .from(posts)
+  .groupBy(posts.authorId)
+  .as("top");
+db.select({ name: users.name, views: top.views })
+  .from(users)
+  .innerJoin(top, eq(top.authorId, users.id));
+```
+
+The `sql` tag takes trusted fragments: `sql.raw(text)`, `sql.identifier(name)`, `sql.join(fragments, separator)` and `sql.empty()`; `.mapWith(schema)` is Drizzle's name for `.as(schema)`. On Postgres, `.for("update" | "no key update" | "share" | "key share", { noWait, skipLocked, of })` locks the rows a select reads, and always runs on the primary.
+
 ## How it leans on Effect
 
 | Piece        | What does the work                                                                                                                                                                                 |
@@ -212,7 +243,7 @@ db.select({ owner: users.id, pet: Json.value(pet.value, "name") })
 
 All of these are asserted in `packages/sqlite/test/types.test.ts`, either with `@ts-expect-error` or with `expectTypeOf`:
 
-- **Scope.** `where`, `orderBy`, `groupBy`, `having` and join conditions only accept expressions over tables that are already in the query.
+- **Scope.** `where`, `orderBy`, `groupBy`, `having` and join conditions only accept expressions over tables that are already in the query, or that a subquery `correlate`s with. A correlated subquery requires `TableNotInQuery<...>` until it is used in a query that has those tables.
 - **Tables you forgot to join.** Selecting `posts.title` from `users` alone shows up as an unsatisfiable requirement, `TableNotInQuery<"posts">`, so the effect can't be run until you join `posts`.
 - **Outer joins.** A left join makes the joined table's columns nullable. `count` stays non-null, while `sum` and `max` become nullable.
 - **Self joins.** Joining the same table twice is rejected unless you use `Table.alias`.
