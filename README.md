@@ -464,25 +464,26 @@ db.select({ name: tags.name, score: Search.similarity(tags.name, input) })
 db.select().from(items).orderBy(Search.cosineDistance(items.embedding, embedding)).limit(10);
 ```
 
-Full-text: `matches` (`@@`), `websearchToTsquery`, `plaintoTsquery`, `phrasetoTsquery`, `toTsquery`, `toTsvector`, `setweight`, `tsRank`, `tsRankCd` (with `weights` and `normalization`) and `tsHeadline`. A query must come from one of the `*Tsquery` functions. Trigram (`pg_trgm`): `similarity`, `wordSimilarity`, `similar` (`%`) and `wordSimilar` (`<%`). Vectors (pgvector): `l2Distance` (`<->`), `cosineDistance` (`<=>`), `negativeInnerProduct` (`<#>`) and `l1Distance` (`<+>`), against another vector or an array of numbers. Declare the extensions with `Extension.make("pg_trgm")` and `Extension.make("vector")`.
+Full-text: `matches` (`@@`), `websearchToTsquery`, `plaintoTsquery`, `phrasetoTsquery`, `toTsquery`, `toTsvector`, `setweight`, `tsRank`, `tsRankCd` (with `weights` and `normalization`) and `tsHeadline`. A query must come from one of the `*Tsquery` functions. Trigram (`pg_trgm`): `similarity`, `wordSimilarity`, `similar` (`%`) and `wordSimilar` (`<%`). Vectors (pgvector): `l2Distance` (`<->`), `cosineDistance` (`<=>`), `negativeInnerProduct` (`<#>`) and `l1Distance` (`<+>`), against another vector or an array of numbers. Declare the extensions with `Extensions.pgTrgm` and `Extensions.vector`.
 
 ### Extension requirements
 
 A column whose type comes from an extension requires it of the database its table is declared in, and `Database.make` doesn't type check until the database declares it:
 
 ```ts
-const postgis = Extension.make("postgis");
 const places = Table.make("places", {
   id: Column.integer().autoIncrement(),
   at: Postgis.point(4326),
 });
 
 Database.make("app", places);
-// Table "places" needs extension "postgis". Declare it in the database: ...
-Database.make("app", postgis, places); // ok
+// Table "places" needs extension "postgis". Declare the extension in the same Database.make.
+Database.make("app", Extensions.postgis, places); // ok
 ```
 
-`Table.Requirements<typeof places>` is `"postgis"`. For a need the column types don't show, such as a default or check that calls an extension's function, add it with `Table.requires(table, extension)`; for an index whose method or operator class comes from an extension, pass `requires: [trgm]` to `Index.make`. Either way the extension is also created before the table or index. `Postgis` has `point` and `geometry` columns and `dwithin`, `distance`, `makePoint` and `asText`.
+`Table.Requirements<typeof places>` is `"postgis"`. For a need the column types don't show, such as a default or check that calls an extension's function, add it with `Table.requires(table, extension)`; for an index whose method or operator class comes from an extension, pass `requires: [Extensions.pgTrgm]` to `Index.make`. Either way the extension is also created before the table or index.
+
+`Extensions` has typed values for well-known extensions (`postgis`, `postgisTopology`, `vector`, `pgTrgm`, `citext`, `hstore`, `ltree`, `cube`, `earthdistance`, `uuidOssp`, `pgcrypto`, `btreeGist`...), so you import them rather than spell their names. `.with({ schema, version })` installs one elsewhere or at a version. An extension that needs another (`postgisTopology` needs `postgis`) requires it of the database too, and is created after it. For anything else, `Extension.make(name, { requires: [...] })`. `Postgis` has `point` and `geometry` columns and `dwithin`, `distance`, `makePoint` and `asText`.
 
 ## Subqueries, raw SQL and row locks
 

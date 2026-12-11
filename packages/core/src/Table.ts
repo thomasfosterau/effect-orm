@@ -233,10 +233,9 @@ export type Requirements<T extends AnyTable> =
  * table then depends on them (the migrator creates them first), and
  * `Database.make` checks that the database declares them:
  *
- *     const uuidOssp = Extension.make("uuid-ossp")
  *     const users = Table.requires(
  *       Table.make("users", { id: Column.uuid().defaultSql("uuid_generate_v4()") }),
- *       uuidOssp,
+ *       Extensions.uuidOssp,
  *     )
  */
 export const requires = <T extends AnyTable, const P extends ReadonlyArray<object>>(

@@ -6,17 +6,17 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect, expectTypeOf, it } from "vite-plus/test";
 import { Client, Database, Index, SchemaObject, Table } from "@thomasfosterau/effect-orm";
-import { Column, Extension, Migrator, Postgis } from "../src/index.ts";
+import { Column, Extensions, Migrator, Postgis } from "../src/index.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
   Effect.runPromise(
     effect.pipe(Effect.provide(PgliteClient.layer({ extensions: { citext, pg_trgm } }))),
   );
 
-const postgis = Extension.make("postgis");
-const ci = Extension.make("citext");
-const trgm = Extension.make("pg_trgm");
-const pgvector = Extension.make("vector");
+const postgis = Extensions.postgis;
+const ci = Extensions.citext;
+const trgm = Extensions.pgTrgm;
+const pgvector = Extensions.vector;
 
 const places = Table.make("places", {
   id: Column.integer().autoIncrement(),
@@ -48,7 +48,7 @@ describe("extension requirements", () => {
 
     expectTypeOf<
       Database.Uncovered<{ postgis: typeof postgis; places: typeof places }>
-    >().toEqualTypeOf<`Table "places" needs extension "citext". Declare it in the database: Database.make(name, { citext: Extension.make("citext"), ... }).`>();
+    >().toEqualTypeOf<`Table "places" needs extension "citext". Declare the extension in the same Database.make.`>();
     expectTypeOf<
       Database.Covered<{ postgis: typeof postgis; ci: typeof ci; places: typeof places }>
     >().toEqualTypeOf<unknown>();
@@ -94,7 +94,7 @@ describe("extension requirements", () => {
         Database.make("app", { notes, byTitle });
         expectTypeOf<
           Database.Uncovered<{ notes: typeof notes; byTitle: typeof byTitle }>
-        >().toEqualTypeOf<`"byTitle" needs extension "pg_trgm". Declare it in the database: Database.make(name, { pg_trgm: Extension.make("pg_trgm"), ... }).`>();
+        >().toEqualTypeOf<`"byTitle" needs extension "pg_trgm". Declare the extension in the same Database.make.`>();
 
         // Declared after the index, still created before it.
         const app = Database.make("app", { notes, byTitle, trgm });
@@ -171,7 +171,7 @@ describe("variadic Database.make and groups", () => {
     type Checked = Database.CheckItems<readonly [typeof ci, typeof places]>;
     expectTypeOf<Checked[1]>().toEqualTypeOf<
       typeof places &
-        `Table "places" needs extension "postgis". Declare it in the database: Database.make(name, Extension.make("postgis"), ...).`
+        `Table "places" needs extension "postgis". Declare the extension in the same Database.make.`
     >();
   });
 

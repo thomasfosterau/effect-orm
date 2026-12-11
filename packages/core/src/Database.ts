@@ -128,7 +128,7 @@ export type Uncovered<O extends Objects> = {
   [K in keyof O]: Exclude<Needs<O[K]>, Provided<O>> extends infer M extends string
     ? [M] extends [never]
       ? never
-      : `${Describe<O[K], K>} needs extension "${M}". Declare it in the database: Database.make(name, { ${M}: Extension.make("${M}"), ... }).`
+      : `${Describe<O[K], K>} needs extension "${M}". Declare the extension in the same Database.make.`
     : never;
 }[keyof O];
 
@@ -174,7 +174,7 @@ export interface Members<out X> {
 type ItemCovered<X, P> = [Exclude<Needs<Flatten<X>>, P>] extends [infer M extends string]
   ? [M] extends [never]
     ? unknown
-    : `${X extends Table.AnyTable ? `Table "${Table.SqlName<X>}"` : X extends Group<any> ? "A table or index in this group" : "This object"} needs extension "${M}". Declare it in the database: Database.make(name, Extension.make("${M}"), ...).`
+    : `${X extends Table.AnyTable ? `Table "${Table.SqlName<X>}"` : X extends Group<any> ? "A table or index in this group" : "This object"} needs extension "${M}". Declare the extension in the same Database.make.`
   : unknown;
 
 /** Each item, or a message naming what it needs that no item provides. */
@@ -236,7 +236,8 @@ export const make: {
    */
   <const Name extends string, const O extends Objects>(
     name: Name,
-    objects: O & Covered<O>,
+    // A single table or object is an item, not a record of objects.
+    objects: O & Covered<O> & (O extends Item ? never : unknown),
   ): Database<Name, O>;
 } = (name: string, ...args: ReadonlyArray<unknown>): any => {
   const record =

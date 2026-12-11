@@ -6,12 +6,12 @@
 import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";
 import { asc, Database, Table } from "@thomasfosterau/effect-orm";
-import { Column, Extension, Postgis } from "@thomasfosterau/effect-orm-pg";
+import { Column, Extensions, Postgis } from "@thomasfosterau/effect-orm-pg";
 import { type Harness, rawQuery, setup, test } from "../harness.ts";
 
 export const postgresPostgis = (h: Harness) => {
   // Installed once in `public`, which every test schema has on its search_path.
-  const postgis = Extension.make("postgis", { schema: "public" });
+  const postgis = Extensions.postgis.with({ schema: "public" });
   const places = Table.make("places", {
     id: Column.integer().autoIncrement(),
     name: Column.text(),

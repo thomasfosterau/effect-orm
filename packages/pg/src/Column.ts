@@ -345,8 +345,7 @@ const vectorCodec = (dimensions: number): Schema.Codec<ReadonlyArray<number>, st
  * creates it before the table. An `Extension` is then also required of the
  * database the table is declared in (see `Requirement`).
  *
- *     const pgvector = Extension.make("vector")
- *     embedding: Column.vector({ dimensions: 1536, extension: pgvector })
+ *     embedding: Column.vector({ dimensions: 1536, extension: Extensions.vector })
  */
 export const vector = <E extends object = never>(options: {
   readonly dimensions: number;

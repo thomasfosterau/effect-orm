@@ -3,13 +3,12 @@
  * extension, so a table that uses one only type checks in a database that
  * declares it:
  *
- *     const postgis = Extension.make("postgis")
  *     const places = Table.make("places", {
  *       id: Column.integer().autoIncrement(),
  *       name: Column.text(),
  *       at: Postgis.point(4326),
  *     })
- *     const app = Database.make("app", { postgis, places })
+ *     const app = Database.make("app", Extensions.postgis, places)
  *
  *     db.select({ name: places.name })
  *       .from(places)
@@ -35,13 +34,15 @@ import {
   SqlBoolean,
   SqlNumber,
 } from "@thomasfosterau/effect-orm/Expr";
-import * as Extension from "./Extension.ts";
+import type * as Extension from "./Extension.ts";
+import * as Extensions from "./Extensions.ts";
 
 /**
- * The `postgis` extension the columns of this module depend on. Declare it
- * (or your own `Extension.make("postgis", options)`) in the database.
+ * The `postgis` extension the columns of this module depend on: the same
+ * value as `Extensions.postgis`. Declare it (or `Extensions.postgis.with(...)`)
+ * in the database.
  */
-export const extension: Extension.Extension<"postgis"> = Extension.make("postgis");
+export const extension: Extension.Extension<"postgis"> = Extensions.postgis;
 
 /**
  * Any geometry, as Postgres prints it: hex EWKB. Write one as WKT or EWKT

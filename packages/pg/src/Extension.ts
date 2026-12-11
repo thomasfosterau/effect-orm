@@ -1,8 +1,9 @@
 /**
  * Postgres extensions, declared instead of bootstrapped by hand:
  *
- *     const pgvector = Extension.make("vector")
- *     const trgm = Extension.make("pg_trgm", { version: "1.6" })
+ *     const pgvector = Extensions.vector // typed values for well-known extensions
+ *     const trgm = Extensions.pgTrgm.with({ version: "1.6" })
+ *     const mine = Extension.make("my_extension", { requires: [Extensions.citext] })
  *
  *     const docs = Table.make("docs", {
  *       id: Column.uuid(),
@@ -25,11 +26,16 @@ import { custom } from "@thomasfosterau/effect-orm/Column";
 import type { Requirement } from "@thomasfosterau/effect-orm";
 import { SchemaObject } from "@thomasfosterau/effect-orm";
 
-export interface ExtensionOptions {
+export interface ExtensionOptions<Requires extends Extension<string, any> = never> {
   /** The schema to install its objects in. Postgres picks one when omitted. */
   readonly schema?: string;
   /** The version to install, or update to. The default version when omitted. */
   readonly version?: string;
+  /**
+   * Extensions this one needs (`postgis_topology` needs `postgis`). They are
+   * created first, and a database that declares this one must declare them.
+   */
+  readonly requires?: ReadonlyArray<Requires>;
 }
 
 export interface ExtensionDefinition {
@@ -37,9 +43,11 @@ export interface ExtensionDefinition {
   readonly version?: string;
 }
 
-export interface Extension<Name extends string = string>
-  extends SchemaObject.SchemaObject, Requirement.Provides<Name> {
+export interface Extension<Name extends string = string, Deps extends string = never>
+  extends SchemaObject.SchemaObject, Requirement.Provides<Name>, Requirement.Requires<Deps> {
   readonly name: Name;
+  /** The extensions it needs (see `ExtensionOptions.requires`). */
+  readonly requires: ReadonlyArray<Extension<string, any>>;
   /**
    * A column of a type the extension provides. It depends on the extension,
    * and requires it of the database its table is declared in.
@@ -49,18 +57,28 @@ export interface Extension<Name extends string = string>
     schema: S,
     options?: { readonly readAs?: string },
   ) => ColumnBuilder<Requirement.With<S, Name>>;
+  /**
+   * The same extension, installed in another schema or at another version:
+   * `Extensions.postgis.with({ schema: "extensions" })`.
+   */
+  readonly with: (options: Omit<ExtensionOptions, "requires">) => Extension<Name, Deps>;
 }
 
-export const make = <const Name extends string>(
+/**
+ * An extension, by its SQL name. For the well-known ones, import a typed
+ * value from `Extensions` instead.
+ */
+export const make = <const Name extends string, Requires extends Extension<string, any> = never>(
   name: Name,
-  options: ExtensionOptions = {},
-): Extension<Name> => {
+  options: ExtensionOptions<Requires> = {},
+): Extension<Name, Requires["name"]> => {
+  const requires = options.requires ?? [];
   const extension = SchemaObject.make(
     {
       kind: "extension",
       name,
-      snapshot: () => ({
-        dependsOn: [],
+      snapshot: (ctx) => ({
+        dependsOn: requires.map(ctx.keyOf),
         definition: {
           ...(options.schema !== undefined ? { schema: options.schema } : {}),
           ...(options.version !== undefined ? { version: options.version } : {}),
@@ -69,6 +87,7 @@ export const make = <const Name extends string>(
     },
     {
       name,
+      requires,
       type: <S extends AnyCodec>(
         sqlType: string,
         schema: S,
@@ -78,7 +97,9 @@ export const make = <const Name extends string>(
           dependsOn: [extension],
           ...(typeOptions?.readAs !== undefined ? { readAs: typeOptions.readAs } : {}),
         }) as ColumnBuilder<Requirement.With<S, Name>>,
+      with: (next: Omit<ExtensionOptions, "requires">) =>
+        make(name, { ...options, ...next, requires }),
     },
-  ) as unknown as Extension<Name>;
+  ) as unknown as Extension<Name, Requires["name"]>;
   return extension;
 };

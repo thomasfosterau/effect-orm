@@ -4,15 +4,14 @@
  *
  * A column's codec records what the column needs (`Requires<"postgis">`), a
  * table needs what its columns need, and an object such as
- * `Extension.make("postgis")` provides a feature (`Provides<"postgis">`).
+ * the pg package's `Extensions.postgis` provides a feature (`Provides<"postgis">`).
  * `Database.make` fails to type check when a table needs something no
  * object of the database provides:
  *
- *     const postgis = Extension.make("postgis")
  *     const places = Table.make("places", { at: Postgis.point(4326) })
  *
- *     Database.make("app", { places })          // error: needs extension "postgis"
- *     Database.make("app", { postgis, places }) // ok
+ *     Database.make("app", places)                      // error: needs extension "postgis"
+ *     Database.make("app", Extensions.postgis, places) // ok
  */
 
 export const RequiresTypeId: unique symbol = Symbol.for("effect-orm/Requires");
