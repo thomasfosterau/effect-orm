@@ -5,7 +5,7 @@
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { type AnyCodec, custom } from "@thomasfosterau/effect-orm/Column";
-import { orBigInt, SqlInt } from "@thomasfosterau/effect-orm/Expr";
+import { BigIntFromInt, orBigInt, SqlInt } from "@thomasfosterau/effect-orm/Expr";
 import * as Json from "@thomasfosterau/effect-orm/Json";
 
 export { custom };
@@ -15,6 +15,12 @@ export { custom };
  * a `bigint`; that decodes too (exact up to `Number.MAX_SAFE_INTEGER`).
  */
 export const integer = () => custom("INTEGER", SqlInt);
+/**
+ * An `INTEGER` decoded as a `bigint`, like Postgres `bigint()`. Values are
+ * bound as a `bigint`. Reads past `Number.MAX_SAFE_INTEGER` need
+ * `SqlClient.SafeIntegers` on, since otherwise the driver reads a number.
+ */
+export const bigint = () => custom("INTEGER", Schema.Union([Schema.BigInt, BigIntFromInt]));
 export const real = () => custom("REAL", Schema.Number);
 export const text = () => custom("TEXT", Schema.String);
 
