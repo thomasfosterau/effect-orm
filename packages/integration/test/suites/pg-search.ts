@@ -5,7 +5,7 @@
 import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";
 import { Database, desc, eq, Table } from "@thomasfosterau/effect-orm";
-import { Column, Extensions, Search } from "@thomasfosterau/effect-orm-pg";
+import { Column, Extensions, Pgvector, Search } from "@thomasfosterau/effect-orm-pg";
 import { type Harness, setup, test } from "../harness.ts";
 
 export const postgresSearch = (h: Harness) => {
@@ -119,7 +119,7 @@ export const postgresSearch = (h: Harness) => {
     // pg_trgm and pgvector are not in PGlite; the CI servers have both.
     if (h.name === "postgres") {
       const trgm = Extensions.pgTrgm.with({ schema: "public" });
-      const pgvector = Extensions.vector.with({ schema: "public" });
+      const pgvector = Pgvector.extension.with({ schema: "public" });
       const items = Table.make("items", {
         id: Column.integer().autoIncrement(),
         name: Column.text(),

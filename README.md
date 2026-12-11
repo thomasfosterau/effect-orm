@@ -645,7 +645,7 @@ db.select({ name: tags.name, score: Search.similarity(tags.name, input) })
 db.select().from(items).orderBy(Search.cosineDistance(items.embedding, embedding)).limit(10);
 ```
 
-Full-text: `matches` (`@@`), `websearchToTsquery`, `plaintoTsquery`, `phrasetoTsquery`, `toTsquery`, `toTsvector`, `setweight`, `tsRank`, `tsRankCd` (with `weights` and `normalization`) and `tsHeadline`. A query must come from one of the `*Tsquery` functions. Trigram (`pg_trgm`): `similarity`, `wordSimilarity`, `similar` (`%`) and `wordSimilar` (`<%`). Vectors (pgvector): `l2Distance` (`<->`), `cosineDistance` (`<=>`), `negativeInnerProduct` (`<#>`) and `l1Distance` (`<+>`), against another vector or an array of numbers. Declare the extensions with `Extensions.pgTrgm` and `Extensions.vector`.
+Full-text: `matches` (`@@`), `websearchToTsquery`, `plaintoTsquery`, `phrasetoTsquery`, `toTsquery`, `toTsvector`, `setweight`, `tsRank`, `tsRankCd` (with `weights` and `normalization`) and `tsHeadline`. A query must come from one of the `*Tsquery` functions. Trigram (`pg_trgm`): `similarity`, `wordSimilarity`, `similar` (`%`) and `wordSimilar` (`<%`). Vectors (pgvector): `l2Distance` (`<->`), `cosineDistance` (`<=>`), `negativeInnerProduct` (`<#>`) and `l1Distance` (`<+>`), against another vector or an array of numbers. Declare the extensions with `Extensions.pgTrgm` and `Pgvector.extension` (the distances are also on `Pgvector`).
 
 ### Extension requirements
 
@@ -654,7 +654,7 @@ A column whose type comes from an extension requires it of the database its tabl
 ```ts
 const places = Table.make("places", {
   id: Column.integer().autoIncrement(),
-  at: Postgis.extension.point(4326),
+  at: Column.geometryPoint(4326), // or Postgis.point(4326)
 });
 
 Database.make("app", places);
@@ -664,7 +664,7 @@ Database.make("app", Postgis.extension, places); // ok
 
 `Table.Requirements<typeof places>` is `"postgis"`. For a need the column types don't show, such as a default or check that calls an extension's function, add it with `Table.requires(table, extension)`; for an index whose method or operator class comes from an extension, pass `requires: [Extensions.pgTrgm]` to `Index.make`. Either way the extension is also created before the table or index.
 
-`Extensions` has a typed value for every extension that ships with Postgres (contrib such as `pgTrgm`, `citext`, `hstore`, `ltree`, `cube`, `earthdistance`, `uuidOssp`, `pgcrypto`, `btreeGist`, `postgresFdw`, `pgStatStatements`; the procedural languages such as `plperl` and `plpython3u`; and their transforms such as `jsonbPlpython3u`), plus `vector` and the PostGIS family (`postgisTopology`, `postgisRaster`...), so you import them rather than spell their names. Extensions that Postgres has since removed (`adminpack`, `oldSnapshot`) or only recently added (`pgLogicalinspect`) note their versions. An extension that brings column types and functions of its own has its own module, with the extension as `extension`: PostGIS is `Postgis.extension`, and its `point` and `geometry` columns and `dwithin`, `distance`, `makePoint` and `asText` functions are members of it (`Postgis.extension.point(4326)`; `Postgis.point` is the same function). `.with({ schema, version })` installs one elsewhere or at a version, members included, and the columns of the moved extension depend on it. An extension that needs another (`postgisTopology` needs `Postgis.extension`) requires it of the database too, and is created after it. For anything else, `Extension.make(name, { requires: [...], members: (extension) => ({ ... }) })`.
+`Extensions` has a typed value for every extension that ships with Postgres (contrib such as `pgTrgm`, `citext`, `hstore`, `ltree`, `cube`, `earthdistance`, `uuidOssp`, `pgcrypto`, `btreeGist`, `postgresFdw`, `pgStatStatements`; the procedural languages such as `plperl` and `plpython3u`; and their transforms such as `jsonbPlpython3u`), plus the PostGIS family (`postgisTopology`, `postgisRaster`...), so you import them rather than spell their names. Extensions that Postgres has since removed (`adminpack`, `oldSnapshot`) or only recently added (`pgLogicalinspect`) note their versions. An extension with functions of its own has a module, with the extension as its `extension` and the functions on the module: `Postgis.extension` with `Postgis.point`, `Postgis.geometry`, `Postgis.dwithin`, `Postgis.distance`, `Postgis.makePoint` and `Postgis.asText`, and `Pgvector.extension` with `Pgvector.vector` and the vector distances. Column types from extensions are also on `Column`, and each requires its extension: `Column.vector({ dimensions })`, `Column.geometry(subtype, srid)`, `Column.geometryPoint(srid)`, `Column.citext()`, `Column.hstore()` (a record of strings), `Column.ltree()`, `Column.cube()`, `Column.seg()`, `Column.isn("isbn13")` and `Column.lo()`. `.with({ schema, version })` installs an extension elsewhere or at a version; columns depend on their extension by name, so the moved one covers them. An extension that needs another (`postgisTopology` needs `Postgis.extension`) requires it of the database too, and is created after it. For anything else, `Extension.make(name, { requires: [...] })`, and `ext.type(sqlType, schema)` for its column types.
 
 ## Portable tables
 

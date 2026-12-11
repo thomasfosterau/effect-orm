@@ -7,7 +7,7 @@ import { describe, expectTypeOf, it } from "vite-plus/test";
 import { type Client, Database, Table } from "@thomasfosterau/effect-orm";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
-import { Column, Search } from "@thomasfosterau/effect-orm-pg";
+import { Column, Pgvector, Search } from "@thomasfosterau/effect-orm-pg";
 
 const docs = Table.make("docs", {
   id: Column.integer().autoIncrement(),
@@ -19,7 +19,7 @@ const docs = Table.make("docs", {
   maybe: Column.vector({ dimensions: 3 }).nullable(),
 });
 const notes = Table.make("notes", { id: Column.integer().autoIncrement(), body: Column.text() });
-const app = Database.make("app", { docs, notes });
+const app = Database.make("app", Pgvector.extension, docs, notes);
 declare const db: Client.Client<typeof app>;
 
 type Success<E> = E extends Effect.Effect<infer A, any, any> ? A : never;

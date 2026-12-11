@@ -5,12 +5,14 @@
  *     const app = Database.make("app", Extensions.pgTrgm, Extensions.citext, users)
  *     Extensions.pgTrgm.with({ schema: "extensions" })
  *
- * An extension with column types and functions of its own lives in its own
- * module, as that module's `extension`: PostGIS is `Postgis.extension`.
+ * An extension with functions of its own has a module, with the extension
+ * as its `extension` and the functions beside it: `Postgis.extension` and
+ * `Postgis.dwithin`, `Pgvector.extension` and `Pgvector.cosineDistance`.
+ * Column types from extensions are on `Column` too (`Column.citext()`,
+ * `Column.vector({ dimensions })`), and each requires its extension.
  *
  * Every extension that ships with Postgres (contrib, the procedural
- * languages and their transforms) is here, plus pgvector and the PostGIS
- * family. An extension that needs another (`earthdistance` needs `cube`)
+ * languages and their transforms) is here, plus the PostGIS family. An extension that needs another (`earthdistance` needs `cube`)
  * requires it of the database, and the migrator creates it first. For any
  * other extension, use `Extension.make(name)`.
  */
@@ -197,11 +199,6 @@ export const jsonbPlpython3u: Extension.Extension<"jsonb_plpython3u", "plpython3
 /** `ltree` to Python lists, for PL/Python. Needs `ltree` and `plpython3u`. */
 export const ltreePlpython3u: Extension.Extension<"ltree_plpython3u", "ltree" | "plpython3u"> =
   Extension.make("ltree_plpython3u", { requires: [ltree, plpython3u] });
-
-// pgvector (not shipped with Postgres)
-
-/** pgvector: the `vector` type, distance operators and HNSW / IVFFlat indexes. */
-export const vector: Extension.Extension<"vector"> = Extension.make("vector");
 
 // PostGIS (not shipped with Postgres). PostGIS itself is `Postgis.extension`.
 
