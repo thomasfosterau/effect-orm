@@ -9,10 +9,7 @@
 import type { Harness } from "./harness.ts";
 
 export const bugs = {
-  /** A trigger whose function is not declared in the database is created without it. */
-  B6: ["pglite", "postgres"],
-  /** A multi-row insert where only some rows give an autoIncrement key sends NULL for the others. */
-  B7: ["pglite", "postgres"],
+  // None open. All of B1 to B7 in BUGS.md are fixed.
 } as const satisfies Record<string, ReadonlyArray<Harness["name"]>>;
 
 export type BugId = keyof typeof bugs;

@@ -84,11 +84,16 @@ export const fromDatabase = (database: Database.AnyDatabase, dialect: Dialect): 
     }
   }
   const relationKey = (name: string) => relations.get(name) ?? SchemaObject.key("table", name);
+  // Schema objects referenced while snapshotting (a column's enum type, a
+  // trigger's function) that may not be declared on the database themselves.
+  const referenced = new Map<string, SchemaObject.SchemaObject>();
   const objectKey = (o: object): string => {
     if (Table.isTable(o)) return relationKey(Table.meta(o).sqlName);
     if (SchemaObject.isSchemaObject(o)) {
       const d = SchemaObject.get(o);
-      return SchemaObject.key(d.kind, d.name);
+      const key = SchemaObject.key(d.kind, d.name);
+      if (!referenced.has(key)) referenced.set(key, o);
+      return key;
     }
     throw new Error("Not a schema object");
   };
@@ -115,19 +120,13 @@ export const fromDatabase = (database: Database.AnyDatabase, dialect: Dialect): 
     return SchemaObject.snapshot(o as SchemaObject.SchemaObject, ctx);
   });
 
-  // Column types can be schema objects that are not declared on their own
-  // (an enum used by a column): include them.
+  // Include referenced objects that are not declared on their own, and
+  // whatever those reference in turn.
   const known = new Set(snapshots.map(keyOf));
-  for (const o of objects) {
-    if (!Table.isTable(o) || isView(o)) continue;
-    for (const c of Object.values(Table.meta(o).columns)) {
-      for (const d of c.config.dependsOn) {
-        if (SchemaObject.isSchemaObject(d) && !known.has(objectKey(d))) {
-          snapshots.push(SchemaObject.snapshot(d, ctx));
-          known.add(objectKey(d));
-        }
-      }
-    }
+  for (const [key, o] of referenced) {
+    if (known.has(key)) continue;
+    known.add(key);
+    snapshots.push(SchemaObject.snapshot(o, ctx));
   }
   return { version: 2, objects: sortByDependency(snapshots) };
 };

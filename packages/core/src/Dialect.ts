@@ -14,6 +14,8 @@ export interface Dialect {
   readonly literal: (value: unknown) => string;
   /** What follows LIMIT when only an OFFSET is given. */
   readonly noLimit: string;
+  /** Whether the `DEFAULT` keyword may stand for a value inside INSERT ... VALUES. */
+  readonly defaultInValues: boolean;
 }
 
 const doubleQuote = (id: string) => `"${id.replace(/"/g, '""')}"`;
@@ -35,6 +37,7 @@ export const sqlite: Dialect = {
   placeholder: () => "?",
   literal: literalWith((b) => (b ? "1" : "0")),
   noLimit: "-1",
+  defaultInValues: false,
 };
 
 export const postgres: Dialect = {
@@ -43,6 +46,7 @@ export const postgres: Dialect = {
   placeholder: (i) => `$${i + 1}`,
   literal: literalWith((b) => (b ? "TRUE" : "FALSE")),
   noLimit: "ALL",
+  defaultInValues: true,
 };
 
 export interface Compiled {

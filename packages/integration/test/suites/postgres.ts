@@ -152,18 +152,14 @@ END`,
         expect(DateTime.isDateTime(u!.updatedAt)).toBe(true);
       }));
 
-    registerTest(
-      h,
-      "a trigger's function is created even when only the trigger is declared",
-      () =>
-        Effect.gen(function* () {
-          // Like an enum used by a column, the function is a dependency of the trigger.
-          const lonely = Database.make("lonely", { tickets, ticketsTouch });
-          yield* Migrator.apply(lonely);
-          const fns = yield* rawQuery(`SELECT 1 FROM pg_proc WHERE proname = 'tickets_touch'`);
-          expect(fns).toHaveLength(1);
-        }),
-      ["B6"],
+    registerTest(h, "a trigger's function is created even when only the trigger is declared", () =>
+      Effect.gen(function* () {
+        // Like an enum used by a column, the function is a dependency of the trigger.
+        const lonely = Database.make("lonely", { tickets, ticketsTouch });
+        yield* Migrator.apply(lonely);
+        const fns = yield* rawQuery(`SELECT 1 FROM pg_proc WHERE proname = 'tickets_touch'`);
+        expect(fns).toHaveLength(1);
+      }),
     );
 
     test("SQL functions are callable from raw expressions", (db) =>

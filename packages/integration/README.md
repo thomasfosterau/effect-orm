@@ -30,8 +30,8 @@ pnpm vp test packages/integration -t "joins"    # one area
 - `test/suites/*.ts`: one function of a harness per area.
 - `test/{sqlite,pglite,postgres}.test.ts`: run every suite against one harness.
 - `test/types.test.ts`: type-level tests, checked by `vp check`.
-- `test/bugs.ts` and [`BUGS.md`](BUGS.md): bugs the suites found, run as
-  expected failures until fixed.
+- `test/bugs.ts` and [`BUGS.md`](BUGS.md): bugs the suites found (all fixed),
+  and how a new one is marked to run as an expected failure until it is fixed.
 
 ## Coverage
 

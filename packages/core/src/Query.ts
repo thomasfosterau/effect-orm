@@ -551,8 +551,10 @@ const compileInsert =
       rows.some((r) => r[col.key] !== undefined),
     );
     // A row that omits a column another row provides gets that column's default.
-    // (SQLite has no `DEFAULT` keyword inside VALUES, so defaults are inlined.)
+    // SQLite has no `DEFAULT` keyword inside VALUES, so defaults are inlined there
+    // (an omitted INTEGER PRIMARY KEY given NULL is still assigned a rowid).
     const fill = (col: Table.AnyColumn): string => {
+      if (dialect.defaultInValues) return "DEFAULT";
       if (col.config.defaultValue) return c.node(param(col.config.defaultValue.value, col.schema));
       if (col.config.defaultSql) return col.config.defaultSql;
       return "NULL";

@@ -114,23 +114,19 @@ export const crud = (h: Harness) => {
         expect(yield* db.select({ id: s.users.id }).from(s.users)).toEqual([{ id: 42 }]);
       }));
 
-    test(
-      "rows that omit an autoIncrement key another row provides get generated keys",
-      (db, s) =>
-        Effect.gen(function* () {
-          const rows = yield* db
-            .insert(s.users)
-            .values([
-              { id: 100, name: "A", email: "a@x" },
-              { name: "B", email: "b@x" },
-            ])
-            .returning({ id: s.users.id, name: s.users.name });
-          expect(rows[0]).toEqual({ id: 100, name: "A" });
-          expect(rows[1]!.name).toBe("B");
-          expect(typeof rows[1]!.id).toBe("number");
-        }),
-      ["B7"],
-    );
+    test("rows that omit an autoIncrement key another row provides get generated keys", (db, s) =>
+      Effect.gen(function* () {
+        const rows = yield* db
+          .insert(s.users)
+          .values([
+            { id: 100, name: "A", email: "a@x" },
+            { name: "B", email: "b@x" },
+          ])
+          .returning({ id: s.users.id, name: s.users.name });
+        expect(rows[0]).toEqual({ id: 100, name: "A" });
+        expect(rows[1]!.name).toBe("B");
+        expect(typeof rows[1]!.id).toBe("number");
+      }));
 
     test("stores quotes, unicode and empty strings verbatim", (db, s) =>
       Effect.gen(function* () {

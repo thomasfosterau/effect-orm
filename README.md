@@ -217,7 +217,7 @@ packages/pg       @effect-orm/pg: Postgres columns, enum/domain types, functions
 packages/alchemy  @effect-orm/alchemy: the EffectOrm.Schema resource (migration files) and
                   Postgres / D1 / LibSQL client bindings for Alchemy stacks
 packages/integration  one integration suite run against SQLite, PGlite and real Postgres;
-                  known bugs it found are in packages/integration/BUGS.md
+                  bugs it found (now fixed) are in packages/integration/BUGS.md
 ```
 
 ## Design notes
