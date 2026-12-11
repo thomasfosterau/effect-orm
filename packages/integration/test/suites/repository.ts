@@ -68,11 +68,11 @@ export const repository = (h: Harness) => {
         expect((yield* Accounts.findById(2)).plan).toBe("pro");
       }));
 
-    test("findById fails with NotFoundError; findByIdOption returns None", (db) =>
+    test("findById fails with NoSuchElementError; findByIdOption returns None", (db) =>
       Effect.gen(function* () {
         const Accounts = Repository.make(db, accounts);
         const error = yield* Effect.flip(Accounts.findById(42));
-        expect(error._tag).toBe("NotFoundError");
+        expect(error._tag).toBe("NoSuchElementError");
         expect(yield* Accounts.findByIdOption(42)).toEqual(Option.none());
         const ada = yield* Accounts.insert({ name: "Ada", email: "a@x" });
         expect(yield* Accounts.findByIdOption(ada.id)).toEqual(Option.some(ada));
@@ -90,13 +90,13 @@ export const repository = (h: Harness) => {
         expect(yield* Accounts.update({ id: ada.id })).toEqual(yield* Accounts.findById(ada.id));
       }));
 
-    test("update of a missing row fails with NotFoundError", (db) =>
+    test("update of a missing row fails with NoSuchElementError", (db) =>
       Effect.gen(function* () {
         const Accounts = Repository.make(db, accounts);
         expect((yield* Effect.flip(Accounts.update({ id: 7, name: "x" })))._tag).toBe(
-          "NotFoundError",
+          "NoSuchElementError",
         );
-        expect((yield* Effect.flip(Accounts.update({ id: 7 })))._tag).toBe("NotFoundError");
+        expect((yield* Effect.flip(Accounts.update({ id: 7 })))._tag).toBe("NoSuchElementError");
         yield* Accounts.updateVoid({ id: 7, name: "x" });
       }));
 
@@ -133,21 +133,21 @@ export const repository = (h: Harness) => {
           DateTime.toEpochMillis(before) - 1000,
         );
         expect(yield* Accounts.findByIdOption(ada.id)).toEqual(Option.none());
-        expect((yield* Effect.flip(Accounts.findById(ada.id)))._tag).toBe("NotFoundError");
+        expect((yield* Effect.flip(Accounts.findById(ada.id)))._tag).toBe("NoSuchElementError");
         expect((yield* Effect.flip(Accounts.update({ id: ada.id, name: "x" })))._tag).toBe(
-          "NotFoundError",
+          "NoSuchElementError",
         );
         // Deleting again leaves the first timestamp alone.
         yield* Accounts.delete(ada.id);
         expect((yield* db.select().from(accounts))[0]!.deletedAt).toEqual(row!.deletedAt);
       }));
 
-    test("unique violations surface as SqlError", (db) =>
+    test("unique violations surface as UniqueViolation", (db) =>
       Effect.gen(function* () {
         const Accounts = Repository.make(db, accounts);
         yield* Accounts.insert({ name: "Ada", email: "a@x" });
         const error = yield* Effect.flip(Accounts.insert({ name: "Ada 2", email: "a@x" }));
-        expect(error._tag).toBe("SqlError");
+        expect(error._tag).toBe("UniqueViolation");
       }));
 
     describe("transactions", () => {

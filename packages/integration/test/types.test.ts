@@ -424,7 +424,7 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
   >();
   const found = Users.findById(1);
   expectTypeOf<Failure<typeof found>>().toEqualTypeOf<
-    SqlError | EncodeError | DecodeError | NotFoundError
+    SqlError | EncodeError | DecodeError | Cause.NoSuchElementError
   >();
   expectTypeOf<Success<ReturnType<typeof Users.findByIdOption>>>().toEqualTypeOf<
     Option.Option<Table.Select<typeof s.users>>

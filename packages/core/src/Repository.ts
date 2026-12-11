@@ -6,7 +6,7 @@
  *
  *     const ada = yield* Users.insert({ name: "Ada", email: "a@x" })  // Table.Select<users>
  *     yield* Users.update({ id: ada.id, name: "Ada L." })             // partial, by primary key
- *     yield* Users.findById(ada.id)                                   // NotFoundError if missing
+ *     yield* Users.findById(ada.id)                                   // NoSuchElementError if missing
  *     yield* Users.findByIdOption(ada.id)                             // Option
  *     yield* Users.delete(ada.id)                                     // sets deletedAt
  *     Users.reactiveById(ada.id)                                      // Stream<Option<row>>
@@ -22,7 +22,8 @@
  * - its writes invalidate `Reactivity` row keys (`{ users: [id] }`), after
  *   the commit inside a transaction, and `reactiveById` listens to them;
  * - it fails with the same errors (`SqlError`, `EncodeError`,
- *   `DecodeError`, `NotFoundError`; writes also `DatabaseError.ConstraintViolation`).
+ *   `DecodeError`, and `Cause.NoSuchElementError` for a missing row, as
+ *   `SqlModel.makeRepository` does; writes also `DatabaseError.ConstraintViolation`).
  *
  * Types come from the table: `Table.Insert`, `Table.Select`, and the type of
  * its single primary key column. A table without exactly one column marked
@@ -31,12 +32,13 @@
  */
 import * as DateTime from "effect/DateTime";
 import * as Arr from "effect/Array";
+import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import type { SqlError } from "effect/sql/SqlError";
 import type * as Client from "./Client.ts";
-import type { EncodeError, NotFoundError, QueryError, WriteError } from "./Connection.ts";
+import type { EncodeError, QueryError, WriteError } from "./Connection.ts";
 import type { ConstraintViolation } from "./DatabaseError.ts";
 import type * as Database from "./Database.ts";
 import { and, eq, type ExprType, isNull, type Predicate } from "./Expr.ts";
@@ -103,13 +105,13 @@ export interface Repository<T extends Table.AnyTable> {
   ): Effect.Effect<void, SqlError | EncodeError | ConstraintViolation>;
   /**
    * Update the given columns of the row with this primary key, and return
-   * the row. Fails with `NotFoundError` when there is no such row.
+   * the row. Fails with `Cause.NoSuchElementError` when there is no such row.
    */
-  update(row: Update<T>): Effect.Effect<Table.Select<T>, WriteError | NotFoundError>;
-  /** Like `update`, without reading the row back (and without `NotFoundError`). */
+  update(row: Update<T>): Effect.Effect<Table.Select<T>, WriteError | Cause.NoSuchElementError>;
+  /** Like `update`, without reading the row back (and without `Cause.NoSuchElementError`). */
   updateVoid(row: Update<T>): Effect.Effect<void, SqlError | EncodeError | ConstraintViolation>;
-  /** The row with this primary key. Fails with `NotFoundError` when there is none. */
-  findById(id: Id<T>): Effect.Effect<Table.Select<T>, QueryError | NotFoundError>;
+  /** The row with this primary key. Fails with `Cause.NoSuchElementError` when there is none. */
+  findById(id: Id<T>): Effect.Effect<Table.Select<T>, QueryError | Cause.NoSuchElementError>;
   /** The row with this primary key, if any. */
   findByIdOption(id: Id<T>): Effect.Effect<Option.Option<Table.Select<T>>, QueryError>;
   /** Delete the row with this primary key; soft delete when configured. */
@@ -197,7 +199,7 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
           Effect.flatMap((rows) =>
             rows.length > 0
               ? Effect.succeed(rows[0])
-              : // Reuse the builder's NotFoundError, which carries the SQL.
+              : // Reuse .one()'s NoSuchElementError, whose message names the SQL.
                 b.select().from(t).where(byId(id)).one(),
           ),
           span("update", id),

@@ -125,7 +125,7 @@ END`,
         const err = yield* failure(
           db.insert(tickets).values({ code: "D-1", reporter: "not-an-email" }),
         );
-        expect(err._tag).toBe("SqlError");
+        expect(err._tag).toBe("CheckViolation");
       }));
 
     test("varchar(n) lengths are enforced by the database", (db) =>

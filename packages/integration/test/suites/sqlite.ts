@@ -67,7 +67,7 @@ export const sqliteOnly = (h: Harness) => {
     test("foreign keys are enforced", (db) =>
       Effect.gen(function* () {
         const err = yield* failure(db.insert(posts).values({ authorId: 42, title: "orphan" }));
-        expect(err._tag).toBe("SqlError");
+        expect(err._tag).toBe("ForeignKeyViolation");
       }));
 
     test("triggers fire on the declared columns only", (db) =>
@@ -119,7 +119,7 @@ export const sqliteOnly = (h: Harness) => {
         ).toEqual({ edits: 1 });
         // The posts -> users foreign key still holds.
         const err = yield* failure(db2.deleteFrom(users2).where(eq(users2.id, 2)));
-        expect(err._tag).toBe("SqlError");
+        expect(err._tag).toBe("ForeignKeyViolation");
       }));
 
     test("a rebuild that would break a foreign key fails with ForeignKeyError and changes nothing", () =>

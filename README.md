@@ -493,7 +493,7 @@ const Users = Repository.make(db, users, { softDelete: users.deletedAt });
 
 const ada = yield * Users.insert({ name: "Ada", email: "a@x" }); // Table.Select<typeof users>
 yield * Users.update({ id: ada.id, name: "Ada L." }); // partial update by primary key
-yield * Users.findById(ada.id); // fails with NotFoundError when missing
+yield * Users.findById(ada.id); // fails with NoSuchElementError when missing
 yield * Users.findByIdOption(ada.id); // Option
 yield * Users.delete(ada.id); // sets deletedAt, because of softDelete
 Users.reactiveById(ada.id); // Stream<Option<row>>, re-runs on writes to the row
