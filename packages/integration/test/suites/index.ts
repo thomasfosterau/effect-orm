@@ -2,6 +2,7 @@ import type { Harness } from "../harness.ts";
 import { aggregates } from "./aggregates.ts";
 import { client } from "./client.ts";
 import { combining } from "./combining.ts";
+import { ctes } from "./ctes.ts";
 import { crud } from "./crud.ts";
 import { errors } from "./errors.ts";
 import { expressions } from "./expressions.ts";
@@ -34,6 +35,7 @@ export const suites: ReadonlyArray<(h: Harness) => void> = [
   joins,
   subqueries,
   combining,
+  ctes,
   locking,
   aggregates,
   expressions,

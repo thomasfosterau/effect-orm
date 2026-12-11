@@ -786,6 +786,32 @@ db.select({ name: users.name, views: top.views })
   .innerJoin(top, eq(top.authorId, users.id));
 ```
 
+A subquery can also be a common table expression: `db.with(...)` names it in `WITH` and the query reads it by name, as often as it likes; later ones may read earlier ones. `Query.recursive` builds `WITH RECURSIVE`: a base query, and a step that reads the rows found so far through `self` (typed like the base). Select from it like any subquery; it brings its own `WITH RECURSIVE`.
+
+```ts
+const popular = db
+  .select({ id: posts.id, authorId: posts.authorId })
+  .from(posts)
+  .where(gt(posts.views, 20))
+  .as("popular");
+db.with(popular)
+  .select({ name: users.name, n: count() })
+  .from(popular)
+  .innerJoin(users, eq(users.id, popular.authorId))
+  .groupBy(users.name);
+
+const subtree = Query.recursive(
+  "subtree",
+  db.select({ id: folders.id }).from(folders).where(eq(folders.id, rootId)),
+  (self) =>
+    db.select({ id: folders.id }).from(folders).innerJoin(self, eq(folders.parentId, self.id)),
+  { distinct: true }, // UNION instead of UNION ALL: stops on cycles
+);
+db.select()
+  .from(files)
+  .where(inArray(files.folderId, db.select({ id: subtree.id }).from(subtree)));
+```
+
 Selects combine with `union`, `unionAll`, `intersect` and `except` (methods or functions, left to right, fields matched by name), and the result is a query and a subquery in turn. A correlated subquery in a join needs a lateral join (Postgres):
 
 ```ts

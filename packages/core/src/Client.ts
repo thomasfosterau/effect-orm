@@ -71,6 +71,7 @@ export type { Batchable } from "./Connection.ts";
 export { type TransactionOptions, TransactionOptionsError } from "./Dialect.ts";
 import type { AnyExpr, ExprTables } from "./Expr.ts";
 import {
+  type CteSource,
   DeleteBuilder,
   InsertBuilder,
   SelectBuilder,
@@ -111,7 +112,23 @@ export interface Builders<Dbs extends Database.AnyDatabase> {
   insert<T extends Table.AnyTable>(table: T & Database.Writable<T, Dbs>): InsertBuilder<T>;
   update<T extends Table.AnyTable>(table: T & Database.Writable<T, Dbs>): UpdateBuilder<T>;
   deleteFrom<T extends Table.AnyTable>(table: T & Database.Writable<T, Dbs>): DeleteBuilder<T>;
+
+  /**
+   * Common table expressions: the select names each subquery
+   * (`query.as(name)`) in `WITH name AS (...)` and reads it by name, as
+   * often as it likes. Later ones may read earlier ones.
+   *
+   *     const recent = db.select({ id: posts.id }).from(posts).where(gt(posts.at, since)).as("recent")
+   *     db.with(recent).select({ title: posts.title }).from(posts).innerJoin(recent, eq(recent.id, posts.id))
+   */
+  with(...ctes: ReadonlyArray<CteSource>): WithBuilders<Dbs>;
 }
+
+/** The builders after `with(...)`: selects. */
+export type WithBuilders<Dbs extends Database.AnyDatabase> = Pick<
+  Builders<Dbs>,
+  "select" | "selectDistinct" | "selectDistinctOn"
+>;
 
 /** A client for one database. */
 export interface DatabaseClient<D extends Database.AnyDatabase> extends Builders<D> {
@@ -281,18 +298,23 @@ const dialectOf = (client: SqlClient.SqlClient): Effect.Effect<Dialect, Unsuppor
 // Construction
 // ---------------------------------------------------------------------------
 
-const builders = (route: (table: Table.AnyTable) => Connection): Builders<any> =>
+const builders = (
+  route: (table: Table.AnyTable) => Connection,
+  ctes: ReadonlyArray<Table.AnyTable> = [],
+): Builders<any> =>
   ({
-    select: (selection?: Selection) => new SelectBuilder(route, selection, false),
-    selectDistinct: (selection?: Selection) => new SelectBuilder(route, selection, true),
+    select: (selection?: Selection) => new SelectBuilder(route, selection, false, ctes),
+    selectDistinct: (selection?: Selection) => new SelectBuilder(route, selection, true, ctes),
     selectDistinctOn: (on: ReadonlyArray<AnyExpr>, selection?: Selection) => {
       if (on.length === 0) throw new Error("selectDistinctOn needs at least one expression");
       return new SelectBuilder(
         route,
         selection,
         on.map((e) => e.node),
+        ctes,
       );
     },
+    with: (...more: ReadonlyArray<Table.AnyTable>) => builders(route, [...ctes, ...more]),
     insert: (table: Table.AnyTable) => new InsertBuilder(route(table), table),
     update: (table: Table.AnyTable) => new UpdateBuilder(route(table), table),
     deleteFrom: (table: Table.AnyTable) => new DeleteBuilder(route(table), table),
