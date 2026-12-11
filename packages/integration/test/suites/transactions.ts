@@ -162,7 +162,7 @@ export const transactions = (h: Harness) => {
               .from(s.users)
               .where(eq(s.users.id, 999))
               .one()
-              .pipe(Effect.catchTag("NotFoundError", () => Effect.void));
+              .pipe(Effect.catchNoSuchElement);
           }),
         );
         const bob = yield* db

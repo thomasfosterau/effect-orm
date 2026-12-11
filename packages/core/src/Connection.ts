@@ -11,7 +11,6 @@
  * @internal
  */
 import * as Context from "effect/Context";
-import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -51,30 +50,47 @@ export const clientFor = (conn: Connection, access: Access): Effect.Effect<SqlCl
 // Errors
 // ---------------------------------------------------------------------------
 
-/** A parameter could not be encoded with its column's schema. */
-export class EncodeError extends Data.TaggedError("EncodeError")<{
-  readonly cause: Schema.SchemaError;
-  readonly sql: string;
-}> {
+/**
+ * A parameter could not be encoded with its column's schema.
+ *
+ * A `Schema.TaggedError`, so it can cross RPC, cluster and workflow
+ * boundaries and appear in `HttpApi` error schemas. `cause` is the
+ * `Schema.SchemaError` when raised locally; across a boundary it arrives as a
+ * plain `Error` with the same message.
+ */
+export class EncodeError extends Schema.TaggedError<EncodeError>("effect-orm/EncodeError")(
+  "EncodeError",
+  {
+    /** The SQL of the statement whose parameter failed to encode. */
+    sql: Schema.String,
+    cause: Schema.Defect(),
+  },
+) {
   override get message() {
-    return `Failed to encode a parameter for: ${this.sql}\n${this.cause.message}`;
+    return `Failed to encode a parameter for: ${this.sql}\n${causeMessage(this.cause)}`;
   }
 }
 
-/** A row returned by the database did not match the selection's schema. */
-export class DecodeError extends Data.TaggedError("DecodeError")<{
-  readonly cause: Schema.SchemaError;
-  readonly sql: string;
-}> {
+/**
+ * A row returned by the database did not match the selection's schema.
+ *
+ * A `Schema.TaggedError`, like {@link EncodeError}.
+ */
+export class DecodeError extends Schema.TaggedError<DecodeError>("effect-orm/DecodeError")(
+  "DecodeError",
+  {
+    /** The SQL of the statement whose result failed to decode. */
+    sql: Schema.String,
+    cause: Schema.Defect(),
+  },
+) {
   override get message() {
-    return `Failed to decode the result of: ${this.sql}\n${this.cause.message}`;
+    return `Failed to decode the result of: ${this.sql}\n${causeMessage(this.cause)}`;
   }
 }
 
-/** `.one()` found no row. */
-export class NotFoundError extends Data.TaggedError("NotFoundError")<{
-  readonly sql: string;
-}> {}
+const causeMessage = (cause: unknown): string =>
+  cause instanceof Error ? cause.message : String(cause);
 
 export type QueryError = SqlError | EncodeError | DecodeError;
 

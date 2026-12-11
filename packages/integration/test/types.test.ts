@@ -8,6 +8,7 @@
  * `known bug Bn` would assert an open bug (see bugs.ts): once it is fixed the
  * directive becomes unused, `vp check` fails, and the marker goes.
  */
+import type * as Cause from "effect/Cause";
 import type * as DateTime from "effect/DateTime";
 import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
@@ -33,7 +34,6 @@ import {
   max,
   min,
   not,
-  type NotFoundError,
   or,
   sql,
   sum,
@@ -206,7 +206,7 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
     Option.Option<{ readonly status: "draft" | "published" | "archived" }>
   >();
   expectTypeOf<Failure<ReturnType<typeof distinct.one>>>().toEqualTypeOf<
-    SqlError | EncodeError | DecodeError | NotFoundError
+    SqlError | EncodeError | DecodeError | Cause.NoSuchElementError
   >();
 
   // --- raw sql -------------------------------------------------------------------
@@ -255,7 +255,7 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
   const tx = db.transaction(db.select().from(s.users).one());
   expectTypeOf<Success<typeof tx>>().toEqualTypeOf<Table.Select<typeof s.users>>();
   expectTypeOf<Failure<typeof tx>>().toEqualTypeOf<
-    SqlError | EncodeError | DecodeError | NotFoundError
+    SqlError | EncodeError | DecodeError | Cause.NoSuchElementError
   >();
 
   // --- derived schemas -----------------------------------------------------------

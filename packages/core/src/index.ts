@@ -11,7 +11,7 @@ export * as SchemaObject from "./SchemaObject.ts";
 export * as Snapshot from "./Snapshot.ts";
 export * as Table from "./Table.ts";
 export * as View from "./View.ts";
-export { DecodeError, EncodeError, NotFoundError, type QueryError } from "./Connection.ts";
+export { DecodeError, EncodeError, type QueryError } from "./Connection.ts";
 
 // Drizzle-style flat imports for the things you type all day.
 export {

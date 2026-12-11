@@ -100,7 +100,7 @@ describe("insert", () => {
       db
         .insert(posts)
         .values({ authorId: 1.5, title: "bad" })
-        .pipe(Effect.catchTag("EncodeError", (e) => Effect.succeed(`encode: ${e.cause.message}`))),
+        .pipe(Effect.catchTag("EncodeError", (e) => Effect.succeed(`encode: ${e.message}`))),
     );
     expect(Exit.isSuccess(exit) && String(exit.value)).toMatch(/^encode:/);
   });
@@ -149,9 +149,9 @@ describe("select", () => {
       }),
     ));
 
-  it("one() fails with NotFoundError", async () => {
+  it("one() fails with NoSuchElementError", async () => {
     const exit = await runExit((db) => db.select().from(users).where(eq(users.id, 42)).one());
-    expect(Exit.isFailure(exit) && String(exit.cause)).toMatch(/NotFoundError/);
+    expect(Exit.isFailure(exit) && String(exit.cause)).toMatch(/NoSuchElementError/);
   });
 
   it("inner join nests whole tables by name", () =>
