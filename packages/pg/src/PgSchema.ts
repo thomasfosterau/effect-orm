@@ -23,7 +23,8 @@
  * Indexes and triggers live in their table's schema, so they need no
  * namespace of their own.
  */
-import { SchemaObject, Table, View } from "@thomasfosterau/effect-orm";
+import * as PgTable from "./Table.ts";
+import { SchemaObject, View } from "@thomasfosterau/effect-orm";
 import * as Function from "./Function.ts";
 import * as MaterializedView from "./MaterializedView.ts";
 import * as Type from "./Type.ts";
@@ -31,7 +32,7 @@ import * as Type from "./Type.ts";
 export interface PgSchema extends SchemaObject.SchemaObject {
   readonly name: string;
   /** `Table.make`, in this schema. */
-  readonly table: ReturnType<typeof Table.makeIn>;
+  readonly table: ReturnType<typeof PgTable.makeIn>;
   /** `View.make`, in this schema. */
   readonly view: ReturnType<typeof View.makeIn>;
   /** `MaterializedView.make`, in this schema. */
@@ -69,7 +70,7 @@ export const make = (name: string): PgSchema => {
     { kind: "schema", name, snapshot: () => ({ dependsOn: [], definition: {} }) },
     {
       name,
-      table: Table.makeIn(name),
+      table: PgTable.makeIn(name),
       view: View.makeIn(name),
       materializedView: MaterializedView.makeIn(name),
       enum: (enumName, values) => Type.enum(enumName, values, { namespace: name }),

@@ -384,9 +384,11 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
   db.select().from(lateral);
   // @ts-expect-error needs a LATERAL join
   db.select().from(s.posts).innerJoin(lateral, eq(lateral.id, s.posts.id));
-  db.select().from(s.posts).crossJoinLateral(lateral);
+  db.select().from(Pg.Table.of(s.posts)).crossJoinLateral(lateral);
   // @ts-expect-error posts must come before it
-  db.select().from(s.users).crossJoinLateral(lateral);
+  db.select().from(Pg.Table.of(s.users)).crossJoinLateral(lateral);
+  // @ts-expect-error LATERAL joins are Postgres only: these tables are portable
+  db.select().from(s.posts).crossJoinLateral(lateral);
 
   // --- row locks -----------------------------------------------------------------
 
@@ -500,10 +502,12 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
 
   const latest = db
     .selectDistinctOn([s.posts.authorId], { author: s.posts.authorId, title: s.posts.title })
-    .from(s.posts);
+    .from(Pg.Table.of(s.posts));
   expectTypeOf<Requires<typeof latest>>().toEqualTypeOf<never>();
-  const offScope = db.selectDistinctOn([s.posts.authorId]).from(s.users);
+  const offScope = db.selectDistinctOn([s.posts.authorId]).from(Pg.Table.of(s.users));
   expectTypeOf<Requires<typeof offScope>>().toEqualTypeOf<TableNotInQuery<"posts">>();
+  const portable = db.selectDistinctOn([s.posts.authorId]).from(s.posts);
+  expectTypeOf<Requires<typeof portable>>().toEqualTypeOf<TableNotInQuery<"(Postgres only)">>();
 
   // --- upserts with WHERE -----------------------------------------------------------
 

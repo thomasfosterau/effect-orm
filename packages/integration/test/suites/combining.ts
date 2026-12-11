@@ -5,6 +5,7 @@
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
+import * as Pg from "@thomasfosterau/effect-orm-pg";
 import { describe, expect } from "vite-plus/test";
 import {
   Client,
@@ -135,8 +136,8 @@ export const combining = (h: Harness) => {
       postgresOnly(
         db
           .select({ id: s.posts.authorId })
-          .from(s.posts)
-          .exceptAll(db.select({ id: s.comments.authorId }).from(s.comments)),
+          .from(Pg.Table.of(s.posts))
+          .exceptAll(db.select({ id: s.comments.authorId }).from(Pg.Table.of(s.comments))),
         (rows) => expect(rows).toEqual([{ id: 1 }, { id: 1 }]),
       ),
     );
@@ -147,7 +148,7 @@ export const combining = (h: Harness) => {
       postgresOnly(
         db
           .selectDistinctOn([s.posts.authorId], { author: s.posts.authorId, title: s.posts.title })
-          .from(s.posts)
+          .from(Pg.Table.of(s.posts))
           .orderBy(s.posts.authorId, desc(s.posts.views)),
         (rows) =>
           expect(rows).toEqual([
@@ -164,7 +165,7 @@ export const combining = (h: Harness) => {
       Effect.gen(function* () {
         const top = db
           .select({ title: s.posts.title, views: s.posts.views })
-          .from(s.posts)
+          .from(Pg.Table.of(s.posts))
           .correlate(s.users)
           .where(eq(s.posts.authorId, s.users.id))
           .orderBy(desc(s.posts.views))
@@ -173,7 +174,7 @@ export const combining = (h: Harness) => {
         yield* postgresOnly(
           db
             .select({ name: s.users.name, title: top.title })
-            .from(s.users)
+            .from(Pg.Table.of(s.users))
             .crossJoinLateral(top)
             .orderBy(s.users.id, desc(top.views)),
           (rows) =>
@@ -187,7 +188,7 @@ export const combining = (h: Harness) => {
         yield* postgresOnly(
           db
             .select({ name: s.users.name, title: top.title })
-            .from(s.users)
+            .from(Pg.Table.of(s.users))
             .leftJoinLateral(top, sql`true`.mapWith(SqlBoolean))
             .where(gt(s.users.id, 2))
             .orderBy(s.users.id),

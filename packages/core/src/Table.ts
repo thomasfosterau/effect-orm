@@ -114,6 +114,14 @@ export type Dialects<T extends AnyTable> =
   | Dialect.DialectsOf<Columns<T>[keyof Columns<T>]["codec"]>
   | (T extends { readonly [DialectTypeId]: (_: never) => infer D extends string } ? D : never);
 
+/** A table type, declared to be of dialect `D` (see `Dialects`). */
+export type OfDialect<T, D extends string> = T & { readonly [DialectTypeId]: (_: never) => D };
+
+/** The dialect stamp of `T`, if it has one, for a table derived from it. */
+type DialectOf<T> = T extends { readonly [DialectTypeId]: infer F }
+  ? { readonly [DialectTypeId]: F }
+  : {};
+
 /**
  * What a clause over this table alone accepts: its name, and the markers of
  * the dialect-only syntax its dialect has (see `Dialect.Allowed`).
@@ -317,7 +325,7 @@ export const qualifiedName = (table: AnyTable): string => {
 export const alias = <T extends AnyTable, const A extends string>(
   table: T,
   alias: A,
-): Table<A, RebindColumns<A, Columns<T>>, SqlName<T>> => {
+): Table<A, RebindColumns<A, Columns<T>>, SqlName<T>> & DialectOf<T> => {
   const m = meta(table);
   const defs: Record<string, { schema: AnyCodec; config: ColumnConfig }> = {};
   for (const [key, col] of Object.entries(m.columns))

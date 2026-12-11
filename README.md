@@ -666,6 +666,25 @@ Database.make("app", Postgis.extension, places); // ok
 
 `Extensions` has a typed value for every extension that ships with Postgres (contrib such as `pgTrgm`, `citext`, `hstore`, `ltree`, `cube`, `earthdistance`, `uuidOssp`, `pgcrypto`, `btreeGist`, `postgresFdw`, `pgStatStatements`; the procedural languages such as `plperl` and `plpython3u`; and their transforms such as `jsonbPlpython3u`), plus `vector` and the PostGIS family (`postgisTopology`, `postgisRaster`...), so you import them rather than spell their names. Extensions that Postgres has since removed (`adminpack`, `oldSnapshot`) or only recently added (`pgLogicalinspect`) note their versions. An extension that brings column types and functions of its own has its own module, with the extension as `extension`: PostGIS is `Postgis.extension`, and its `point` and `geometry` columns and `dwithin`, `distance`, `makePoint` and `asText` functions are members of it (`Postgis.extension.point(4326)`; `Postgis.point` is the same function). `.with({ schema, version })` installs one elsewhere or at a version, members included, and the columns of the moved extension depend on it. An extension that needs another (`postgisTopology` needs `Postgis.extension`) requires it of the database too, and is created after it. For anything else, `Extension.make(name, { requires: [...], members: (extension) => ({ ... }) })`.
 
+## Portable tables
+
+`Column` from the core package has the SQL-standard types every dialect supports: `integer`, `bigint`, `real`, `text`, `varchar(n)`, `literals`, `boolean`, `timestamp`, `date` and `numeric(p, s)`. A table built only from them runs unchanged on SQLite and Postgres (booleans are bound as 0/1 and timestamps as epoch milliseconds on SQLite), and its queries accept standard SQL only.
+
+`Pg.Column` and `Sqlite.Column` re-export every core column and add the dialect's native types (`jsonb`, `uuid`, `tsvector`, `blob`...). `Pg.Table.make` and `Sqlite.Table.make` mark a table as the dialect's even when its columns are all portable, and `Pg.Table.of(table)` marks an existing one, so its queries can use that dialect's syntax:
+
+```ts
+import { Column, Table } from "@thomasfosterau/effect-orm";
+import * as Pg from "@thomasfosterau/effect-orm-pg";
+
+const events = Table.make("events", { id: Column.integer(), at: Column.timestamp() }); // portable
+const pgEvents = Pg.Table.of(events); // same table, Postgres syntax allowed
+
+db.select().from(events).for("update"); // type error: row locks are Postgres only
+db.select().from(pgEvents).for("update"); // ok
+```
+
+Typed JSON stays in the dialect packages (`Pg.Column.jsonb`, `Sqlite.Column.json`), because the two store and compare JSON differently.
+
 ## Conditional and null expressions
 
 ```ts
@@ -845,7 +864,7 @@ All of these are asserted in `packages/sqlite/test/types.test.ts`, either with `
 - **Inserts and updates.** Required columns are enforced, unknown keys are rejected, and JSON columns are typed by their schema. `set` expressions must be over the updated table.
 - **No accidental full-table writes.** `update().set()` and `deleteFrom()` aren't runnable until you call `.where(...)` or `.all()`.
 - **Databases.** A client only accepts tables its databases declare, a query can't join across databases, and a table declared in two databases must be addressed through `db.<name>`.
-- **Dialects.** A table knows its dialect from its column types (`Pg.Column.*` or `Sqlite.Column.*`). Postgres-only syntax (`Search`, `Postgis`, typed functions, array operators, `selectDistinctOn`, lateral joins, row locks, `intersectAll`/`exceptAll`) is rejected in a query over SQLite tables, and SQLite-only syntax (`Sqlite.Json`) in one over Postgres tables. A misplaced expression in `where`, `set` or an index fails where it is written; in a selection or a clause, the query requires `TableNotInQuery<"(Postgres only)">` and can't be run. Tables built only from `Column.custom` accept both. See `dialect-types.test.ts`.
+- **Dialects.** A table knows its dialect from its column types (`Pg.Column.*` or `Sqlite.Column.*`). Postgres-only syntax (`Search`, `Postgis`, typed functions, array operators, `selectDistinctOn`, lateral joins, row locks, `intersectAll`/`exceptAll`) is rejected in a query over SQLite tables, and SQLite-only syntax (`Sqlite.Json`) in one over Postgres tables. A misplaced expression in `where`, `set` or an index fails where it is written; in a selection or a clause, the query requires `TableNotInQuery<"(Postgres only)">` and can't be run. A table of only core columns is portable and accepts standard SQL alone; a query that joins it to a Postgres table accepts Postgres syntax. See `dialect-types.test.ts`.
 - **Views.** A view's columns are typed from its query, including nullability from left joins. A view whose selection reads a table that isn't in its query is rejected, and views can't be written to.
 
 ## Repositories
@@ -869,7 +888,7 @@ It is built on the query builders, so it routes like them (the table's database,
 
 ```
 packages/core     @thomasfosterau/effect-orm: dialect-neutral, depends on effect (and @effect/platform-node for the bin)
-  src/Column.ts       ColumnBuilder and custom(sqlType, codec)
+  src/Column.ts       ColumnBuilder, custom(sqlType, codec) and the portable SQL-standard columns
   src/Table.ts        Table.make / alias, row types, derived Schemas
   src/Expr.ts         typed expressions: eq, and, like, count, sum, sql`...`.as(schema), ...
   src/Query.ts        select / insert / update / delete builders

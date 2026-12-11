@@ -224,7 +224,7 @@ export const toFragment = (compiled: Compiled): Effect.Effect<Statement.Fragment
         (slot) =>
           slot._tag === "Param"
             ? Effect.map(Schema.encodeUnknownEffect(slot.encoder)(slot.value), (v) => [
-                Statement.parameter(v),
+                Statement.parameter(compiled.bind ? compiled.bind(v) : v),
               ])
             : Effect.succeed(slot.fragment.segments),
       ),

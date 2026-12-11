@@ -9,6 +9,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import { describe, expect } from "vite-plus/test";
 import { Dialect, eq, gt } from "@thomasfosterau/effect-orm";
+import * as Pg from "@thomasfosterau/effect-orm-pg";
 import { failure, type Harness } from "../harness.ts";
 import { fixture } from "../schema.ts";
 
@@ -18,7 +19,11 @@ export const locking = (h: Harness) => {
   describe("row locks", () => {
     test("each strength and option renders its clause", (db, s) =>
       Effect.sync(() => {
-        const q = db.select({ id: s.posts.id }).from(s.posts).where(gt(s.posts.id, 1)).limit(2);
+        const q = db
+          .select({ id: s.posts.id })
+          .from(Pg.Table.of(s.posts))
+          .where(gt(s.posts.id, 1))
+          .limit(2);
         const tail = (sql: string) => sql.slice(sql.indexOf(" LIMIT"));
         const pg = Dialect.postgres;
         expect(tail(q.for("update").toSQL(pg).sql)).toBe(" LIMIT $2 FOR UPDATE");
@@ -30,9 +35,9 @@ export const locking = (h: Harness) => {
         );
         const joined = db
           .select()
-          .from(s.posts)
+          .from(Pg.Table.of(s.posts))
           .innerJoin(s.users, eq(s.posts.authorId, s.users.id))
-          .for("key share", { of: s.posts });
+          .for("key share", { of: Pg.Table.of(s.posts) });
         expect(joined.toSQL(pg).sql).toMatch(/ FOR KEY SHARE OF "posts"$/);
         expect(() => q.for("update", { noWait: true, skipLocked: true })).toThrow(/not both/);
         expect(() => q.for("update").toSQL(Dialect.sqlite)).toThrow(/not supported on sqlite/);
@@ -41,7 +46,11 @@ export const locking = (h: Harness) => {
     seeded("a locking read runs in a transaction", (db, s) =>
       Effect.gen(function* () {
         const read = db.transaction(
-          db.select({ title: s.posts.title }).from(s.posts).where(eq(s.posts.id, 1)).for("update"),
+          db
+            .select({ title: s.posts.title })
+            .from(Pg.Table.of(s.posts))
+            .where(eq(s.posts.id, 1))
+            .for("update"),
         );
         if (h.dialect.name === "sqlite") {
           const exit = yield* Effect.exit(read);
@@ -60,7 +69,11 @@ export const locking = (h: Harness) => {
           const holder = yield* Effect.forkChild(
             db.transaction(
               Effect.gen(function* () {
-                yield* db.select().from(s.posts).where(eq(s.posts.id, 1)).for("update");
+                yield* db
+                  .select()
+                  .from(Pg.Table.of(s.posts))
+                  .where(eq(s.posts.id, 1))
+                  .for("update");
                 yield* Deferred.succeed(held, undefined);
                 yield* Deferred.await(release);
               }),
@@ -71,7 +84,7 @@ export const locking = (h: Harness) => {
           const free = yield* db.transaction(
             db
               .select({ id: s.posts.id })
-              .from(s.posts)
+              .from(Pg.Table.of(s.posts))
               .orderBy(s.posts.id)
               .for("update", { skipLocked: true }),
           );
@@ -79,7 +92,11 @@ export const locking = (h: Harness) => {
 
           const error = yield* failure(
             db.transaction(
-              db.select().from(s.posts).where(eq(s.posts.id, 1)).for("update", { noWait: true }),
+              db
+                .select()
+                .from(Pg.Table.of(s.posts))
+                .where(eq(s.posts.id, 1))
+                .for("update", { noWait: true }),
             ),
           );
           expect(error._tag).toBe("SqlError");

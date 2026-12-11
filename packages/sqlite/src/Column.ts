@@ -4,6 +4,7 @@
  */
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
+import * as Core from "@thomasfosterau/effect-orm/Column";
 import {
   type AnyCodec,
   type ColumnBuilder,
@@ -12,6 +13,20 @@ import {
 import type * as Dialect from "@thomasfosterau/effect-orm/Dialect";
 import { BigIntFromInt, orBigInt, SqlInt } from "@thomasfosterau/effect-orm/Expr";
 import * as Json from "@thomasfosterau/effect-orm/Json";
+
+export * from "@thomasfosterau/effect-orm/Column";
+
+/** A core column, as a column of SQLite. */
+const ofSqlite = <S extends AnyCodec>(builder: ColumnBuilder<S>) =>
+  builder as unknown as ColumnBuilder<Dialect.With<S, "sqlite">>;
+
+/** `varchar(length)`: `TEXT` affinity, the length checked when a value is encoded. */
+export const varchar = (length?: number) => ofSqlite(Core.varchar(length));
+/** A calendar date as its `YYYY-MM-DD` text. */
+export const date = () => ofSqlite(Core.date());
+/** A decimal as its text, stored with `NUMERIC` affinity (an integer or a double). */
+export const numeric = (precision?: number, scale?: number) =>
+  ofSqlite(Core.numeric(precision, scale));
 
 /**
  * Any codec, stored with the given SQL type: `Column.custom`, as a column of

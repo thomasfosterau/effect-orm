@@ -14,6 +14,12 @@ export interface Dialect {
   readonly name: string;
   readonly quote: (identifier: string) => string;
   readonly placeholder: (index: number) => string;
+  /**
+   * An encoded parameter as the driver binds it, when that differs from what
+   * the codecs encode (SQLite binds booleans as 0/1 and dates as epoch
+   * milliseconds).
+   */
+  readonly bind?: ((value: unknown) => unknown) | undefined;
   /** An already encoded value as a SQL literal, for DDL and view definitions. */
   readonly literal: (value: unknown) => string;
   /** What follows LIMIT when only an OFFSET is given. */
@@ -104,10 +110,15 @@ export const sqlite: Dialect = {
   name: "sqlite",
   quote: doubleQuote,
   placeholder: () => "?",
-  literal: literalWith(
-    (b) => (b ? "1" : "0"),
-    (b) => `X'${hex(b)}'`,
-  ),
+  bind: (value) =>
+    typeof value === "boolean" ? (value ? 1 : 0) : value instanceof Date ? value.getTime() : value,
+  literal: (value) =>
+    value instanceof Date
+      ? String(value.getTime())
+      : literalWith(
+          (b) => (b ? "1" : "0"),
+          (b) => `X'${hex(b)}'`,
+        )(value),
   noLimit: "-1",
   defaultInValues: false,
   beginTransaction: (options) => {
@@ -190,6 +201,8 @@ export type Slot = ParamNode | FragmentNode;
  * `effect/sql` `Statement.Fragment`, so the driver numbers and binds them.
  */
 export interface Compiled {
+  /** How the dialect binds an encoded parameter (see `Dialect.bind`). */
+  readonly bind?: ((value: unknown) => unknown) | undefined;
   readonly text: string;
   readonly slots: ReadonlyArray<Slot>;
   readonly sql: string;
@@ -323,7 +336,7 @@ export class Compiler {
           ? bind(slot.value)
           : renderFragment(this.dialect, slot.fragment, bind, false),
     ).join("");
-    return { ...partial, sql };
+    return { ...partial, sql, bind: this.dialect.bind };
   }
 }
 
@@ -338,9 +351,10 @@ export class Compiler {
  * A column type of a dialect package records its dialect on its codec
  * (`Dialect.Of<"postgres">`), so a table knows its dialect from its columns.
  * An expression or clause that only one dialect has carries a marker among
- * its tables (`Dialect.PostgresOnly`), which a query accepts only when none
- * of its tables belongs to the other dialect. Tables whose columns are all
- * dialect-neutral (`Column.custom`) accept both: their dialect is not known.
+ * its tables (`Dialect.PostgresOnly`), which a query accepts only when one of
+ * its tables belongs to that dialect and none to the other. Tables made of
+ * only core (portable) columns accept standard SQL alone; `Pg.Table.of(t)` or
+ * `Sqlite.Table.of(t)` marks such a table as a dialect's.
  *
  *     Search.matches(docs.search, q)        // Expr<boolean, "docs" | Dialect.PostgresOnly>
  *     db.select().from(sqliteTable).where(Search.matches(...)) // type error
@@ -367,10 +381,15 @@ export type SqliteOnly = "(SQLite only)";
 /** The marker of syntax only `D` has. */
 export type Only<D extends Name> = D extends "postgres" ? PostgresOnly : SqliteOnly;
 
-/** The dialect-only markers a query over tables of dialects `D` accepts. */
+/**
+ * The dialect-only markers a query over tables of dialects `D` accepts: a
+ * dialect's own syntax needs one of its tables, and no table of another
+ * dialect. Tables of only dialect-neutral columns accept standard SQL alone.
+ */
 export type Allowed<D extends string> = 0 extends 1 & D
   ? PostgresOnly | SqliteOnly
-  : ("sqlite" extends D ? never : PostgresOnly) | ("postgres" extends D ? never : SqliteOnly);
+  : | ("postgres" extends D ? ("sqlite" extends D ? never : PostgresOnly) : never)
+    | ("sqlite" extends D ? ("postgres" extends D ? never : SqliteOnly) : never);
 
 /** `A`, of dialect `D` as well. */
 export type With<A, D extends Name> = A & Of<D>;

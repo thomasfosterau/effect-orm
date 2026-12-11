@@ -58,9 +58,11 @@ export const dialectTypeTests = () => {
     expectTypeOf<Table.Dialects<typeof plainDocs>>().toEqualTypeOf<never>();
     expectTypeOf<Table.Scope<typeof pgDocs>>().toEqualTypeOf<"pg_docs" | PostgresOnly>();
     expectTypeOf<Table.Scope<typeof liteDocs>>().toEqualTypeOf<"lite_docs" | SqliteOnly>();
-    expectTypeOf<Table.Scope<typeof plainDocs>>().toEqualTypeOf<
-      "plain_docs" | PostgresOnly | SqliteOnly
-    >();
+    expectTypeOf<Table.Scope<typeof plainDocs>>().toEqualTypeOf<"plain_docs">();
+    const stamped = Pg.Table.of(plainDocs);
+    expectTypeOf<Table.Dialects<typeof stamped>>().toEqualTypeOf<"postgres">();
+    const made = Pg.Table.make("made", { id: Pg.Column.integer(), at: Pg.Column.date() });
+    expectTypeOf<Table.Scope<typeof made>>().toEqualTypeOf<"made" | PostgresOnly>();
   });
 
   check("Postgres-only expressions", () => {
@@ -69,7 +71,14 @@ export const dialectTypeTests = () => {
     pg.select()
       .from(pgDocs)
       .where(arrayContains(pgDocs.tags, ["a"]));
-    pg.select({ n: Pg.Search.similarity(plainDocs.title, "x") }).from(plainDocs);
+    // A portable table accepts standard SQL alone, until it joins a Postgres table.
+    const portable = pg.select({ n: Pg.Search.similarity(plainDocs.title, "x") }).from(plainDocs);
+    expectTypeOf<Run<typeof portable>>().toEqualTypeOf<TableNotInQuery<PostgresOnly>>();
+    const joined = pg
+      .select({ n: Pg.Search.similarity(plainDocs.title, "x") })
+      .from(plainDocs)
+      .innerJoin(pgDocs, eq(pgDocs.id, plainDocs.id));
+    expectTypeOf<Run<typeof joined>>().toEqualTypeOf<never>();
     // @ts-expect-error trigram similarity is Postgres only
     lite.select().from(liteDocs).where(Pg.Search.similar(liteDocs.title, "x"));
     lite

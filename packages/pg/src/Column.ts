@@ -19,6 +19,8 @@ import * as Json from "@thomasfosterau/effect-orm/Json";
 import { BigIntFromInt, NumberFromBigInt, SqlInt } from "@thomasfosterau/effect-orm/Expr";
 import type { DomainType, EnumType } from "./Type.ts";
 
+export * from "@thomasfosterau/effect-orm/Column";
+
 /**
  * Any codec, stored with the given SQL type: `Column.custom`, as a column of
  * Postgres (see `Dialect.Of`), so its table only accepts the syntax Postgres has.

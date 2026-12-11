@@ -8,12 +8,16 @@
  * Columns are NOT NULL by default (unlike Drizzle). Call `.nullable()` to opt
  * in to `null`.
  *
- * This module is dialect-neutral: `custom(sqlType, codec)` is the only
- * constructor. Dialect packages such as `@thomasfosterau/effect-orm-sqlite` ship the
- * familiar `integer()`, `text()`, `boolean()`, ... on top of it.
+ * This module's types are the SQL-standard ones every dialect has
+ * (`integer`, `text`, `boolean`, `timestamp`...), stored and read the same
+ * way on each: a table of only these is portable, and accepts standard SQL
+ * alone. The dialect packages re-export them as columns of their dialect,
+ * next to their own types (`Pg.Column.jsonb`, `Sqlite.Column.json`...), and
+ * `custom(sqlType, codec)` takes any other.
  */
 import * as Schema from "effect/Schema";
-import type { Expr } from "./Expr.ts";
+import * as SchemaTransformation from "effect/SchemaTransformation";
+import { BigIntFromInt, type Expr, orBigInt, SqlInt } from "./Expr.ts";
 import type { JsonInfo } from "./Json.ts";
 import type * as Requirement from "./Requirement.ts";
 
@@ -237,3 +241,122 @@ export const custom = <S extends AnyCodec>(
     readAs: options?.readAs,
     json: options?.json ? { ...options.json, nullable: false } : undefined,
   });
+
+// ---------------------------------------------------------------------------
+// SQL-standard types
+// ---------------------------------------------------------------------------
+//
+// Each SQL type name means the same on Postgres and, by SQLite's affinity
+// rules, on SQLite. Values are encoded to what Postgres takes; SQLite binds
+// booleans as 0/1 and dates as epoch milliseconds (`Dialect.bind`). Each
+// codec decodes what either dialect's drivers return.
+
+/** An integer, decoded as a `number` (exact up to `Number.MAX_SAFE_INTEGER`). */
+export const integer = () => custom("integer", SqlInt);
+
+const BigIntValue = Schema.Union([Schema.BigInt, Schema.BigIntFromString, BigIntFromInt]);
+
+/** A 64-bit integer, decoded as a `bigint`. */
+export const bigint = () => custom("bigint", BigIntValue);
+
+const Real = Schema.Union([Schema.Number, Schema.NumberFromString]);
+
+/** A double-precision float (`REAL` affinity on SQLite). */
+export const real = () => custom("double precision", Real);
+
+export const text = () => custom("text", Schema.String);
+
+/** At most `length` characters, counted as code points. */
+const isMaxChars = (length: number) =>
+  Schema.makeFilter<string>(
+    // oxlint-disable-next-line typescript/no-misused-spread -- Postgres counts code points too
+    (s) => [...s].length <= length || `Expected at most ${length} characters`,
+  );
+
+/**
+ * `varchar(length)`. The length is checked when a value is encoded, since
+ * SQLite does not enforce it.
+ */
+export const varchar = (length?: number) =>
+  length === undefined
+    ? custom("varchar", Schema.String)
+    : custom(`varchar(${length})`, Schema.String.check(isMaxChars(length)));
+
+/** A text column restricted to a set of literals, e.g. `literals(["draft", "published"])`. */
+export const literals = <const L extends ReadonlyArray<string>>(values: L) =>
+  custom("text", Schema.Literals(values));
+
+const Bool = Schema.Union([Schema.Boolean, orBigInt(Schema.BooleanFromBit)]);
+
+/** A boolean: `boolean` on Postgres, 0/1 on SQLite. */
+export const boolean = () => custom("boolean", Bool);
+
+const Instant = Schema.Union([Schema.DateTimeUtcFromDate, orBigInt(Schema.DateTimeUtcFromMillis)]);
+
+/**
+ * A point in time, decoded as a `DateTime.Utc`: `timestamp with time zone`
+ * on Postgres, epoch milliseconds on SQLite.
+ */
+export const timestamp = () => custom("timestamp with time zone", Instant);
+
+const pad = (n: number, width: number) => String(n).padStart(width, "0");
+
+/**
+ * A `date` a driver parsed into a JS `Date`. postgres.js gives UTC midnight,
+ * node-postgres local midnight: UTC midnight is read in UTC, anything else
+ * in local time.
+ */
+const dateText = (d: Date): string => {
+  const utc =
+    d.getUTCHours() === 0 &&
+    d.getUTCMinutes() === 0 &&
+    d.getUTCSeconds() === 0 &&
+    d.getUTCMilliseconds() === 0;
+  const [y, m, day] = utc
+    ? [d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()]
+    : [d.getFullYear(), d.getMonth(), d.getDate()];
+  return `${pad(y, 4)}-${pad(m + 1, 2)}-${pad(day, 2)}`;
+};
+
+const DateText: Schema.Codec<string, string | Date> = Schema.Union([
+  Schema.String,
+  Schema.Date,
+]).pipe(
+  Schema.decodeTo(
+    Schema.String,
+    SchemaTransformation.transform({
+      decode: (value) => (typeof value === "string" ? value : dateText(value)),
+      encode: (value) => value,
+    }),
+  ),
+);
+
+/** A calendar date with no time zone, as its `YYYY-MM-DD` text. */
+export const date = () => custom("date", DateText);
+
+const DecimalText: Schema.Codec<string, string | number> = Schema.Union([
+  Schema.String,
+  Schema.Number,
+]).pipe(
+  Schema.decodeTo(
+    Schema.String,
+    SchemaTransformation.transform({
+      decode: (value) => String(value),
+      encode: (value) => value,
+    }),
+  ),
+);
+
+/**
+ * An exact decimal, as its text so no precision is lost on Postgres.
+ * SQLite stores it with `NUMERIC` affinity: as an integer or a double.
+ */
+export const numeric = (precision?: number, scale?: number) =>
+  custom(
+    precision === undefined
+      ? "numeric"
+      : scale === undefined
+        ? `numeric(${precision})`
+        : `numeric(${precision}, ${scale})`,
+    DecimalText,
+  );
