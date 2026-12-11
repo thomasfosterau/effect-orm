@@ -8,24 +8,30 @@ import { Dialect } from "@thomasfosterau/effect-orm";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import { type AnyCodec, custom } from "@thomasfosterau/effect-orm/Column";
 import * as Json from "@thomasfosterau/effect-orm/Json";
-import { NumberFromBigInt, SqlInt } from "@thomasfosterau/effect-orm/Expr";
+import { SqlInt } from "@thomasfosterau/effect-orm/Expr";
 import type { DomainType, EnumType } from "./Type.ts";
 
 export { custom };
 
 export const integer = () => custom("integer", SqlInt);
+/** An int8 a driver returns as a number (PGlite), decoded as a `bigint`. */
+const BigIntFromInt = Schema.Int.pipe(
+  Schema.decodeTo(
+    Schema.BigInt,
+    SchemaTransformation.transform({
+      decode: (n: number) => BigInt(n),
+      encode: (n: bigint) => Number(n),
+    }),
+  ),
+);
+
 /**
- * int8, decoded as a `number` (exact up to `Number.MAX_SAFE_INTEGER`).
- * Drivers return it as a number (PGlite), a `bigint` (`@effect/sql-pg`) or
- * a string (node-postgres); all three decode. It stays a `number` under
- * `SqlClient.SafeIntegers`, which the Postgres drivers do not read, so the
- * same column decodes to the same type on every driver.
+ * int8, decoded as a `bigint`, exact over its whole range. Drivers return it
+ * as a `bigint` (`@effect/sql-pg`), a number (PGlite) or a string
+ * (node-postgres); all three decode. Values are bound as a `bigint`.
  */
 export const bigint = () =>
-  custom(
-    "bigint",
-    Schema.Union([Schema.Int, NumberFromBigInt, Schema.NumberFromString]).check(Schema.isInt()),
-  );
+  custom("bigint", Schema.Union([Schema.BigInt, Schema.BigIntFromString, BigIntFromInt]));
 export const doublePrecision = () => custom("double precision", Schema.Number);
 export const text = () => custom("text", Schema.String);
 export const varchar = (length: number) => custom(`varchar(${length})`, Schema.String);

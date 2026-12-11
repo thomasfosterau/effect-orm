@@ -18,6 +18,18 @@ import { isView } from "./View.ts";
 export type ObjectSnapshot = SchemaObject.ObjectSnapshot;
 export type ConstraintSnapshot = Constraint.ConstraintSnapshot;
 
+/**
+ * Snapshots are stored as JSON, which has no `bigint`. A `bigint` default (an
+ * int8 column's) is kept as a number when that is exact, and as its decimal
+ * string otherwise; both render as the same SQL default.
+ */
+const jsonSafe = (value: unknown): unknown =>
+  typeof value !== "bigint"
+    ? value
+    : Number.isSafeInteger(Number(value))
+      ? Number(value)
+      : value.toString();
+
 export interface ColumnSnapshot {
   readonly name: string;
   readonly type: string;
@@ -77,7 +89,11 @@ const columnSnapshot = (col: Table.AnyColumn): ColumnSnapshot => {
     autoIncrement: cfg.autoIncrement,
     unique: cfg.unique,
     ...(cfg.defaultValue
-      ? { default: { value: Schema.encodeUnknownSync(col.schema)(cfg.defaultValue.value) } }
+      ? {
+          default: {
+            value: jsonSafe(Schema.encodeUnknownSync(col.schema)(cfg.defaultValue.value)),
+          },
+        }
       : {}),
     ...(cfg.defaultSql !== undefined ? { defaultSql: cfg.defaultSql } : {}),
     ...(ref ? { references: referenceSnapshot(ref, cfg.referenceOptions) } : {}),
