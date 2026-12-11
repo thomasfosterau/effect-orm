@@ -310,7 +310,9 @@ describe("toSQL", () => {
 
   it("previews an embedded effect/sql fragment, numbering its parameters", () => {
     const fake = { driver: "sqlite" } as SqlClient.SqlClient;
-    const db = Effect.runSync(Client.make(Client.connect(app, { primary: Effect.succeed(fake) })));
+    const db = Effect.runSync(
+      Client.make(Client.connect(app, { primary: Effect.succeed(fake), dialect: Dialect.sqlite })),
+    );
     const inner = Statement.fragment([
       Statement.literal("lower("),
       Statement.identifier("email"),
@@ -329,7 +331,9 @@ describe("toSQL", () => {
 
   it("toFragment encodes parameters and names columns by selection key", () => {
     const fake = { driver: "sqlite" } as SqlClient.SqlClient;
-    const db = Effect.runSync(Client.make(Client.connect(app, { primary: Effect.succeed(fake) })));
+    const db = Effect.runSync(
+      Client.make(Client.connect(app, { primary: Effect.succeed(fake), dialect: Dialect.sqlite })),
+    );
     const fragment = Effect.runSync(
       db.select({ id: users.id }).from(users).where(eq(users.isAdmin, true)).toFragment(),
     );
