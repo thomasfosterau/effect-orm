@@ -22,8 +22,9 @@
  *   `DecodeError`, `NotFoundError`).
  *
  * Types come from the table: `Table.Insert`, `Table.Select`, and the type of
- * its single primary key column. A table without exactly one primary key
- * column, or a view, is a type error.
+ * its single primary key column. A table without exactly one column marked
+ * `.primaryKey()` (or `.autoIncrement()`), or a view, is a type error; so is
+ * a table whose key is a table-level `Constraint.primaryKey`, for now.
  */
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -56,7 +57,7 @@ export type Id<T extends Table.AnyTable> = NonNullable<ExprType<Table.Columns<T>
  * that shows up in the type error.
  */
 export type SinglePrimaryKey<T extends Table.AnyTable> = [PrimaryKey<T>] extends [never]
-  ? `"${Table.SqlName<T>}" has no primary key column, which a repository needs.`
+  ? `"${Table.SqlName<T>}" has no column marked .primaryKey() or .autoIncrement(), which a repository needs (a table-level Constraint.primaryKey is not supported yet).`
   : true extends IsUnion<PrimaryKey<T>>
     ? `"${Table.SqlName<T>}" has a composite primary key, which repositories do not support yet.`
     : unknown;

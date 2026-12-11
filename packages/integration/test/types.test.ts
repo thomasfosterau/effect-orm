@@ -19,6 +19,7 @@ import {
   avg,
   between,
   type Client,
+  Constraint,
   count,
   countDistinct,
   Database,
@@ -26,15 +27,23 @@ import {
   type EncodeError,
   eq,
   excluded,
+  exists,
   gt,
+  ilike,
   inArray,
   isNull,
   like,
   max,
   min,
   not,
+  notBetween,
+  notExists,
   type NotFoundError,
+  notIlike,
+  notInArray,
+  notLike,
   or,
+  scalar,
   sql,
   sum,
   Repository,
@@ -42,6 +51,7 @@ import {
   View,
 } from "@thomasfosterau/effect-orm";
 import type { Expr, Predicate } from "@thomasfosterau/effect-orm/Expr";
+import type { TableNotInQuery } from "@thomasfosterau/effect-orm/Query";
 import * as Pg from "@thomasfosterau/effect-orm-pg";
 import * as Sqlite from "@thomasfosterau/effect-orm-sqlite";
 import type { Columns } from "./harness.ts";
@@ -305,6 +315,104 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
     }>
   >();
 
+  // --- subqueries ----------------------------------------------------------------
+
+  // A correlated subquery reads the enclosing query's tables: on its own it
+  // cannot run, and it requires them of the query it is used in.
+  const commented = db
+    .select({ id: s.comments.id })
+    .from(s.comments)
+    .correlate(s.posts)
+    .where(eq(s.comments.postId, s.posts.id));
+  expectTypeOf<Requires<typeof commented>>().toEqualTypeOf<TableNotInQuery<"posts">>();
+  expectTypeOf(exists(commented)).toEqualTypeOf<Expr<boolean, "posts">>();
+  expectTypeOf(notExists(commented)).toEqualTypeOf<Expr<boolean, "posts">>();
+  const discussed = db.select().from(s.posts).where(exists(commented));
+  expectTypeOf<Requires<typeof discussed>>().toEqualTypeOf<never>();
+  // @ts-expect-error the enclosing query does not have posts
+  db.select().from(s.users).where(exists(commented));
+  // Without correlate, a subquery is as strict as any query.
+  // @ts-expect-error posts is not in this query
+  db.select().from(s.comments).where(eq(s.comments.postId, s.posts.id));
+
+  // scalar: one field, NULL when there is no row.
+  const n = scalar(
+    db
+      .select({ n: count() })
+      .from(s.comments)
+      .correlate(s.posts)
+      .where(eq(s.comments.postId, s.posts.id)),
+  );
+  expectTypeOf(n).toEqualTypeOf<Expr<number | null, "posts">>();
+  // @ts-expect-error two fields
+  scalar(db.select({ a: s.users.id, b: s.users.name }).from(s.users));
+
+  // inArray / notInArray take a one-field subquery of the same type.
+  const ids = db.select({ id: s.comments.authorId }).from(s.comments);
+  expectTypeOf(inArray(s.users.id, ids)).toEqualTypeOf<Expr<boolean | null, "users">>();
+  expectTypeOf(notInArray(s.users.id, ids)).toEqualTypeOf<Expr<boolean | null, "users">>();
+  // @ts-expect-error the subquery selects numbers
+  inArray(s.users.name, ids);
+
+  // A subquery in FROM / JOIN, under an alias, typed by its row.
+  const top = db
+    .select({ authorId: s.posts.authorId, views: max(s.posts.views) })
+    .from(s.posts)
+    .groupBy(s.posts.authorId)
+    .as("top");
+  expectTypeOf(top.views).toEqualTypeOf<
+    Table.Column<"top", Schema.Codec<number | null, any, never, never>, true, false>
+  >();
+  const joinedTop = db
+    .select({ name: s.users.name, views: top.views })
+    .from(s.users)
+    .innerJoin(top, eq(top.authorId, s.users.id));
+  expectTypeOf<Success<typeof joinedTop>>().toEqualTypeOf<
+    ReadonlyArray<{ readonly name: string; readonly views: number | null }>
+  >();
+  const fromTop = db.select().from(top);
+  expectTypeOf<Success<typeof fromTop>>().toEqualTypeOf<
+    ReadonlyArray<{ readonly authorId: number; readonly views: number | null }>
+  >();
+  // @ts-expect-error a correlated subquery cannot be a source
+  commented.as("c");
+
+  // --- row locks -----------------------------------------------------------------
+
+  db.select()
+    .from(s.posts)
+    .innerJoin(s.users, eq(s.posts.authorId, s.users.id))
+    .for("update", {
+      of: [s.posts, s.users],
+      skipLocked: true,
+    });
+  // @ts-expect-error comments is not in this query
+  db.select().from(s.posts).for("update", { of: s.comments });
+  // @ts-expect-error not a lock strength
+  db.select().from(s.posts).for("exclusive");
+
+  // --- sql fragments ---------------------------------------------------------------
+
+  expectTypeOf(sql.raw("now()")).toExtend<Expr<unknown, never>>();
+  expectTypeOf(sql.identifier("users")).toExtend<Expr<unknown, never>>();
+  expectTypeOf(sql.join([s.users.id, s.posts.id, 1], sql`, `)).toExtend<
+    Expr<unknown, "users" | "posts">
+  >();
+  expectTypeOf(sql.join([1, 2], sql`${s.comments.id}`)).toExtend<Expr<unknown, "comments">>();
+  expectTypeOf(sql`${s.users.id}`.mapWith(Schema.Number)).toEqualTypeOf<Expr<number, "users">>();
+  expectTypeOf(sql`EXISTS ${commented}`).toExtend<Expr<unknown, "posts">>();
+
+  // --- more operators ----------------------------------------------------------------
+
+  expectTypeOf(ilike(s.users.bio, "%x%")).toEqualTypeOf<Expr<boolean | null, "users">>();
+  expectTypeOf(notIlike(s.users.name, "%x%")).toEqualTypeOf<Expr<boolean, "users">>();
+  expectTypeOf(notLike(s.users.name, "%x%")).toEqualTypeOf<Expr<boolean, "users">>();
+  expectTypeOf(notBetween(s.users.age, 1, 2)).toEqualTypeOf<Expr<boolean | null, "users">>();
+  // @ts-expect-error ilike takes text
+  ilike(s.users.id, "1");
+  // A comparison with a nullable expression is NULL when it is.
+  expectTypeOf(eq(s.posts.views, n)).toEqualTypeOf<Expr<boolean | null, "posts">>();
+
   // --- repositories --------------------------------------------------------------
 
   const Users = Repository.make(db, s.users);
@@ -336,12 +444,19 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
     a: sqliteColumns.integer().primaryKey(),
     b: sqliteColumns.integer().primaryKey(),
   });
-  const keyed = Database.make("k", { keyless, pair });
+  const tableKeyed = Table.make(
+    "table_keyed",
+    { a: sqliteColumns.integer(), b: sqliteColumns.integer() },
+    (t) => [Constraint.primaryKey({ columns: [t.a, t.b] })],
+  );
+  const keyed = Database.make("k", { keyless, pair, tableKeyed });
   const kdb = null as unknown as Client.Client<typeof keyed>;
   // @ts-expect-error a repository needs a primary key
   Repository.make(kdb, keyless);
   // @ts-expect-error composite primary keys are not supported yet
   Repository.make(kdb, pair);
+  // @ts-expect-error a table-level composite key is not supported yet
+  Repository.make(kdb, tableKeyed);
   // @ts-expect-error views cannot be written to
   Repository.make(vdb, published);
   // @ts-expect-error a table from another database
