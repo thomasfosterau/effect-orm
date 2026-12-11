@@ -178,6 +178,51 @@ export const isExpr = (u: unknown): u is AnyExpr =>
   typeof u === "object" && u !== null && ExprTypeId in u;
 
 // ---------------------------------------------------------------------------
+// Result codecs
+// ---------------------------------------------------------------------------
+
+/**
+ * An int8 the driver returns as a `bigint` (as `@effect/sql-pg` does),
+ * decoded as a `number`. Exact up to `Number.MAX_SAFE_INTEGER`.
+ */
+export const NumberFromBigInt = Schema.BigInt.pipe(
+  Schema.decodeTo(
+    Schema.Number,
+    SchemaTransformation.transform({
+      decode: (n: bigint) => Number(n),
+      encode: (n: number) => BigInt(n),
+    }),
+  ),
+);
+
+/**
+ * A numeric result, however the driver returns it: SQLite and PGlite as a
+ * number, `@effect/sql-pg` int8 as a `bigint`, numeric (e.g. `avg`) and
+ * node-postgres int8 as a string.
+ */
+export const SqlNumber: Schema.Codec<number, number | string | bigint, never, never> = Schema.Union(
+  [Schema.Number, Schema.NumberFromString, NumberFromBigInt],
+);
+
+/**
+ * `schema`, whose encoded side is a number (e.g. `Schema.Int`,
+ * `Schema.BooleanFromBit`, `Schema.DateTimeUtcFromMillis`), also read from a
+ * `bigint`: what `@effect/sql-pg` returns for int8, and what
+ * `@effect/sql-sqlite-node` returns for every integer under
+ * `SqlClient.SafeIntegers`. Exact up to `Number.MAX_SAFE_INTEGER`. Encodes
+ * to a number.
+ */
+export const orBigInt = <S extends Schema.Codec<any, number, never, never>>(
+  schema: S,
+): Schema.Codec<S["Type"], S["Encoded"] | bigint, never, never> =>
+  Schema.Union([Schema.Number, NumberFromBigInt]).pipe(
+    Schema.decodeTo(schema, SchemaTransformation.passthrough({ strict: false })),
+  );
+
+/** An integer, decoded as a `number` whether the driver returns a number or a `bigint`. */
+export const SqlInt: Schema.Codec<number, number | bigint, never, never> = orBigInt(Schema.Int);
+
+// ---------------------------------------------------------------------------
 // Operators
 // ---------------------------------------------------------------------------
 
@@ -187,7 +232,7 @@ export const isExpr = (u: unknown): u is AnyExpr =>
  * logic), so the decoder accepts all of these.
  */
 export const SqlBoolean: AnyCodec = Schema.NullOr(
-  Schema.Union([Schema.Boolean, Schema.BooleanFromBit]),
+  Schema.Union([Schema.Boolean, orBigInt(Schema.BooleanFromBit)]),
 );
 
 /**
@@ -426,29 +471,6 @@ export const not = <T extends boolean | null, L extends string>(p: Expr<T, L>): 
 // ---------------------------------------------------------------------------
 // Aggregates
 // ---------------------------------------------------------------------------
-
-/**
- * An int8 the driver returns as a `bigint` (as `@effect/sql-pg` does),
- * decoded as a `number`. Exact up to `Number.MAX_SAFE_INTEGER`.
- */
-export const NumberFromBigInt = Schema.BigInt.pipe(
-  Schema.decodeTo(
-    Schema.Number,
-    SchemaTransformation.transform({
-      decode: (n: bigint) => Number(n),
-      encode: (n: number) => BigInt(n),
-    }),
-  ),
-);
-
-/**
- * A numeric result, however the driver returns it: SQLite and PGlite as a
- * number, `@effect/sql-pg` int8 as a `bigint`, numeric (e.g. `avg`) and
- * node-postgres int8 as a string.
- */
-export const SqlNumber: Schema.Codec<number, number | string | bigint, never, never> = Schema.Union(
-  [Schema.Number, Schema.NumberFromString, NumberFromBigInt],
-);
 
 const aggregate = <T, Tables extends string>(node: Node, schema: AnyCodec): Aggregate<T, Tables> =>
   make<T, Tables>(node, schema, false) as Aggregate<T, Tables>;

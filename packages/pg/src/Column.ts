@@ -8,16 +8,18 @@ import { Dialect } from "@thomasfosterau/effect-orm";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import { type AnyCodec, custom } from "@thomasfosterau/effect-orm/Column";
 import * as Json from "@thomasfosterau/effect-orm/Json";
-import { NumberFromBigInt } from "@thomasfosterau/effect-orm/Expr";
+import { NumberFromBigInt, SqlInt } from "@thomasfosterau/effect-orm/Expr";
 import type { DomainType, EnumType } from "./Type.ts";
 
 export { custom };
 
-export const integer = () => custom("integer", Schema.Int);
+export const integer = () => custom("integer", SqlInt);
 /**
  * int8, decoded as a `number` (exact up to `Number.MAX_SAFE_INTEGER`).
  * Drivers return it as a number (PGlite), a `bigint` (`@effect/sql-pg`) or
- * a string (node-postgres); all three decode.
+ * a string (node-postgres); all three decode. It stays a `number` under
+ * `SqlClient.SafeIntegers`, which the Postgres drivers do not read, so the
+ * same column decodes to the same type on every driver.
  */
 export const bigint = () =>
   custom(

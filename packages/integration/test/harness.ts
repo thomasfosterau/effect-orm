@@ -69,8 +69,13 @@ export interface Migrator {
 export type Env = SqlClient.SqlClient | Reactivity.Reactivity | Scope.Scope;
 
 export interface Harness {
-  readonly name: "sqlite" | "pglite" | "postgres";
+  readonly name: "sqlite" | "sqlite-safe-integers" | "pglite" | "postgres";
   readonly dialect: Dialect.Dialect;
+  /**
+   * Run every test with `SqlClient.SafeIntegers` on, so drivers that honour
+   * it (`@effect/sql-sqlite-node`) return integers as `bigint`.
+   */
+  readonly safeIntegers?: boolean;
   readonly columns: Columns;
   readonly migrator: Migrator;
   /** False when the database is not available here (e.g. no `POSTGRES_URL`). */
@@ -103,6 +108,16 @@ export const sqlite: Harness = {
   migrator: Sqlite.Migrator,
   available: true,
   connect: SqliteClient.make({ filename: ":memory:" }),
+};
+
+/**
+ * SQLite again, with `SqlClient.SafeIntegers` on: every integer the driver
+ * reads comes back as a `bigint`.
+ */
+export const sqliteSafeIntegers: Harness = {
+  ...sqlite,
+  name: "sqlite-safe-integers",
+  safeIntegers: true,
 };
 
 const pgColumns: Columns = {
@@ -150,7 +165,7 @@ export const postgres: Harness = {
   }),
 };
 
-export const harnesses: ReadonlyArray<Harness> = [sqlite, pglite, postgres];
+export const harnesses: ReadonlyArray<Harness> = [sqlite, sqliteSafeIntegers, pglite, postgres];
 
 // ---------------------------------------------------------------------------
 // Running
@@ -160,10 +175,14 @@ export const harnesses: ReadonlyArray<Harness> = [sqlite, pglite, postgres];
 export const layer = (h: Harness): Layer.Layer<SqlClient.SqlClient, unknown> =>
   Layer.effect(SqlClient.SqlClient, h.connect).pipe(Layer.provide(Reactivity.layer));
 
+/** `effect` with `SqlClient.SafeIntegers` set as `h` asks. */
+const withSafeIntegers = <A, E, R>(h: Harness, effect: Effect.Effect<A, E, R>) =>
+  Effect.provideService(effect, SqlClient.SafeIntegers, h.safeIntegers ?? false);
+
 /** Run `effect` against a fresh database from `h`. */
 export const run = <A, E>(h: Harness, effect: Effect.Effect<A, E, Env>): Promise<A> =>
   Effect.runPromise(
-    effect.pipe(
+    withSafeIntegers(h, effect).pipe(
       Effect.provide(Layer.fresh(layer(h))),
       Effect.scoped,
       Effect.provide(Reactivity.layer),
@@ -173,7 +192,7 @@ export const run = <A, E>(h: Harness, effect: Effect.Effect<A, E, Env>): Promise
 /** Like `run`, but returns the `Exit`. */
 export const runExit = <A, E>(h: Harness, effect: Effect.Effect<A, E, Env>) =>
   Effect.runPromise(
-    Effect.exit(effect).pipe(
+    Effect.exit(withSafeIntegers(h, effect)).pipe(
       Effect.provide(Layer.fresh(layer(h))),
       Effect.scoped,
       Effect.provide(Reactivity.layer),
