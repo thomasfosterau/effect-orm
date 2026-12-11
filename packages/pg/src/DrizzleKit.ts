@@ -257,23 +257,43 @@ const loose = (sql: string) => sql.replace(/[\s"()]/g, "").toLowerCase();
 interface Facts {
   readonly tables: Map<string, Map<string, string>>;
   readonly constraints: Map<string, string>;
+  /** The table each constraint is on, to skip those of a table missing on one side. */
+  readonly constraintTables: Map<string, string>;
   readonly indexes: Map<string, string>;
   readonly enums: Map<string, string>;
-  readonly views: Set<string>;
+  /** Views by name: `"materialized"` for a materialized view, otherwise `""`. */
+  readonly views: Map<string, string>;
+  readonly schemas: Set<string>;
   readonly extensions: Map<string, string>;
   /** Names of CHECK constraints, whose expressions are not compared. */
   readonly checks: Set<string>;
+  /** Generated columns, whose expressions are not compared. */
+  readonly generated: Set<string>;
 }
 
 const emptyFacts = (): Facts => ({
   tables: new Map(),
   constraints: new Map(),
+  constraintTables: new Map(),
   indexes: new Map(),
   enums: new Map(),
-  views: new Set(),
+  views: new Map(),
+  schemas: new Set(),
   extensions: new Map(),
   checks: new Set(),
+  generated: new Set(),
 });
+
+/** A name as the comparison spells it: `name` in `public`, `schema.name` elsewhere. */
+const qualified = (schema: unknown, name: unknown): string =>
+  typeof schema !== "string" || schema === "" || schema === "public"
+    ? String(name)
+    : `${schema}.${String(name)}`;
+
+const setConstraint = (f: Facts, table: string, key: string, value: string) => {
+  f.constraints.set(key, value);
+  f.constraintTables.set(key, table);
+};
 
 /** A foreign key's target and actions, with `NO ACTION` (the default) left out. */
 const foreignKeyFact = (
@@ -287,14 +307,73 @@ const foreignKeyFact = (
   return `${table}${cols(columns)}${action("delete", onDelete)}${action("update", onUpdate)}`;
 };
 
-const columnFact = (type: string, notNull: boolean, def: string | undefined, identity: boolean) =>
-  `${normalizeType(type)}${notNull ? " not null" : ""}${def === undefined ? "" : ` default ${normalizeDefault(def)}`}${identity ? " identity" : ""}`;
+const columnFact = (
+  type: string,
+  notNull: boolean,
+  def: string | undefined,
+  identity: boolean,
+  generated?: string,
+) =>
+  `${normalizeType(type)}${notNull ? " not null" : ""}${def === undefined ? "" : ` default ${normalizeDefault(def)}`}${identity ? " identity" : ""}${generated ? ` generated ${generated}` : ""}`;
 
 const cols = (names: ReadonlyArray<unknown>) => `(${names.join(", ")})`;
+
+/**
+ * An index key, spelled one way: its expression, operator class, `desc`, and
+ * its NULLS placement only where it isn't the default for its direction.
+ */
+const indexKey = (expr: string, opclass: string | undefined, desc: boolean, nullsFirst: boolean) =>
+  `${loose(expr)}${opclass ? ` ${opclass.toLowerCase()}` : ""}${desc ? " desc" : ""}${nullsFirst === desc ? "" : nullsFirst ? " nulls first" : " nulls last"}`;
+
+/** Parse a declared key: `"col"`, `(expr)`, then an operator class, ASC/DESC and NULLS. */
+const declaredIndexKey = (sql: string): string => {
+  let rest = sql.trim();
+  let nulls: boolean | undefined;
+  const n = /\s+NULLS\s+(FIRST|LAST)$/i.exec(rest);
+  if (n) {
+    nulls = n[1]!.toUpperCase() === "FIRST";
+    rest = rest.slice(0, n.index);
+  }
+  let desc = false;
+  const o = /\s+(ASC|DESC)$/i.exec(rest);
+  if (o) {
+    desc = o[1]!.toUpperCase() === "DESC";
+    rest = rest.slice(0, o.index);
+  }
+  let opclass: string | undefined;
+  const c = /^(\(.*\)|"[^"]*"|[a-z_][a-z0-9_]*)\s+([a-z_][a-z0-9_.]*)$/is.exec(rest);
+  if (c) {
+    rest = c[1]!;
+    opclass = c[2];
+  }
+  return indexKey(rest, opclass, desc, nulls ?? desc);
+};
+
+const withFact = (w: Readonly<Record<string, string | number | boolean>> | undefined) =>
+  w === undefined
+    ? ""
+    : Object.entries(w)
+        .map(([k, v]) => `${k}=${String(v)}`)
+        .sort()
+        .join(",")
+        .toLowerCase();
+
+const indexFact = (
+  unique: boolean,
+  table: string,
+  method: string,
+  keys: ReadonlyArray<string>,
+  where: string | undefined,
+  storage: string,
+) =>
+  `${unique ? "unique " : ""}on ${table}${method === "btree" ? "" : ` using ${method}`} ${keys.join(",")}${where ? ` where ${loose(where)}` : ""}${storage ? ` with ${storage}` : ""}`;
 
 const declaredFacts = (snapshot: Snapshot.Snapshot, unchecked: Array<string>): Facts => {
   const f = emptyFacts();
   for (const o of snapshot.objects) {
+    const name = qualified(o.namespace, o.name);
+    // The migrator creates a schema for whatever is in it, declared or not.
+    if (o.namespace !== undefined && o.namespace !== "public") f.schemas.add(o.namespace);
     switch (o.kind) {
       case "table": {
         const columns = new Map<string, string>();
@@ -302,14 +381,26 @@ const declaredFacts = (snapshot: Snapshot.Snapshot, unchecked: Array<string>): F
         const pk: Array<string> = [];
         for (const c of t.definition.columns) {
           const def = c.default ? pg.literal(c.default.value) : c.defaultSql;
-          columns.set(c.name, columnFact(c.type, c.notNull || c.primaryKey, def, c.autoIncrement));
+          if (c.generated) f.generated.add(`${name}.${c.name}`);
+          columns.set(
+            c.name,
+            columnFact(
+              c.type,
+              c.notNull || c.primaryKey,
+              c.generated ? undefined : def,
+              c.autoIncrement,
+              c.generated?.mode,
+            ),
+          );
           if (c.primaryKey) pk.push(c.name);
-          if (c.unique) f.constraints.set(`unique ${o.name}${cols([c.name])}`, "");
+          if (c.unique) setConstraint(f, name, `unique ${name}${cols([c.name])}`, "");
           if (c.references) {
-            f.constraints.set(
-              `foreign key ${o.name}${cols([c.name])}`,
+            setConstraint(
+              f,
+              name,
+              `foreign key ${name}${cols([c.name])}`,
               foreignKeyFact(
-                c.references.table,
+                qualified(c.references.namespace, c.references.table),
                 [c.references.column],
                 c.references.onDelete,
                 c.references.onUpdate,
@@ -317,51 +408,76 @@ const declaredFacts = (snapshot: Snapshot.Snapshot, unchecked: Array<string>): F
             );
           }
         }
-        if (pk.length > 0) f.constraints.set(`primary key ${o.name}`, cols(pk));
+        if (pk.length > 0) setConstraint(f, name, `primary key ${name}`, cols(pk));
         for (const k of t.definition.constraints ?? []) {
           switch (k.type) {
             case "primaryKey":
-              f.constraints.set(`primary key ${o.name}`, cols(k.columns));
+              setConstraint(f, name, `primary key ${name}`, cols(k.columns));
               break;
             case "unique":
-              f.constraints.set(
-                `unique ${o.name}${cols(k.columns)}`,
+              setConstraint(
+                f,
+                name,
+                `unique ${name}${cols(k.columns)}`,
                 k.nullsNotDistinct ? "nulls not distinct" : "",
               );
               break;
             case "foreignKey":
-              f.constraints.set(
-                `foreign key ${o.name}${cols(k.columns)}`,
-                foreignKeyFact(k.references.table, k.references.columns, k.onDelete, k.onUpdate),
+              setConstraint(
+                f,
+                name,
+                `foreign key ${name}${cols(k.columns)}`,
+                foreignKeyFact(
+                  qualified(k.references.namespace, k.references.table),
+                  k.references.columns,
+                  k.onDelete,
+                  k.onUpdate,
+                ),
               );
               break;
             case "check":
-              f.constraints.set(`check ${o.name}.${k.name}`, "");
+              setConstraint(f, name, `check ${k.name} on ${name}`, "");
               f.checks.add(k.name);
               break;
           }
         }
-        f.tables.set(o.name, columns);
+        f.tables.set(name, columns);
         break;
       }
       case "index": {
         const d = o.definition as {
           table: string;
+          namespace?: string;
           on: Array<string>;
           unique: boolean;
           where?: string;
+          using?: string;
+          with?: Record<string, string | number | boolean>;
         };
         f.indexes.set(
-          o.name,
-          `${d.unique ? "unique " : ""}on ${d.table} ${loose(d.on.join(","))}${d.where ? ` where ${loose(d.where)}` : ""}`,
+          qualified(d.namespace, o.name),
+          indexFact(
+            d.unique,
+            qualified(d.namespace, d.table),
+            d.using ?? "btree",
+            d.on.map(declaredIndexKey),
+            d.where,
+            withFact(d.with),
+          ),
         );
         break;
       }
       case "enum":
-        f.enums.set(o.name, (o.definition as EnumDefinition).values.join(", "));
+        f.enums.set(name, (o.definition as EnumDefinition).values.join(", "));
         break;
       case "view":
-        f.views.add(o.name);
+        f.views.set(name, "");
+        break;
+      case "materializedView":
+        f.views.set(name, "materialized");
+        break;
+      case "schema":
+        f.schemas.add(o.name);
         break;
       case "extension": {
         const d = o.definition as { schema?: string; version?: string };
@@ -371,7 +487,7 @@ const declaredFacts = (snapshot: Snapshot.Snapshot, unchecked: Array<string>): F
         break;
       }
       default:
-        unchecked.push(`${o.kind} ${o.name}: drizzle-kit does not track it, so check it exists`);
+        unchecked.push(`${o.kind} ${name}: drizzle-kit does not track it, so check it exists`);
     }
   }
   return f;
@@ -379,62 +495,53 @@ const declaredFacts = (snapshot: Snapshot.Snapshot, unchecked: Array<string>): F
 
 const stateFacts = (state: State, unchecked: Array<string>): Facts => {
   const f = emptyFacts();
-  const inPublic = (r: Row) => r.schema === undefined || r.schema === "public";
-  const skipped = new Set<string>();
-  for (const r of state.rows) {
-    if (r.entityType === "tables" && !inPublic(r)) {
-      skipped.add(r.name as string);
-      unchecked.push(
-        `table ${String(r.schema)}.${String(r.name)}: only the public schema is compared`,
-      );
-    }
-  }
   const of = (type: string) => state.rows.filter((r) => r.entityType === type);
-  const ownTable = (r: Row) => inPublic(r) && !skipped.has(r.table as string);
+  const tableOf = (r: Row) => qualified(r.schema, r.table);
 
   for (const t of of("tables")) {
-    if (!inPublic(t)) continue;
-    f.tables.set(t.name as string, new Map());
-    if (t.isRlsEnabled) unchecked.push(`table ${String(t.name)}: row level security`);
+    const name = qualified(t.schema, t.name);
+    f.tables.set(name, new Map());
+    if (t.isRlsEnabled) unchecked.push(`table ${name}: row level security`);
   }
   for (const c of of("columns")) {
-    if (!ownTable(c)) continue;
-    const where = `column ${String(c.table)}.${String(c.name)}`;
-    const enumType = c.typeSchema !== null && c.typeSchema !== undefined;
-    if (enumType && c.typeSchema !== "public") {
-      unchecked.push(
-        `${where}: its type ${String(c.typeSchema)}.${String(c.type)} is in another schema`,
-      );
-    }
-    const type = `${String(c.type)}${"[]".repeat(Number(c.dimensions ?? 0))}`;
+    const table = tableOf(c);
+    const where = `column ${table}.${String(c.name)}`;
+    const type = `${c.typeSchema === null || c.typeSchema === undefined ? "" : `${qualified(c.typeSchema, "")}`}${String(c.type)}${"[]".repeat(Number(c.dimensions ?? 0))}`;
     const identity = isRecord(c.identity);
     if (identity && (c.identity as { type?: string }).type === "always") {
       unchecked.push(`${where}: GENERATED ALWAYS AS IDENTITY (declarations use BY DEFAULT)`);
     }
-    if (isRecord(c.generated)) unchecked.push(`${where}: generated column`);
-    const def = typeof c.default === "string" ? c.default : undefined;
+    const generated = isRecord(c.generated) ? (c.generated as { type?: string }) : undefined;
+    if (generated) f.generated.add(`${table}.${String(c.name)}`);
+    const def = typeof c.default === "string" && !generated ? c.default : undefined;
     f.tables
-      .get(c.table as string)
-      ?.set(c.name as string, columnFact(type, c.notNull === true, def, identity));
+      .get(table)
+      ?.set(
+        c.name as string,
+        columnFact(type, c.notNull === true, def, identity, generated?.type ?? undefined),
+      );
   }
   for (const pk of of("pks")) {
-    if (ownTable(pk)) {
-      f.constraints.set(`primary key ${String(pk.table)}`, cols(pk.columns as Array<string>));
-    }
+    const table = tableOf(pk);
+    setConstraint(f, table, `primary key ${table}`, cols(pk.columns as Array<string>));
   }
   for (const u of of("uniques")) {
-    if (!ownTable(u)) continue;
-    f.constraints.set(
-      `unique ${String(u.table)}${cols(u.columns as Array<string>)}`,
+    const table = tableOf(u);
+    setConstraint(
+      f,
+      table,
+      `unique ${table}${cols(u.columns as Array<string>)}`,
       u.nullsNotDistinct === true ? "nulls not distinct" : "",
     );
   }
   for (const fk of of("fks")) {
-    if (!ownTable(fk)) continue;
-    f.constraints.set(
-      `foreign key ${String(fk.table)}${cols(fk.columns as Array<string>)}`,
+    const table = tableOf(fk);
+    setConstraint(
+      f,
+      table,
+      `foreign key ${table}${cols(fk.columns as Array<string>)}`,
       foreignKeyFact(
-        `${fk.schemaTo === "public" ? "" : `${String(fk.schemaTo)}.`}${String(fk.tableTo)}`,
+        qualified(fk.schemaTo, fk.tableTo),
         fk.columnsTo as Array<string>,
         typeof fk.onDelete === "string" ? fk.onDelete : undefined,
         typeof fk.onUpdate === "string" ? fk.onUpdate : undefined,
@@ -442,54 +549,55 @@ const stateFacts = (state: State, unchecked: Array<string>): Facts => {
     );
   }
   for (const c of of("checks")) {
-    if (!ownTable(c)) continue;
-    f.constraints.set(`check ${String(c.table)}.${String(c.name)}`, "");
+    const table = tableOf(c);
+    setConstraint(f, table, `check ${String(c.name)} on ${table}`, "");
     f.checks.add(c.name as string);
   }
   for (const i of of("indexes")) {
-    if (!ownTable(i)) continue;
     const columns = i.columns as Array<{
       value: string;
       isExpression: boolean;
       asc: boolean;
       nullsFirst: boolean;
-      opclass: unknown;
+      opclass: { name?: string; default?: boolean } | null;
     }>;
-    const special =
-      i.method !== "btree" ||
-      (typeof i.with === "string" && i.with !== "") ||
-      columns.some((c) => c.opclass || !c.asc || c.nullsFirst || /\s[a-z_]+_ops$/i.test(c.value));
-    if (special) {
-      unchecked.push(`index ${String(i.name)}: method, operator class, order or storage options`);
-      continue;
+    const keys = columns.map((c) => {
+      // drizzle-kit keeps an operator class written into sql`...` in the expression.
+      const inline = c.isExpression ? /^(.*\S)\s+([a-z_][a-z0-9_]*_ops)$/is.exec(c.value) : null;
+      return indexKey(
+        inline ? inline[1]! : c.isExpression ? `(${c.value})` : c.value,
+        c.opclass && !c.opclass.default ? c.opclass.name : inline?.[2],
+        !c.asc,
+        c.nullsFirst,
+      );
+    });
+    const name = qualified(i.schema, i.name);
+    if (columns.some((c) => c.opclass && !c.opclass.default && !c.opclass.name)) {
+      unchecked.push(`index ${name}: operator classes`);
     }
-    const on = columns.map((c) => (c.isExpression ? c.value : pg.quote(c.value))).join(",");
+    const storage = typeof i.with === "string" ? i.with.replace(/\s/g, "").toLowerCase() : "";
     f.indexes.set(
-      i.name as string,
-      `${i.isUnique ? "unique " : ""}on ${String(i.table)} ${loose(on)}${typeof i.where === "string" ? ` where ${loose(i.where)}` : ""}`,
+      name,
+      indexFact(
+        i.isUnique === true,
+        tableOf(i),
+        typeof i.method === "string" ? i.method : "btree",
+        keys,
+        typeof i.where === "string" ? i.where : undefined,
+        storage.split(",").filter(Boolean).sort().join(","),
+      ),
     );
   }
   for (const e of of("enums")) {
-    if (inPublic(e)) f.enums.set(e.name as string, (e.values as Array<string>).join(", "));
-    else
-      unchecked.push(
-        `enum ${String(e.schema)}.${String(e.name)}: only the public schema is compared`,
-      );
+    f.enums.set(qualified(e.schema, e.name), (e.values as Array<string>).join(", "));
   }
   for (const e of of("extensions")) f.extensions.set(e.name as string, e.schema as string);
   for (const v of of("views")) {
-    if (!inPublic(v)) {
-      unchecked.push(
-        `view ${String(v.schema)}.${String(v.name)}: only the public schema is compared`,
-      );
-      continue;
-    }
-    f.views.add(v.name as string);
-    if (v.materialized) unchecked.push(`view ${String(v.name)}: materialized`);
+    f.views.set(qualified(v.schema, v.name), v.materialized === true ? "materialized" : "");
   }
-  for (const type of ["schemas", "sequences", "roles", "policies", "privileges", "procedures"]) {
+  for (const r of of("schemas")) if (r.name !== "public") f.schemas.add(r.name as string);
+  for (const type of ["sequences", "roles", "policies", "privileges", "procedures"]) {
     for (const r of of(type)) {
-      if (type === "schemas" && r.name === "public") continue;
       unchecked.push(`${type.replace(/s$/, "")} ${String(r.name ?? r.grantee)}: not modelled`);
     }
   }
@@ -513,14 +621,15 @@ const compareMaps = (
   for (const [k, a] of actual) {
     if (skip(k, a)) continue;
     if (!declared.has(k))
-      out.push(`${what}${k}: in the database (${a || "as is"}), but not declared`);
+      out.push(`${what}${k}: in the database${a ? ` (${a})` : ""}, but not declared`);
   }
 };
 
 /**
  * Compare a declaration, as `Snapshot.fromDatabase` renders it for Postgres,
- * with the state drizzle-kit left. Names, types, nullability, defaults, keys,
- * plain indexes and enum values must match; view bodies are compared by name
+ * with the state drizzle-kit left, in every schema. Names, types,
+ * nullability, defaults, constraints, indexes, enum values and schemas must
+ * match; view bodies, CHECK and generated expressions are compared by name
  * only, and what either side cannot describe is listed in `unchecked`.
  */
 export const compare = (declared: Snapshot.Snapshot, state: State): Comparison => {
@@ -538,14 +647,15 @@ export const compare = (declared: Snapshot.Snapshot, state: State): Comparison =
     if (!sc || !dc) oneSided.add(name);
   }
   compareMaps("", d.constraints, s.constraints, differences, (k) =>
-    oneSided.has(/^(?:primary key|unique|foreign key|check) ([^(.]+)/.exec(k)?.[1] ?? ""),
+    oneSided.has(d.constraintTables.get(k) ?? s.constraintTables.get(k) ?? ""),
   );
   compareMaps("index ", d.indexes, s.indexes, differences, (_, v) =>
     oneSided.has(/^(?:unique )?on (\S+)/.exec(v)?.[1] ?? ""),
   );
   compareMaps("enum ", d.enums, s.enums, differences);
-  const views = (from: Set<string>) => new Map([...from].map((v) => [v, ""]));
-  compareMaps("view ", views(d.views), views(s.views), differences);
+  compareMaps("view ", d.views, s.views, differences);
+  const schemas = (from: Set<string>) => new Map([...from].map((v) => [v, ""]));
+  compareMaps("schema ", schemas(d.schemas), schemas(s.schemas), differences);
   if (state.extensions) {
     // An extension declared without a schema may be in any.
     const actual = new Map(
@@ -563,7 +673,10 @@ export const compare = (declared: Snapshot.Snapshot, state: State): Comparison =
   const checks = [...d.checks].filter((name) => s.checks.has(name));
   if (checks.length > 0)
     unchecked.push(`checks (${checks.join(", ")}): expressions are not compared`);
+  const generated = [...d.generated].filter((name) => s.generated.has(name));
+  if (generated.length > 0)
+    unchecked.push(`generated columns (${generated.join(", ")}): expressions are not compared`);
   if (d.views.size > 0)
-    unchecked.push(`views (${[...d.views].join(", ")}): bodies are not compared`);
+    unchecked.push(`views (${[...d.views.keys()].join(", ")}): bodies are not compared`);
   return { differences, unchecked };
 };

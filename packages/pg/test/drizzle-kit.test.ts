@@ -1,7 +1,17 @@
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
-import { Database, Dialect, eq, Index, Snapshot, Table, View } from "@thomasfosterau/effect-orm";
-import { Column, DrizzleKit, Type } from "../src/index.ts";
+import {
+  Constraint,
+  Database,
+  Dialect,
+  eq,
+  Index,
+  Snapshot,
+  sql,
+  Table,
+  View,
+} from "@thomasfosterau/effect-orm";
+import { Column, DrizzleKit, PgSchema, Type } from "../src/index.ts";
 
 // drizzle-kit 1.0 rows, as its snapshot.json files hold them.
 const table = (name: string) => ({
@@ -197,13 +207,13 @@ describe("DrizzleKit.compare", () => {
     ]);
   });
 
-  it("lists what neither side can describe instead of failing on it", () => {
+  it("compares schemas, generated columns, checks and index methods", () => {
     const state: DrizzleKit.State = {
       id: "x",
       rows: [
         ...base.ddl,
         column("users", "search", "tsvector", {
-          generated: { type: "stored", as: "to_tsvector(name)" },
+          generated: { type: "stored", as: "to_tsvector('english', name)" },
         }),
         {
           entityType: "checks",
@@ -213,31 +223,73 @@ describe("DrizzleKit.compare", () => {
           value: "name <> ''",
         },
         index("users", "users_search_idx", ["search"], { method: "gin" }),
-        table("logs"),
+        {
+          ...index("users", "users_name_desc_idx", ["name"]),
+          columns: [
+            { value: "name", isExpression: false, asc: false, nullsFirst: false, opclass: null },
+          ],
+        },
+        {
+          ...index("users", "users_name_trgm_idx", [], { method: "gin" }),
+          columns: [
+            {
+              value: `"name" gin_trgm_ops`,
+              isExpression: true,
+              asc: true,
+              nullsFirst: false,
+              opclass: null,
+            },
+          ],
+        },
+        { entityType: "schemas", name: "core" },
         { ...table("audit"), schema: "core" },
-        { ...column("audit", "id", "uuid"), schema: "core" },
+        { ...column("audit", "id", "uuid", { notNull: true }), schema: "core" },
+        { entityType: "sequences", schema: "public", name: "counter" },
       ],
     };
-    const logs = Table.make("logs", {});
-    const search = Table.make("users", {
-      id: Column.integer().autoIncrement(),
-      name: Column.text(),
-      nickname: Column.varchar(20),
-      search: Column.custom("tsvector", Schema.String).nullable(),
-    });
+    const core = PgSchema.make("core");
+    const audit = core.table("audit", { id: Column.uuid() });
+    const users2 = Table.make(
+      "users",
+      {
+        id: Column.integer().autoIncrement(),
+        name: Column.text(),
+        nickname: Column.varchar(20),
+        search: Column.custom("tsvector", Schema.String)
+          .nullable()
+          .generatedAlwaysAs("to_tsvector('english', name)"),
+      },
+      (t) => [Constraint.check("users_name_check", sql`${t.name} <> ''`)],
+    );
     const result = DrizzleKit.compare(
-      declared(Database.make("app", { users: search, logs, mood: Type.enum("mood", ["a"]) })),
+      declared(
+        Database.make("app", {
+          users: users2,
+          audit,
+          search: Index.make("users_search_idx", users2, [users2.search], { using: "gin" }),
+          trgm: Index.make(
+            "users_name_trgm_idx",
+            users2,
+            [Index.key(users2.name).op("gin_trgm_ops")],
+            {
+              using: "gin",
+            },
+          ),
+          byName: Index.make("users_name_desc_idx", users2, [Index.key(users2.name).desc()]),
+          mood: Type.enum("mood", ["a"]),
+        }),
+      ),
       state,
     );
     expect(result.differences).toEqual([
       "column users.nickname: declared character varying(20) not null, but the database has character varying(20)",
-      "check users.users_name_check: in the database (as is), but not declared",
+      "index users_name_desc_idx: declared on users name desc, but the database has on users name desc nulls last",
       "enum mood: declared, but not in the database",
     ]);
     expect(result.unchecked).toEqual([
-      "table core.audit: only the public schema is compared",
-      "column users.search: generated column",
-      "index users_search_idx: method, operator class, order or storage options",
+      "sequence counter: not modelled",
+      "checks (users_name_check): expressions are not compared",
+      "generated columns (users.search): expressions are not compared",
     ]);
   });
 });

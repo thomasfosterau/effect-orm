@@ -5,8 +5,8 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect, it } from "vite-plus/test";
-import { Database, SchemaObject, Table } from "@thomasfosterau/effect-orm";
-import { Catalog, Column, Extension, Migrator } from "../src/index.ts";
+import { Database, Index, SchemaObject, Table } from "@thomasfosterau/effect-orm";
+import { Catalog, Column, Extension, Migrator, PgSchema } from "../src/index.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
   Effect.runPromise(
@@ -88,6 +88,56 @@ describe("Postgres extensions", () => {
           Database.make("app", { trgm: Extension.make("pg_trgm") }),
         );
         expect(updated.statements).toEqual([`ALTER EXTENSION "pg_trgm" UPDATE`]);
+      }),
+    ));
+
+  it("verifies schemas, index methods, operator classes, generated columns and materialized views", () =>
+    run(
+      Effect.gen(function* () {
+        const core = PgSchema.make("core");
+        const trgm = Extension.make("pg_trgm");
+        const notes = core.table("notes", {
+          id: Column.integer().autoIncrement().primaryKey(),
+          title: Column.text(),
+          slug: Column.text().nullable().generatedAlwaysAs("lower(title)"),
+          published: Column.integer().nullable(),
+        });
+        const titles = core.materializedView("note_titles", (q) =>
+          q.select({ id: notes.id, title: notes.title }).from(notes),
+        );
+        const app = Database.make("app", {
+          trgm,
+          notes,
+          titles,
+          byTitle: Index.make(
+            "notes_title_trgm_idx",
+            notes,
+            [Index.key(notes.title).op("gin_trgm_ops")],
+            {
+              using: "gin",
+            },
+          ),
+          recent: Index.make("notes_published_idx", notes, [
+            Index.key(notes.published).desc().nullsLast(),
+            notes.id,
+          ]),
+        });
+        yield* Migrator.apply(app);
+        expect(yield* Catalog.verify(app)).toEqual({
+          differences: [],
+          unchecked: [
+            "generated columns (core.notes.slug): expressions are not compared",
+            "views (core.note_titles): bodies are not compared",
+          ],
+        });
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql.unsafe(`DROP INDEX "core"."notes_published_idx"`);
+        yield* sql.unsafe(
+          `CREATE INDEX "notes_published_idx" ON "core"."notes" ("published" DESC, "id")`,
+        );
+        expect((yield* Catalog.verify(app)).differences).toEqual([
+          "index core.notes_published_idx: declared on core.notes published desc nulls last,id, but the database has on core.notes published desc,id",
+        ]);
       }),
     ));
 });

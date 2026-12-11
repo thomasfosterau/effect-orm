@@ -130,7 +130,7 @@ describe("Postgres constraints", () => {
         expect(changed.differences).toEqual([
           "unique notes(owner_id, slug): declared as is, but the database has nulls not distinct",
           "foreign key revisions(note_id, note_version): declared notes(id, version) on delete restrict, but the database has notes(id, version) on delete cascade on update cascade",
-          "check notes.notes_words_check: in the database (as is), but not declared",
+          "check notes_words_check on notes: in the database, but not declared",
         ]);
       }),
     ));

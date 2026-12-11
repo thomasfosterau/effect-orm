@@ -16,8 +16,8 @@ const bookkeeping = [Migration.stateTable, "__alchemy_migrations", "__drizzle_mi
 const userSchemas = `n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\\_%'`;
 
 /**
- * Read the database's tables, columns, constraints, indexes, enums and
- * views from the catalogs, skipping system schemas, extension-owned objects
+ * Read the database's schemas, tables, columns, constraints, indexes, enums
+ * and views from the catalogs, skipping system schemas, extension-owned objects
  * and migration bookkeeping tables.
  */
 export const read = Effect.gen(function* () {
@@ -109,6 +109,7 @@ export const read = Effect.gen(function* () {
       descending: Array<boolean>;
       nullsFirst: Array<boolean>;
       opclassDefault: Array<boolean>;
+      opclasses: Array<string>;
     }>(`
     SELECT n.nspname AS schema, c.relname AS "table", ic.relname AS name, i.indisunique AS unique,
       am.amname AS method, pg_get_expr(i.indpred, i.indrelid) AS where,
@@ -120,7 +121,9 @@ export const read = Effect.gen(function* () {
       ARRAY(SELECT (i.indoption[k] & 1) = 1 FROM generate_series(0, i.indnkeyatts - 1) k ORDER BY k) AS descending,
       ARRAY(SELECT (i.indoption[k] & 2) = 2 FROM generate_series(0, i.indnkeyatts - 1) k ORDER BY k) AS "nullsFirst",
       ARRAY(SELECT oc.opcdefault FROM generate_series(0, i.indnkeyatts - 1) k
-              JOIN pg_opclass oc ON oc.oid = i.indclass[k] ORDER BY k) AS "opclassDefault"
+              JOIN pg_opclass oc ON oc.oid = i.indclass[k] ORDER BY k) AS "opclassDefault",
+      ARRAY(SELECT oc.opcname FROM generate_series(0, i.indnkeyatts - 1) k
+              JOIN pg_opclass oc ON oc.oid = i.indclass[k] ORDER BY k) AS opclasses
     FROM pg_index i
     JOIN pg_class ic ON ic.oid = i.indexrelid JOIN pg_class c ON c.oid = i.indrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_am am ON am.oid = ic.relam
@@ -148,6 +151,10 @@ export const read = Effect.gen(function* () {
     SELECT e.extname AS name, n.nspname AS schema
     FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace
     WHERE e.extname <> 'plpgsql'`);
+
+  const schemas = yield* query<{ name: string }>(`
+    SELECT n.nspname AS name FROM pg_namespace n
+    WHERE ${userSchemas} AND n.nspname <> 'public' AND ${notExtension("n.oid", "pg_namespace")}`);
 
   const action = (code: string) =>
     ({ a: "NO ACTION", r: "RESTRICT", c: "CASCADE", n: "SET NULL", d: "SET DEFAULT" })[code] ??
@@ -220,6 +227,7 @@ export const read = Effect.gen(function* () {
       const descending = list<boolean>(i.descending);
       const nullsFirst = list<boolean>(i.nullsFirst);
       const opclassDefault = list<boolean>(i.opclassDefault);
+      const opclasses = list<string>(i.opclasses);
       return {
         entityType: "indexes",
         schema: i.schema,
@@ -229,9 +237,9 @@ export const read = Effect.gen(function* () {
           value,
           isExpression: expressions[k] === true,
           asc: descending[k] !== true,
-          // Postgres puts NULLs first by default only for descending keys.
-          nullsFirst: nullsFirst[k] === true && descending[k] !== true,
-          opclass: opclassDefault[k] === false ? { name: "", default: false } : null,
+          nullsFirst: nullsFirst[k] === true,
+          opclass:
+            opclassDefault[k] === false ? { name: opclasses[k] ?? "", default: false } : null,
         })),
         isUnique: i.unique,
         where: i.where,
@@ -247,6 +255,7 @@ export const read = Effect.gen(function* () {
     })),
     ...views.map((v) => ({ entityType: "views", ...v })),
     ...extensions.map((e) => ({ entityType: "extensions", ...e })),
+    ...schemas.map((n) => ({ entityType: "schemas", name: n.name })),
   ];
   return { id: "live", rows, extensions: true } as DrizzleKit.State;
 }).pipe(Effect.withSpan("effect-orm.catalog.read"));

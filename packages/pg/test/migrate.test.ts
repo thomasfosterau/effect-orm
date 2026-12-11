@@ -314,10 +314,8 @@ describe("Catalog.verify", () => {
           "column people.name: declared text not null, but the database has text",
           "column people.nickname: in the database (text), but not declared",
           "index notes_person_idx: declared, but not in the database",
+          "index people_age_idx: in the database (on people age desc), but not declared",
         ]);
-        expect(drifted.unchecked).toContain(
-          "index people_age_idx: method, operator class, order or storage options",
-        );
       }),
     ));
 });
