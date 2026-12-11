@@ -24,6 +24,17 @@ describe("Extensions", () => {
     expectTypeOf(Postgis.extension.name).toEqualTypeOf<"postgis">();
   });
 
+  it("cover every extension once", () => {
+    const names = Object.values(Extensions).map((extension) => extension.name);
+    expect(new Set(names).size).toBe(names.length);
+    expect(names).toEqual(expect.arrayContaining(["pg_trgm", "plpgsql", "postgres_fdw"]));
+    expectTypeOf(Extensions.hstorePlpython3u).toEqualTypeOf<
+      Extension.Extension<"hstore_plpython3u", "hstore" | "plpython3u">
+    >();
+    // @ts-expect-error: hstore_plperl needs hstore and plperl
+    Database.make("app", Extensions.hstorePlperl, Extensions.plperl);
+  });
+
   it("require what they depend on of the database", () => {
     Database.make("app", Postgis.extension, Extensions.postgisTopology);
     // @ts-expect-error: postgis_topology needs postgis
