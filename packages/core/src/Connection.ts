@@ -79,9 +79,17 @@ export const clientFor = (conn: Connection, access: Access): Effect.Effect<SqlCl
     const writes = yield* RequestWrites;
     if (access._tag === "write") {
       if (writes) {
-        const tables = writes.get(conn.primary) ?? new Set<string>();
-        tables.add(access.table);
-        writes.set(conn.primary, tables);
+        // Inside a transaction, count the write once it commits, so a
+        // rolled-back write leaves later reads on the replicas. Outside one,
+        // afterCommit runs at once.
+        const table = access.table;
+        yield* conn.primary.afterCommit(
+          Effect.sync(() => {
+            const tables = writes.get(conn.primary) ?? new Set<string>();
+            tables.add(table);
+            writes.set(conn.primary, tables);
+          }),
+        );
       }
       return conn.primary;
     }

@@ -370,6 +370,33 @@ export const client = (h: Harness) => {
     );
 
     test(
+      "a write counts once its transaction commits; a rolled-back write does not",
+      Effect.gen(function* () {
+        const db = yield* replicated;
+        const users = db.select({ name: s.users.name }).from(s.users);
+        const seen = yield* Client.request(
+          Effect.gen(function* () {
+            yield* db
+              .transaction(
+                Effect.gen(function* () {
+                  yield* db.insert(s.users).values({ name: "lost", email: "l@x" });
+                  return yield* Effect.fail("boom");
+                }),
+              )
+              .pipe(Effect.ignore);
+            const afterRollback = yield* users;
+            yield* db.transaction(db.insert(s.users).values({ name: "Ada", email: "a@x" }));
+            return { afterRollback, afterCommit: yield* users };
+          }),
+        );
+        expect(seen).toEqual({
+          afterRollback: [{ name: "replica" }],
+          afterCommit: [{ name: "Ada" }],
+        });
+      }),
+    );
+
+    test(
       "outside a request, writes are not tracked",
       Effect.gen(function* () {
         const db = yield* replicated;
