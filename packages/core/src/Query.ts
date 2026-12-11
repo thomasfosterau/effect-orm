@@ -70,6 +70,7 @@ import { type Compiled, Compiler, type Dialect, inlineSql, quoteQualified } from
 import type * as DialectTypes from "./Dialect.ts";
 import {
   type Aggregate,
+  type WindowMarker,
   type AnyCodec,
   type AnyExpr,
   type Expr,
@@ -174,9 +175,10 @@ export interface TableNotInQuery<out Name extends string> {
  * the outer tables it correlates with. A subquery's enclosing query must
  * provide them; a query run on its own cannot.
  */
+/** A selection's tables that the query lacks. Window functions are allowed in a selection. */
 type FreeTables<Sel, Sources extends string, Outer extends string> = Exclude<
   (Sel extends Selection ? SelectionTables<Sel> : never) | Outer,
-  Sources
+  Sources | WindowMarker
 >;
 type Requirements<Sel, Sources extends string, Outer extends string = never> = [
   FreeTables<Sel, Sources, Outer>,
@@ -986,7 +988,10 @@ export class SelectQuery<
   }
 
   orderBy(
-    ...terms: ReadonlyArray<OrderTerm<InScope<TM> | Outer> | Expr<unknown, InScope<TM> | Outer>>
+    ...terms: ReadonlyArray<
+      | OrderTerm<InScope<TM> | Outer | WindowMarker>
+      | Expr<unknown, InScope<TM> | Outer | WindowMarker>
+    >
   ): this {
     const order = terms.map((t) =>
       isExpr(t)
