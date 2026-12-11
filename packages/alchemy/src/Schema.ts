@@ -121,6 +121,12 @@ export const SchemaResource = Resource<Schema>("EffectOrm.Schema");
  * are meant to be checked in.
  */
 export const Schema = (id: string, options: SchemaOptions) => {
+  if (options.database.steps.length > 0) {
+    throw new Generate.VersionStepsError({
+      database: options.database.name,
+      steps: options.database.steps.length,
+    });
+  }
   const dialect = options.dialect ?? "postgres";
   return SchemaResource(id, {
     database: options.database.name,
