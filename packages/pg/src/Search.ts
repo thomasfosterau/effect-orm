@@ -1,0 +1,265 @@
+/**
+ * Postgres search operators: full-text (`@@`, `websearch_to_tsquery`,
+ * `ts_rank`), trigram (`pg_trgm`) and vector distance (pgvector).
+ *
+ *     const q = Search.websearchToTsquery(docs.config, input)
+ *     db.select({ id: docs.id, rank: Search.tsRankCd(docs.search, q) })
+ *       .from(docs)
+ *       .where(Search.matches(docs.search, q))
+ *       .orderBy(desc(Search.tsRankCd(docs.search, q)))
+ *
+ *     db.select().from(items).orderBy(Search.cosineDistance(items.embedding, embedding)).limit(10)
+ *
+ * Trigram functions need the `pg_trgm` extension and distances the `vector`
+ * extension: declare them with `Extension.make`.
+ */
+import * as Schema from "effect/Schema";
+import {
+  type AnyExpr,
+  bindTo,
+  type Expr,
+  isExpr,
+  make,
+  type Node,
+  param,
+  raw,
+  SqlBoolean,
+  SqlNumber,
+} from "@thomasfosterau/effect-orm/Expr";
+
+/** A `tsquery` value, as the `*Tsquery` functions build it. Only usable inside SQL. */
+export interface TsQuery {
+  readonly TsQuery: unique symbol;
+}
+
+/** `T`, or NULL when any of `Inputs` can be. */
+type NullIf<Inputs, T> = null extends Inputs ? T | null : T;
+
+/** A text argument: an expression, or a value sent as a parameter. */
+export type Text<L extends string> = Expr<string | null, L> | string;
+
+/**
+ * A text search configuration: its name (`"english"`), or an expression such
+ * as a `regconfig` column that stores each row's.
+ */
+export type Config<L extends string> = Expr<string | null, L> | string;
+
+type TablesOf<A> = A extends Expr<any, infer L> ? L : never;
+type TypeOf<A> = A extends Expr<infer T, any> ? T : A;
+
+const textNode = (value: Text<string>): Node =>
+  isExpr(value) ? value.node : param(value, Schema.String);
+
+const configNode = (value: Config<string>): Node =>
+  isExpr(value) ? value.node : raw(param(value, Schema.String), "::regconfig");
+
+const call = (name: string, args: ReadonlyArray<Node>): Node => {
+  const parts: Array<string | Node> = [`${name}(`];
+  args.forEach((a, i) => parts.push(...(i ? [", ", a] : [a])));
+  return raw(...parts, ")");
+};
+
+const number = <T, L extends string>(node: Node): Expr<T, L> =>
+  make(node, Schema.NullOr(SqlNumber));
+
+// ---------------------------------------------------------------------------
+// Full-text search
+// ---------------------------------------------------------------------------
+
+type QueryBuilder = {
+  /** Parse `query` with the database's `default_text_search_config`. */
+  <Q extends Text<string>>(query: Q): Expr<NullIf<TypeOf<Q>, TsQuery>, TablesOf<Q>>;
+  /** Parse `query` with a configuration's parser and dictionaries. */
+  <C extends Config<string>, Q extends Text<string>>(
+    config: C,
+    query: Q,
+  ): Expr<NullIf<TypeOf<C> | TypeOf<Q>, TsQuery>, TablesOf<C> | TablesOf<Q>>;
+};
+
+const queryBuilder =
+  (name: string): QueryBuilder =>
+  (...args: ReadonlyArray<Config<string>>) =>
+    make(
+      args.length === 1
+        ? call(name, [textNode(args[0]!)])
+        : call(name, [configNode(args[0]!), textNode(args[1]!)]),
+      Schema.String,
+    ) as any;
+
+/** `websearch_to_tsquery`: what a search box takes, with quotes, `or` and `-`. Never fails to parse. */
+export const websearchToTsquery: QueryBuilder = queryBuilder("websearch_to_tsquery");
+/** `plainto_tsquery`: every word, ANDed. */
+export const plaintoTsquery: QueryBuilder = queryBuilder("plainto_tsquery");
+/** `phraseto_tsquery`: the words in order. */
+export const phrasetoTsquery: QueryBuilder = queryBuilder("phraseto_tsquery");
+/** `to_tsquery`: tsquery syntax (`fat & (rat | cat)`). Fails on malformed input. */
+export const toTsquery: QueryBuilder = queryBuilder("to_tsquery");
+
+/** `to_tsvector`: a document from text, for a `tsvector` column's generated value or a query. */
+export const toTsvector: {
+  <D extends Text<string>>(document: D): Expr<NullIf<TypeOf<D>, string>, TablesOf<D>>;
+  <C extends Config<string>, D extends Text<string>>(
+    config: C,
+    document: D,
+  ): Expr<NullIf<TypeOf<C> | TypeOf<D>, string>, TablesOf<C> | TablesOf<D>>;
+} = ((...args: ReadonlyArray<Config<string>>) =>
+  make(
+    args.length === 1
+      ? call("to_tsvector", [textNode(args[0]!)])
+      : call("to_tsvector", [configNode(args[0]!), textNode(args[1]!)]),
+    Schema.String,
+  )) as any;
+
+/** `setweight`: label every lexeme of a document with a weight, for `ts_rank`. */
+export const setweight = <T extends string | null, L extends string>(
+  document: Expr<T, L>,
+  weight: "A" | "B" | "C" | "D",
+): Expr<T, L> => make(call("setweight", [document.node, raw(`'${weight}'`)]), Schema.String);
+
+/**
+ * `document @@ query`: the document matches. `document` is a `tsvector`
+ * column or `toTsvector(...)`; a text expression is parsed with the default
+ * configuration.
+ */
+export const matches = <
+  T extends string | null,
+  Q extends TsQuery | null,
+  L extends string,
+  R extends string,
+>(
+  document: Expr<T, L>,
+  query: Expr<Q, R>,
+): Expr<NullIf<T | Q, boolean>, L | R> =>
+  make(raw("(", document.node, " @@ ", query.node, ")"), SqlBoolean);
+
+/** Options for `tsRank` and `tsRankCd`. */
+export interface RankOptions {
+  /** Weights of D, C, B and A lexemes, in that order. Default `[0.1, 0.2, 0.4, 1.0]`. */
+  readonly weights?: readonly [number, number, number, number] | undefined;
+  /** `ts_rank`'s normalization bit mask (e.g. `1 | 32`). Default 0. */
+  readonly normalization?: number | undefined;
+}
+
+const rank =
+  (name: string) =>
+  <T extends string | null, Q extends TsQuery | null, L extends string, R extends string>(
+    document: Expr<T, L>,
+    query: Expr<Q, R>,
+    options: RankOptions = {},
+  ): Expr<NullIf<T | Q, number>, L | R> => {
+    const args: Array<Node> = [];
+    if (options.weights) {
+      if (options.weights.some((w) => !Number.isFinite(w)))
+        throw new Error(`${name}: weights must be finite numbers`);
+      args.push(raw(`'{${options.weights.join(",")}}'::float4[]`));
+    }
+    args.push(document.node, query.node);
+    if (options.normalization !== undefined) {
+      if (!Number.isInteger(options.normalization) || options.normalization < 0)
+        throw new Error(`${name}: normalization must be a non-negative integer`);
+      args.push(raw(String(options.normalization)));
+    }
+    return number(call(name, args));
+  };
+
+/** `ts_rank`: how often the query's lexemes appear in the document. */
+export const tsRank = rank("ts_rank");
+/** `ts_rank_cd`: cover density, which also rewards matching lexemes close together. */
+export const tsRankCd = rank("ts_rank_cd");
+
+/**
+ * `ts_headline`: an excerpt of `document` with the query's matches marked.
+ * `options` is `ts_headline`'s option string (`"MaxWords=20, StartSel=<b>"`).
+ */
+export const tsHeadline = <
+  C extends Config<string>,
+  D extends Text<string>,
+  Q extends TsQuery | null,
+  R extends string,
+>(
+  config: C,
+  document: D,
+  query: Expr<Q, R>,
+  options?: string,
+): Expr<NullIf<TypeOf<C> | TypeOf<D> | Q, string>, TablesOf<C> | TablesOf<D> | R> =>
+  make(
+    call("ts_headline", [
+      configNode(config),
+      textNode(document),
+      query.node,
+      ...(options === undefined ? [] : [param(options, Schema.String)]),
+    ]),
+    Schema.String,
+  );
+
+// ---------------------------------------------------------------------------
+// Trigram similarity (pg_trgm)
+// ---------------------------------------------------------------------------
+
+type TextPair = <A extends Text<string>, B extends Text<string>>(
+  a: A,
+  b: B,
+) => Expr<NullIf<TypeOf<A> | TypeOf<B>, number>, TablesOf<A> | TablesOf<B>>;
+
+const textPair =
+  (name: string): TextPair =>
+  (a, b) =>
+    number(call(name, [textNode(a), textNode(b)]));
+
+/** `similarity`: from 0 (no trigram shared) to 1 (the same trigrams). */
+export const similarity: TextPair = textPair("similarity");
+/** `word_similarity`: how well `a` matches some run of whole words in `b`. */
+export const wordSimilarity: TextPair = textPair("word_similarity");
+
+type TextMatch = <A extends Text<string>, B extends Text<string>>(
+  a: A,
+  b: B,
+) => Expr<NullIf<TypeOf<A> | TypeOf<B>, boolean>, TablesOf<A> | TablesOf<B>>;
+
+const textMatch =
+  (op: string): TextMatch =>
+  (a, b) =>
+    make(raw("(", textNode(a), ` ${op} `, textNode(b), ")"), SqlBoolean);
+
+/**
+ * `a % b`: `similarity(a, b)` is above `pg_trgm.similarity_threshold`
+ * (default 0.3). Unlike the function, it can use a trigram index.
+ */
+export const similar: TextMatch = textMatch("%");
+/** `a <% b`: `word_similarity(a, b)` is above `pg_trgm.word_similarity_threshold` (default 0.6). */
+export const wordSimilar: TextMatch = textMatch("<%");
+
+// ---------------------------------------------------------------------------
+// Vector distance (pgvector)
+// ---------------------------------------------------------------------------
+
+/** A vector argument: an expression, or numbers bound as a `vector` parameter. */
+export type VectorOperand<R extends string> =
+  | Expr<ReadonlyArray<number> | null, R>
+  | ReadonlyArray<number>;
+
+type Distance = <
+  T extends ReadonlyArray<number> | null,
+  L extends string,
+  V extends VectorOperand<string>,
+>(
+  left: Expr<T, L>,
+  right: V,
+) => Expr<NullIf<T | TypeOf<V>, number>, L | TablesOf<V>>;
+
+const vectorNode = (left: AnyExpr, right: VectorOperand<string>): Node =>
+  isExpr(right) ? right.node : raw(bindTo(left, right), "::vector");
+
+const distance =
+  (op: string): Distance =>
+  (left, right) =>
+    number(raw("(", left.node, ` ${op} `, vectorNode(left, right), ")"));
+
+/** `<->`: Euclidean (L2) distance. */
+export const l2Distance: Distance = distance("<->");
+/** `<=>`: cosine distance, from 0 (same direction) to 2. */
+export const cosineDistance: Distance = distance("<=>");
+/** `<#>`: the negative inner product, so that smaller is closer, as `orderBy` wants. */
+export const negativeInnerProduct: Distance = distance("<#>");
+/** `<+>`: taxicab (L1) distance. pgvector 0.7 and later. */
+export const l1Distance: Distance = distance("<+>");

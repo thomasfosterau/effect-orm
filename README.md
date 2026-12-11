@@ -432,6 +432,25 @@ db.select({ owner: users.id, pet: Json.value(pet.value, "name") })
 
 `Json.object` / `Json.agg` build typed nested results, and `Pg.Json` adds containment, key existence and SQL/JSON path. See [docs/typed-json.md](docs/typed-json.md) for the design and the full list.
 
+## Search (Postgres)
+
+`Pg.Search` types full-text, trigram and vector search, with `Column.tsvector()`, `Column.regconfig()` and `Column.vector({ dimensions })`:
+
+```ts
+const q = Search.websearchToTsquery(docs.config, input); // or a configuration name: "english"
+db.select({ id: docs.id, rank: Search.tsRankCd(docs.search, q) })
+  .from(docs)
+  .where(Search.matches(docs.search, q));
+
+db.select({ name: tags.name, score: Search.similarity(tags.name, input) })
+  .from(tags)
+  .where(Search.similar(tags.name, input)); // pg_trgm's %, which a trigram index serves
+
+db.select().from(items).orderBy(Search.cosineDistance(items.embedding, embedding)).limit(10);
+```
+
+Full-text: `matches` (`@@`), `websearchToTsquery`, `plaintoTsquery`, `phrasetoTsquery`, `toTsquery`, `toTsvector`, `setweight`, `tsRank`, `tsRankCd` (with `weights` and `normalization`) and `tsHeadline`. A query must come from one of the `*Tsquery` functions. Trigram (`pg_trgm`): `similarity`, `wordSimilarity`, `similar` (`%`) and `wordSimilar` (`<%`). Vectors (pgvector): `l2Distance` (`<->`), `cosineDistance` (`<=>`), `negativeInnerProduct` (`<#>`) and `l1Distance` (`<+>`), against another vector or an array of numbers. Declare the extensions with `Extension.make("pg_trgm")` and `Extension.make("vector")`.
+
 ## Subqueries, raw SQL and row locks
 
 A query is also a subquery. A correlated one names the enclosing query's tables with `correlate`, and can't be run on its own:

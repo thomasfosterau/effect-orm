@@ -320,6 +320,12 @@ export const bytea = () => custom("bytea", BytesFromBytea);
  */
 export const tsvector = () => custom("tsvector", Schema.String, { readAs: "text" });
 
+/**
+ * A text search configuration's name (`english`), for a row that stores the
+ * configuration its `tsvector` was built with.
+ */
+export const regconfig = () => custom("regconfig", Schema.String, { readAs: "text" });
+
 /** pgvector's text form, `[1,2,3]`. */
 const vectorCodec = (dimensions: number): Schema.Codec<ReadonlyArray<number>, string> =>
   Schema.String.pipe(
