@@ -59,6 +59,7 @@ import {
   type Expr,
   type ExprTables,
   bindTo,
+  identifier,
   isExpr,
   make as makeExpr,
   type Node,
@@ -66,6 +67,10 @@ import {
   param,
   type Predicate,
   raw,
+  type Subquery,
+  SubqueryTypeId,
+  type SubqueryNode,
+  subquerySources,
   tablesOf,
 } from "./Expr.ts";
 import type * as Database from "./Database.ts";
@@ -126,12 +131,20 @@ export interface TableNotInQuery<out Name extends string> {
   readonly _TableNotInQuery: Name;
 }
 
-type MissingTables<Sel, Sources extends string> = Sel extends Selection
-  ? Exclude<SelectionTables<Sel>, Sources>
-  : never;
-type Requirements<Sel, Sources extends string> = [MissingTables<Sel, Sources>] extends [never]
+/**
+ * The tables a query reads but does not have: those of its selection, and
+ * the outer tables it correlates with. A subquery's enclosing query must
+ * provide them; a query run on its own cannot.
+ */
+type FreeTables<Sel, Sources extends string, Outer extends string> = Exclude<
+  (Sel extends Selection ? SelectionTables<Sel> : never) | Outer,
+  Sources
+>;
+type Requirements<Sel, Sources extends string, Outer extends string = never> = [
+  FreeTables<Sel, Sources, Outer>,
+] extends [never]
   ? never
-  : TableNotInQuery<MissingTables<Sel, Sources>>;
+  : TableNotInQuery<FreeTables<Sel, Sources, Outer>>;
 
 // ---------------------------------------------------------------------------
 // Selection plans: aliasing, row reshaping and decoding
@@ -268,10 +281,6 @@ const sourceKeys = (table: Table.AnyTable): ReadonlyArray<string> => {
   return name === "" ? [] : [name];
 };
 
-const uniqueKeys = (tables: ReadonlyArray<Table.AnyTable>): ReadonlyArray<string> => [
-  ...new Set(tables.flatMap(sourceKeys)),
-];
-
 /** `pk = v` or `pk IN (v, ...)` with bound values, or a conjunction containing one. */
 const pinnedIds = (pk: Table.AnyColumn, node: Node): ReadonlyArray<unknown> | undefined => {
   if (node._tag !== "Raw") return undefined;
@@ -362,6 +371,25 @@ interface SelectState {
   readonly limit: number | undefined;
   readonly offset: number | undefined;
   readonly distinct: boolean;
+  readonly lock: Lock | undefined;
+}
+
+/** Row lock strengths, strongest first. */
+export type LockStrength = "update" | "no key update" | "share" | "key share";
+
+export interface LockOptions<T extends Table.AnyTable = Table.AnyTable> {
+  /** Fail at once instead of waiting for a row another transaction holds. */
+  readonly noWait?: boolean;
+  /** Leave out rows another transaction holds, e.g. to take jobs from a queue. */
+  readonly skipLocked?: boolean;
+  /** Lock only the rows of these tables of the query (by default, all of them). */
+  readonly of?: T | ReadonlyArray<T>;
+}
+
+interface Lock {
+  readonly strength: LockStrength;
+  readonly of: ReadonlyArray<string>;
+  readonly wait: "" | " NOWAIT" | " SKIP LOCKED";
 }
 
 const effectiveSelection = (s: SelectState): Selection => {
@@ -372,30 +400,119 @@ const effectiveSelection = (s: SelectState): Selection => {
   return out;
 };
 
-const planSelect = (s: SelectState) =>
-  planSelection(
-    effectiveSelection(s),
-    new Set(s.joins.filter((j) => j.kind === "LEFT").map((j) => Table.meta(j.table).name)),
-  );
+const planSelect = (s: SelectState) => planSelection(effectiveSelection(s), leftJoined(s));
+
+const renderLock = (c: Compiler, lock: Lock) => {
+  if (c.dialect.name !== "postgres")
+    throw new Error(
+      `Row locks (FOR ${lock.strength.toUpperCase()}) are not supported on ${c.dialect.name}`,
+    );
+  const of = lock.of.length ? ` OF ${lock.of.map((t) => c.quote(t)).join(", ")}` : "";
+  return ` FOR ${lock.strength.toUpperCase()}${of}${lock.wait}`;
+};
+
+const renderSelect = (c: Compiler, s: SelectState, plan: Plan): string => {
+  let sql = `SELECT ${s.distinct ? "DISTINCT " : ""}${renderFields(c, plan, true)} FROM ${renderTable(c, s.from)}`;
+  for (const j of s.joins)
+    sql += ` ${j.kind} JOIN ${renderTable(c, j.table)}${j.on ? ` ON ${c.node(j.on)}` : ""}`;
+  if (s.where.length) sql += ` WHERE ${andAll(c, s.where)}`;
+  if (s.groupBy.length) sql += ` GROUP BY ${s.groupBy.map((n) => c.node(n)).join(", ")}`;
+  if (s.having.length) sql += ` HAVING ${andAll(c, s.having)}`;
+  if (s.orderBy.length)
+    sql += ` ORDER BY ${s.orderBy.map((o) => `${c.node(o.node)} ${o.direction}`).join(", ")}`;
+  if (s.limit !== undefined || s.offset !== undefined) {
+    sql += ` LIMIT ${s.limit === undefined ? c.dialect.noLimit : c.node(param(s.limit, Schema.Number))}`;
+    if (s.offset !== undefined) sql += ` OFFSET ${c.node(param(s.offset, Schema.Number))}`;
+  }
+  if (s.lock) sql += renderLock(c, s.lock);
+  return sql;
+};
 
 const compileSelect =
   (s: SelectState, plan: Plan, inline = false) =>
   (dialect: Dialect): Compiled => {
     const c = new Compiler(dialect, inline);
-    let sql = `SELECT ${s.distinct ? "DISTINCT " : ""}${renderFields(c, plan, true)} FROM ${renderTable(c, s.from)}`;
-    for (const j of s.joins)
-      sql += ` ${j.kind} JOIN ${renderTable(c, j.table)}${j.on ? ` ON ${c.node(j.on)}` : ""}`;
-    if (s.where.length) sql += ` WHERE ${andAll(c, s.where)}`;
-    if (s.groupBy.length) sql += ` GROUP BY ${s.groupBy.map((n) => c.node(n)).join(", ")}`;
-    if (s.having.length) sql += ` HAVING ${andAll(c, s.having)}`;
-    if (s.orderBy.length)
-      sql += ` ORDER BY ${s.orderBy.map((o) => `${c.node(o.node)} ${o.direction}`).join(", ")}`;
-    if (s.limit !== undefined || s.offset !== undefined) {
-      sql += ` LIMIT ${s.limit === undefined ? dialect.noLimit : c.node(param(s.limit, Schema.Number))}`;
-      if (s.offset !== undefined) sql += ` OFFSET ${c.node(param(s.offset, Schema.Number))}`;
-    }
-    return c.done(sql);
+    return c.done(renderSelect(c, s, plan));
   };
+
+/** The SQL names of every table and view a query reads, through its subqueries too. */
+const sourcesOf = (s: SelectState): ReadonlyArray<string> =>
+  readsOf(
+    s,
+    (t) => {
+      const name = Table.meta(t).sqlName;
+      return name === "" ? [] : [name];
+    },
+    subquerySources,
+  );
+
+/**
+ * The `Reactivity` keys of the tables a query reads, through its subqueries
+ * too: like `sourcesOf`, with each view replaced by the tables behind it.
+ */
+const keysOf = (s: SelectState): ReadonlyArray<string> => readsOf(s, sourceKeys, subqueryKeys);
+
+const subqueryKeys = (node: Node, acc: Set<string> = new Set()): Set<string> => {
+  switch (node._tag) {
+    case "Subquery":
+      for (const k of node.keys ?? node.sources) acc.add(k);
+      break;
+    case "Raw":
+      for (const p of node.parts) if (typeof p !== "string") subqueryKeys(p, acc);
+      break;
+    case "Variant":
+      for (const v of Object.values(node.variants)) subqueryKeys(v, acc);
+      break;
+  }
+  return acc;
+};
+
+const readsOf = (
+  s: SelectState,
+  names: (table: Table.AnyTable) => ReadonlyArray<string>,
+  walk: (node: Node, acc: Set<string>) => unknown,
+): ReadonlyArray<string> => {
+  const acc = new Set<string>();
+  const tables = [s.from, ...s.joins.map((j) => j.table)];
+  for (const t of tables) {
+    for (const name of names(t)) acc.add(name);
+    const source = Table.meta(t).source;
+    if (source) walk(source, acc);
+  }
+  const nodes: Array<Node> = [
+    ...s.where,
+    ...s.having,
+    ...s.groupBy,
+    ...s.orderBy.map((o) => o.node),
+    ...s.joins.flatMap((j) => (j.on ? [j.on] : [])),
+  ];
+  for (const field of Object.values(effectiveSelection(s)))
+    if (!Table.isTable(field)) nodes.push(field.selectNode ?? field.node);
+  for (const n of nodes) walk(n, acc);
+  return [...acc];
+};
+
+const subqueryNode = (s: SelectState, plan: Plan): SubqueryNode => ({
+  _tag: "Subquery",
+  render: (c) => renderSelect(c, s, plan),
+  sources: sourcesOf(s),
+  keys: keysOf(s),
+});
+
+const leftJoined = (s: SelectState) =>
+  new Set(s.joins.filter((j) => j.kind === "LEFT").map((j) => Table.meta(j.table).name));
+
+/** A flat selection, its columns named by their keys (for views and subqueries in FROM). */
+const planFlat = (s: SelectState, what: string): Plan => {
+  const selection = s.selection;
+  if (!selection || Object.values(selection).some(Table.isTable)) {
+    throw new Error(`${what} needs a flat selection: select({ a: t.a, ... })`);
+  }
+  return planSelection(selection, leftJoined(s), (key) => key);
+};
+
+/** Subqueries in FROM / JOIN, and the connection of the query they came from. */
+const derivedConnections = new WeakMap<Table.AnyTable, Connection>();
 
 type DuplicateTableError<N extends string> =
   `Table "${N}" is already in this query. Use Table.alias for self joins.`;
@@ -410,6 +527,9 @@ type SourceDeps<T, Sources extends string> = T extends {
     ? T
     : MissingSourceError<Exclude<D, Sources>>
   : T;
+/** A subquery in FROM / JOIN, under its alias. */
+export type Derived<A extends string, Row> = Table.Table<A, Table.DerivedColumns<A, Row>, never>;
+
 type JoinTarget<T extends Table.AnyTable, Sources extends string, DB extends string> =
   Table.SqlName<T> extends DB
     ? Table.Name<T> extends Sources
@@ -423,11 +543,15 @@ export class SelectQuery<
   Nullable extends string,
   Joined extends boolean,
   DB extends string = string,
-> extends Effectable.Class<
-  ReadonlyArray<RowOf<Sel, TM, Nullable, Joined>>,
-  QueryError,
-  Requirements<Sel, keyof TM & string>
-> {
+  Outer extends string = never,
+>
+  extends Effectable.Class<
+    ReadonlyArray<RowOf<Sel, TM, Nullable, Joined>>,
+    QueryError,
+    Requirements<Sel, keyof TM & string, Outer>
+  >
+  implements Subquery<RowOf<Sel, TM, Nullable, Joined>, FreeTables<Sel, keyof TM & string, Outer>>
+{
   constructor(private readonly state: SelectState) {
     super();
   }
@@ -436,14 +560,30 @@ export class SelectQuery<
     return new SelectQuery({ ...this.state, ...patch });
   }
 
-  where(predicate: Predicate<keyof TM & string>): SelectQuery<Sel, TM, Nullable, Joined, DB> {
+  /**
+   * Make this a correlated subquery: its clauses may refer to `tables`, which
+   * belong to the enclosing query. Until it is used inside a query that has
+   * them, it cannot be run (it requires `TableNotInQuery<...>`).
+   *
+   *     db.select().from(posts).where(exists(
+   *       db.select().from(comments).correlate(posts).where(eq(comments.postId, posts.id))))
+   */
+  correlate<const Ts extends ReadonlyArray<Table.AnyTable>>(
+    ..._tables: Ts
+  ): SelectQuery<Sel, TM, Nullable, Joined, DB, Outer | Table.Name<Ts[number]>> {
+    return this as any;
+  }
+
+  where(
+    predicate: Predicate<(keyof TM & string) | Outer>,
+  ): SelectQuery<Sel, TM, Nullable, Joined, DB, Outer> {
     return this.with({ where: [...this.state.where, predicate.node] });
   }
 
   innerJoin<T extends Table.AnyTable>(
     table: T & JoinTarget<T, keyof TM & string, DB>,
-    on: Predicate<(keyof TM & string) | Table.Name<T>>,
-  ): SelectQuery<Sel, TM & { readonly [K in Table.Name<T>]: T }, Nullable, true, DB> {
+    on: Predicate<(keyof TM & string) | Table.Name<T> | Outer>,
+  ): SelectQuery<Sel, TM & { readonly [K in Table.Name<T>]: T }, Nullable, true, DB, Outer> {
     return this.with({ joins: [...this.state.joins, { kind: "INNER", table, on: on.node }] });
   }
 
@@ -453,27 +593,30 @@ export class SelectQuery<
    */
   crossJoin<T extends Table.AnyTable>(
     table: T & JoinTarget<T, keyof TM & string, DB>,
-  ): SelectQuery<Sel, TM & { readonly [K in Table.Name<T>]: T }, Nullable, true, DB> {
+  ): SelectQuery<Sel, TM & { readonly [K in Table.Name<T>]: T }, Nullable, true, DB, Outer> {
     return this.with({ joins: [...this.state.joins, { kind: "CROSS", table, on: undefined }] });
   }
 
   /** The joined table's columns become nullable in the result. */
   leftJoin<T extends Table.AnyTable>(
     table: T & JoinTarget<T, keyof TM & string, DB>,
-    on: Predicate<(keyof TM & string) | Table.Name<T>>,
+    on: Predicate<(keyof TM & string) | Table.Name<T> | Outer>,
   ): SelectQuery<
     Sel,
     TM & { readonly [K in Table.Name<T>]: T },
     Nullable | Table.Name<T>,
     true,
-    DB
+    DB,
+    Outer
   > {
     return this.with({ joins: [...this.state.joins, { kind: "LEFT", table, on: on.node }] });
   }
 
   orderBy(
-    ...terms: ReadonlyArray<OrderTerm<keyof TM & string> | Expr<unknown, keyof TM & string>>
-  ): SelectQuery<Sel, TM, Nullable, Joined, DB> {
+    ...terms: ReadonlyArray<
+      OrderTerm<(keyof TM & string) | Outer> | Expr<unknown, (keyof TM & string) | Outer>
+    >
+  ): SelectQuery<Sel, TM, Nullable, Joined, DB, Outer> {
     const order = terms.map((t) =>
       isExpr(t)
         ? { node: t.node, direction: "ASC" as const }
@@ -483,28 +626,90 @@ export class SelectQuery<
   }
 
   groupBy(
-    ...exprs: ReadonlyArray<Expr<unknown, keyof TM & string>>
-  ): SelectQuery<Sel, TM, Nullable, Joined, DB> {
+    ...exprs: ReadonlyArray<Expr<unknown, (keyof TM & string) | Outer>>
+  ): SelectQuery<Sel, TM, Nullable, Joined, DB, Outer> {
     return this.with({ groupBy: [...this.state.groupBy, ...exprs.map((e) => e.node)] });
   }
 
-  having(predicate: Predicate<keyof TM & string>): SelectQuery<Sel, TM, Nullable, Joined, DB> {
+  having(
+    predicate: Predicate<(keyof TM & string) | Outer>,
+  ): SelectQuery<Sel, TM, Nullable, Joined, DB, Outer> {
     return this.with({ having: [...this.state.having, predicate.node] });
   }
 
-  limit(n: number): SelectQuery<Sel, TM, Nullable, Joined, DB> {
+  limit(n: number): SelectQuery<Sel, TM, Nullable, Joined, DB, Outer> {
     return this.with({ limit: n });
   }
 
-  offset(n: number): SelectQuery<Sel, TM, Nullable, Joined, DB> {
+  offset(n: number): SelectQuery<Sel, TM, Nullable, Joined, DB, Outer> {
     return this.with({ offset: n });
+  }
+
+  /**
+   * Lock the rows read until the transaction ends (`FOR UPDATE`, ...).
+   * Postgres only. A locking read always runs on the primary.
+   *
+   *     db.select().from(jobs).where(isNull(jobs.doneAt)).limit(10)
+   *       .for("update", { skipLocked: true })
+   */
+  for(
+    strength: LockStrength,
+    options: LockOptions<TM[keyof TM]> = {},
+  ): SelectQuery<Sel, TM, Nullable, Joined, DB, Outer> {
+    if (options.noWait && options.skipLocked)
+      throw new Error("A row lock takes noWait or skipLocked, not both");
+    const of: ReadonlyArray<Table.AnyTable> =
+      options.of === undefined ? [] : Array.isArray(options.of) ? options.of : [options.of];
+    return this.with({
+      lock: {
+        strength,
+        of: of.map((t) => Table.meta(t).name),
+        wait: options.noWait ? " NOWAIT" : options.skipLocked ? " SKIP LOCKED" : "",
+      },
+    });
+  }
+
+  /**
+   * This query as a source for FROM or a join, under `alias`: its fields
+   * become the columns of `alias`. The selection must be flat.
+   *
+   *     const latest = db.select({ id: versions.docId, v: max(versions.version) })
+   *       .from(versions).groupBy(versions.docId).as("latest")
+   *     db.select({ title: docs.title, v: latest.v })
+   *       .from(docs).innerJoin(latest, eq(latest.id, docs.id))
+   */
+  as<const A extends string>(
+    alias: A &
+      ([FreeTables<Sel, keyof TM & string, Outer>] extends [never]
+        ? unknown
+        : "A correlated subquery cannot be a FROM or JOIN source"),
+  ): Derived<A, RowOf<Sel, TM, Nullable, Joined>> {
+    const plan = planFlat(this.state, "A subquery in FROM");
+    const source = raw("(", subqueryNode(this.state, plan), ") AS ", identifier(alias));
+    const table = Table.unsafeMakeDerived(alias, plan.fieldSchemas, { sqlName: "", source });
+    derivedConnections.set(table, this.state.conn);
+    return table as any;
+  }
+
+  /** @internal What `exists`, `inArray` and `scalar` render. */
+  get [SubqueryTypeId](): Subquery<
+    RowOf<Sel, TM, Nullable, Joined>,
+    FreeTables<Sel, keyof TM & string, Outer>
+  >[SubqueryTypeId] {
+    const plan = planSelect(this.state);
+    const flat = !Object.values(effectiveSelection(this.state)).some(Table.isTable);
+    return {
+      node: subqueryNode(this.state, plan),
+      // A whole table is several columns, whatever its key count.
+      columns: flat ? Object.values(plan.fieldSchemas) : [],
+    } as any;
   }
 
   /** The first row, if any. */
   first(): Effect.Effect<
     Option.Option<RowOf<Sel, TM, Nullable, Joined>>,
     QueryError,
-    Requirements<Sel, keyof TM & string>
+    Requirements<Sel, keyof TM & string, Outer>
   > {
     return Effect.map(this.limit(1).asEffect(), Arr.head) as any;
   }
@@ -513,7 +718,7 @@ export class SelectQuery<
   one(): Effect.Effect<
     RowOf<Sel, TM, Nullable, Joined>,
     QueryError | NotFoundError,
-    Requirements<Sel, keyof TM & string>
+    Requirements<Sel, keyof TM & string, Outer>
   > {
     const q = this.limit(1);
     return Effect.flatMap(q.asEffect(), (rows) =>
@@ -526,7 +731,7 @@ export class SelectQuery<
   asEffect(): Effect.Effect<
     ReadonlyArray<RowOf<Sel, TM, Nullable, Joined>>,
     QueryError,
-    Requirements<Sel, keyof TM & string>
+    Requirements<Sel, keyof TM & string, Outer>
   > {
     const plan = planSelect(this.state);
     return executeDecoded(
@@ -535,7 +740,7 @@ export class SelectQuery<
       compileSelect(this.state, plan),
       plan.prepare,
       plan.schema,
-      "read",
+      this.state.lock ? "write" : "read",
     ) as any;
   }
 
@@ -556,7 +761,7 @@ export class SelectQuery<
   ): Stream.Stream<
     ReadonlyArray<RowOf<Sel, TM, Nullable, Joined>>,
     QueryError,
-    Requirements<Sel, keyof TM & string>
+    Requirements<Sel, keyof TM & string, Outer>
   > {
     return this.state.conn.reactivity.stream(this.reactiveKeys(options), this.fromPrimary()) as any;
   }
@@ -567,13 +772,13 @@ export class SelectQuery<
   ): Effect.Effect<
     Queue.Dequeue<ReadonlyArray<RowOf<Sel, TM, Nullable, Joined>>, QueryError>,
     never,
-    Requirements<Sel, keyof TM & string> | Scope.Scope
+    Requirements<Sel, keyof TM & string, Outer> | Scope.Scope
   > {
     return this.state.conn.reactivity.query(this.reactiveKeys(options), this.fromPrimary()) as any;
   }
 
   private reactiveKeys(options: ReactiveOptions | undefined): Keys {
-    return options?.keys ?? uniqueKeys([this.state.from, ...this.state.joins.map((j) => j.table)]);
+    return options?.keys ?? keysOf(this.state);
   }
 
   private fromPrimary() {
@@ -582,24 +787,12 @@ export class SelectQuery<
 
   /** @internal What `View.make` needs: the SQL with inlined values, and the column schemas. */
   viewDefinition(): ViewDefinition {
-    const selection = this.state.selection;
-    if (!selection || Object.values(selection).some(Table.isTable)) {
-      throw new Error("A view needs a flat selection: select({ a: t.a, ... })");
-    }
-    const plan = planSelection(
-      selection,
-      new Set(
-        this.state.joins.filter((j) => j.kind === "LEFT").map((j) => Table.meta(j.table).name),
-      ),
-      (key) => key,
-    );
+    const plan = planFlat(this.state, "A view");
     return {
       sql: (dialect) => compileSelect(this.state, plan, true)(dialect).sql,
       columns: plan.fieldSchemas,
-      sources: [this.state.from, ...this.state.joins.map((j) => j.table)]
-        .map((t) => Table.meta(t).sqlName)
-        .filter((name) => name !== ""),
-      keys: uniqueKeys([this.state.from, ...this.state.joins.map((j) => j.table)]),
+      sources: sourcesOf(this.state),
+      keys: keysOf(this.state),
     };
   }
 }
@@ -616,11 +809,15 @@ export interface ViewDefinition {
 /** A source to select from: a table or a view, which belongs to one of the client's databases. */
 type FromTarget<T extends Table.AnyTable, Dbs extends Database.AnyDatabase> = [Dbs] extends [never]
   ? unknown
-  : Database.Routable<T, Dbs>;
+  : [Table.SqlName<T>] extends [never]
+    ? unknown
+    : Database.Routable<T, Dbs>;
 /** The tables a query may join: those of the database that declares its FROM table. */
 type QueryTables<T extends Table.AnyTable, Dbs extends Database.AnyDatabase> = [Dbs] extends [never]
   ? string
-  : Database.TableNames<Database.Owning<T, Dbs>>;
+  : [Table.SqlName<T>] extends [never]
+    ? string
+    : Database.TableNames<Database.Owning<T, Dbs>>;
 
 export class SelectBuilder<
   Sel extends Selection | undefined,
@@ -632,12 +829,15 @@ export class SelectBuilder<
     private readonly distinct: boolean,
   ) {}
 
-  /** The query runs on the database that declares `table`; joins must stay in that database. */
+  /**
+   * The query runs on the database that declares `table`, or for a subquery
+   * (`query.as(alias)`) on that query's; joins must stay in that database.
+   */
   from<T extends Table.AnyTable>(
     table: T & FromTarget<T, Dbs>,
   ): SelectQuery<Sel, { readonly [K in Table.Name<T>]: T }, never, false, QueryTables<T, Dbs>> {
     return new SelectQuery({
-      conn: this.route(table),
+      conn: derivedConnections.get(table) ?? this.route(table),
       selection: this.selection,
       from: table,
       joins: [],
@@ -648,6 +848,7 @@ export class SelectBuilder<
       limit: undefined,
       offset: undefined,
       distinct: this.distinct,
+      lock: undefined,
     });
   }
 }

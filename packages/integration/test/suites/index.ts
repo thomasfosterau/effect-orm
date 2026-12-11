@@ -4,10 +4,12 @@ import { client } from "./client.ts";
 import { crud } from "./crud.ts";
 import { errors } from "./errors.ts";
 import { joins } from "./joins.ts";
+import { locking } from "./locking.ts";
 import { json } from "./json.ts";
 import { migrations } from "./migrations.ts";
 import { reactivity } from "./reactivity.ts";
 import { select } from "./select.ts";
+import { subqueries } from "./subqueries.ts";
 import { transactions } from "./transactions.ts";
 import { types } from "./types.ts";
 import { views } from "./views.ts";
@@ -17,6 +19,8 @@ export const suites: ReadonlyArray<(h: Harness) => void> = [
   crud,
   select,
   joins,
+  subqueries,
+  locking,
   aggregates,
   types,
   json,

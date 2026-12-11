@@ -11,7 +11,7 @@ import * as Reactivity from "effect/reactivity/Reactivity";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import { describe, expect } from "vite-plus/test";
-import { Client, count, Database, eq, inArray, View } from "@thomasfosterau/effect-orm";
+import { Client, count, Database, eq, exists, inArray, View } from "@thomasfosterau/effect-orm";
 import { type Harness, setup, test as registerTest } from "../harness.ts";
 import { fixture, makeSchema } from "../schema.ts";
 
@@ -85,6 +85,35 @@ export const reactivity = (h: Harness) => {
         yield* db.update(s.users).set({ name: "Ada L." }).where(eq(s.users.id, ada.id));
         expect(yield* Queue.take(results)).toEqual([{ title: "Effect", author: "Ada L." }]);
       }),
+    );
+
+    seeded(
+      "a reactive select re-runs after a write to a table its subquery reads",
+      (db, s, { dee }) =>
+        Effect.gen(function* () {
+          const results = yield* db
+            .select({ name: s.users.name })
+            .from(s.users)
+            .where(
+              exists(
+                db
+                  .select()
+                  .from(s.posts)
+                  .correlate(s.users)
+                  .where(eq(s.posts.authorId, s.users.id)),
+              ),
+            )
+            .orderBy(s.users.id)
+            .reactiveMailbox();
+          expect((yield* Queue.take(results)).map((r) => r.name)).toEqual(["Ada", "Bob", "Cy"]);
+          yield* db.insert(s.posts).values({ authorId: dee.id, title: "Dee's" });
+          expect((yield* Queue.take(results)).map((r) => r.name)).toEqual([
+            "Ada",
+            "Bob",
+            "Cy",
+            "Dee",
+          ]);
+        }),
     );
 
     test("writes to other tables do not invalidate", (db, s) =>
