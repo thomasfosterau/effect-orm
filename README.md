@@ -666,6 +666,25 @@ Database.make("app", Postgis.extension, places); // ok
 
 `Extensions` has a typed value for every extension that ships with Postgres (contrib such as `pgTrgm`, `citext`, `hstore`, `ltree`, `cube`, `earthdistance`, `uuidOssp`, `pgcrypto`, `btreeGist`, `postgresFdw`, `pgStatStatements`; the procedural languages such as `plperl` and `plpython3u`; and their transforms such as `jsonbPlpython3u`), plus `vector` and the PostGIS family (`postgisTopology`, `postgisRaster`...), so you import them rather than spell their names. Extensions that Postgres has since removed (`adminpack`, `oldSnapshot`) or only recently added (`pgLogicalinspect`) note their versions. An extension that brings column types and functions of its own has its own module, with the extension as `extension`: PostGIS is `Postgis.extension`, and its `point` and `geometry` columns and `dwithin`, `distance`, `makePoint` and `asText` functions are members of it (`Postgis.extension.point(4326)`; `Postgis.point` is the same function). `.with({ schema, version })` installs one elsewhere or at a version, members included, and the columns of the moved extension depend on it. An extension that needs another (`postgisTopology` needs `Postgis.extension`) requires it of the database too, and is created after it. For anything else, `Extension.make(name, { requires: [...], members: (extension) => ({ ... }) })`.
 
+## Conditional and null expressions
+
+```ts
+db.select({
+  about: coalesce(users.bio, users.name), // Expr<string>: one argument is never NULL
+  age: coalesce(users.age, 0),
+  views: nullif(posts.views, 0), // NULL when 0
+  heat: caseWhen(gte(posts.views, 100), "hot").when(gte(posts.views, 10), "warm").else("cold"), // Expr<string>; without else, string | null
+  rank: caseOf(posts.status).when("draft", 0).when("published", 1).else(2),
+  label: cast(posts.views, Pg.Column.text()), // CAST(... AS text), typed by the column
+  best: greatest(posts.rating, 4), // NULLs ignored on both dialects
+})
+  .from(posts)
+  .where(isDistinctFrom(users.bio, null)) // also isNotDistinctFrom
+  .orderBy(asc(users.age, { nulls: "last" }));
+```
+
+`sumDistinct` and `avgDistinct` join `countDistinct`. `greatest` and `least` ignore NULLs, as Postgres does, on SQLite too, where the scalar `max`/`min` would return NULL.
+
 ## Subqueries, raw SQL and row locks
 
 A query is also a subquery. A correlated one names the enclosing query's tables with `correlate`, and can't be run on its own:
