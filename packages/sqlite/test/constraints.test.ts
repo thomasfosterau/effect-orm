@@ -130,4 +130,14 @@ describe("SQLite constraints", () => {
         expect(error.message).toContain("schema");
       }),
     ));
+
+  it("refuses array columns", () =>
+    run(
+      Effect.gen(function* () {
+        const t = Table.make("t", { a: Column.text().array() });
+        const error = yield* Migrator.apply(Database.make("x", { t })).pipe(Effect.flip);
+        expect(error._tag).toBe("UnsupportedChangeError");
+        expect(error.message).toContain("array");
+      }),
+    ));
 });

@@ -147,6 +147,21 @@ export class ColumnBuilder<
   }
 
   /**
+   * An array of this column's type (Postgres): `text[]`, decoding to a
+   * `ReadonlyArray`. Call it before `.nullable()`, `.default(...)` and the
+   * like, which then apply to the array. Chain it for more dimensions.
+   * Elements must be types the driver parses itself (numbers, text,
+   * booleans, timestamps...), not enums or domains.
+   */
+  array(): ColumnBuilder<Schema.$Array<S>, NotNull, HasDefault, PrimaryKey, Generated> {
+    return new ColumnBuilder(Schema.Array(this.schema), {
+      ...this.config,
+      sqlType: `${this.config.sqlType}[]`,
+      json: undefined,
+    });
+  }
+
+  /**
    * A generated column: `GENERATED ALWAYS AS (expression) STORED`. The
    * database computes it, so it is left out of inserts and updates. The
    * expression may be a thunk, to use the table's own columns:

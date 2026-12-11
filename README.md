@@ -134,6 +134,22 @@ const docs = Table.make("docs", {
 
 When the expression changes, the migrator drops the column and adds it back, recomputed. A column that stops being generated keeps its values (`DROP EXPRESSION`).
 
+## Array columns
+
+`.array()` makes a Postgres array of any column type; call it again for more dimensions. `arrayContains` (`@>`), `arrayContained` (`<@`) and `arrayOverlaps` (`&&`) compare an array column with another array. SQLite has no arrays and refuses them.
+
+```ts
+const plants = Table.make("plants", {
+  id: Column.integer().primaryKey(),
+  synonyms: Column.text().array().default([]),
+  grid: Column.integer().array().array().nullable(),
+});
+
+db.select()
+  .from(plants)
+  .where(arrayOverlaps(plants.synonyms, ["basil", "tulsi"]));
+```
+
 ## Indexes
 
 `Index.make(name, table, keys, options)` takes columns or expressions as keys. `Index.key(expr)` adds an operator class and ordering, and the options add `unique`, `where`, `using` and `with`:
