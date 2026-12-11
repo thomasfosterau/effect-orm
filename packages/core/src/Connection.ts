@@ -4,9 +4,10 @@
  * `Client.ts`) carry one per database, so queries built from a client need
  * nothing from the environment.
  *
- * Reads go to a replica (round robin) unless there are none, the query runs
- * inside a transaction, or the effect asked for primary reads with
- * `Client.readFromPrimary`. Writes always go to the primary.
+ * Reads go to a replica (round robin) unless there are none, the query asked
+ * for the primary (`.primary()`, `Client.primary`), it runs inside a
+ * transaction, or the current request (`Client.request`) already wrote one
+ * of the tables it reads. Writes always go to the primary.
  *
  * Writes invalidate the connection's `Reactivity` keys (see `invalidate`),
  * so reactive selects (`.reactive()`) re-run when a table they read changes.
@@ -61,28 +62,93 @@ export const invalidate = (conn: Connection, keys: Keys): Effect.Effect<void> =>
       : conn.reactivity.invalidate(keys),
   );
 
-export type Access = "read" | "write";
+/**
+ * What a statement does: read some tables (and may be forced to the
+ * primary), or write one table.
+ */
+export type Access =
+  | {
+      readonly _tag: "read";
+      /** SQL names of the tables it reads, views resolved to their tables. */
+      readonly tables: ReadonlyArray<string>;
+      /** Set by `.primary()`. */
+      readonly primary: boolean;
+    }
+  | { readonly _tag: "write"; readonly table: string };
+
+export const read = (tables: ReadonlyArray<string>, primary = false): Access => ({
+  _tag: "read",
+  tables,
+  primary,
+});
+export const write = (table: string): Access => ({ _tag: "write", table });
 
 /** When `true`, reads in this effect go to the primary. */
 export const ReadFromPrimary = Context.Reference<boolean>("effect-orm/ReadFromPrimary", {
   defaultValue: () => false,
 });
 
+/**
+ * The tables the current request wrote, per database (keyed by its primary).
+ * `undefined` outside a request, where writes are not tracked.
+ */
+export const RequestWrites = Context.Reference<Map<SqlClient.SqlClient, Set<string>> | undefined>(
+  "effect-orm/RequestWrites",
+  { defaultValue: () => undefined },
+);
+
+/**
+ * Run `effect` as one request: once it writes a table, its later reads of
+ * that table go to the primary. Fibers it forks share the request. Inside
+ * a request already, `effect` joins it.
+ */
+export const request = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+  Effect.gen(function* () {
+    const writes = yield* RequestWrites;
+    return yield* writes ? effect : Effect.provideService(effect, RequestWrites, new Map());
+  });
+
+/**
+ * Count a write to `table` in the current request, if there is one. Inside a
+ * transaction, count it once it commits, so a rolled-back write leaves later
+ * reads on the replicas. Outside one, afterCommit runs at once.
+ */
+export const recordWrite = (conn: Connection, table: string): Effect.Effect<void> =>
+  Effect.flatMap(RequestWrites, (writes) =>
+    writes
+      ? conn.primary.afterCommit(
+          Effect.sync(() => {
+            const tables = writes.get(conn.primary) ?? new Set<string>();
+            tables.add(table);
+            writes.set(conn.primary, tables);
+          }),
+        )
+      : Effect.void,
+  );
+
 const cursors = new WeakMap<Connection, number>();
 
 /** The client a statement should run on. */
-export const clientFor = (conn: Connection, access: Access): Effect.Effect<SqlClient.SqlClient> => {
-  if (access === "write" || conn.replicas.length === 0) return Effect.succeed(conn.primary);
-  return Effect.gen(function* () {
-    if (yield* ReadFromPrimary) return conn.primary;
+export const clientFor = (conn: Connection, access: Access): Effect.Effect<SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    if (access._tag === "write") {
+      yield* recordWrite(conn, access.table);
+      return conn.primary;
+    }
+    const writes = yield* RequestWrites;
+    if (conn.replicas.length === 0 || access.primary || (yield* ReadFromPrimary)) {
+      return conn.primary;
+    }
     // Inside a transaction, read what the transaction wrote.
     const tx = yield* Effect.serviceOption(conn.primary.transactionService);
     if (tx._tag === "Some") return conn.primary;
+    // Read your writes: this request wrote one of the tables.
+    const written = writes?.get(conn.primary);
+    if (written && access.tables.some((t) => written.has(t))) return conn.primary;
     const i = cursors.get(conn) ?? 0;
     cursors.set(conn, i + 1);
     return conn.replicas[i % conn.replicas.length]!;
   });
-};
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -253,7 +319,7 @@ const report = (
       sql,
       system: conn.dialect.name,
       database: conn.database,
-      access,
+      access: access._tag,
       duration: Duration.nanos(end - start),
       failure: failureOf(exit),
     }),
@@ -268,14 +334,14 @@ export const executeRaw: (
   conn: Connection,
   target: Target,
   compile: (dialect: Dialect) => Compiled,
-  access?: Access,
+  access: Access,
 ) => Effect.Effect<{ readonly rows: RawRows; readonly sql: string }, SqlError | EncodeError> =
   Effect.fnUntraced(
     function* (
       conn: Connection,
       target: Target,
       compile: (dialect: Dialect) => Compiled,
-      access: Access = "write",
+      access: Access,
     ) {
       const compiled = compile(conn.dialect);
       const start = yield* Clock.currentTimeNanos;
@@ -302,7 +368,7 @@ export const executeDecoded = <A>(
   compile: (dialect: Dialect) => Compiled,
   prepare: (rows: RawRows) => ReadonlyArray<unknown>,
   schema: Schema.Codec<A, any, never, never>,
-  access: Access = "write",
+  access: Access,
 ): Effect.Effect<ReadonlyArray<A>, QueryError> =>
   Effect.flatMap(executeRaw(conn, target, compile, access), ({ rows, sql }) =>
     decodeRows(prepare, schema)(rows, sql),
@@ -335,6 +401,8 @@ export interface BatchStep<A> {
   readonly keys?: Keys | ((result: unknown) => Keys) | undefined;
   /** The table a write changes, whose declaration names its constraints. */
   readonly table?: Table.AnyTable | undefined;
+  /** The table a write changes, for read-your-writes (`Client.request`). */
+  readonly writes?: string | undefined;
 }
 
 export const BatchStepId: unique symbol = Symbol.for("effect-orm/BatchStep") as any;
@@ -396,6 +464,7 @@ export const executeBatch = (
       step.decode(results[i] as RawRows, step.compiled.sql),
     );
     for (const [i, step] of steps.entries()) {
+      if (step.writes !== undefined) yield* recordWrite(conn, step.writes);
       if (!step.keys) continue;
       yield* invalidate(conn, typeof step.keys === "function" ? step.keys(decoded[i]) : step.keys);
     }
@@ -423,7 +492,7 @@ export const streamRaw = (
   conn: Connection,
   target: Target,
   compile: (dialect: Dialect) => Compiled,
-  access: Access = "read",
+  access: Access,
 ): Stream.Stream<Record<string, unknown>, SqlError | EncodeError> =>
   Stream.unwrap(
     Effect.withFiber((fiber) => {

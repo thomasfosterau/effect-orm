@@ -21,6 +21,8 @@
  *   primary so they see the transaction's writes;
  * - its writes invalidate `Reactivity` row keys (`{ users: [id] }`), after
  *   the commit inside a transaction, and `reactiveById` listens to them;
+ * - concurrent `findById` / `findByIdOption` calls are batched into one
+ *   query through `Resolver.findById`;
  * - it fails with the same errors (`SqlError`, `EncodeError`,
  *   `DecodeError`, and `Cause.NoSuchElementError` for a missing row, as
  *   `SqlModel.makeRepository` does; writes also `DatabaseError.ConstraintViolation`).
@@ -32,9 +34,9 @@
  */
 import * as DateTime from "effect/DateTime";
 import * as Arr from "effect/Array";
-import type * as Cause from "effect/Cause";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import type * as Option from "effect/Option";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import type { SqlError } from "effect/sql/SqlError";
 import type * as Client from "./Client.ts";
@@ -42,6 +44,7 @@ import type { EncodeError, QueryError, WriteError } from "./Connection.ts";
 import type { ConstraintViolation } from "./DatabaseError.ts";
 import type * as Database from "./Database.ts";
 import { and, eq, type ExprType, isNull, type Predicate } from "./Expr.ts";
+import * as Resolver from "./Resolver.ts";
 import * as Table from "./Table.ts";
 
 // ---------------------------------------------------------------------------
@@ -93,36 +96,51 @@ export interface Options<T extends Table.AnyTable> {
   readonly softDelete?: SoftDeleteColumn<T>;
   /** Prefix of the spans around each method. Defaults to `<table>Repository`. */
   readonly spanPrefix?: string;
+  /**
+   * The most ids in one batched `findById` query (see `Resolver.findById`).
+   * Defaults to 1000.
+   */
+  readonly batchSize?: number;
 }
 
 export interface Repository<T extends Table.AnyTable> {
   readonly table: T;
   /** Insert a row and return it as stored (defaults and generated ids filled in). */
-  insert(row: Table.Insert<T>): Effect.Effect<Table.Select<T>, WriteError>;
+  readonly insert: (row: Table.Insert<T>) => Effect.Effect<Table.Select<T>, WriteError>;
   /** Insert a row without reading it back. */
-  insertVoid(
+  readonly insertVoid: (
     row: Table.Insert<T>,
-  ): Effect.Effect<void, SqlError | EncodeError | ConstraintViolation>;
+  ) => Effect.Effect<void, SqlError | EncodeError | ConstraintViolation>;
   /**
    * Update the given columns of the row with this primary key, and return
    * the row. Fails with `Cause.NoSuchElementError` when there is no such row.
    */
-  update(row: Update<T>): Effect.Effect<Table.Select<T>, WriteError | Cause.NoSuchElementError>;
+  readonly update: (
+    row: Update<T>,
+  ) => Effect.Effect<Table.Select<T>, WriteError | Cause.NoSuchElementError>;
   /** Like `update`, without reading the row back (and without `Cause.NoSuchElementError`). */
-  updateVoid(row: Update<T>): Effect.Effect<void, SqlError | EncodeError | ConstraintViolation>;
-  /** The row with this primary key. Fails with `Cause.NoSuchElementError` when there is none. */
-  findById(id: Id<T>): Effect.Effect<Table.Select<T>, QueryError | Cause.NoSuchElementError>;
-  /** The row with this primary key, if any. */
-  findByIdOption(id: Id<T>): Effect.Effect<Option.Option<Table.Select<T>>, QueryError>;
+  readonly updateVoid: (
+    row: Update<T>,
+  ) => Effect.Effect<void, SqlError | EncodeError | ConstraintViolation>;
+  /**
+   * The row with this primary key. Fails with `Cause.NoSuchElementError`
+   * when there is none. Concurrent calls (e.g. in `Effect.all(...,
+   * { concurrency: "unbounded" })`) share one `WHERE id IN (...)` query.
+   */
+  readonly findById: (
+    id: Id<T>,
+  ) => Effect.Effect<Table.Select<T>, QueryError | Cause.NoSuchElementError>;
+  /** The row with this primary key, if any. Batched like `findById`. */
+  readonly findByIdOption: (id: Id<T>) => Effect.Effect<Option.Option<Table.Select<T>>, QueryError>;
   /** Delete the row with this primary key; soft delete when configured. */
-  delete(id: Id<T>): Effect.Effect<void, SqlError | EncodeError | ConstraintViolation>;
+  readonly delete: (id: Id<T>) => Effect.Effect<void, SqlError | EncodeError | ConstraintViolation>;
   /**
    * The row with this primary key now, then again each time it is written:
    * by this repository, or by any builder write that pins its id (see
    * `SelectQuery.reactive`). Writes inside a transaction show up once it
    * commits.
    */
-  reactiveById(id: Id<T>): Stream.Stream<Option.Option<Table.Select<T>>, QueryError>;
+  readonly reactiveById: (id: Id<T>) => Stream.Stream<Option.Option<Table.Select<T>>, QueryError>;
 }
 
 // ---------------------------------------------------------------------------
@@ -168,8 +186,39 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
     return { id, set };
   };
 
-  const findByIdOption = (id: unknown) =>
-    b.select().from(t).where(byId(id)).first().pipe(span("findByIdOption", id));
+  // Lookups by id go through a resolver, so concurrent ones share a query.
+  // It sees soft-deleted rows too; they are dropped here.
+  const byIdResolver = Resolver.findById(
+    db as Resolver.Queryable<any>,
+    t,
+    options.batchSize === undefined ? undefined : { batchSize: options.batchSize },
+  );
+  const lookup = (id: unknown): Effect.Effect<Option.Option<any>, QueryError> =>
+    byIdResolver
+      .executeOption(id as never)
+      .pipe(
+        Effect.map(
+          softDelete
+            ? Option.filter((row: any) => row[softDelete.key] === null)
+            : (row: Option.Option<any>) => row,
+        ),
+      );
+  const findByIdOption = (id: unknown) => lookup(id).pipe(span("findByIdOption", id));
+  const findById = (id: unknown) =>
+    lookup(id).pipe(
+      Effect.flatMap(
+        Option.match({
+          onNone: () =>
+            Effect.fail(
+              new Cause.NoSuchElementError(
+                `No row returned by: ${b.select().from(t).where(byId(id)).limit(1).toSQL().sql}`,
+              ),
+            ),
+          onSome: Effect.succeed,
+        }),
+      ),
+      span("findById", id),
+    );
 
   const rowKey = (id: unknown) => `${Table.qualifiedName(table)}:${String(id)}`;
 
@@ -210,7 +259,7 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
       if (Object.keys(set).length === 0) return Effect.void;
       return b.update(t).set(set).where(byId(id)).asEffect().pipe(span("updateVoid", id));
     },
-    findById: (id) => b.select().from(t).where(byId(id)).one().pipe(span("findById", id)),
+    findById,
     findByIdOption,
     delete: (id) =>
       (softDelete
