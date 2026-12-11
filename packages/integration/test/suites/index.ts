@@ -11,6 +11,7 @@ import { migrations } from "./migrations.ts";
 import { select } from "./select.ts";
 import { streaming } from "./streaming.ts";
 import { subqueries } from "./subqueries.ts";
+import { transactionOptions } from "./transaction-options.ts";
 import { transactions } from "./transactions.ts";
 import { tracing } from "./tracing.ts";
 import { types } from "./types.ts";
@@ -28,6 +29,7 @@ export const suites: ReadonlyArray<(h: Harness) => void> = [
   types,
   json,
   transactions,
+  transactionOptions,
   errors,
   fragments,
   views,

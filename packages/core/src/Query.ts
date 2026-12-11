@@ -41,6 +41,9 @@ import {
   type Operation,
   type Target,
   NotFoundError,
+  type BatchStep,
+  BatchStepId,
+  decodeRows,
   streamRaw,
   streamsNatively,
   toFragment,
@@ -277,6 +280,15 @@ export class ReturningQuery<Row> extends Effectable.Class<ReadonlyArray<Row>, Qu
    */
   toFragment(): Effect.Effect<Statement.Fragment, EncodeError> {
     return toFragment(this.compileWith(this.makePlan(namedAliases))(this.conn.dialect));
+  }
+  /** @internal One statement of `db.batch`. */
+  [BatchStepId](): BatchStep<ReadonlyArray<Row>> {
+    const plan = this.makePlan();
+    return {
+      conn: this.conn,
+      compiled: this.compileWith(plan)(this.conn.dialect),
+      decode: decodeRows(plan.prepare, plan.schema),
+    };
   }
 }
 
@@ -709,6 +721,15 @@ export class SelectQuery<
       compileSelect(this.state, planSelect(this.state, namedAliases))(this.state.conn.dialect),
     );
   }
+  /** @internal One statement of `db.batch`. */
+  [BatchStepId](): BatchStep<ReadonlyArray<RowOf<Sel, TM, Nullable, Joined>>> {
+    const plan = planSelect(this.state);
+    return {
+      conn: this.state.conn,
+      compiled: compileSelect(this.state, plan)(this.state.conn.dialect),
+      decode: decodeRows(plan.prepare, plan.schema) as any,
+    };
+  }
 
   /** @internal What `View.make` needs: the SQL with inlined values, and the column schemas. */
   viewDefinition(): ViewDefinition {
@@ -1087,6 +1108,14 @@ export class InsertQuery<T extends Table.AnyTable> extends Effectable.Class<
   toFragment(): Effect.Effect<Statement.Fragment, EncodeError> {
     return toFragment(compileInsert(this.state, undefined)(this.state.conn.dialect));
   }
+  /** @internal One statement of `db.batch`. */
+  [BatchStepId](): BatchStep<void> {
+    return {
+      conn: this.state.conn,
+      compiled: compileInsert(this.state, undefined)(this.state.conn.dialect),
+      decode: () => Effect.void,
+    };
+  }
 }
 
 const targetNames = (
@@ -1185,6 +1214,14 @@ export class UpdateQuery<T extends Table.AnyTable> extends Effectable.Class<
   toFragment(): Effect.Effect<Statement.Fragment, EncodeError> {
     return toFragment(compileUpdate(this.state, undefined)(this.state.conn.dialect));
   }
+  /** @internal One statement of `db.batch`. */
+  [BatchStepId](): BatchStep<void> {
+    return {
+      conn: this.state.conn,
+      compiled: compileUpdate(this.state, undefined)(this.state.conn.dialect),
+      decode: () => Effect.void,
+    };
+  }
 }
 
 /** Not runnable yet: choose rows with `.where(...)`, or `.all()`. */
@@ -1275,6 +1312,14 @@ export class DeleteQuery<T extends Table.AnyTable> extends Effectable.Class<
    */
   toFragment(): Effect.Effect<Statement.Fragment, EncodeError> {
     return toFragment(compileDelete(this.state, undefined)(this.state.conn.dialect));
+  }
+  /** @internal One statement of `db.batch`. */
+  [BatchStepId](): BatchStep<void> {
+    return {
+      conn: this.state.conn,
+      compiled: compileDelete(this.state, undefined)(this.state.conn.dialect),
+      decode: () => Effect.void,
+    };
   }
 }
 

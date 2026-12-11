@@ -20,7 +20,68 @@ export interface Dialect {
   readonly noLimit: string;
   /** Whether the `DEFAULT` keyword may stand for a value inside INSERT ... VALUES. */
   readonly defaultInValues: boolean;
+  /**
+   * The statement that starts a top-level transaction with these options,
+   * or `undefined` for the driver's own. Throws `TransactionOptionsError`
+   * for options the database does not support.
+   */
+  readonly beginTransaction: (options: TransactionOptions) => string | undefined;
 }
+
+/**
+ * How a top-level transaction runs. Only the outermost transaction takes
+ * options: a nested one is a savepoint of it.
+ *
+ * Postgres takes `isolationLevel`, `accessMode` and `deferrable`, rendered
+ * into its `BEGIN`. SQLite transactions are always serializable, so it takes
+ * `isolationLevel: "serializable"` (a no-op) and `behavior`, the lock
+ * `BEGIN DEFERRED | IMMEDIATE | EXCLUSIVE` takes.
+ */
+export interface TransactionOptions {
+  readonly isolationLevel?:
+    | "read uncommitted"
+    | "read committed"
+    | "repeatable read"
+    | "serializable"
+    | undefined;
+  /** Postgres: `READ WRITE` or `READ ONLY`. */
+  readonly accessMode?: "read write" | "read only" | undefined;
+  /**
+   * Postgres: `DEFERRABLE` / `NOT DEFERRABLE`. A serializable, read-only,
+   * deferrable transaction waits for a safe snapshot and then cannot fail
+   * with a serialization error.
+   */
+  readonly deferrable?: boolean | undefined;
+  /** SQLite: when the transaction takes its locks. */
+  readonly behavior?: "deferred" | "immediate" | "exclusive" | undefined;
+}
+
+/** Transaction options the database does not support. */
+export class TransactionOptionsError extends Error {
+  override readonly name = "TransactionOptionsError";
+}
+
+const unsupported = (dialect: string, option: string) =>
+  new TransactionOptionsError(`${dialect} does not support the transaction option ${option}`);
+
+const allowed = {
+  isolationLevel: ["read uncommitted", "read committed", "repeatable read", "serializable"],
+  accessMode: ["read write", "read only"],
+  behavior: ["deferred", "immediate", "exclusive"],
+} as const;
+
+/** The options are rendered into raw SQL, so reject anything outside the declared values. */
+const checkValues = (options: TransactionOptions): void => {
+  for (const key of ["isolationLevel", "accessMode", "behavior"] as const) {
+    const value = options[key];
+    if (value !== undefined && !(allowed[key] as ReadonlyArray<string>).includes(value))
+      throw new TransactionOptionsError(`Invalid transaction option ${key}: ${String(value)}`);
+  }
+  if (options.deferrable !== undefined && typeof options.deferrable !== "boolean")
+    throw new TransactionOptionsError(
+      `Invalid transaction option deferrable: ${String(options.deferrable)}`,
+    );
+};
 
 const doubleQuote = (id: string) => `"${id.replace(/"/g, '""')}"`;
 const quoteString = (text: string) => `'${text.replace(/'/g, "''")}'`;
@@ -42,6 +103,15 @@ export const sqlite: Dialect = {
   literal: literalWith((b) => (b ? "1" : "0")),
   noLimit: "-1",
   defaultInValues: false,
+  beginTransaction: (options) => {
+    checkValues(options);
+    if (options.isolationLevel !== undefined && options.isolationLevel !== "serializable")
+      throw unsupported("SQLite", `isolationLevel "${options.isolationLevel}"`);
+    if (options.accessMode !== undefined)
+      throw unsupported("SQLite", `accessMode "${options.accessMode}"`);
+    if (options.deferrable !== undefined) throw unsupported("SQLite", "deferrable");
+    return options.behavior === undefined ? undefined : `BEGIN ${options.behavior.toUpperCase()}`;
+  },
 };
 
 const pgElementText = (v: unknown): string =>
@@ -72,6 +142,18 @@ export const postgres: Dialect = {
   literal: (value) => (Array.isArray(value) ? quoteString(pgArrayText(value)) : pgLiteral(value)),
   noLimit: "ALL",
   defaultInValues: true,
+  beginTransaction: (options) => {
+    checkValues(options);
+    if (options.behavior !== undefined)
+      throw unsupported("Postgres", `behavior "${options.behavior}"`);
+    const modes: Array<string> = [];
+    if (options.isolationLevel !== undefined)
+      modes.push(`ISOLATION LEVEL ${options.isolationLevel.toUpperCase()}`);
+    if (options.accessMode !== undefined) modes.push(options.accessMode.toUpperCase());
+    if (options.deferrable !== undefined)
+      modes.push(options.deferrable ? "DEFERRABLE" : "NOT DEFERRABLE");
+    return modes.length === 0 ? undefined : `BEGIN ${modes.join(", ")}`;
+  },
 };
 
 /** An identity string for an object in a namespace (Postgres schema): `core.node`, or `node`. */

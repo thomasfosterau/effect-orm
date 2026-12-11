@@ -94,7 +94,7 @@ yield * db.databases.app.transaction(effect); // per-database operations
 - **Routing by table.** Each query runs on the database that declares its `FROM` (or `INSERT`/`UPDATE`/`DELETE`) table. Joins have to stay inside that database. A table that no database declares is a type error. So is a table declared in two databases (say, per-tenant copies); address those through `db.databases.<name>`.
 - **Read replicas.** Reads go to the replicas, round robin. Writes, including `RETURNING` queries, go to the primary, and so does every read inside a transaction on that database. To read your own writes outside a transaction, wrap the effect in `Client.readFromPrimary(effect)`.
 - **Bound.** Queries carry their connection, so their type is `Effect<Rows, QueryError, never>`. Wrap the client in a `Context.Service` to share it.
-- **With a single database,** the client is also that database's client: `db.sql` is the raw `effect/sql` client, and `db.transaction(effect)` is `withTransaction`, so nested calls become savepoints.
+- **With a single database,** the client is also that database's client: `db.sql` is the raw `effect/sql` client, and `db.transaction(effect)` is `withTransaction`, so nested calls become savepoints. `db.transaction(effect, { isolationLevel: "serializable" })` sets the isolation level and access mode (Postgres) or locking behavior (SQLite) in its `BEGIN`; retry serialization failures by retrying the outermost transaction (see its doc comment). `db.batch([...queries])` runs builder queries as one atomic `sql.batch`, in one round trip on Postgres, libSQL and D1.
 
 ## Postgres schemas
 
