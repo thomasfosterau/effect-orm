@@ -14,10 +14,7 @@
  * reads, and recreates it when they change.
  */
 import type * as Effect from "effect/Effect";
-import type * as Schema from "effect/Schema";
-import type { ColumnConfig } from "./Column.ts";
 import type { Connection } from "./Connection.ts";
-import type { AnyCodec } from "./Expr.ts";
 import { SelectBuilder, type SelectQuery, type Selection } from "./Query.ts";
 import * as SchemaObject from "./SchemaObject.ts";
 import * as Table from "./Table.ts";
@@ -25,16 +22,7 @@ import * as Table from "./Table.ts";
 export const ViewTypeId: unique symbol = Symbol.for("effect-orm/View");
 export type ViewTypeId = typeof ViewTypeId;
 
-type ViewColumns<Name extends string, Row> = {
-  readonly [K in keyof Row]: Table.Column<
-    Name,
-    Schema.Codec<Row[K], any, never, never>,
-    true,
-    false
-  >;
-};
-
-export type View<Name extends string, Row> = Table.Table<Name, ViewColumns<Name, Row>> & {
+export type View<Name extends string, Row> = Table.Table<Name, Table.DerivedColumns<Name, Row>> & {
   readonly [ViewTypeId]: ViewTypeId;
 } & SchemaObject.SchemaObject;
 
@@ -66,33 +54,15 @@ type NoMissingTables<Q> =
       : "A view's selection reads a table that is not in its query."
     : never;
 
-const viewConfig = (name: string): ColumnConfig => ({
-  sqlType: "",
-  name,
-  notNull: true,
-  primaryKey: false,
-  autoIncrement: false,
-  unique: false,
-  defaultValue: undefined,
-  defaultSql: undefined,
-  defaultFn: undefined,
-  references: undefined,
-  dependsOn: [],
-});
-
 export const make = <
   const Name extends string,
-  Q extends SelectQuery<Record<string, any>, any, any, any, any>,
+  Q extends SelectQuery<Record<string, any>, any, any, any, any, any>,
 >(
   name: Name,
   define: (q: QueryBuilders) => Q & NoMissingTables<Q>,
 ): View<Name, RowOf<Q>> => {
   const definition = define(builders).viewDefinition();
-  const defs: Record<string, { schema: AnyCodec; config: ColumnConfig }> = {};
-  for (const [key, schema] of Object.entries(definition.columns)) {
-    defs[key] = { schema, config: viewConfig(key) };
-  }
-  const table = Table.unsafeMake(name, defs);
+  const table = Table.unsafeMakeDerived(name, definition.columns);
   return {
     ...SchemaObject.make({
       kind: "view",
