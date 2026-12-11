@@ -1,3 +1,4 @@
+export * as Catalog from "./Catalog.ts";
 export * as Column from "./Column.ts";
 export * as DrizzleKit from "./DrizzleKit.ts";
 export * as Function from "./Function.ts";

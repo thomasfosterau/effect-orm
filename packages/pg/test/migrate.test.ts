@@ -13,7 +13,7 @@ import {
   Table,
   View,
 } from "@thomasfosterau/effect-orm";
-import { Column, Function, Migrator, Trigger, Type } from "../src/index.ts";
+import { Catalog, Column, Function, Migrator, Trigger, Type } from "../src/index.ts";
 import {
   app,
   email,
@@ -295,3 +295,29 @@ function redeclare(overrides: Record<string, object>) {
     ...overrides,
   } as typeof app.objects);
 }
+
+describe("Catalog.verify", () => {
+  it("finds no drift after apply, and reports changes made behind the migrator's back", () =>
+    run(
+      Effect.gen(function* () {
+        yield* Migrator.apply(app);
+        const clean = yield* Catalog.verify(app);
+        expect(clean.differences).toEqual([]);
+
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql.unsafe(`ALTER TABLE "people" ADD COLUMN "nickname" text`);
+        yield* sql.unsafe(`ALTER TABLE "people" ALTER COLUMN "name" DROP NOT NULL`);
+        yield* sql.unsafe(`DROP INDEX "notes_person_idx"`);
+        yield* sql.unsafe(`CREATE INDEX "people_age_idx" ON "people" ("age" DESC)`);
+        const drifted = yield* Catalog.verify(app);
+        expect(drifted.differences).toEqual([
+          "column people.name: declared text not null, but the database has text",
+          "column people.nickname: in the database (text), but not declared",
+          "index notes_person_idx: declared, but not in the database",
+        ]);
+        expect(drifted.unchecked).toContain(
+          "index people_age_idx: method, operator class, order or storage options",
+        );
+      }),
+    ));
+});

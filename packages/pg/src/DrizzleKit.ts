@@ -246,6 +246,14 @@ export const normalizeDefault = (sql: string): string => {
   if (/^(true|false|null)$/i.test(s)) return s.toLowerCase();
   if (/^-?\d+(\.\d+)?$/.test(s)) return String(Number(s));
   if (/^'-?\d+(\.\d+)?'$/.test(s)) return String(Number(s.slice(1, -1)));
+  if (/^'[[{]/.test(s) && s.endsWith("'")) {
+    // A JSON literal: jsonb respaces it, so compare it parsed.
+    try {
+      return `'${JSON.stringify(JSON.parse(s.slice(1, -1).replace(/''/g, "'"))).replace(/'/g, "''")}'`;
+    } catch {
+      return s;
+    }
+  }
   return s.startsWith("'") ? s : s.toLowerCase();
 };
 

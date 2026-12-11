@@ -276,6 +276,12 @@ const schema =
 
 When the newest `snapshot.json` is drizzle-kit's, the resource replays drizzle-kit's snapshots (its base snapshot plus each migration's deltas, merges included) into the state the database is in, checks the declaration against it, and writes a `{timestamp}_{database}_baseline` migration that runs nothing but stores the declaration's snapshot. Alchemy records it after the drizzle-kit migrations, and the next migration holds only the next change. If the two differ, the deploy fails and lists each difference; `baseline: "force"` writes the baseline anyway. What neither side can describe (CHECK constraints, generated columns, index methods and operator classes, objects outside `public`) is not compared and stays in the database as it is. `Generate.baseline` does the same outside a deploy, and `Migrator.baseline(app)` records the declaration in `_effect_orm_schema` for databases migrated with `apply`.
 
+### Checking migrations in CI
+
+`Generate.check` takes the same options as `generate` and needs no database. It fails when the declaration has changes no migration holds yet (a schema change committed without its migration), when a migration was generated from another snapshot than the one before it (two branches each added one and both merged, so the later one misses the earlier one's changes), and when the folder still ends in drizzle-kit's snapshots. Each `snapshot.json` records the snapshot it was generated from for this.
+
+`Catalog.verify(app)` (`@thomasfosterau/effect-orm-pg`) looks at the live database instead: it reads the catalogs and lists where they differ from the declaration, or from a recorded snapshot you pass, with the same comparison as `baseline`.
+
 At runtime, the bindings build a `Client` over Alchemy's deferred drivers, which connect once per request and never at deploy time:
 
 ```ts
