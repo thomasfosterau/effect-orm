@@ -12,7 +12,8 @@
  * - enum and domain types (`Type`), changed in place where Postgres allows;
  * - functions (`Function`), replaced in place when their signature stays;
  * - triggers (`Trigger`), views and indexes, and `SchemaObject.raw`;
- * - extensions (`Extension`), updated and moved in place.
+ * - extensions (`Extension`), updated and moved in place;
+ * - roles and grants (`Role`), grants revoked and granted in place.
  *
  * DDL is transactional in Postgres, so a failed migration changes nothing.
  * Concurrent migrators serialise on an advisory lock.
@@ -25,6 +26,7 @@ import * as DrizzleKit from "./DrizzleKit.ts";
 import type { ExtensionDefinition } from "./Extension.ts";
 import type { FunctionDefinition } from "./Function.ts";
 import type { MaterializedViewDefinition } from "./MaterializedView.ts";
+import * as Role from "./Role.ts";
 import type { TriggerDefinition } from "./Trigger.ts";
 import type { DomainDefinition, EnumDefinition } from "./Type.ts";
 
@@ -343,6 +345,7 @@ export const renderer: Migration.Renderer = {
     domain: domainKind,
     function: functionKind,
     trigger: triggerKind,
+    ...Role.kinds,
   },
 };
 

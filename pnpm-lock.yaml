@@ -164,6 +164,28 @@ importers:
         specifier: 'catalog:'
         version: 0.5.17
 
+  packages/planetscale:
+    dependencies:
+      '@thomasfosterau/effect-orm':
+        specifier: workspace:*
+        version: link:../core
+      '@thomasfosterau/effect-orm-pg':
+        specifier: workspace:*
+        version: link:../pg
+    devDependencies:
+      '@effect/sql-pg':
+        specifier: 'catalog:'
+        version: 4.2.0(effect@4.2.0)
+      '@effect/sql-pglite':
+        specifier: 'catalog:'
+        version: 4.2.0(effect@4.2.0)
+      '@electric-sql/pglite':
+        specifier: 'catalog:'
+        version: 0.5.17
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.0
+
   packages/sqlite:
     dependencies:
       '@effect/sql-sqlite-node':

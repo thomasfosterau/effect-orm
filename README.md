@@ -411,6 +411,64 @@ const db = yield * Postgres(app, hyperdrive.connectionString, { client: { prepar
 
 Two caveats of the file-based path. The migration history is Alchemy's table, not `_effect_orm_schema`, so pick one way to migrate each database. And on SQLite the files run without the migrator's `PRAGMA foreign_keys = OFF` wrapper, so a table rebuild of a table that other tables reference can fail; additive changes are fine.
 
+## PlanetScale
+
+`@thomasfosterau/effect-orm-planetscale` goes deeper into [PlanetScale Postgres](https://planetscale.com/docs/postgres) than a connection string: the roles you declare become the privileges of the credentials PlanetScale issues, branches are created and migrated from the declaration, reads reach replicas through the `Client`, and statements carry query tags for Insights. (Vitess/MySQL databases need a MySQL dialect effect-orm does not have yet.)
+
+Declare roles and grants with the schema (`Role` is in `@thomasfosterau/effect-orm-pg`, so it works on any Postgres):
+
+```ts
+import { Role } from "@thomasfosterau/effect-orm-pg";
+
+const reader = Role.make("app_reader"); // NOLOGIN group role
+const writer = Role.make("app_writer");
+
+const app = Database.make("app", {
+  users,
+  posts,
+  readAll: Role.grant(reader, ["SELECT"], [users, posts]),
+  writePosts: Role.grant(writer, ["SELECT", "INSERT", "UPDATE", "DELETE"], [posts]),
+  readCore: Role.grant(reader, ["SELECT"], core), // every table in a schema, now and later
+});
+```
+
+The migrator creates roles before their grants and revokes before it drops. A role never depends on a table, so recreating a table re-runs only its grants and the role keeps its members; changing a grant's privileges revokes and grants in place.
+
+Then issue PlanetScale credentials that hold exactly those roles, and connect with replicas:
+
+```ts
+import {
+  Api,
+  Branch,
+  Connection,
+  Credentials,
+  QueryTags,
+} from "@thomasfosterau/effect-orm-planetscale";
+
+yield * Branch.migrate({ database: "app", branch: "main" }, app);
+const creds =
+  yield *
+  Credentials.create(
+    { database: "app", branch: "main" },
+    { roles: [writer], ttl: "30 days" }, // a login role with none of PlanetScale's built-in privileges
+  );
+
+const DbLive = Db.layer({ app: Connection.config(creds, { replicas: true, pooled: true }) });
+const program = main.pipe(Effect.provide(QueryTags.layer({ app: "web" }))); // /*app='web'*/
+// Api.layerConfig: PLANETSCALE_ORGANIZATION and PLANETSCALE_SERVICE_TOKEN
+```
+
+| Module        | What it does                                                                                                                                   |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Api`         | Service-token client for branches (create, wait until ready, delete) and roles (create, delete), failing with `PlanetScaleError`               |
+| `Credentials` | `create` / `scoped` login roles granted declared roles; `admin`, short-lived credentials inheriting `postgres`; usernames and URLs per target  |
+| `Branch`      | `create` / `scoped` branches, `migrate` with the Postgres migrator, `preview`: a migrated branch with credentials, deleted with its scope      |
+| `Connection`  | `Db.layer` entries: the primary (PgBouncer on 6432 when `pooled`) and replicas (`\|replica` or stable `\|r-...` tokens, always direct on 5432) |
+| `QueryTags`   | SQLCommenter tags on every statement (`layer`, `tagged`), checked against PlanetScale's rules; optional W3C `traceparent`                      |
+| `Connector`   | how a connection is opened (`@effect/sql-pg` with verified TLS by default); replace it to tune the driver or in tests                          |
+
+PlanetScale Postgres has no deploy requests (they are Vitess only): a schema change is plain DDL, which `Branch.migrate` runs with the migrator on any branch.
+
 ## Typed JSON
 
 JSON columns are declared with a Schema, and the `Json` functions follow it: paths are checked and autocomplete, values written into a document are encoded with the schema at that path, and results decode with the sub-schema. The same calls render to Postgres `jsonb` and SQLite JSON1.
@@ -654,15 +712,17 @@ packages/core     @thomasfosterau/effect-orm: dialect-neutral, depends on effect
   src/MigrationFiles.ts migration folders: generate, check, baseline, custom
   src/Cli.ts          the effect-orm command and defineConfig
 packages/sqlite   @thomasfosterau/effect-orm-sqlite: SQLite columns, triggers, migrator, driver (@effect/sql-sqlite-node)
-packages/pg       @thomasfosterau/effect-orm-pg: Postgres columns, enum/domain types, functions, triggers, migrator
+packages/pg       @thomasfosterau/effect-orm-pg: Postgres columns, enum/domain types, functions, triggers, roles and grants, migrator
                   (tests run on PGlite; use @effect/sql-pg or any Postgres SqlClient in production)
 packages/alchemy  @thomasfosterau/effect-orm-alchemy: the EffectOrm.Schema resource (migration files) and
                   Postgres / D1 / LibSQL client bindings for Alchemy stacks
+packages/planetscale  @thomasfosterau/effect-orm-planetscale: PlanetScale Postgres credentials for declared
+                  roles, branches, replica routing and query tags
 packages/integration  one integration suite run against SQLite, PGlite and real Postgres;
                   bugs it found (now fixed) are in packages/integration/BUGS.md
 ```
 
-`pnpm run build` compiles the four library packages to `lib/`; [docs/releasing.md](docs/releasing.md) covers publishing them to npm.
+`pnpm run build` compiles the five library packages to `lib/`; [docs/releasing.md](docs/releasing.md) covers publishing them to npm.
 
 ## Design notes
 

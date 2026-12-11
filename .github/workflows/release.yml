@@ -1,6 +1,6 @@
 name: Release
 
-# Publishes the four library packages to npm at one shared version, through
+# Publishes the five library packages to npm at one shared version, through
 # npm trusted publishing: GitHub OIDC, no stored token. The repository is
 # private, so npm attaches no provenance attestation. See docs/releasing.md.
 
@@ -34,7 +34,7 @@ jobs:
     env:
       VERSION: ${{ inputs.version }}
       TAG: ${{ inputs.tag }}
-      PACKAGES: --filter ./packages/core --filter ./packages/pg --filter ./packages/sqlite --filter ./packages/alchemy
+      PACKAGES: --filter ./packages/core --filter ./packages/pg --filter ./packages/sqlite --filter ./packages/alchemy --filter ./packages/planetscale
     steps:
       - uses: actions/checkout@v4
         with:
