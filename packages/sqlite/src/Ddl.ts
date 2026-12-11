@@ -16,6 +16,9 @@ const actions = (fk: {
 
 export const columnDefinition = (col: Snapshot.ColumnSnapshot): string => {
   let line = `${quote(col.name)} ${col.type}`;
+  if (col.generated) {
+    line += ` GENERATED ALWAYS AS (${col.generated.expression}) ${col.generated.mode.toUpperCase()}`;
+  }
   if (col.primaryKey) line += " PRIMARY KEY";
   if (col.autoIncrement) line += " AUTOINCREMENT";
   if (col.notNull && !col.primaryKey) line += " NOT NULL";

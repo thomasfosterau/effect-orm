@@ -119,6 +119,21 @@ const blocks = core.view("blocks", (q) =>
 - Tables with the same name in different schemas can share a database. To join two of them in one query, alias one with `Table.alias`, because columns are qualified by table name.
 - SQLite has no schemas and refuses them.
 
+## Generated columns
+
+`.generatedAlwaysAs(expression, { mode })` makes a column the database computes (`STORED` by default, `"virtual"` on SQLite and Postgres 18+). It drops out of `Table.Insert`, `Table.Update`, `insertSchema` and `updateSchema`. A thunk can use the table's own columns; annotate its return type to break the cycle:
+
+```ts
+const docs = Table.make("docs", {
+  title: Column.text(),
+  search: Column.custom("tsvector", Schema.String).generatedAlwaysAs(
+    (): Expr<unknown, string> => sql`to_tsvector('english', ${docs.title})`,
+  ),
+});
+```
+
+When the expression changes, the migrator drops the column and adds it back, recomputed. A column that stops being generated keeps its values (`DROP EXPRESSION`).
+
 ## Indexes
 
 `Index.make(name, table, keys, options)` takes columns or expressions as keys. `Index.key(expr)` adds an operator class and ordering, and the options add `unique`, `where`, `using` and `with`:

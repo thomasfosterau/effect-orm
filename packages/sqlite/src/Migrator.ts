@@ -26,6 +26,7 @@ import type { TriggerDefinition } from "./Trigger.ts";
 
 /** Whether SQLite's `ADD COLUMN` can add this column in place. */
 const canAddInPlace = (col: Snapshot.ColumnSnapshot) =>
+  !col.generated &&
   !col.primaryKey &&
   !col.unique &&
   col.defaultSql === undefined &&
@@ -57,8 +58,9 @@ const alterTable = (
       c._tag === "AddColumn" || c._tag === "DropColumn" ? [c.column.name] : [],
     ),
   );
-  // Columns on both sides are copied; added columns take their default.
-  const copied = table.definition.columns.filter((c) => !skip.has(c.name));
+  // Columns on both sides are copied; added columns take their default, and
+  // generated columns are computed again.
+  const copied = table.definition.columns.filter((c) => !skip.has(c.name) && !c.generated);
   const temp = `__new_${table.name}`;
   const cols = copied.map((c) => quote(c.name)).join(", ");
   return {

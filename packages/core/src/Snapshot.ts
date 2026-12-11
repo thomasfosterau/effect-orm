@@ -10,7 +10,7 @@
 import * as Schema from "effect/Schema";
 import * as Constraint from "./Constraint.ts";
 import type * as Database from "./Database.ts";
-import { type Dialect, qualifiedName } from "./Dialect.ts";
+import { Compiler, type Dialect, qualifiedName } from "./Dialect.ts";
 import * as SchemaObject from "./SchemaObject.ts";
 import * as Table from "./Table.ts";
 import { isView } from "./View.ts";
@@ -29,6 +29,8 @@ export interface ColumnSnapshot {
   readonly default?: { readonly value: unknown };
   /** A SQL expression default. */
   readonly defaultSql?: string;
+  /** A generated column's expression, as SQL. */
+  readonly generated?: { readonly expression: string; readonly mode: "stored" | "virtual" };
   readonly references?: {
     readonly table: string;
     /** The referenced table's Postgres schema, if not the default one. */
@@ -71,7 +73,16 @@ export const isTable = (o: ObjectSnapshot): o is TableSnapshot => o.kind === "ta
 // From a declaration
 // ---------------------------------------------------------------------------
 
-const columnSnapshot = (col: Table.AnyColumn): ColumnSnapshot => {
+const generatedSql = (
+  generated: NonNullable<Table.AnyColumn["config"]["generated"]>,
+  dialect: Dialect,
+): string => {
+  const e =
+    typeof generated.expression === "function" ? generated.expression() : generated.expression;
+  return typeof e === "string" ? e : new Compiler(dialect, true).node(e.node, false);
+};
+
+const columnSnapshot = (col: Table.AnyColumn, dialect: Dialect): ColumnSnapshot => {
   const cfg = col.config;
   const ref = cfg.references?.();
   return {
@@ -86,6 +97,14 @@ const columnSnapshot = (col: Table.AnyColumn): ColumnSnapshot => {
       : {}),
     ...(cfg.defaultSql !== undefined ? { defaultSql: cfg.defaultSql } : {}),
     ...(ref ? { references: referenceSnapshot(ref, cfg.referenceOptions) } : {}),
+    ...(cfg.generated
+      ? {
+          generated: {
+            expression: generatedSql(cfg.generated, dialect),
+            mode: cfg.generated.mode,
+          },
+        }
+      : {}),
   };
 };
 
@@ -186,7 +205,7 @@ export const fromDatabase = (database: Database.AnyDatabase, dialect: Dialect): 
         ...(m.namespace !== undefined ? { namespace: m.namespace } : {}),
         dependsOn: [...deps],
         definition: {
-          columns: cols.map(columnSnapshot),
+          columns: cols.map((c) => columnSnapshot(c, dialect)),
           ...(constraints.length > 0 ? { constraints } : {}),
         } satisfies TableDefinition,
       };

@@ -13,6 +13,7 @@
  * familiar `integer()`, `text()`, `boolean()`, ... on top of it.
  */
 import * as Schema from "effect/Schema";
+import type { Expr } from "./Expr.ts";
 import type { JsonInfo } from "./Json.ts";
 
 /** A codec with no service requirements. */
@@ -60,6 +61,13 @@ export interface ColumnConfig {
   readonly dependsOn: ReadonlyArray<object>;
   /** Set for JSON columns: what the typed functions in `Json` need. */
   readonly json?: JsonInfo | undefined;
+  /** Set for generated columns. */
+  readonly generated?:
+    | {
+        readonly expression: string | Expr<unknown, any> | (() => Expr<unknown, any>);
+        readonly mode: "stored" | "virtual";
+      }
+    | undefined;
 }
 
 export class ColumnBuilder<
@@ -67,7 +75,9 @@ export class ColumnBuilder<
   out NotNull extends boolean = true,
   out HasDefault extends boolean = false,
   out PrimaryKey extends boolean = false,
+  out Generated extends boolean = false,
 > {
+  declare readonly _Generated: Generated;
   declare readonly _NotNull: NotNull;
   declare readonly _HasDefault: HasDefault;
   declare readonly _PrimaryKey: PrimaryKey;
@@ -79,48 +89,48 @@ export class ColumnBuilder<
 
   private with<N extends boolean, D extends boolean, P extends boolean>(
     patch: Partial<ColumnConfig>,
-  ): ColumnBuilder<S, N, D, P> {
+  ): ColumnBuilder<S, N, D, P, Generated> {
     return new ColumnBuilder(this.schema, { ...this.config, ...patch });
   }
 
   /** Override the database column name (defaults to the property key). */
-  named(name: string): ColumnBuilder<S, NotNull, HasDefault, PrimaryKey> {
+  named(name: string): ColumnBuilder<S, NotNull, HasDefault, PrimaryKey, Generated> {
     return this.with({ name });
   }
 
   /** Allow `NULL`: the column decodes to `T | null` and becomes optional on insert. */
-  nullable(): ColumnBuilder<S, false, HasDefault, PrimaryKey> {
+  nullable(): ColumnBuilder<S, false, HasDefault, PrimaryKey, Generated> {
     return this.with({
       notNull: false,
       json: this.config.json ? { ...this.config.json, nullable: true } : undefined,
     });
   }
 
-  primaryKey(): ColumnBuilder<S, NotNull, HasDefault, true> {
+  primaryKey(): ColumnBuilder<S, NotNull, HasDefault, true, Generated> {
     return this.with({ primaryKey: true });
   }
 
   /** `INTEGER PRIMARY KEY AUTOINCREMENT`; the column becomes optional on insert. */
-  autoIncrement(): ColumnBuilder<S, NotNull, true, true> {
+  autoIncrement(): ColumnBuilder<S, NotNull, true, true, Generated> {
     return this.with({ primaryKey: true, autoIncrement: true });
   }
 
-  unique(): ColumnBuilder<S, NotNull, HasDefault, PrimaryKey> {
+  unique(): ColumnBuilder<S, NotNull, HasDefault, PrimaryKey, Generated> {
     return this.with({ unique: true });
   }
 
   /** A typed default. It is encoded with the column's schema. */
-  default(value: S["Type"]): ColumnBuilder<S, NotNull, true, PrimaryKey> {
+  default(value: S["Type"]): ColumnBuilder<S, NotNull, true, PrimaryKey, Generated> {
     return this.with({ defaultValue: { value } });
   }
 
   /** A raw SQL default expression. */
-  defaultSql(expression: string): ColumnBuilder<S, NotNull, true, PrimaryKey> {
+  defaultSql(expression: string): ColumnBuilder<S, NotNull, true, PrimaryKey, Generated> {
     return this.with({ defaultSql: expression });
   }
 
   /** An application side default, evaluated per inserted row (like Drizzle's `$defaultFn`). */
-  defaultFn(fn: () => S["Type"]): ColumnBuilder<S, NotNull, true, PrimaryKey> {
+  defaultFn(fn: () => S["Type"]): ColumnBuilder<S, NotNull, true, PrimaryKey, Generated> {
     return this.with({ defaultFn: fn });
   }
 
@@ -132,12 +142,34 @@ export class ColumnBuilder<
   references(
     ref: () => ColumnRef<S["Type"]>,
     options?: ReferenceOptions,
-  ): ColumnBuilder<S, NotNull, HasDefault, PrimaryKey> {
+  ): ColumnBuilder<S, NotNull, HasDefault, PrimaryKey, Generated> {
     return this.with({ references: ref, referenceOptions: options });
+  }
+
+  /**
+   * A generated column: `GENERATED ALWAYS AS (expression) STORED`. The
+   * database computes it, so it is left out of inserts and updates. The
+   * expression may be a thunk, to use the table's own columns:
+   *
+   *     search: Column.custom("tsvector", Schema.String).generatedAlwaysAs(
+   *       // The annotation breaks the cycle between `docs` and its own column.
+   *       (): Expr<unknown, string> => sql`to_tsvector('english', ${docs.title})`,
+   *     )
+   *
+   * `mode: "virtual"` (computed on read) is for SQLite and Postgres 18+.
+   */
+  generatedAlwaysAs(
+    expression: string | Expr<unknown, any> | (() => Expr<unknown, any>),
+    options?: { readonly mode?: "stored" | "virtual" },
+  ): ColumnBuilder<S, NotNull, HasDefault, PrimaryKey, true> {
+    return new ColumnBuilder(this.schema, {
+      ...this.config,
+      generated: { expression, mode: options?.mode ?? "stored" },
+    });
   }
 }
 
-export type AnyColumnBuilder = ColumnBuilder<AnyCodec, boolean, boolean, boolean>;
+export type AnyColumnBuilder = ColumnBuilder<AnyCodec, boolean, boolean, boolean, boolean>;
 
 const base = (sqlType: string): ColumnConfig => ({
   sqlType,
