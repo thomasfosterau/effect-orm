@@ -51,7 +51,7 @@ import {
   type QueryError,
   ReadFromPrimary,
 } from "./Connection.ts";
-import { type Compiled, Compiler, type Dialect } from "./Dialect.ts";
+import { type Compiled, Compiler, type Dialect, quoteQualified } from "./Dialect.ts";
 import {
   type Aggregate,
   type AnyCodec,
@@ -215,10 +215,17 @@ const planSelection = (
 const renderFields = (c: Compiler, plan: Plan, qualify: boolean) =>
   plan.fields.map((f) => `${c.node(f.node, qualify)} AS ${c.quote(f.alias)}`).join(", ");
 
+/** The table's real, namespace-qualified name, for INSERT / UPDATE / DELETE. */
+const quoteTable = (c: Compiler, table: Table.AnyTable) => {
+  const m = Table.meta(table);
+  return quoteQualified(c.dialect, m.namespace, m.sqlName);
+};
+
 const renderTable = (c: Compiler, table: Table.AnyTable) => {
   const m = Table.meta(table);
   if (m.source) return c.node(m.source);
-  return m.sqlName === m.name ? c.quote(m.name) : `${c.quote(m.sqlName)} AS ${c.quote(m.name)}`;
+  const real = quoteQualified(c.dialect, m.namespace, m.sqlName);
+  return m.sqlName === m.name ? real : `${real} AS ${c.quote(m.name)}`;
 };
 
 const andAll = (c: Compiler, nodes: ReadonlyArray<Node>, qualify = true) =>
@@ -276,9 +283,8 @@ export const SourceKeys: unique symbol = Symbol.for("effect-orm/SourceKeys");
 const sourceKeys = (table: Table.AnyTable): ReadonlyArray<string> => {
   const keys = (table as { readonly [SourceKeys]?: ReadonlyArray<string> })[SourceKeys];
   if (keys) return keys;
-  const name = Table.meta(table).sqlName;
   // Table-valued functions (e.g. `Json.elements`) have no SQL name.
-  return name === "" ? [] : [name];
+  return Table.meta(table).sqlName === "" ? [] : [Table.qualifiedName(table)];
 };
 
 /** `pk = v` or `pk IN (v, ...)` with bound values, or a conjunction containing one. */
@@ -315,7 +321,7 @@ const pinnedIds = (pk: Table.AnyColumn, node: Node): ReadonlyArray<unknown> | un
 
 /** Keys a write invalidates: its table, and rows when `ids` names them. */
 const writeKeys = (table: Table.AnyTable, ids: ReadonlyArray<unknown> | undefined): Keys => {
-  const name = Table.meta(table).sqlName;
+  const name = Table.qualifiedName(table);
   return ids ? { [name]: ids } : [name];
 };
 
@@ -439,10 +445,7 @@ const compileSelect =
 const sourcesOf = (s: SelectState): ReadonlyArray<string> =>
   readsOf(
     s,
-    (t) => {
-      const name = Table.meta(t).sqlName;
-      return name === "" ? [] : [name];
-    },
+    (t) => (Table.meta(t).sqlName === "" ? [] : [Table.qualifiedName(t)]),
     subquerySources,
   );
 
@@ -930,8 +933,8 @@ const compileInsert =
     );
     let sql =
       columns.length === 0
-        ? `INSERT INTO ${c.quote(m.sqlName)} DEFAULT VALUES`
-        : `INSERT INTO ${c.quote(m.sqlName)} (${columns.map((col) => c.quote(col.name)).join(", ")}) VALUES ${values.join(", ")}`;
+        ? `INSERT INTO ${quoteQualified(dialect, m.namespace, m.sqlName)} DEFAULT VALUES`
+        : `INSERT INTO ${quoteQualified(dialect, m.namespace, m.sqlName)} (${columns.map((col) => c.quote(col.name)).join(", ")}) VALUES ${values.join(", ")}`;
     if (s.onConflict) {
       const target = s.onConflict.target.length
         ? ` (${s.onConflict.target.map((t) => c.quote(t)).join(", ")})`
@@ -1048,7 +1051,7 @@ const compileUpdate =
   (s: MutationState, returning: Plan | undefined) =>
   (dialect: Dialect): Compiled => {
     const c = new Compiler(dialect);
-    let sql = `UPDATE ${c.quote(Table.meta(s.table).sqlName)} SET ${renderSet(c, s.table, s.set)}`;
+    let sql = `UPDATE ${quoteTable(c, s.table)} SET ${renderSet(c, s.table, s.set)}`;
     if (s.where.length) sql += ` WHERE ${andAll(c, s.where, false)}`;
     if (returning) sql += ` RETURNING ${renderFields(c, returning, false)}`;
     return c.done(sql);
@@ -1128,7 +1131,7 @@ const compileDelete =
   (s: MutationState, returning: Plan | undefined) =>
   (dialect: Dialect): Compiled => {
     const c = new Compiler(dialect);
-    let sql = `DELETE FROM ${c.quote(Table.meta(s.table).sqlName)}`;
+    let sql = `DELETE FROM ${quoteTable(c, s.table)}`;
     if (s.where.length) sql += ` WHERE ${andAll(c, s.where, false)}`;
     if (returning) sql += ` RETURNING ${renderFields(c, returning, false)}`;
     return c.done(sql);

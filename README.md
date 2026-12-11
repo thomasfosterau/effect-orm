@@ -96,6 +96,80 @@ yield * db.databases.app.transaction(effect); // per-database operations
 - **Bound.** Queries carry their connection, so their type is `Effect<Rows, QueryError, never>`. Wrap the client in a `Context.Service` to share it.
 - **With a single database,** the client is also that database's client: `db.sql` is the raw `effect/sql` client, and `db.transaction(effect)` is `withTransaction`, so nested calls become savepoints.
 
+## Postgres schemas
+
+Tables, views, enums, domains and functions can live in a Postgres schema other than `public`:
+
+```ts
+import { PgSchema } from "@thomasfosterau/effect-orm-pg";
+
+const core = PgSchema.make("core");
+const nodeKind = core.enum("node_kind", ["block", "inline"]);
+const nodes = core.table("nodes", {
+  id: Column.integer().primaryKey(),
+  kind: Column.enumOf(nodeKind),
+});
+const blocks = core.view("blocks", (q) =>
+  q.select({ id: nodes.id }).from(nodes).where(eq(nodes.kind, "block")),
+);
+```
+
+- Queries and DDL qualify every name (`"core"."nodes"`). Indexes and triggers live in their table's schema.
+- The migrator creates a schema before anything in it, declared on the database or not. Declaring it (`Database.make("app", { core, nodes })`) also creates it while it is empty. A schema nothing uses any more is dropped, without `CASCADE`.
+- Tables with the same name in different schemas can share a database. To join two of them in one query, alias one with `Table.alias`, because columns are qualified by table name.
+- SQLite has no schemas and refuses them.
+
+## Generated columns
+
+`.generatedAlwaysAs(expression, { mode })` makes a column the database computes (`STORED` by default, `"virtual"` on SQLite and Postgres 18+). It drops out of `Table.Insert`, `Table.Update`, `insertSchema` and `updateSchema`. A thunk can use the table's own columns; annotate its return type to break the cycle:
+
+```ts
+const docs = Table.make("docs", {
+  title: Column.text(),
+  search: Column.custom("tsvector", Schema.String).generatedAlwaysAs(
+    (): Expr<unknown, string> => sql`to_tsvector('english', ${docs.title})`,
+  ),
+});
+```
+
+When the expression changes, the migrator drops the column and adds it back, recomputed. A column that stops being generated keeps its values (`DROP EXPRESSION`).
+
+## Array columns
+
+`.array()` makes a Postgres array of any column type; call it again for more dimensions. `arrayContains` (`@>`), `arrayContained` (`<@`) and `arrayOverlaps` (`&&`) compare an array column with another array. SQLite has no arrays and refuses them.
+
+```ts
+const plants = Table.make("plants", {
+  id: Column.integer().primaryKey(),
+  synonyms: Column.text().array().default([]),
+  grid: Column.integer().array().array().nullable(),
+});
+
+db.select()
+  .from(plants)
+  .where(arrayOverlaps(plants.synonyms, ["basil", "tulsi"]));
+```
+
+## Indexes
+
+`Index.make(name, table, keys, options)` takes columns or expressions as keys. `Index.key(expr)` adds an operator class and ordering, and the options add `unique`, `where`, `using` and `with`:
+
+```ts
+Index.make("posts_recent_idx", posts, [Index.key(posts.createdAt).desc().nullsLast()]);
+Index.make("nodes_title_trgm_idx", nodes, [Index.key(nodes.title).op("gin_trgm_ops")], {
+  using: "gin",
+});
+Index.make("nodes_embedding_idx", nodes, [Index.key(nodes.embedding).op("vector_cosine_ops")], {
+  using: "hnsw",
+  with: { m: 16, ef_construction: 64 },
+});
+Index.make("works_search_idx", works, [sql`to_tsvector('english', ${works.title})`], {
+  using: "gin",
+});
+```
+
+Expression keys are written in parentheses. `using`, `with` and operator classes are Postgres only. Materialized views (`MaterializedView.make`, typed like `View.make`) take indexes too, and are recreated with them when a table they read changes. `MaterializedView.refresh(view, { concurrently })` refreshes one.
+
 ## Constraints
 
 Columns take `.primaryKey()`, `.unique()` and `.references(() => col, { onDelete, onUpdate, name })`. Everything else goes in `Table.make`'s third argument, which returns the table's constraints:
@@ -158,7 +232,9 @@ It handles these kinds of object:
 | -------------------------------------------------- | ------------------------------------ | ------------------------------ | ----------------------- |
 | Tables                                             | `Table.make`                         | yes                            | yes                     |
 | Views, typed from a query                          | `View.make`                          | yes                            | yes                     |
-| Indexes, including unique and partial              | `Index.make`                         | yes                            | yes                     |
+| Materialized views, with `refresh`                 | `MaterializedView.make`              | –                              | yes                     |
+| Indexes: unique, partial, expressions, ordering    | `Index.make`, `Index.key`            | yes                            | yes                     |
+| Index methods, operator classes, `WITH`            | `Index.make(..., { using, with })`   | –                              | yes                     |
 | Triggers                                           | `Trigger.make`                       | statements in the trigger body | runs a trigger function |
 | Functions, including trigger functions             | `Function.make` / `.trigger`         | –                              | yes                     |
 | Enum types                                         | `Type.enum`                          | –                              | yes                     |

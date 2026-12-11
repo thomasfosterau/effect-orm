@@ -82,10 +82,10 @@ export const make = <const Name extends string, const O extends Objects>(
         throw new Error(`Database "${name}": declare "${m.sqlName}", not its alias "${m.name}"`);
       }
       tables[key] = object;
-      id = `relation:${m.sqlName}`;
+      id = `relation:${Table.qualifiedName(object)}`;
     } else if (SchemaObject.isSchemaObject(object)) {
       const o = SchemaObject.get(object);
-      id = `${o.kind}:${o.name}`;
+      id = `${o.kind}:${o.namespace === undefined ? o.name : `${o.namespace}.${o.name}`}`;
     } else {
       throw new Error(`Database "${name}": "${key}" is not a table or schema object`);
     }

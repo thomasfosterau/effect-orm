@@ -15,7 +15,13 @@ const actions = (fk: {
   `${fk.onDelete ? ` ON DELETE ${fk.onDelete.toUpperCase()}` : ""}${fk.onUpdate ? ` ON UPDATE ${fk.onUpdate.toUpperCase()}` : ""}`;
 
 export const columnDefinition = (col: Snapshot.ColumnSnapshot): string => {
+  if (col.type.endsWith("[]")) {
+    return Migration.unsupported(`SQLite has no array columns (${col.name} ${col.type})`);
+  }
   let line = `${quote(col.name)} ${col.type}`;
+  if (col.generated) {
+    line += ` GENERATED ALWAYS AS (${col.generated.expression}) ${col.generated.mode.toUpperCase()}`;
+  }
   if (col.primaryKey) line += " PRIMARY KEY";
   if (col.autoIncrement) line += " AUTOINCREMENT";
   if (col.notNull && !col.primaryKey) line += " NOT NULL";
