@@ -6,6 +6,7 @@ import { crud } from "./crud.ts";
 import { errors } from "./errors.ts";
 import { fragments } from "./fragments.ts";
 import { joins } from "./joins.ts";
+import { relations } from "./relations.ts";
 import { resolver } from "./resolver.ts";
 import { locking } from "./locking.ts";
 import { json } from "./json.ts";
@@ -41,6 +42,7 @@ export const suites: ReadonlyArray<(h: Harness) => void> = [
   tracing,
   client,
   resolver,
+  relations,
   repository,
   migrations,
   reactivity,
