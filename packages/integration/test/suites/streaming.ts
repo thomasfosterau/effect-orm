@@ -34,7 +34,7 @@ const collect = <A, E, R>(stream: Stream.Stream<A, E, R>) =>
 
 export const streaming = (h: Harness) => {
   const { test, seeded } = fixture(h);
-  const native = h.name !== "sqlite";
+  const native = h.dialect.name === "postgres";
 
   describe("streaming selects", () => {
     seeded("streams the same decoded rows as the query", (db, s) =>

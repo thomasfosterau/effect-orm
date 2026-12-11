@@ -128,12 +128,16 @@ END`,
         expect(err._tag).toBe("SqlError");
       }));
 
-    test("varchar(n) lengths are enforced by the database", (db) =>
+    test("varchar(n) lengths are checked on encode, and by the database", (db) =>
       Effect.gen(function* () {
         const err = yield* failure(
           db.insert(tickets).values({ code: "TOO-LONG-CODE", reporter: "a@x.io" }),
         );
-        expect(err._tag).toBe("SqlError");
+        expect(err._tag).toBe("EncodeError");
+        const raw = yield* failure(
+          rawQuery(`INSERT INTO tickets (code, reporter) VALUES ('TOO-LONG-CODE', 'a@x.io')`),
+        );
+        expect(raw._tag).toBe("SqlError");
       }));
 
     test("trigger functions run on update", (db) =>

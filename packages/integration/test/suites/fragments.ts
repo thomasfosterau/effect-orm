@@ -75,8 +75,9 @@ export const fragments = (h: Harness) => {
           .where(eq(s.users.name, "Bob"))
           .returning({ age: s.users.age })
           .toFragment();
-        const rows = yield* sql<{ age: number }>`${update}`;
-        expect(rows).toEqual([{ age: 26 }]);
+        // Raw driver rows: a bigint under SafeIntegers.
+        const rows = yield* sql<{ age: number | bigint }>`${update}`;
+        expect(rows.map((r) => Number(r.age))).toEqual([26]);
       }),
     );
 

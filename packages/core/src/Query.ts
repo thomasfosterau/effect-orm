@@ -267,7 +267,8 @@ export class ReturningQuery<Row> extends Effectable.Class<ReadonlyArray<Row>, Qu
     private readonly target: Target,
     private readonly compileWith: (plan: Plan) => (dialect: Dialect) => Compiled,
     private readonly makePlan: (aliasFor?: (path: ReadonlyArray<string>) => string) => Plan,
-    private readonly keys: Keys,
+    /** Static keys, or keys computed from the returned rows. */
+    private readonly keys: Keys | ((rows: ReadonlyArray<unknown>) => Keys),
   ) {
     super();
   }
@@ -275,7 +276,8 @@ export class ReturningQuery<Row> extends Effectable.Class<ReadonlyArray<Row>, Qu
     const plan = this.makePlan();
     return Effect.tap(
       executeDecoded(this.conn, this.target, this.compileWith(plan), plan.prepare, plan.schema),
-      invalidate(this.conn, this.keys),
+      (rows) =>
+        invalidate(this.conn, typeof this.keys === "function" ? this.keys(rows) : this.keys),
     );
   }
   toSQL(dialect: Dialect = this.conn.dialect): SqlPreview {
@@ -297,7 +299,7 @@ export class ReturningQuery<Row> extends Effectable.Class<ReadonlyArray<Row>, Qu
       conn: this.conn,
       compiled: this.compileWith(plan)(this.conn.dialect),
       decode: decodeRows(plan.prepare, plan.schema),
-      keys: this.keys,
+      keys: this.keys as BatchStep<unknown>["keys"],
     };
   }
 }
@@ -312,6 +314,23 @@ const returningPlan =
   (table: Table.AnyTable, selection?: Record<string, AnyExpr>) =>
   (aliasFor?: (path: ReadonlyArray<string>) => string) =>
     planSelection(selection ?? Table.meta(table).columns, new Set(), aliasFor);
+
+/**
+ * The keys a `RETURNING` write invalidates. When the write did not pin its
+ * rows' ids (an insert with a generated key, an update by another column)
+ * but returns whole rows, the returned primary keys name the rows, so
+ * row-level listeners (`["users:1"]`) hear about it too.
+ */
+const returningKeys =
+  (table: Table.AnyTable, keys: Keys, selection: Record<string, AnyExpr> | undefined) =>
+  (rows: ReadonlyArray<unknown>): Keys => {
+    const pk = Table.primaryKey(table);
+    if (!Array.isArray(keys) || selection !== undefined || !pk) return keys;
+    return writeKeys(
+      table,
+      rows.map((r) => (r as Record<string, unknown>)[pk.key]),
+    );
+  };
 
 // ---------------------------------------------------------------------------
 // Reactivity keys
@@ -674,7 +693,7 @@ export class SelectQuery<
     ...terms: ReadonlyArray<
       OrderTerm<(keyof TM & string) | Outer> | Expr<unknown, (keyof TM & string) | Outer>
     >
-  ): SelectQuery<Sel, TM, Nullable, Joined, DB, Outer> {
+  ): this {
     const order = terms.map((t) =>
       isExpr(t)
         ? { node: t.node, direction: "ASC" as const }
@@ -683,23 +702,19 @@ export class SelectQuery<
     return this.with({ orderBy: [...this.state.orderBy, ...order] });
   }
 
-  groupBy(
-    ...exprs: ReadonlyArray<Expr<unknown, (keyof TM & string) | Outer>>
-  ): SelectQuery<Sel, TM, Nullable, Joined, DB, Outer> {
+  groupBy(...exprs: ReadonlyArray<Expr<unknown, (keyof TM & string) | Outer>>): this {
     return this.with({ groupBy: [...this.state.groupBy, ...exprs.map((e) => e.node)] });
   }
 
-  having(
-    predicate: Predicate<(keyof TM & string) | Outer>,
-  ): SelectQuery<Sel, TM, Nullable, Joined, DB, Outer> {
+  having(predicate: Predicate<(keyof TM & string) | Outer>): this {
     return this.with({ having: [...this.state.having, predicate.node] });
   }
 
-  limit(n: number): SelectQuery<Sel, TM, Nullable, Joined, DB, Outer> {
+  limit(n: number): this {
     return this.with({ limit: n });
   }
 
-  offset(n: number): SelectQuery<Sel, TM, Nullable, Joined, DB, Outer> {
+  offset(n: number): this {
     return this.with({ offset: n });
   }
 
@@ -1062,6 +1077,26 @@ const streamPages = (
   );
 };
 
+/**
+ * Any select query, for helpers that work on queries generically. Clauses
+ * that keep the query's shape (`where`, `orderBy`, `groupBy`, `having`,
+ * `limit`, `offset`) return the same type, so a helper keeps its caller's
+ * row type:
+ *
+ *     const page = <Q extends Query.AnySelect>(query: Q, n: number, size: number): Q =>
+ *       query.limit(size).offset(n * size)
+ */
+export type AnySelect = SelectQuery<any, any, any, any, any>;
+
+/** The row type of a select query (or any query that returns rows). */
+export type Row<Q> = Q extends { asEffect(): Effect.Effect<ReadonlyArray<infer R>, any, any> }
+  ? R
+  : never;
+
+/** The table names a select query reads: what its `where` and `orderBy` accept. */
+export type Sources<Q> =
+  Q extends SelectQuery<any, infer TM, any, any, any> ? keyof TM & string : never;
+
 export interface ViewDefinition {
   readonly sql: (dialect: Dialect) => string;
   readonly columns: Record<string, AnyCodec>;
@@ -1251,7 +1286,7 @@ export class InsertQuery<T extends Table.AnyTable> extends Effectable.Class<
       mutationTarget("INSERT", this.state.table),
       (plan) => compileInsert(this.state, plan),
       returningPlan(this.state.table, selection),
-      insertKeys(this.state),
+      returningKeys(this.state.table, insertKeys(this.state), selection),
     );
   }
 
@@ -1359,7 +1394,7 @@ export class UpdateQuery<T extends Table.AnyTable> extends Effectable.Class<
       mutationTarget("UPDATE", this.state.table),
       (plan) => compileUpdate(this.state, plan),
       returningPlan(this.state.table, selection),
-      mutationKeys(this.state),
+      returningKeys(this.state.table, mutationKeys(this.state), selection),
     );
   }
   asEffect(): Effect.Effect<void, SqlError | EncodeError, never> {
@@ -1458,7 +1493,7 @@ export class DeleteQuery<T extends Table.AnyTable> extends Effectable.Class<
       mutationTarget("DELETE", this.state.table),
       (plan) => compileDelete(this.state, plan),
       returningPlan(this.state.table, selection),
-      mutationKeys(this.state),
+      returningKeys(this.state.table, mutationKeys(this.state), selection),
     );
   }
   asEffect(): Effect.Effect<void, SqlError | EncodeError, never> {
