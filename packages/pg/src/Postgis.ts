@@ -103,13 +103,15 @@ export const geometry = (
       ? "geometry"
       : `geometry(${subtype}${srid === undefined ? "" : `, ${srid}`})`,
     Geometry,
+    // Drivers that read binary (@effect/sql-pg) can't decode geometry; its text is hex EWKB.
+    { readAs: "text" },
   );
 
 /** A `geometry(Point, srid)` column, decoded as `{ x, y }`. */
 export const point = (
   srid = 4326,
 ): ColumnBuilder<Requirement.With<Schema.Codec<Point, string>, "postgis">> =>
-  extension.type(`geometry(Point, ${srid})`, pointCodec(srid));
+  extension.type(`geometry(Point, ${srid})`, pointCodec(srid), { readAs: "text" });
 
 // ---------------------------------------------------------------------------
 // Functions
@@ -168,14 +170,14 @@ export const distance = <A extends Operand<string>, B extends Operand<string>>(
   make(call("ST_Distance", pairNodes(a, b)), Schema.NullOr(SqlNumber));
 
 /** `ST_SetSRID(ST_MakePoint(x, y), srid)`: a point, as a value to compare with. */
-export const makePoint = (x: number, y: number, srid = 4326): Expr<Point> =>
-  make(
-    call("ST_SetSRID", [
-      call("ST_MakePoint", [param(x, Schema.Number), param(y, Schema.Number)]),
-      param(srid, Schema.Number),
-    ]),
-    pointCodec(srid),
-  );
+export const makePoint = (x: number, y: number, srid = 4326): Expr<Point> => {
+  const node = call("ST_SetSRID", [
+    call("ST_MakePoint", [param(x, Schema.Number), param(y, Schema.Number)]),
+    param(srid, Schema.Number),
+  ]);
+  // Selected as text (hex EWKB), which every driver can read.
+  return { ...make<Point>(node, pointCodec(srid)), selectNode: raw("CAST(", node, " AS text)") };
+};
 
 /** `ST_AsText(g)`: the geometry as WKT. */
 export const asText = <A extends Operand<string>>(

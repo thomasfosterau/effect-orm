@@ -51,6 +51,12 @@ export const postgresPostgis = (h: Harness) => {
           .where(Postgis.dwithin(places.at, Postgis.makePoint(144.9631, -37.8136), 0))
           .one();
         expect(far.d).toBeGreaterThan(7);
+        const made = yield* db
+          .select({ p: Postgis.makePoint(1.5, 2.5) })
+          .from(places)
+          .limit(1)
+          .one();
+        expect(made.p).toEqual({ x: 1.5, y: 2.5 });
       }),
     );
   });
