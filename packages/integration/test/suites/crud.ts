@@ -3,8 +3,19 @@
  */
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { describe, expect } from "vite-plus/test";
-import { asc, count, eq, excluded, gt, inArray, sql } from "@thomasfosterau/effect-orm";
+import {
+  asc,
+  count,
+  Database,
+  eq,
+  excluded,
+  gt,
+  inArray,
+  sql,
+  Table,
+} from "@thomasfosterau/effect-orm";
 import * as Schema from "effect/Schema";
 import { type Harness, rawQuery } from "../harness.ts";
 import { fixture } from "../schema.ts";
@@ -340,6 +351,35 @@ export const crud = (h: Harness) => {
         expect(result).toBeUndefined();
         expect(yield* rawQuery(`SELECT count(*) AS n FROM users`)).toHaveLength(1);
         expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 4 });
+      }),
+    );
+  });
+
+  describe("tables and columns by name", () => {
+    seeded("an adapter that knows only names reads and writes rows", (db, s) =>
+      Effect.gen(function* () {
+        const table = (name: string) => Option.getOrThrow(Database.table(s.app, name));
+        const column = (t: Table.AnyTable, name: string) =>
+          Option.getOrThrow(Table.column(t, name));
+        const users = table("users");
+        // By key or by SQL name.
+        expect(column(users, "isAdmin")).toBe(column(users, "is_admin"));
+        expect(Option.isNone(Database.table(s.app, "nope"))).toBe(true);
+        expect(Option.isNone(Table.column(users, "nope"))).toBe(true);
+
+        const fields: Record<string, unknown> = { name: "Eve", email: "eve@example.com" };
+        const [eve] = yield* db.insert(users).values(fields).returning();
+        expect(eve).toMatchObject({ name: "Eve", isAdmin: false });
+        yield* db
+          .update(users)
+          .set({ bio: "new" } as Record<string, unknown>)
+          .where(eq(column(users, "email"), "eve@example.com"));
+        const row = yield* db
+          .select({ bio: column(users, "bio") })
+          .from(users)
+          .where(eq(column(users, "name"), "Eve"))
+          .one();
+        expect(row).toEqual({ bio: "new" });
       }),
     );
   });
