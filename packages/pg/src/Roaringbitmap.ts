@@ -1,0 +1,386 @@
+/**
+ * pg_roaringbitmap: compressed bitmaps of 32-bit integers, for fast set
+ * operations (audiences, tags, permissions, funnels) and their counts.
+ *
+ *     const segments = Table.make("segments", {
+ *       id: Column.integer().autoIncrement(),
+ *       members: Roaringbitmap.roaringbitmap(),
+ *     })
+ *     const app = Database.make("app", Roaringbitmap.extension, segments)
+ *
+ *     yield* db.insert(segments).values({ members: [1, 2, 3] })
+ *     db.select({ n: Roaringbitmap.cardinality(segments.members) })
+ *       .from(segments)
+ *       .where(Roaringbitmap.contains(segments.members, userId))
+ *     db.select({ everyone: Roaringbitmap.orAgg(segments.members) }).from(segments)
+ *
+ * Bitmaps decode as arrays of integers in the bitmap's order (unsigned:
+ * negative numbers sort after positive ones), whichever output format the
+ * server is set to (`roaringbitmap.output_format`).
+ */
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as SchemaIssue from "effect/SchemaIssue";
+import * as SchemaTransformation from "effect/SchemaTransformation";
+import type { Dialect, Requirement } from "@thomasfosterau/effect-orm";
+import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
+import type { ColumnBuilder } from "@thomasfosterau/effect-orm/Column";
+import {
+  type Aggregate,
+  type Expr,
+  isExpr,
+  make,
+  type Node,
+  param,
+  raw,
+  SqlBoolean,
+  SqlInt,
+  SqlNumber,
+} from "@thomasfosterau/effect-orm/Expr";
+import * as Extension from "./Extension.ts";
+
+/** The `roaringbitmap` extension. */
+export const extension: Extension.Extension<"roaringbitmap"> = Extension.make("roaringbitmap");
+
+// ---------------------------------------------------------------------------
+// Codec
+// ---------------------------------------------------------------------------
+
+const SERIAL_COOKIE_NO_RUN = 12346;
+const SERIAL_COOKIE = 12347;
+
+/** Decode Roaring's portable serialization (what `bytea` output holds). */
+export const deserialize = (bytes: Uint8Array): Array<number> | undefined => {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (bytes.length < 4) return bytes.length === 0 ? [] : undefined;
+  let pos = 0;
+  const u16 = () => {
+    const v = view.getUint16(pos, true);
+    pos += 2;
+    return v;
+  };
+  const u32 = () => {
+    const v = view.getUint32(pos, true);
+    pos += 4;
+    return v;
+  };
+  const cookie = u32();
+  let size: number;
+  let runs: Uint8Array | undefined;
+  if ((cookie & 0xffff) === SERIAL_COOKIE) {
+    size = (cookie >>> 16) + 1;
+    const n = Math.ceil(size / 8);
+    runs = bytes.subarray(pos, pos + n);
+    pos += n;
+  } else if (cookie === SERIAL_COOKIE_NO_RUN) {
+    size = u32();
+  } else return undefined;
+  const keys: Array<number> = [];
+  const cards: Array<number> = [];
+  for (let i = 0; i < size; i++) {
+    keys.push(u16());
+    cards.push(u16() + 1);
+  }
+  if (runs === undefined || size >= 4) pos += 4 * size; // offsets
+  const out: Array<number> = [];
+  const push = (key: number, low: number) => out.push(((key << 16) | low) >> 0);
+  for (let i = 0; i < size; i++) {
+    const key = keys[i]!;
+    const isRun = runs !== undefined && ((runs[i >> 3]! >> (i & 7)) & 1) === 1;
+    if (isRun) {
+      const n = u16();
+      for (let r = 0; r < n; r++) {
+        const start = u16();
+        const length = u16();
+        for (let v = start; v <= start + length; v++) push(key, v);
+      }
+    } else if (cards[i]! <= 4096) {
+      for (let j = 0; j < cards[i]!; j++) push(key, u16());
+    } else {
+      for (let w = 0; w < 1024; w++) {
+        const word = view.getBigUint64(pos, true);
+        pos += 8;
+        if (word === 0n) continue;
+        for (let b = 0; b < 64; b++) if ((word >> BigInt(b)) & 1n) push(key, w * 64 + b);
+      }
+    }
+  }
+  return out;
+};
+
+const fromHex = (hex: string): Uint8Array => {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++)
+    bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  return bytes;
+};
+
+const parse = (text: string): Array<number> | undefined => {
+  const t = text.trim();
+  if (t.startsWith("\\x")) {
+    const hex = t.slice(2);
+    return /^[0-9a-fA-F]*$/.test(hex) && hex.length % 2 === 0
+      ? deserialize(fromHex(hex))
+      : undefined;
+  }
+  if (t.startsWith("{") && t.endsWith("}")) {
+    const inner = t.slice(1, -1).trim();
+    if (inner === "") return [];
+    const values = inner.split(",").map((v) => Number(v.trim()));
+    return values.every(Number.isInteger) ? values : undefined;
+  }
+  return undefined;
+};
+
+/** A bitmap as its text: `{1,2,3}`, or the hex `bytea` form the server prints by default. */
+export const codec: Schema.Codec<ReadonlyArray<number>, string> = Schema.String.pipe(
+  Schema.decodeTo(
+    Schema.Array(Schema.Int),
+    SchemaTransformation.transformEffect<ReadonlyArray<number>, string>({
+      decode: (text) => {
+        const values = parse(text);
+        return values
+          ? Effect.succeed(values)
+          : Effect.fail(
+              new SchemaIssue.InvalidValue({ message: "Expected a roaringbitmap" }, text),
+            );
+      },
+      // 32-bit unsigned values are written as the int4 that has their bits.
+      encode: (values) => Effect.succeed(`{${values.map((v) => v >> 0).join(",")}}`),
+    }),
+  ),
+);
+
+/** A `roaringbitmap` column, decoded as an array of integers. */
+export const roaringbitmap = (): ColumnBuilder<
+  Dialect.With<Requirement.With<typeof codec, "roaringbitmap">, "postgres">
+> => extension.type("roaringbitmap", codec, { readAs: "text" });
+
+// ---------------------------------------------------------------------------
+// Functions and operators
+// ---------------------------------------------------------------------------
+
+type Bitmap = ReadonlyArray<number>;
+type TablesOf<A> = A extends Expr<any, infer L> ? L : never;
+type TypeOf<A> = A extends Expr<infer T, any> ? T : A;
+type NullIf<Inputs, T> = null extends Inputs ? T | null : T;
+
+/** A bitmap argument: an expression, or integers bound as a `roaringbitmap`. */
+export type BitmapArg<L extends string> = Expr<Bitmap | null, L> | Bitmap;
+/** An integer argument: an expression, or a number. */
+export type IntArg<L extends string> = Expr<number | null, L> | number;
+
+const bitmapNode = (b: BitmapArg<string>): Node =>
+  isExpr(b) ? b.node : raw(param(b, codec), "::roaringbitmap");
+
+const intNode = (n: IntArg<string>): Node =>
+  isExpr(n) ? n.node : raw(param(n, Schema.Number), "::integer");
+
+const call = (name: string, args: ReadonlyArray<Node>): Node => {
+  const parts: Array<string | Node> = [`${name}(`];
+  args.forEach((a, i) => parts.push(...(i ? [", ", a] : [a])));
+  return raw(...parts, ")");
+};
+
+/** A bitmap-valued expression, selected as text for the codec. */
+const bitmap = <T, L extends string>(node: Node, propagatesNull = true): Expr<T, L> => ({
+  ...make<T, L>(node, Schema.NullOr(codec), propagatesNull),
+  selectNode: raw("CAST(", node, " AS text)"),
+});
+
+type SetOp = <A extends BitmapArg<string>, B extends BitmapArg<string>>(
+  a: A,
+  b: B,
+) => Expr<NullIf<TypeOf<A> | TypeOf<B>, Bitmap>, TablesOf<A> | TablesOf<B> | PostgresOnly>;
+
+const setOp =
+  (op: string): SetOp =>
+  (a, b) =>
+    bitmap(raw("(", bitmapNode(a), ` ${op} `, bitmapNode(b), ")"));
+
+/** `a | b`: the union. */
+export const or: SetOp = setOp("|");
+/** `a & b`: the intersection. */
+export const and: SetOp = setOp("&");
+/** `a # b`: the symmetric difference. */
+export const xor: SetOp = setOp("#");
+/** `a - b`: the members of `a` not in `b`. */
+export const andNot: SetOp = setOp("-");
+
+/** `rb_build(array)`: a bitmap of an integer array expression or of numbers. */
+export const build = <A extends Expr<ReadonlyArray<number> | null, string> | ReadonlyArray<number>>(
+  values: A,
+): Expr<NullIf<TypeOf<A>, Bitmap>, TablesOf<A> | PostgresOnly> =>
+  bitmap(isExpr(values) ? call("rb_build", [values.node]) : bitmapNode(values));
+
+/** `b | n`: the bitmap with `n` added. */
+export const add = <B extends BitmapArg<string>, N extends IntArg<string>>(
+  b: B,
+  n: N,
+): Expr<NullIf<TypeOf<B> | TypeOf<N>, Bitmap>, TablesOf<B> | TablesOf<N> | PostgresOnly> =>
+  bitmap(raw("(", bitmapNode(b), " | ", intNode(n), ")"));
+
+/** `b - n`: the bitmap without `n`. */
+export const remove = <B extends BitmapArg<string>, N extends IntArg<string>>(
+  b: B,
+  n: N,
+): Expr<NullIf<TypeOf<B> | TypeOf<N>, Bitmap>, TablesOf<B> | TablesOf<N> | PostgresOnly> =>
+  bitmap(raw("(", bitmapNode(b), " - ", intNode(n), ")"));
+
+type Test<X> = <B extends BitmapArg<string>, O extends X>(
+  b: B,
+  other: O,
+) => Expr<NullIf<TypeOf<B> | TypeOf<O>, boolean>, TablesOf<B> | TablesOf<O> | PostgresOnly>;
+
+const otherNode = (o: IntArg<string> | BitmapArg<string>): Node =>
+  typeof o === "number"
+    ? intNode(o)
+    : Array.isArray(o)
+      ? bitmapNode(o as Bitmap)
+      : (o as Expr<unknown, string>).node;
+
+/** `b @> x`: whether `b` holds the integer `x`, or every member of the bitmap `x`. */
+export const contains: Test<IntArg<string> | BitmapArg<string>> = (b, other) =>
+  make(raw("(", bitmapNode(b), " @> ", otherNode(other), ")"), SqlBoolean);
+
+/** `b <@ x`: whether every member of `b` is in the bitmap `x`. */
+export const containedBy: Test<BitmapArg<string>> = (b, other) =>
+  make(raw("(", bitmapNode(b), " <@ ", bitmapNode(other), ")"), SqlBoolean);
+
+/** `a && b`: whether the bitmaps share a member. */
+export const intersects: Test<BitmapArg<string>> = (b, other) =>
+  make(raw("(", bitmapNode(b), " && ", bitmapNode(other), ")"), SqlBoolean);
+
+type Unary<T> = <B extends BitmapArg<string>>(
+  b: B,
+) => Expr<NullIf<TypeOf<B>, T>, TablesOf<B> | PostgresOnly>;
+
+const count =
+  (name: string): Unary<number> =>
+  (b) =>
+    make(call(name, [bitmapNode(b)]), Schema.NullOr(SqlNumber));
+
+/** `rb_cardinality(b)`: the number of members. */
+export const cardinality: Unary<number> = count("rb_cardinality");
+/** `rb_min(b)`: the smallest member (in unsigned order), or NULL. */
+export const min = <B extends BitmapArg<string>>(
+  b: B,
+): Expr<number | null, TablesOf<B> | PostgresOnly> =>
+  make(call("rb_min", [bitmapNode(b)]), Schema.NullOr(SqlInt));
+/** `rb_max(b)`: the largest member (in unsigned order), or NULL. */
+export const max = <B extends BitmapArg<string>>(
+  b: B,
+): Expr<number | null, TablesOf<B> | PostgresOnly> =>
+  make(call("rb_max", [bitmapNode(b)]), Schema.NullOr(SqlInt));
+/** `rb_is_empty(b)`. */
+export const isEmpty: Unary<boolean> = (b) =>
+  make(call("rb_is_empty", [bitmapNode(b)]), SqlBoolean);
+
+/** `rb_to_array(b)`: the members as an integer array. */
+export const toArray: Unary<ReadonlyArray<number>> = (b) =>
+  make(call("rb_to_array", [bitmapNode(b)]), Schema.NullOr(Schema.Array(SqlInt)));
+
+type PairCount = <A extends BitmapArg<string>, B extends BitmapArg<string>>(
+  a: A,
+  b: B,
+) => Expr<NullIf<TypeOf<A> | TypeOf<B>, number>, TablesOf<A> | TablesOf<B> | PostgresOnly>;
+
+const pairCount =
+  (name: string): PairCount =>
+  (a, b) =>
+    make(call(name, [bitmapNode(a), bitmapNode(b)]), Schema.NullOr(SqlNumber));
+
+/** `rb_and_cardinality(a, b)`: the size of the intersection, without building it. */
+export const andCardinality: PairCount = pairCount("rb_and_cardinality");
+/** `rb_or_cardinality(a, b)`: the size of the union. */
+export const orCardinality: PairCount = pairCount("rb_or_cardinality");
+/** `rb_xor_cardinality(a, b)`: the size of the symmetric difference. */
+export const xorCardinality: PairCount = pairCount("rb_xor_cardinality");
+/** `rb_andnot_cardinality(a, b)`: the size of `a - b`. */
+export const andNotCardinality: PairCount = pairCount("rb_andnot_cardinality");
+/** `rb_jaccard_dist(a, b)`: 1 - |a ∩ b| / |a ∪ b|. */
+export const jaccardDistance: PairCount = pairCount("rb_jaccard_dist");
+
+/** `rb_range(b, start, end)`: the members from `start` up to (not including) `end`. */
+export const range = <B extends BitmapArg<string>>(
+  b: B,
+  start: number,
+  end: number,
+): Expr<NullIf<TypeOf<B>, Bitmap>, TablesOf<B> | PostgresOnly> =>
+  bitmap(
+    call("rb_range", [
+      bitmapNode(b),
+      raw(param(start, Schema.Number), "::bigint"),
+      raw(param(end, Schema.Number), "::bigint"),
+    ]),
+  );
+
+/** `rb_range_cardinality(b, start, end)`: how many members are from `start` up to `end`. */
+export const rangeCardinality = <B extends BitmapArg<string>>(
+  b: B,
+  start: number,
+  end: number,
+): Expr<NullIf<TypeOf<B>, number>, TablesOf<B> | PostgresOnly> =>
+  make(
+    call("rb_range_cardinality", [
+      bitmapNode(b),
+      raw(param(start, Schema.Number), "::bigint"),
+      raw(param(end, Schema.Number), "::bigint"),
+    ]),
+    Schema.NullOr(SqlNumber),
+  );
+
+/** `rb_rank(b, n)`: how many members are at most `n`. */
+export const rank = <B extends BitmapArg<string>, N extends IntArg<string>>(
+  b: B,
+  n: N,
+): Expr<NullIf<TypeOf<B> | TypeOf<N>, number>, TablesOf<B> | TablesOf<N> | PostgresOnly> =>
+  make(call("rb_rank", [bitmapNode(b), intNode(n)]), Schema.NullOr(SqlNumber));
+
+/** `rb_index(b, n)`: the 0-based position of `n` among the members, or -1. */
+export const indexOf = <B extends BitmapArg<string>, N extends IntArg<string>>(
+  b: B,
+  n: N,
+): Expr<NullIf<TypeOf<B> | TypeOf<N>, number>, TablesOf<B> | TablesOf<N> | PostgresOnly> =>
+  make(call("rb_index", [bitmapNode(b), intNode(n)]), Schema.NullOr(SqlNumber));
+
+// ---------------------------------------------------------------------------
+// Aggregates
+// ---------------------------------------------------------------------------
+
+const bitmapAgg =
+  (name: string) =>
+  <L extends string>(b: Expr<Bitmap | null, L>): Aggregate<Bitmap | null, L | PostgresOnly> =>
+    bitmap<Bitmap | null, L | PostgresOnly>(call(name, [b.node]), false) as Aggregate<
+      Bitmap | null,
+      L | PostgresOnly
+    >;
+
+const countAgg =
+  (name: string) =>
+  <L extends string>(b: Expr<Bitmap | null, L>): Aggregate<number | null, L | PostgresOnly> =>
+    make(call(name, [b.node]), Schema.NullOr(SqlNumber), false) as Aggregate<
+      number | null,
+      L | PostgresOnly
+    >;
+
+/** `rb_build_agg(n)`: the bitmap of a group's integers. */
+export const buildAgg = <L extends string>(
+  n: Expr<number | null, L>,
+): Aggregate<Bitmap | null, L | PostgresOnly> =>
+  bitmap<Bitmap | null, L | PostgresOnly>(call("rb_build_agg", [n.node]), false) as Aggregate<
+    Bitmap | null,
+    L | PostgresOnly
+  >;
+/** `rb_or_agg(b)`: the union of a group's bitmaps. */
+export const orAgg = bitmapAgg("rb_or_agg");
+/** `rb_and_agg(b)`: the intersection of a group's bitmaps. */
+export const andAgg = bitmapAgg("rb_and_agg");
+/** `rb_xor_agg(b)`: the symmetric difference of a group's bitmaps. */
+export const xorAgg = bitmapAgg("rb_xor_agg");
+/** `rb_or_cardinality_agg(b)`: the size of the union of a group's bitmaps. */
+export const orCardinalityAgg = countAgg("rb_or_cardinality_agg");
+/** `rb_and_cardinality_agg(b)`: the size of the intersection of a group's bitmaps. */
+export const andCardinalityAgg = countAgg("rb_and_cardinality_agg");
+/** `rb_xor_cardinality_agg(b)`: the size of the symmetric difference of a group's bitmaps. */
+export const xorCardinalityAgg = countAgg("rb_xor_cardinality_agg");

@@ -59,6 +59,8 @@ export interface TableDefinition {
   readonly columns: ReadonlyArray<ColumnSnapshot>;
   /** Table-level constraints. Left out when there are none. */
   readonly constraints?: ReadonlyArray<ConstraintSnapshot>;
+  /** The dialect's table options (`Table.TableMeta.options`). Left out when there are none. */
+  readonly options?: Readonly<Record<string, unknown>>;
 }
 
 export interface TableSnapshot extends ObjectSnapshot {
@@ -225,6 +227,9 @@ export const fromDatabase = (database: Database.AnyDatabase, dialect: Dialect): 
         definition: {
           columns: cols.map((c) => columnSnapshot(c, dialect)),
           ...(constraints.length > 0 ? { constraints } : {}),
+          ...(m.options !== undefined && Object.keys(m.options).length > 0
+            ? { options: m.options }
+            : {}),
         } satisfies TableDefinition,
       };
     }
@@ -422,7 +427,11 @@ export const diff = (from: Snapshot, to: Snapshot): ReadonlyArray<Change> => {
     else if (isTable(old) && isTable(object)) {
       const columns = diffColumns(old, object);
       const constraints = diffConstraints(old, object);
-      if (columns.length > 0 || constraints.length > 0)
+      if (
+        columns.length > 0 ||
+        constraints.length > 0 ||
+        !same(old.definition.options, object.definition.options)
+      )
         changes.push({ _tag: "AlterTable", before: old, after: object, columns, constraints });
     } else if (!same(old.definition, object.definition) || !same(old.dependsOn, object.dependsOn)) {
       changes.push({ _tag: "Replace", before: old, after: object });

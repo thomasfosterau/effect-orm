@@ -237,13 +237,23 @@ export const wordSimilar: TextMatch = textMatch("<%");
 // Vector distance (pgvector)
 // ---------------------------------------------------------------------------
 
-/** A vector argument: an expression, or numbers bound as a `vector` parameter. */
+/**
+ * A vector argument: an expression, or a value bound as a parameter of the
+ * other operand's type (`vector`, `halfvec` or `sparsevec`).
+ */
 export type VectorOperand<R extends string> =
-  | Expr<ReadonlyArray<number> | null, R>
-  | ReadonlyArray<number>;
+  | Expr<ReadonlyArray<number> | SparseVector | null, R>
+  | ReadonlyArray<number>
+  | SparseVector;
+
+/** A sparse vector (see `Pgvector.sparsevec`). */
+interface SparseVector {
+  readonly dimensions: number;
+  readonly values: Readonly<Record<number, number>>;
+}
 
 type Distance = <
-  T extends ReadonlyArray<number> | null,
+  T extends ReadonlyArray<number> | SparseVector | null,
   L extends string,
   V extends VectorOperand<string>,
 >(
@@ -251,8 +261,16 @@ type Distance = <
   right: V,
 ) => Expr<NullIf<T | TypeOf<V>, number>, L | TablesOf<V> | PostgresOnly>;
 
+/** The pgvector type of `left` (a `halfvec` column's is `halfvec`), to cast a value to. */
+const vectorType = (left: AnyExpr): string =>
+  (
+    (left as { readonly vectorType?: string }).vectorType ??
+    (left as { readonly config?: { readonly sqlType?: string } }).config?.sqlType ??
+    "vector"
+  ).replace(/\(.*$/, "");
+
 const vectorNode = (left: AnyExpr, right: VectorOperand<string>): Node =>
-  isExpr(right) ? right.node : raw(bindTo(left, right), "::vector");
+  isExpr(right) ? right.node : raw(bindTo(left, right), `::${vectorType(left)}`);
 
 const distance =
   (op: string): Distance =>

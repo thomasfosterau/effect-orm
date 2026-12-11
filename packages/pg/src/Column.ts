@@ -22,6 +22,7 @@ import type * as Extension from "./Extension.ts";
 import * as Extensions from "./Extensions.ts";
 import * as Pgvector from "./Pgvector.ts";
 import * as Postgis from "./Postgis.ts";
+import * as Roaringbitmap from "./Roaringbitmap.ts";
 
 export * from "@thomasfosterau/effect-orm/Column";
 
@@ -367,6 +368,27 @@ export const vector = (options: {
     Pgvector.codec(options.dimensions),
     { readAs: "text" },
   );
+
+/**
+ * A pgvector `halfvec(dimensions)`: half-precision floats, half the size of
+ * `vector` (see `Pgvector.halfvec`). Requires `Pgvector.extension`.
+ */
+export const halfvec = (dimensions: number): ReturnType<typeof Pgvector.halfvec> =>
+  Pgvector.halfvec(dimensions);
+
+/**
+ * A pgvector `sparsevec(dimensions)`, decoded as `{ dimensions, values }`
+ * (see `Pgvector.sparsevec`). Requires `Pgvector.extension`.
+ */
+export const sparsevec = (dimensions: number): ReturnType<typeof Pgvector.sparsevec> =>
+  Pgvector.sparsevec(dimensions);
+
+/**
+ * A compressed bitmap of 32-bit integers, decoded as an array (see
+ * `Roaringbitmap`). Requires `Roaringbitmap.extension`.
+ */
+export const roaringbitmap = (): ReturnType<typeof Roaringbitmap.roaringbitmap> =>
+  Roaringbitmap.roaringbitmap();
 
 /** A PostGIS `geometry` column (see `Postgis.geometry`). Requires `Postgis.extension`. */
 export const geometry: typeof Postgis.geometry = Postgis.geometry;

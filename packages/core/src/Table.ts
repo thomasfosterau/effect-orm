@@ -87,6 +87,11 @@ export interface TableMeta<Name extends string, Cols, SqlName extends string = N
   readonly constraints?: (() => ReadonlyArray<AnyConstraint>) | undefined;
   /** Schema objects the table needs beyond its columns' (see `requires`). */
   readonly dependsOn?: ReadonlyArray<object> | undefined;
+  /**
+   * Options of the table's dialect, kept in its snapshot as they are (plain
+   * JSON) for the dialect's migrator: Postgres's `partitionBy`, say.
+   */
+  readonly options?: Readonly<Record<string, unknown>> | undefined;
 }
 
 export type Table<Name extends string, Cols, SqlName extends string = Name> = Cols & {

@@ -1,0 +1,167 @@
+import * as Effect from "effect/Effect";
+import { describe, expect, it } from "vite-plus/test";
+import { Database, Table } from "@thomasfosterau/effect-orm";
+import {
+  Column,
+  Extensions,
+  PgCron,
+  PgDuckdb,
+  PgHintPlan,
+  PgPartman,
+  PgSqueeze,
+  Pgvector,
+  Pgvectorscale,
+  Postgis,
+  Roaringbitmap,
+  Timescaledb,
+  Tin,
+  Hypopg,
+} from "@thomasfosterau/effect-orm-pg";
+import * as ClusterExtensions from "../src/ClusterExtensions.ts";
+import * as Fake from "./fake.ts";
+
+const ref = { database: "app", branch: "main" };
+
+/** A fake cluster: its extensions, and change requests that complete after `polls` polls. */
+const cluster = (enabled: ReadonlyArray<string>, polls = 1) => {
+  const { fake, layer, log } = Fake.make();
+  const state = {
+    enabled: [...enabled],
+    changes: new Map<string, { polls: number; extensions: Array<string> }>(),
+  };
+  const enableable = [
+    "pg_cron",
+    "pg_duckdb",
+    "pg_hint_plan",
+    "pg_squeeze",
+    "pg_stat_statements",
+    "timescaledb",
+    "pg_partman_bgw",
+    "auto_explain",
+  ];
+  fake.override = (call) => {
+    const base = "/v1/organizations/acme/databases/app/branches/main";
+    if (call.method === "GET" && call.path === `${base}/extensions`) {
+      return [
+        200,
+        [
+          ...enableable.map((name) => ({
+            name,
+            can_enable: true,
+            enabled: state.enabled.includes(name),
+            parameters: [],
+          })),
+          { name: "vector", can_enable: false, enabled: null, parameters: [] },
+        ],
+      ];
+    }
+    if (call.method === "PATCH" && call.path === `${base}/changes`) {
+      const id = `c${state.changes.size + 1}`;
+      state.changes.set(id, {
+        polls: 0,
+        extensions: (call.body as { extensions: Array<string> }).extensions,
+      });
+      return [200, { id, state: "queued" }];
+    }
+    const m = call.path.match(/\/changes\/([^/]+)$/);
+    if (call.method === "GET" && m) {
+      const change = state.changes.get(m[1]!)!;
+      change.polls++;
+      if (change.polls > polls) state.enabled = change.extensions;
+      return [200, { id: m[1], state: change.polls > polls ? "completed" : "resizing" }];
+    }
+    return undefined;
+  };
+  return { fake, layer, log, state };
+};
+
+describe("ClusterExtensions", () => {
+  it("has a typed extension value for every extension PlanetScale offers", () => {
+    const typed = new Set<string>([
+      ...Object.values(Extensions).map((e) => e.name),
+      ...[
+        Postgis,
+        Pgvector,
+        Pgvectorscale,
+        Hypopg,
+        PgCron,
+        PgDuckdb,
+        PgHintPlan,
+        PgPartman,
+        PgSqueeze,
+        Roaringbitmap,
+        Timescaledb,
+        Tin,
+      ].map((m) => m.extension.name),
+    ]);
+    const missing = Object.entries(ClusterExtensions.catalog)
+      .filter(([name, entry]) => !("clusterOnly" in entry) && !typed.has(name))
+      .map(([name]) => name);
+    expect(missing).toEqual([]);
+  });
+
+  it("finds the declared extensions that need the cluster", () => {
+    const events = Table.make("events", { id: Column.integer().primaryKey() });
+    const app = Database.make(
+      "app",
+      PgCron.extension,
+      Timescaledb.extension,
+      Pgvector.extension,
+      events,
+    );
+    expect(ClusterExtensions.needingCluster(ClusterExtensions.declared(app))).toEqual([
+      "pg_cron",
+      "timescaledb",
+    ]);
+  });
+
+  it("enables what is missing, keeps what is enabled, and waits for the change", async () => {
+    const { layer, log, state, fake } = cluster(["pg_stat_statements"]);
+    const app = Database.make("app", PgCron.extension, PgSqueeze.extension, Pgvector.extension);
+    const change = await Effect.runPromise(
+      ClusterExtensions.ensure(ref, app, {
+        parameters: { pgconf: { "cron.database_name": "postgres" } },
+        wait: { interval: "1 millis" },
+      }).pipe(Effect.provide(layer())),
+    );
+    expect(change).toMatchObject({ id: "c1", state: "completed" });
+    expect(log()).toEqual([
+      "GET /databases/app/branches/main/extensions",
+      "PATCH /databases/app/branches/main/changes",
+      "GET /databases/app/branches/main/changes/c1",
+      "GET /databases/app/branches/main/changes/c1",
+    ]);
+    expect(fake.calls[1]!.body).toEqual({
+      extensions: ["pg_cron", "pg_squeeze", "pg_stat_statements"],
+      parameters: { pgconf: { "cron.database_name": "postgres" } },
+    });
+    expect(state.enabled).toEqual(["pg_cron", "pg_squeeze", "pg_stat_statements"]);
+  });
+
+  it("makes no change when everything is enabled", async () => {
+    const { layer, log } = cluster(["pg_cron"]);
+    const change = await Effect.runPromise(
+      ClusterExtensions.ensure(ref, Database.make("app", PgCron.extension)).pipe(
+        Effect.provide(layer()),
+      ),
+    );
+    expect(change).toBeUndefined();
+    expect(log()).toEqual(["GET /databases/app/branches/main/extensions"]);
+    // Nothing to enable: not even a request.
+    const { layer: layer2, log: log2 } = cluster([]);
+    await Effect.runPromise(
+      ClusterExtensions.ensure(ref, Database.make("app", Pgvector.extension)).pipe(
+        Effect.provide(layer2()),
+      ),
+    );
+    expect(log2()).toEqual([]);
+  });
+
+  it("refuses an extension the cluster can't enable", async () => {
+    const { layer } = cluster([]);
+    const error = await Effect.runPromise(
+      Effect.flip(ClusterExtensions.enable(ref, ["pg_cron", "nope"])).pipe(Effect.provide(layer())),
+    );
+    expect(error).toMatchObject({ _tag: "ExtensionNotOfferedError", names: ["nope"] });
+  });
+});
