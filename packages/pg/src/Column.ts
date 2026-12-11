@@ -10,7 +10,11 @@ import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 import { Dialect, type Requirement } from "@thomasfosterau/effect-orm";
 import * as SchemaTransformation from "effect/SchemaTransformation";
-import { type AnyCodec, type ColumnBuilder, custom } from "@thomasfosterau/effect-orm/Column";
+import {
+  type AnyCodec,
+  type ColumnBuilder,
+  custom as neutral,
+} from "@thomasfosterau/effect-orm/Column";
 import * as Json from "@thomasfosterau/effect-orm/Json";
 import { BigIntFromInt, NumberFromBigInt, SqlInt } from "@thomasfosterau/effect-orm/Expr";
 import type { DomainType, EnumType } from "./Type.ts";
@@ -19,7 +23,18 @@ import * as Extensions from "./Extensions.ts";
 import * as Pgvector from "./Pgvector.ts";
 import * as Postgis from "./Postgis.ts";
 
-export { custom };
+export * from "@thomasfosterau/effect-orm/Column";
+
+/**
+ * Any codec, stored with the given SQL type: `Column.custom`, as a column of
+ * Postgres (see `Dialect.Of`), so its table only accepts the syntax Postgres has.
+ */
+export const custom = <S extends AnyCodec>(
+  sqlType: string,
+  schema: S,
+  options?: Parameters<typeof neutral>[2],
+): ColumnBuilder<Dialect.With<S, "postgres">> =>
+  neutral(sqlType, schema as Dialect.With<S, "postgres">, options);
 
 export const integer = () => custom("integer", SqlInt);
 
@@ -35,8 +50,12 @@ const NumberFromInt8 = Schema.Union([Schema.Int, NumberFromBigInt, Schema.Number
  * (node-postgres); all three decode. Values are bound as a `bigint`.
  * `{ mode: "number" }` decodes to a `number` instead.
  */
-export function bigint(options?: { readonly mode?: "bigint" }): ColumnBuilder<typeof BigIntInt8>;
-export function bigint(options: { readonly mode: "number" }): ColumnBuilder<typeof NumberFromInt8>;
+export function bigint(options?: {
+  readonly mode?: "bigint";
+}): ColumnBuilder<Dialect.With<typeof BigIntInt8, "postgres">>;
+export function bigint(options: {
+  readonly mode: "number";
+}): ColumnBuilder<Dialect.With<typeof NumberFromInt8, "postgres">>;
 export function bigint(options?: { readonly mode?: "bigint" | "number" }): ColumnBuilder<AnyCodec> {
   return options?.mode === "number"
     ? custom("bigint", NumberFromInt8)
@@ -134,10 +153,12 @@ const DateTimeFromDate: Schema.Codec<DateTime.Utc, string | Date> = DateString.p
  * `YYYY-MM-DD` text; `{ mode: "datetime" }` decodes to a `DateTime.Utc` at
  * midnight UTC (and stores the UTC date of any `DateTime` you write).
  */
-export function date(options?: { readonly mode?: "string" }): ColumnBuilder<typeof DateString>;
+export function date(options?: {
+  readonly mode?: "string";
+}): ColumnBuilder<Dialect.With<typeof DateString, "postgres">>;
 export function date(options: {
   readonly mode: "datetime";
-}): ColumnBuilder<typeof DateTimeFromDate>;
+}): ColumnBuilder<Dialect.With<typeof DateTimeFromDate, "postgres">>;
 export function date(options?: { readonly mode?: "string" | "datetime" }): ColumnBuilder<AnyCodec> {
   return options?.mode === "datetime"
     ? custom("date", DateTimeFromDate)
@@ -167,12 +188,16 @@ const jsonCodec = <S extends AnyCodec>(schema: S): AnyCodec =>
  * Any schema, stored as `jsonb`. The column works with the typed functions in
  * `Json` (core) and `Pg.Json` (containment, key existence, SQL/JSON path).
  */
-export const jsonb = <S extends AnyCodec>(schema: S) =>
-  Json.column("jsonb", "jsonb", schema, jsonCodec(schema));
+export const jsonb = <S extends AnyCodec>(
+  schema: S,
+): ColumnBuilder<Dialect.With<Json.JsonCodec<"jsonb", S>, "postgres">> =>
+  Json.column("jsonb", "jsonb", schema, jsonCodec(schema)) as any;
 
 /** Any schema, stored as `json` (text, kept as written). Prefer `jsonb`. */
-export const json = <S extends AnyCodec>(schema: S) =>
-  Json.column("json", "json", schema, jsonCodec(schema));
+export const json = <S extends AnyCodec>(
+  schema: S,
+): ColumnBuilder<Dialect.With<Json.JsonCodec<"json", S>, "postgres">> =>
+  Json.column("json", "json", schema, jsonCodec(schema)) as any;
 
 /** A column of a Postgres enum type. */
 export const enumOf = <const Values extends ReadonlyArray<string>>(type: EnumType<Values>) =>
@@ -246,13 +271,13 @@ const numericType = (options: NumericOptions | undefined) =>
  */
 export function numeric(
   options?: NumericOptions & { readonly mode?: "bigdecimal" },
-): ColumnBuilder<typeof BigDecimalFromNumeric>;
+): ColumnBuilder<Dialect.With<typeof BigDecimalFromNumeric, "postgres">>;
 export function numeric(
   options: NumericOptions & { readonly mode: "number" },
-): ColumnBuilder<typeof NumberFromNumeric>;
+): ColumnBuilder<Dialect.With<typeof NumberFromNumeric, "postgres">>;
 export function numeric(
   options: NumericOptions & { readonly mode: "string" },
-): ColumnBuilder<typeof NumericText>;
+): ColumnBuilder<Dialect.With<typeof NumericText, "postgres">>;
 export function numeric(
   options?: NumericOptions & { readonly mode?: "bigdecimal" | "number" | "string" },
 ): ColumnBuilder<AnyCodec> {
@@ -334,7 +359,9 @@ export const regconfig = () => custom("regconfig", Schema.String, { readAs: "tex
 export const vector = (options: {
   readonly dimensions: number;
   readonly extension?: Extension.Extension<"vector"> | undefined;
-}): ColumnBuilder<Requirement.With<Schema.Codec<ReadonlyArray<number>, string>, "vector">> =>
+}): ColumnBuilder<
+  Dialect.With<Requirement.With<Schema.Codec<ReadonlyArray<number>, string>, "vector">, "postgres">
+> =>
   (options.extension ?? Pgvector.extension).type(
     `vector(${options.dimensions})`,
     Pgvector.codec(options.dimensions),
@@ -351,8 +378,9 @@ export const geometry: typeof Postgis.geometry = Postgis.geometry;
 export const geometryPoint: typeof Postgis.point = Postgis.point;
 
 /** `citext`: case-insensitive text. Requires `Extensions.citext`. */
-export const citext = (): ColumnBuilder<Requirement.With<typeof Schema.String, "citext">> =>
-  Extensions.citext.type("citext", Schema.String);
+export const citext = (): ColumnBuilder<
+  Dialect.With<Requirement.With<typeof Schema.String, "citext">, "postgres">
+> => Extensions.citext.type("citext", Schema.String);
 
 const unquote = (text: string) => text.replace(/\\(.)/g, "$1");
 const quote = (text: string) => `"${text.replace(/["\\]/g, "\\$&")}"`;
@@ -382,20 +410,24 @@ const HstoreFromText: Schema.Codec<
 );
 
 /** `hstore`: string keys to string (or `null`) values. Requires `Extensions.hstore`. */
-export const hstore = (): ColumnBuilder<Requirement.With<typeof HstoreFromText, "hstore">> =>
-  Extensions.hstore.type("hstore", HstoreFromText, { readAs: "text" });
+export const hstore = (): ColumnBuilder<
+  Dialect.With<Requirement.With<typeof HstoreFromText, "hstore">, "postgres">
+> => Extensions.hstore.type("hstore", HstoreFromText, { readAs: "text" });
 
 /** `ltree`: a label path such as `a.b.c`. Requires `Extensions.ltree`. */
-export const ltree = (): ColumnBuilder<Requirement.With<typeof Schema.String, "ltree">> =>
-  Extensions.ltree.type("ltree", Schema.String, { readAs: "text" });
+export const ltree = (): ColumnBuilder<
+  Dialect.With<Requirement.With<typeof Schema.String, "ltree">, "postgres">
+> => Extensions.ltree.type("ltree", Schema.String, { readAs: "text" });
 
 /** `cube`, in its text form such as `(1, 2),(3, 4)`. Requires `Extensions.cube`. */
-export const cube = (): ColumnBuilder<Requirement.With<typeof Schema.String, "cube">> =>
-  Extensions.cube.type("cube", Schema.String, { readAs: "text" });
+export const cube = (): ColumnBuilder<
+  Dialect.With<Requirement.With<typeof Schema.String, "cube">, "postgres">
+> => Extensions.cube.type("cube", Schema.String, { readAs: "text" });
 
 /** `seg`, in its text form such as `1.5 .. 2`. Requires `Extensions.seg`. */
-export const seg = (): ColumnBuilder<Requirement.With<typeof Schema.String, "seg">> =>
-  Extensions.seg.type("seg", Schema.String, { readAs: "text" });
+export const seg = (): ColumnBuilder<
+  Dialect.With<Requirement.With<typeof Schema.String, "seg">, "postgres">
+> => Extensions.seg.type("seg", Schema.String, { readAs: "text" });
 
 /** The types of the `isn` extension. */
 export type IsnType = "ean13" | "isbn13" | "ismn13" | "issn13" | "isbn" | "ismn" | "issn" | "upc";
@@ -404,12 +436,15 @@ export type IsnType = "ean13" | "isbn13" | "ismn13" | "issn13" | "isbn" | "ismn"
  * An international standard number (`isbn13`, `ean13`, `upc`...), in its
  * hyphenated text form. Requires `Extensions.isn`.
  */
-export const isn = (type: IsnType): ColumnBuilder<Requirement.With<typeof Schema.String, "isn">> =>
+export const isn = (
+  type: IsnType,
+): ColumnBuilder<Dialect.With<Requirement.With<typeof Schema.String, "isn">, "postgres">> =>
   Extensions.isn.type(type, Schema.String, { readAs: "text" });
 
 /** `lo`: a large object's OID, for the `lo_manage` trigger. Requires `Extensions.lo`. */
-export const lo = (): ColumnBuilder<Requirement.With<typeof SqlInt, "lo">> =>
-  Extensions.lo.type("lo", SqlInt);
+export const lo = (): ColumnBuilder<
+  Dialect.With<Requirement.With<typeof SqlInt, "lo">, "postgres">
+> => Extensions.lo.type("lo", SqlInt);
 
 /** SQL defaults. */
 export const nowSql = "now()";

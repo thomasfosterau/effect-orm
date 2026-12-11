@@ -22,6 +22,8 @@
  * and are sent as sqlite-vec's binary form. Vector columns also work in
  * ordinary tables (stored as BLOBs), with the distance functions.
  */
+import type * as Dialect from "@thomasfosterau/effect-orm/Dialect";
+import type { SqliteOnly } from "@thomasfosterau/effect-orm/Dialect";
 import { createRequire } from "node:module";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
@@ -99,7 +101,9 @@ export const Bit: Schema.Codec<Uint8Array, Uint8Array> = Schema.Uint8Array as ne
 /** The `vec0` column type of each vector codec made by this module. */
 const vecTypes = new WeakMap<AnyCodec, string>();
 
-type VecColumn<S extends AnyCodec> = ColumnBuilder<Requirement.With<S, "vec">>;
+type VecColumn<S extends AnyCodec> = ColumnBuilder<
+  Dialect.With<Requirement.With<S, "vec">, "sqlite">
+>;
 
 const vector =
   <S extends AnyCodec>(
@@ -223,7 +227,7 @@ export const knn = <L extends string>(
   column: Expr<ReadonlyArray<number> | Uint8Array | null, L>,
   query: Operand,
   k: number,
-): Predicate<L> =>
+): Predicate<L | SqliteOnly> =>
   make(
     raw(
       "(",
@@ -240,7 +244,9 @@ export const knn = <L extends string>(
   );
 
 /** The `distance` column of a `vec0` table: how far a row is from a `knn` query. */
-export const distance = <T extends Table.AnyTable>(table: T): Expr<number, Table.Name<T>> =>
+export const distance = <T extends Table.AnyTable>(
+  table: T,
+): Expr<number, Table.Name<T> | SqliteOnly> =>
   make({ _tag: "Column", table: Table.meta(table).name, name: "distance" }, SqlNumber);
 
 // ---------------------------------------------------------------------------
@@ -250,7 +256,7 @@ export const distance = <T extends Table.AnyTable>(table: T): Expr<number, Table
 type Distance = <A extends Operand, B extends Operand>(
   a: A,
   b: B,
-) => Expr<number | null, TablesOf<A> | TablesOf<B>>;
+) => Expr<number | null, TablesOf<A> | TablesOf<B> | SqliteOnly>;
 
 const distanceFn =
   (name: string): Distance =>
@@ -270,26 +276,27 @@ export const distanceHamming = <
 >(
   a: A,
   b: B,
-): Expr<number | null, TablesOf<A> | TablesOf<B>> =>
+): Expr<number | null, TablesOf<A> | TablesOf<B> | SqliteOnly> =>
   make(call("vec_distance_hamming", [a, b]), Schema.NullOr(SqlNumber));
 
 /** `vec_length(v)`: the number of dimensions. */
-export const length = <V extends Operand>(v: V): Expr<number | null, TablesOf<V>> =>
+export const length = <V extends Operand>(v: V): Expr<number | null, TablesOf<V> | SqliteOnly> =>
   make(call("vec_length", [operand(v)]), Schema.NullOr(SqlInt));
 
 /** `vec_type(v)`: `"float32"`, `"int8"` or `"bit"`. */
 export const type = <V extends Operand>(
   v: V,
-): Expr<"float32" | "int8" | "bit" | null, TablesOf<V>> =>
+): Expr<"float32" | "int8" | "bit" | null, TablesOf<V> | SqliteOnly> =>
   make(call("vec_type", [operand(v)]), Schema.NullOr(Schema.Literals(["float32", "int8", "bit"])));
 
-const float32Result = <L extends string>(node: Node): Expr<ReadonlyArray<number> | null, L> =>
-  make(node, Schema.NullOr(Float32));
+const float32Result = <L extends string>(
+  node: Node,
+): Expr<ReadonlyArray<number> | null, L | SqliteOnly> => make(node, Schema.NullOr(Float32));
 
 /** `vec_normalize(v)`: the float32 vector scaled to length 1. */
 export const normalize = <V extends Operand>(
   v: V,
-): Expr<ReadonlyArray<number> | null, TablesOf<V>> =>
+): Expr<ReadonlyArray<number> | null, TablesOf<V> | SqliteOnly> =>
   float32Result(call("vec_normalize", [operand(v)]));
 
 /** `vec_slice(v, start, end)`: dimensions `start` (inclusive) to `end` (exclusive). */
@@ -297,44 +304,47 @@ export const slice = <V extends Operand>(
   v: V,
   start: number,
   end: number,
-): Expr<ReadonlyArray<number> | null, TablesOf<V>> =>
+): Expr<ReadonlyArray<number> | null, TablesOf<V> | SqliteOnly> =>
   float32Result(call("vec_slice", [operand(v), start, end]));
 
 /** `vec_add(a, b)`: the element-wise sum of two float32 vectors. */
 export const add = <A extends Operand, B extends Operand>(
   a: A,
   b: B,
-): Expr<ReadonlyArray<number> | null, TablesOf<A> | TablesOf<B>> =>
+): Expr<ReadonlyArray<number> | null, TablesOf<A> | TablesOf<B> | SqliteOnly> =>
   float32Result(call("vec_add", [operand(a), operand(b)]));
 
 /** `vec_sub(a, b)`: the element-wise difference of two float32 vectors. */
 export const sub = <A extends Operand, B extends Operand>(
   a: A,
   b: B,
-): Expr<ReadonlyArray<number> | null, TablesOf<A> | TablesOf<B>> =>
+): Expr<ReadonlyArray<number> | null, TablesOf<A> | TablesOf<B> | SqliteOnly> =>
   float32Result(call("vec_sub", [operand(a), operand(b)]));
 
 /** `vec_to_json(v)`: the vector as JSON text. */
-export const toJson = <V extends Operand>(v: V): Expr<string | null, TablesOf<V>> =>
+export const toJson = <V extends Operand>(v: V): Expr<string | null, TablesOf<V> | SqliteOnly> =>
   make(call("vec_to_json", [operand(v)]), Schema.NullOr(Schema.String));
 
 /** `vec_f32(json)`: a float32 vector from JSON text such as `'[1, 2, 3]'`. */
 export const f32 = <J extends Expr<string | null, string> | string>(
   json: J,
-): Expr<ReadonlyArray<number> | null, TablesOf<J>> => float32Result(call("vec_f32", [json]));
+): Expr<ReadonlyArray<number> | null, TablesOf<J> | SqliteOnly> =>
+  float32Result(call("vec_f32", [json]));
 
 /** `vec_quantize_binary(v)`: one bit per dimension (set when positive). */
-export const quantizeBinary = <V extends Operand>(v: V): Expr<Uint8Array | null, TablesOf<V>> =>
+export const quantizeBinary = <V extends Operand>(
+  v: V,
+): Expr<Uint8Array | null, TablesOf<V> | SqliteOnly> =>
   make(call("vec_quantize_binary", [operand(v)]), Schema.NullOr(Bit));
 
 /** `vec_quantize_int8(v, 'unit')`: an int8 vector, from a float32 vector of elements in [-1, 1]. */
 export const quantizeInt8 = <V extends Operand>(
   v: V,
-): Expr<ReadonlyArray<number> | null, TablesOf<V>> =>
+): Expr<ReadonlyArray<number> | null, TablesOf<V> | SqliteOnly> =>
   make(raw("vec_quantize_int8(", operand(v), ", 'unit')"), Schema.NullOr(Int8));
 
 /** `vec_version()`. */
-export const version = (): Expr<string> => make(call("vec_version", []), Schema.String);
+export const version = (): Expr<string, SqliteOnly> => make(call("vec_version", []), Schema.String);
 
 // ---------------------------------------------------------------------------
 // The extension

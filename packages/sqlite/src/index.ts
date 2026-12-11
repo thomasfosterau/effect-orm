@@ -13,4 +13,5 @@ export * as Spellfix1 from "./Spellfix1.ts";
 export * as Sqlean from "./Sqlean.ts";
 export * as SqliteVec from "./SqliteVec.ts";
 export * as Trigger from "./Trigger.ts";
+export * as Table from "./Table.ts";
 export * as VirtualTable from "./VirtualTable.ts";

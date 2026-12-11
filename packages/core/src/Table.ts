@@ -16,6 +16,7 @@ import * as Schema from "effect/Schema";
 import type { AnyColumnBuilder, ColumnBuilder, ColumnConfig, ReferentialAction } from "./Column.ts";
 import type { AnyConstraint, Check, Constraint, KeyColumn } from "./Constraint.ts";
 import { type AnyCodec, type Expr, ExprTypeId, type ExprType, type Node, raw } from "./Expr.ts";
+import type * as Dialect from "./Dialect.ts";
 import type * as Requirement from "./Requirement.ts";
 
 export const TableTypeId: unique symbol = Symbol.for("effect-orm/Table");
@@ -101,6 +102,31 @@ export type SqlName<T extends AnyTable> = T[TableTypeId]["sqlName"];
 
 export type Name<T extends AnyTable> = T[TableTypeId]["name"];
 export type Columns<T extends AnyTable> = T[TableTypeId]["columns"];
+
+export const DialectTypeId: unique symbol = Symbol.for("effect-orm/Table/Dialect");
+export type DialectTypeId = typeof DialectTypeId;
+
+/**
+ * The dialects a table is of: those of its columns' types (see
+ * `Dialect.Of`), or for a subquery under an alias, those of its query.
+ */
+export type Dialects<T extends AnyTable> =
+  | Dialect.DialectsOf<Columns<T>[keyof Columns<T>]["codec"]>
+  | (T extends { readonly [DialectTypeId]: (_: never) => infer D extends string } ? D : never);
+
+/** A table type, declared to be of dialect `D` (see `Dialects`). */
+export type OfDialect<T, D extends string> = T & { readonly [DialectTypeId]: (_: never) => D };
+
+/** The dialect stamp of `T`, if it has one, for a table derived from it. */
+type DialectOf<T> = T extends { readonly [DialectTypeId]: infer F }
+  ? { readonly [DialectTypeId]: F }
+  : {};
+
+/**
+ * What a clause over this table alone accepts: its name, and the markers of
+ * the dialect-only syntax its dialect has (see `Dialect.Allowed`).
+ */
+export type Scope<T extends AnyTable> = Name<T> | Dialect.Allowed<Dialects<T>>;
 
 export const meta = <T extends AnyTable>(table: T): T[TableTypeId] => table[TableTypeId];
 
@@ -222,12 +248,17 @@ const build = (
  *       followeeId: Column.integer().named("followee_id"),
  *     }, (t) => [Constraint.primaryKey({ columns: [t.followerId, t.followeeId] })])
  */
+/** The dialect-only markers a table of these column builders accepts in its constraints. */
+type BuildersAllowed<B extends Record<string, AnyColumnBuilder>> = Dialect.Allowed<
+  Dialect.DialectsOf<B[keyof B]["schema"]>
+>;
+
 export const make = <const TName extends string, const B extends Record<string, AnyColumnBuilder>>(
   name: TName,
   columns: B,
   constraints?: (
     table: Table<TName, BindColumns<TName, B>>,
-  ) => ReadonlyArray<Constraint<NoInfer<TName>>>,
+  ) => ReadonlyArray<Constraint<NoInfer<TName> | BuildersAllowed<B>>>,
 ): Table<TName, BindColumns<TName, B>> => build(name, name, columns, constraints) as any;
 
 /**
@@ -241,7 +272,7 @@ export const makeIn =
     columns: B,
     constraints?: (
       table: Table<TName, BindColumns<TName, B>>,
-    ) => ReadonlyArray<Constraint<NoInfer<TName>>>,
+    ) => ReadonlyArray<Constraint<NoInfer<TName> | BuildersAllowed<B>>>,
   ): Table<TName, BindColumns<TName, B>> =>
     build(name, name, columns, constraints, namespace) as any;
 
@@ -294,7 +325,7 @@ export const qualifiedName = (table: AnyTable): string => {
 export const alias = <T extends AnyTable, const A extends string>(
   table: T,
   alias: A,
-): Table<A, RebindColumns<A, Columns<T>>, SqlName<T>> => {
+): Table<A, RebindColumns<A, Columns<T>>, SqlName<T>> & DialectOf<T> => {
   const m = meta(table);
   const defs: Record<string, { schema: AnyCodec; config: ColumnConfig }> = {};
   for (const [key, col] of Object.entries(m.columns))
@@ -336,7 +367,7 @@ export type Insert<T extends AnyTable> = Simplify<
 export type Update<T extends AnyTable> = {
   readonly [K in WritableKeys<Columns<T>>]?:
     | ExprType<Columns<T>[K]>
-    | Expr<ExprType<Columns<T>[K]>, Name<T>>;
+    | Expr<ExprType<Columns<T>[K]>, Scope<T>>;
 };
 
 // ---------------------------------------------------------------------------

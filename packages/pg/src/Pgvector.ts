@@ -18,7 +18,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 import * as SchemaTransformation from "effect/SchemaTransformation";
-import type { Requirement } from "@thomasfosterau/effect-orm";
+import type { Dialect, Requirement } from "@thomasfosterau/effect-orm";
 import type { ColumnBuilder } from "@thomasfosterau/effect-orm/Column";
 import * as Extension from "./Extension.ts";
 
@@ -57,5 +57,6 @@ export const codec = (dimensions: number): Schema.Codec<ReadonlyArray<number>, s
 /** A `vector(dimensions)` column, decoded as an array of numbers. */
 export const vector = (
   dimensions: number,
-): ColumnBuilder<Requirement.With<Schema.Codec<ReadonlyArray<number>, string>, "vector">> =>
-  extension.type(`vector(${dimensions})`, codec(dimensions), { readAs: "text" });
+): ColumnBuilder<
+  Dialect.With<Requirement.With<Schema.Codec<ReadonlyArray<number>, string>, "vector">, "postgres">
+> => extension.type(`vector(${dimensions})`, codec(dimensions), { readAs: "text" });

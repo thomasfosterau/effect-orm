@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect, expectTypeOf, it } from "vite-plus/test";
 import { Client, Database, Dialect, type Expr, Table } from "@thomasfosterau/effect-orm";
+import type { SqliteOnly } from "@thomasfosterau/effect-orm/Dialect";
 import {
   Column,
   Extension,
@@ -104,7 +105,7 @@ describe("spellfix1", () => {
           `SELECT "vocabulary"."word" AS "c0", "vocabulary"."distance" AS "c1" FROM "vocabulary" WHERE ("vocabulary"."word" MATCH ? AND "vocabulary"."top" = ?)`,
         );
         expectTypeOf(Spellfix1.editdist3("a", users.name)).toEqualTypeOf<
-          Expr.Expr<number | null, "users">
+          Expr.Expr<number | null, "users" | SqliteOnly>
         >();
       }).pipe(Effect.provide(layer({ filename: ":memory:" }))),
     ));

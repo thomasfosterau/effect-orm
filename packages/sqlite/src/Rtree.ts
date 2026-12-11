@@ -21,6 +21,7 @@
  * The coordinate columns are the columns after the first one that aren't
  * auxiliary, in order: min, max, min, max...
  */
+import type { SqliteOnly } from "@thomasfosterau/effect-orm/Dialect";
 import { and, gte, lte, Table } from "@thomasfosterau/effect-orm";
 import type { Predicate } from "@thomasfosterau/effect-orm/Expr";
 import type { AnyColumnBuilder } from "@thomasfosterau/effect-orm/Column";
@@ -97,18 +98,21 @@ const pairs = <T extends Table.AnyTable>(table: T, box: Box<T>) => {
 export const overlaps = <T extends Table.AnyTable>(
   table: T,
   box: Box<T>,
-): Predicate<Table.Name<T>> =>
+): Predicate<Table.Name<T> | SqliteOnly> =>
   and(...pairs(table, box).flatMap(([min, max, lo, hi]) => [gte(max, lo), lte(min, hi)])) as never;
 
 /** Rows whose box lies inside `box`. */
-export const within = <T extends Table.AnyTable>(table: T, box: Box<T>): Predicate<Table.Name<T>> =>
+export const within = <T extends Table.AnyTable>(
+  table: T,
+  box: Box<T>,
+): Predicate<Table.Name<T> | SqliteOnly> =>
   and(...pairs(table, box).flatMap(([min, max, lo, hi]) => [gte(min, lo), lte(max, hi)])) as never;
 
 /** Rows whose box contains `box`. */
 export const contains = <T extends Table.AnyTable>(
   table: T,
   box: Box<T>,
-): Predicate<Table.Name<T>> =>
+): Predicate<Table.Name<T> | SqliteOnly> =>
   and(...pairs(table, box).flatMap(([min, max, lo, hi]) => [lte(min, lo), gte(max, hi)])) as never;
 
 /** R*Tree, compiled into SQLite. Declare it in a database with R*Tree tables. */

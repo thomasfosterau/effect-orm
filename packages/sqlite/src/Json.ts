@@ -2,6 +2,7 @@
  * SQLite-only JSON functions, typed by the column's schema. The portable
  * functions are in `Json` from `@thomasfosterau/effect-orm`.
  */
+import type { SqliteOnly } from "@thomasfosterau/effect-orm/Dialect";
 import * as Schema from "effect/Schema";
 import {
   type ExprTables,
@@ -30,7 +31,7 @@ export type MergePatch<T> =
 export const patch = <J extends Json.JsonInput>(
   json: J,
   mergePatch: MergePatch<NonNullable<ExprType<J>>>,
-): Json.JsonExpr<ExprType<J>, ExprTables<J>> => {
+): Json.JsonExpr<ExprType<J>, ExprTables<J> | SqliteOnly> => {
   const i = Json.info(json);
   return Json.make(
     raw(
@@ -47,5 +48,5 @@ export const patch = <J extends Json.JsonInput>(
 };
 
 /** `json_valid`: the column holds well-formed JSON (useful for data written outside the ORM). */
-export const valid = <J extends Json.JsonInput>(json: J): Predicate<ExprTables<J>> =>
+export const valid = <J extends Json.JsonInput>(json: J): Predicate<ExprTables<J> | SqliteOnly> =>
   makeExpr(raw("json_valid(", json.node, ")"), SqlBoolean);

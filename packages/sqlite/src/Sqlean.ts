@@ -19,6 +19,7 @@
  * NULL or invalid argument, so their results are nullable. Written against
  * sqlean 0.29.
  */
+import type { SqliteOnly } from "@thomasfosterau/effect-orm/Dialect";
 import * as Schema from "effect/Schema";
 import { Dialect, type Requirement, Table } from "@thomasfosterau/effect-orm";
 import {
@@ -41,11 +42,11 @@ const Real = Schema.NullOr(SqlNumber);
 const Bool = SqlBoolean;
 
 type Data = TextArg | Blob;
-type Fn1<R> = <X extends Data | Num>(x: X) => Expr<R | null, TablesOf<X>>;
+type Fn1<R> = <X extends Data | Num>(x: X) => Expr<R | null, TablesOf<X> | SqliteOnly>;
 type Fn2<R> = <X extends Data | Num, Y extends Data | Num>(
   x: X,
   y: Y,
-) => Expr<R | null, TablesOf<X> | TablesOf<Y>>;
+) => Expr<R | null, TablesOf<X> | TablesOf<Y> | SqliteOnly>;
 
 const fn1 =
   <R>(name: string, codec: Schema.Top): Fn1<R> =>
@@ -83,7 +84,10 @@ export type Encoding = "base32" | "base64" | "base85" | "hex" | "url";
 
 const cryptoMembers = {
   /** `crypto_<algorithm>(data)`: the hash's bytes. */
-  hash: <X extends Data>(algorithm: HashAlgorithm, data: X): Expr<Uint8Array | null, TablesOf<X>> =>
+  hash: <X extends Data>(
+    algorithm: HashAlgorithm,
+    data: X,
+  ): Expr<Uint8Array | null, TablesOf<X> | SqliteOnly> =>
     make(call(`crypto_${algorithm}`, [data]), Bytes),
   /** `crypto_<algorithm>_agg(data)`: the hash of the group's values, concatenated. */
   hashAgg: <X extends Data>(
@@ -92,10 +96,16 @@ const cryptoMembers = {
   ): Aggregate<Uint8Array | null, TablesOf<X>> =>
     ({ ...make(call(`crypto_${algorithm}_agg`, [data]), Bytes), propagatesNull: false }) as never,
   /** `crypto_encode(data, encoding)`: bytes as text. */
-  encode: <X extends Data>(data: X, encoding: Encoding): Expr<string | null, TablesOf<X>> =>
+  encode: <X extends Data>(
+    data: X,
+    encoding: Encoding,
+  ): Expr<string | null, TablesOf<X> | SqliteOnly> =>
     make(call("crypto_encode", [data, encoding]), Str),
   /** `crypto_decode(text, encoding)`: text back to bytes; NULL if it doesn't decode. */
-  decode: <X extends TextArg>(text: X, encoding: Encoding): Expr<Uint8Array | null, TablesOf<X>> =>
+  decode: <X extends TextArg>(
+    text: X,
+    encoding: Encoding,
+  ): Expr<Uint8Array | null, TablesOf<X> | SqliteOnly> =>
     make(call("crypto_decode", [text, encoding]), Bytes),
 };
 
@@ -157,7 +167,8 @@ const ipaddrMembers = {
   contains: <S extends TextArg, I extends TextArg>(
     subnet: S,
     ip: I,
-  ): Predicate<TablesOf<S> | TablesOf<I>> => make(call("ip_contains", [subnet, ip]), Bool),
+  ): Predicate<TablesOf<S> | TablesOf<I> | SqliteOnly> =>
+    make(call("ip_contains", [subnet, ip]), Bool),
 };
 
 /** IP addresses and subnets (IPv4 and IPv6), as text. */
@@ -171,7 +182,7 @@ export const Ipaddr = ipaddrMembers;
 
 const mathMembers = {
   /** `math_round(x, digits)`: `x` rounded half away from zero. */
-  round: <X extends Num>(x: X, digits = 0): Expr<number | null, TablesOf<X>> =>
+  round: <X extends Num>(x: X, digits = 0): Expr<number | null, TablesOf<X> | SqliteOnly> =>
     make(call("math_round", [x, digits]), Real),
 };
 
@@ -194,26 +205,27 @@ const regexpMembers = {
   like: <T extends TextArg, P extends TextArg>(
     text: T,
     pattern: P,
-  ): Predicate<TablesOf<T> | TablesOf<P>> => make(call("regexp_like", [text, pattern]), Bool),
+  ): Predicate<TablesOf<T> | TablesOf<P> | SqliteOnly> =>
+    make(call("regexp_like", [text, pattern]), Bool),
   /** `regexp_substr(text, pattern)`: the first match. */
   substr: <T extends TextArg, P extends TextArg>(
     text: T,
     pattern: P,
-  ): Expr<string | null, TablesOf<T> | TablesOf<P>> =>
+  ): Expr<string | null, TablesOf<T> | TablesOf<P> | SqliteOnly> =>
     make(call("regexp_substr", [text, pattern]), Str),
   /** `regexp_capture(text, pattern, group)`: a group of the first match (0, the default, is the whole match). */
   capture: <T extends TextArg, P extends TextArg>(
     text: T,
     pattern: P,
     group = 0,
-  ): Expr<string | null, TablesOf<T> | TablesOf<P>> =>
+  ): Expr<string | null, TablesOf<T> | TablesOf<P> | SqliteOnly> =>
     make(call("regexp_capture", [text, pattern, group]), Str),
   /** `regexp_replace(text, pattern, replacement)`: every match replaced (`$1` refers to a group). */
   replace: <T extends TextArg, P extends TextArg, R extends TextArg>(
     text: T,
     pattern: P,
     replacement: R,
-  ): Expr<string | null, TablesOf<T> | TablesOf<P> | TablesOf<R>> =>
+  ): Expr<string | null, TablesOf<T> | TablesOf<P> | TablesOf<R> | SqliteOnly> =>
     make(call("regexp_replace", [text, pattern, replacement]), Str),
 };
 
@@ -299,24 +311,28 @@ const textMembers = {
   contains: <S extends TextArg, O extends TextArg>(
     s: S,
     other: O,
-  ): Predicate<TablesOf<S> | TablesOf<O>> => make(call("text_contains", [s, other]), Bool),
+  ): Predicate<TablesOf<S> | TablesOf<O> | SqliteOnly> =>
+    make(call("text_contains", [s, other]), Bool),
   /** `text_has_prefix(s, prefix)`. */
   hasPrefix: <S extends TextArg, O extends TextArg>(
     s: S,
     prefix: O,
-  ): Predicate<TablesOf<S> | TablesOf<O>> => make(call("text_has_prefix", [s, prefix]), Bool),
+  ): Predicate<TablesOf<S> | TablesOf<O> | SqliteOnly> =>
+    make(call("text_has_prefix", [s, prefix]), Bool),
   /** `text_has_suffix(s, suffix)`. */
   hasSuffix: <S extends TextArg, O extends TextArg>(
     s: S,
     suffix: O,
-  ): Predicate<TablesOf<S> | TablesOf<O>> => make(call("text_has_suffix", [s, suffix]), Bool),
+  ): Predicate<TablesOf<S> | TablesOf<O> | SqliteOnly> =>
+    make(call("text_has_suffix", [s, suffix]), Bool),
   /** `text_count(s, other)`: how many times `other` occurs. */
   count: fn2<number>("text_count", Int),
   /** `text_like(pattern, s)`: a case-insensitive (Unicode) LIKE. */
   like: <P extends TextArg, S extends TextArg>(
     pattern: P,
     s: S,
-  ): Predicate<TablesOf<P> | TablesOf<S>> => make(call("text_like", [pattern, s]), Bool),
+  ): Predicate<TablesOf<P> | TablesOf<S> | SqliteOnly> =>
+    make(call("text_like", [pattern, s]), Bool),
   /** `text_split(s, separator, n)`: the `n`th part (from 1; negative counts from the end). */
   split: <S extends TextArg>(s: S, separator: string, n: number): T1<S> =>
     make(call("text_split", [s, separator, n]), Str),
@@ -414,7 +430,7 @@ export type TimeField =
 
 const timeMembers = {
   /** `time_now()`. */
-  now: (): Expr<Time> => make(call("time_now", []), Schema.Uint8Array as never),
+  now: (): Expr<Time, SqliteOnly> => make(call("time_now", []), Schema.Uint8Array as never),
   /** `time_date(year, month, day, hour, minute, second, nsec, offsetSec)`. */
   date: (
     year: Num,
@@ -423,23 +439,24 @@ const timeMembers = {
     ...rest: [hour?: Num, minute?: Num, second?: Num, nsec?: Num, offsetSec?: Num]
   ): Expr<Time | null, string> => asTime(call("time_date", [year, month, day, ...rest] as never)),
   /** `time_get(t, field)`: one field of the time. */
-  get: <T extends TimeArg>(t: T, field: TimeField): Expr<number | null, TablesOf<T>> =>
+  get: <T extends TimeArg>(t: T, field: TimeField): Expr<number | null, TablesOf<T> | SqliteOnly> =>
     make(call("time_get", [t, field]), Real),
   /** `time_unix(seconds)`: a time from a Unix timestamp. */
   unix: <S extends Num>(seconds: S): TimeResult<S> => asTime(call("time_unix", [seconds])),
   /** `time_milli(ms)`: a time from Unix milliseconds. */
   milli: <S extends Num>(ms: S): TimeResult<S> => asTime(call("time_milli", [ms])),
   /** `time_to_unix(t)`: Unix seconds. */
-  toUnix: <T extends TimeArg>(t: T): Expr<number | null, TablesOf<T>> =>
+  toUnix: <T extends TimeArg>(t: T): Expr<number | null, TablesOf<T> | SqliteOnly> =>
     make(call("time_to_unix", [t]), Int),
   /** `time_to_milli(t)`: Unix milliseconds. */
-  toMilli: <T extends TimeArg>(t: T): Expr<number | null, TablesOf<T>> =>
+  toMilli: <T extends TimeArg>(t: T): Expr<number | null, TablesOf<T> | SqliteOnly> =>
     make(call("time_to_milli", [t]), Int),
   /** `time_compare(t, u)`: -1, 0 or 1. */
   compare: <T extends TimeArg, U extends TimeArg>(
     t: T,
     u: U,
-  ): Expr<number | null, TablesOf<T> | TablesOf<U>> => make(call("time_compare", [t, u]), Int),
+  ): Expr<number | null, TablesOf<T> | TablesOf<U> | SqliteOnly> =>
+    make(call("time_compare", [t, u]), Int),
   /** `time_add(t, duration)`: `duration` nanoseconds later. */
   add: <T extends TimeArg, D extends Num>(t: T, duration: D): TimeResult<T | D> =>
     asTime(call("time_add", [t, duration])),
@@ -450,12 +467,16 @@ const timeMembers = {
   sub: <T extends TimeArg, U extends TimeArg>(
     t: T,
     u: U,
-  ): Expr<Duration | null, TablesOf<T> | TablesOf<U>> => make(call("time_sub", [t, u]), Int),
+  ): Expr<Duration | null, TablesOf<T> | TablesOf<U> | SqliteOnly> =>
+    make(call("time_sub", [t, u]), Int),
   /** `time_trunc(t, field)`: truncated to the field (`"day"`, `"hour"`...). */
   trunc: <T extends TimeArg>(t: T, field: TimeField): TimeResult<T> =>
     asTime(call("time_trunc", [t, field])),
   /** `time_fmt_iso(t, offsetSec)`: ISO 8601 text. */
-  fmtIso: <T extends TimeArg>(t: T, offsetSec?: number): Expr<string | null, TablesOf<T>> =>
+  fmtIso: <T extends TimeArg>(
+    t: T,
+    offsetSec?: number,
+  ): Expr<string | null, TablesOf<T> | SqliteOnly> =>
     make(call("time_fmt_iso", offsetSec === undefined ? [t] : [t, offsetSec]), Str),
   /** `time_parse(s)`: a time from ISO 8601 text. */
   parse: <S extends TextArg>(s: S): TimeResult<S> => asTime(call("time_parse", [s])),
@@ -472,9 +493,9 @@ export const Time = timeMembers;
 
 const uuidMembers = {
   /** `uuid4()`: a random UUID, as text. */
-  uuid4: (): Expr<string> => make(call("uuid4", []), Schema.String),
+  uuid4: (): Expr<string, SqliteOnly> => make(call("uuid4", []), Schema.String),
   /** `uuid7()`: a time-ordered UUID, as text. */
-  uuid7: (): Expr<string> => make(call("uuid7", []), Schema.String),
+  uuid7: (): Expr<string, SqliteOnly> => make(call("uuid7", []), Schema.String),
   /** `uuid7_timestamp_ms(uuid)`: the Unix milliseconds of a version 7 UUID. */
   uuid7TimestampMs: fn1<number>("uuid7_timestamp_ms", Int),
   /** `uuid_str(uuid)`: a UUID (text or blob) as canonical text. */

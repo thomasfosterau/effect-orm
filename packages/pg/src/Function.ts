@@ -32,6 +32,7 @@
  * `CREATE OR REPLACE`, so triggers using the function stay. A changed
  * signature drops and recreates the function and everything that uses it.
  */
+import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import * as Schema from "effect/Schema";
 import { Dialect, Expr, Query, SchemaObject, Table } from "@thomasfosterau/effect-orm";
 import type { AnyCodec, ColumnBuilder } from "@thomasfosterau/effect-orm/Column";
@@ -203,10 +204,10 @@ export type TypedFunction<A extends Args, R> = PgFunction & {
   readonly args: A;
 } & ({} extends CallArgs<A>
     ? {
-        (): Expr.Expr<R>;
-        <const C extends CallArgs<A>>(args: C): Expr.Expr<R, CallTables<C>>;
+        (): Expr.Expr<R, PostgresOnly>;
+        <const C extends CallArgs<A>>(args: C): Expr.Expr<R, CallTables<C> | PostgresOnly>;
       }
-    : { <const C extends CallArgs<A>>(args: C): Expr.Expr<R, CallTables<C>> });
+    : { <const C extends CallArgs<A>>(args: C): Expr.Expr<R, CallTables<C> | PostgresOnly> });
 
 /** The language-neutral part of `CREATE FUNCTION`. */
 export interface Declaration<A extends Args, Ret extends AnyBuilder | undefined> {

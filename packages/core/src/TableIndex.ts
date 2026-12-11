@@ -112,11 +112,11 @@ export interface IndexDefinition {
 export const make = <
   const N extends string,
   T extends Table.AnyTable,
-  const O extends IndexOptions<Table.Name<T>> = IndexOptions<Table.Name<T>>,
+  const O extends IndexOptions<Table.Scope<T>> = IndexOptions<Table.Scope<T>>,
 >(
   name: N,
   table: T,
-  on: ReadonlyArray<Expr<unknown, Table.Name<T>> | Key<Table.Name<T>>>,
+  on: ReadonlyArray<Expr<unknown, Table.Scope<T>> | Key<Table.Name<T>>>,
   options?: O,
 ): Index<N, RequiresOf<O>> =>
   SchemaObject.make(

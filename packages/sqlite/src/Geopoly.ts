@@ -15,6 +15,7 @@
  * auxiliary: stored, not indexed. A polygon argument is an expression or the
  * vertices themselves.
  */
+import type { SqliteOnly } from "@thomasfosterau/effect-orm/Dialect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import type { Requirement, Table } from "@thomasfosterau/effect-orm";
@@ -78,7 +79,9 @@ const operand = (p: Operand) =>
   isExpr(p) ? p.node : param(JSON.stringify(close(p)), Schema.String);
 
 /** A polygon result: Geopoly's binary form, selected as JSON so it decodes to vertices. */
-const polygonResult = <T, L extends string>(node: ReturnType<typeof call>): Expr<T, L> => ({
+const polygonResult = <T, L extends string>(
+  node: ReturnType<typeof call>,
+): Expr<T, L | SqliteOnly> => ({
   ...make<T, L>(node, Json),
   selectNode: raw("geopoly_json(", node, ")"),
 });
@@ -129,18 +132,18 @@ type L2<A, B> = TablesOf<A> | TablesOf<B>;
 export const overlap = <A extends Operand, B extends Operand>(
   a: A,
   b: B,
-): Expr<boolean | null, L2<A, B>> =>
+): Expr<boolean | null, L2<A, B> | SqliteOnly> =>
   make(raw("geopoly_overlap(", operand(a), ", ", operand(b), ")"), SqlBoolean);
 
 /** `geopoly_within(a, b)`: `a` lies inside `b`. Uses the index on a table's `shape`. */
 export const within = <A extends Operand, B extends Operand>(
   a: A,
   b: B,
-): Expr<boolean | null, L2<A, B>> =>
+): Expr<boolean | null, L2<A, B> | SqliteOnly> =>
   make(raw("geopoly_within(", operand(a), ", ", operand(b), ")"), SqlBoolean);
 
 /** `geopoly_area(p)`. NULL for something that isn't a polygon. */
-export const area = <P extends Operand>(p: P): Expr<number | null, TablesOf<P>> =>
+export const area = <P extends Operand>(p: P): Expr<number | null, TablesOf<P> | SqliteOnly> =>
   make(raw("geopoly_area(", operand(p), ")"), Schema.NullOr(SqlNumber));
 
 /** `geopoly_contains_point(p, x, y)`: the point is inside `p` (or on its edge). */
@@ -148,11 +151,11 @@ export const containsPoint = <P extends Operand, X extends Num, Y extends Num>(
   p: P,
   x: X,
   y: Y,
-): Expr<boolean | null, TablesOf<P> | TablesOf<X> | TablesOf<Y>> =>
+): Expr<boolean | null, TablesOf<P> | TablesOf<X> | TablesOf<Y> | SqliteOnly> =>
   make(raw("geopoly_contains_point(", operand(p), ", ", list([x, y]), ")"), SqlBoolean);
 
 /** `geopoly_bbox(p)`: the polygon's bounding box, as a polygon. */
-export const bbox = <P extends Operand>(p: P): Expr<Polygon | null, TablesOf<P>> =>
+export const bbox = <P extends Operand>(p: P): Expr<Polygon | null, TablesOf<P> | SqliteOnly> =>
   polygonResult(raw("geopoly_bbox(", operand(p), ")"));
 
 /** `geopoly_group_bbox(p)`: the bounding box of every polygon in the group. */
@@ -163,7 +166,7 @@ export const groupBbox = <P extends Operand>(p: P): Aggregate<Polygon | null, Ta
   }) as never;
 
 /** `geopoly_ccw(p)`: the polygon with its vertices counter-clockwise. */
-export const ccw = <P extends Operand>(p: P): Expr<Polygon | null, TablesOf<P>> =>
+export const ccw = <P extends Operand>(p: P): Expr<Polygon | null, TablesOf<P> | SqliteOnly> =>
   polygonResult(raw("geopoly_ccw(", operand(p), ")"));
 
 /**
@@ -178,7 +181,7 @@ export const xform = <P extends Operand>(
   d: number,
   e: number,
   f: number,
-): Expr<Polygon | null, TablesOf<P>> =>
+): Expr<Polygon | null, TablesOf<P> | SqliteOnly> =>
   polygonResult(raw("geopoly_xform(", operand(p), ", ", list([a, b, c, d, e, f]), ")"));
 
 /** `geopoly_regular(x, y, r, n)`: a regular polygon of `n` sides (3 to 1000) about (x, y). */
@@ -189,14 +192,14 @@ export const regular = <X extends Num, Y extends Num, R extends Num>(
   sides: number,
 ): Expr<
   NullIf<TypeOf<X> | TypeOf<Y> | TypeOf<R>, Polygon>,
-  TablesOf<X> | TablesOf<Y> | TablesOf<R>
+  TablesOf<X> | TablesOf<Y> | TablesOf<R> | SqliteOnly
 > => polygonResult(call("geopoly_regular", [x, y, radius, sides]));
 
 /** `geopoly_svg(p, ...attributes)`: an SVG `<polyline>` of the polygon. */
 export const svg = <P extends Operand>(
   p: P,
   ...attributes: ReadonlyArray<string>
-): Expr<string | null, TablesOf<P>> =>
+): Expr<string | null, TablesOf<P> | SqliteOnly> =>
   make(
     raw(
       "geopoly_svg(",
@@ -221,5 +224,6 @@ export const table: TableFn = tableOf(extension);
  * A polygon column of an ordinary table, stored as Geopoly's JSON text, for
  * the functions of this module. It requires `Geopoly.extension`.
  */
-export const polygon = (): ColumnBuilder<Requirement.With<typeof PolygonFromJson, "geopoly">> =>
-  custom("TEXT", PolygonFromJson, { dependsOn: [extension] }) as never;
+export const polygon = (): ColumnBuilder<
+  Dialect.With<Requirement.With<typeof PolygonFromJson, "geopoly">, "sqlite">
+> => custom("TEXT", PolygonFromJson, { dependsOn: [extension] }) as never;

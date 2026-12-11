@@ -49,13 +49,13 @@ export interface VirtualTableConfig {
   readonly extension: AnyExtension;
 }
 
-/** A virtual table: a table, and a schema object that needs its extension. */
+/** A virtual table: a table of SQLite, and a schema object that needs its extension. */
 export type VirtualTable<
   Name extends string,
   Cols,
   Ext extends string,
   Extra = unknown,
-> = Requirement.With<Table.Table<Name, Cols>, Ext> &
+> = Table.OfDialect<Requirement.With<Table.Table<Name, Cols>, Ext>, "sqlite"> &
   SchemaObject.SchemaObject & { readonly [TypeId]: VirtualTableConfig } & Extra;
 
 export const isVirtualTable = (

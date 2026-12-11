@@ -15,3 +15,4 @@ export * as Role from "./Role.ts";
 export * as Search from "./Search.ts";
 export * as Trigger from "./Trigger.ts";
 export * as Type from "./Type.ts";
+export * as Table from "./Table.ts";

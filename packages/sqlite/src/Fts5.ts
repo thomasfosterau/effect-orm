@@ -20,6 +20,7 @@
  * table's integer primary key. Triggers keep the index in step with the
  * table, and the migrator builds the index when it creates it.
  */
+import type { SqliteOnly } from "@thomasfosterau/effect-orm/Dialect";
 import * as Schema from "effect/Schema";
 import { Dialect, Table } from "@thomasfosterau/effect-orm";
 import type { AnyColumnBuilder, ColumnBuilder } from "@thomasfosterau/effect-orm/Column";
@@ -204,7 +205,7 @@ export const match = <
 >(
   target: T,
   query: Q,
-): Predicate<(T extends Table.AnyTable ? NameOf<T> : TablesOf<T>) | TablesOf<Q>> =>
+): Predicate<(T extends Table.AnyTable ? NameOf<T> : TablesOf<T>) | TablesOf<Q> | SqliteOnly> =>
   makeExpr(
     raw(isExpr(target) ? target.node : self(target as Table.AnyTable), " MATCH ", queryNode(query)),
     SqlBoolean,
@@ -214,7 +215,7 @@ export const match = <
  * The `rank` column: how well a row matches the query (`bm25` by default;
  * lower is better), for `orderBy`. Only meaningful with `match`.
  */
-export const rank = <T extends Table.AnyTable>(table: T): Expr<number, NameOf<T>> => {
+export const rank = <T extends Table.AnyTable>(table: T): Expr<number, NameOf<T> | SqliteOnly> => {
   const m = Table.meta(table);
   return makeExpr({ _tag: "Column", table: m.name, name: "rank" }, SqlNumber);
 };
@@ -223,7 +224,7 @@ export const rank = <T extends Table.AnyTable>(table: T): Expr<number, NameOf<T>
 export const bm25 = <T extends Table.AnyTable>(
   table: T,
   ...weights: ReadonlyArray<number>
-): Expr<number, NameOf<T>> =>
+): Expr<number, NameOf<T> | SqliteOnly> =>
   makeExpr(
     raw("bm25(", self(table), ...weights.flatMap((w) => [", ", param(w, Schema.Number)]), ")"),
     SqlNumber,
@@ -246,7 +247,7 @@ export const highlight = <T extends Table.AnyTable>(
   column: Expr<string | null, NameOf<T>>,
   open: string,
   close: string,
-): Expr<string | null, NameOf<T>> =>
+): Expr<string | null, NameOf<T> | SqliteOnly> =>
   makeExpr(
     raw(
       "highlight(",
@@ -277,7 +278,7 @@ export interface SnippetOptions<L extends string> {
 export const snippet = <T extends Table.AnyTable>(
   table: T,
   options: SnippetOptions<NameOf<T>> = {},
-): Expr<string | null, NameOf<T>> =>
+): Expr<string | null, NameOf<T> | SqliteOnly> =>
   makeExpr(
     raw(
       "snippet(",

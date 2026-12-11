@@ -12,6 +12,7 @@
  *       .from(vocabulary)
  *       .where(Spellfix1.match(vocabulary, "kernal", { top: 5 }))
  */
+import type { SqliteOnly } from "@thomasfosterau/effect-orm/Dialect";
 import * as Schema from "effect/Schema";
 import { Table } from "@thomasfosterau/effect-orm";
 import {
@@ -80,7 +81,7 @@ export const match = <T extends Table.AnyTable, W extends Text>(
   table: T,
   word: W,
   options: MatchOptions = {},
-): Predicate<Table.Name<T> | TablesOf<W>> => {
+): Predicate<Table.Name<T> | TablesOf<W> | SqliteOnly> => {
   const t = Table.meta(table).name;
   const col = (name: string) => ({ _tag: "Column" as const, table: t, name });
   const extra = (name: string, value: number | undefined) =>
@@ -105,19 +106,19 @@ export const editdist3 = <A extends Text, B extends Text>(
   a: A,
   b: B,
   langid?: Num,
-): Expr<number | null, TablesOf<A> | TablesOf<B>> =>
+): Expr<number | null, TablesOf<A> | TablesOf<B> | SqliteOnly> =>
   make(call("editdist3", langid === undefined ? [a, b] : [a, b, langid]), Schema.NullOr(SqlInt));
 
 /** `spellfix1_phonehash(x)`: the phonetic hash spellfix1 matches by. */
-export const phonehash = <X extends Text>(x: X): Expr<string | null, TablesOf<X>> =>
+export const phonehash = <X extends Text>(x: X): Expr<string | null, TablesOf<X> | SqliteOnly> =>
   make(call("spellfix1_phonehash", [x]), Schema.NullOr(Schema.String));
 
 /** `spellfix1_translit(x)`: `x` transliterated to ASCII. */
-export const translit = <X extends Text>(x: X): Expr<string | null, TablesOf<X>> =>
+export const translit = <X extends Text>(x: X): Expr<string | null, TablesOf<X> | SqliteOnly> =>
   make(call("spellfix1_translit", [x]), Schema.NullOr(Schema.String));
 
 /** `spellfix1_scriptcode(x)`: the ISO 15924 code of `x`'s script (215 Latin, 220 Cyrillic, 200 Greek). */
-export const scriptcode = <X extends Text>(x: X): Expr<number | null, TablesOf<X>> =>
+export const scriptcode = <X extends Text>(x: X): Expr<number | null, TablesOf<X> | SqliteOnly> =>
   make(call("spellfix1_scriptcode", [x]), Schema.NullOr(SqlInt));
 
 /** spellfix1, loaded as the `spellfix` library. */

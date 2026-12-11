@@ -12,6 +12,7 @@
  * nothing; declare it in a database to record that the database relies on
  * them.
  */
+import type { SqliteOnly } from "@thomasfosterau/effect-orm/Dialect";
 import { type Expr, make, SqlNumber } from "@thomasfosterau/effect-orm/Expr";
 import * as Schema from "effect/Schema";
 import * as Extension from "./Extension.ts";
@@ -20,13 +21,13 @@ import { call, type NullIf, type Num, type TablesOf, type TypeOf } from "./inter
 const number = (node: ReturnType<typeof call>) => make<any, any>(node, Schema.NullOr(SqlNumber));
 
 /** A function defined for every number: NULL only for a NULL argument. */
-type Total = <X extends Num>(x: X) => Expr<NullIf<TypeOf<X>, number>, TablesOf<X>>;
+type Total = <X extends Num>(x: X) => Expr<NullIf<TypeOf<X>, number>, TablesOf<X> | SqliteOnly>;
 /** A function defined on part of the numbers: NULL outside it. */
-type Partial = <X extends Num>(x: X) => Expr<number | null, TablesOf<X>>;
+type Partial = <X extends Num>(x: X) => Expr<number | null, TablesOf<X> | SqliteOnly>;
 type Binary = <X extends Num, Y extends Num>(
   x: X,
   y: Y,
-) => Expr<number | null, TablesOf<X> | TablesOf<Y>>;
+) => Expr<number | null, TablesOf<X> | TablesOf<Y> | SqliteOnly>;
 
 const total =
   (name: string): Total =>
@@ -78,7 +79,7 @@ export const log: Binary = binary("log");
 /** `mod(x, y)`: the remainder of `x / y`. NULL when `y` is 0. */
 export const mod: Binary = binary("mod");
 /** `pi()`. */
-export const pi = (): Expr<number> => make(call("pi", []), SqlNumber);
+export const pi = (): Expr<number, SqliteOnly> => make(call("pi", []), SqlNumber);
 /** `pow(x, y)`: `x` to the power `y`. */
 export const pow: Binary = binary("pow");
 /** `radians(x)`: degrees to radians. */

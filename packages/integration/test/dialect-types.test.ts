@@ -1,0 +1,139 @@
+/**
+ * Type-level tests for dialect-only syntax, checked by `vp check` (the
+ * runtime body is empty): Postgres-only expressions and clauses fail to type
+ * check in a query over SQLite tables, and the other way round.
+ */
+import type * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { describe, expectTypeOf, it } from "vite-plus/test";
+import {
+  arrayContains,
+  type Client,
+  Database,
+  eq,
+  Index,
+  Table,
+  unionAll,
+} from "@thomasfosterau/effect-orm";
+import { custom } from "@thomasfosterau/effect-orm/Column";
+import type { PostgresOnly, SqliteOnly } from "@thomasfosterau/effect-orm/Dialect";
+import type { TableNotInQuery } from "@thomasfosterau/effect-orm/Query";
+import * as Pg from "@thomasfosterau/effect-orm-pg";
+import * as Sqlite from "@thomasfosterau/effect-orm-sqlite";
+
+const pgDocs = Table.make("pg_docs", {
+  id: Pg.Column.integer().autoIncrement(),
+  title: Pg.Column.text(),
+  tags: Pg.Column.text().array(),
+  search: Pg.Column.tsvector(),
+});
+const liteDocs = Table.make("lite_docs", {
+  id: Sqlite.Column.integer().autoIncrement(),
+  title: Sqlite.Column.text(),
+  meta: Sqlite.Column.json(Schema.Struct({ a: Schema.Number })),
+});
+const plainDocs = Table.make("plain_docs", {
+  id: custom("integer", Schema.Number),
+  title: custom("text", Schema.String),
+});
+const pgApp = Database.make("pg", { pgDocs, plainDocs });
+const liteApp = Database.make("lite", { liteDocs });
+declare const pg: Client.Client<typeof pgApp>;
+declare const lite: Client.Client<typeof liteApp>;
+
+type Requires<E> = E extends Effect.Effect<any, any, infer R> ? R : never;
+type Run<Q> = Q extends { asEffect(): infer E } ? Requires<E> : never;
+
+/** Type assertions only: the bodies are type-checked but never run. */
+const check = (_name: string, _body: () => void): void => {};
+
+describe("dialect types", () => {
+  it("compiles", () => {});
+});
+
+export const dialectTypeTests = () => {
+  check("tables know their dialect from their columns", () => {
+    expectTypeOf<Table.Dialects<typeof pgDocs>>().toEqualTypeOf<"postgres">();
+    expectTypeOf<Table.Dialects<typeof liteDocs>>().toEqualTypeOf<"sqlite">();
+    expectTypeOf<Table.Dialects<typeof plainDocs>>().toEqualTypeOf<never>();
+    expectTypeOf<Table.Scope<typeof pgDocs>>().toEqualTypeOf<"pg_docs" | PostgresOnly>();
+    expectTypeOf<Table.Scope<typeof liteDocs>>().toEqualTypeOf<"lite_docs" | SqliteOnly>();
+    expectTypeOf<Table.Scope<typeof plainDocs>>().toEqualTypeOf<"plain_docs">();
+    const stamped = Pg.Table.of(plainDocs);
+    expectTypeOf<Table.Dialects<typeof stamped>>().toEqualTypeOf<"postgres">();
+    const made = Pg.Table.make("made", { id: Pg.Column.integer(), at: Pg.Column.date() });
+    expectTypeOf<Table.Scope<typeof made>>().toEqualTypeOf<"made" | PostgresOnly>();
+  });
+
+  check("Postgres-only expressions", () => {
+    const q = Pg.Search.plaintoTsquery("cats");
+    pg.select().from(pgDocs).where(Pg.Search.matches(pgDocs.search, q));
+    pg.select()
+      .from(pgDocs)
+      .where(arrayContains(pgDocs.tags, ["a"]));
+    // A portable table accepts standard SQL alone, until it joins a Postgres table.
+    const portable = pg.select({ n: Pg.Search.similarity(plainDocs.title, "x") }).from(plainDocs);
+    expectTypeOf<Run<typeof portable>>().toEqualTypeOf<TableNotInQuery<PostgresOnly>>();
+    const joined = pg
+      .select({ n: Pg.Search.similarity(plainDocs.title, "x") })
+      .from(plainDocs)
+      .innerJoin(pgDocs, eq(pgDocs.id, plainDocs.id));
+    expectTypeOf<Run<typeof joined>>().toEqualTypeOf<never>();
+    // @ts-expect-error trigram similarity is Postgres only
+    lite.select().from(liteDocs).where(Pg.Search.similar(liteDocs.title, "x"));
+    lite
+      .select()
+      .from(liteDocs)
+      // @ts-expect-error a tsquery is Postgres only
+      .where(eq(liteDocs.title, Pg.Search.toTsvector("english", liteDocs.title)));
+    // A Postgres-only selection: the query can't run on SQLite.
+    const sel = lite.select({ n: Pg.Search.similarity(liteDocs.title, "x") }).from(liteDocs);
+    expectTypeOf<Run<typeof sel>>().toEqualTypeOf<TableNotInQuery<PostgresOnly>>();
+    // @ts-expect-error not in an update either
+    lite.update(liteDocs).set({ title: Pg.Search.toTsvector("english", "x") });
+  });
+
+  check("SQLite-only expressions", () => {
+    lite.select({ m: Sqlite.Json.patch(liteDocs.meta, { a: 1 }) }).from(liteDocs);
+    const q = pg.select({ ok: Sqlite.Json.valid(pgDocs.title as never) }).from(pgDocs);
+    expectTypeOf<Run<typeof q>>().toEqualTypeOf<TableNotInQuery<SqliteOnly>>();
+    // SQLite extension functions, and their virtual tables, are SQLite's.
+    lite.select({ n: Sqlite.MathFunctions.sqrt(liteDocs.id) }).from(liteDocs);
+    // @ts-expect-error regexp (sqlean) is SQLite only
+    pg.select().from(pgDocs).where(Sqlite.Sqlean.regexp.like(pgDocs.title, "^a"));
+    const words = Sqlite.Fts5.table("words", { body: Sqlite.Column.text() });
+    expectTypeOf<Table.Dialects<typeof words>>().toEqualTypeOf<"sqlite">();
+  });
+
+  check("Postgres-only clauses", () => {
+    const sub = lite.select({ id: liteDocs.id }).from(liteDocs).as("sub");
+    // @ts-expect-error LATERAL joins are Postgres only
+    lite.select().from(liteDocs).crossJoinLateral(sub);
+
+    const locked = lite.select().from(liteDocs).for("update");
+    expectTypeOf<Run<typeof locked>>().toEqualTypeOf<TableNotInQuery<PostgresOnly>>();
+    expectTypeOf<Run<ReturnType<typeof pg.select>>>().toEqualTypeOf<never>();
+    const pgLocked = pg.select().from(pgDocs).for("update");
+    expectTypeOf<Run<typeof pgLocked>>().toEqualTypeOf<never>();
+
+    const distinctOn = lite.selectDistinctOn([liteDocs.title]).from(liteDocs);
+    expectTypeOf<Run<typeof distinctOn>>().toEqualTypeOf<TableNotInQuery<PostgresOnly>>();
+    const pgDistinctOn = pg.selectDistinctOn([pgDocs.title]).from(pgDocs);
+    expectTypeOf<Run<typeof pgDistinctOn>>().toEqualTypeOf<never>();
+
+    const a = lite.select({ id: liteDocs.id }).from(liteDocs);
+    expectTypeOf<Run<ReturnType<typeof a.intersectAll<typeof a>>>>().toEqualTypeOf<
+      TableNotInQuery<PostgresOnly>
+    >();
+    expectTypeOf<Run<ReturnType<typeof a.unionAll<typeof a>>>>().toEqualTypeOf<never>();
+    const b = pg.select({ id: pgDocs.id }).from(pgDocs);
+    expectTypeOf<Run<ReturnType<typeof b.exceptAll<typeof b>>>>().toEqualTypeOf<never>();
+    expectTypeOf<Run<ReturnType<typeof unionAll<typeof b, [typeof b]>>>>().toEqualTypeOf<never>();
+  });
+
+  check("indexes and constraints of a table accept its dialect's syntax", () => {
+    Index.make("pg_docs_title", pgDocs, [Pg.Search.toTsvector("english", pgDocs.title)]);
+    // @ts-expect-error a Postgres-only expression on a SQLite table
+    Index.make("lite_docs_title", liteDocs, [Pg.Search.toTsvector("english", liteDocs.title)]);
+  });
+};

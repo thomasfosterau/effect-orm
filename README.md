@@ -683,6 +683,25 @@ db.select({ id: postsSearch.rowid })
 
 See [docs/sqlite-extensions.md](docs/sqlite-extensions.md) for FTS5, R*Tree, Geopoly, math functions, sqlite-vec, spellfix1, sqlean and the rest.
 
+## Portable tables
+
+`Column` from the core package has the SQL-standard types every dialect supports: `integer`, `bigint`, `real`, `text`, `varchar(n)`, `literals`, `boolean`, `timestamp`, `date` and `numeric(p, s)`. A table built only from them runs unchanged on SQLite and Postgres (booleans are bound as 0/1 and timestamps as epoch milliseconds on SQLite), and its queries accept standard SQL only.
+
+`Pg.Column` and `Sqlite.Column` re-export every core column and add the dialect's native types (`jsonb`, `uuid`, `tsvector`, `blob`...). `Pg.Table.make` and `Sqlite.Table.make` mark a table as the dialect's even when its columns are all portable, and `Pg.Table.of(table)` marks an existing one, so its queries can use that dialect's syntax:
+
+```ts
+import { Column, Table } from "@thomasfosterau/effect-orm";
+import * as Pg from "@thomasfosterau/effect-orm-pg";
+
+const events = Table.make("events", { id: Column.integer(), at: Column.timestamp() }); // portable
+const pgEvents = Pg.Table.of(events); // same table, Postgres syntax allowed
+
+db.select().from(events).for("update"); // type error: row locks are Postgres only
+db.select().from(pgEvents).for("update"); // ok
+```
+
+Typed JSON stays in the dialect packages (`Pg.Column.jsonb`, `Sqlite.Column.json`), because the two store and compare JSON differently.
+
 ## Conditional and null expressions
 
 ```ts
@@ -780,7 +799,7 @@ const page = <Q extends Query.AnySelect>(query: Q, n: number, size: number): Q =
 const query = page(db.select({ name: users.name }).from(users), 2, 20); // still yields { name: string }[]
 ```
 
-`Query.Row<Q>` is a query's row type, `Query.Sources<Q>` the tables its clauses may use.
+`Query.Row<Q>` is a query's row type, `Query.Sources<Q>` the tables it reads, and `Query.Scope<Q>` what its clauses accept (those tables, plus the markers of its dialect's own syntax).
 
 ## Query metrics and hooks
 
@@ -862,6 +881,7 @@ All of these are asserted in `packages/sqlite/test/types.test.ts`, either with `
 - **Inserts and updates.** Required columns are enforced, unknown keys are rejected, and JSON columns are typed by their schema. `set` expressions must be over the updated table.
 - **No accidental full-table writes.** `update().set()` and `deleteFrom()` aren't runnable until you call `.where(...)` or `.all()`.
 - **Databases.** A client only accepts tables its databases declare, a query can't join across databases, and a table declared in two databases must be addressed through `db.<name>`.
+- **Dialects.** A table knows its dialect from its column types (`Pg.Column.*` or `Sqlite.Column.*`). Postgres-only syntax (`Search`, `Postgis`, typed functions, array operators, `selectDistinctOn`, lateral joins, row locks, `intersectAll`/`exceptAll`) is rejected in a query over SQLite tables, and SQLite-only syntax (`Sqlite.Json` and the extension modules: `Fts5`, `Rtree`, `Geopoly`, `SqliteVec`, `Sqlean`, `MathFunctions`...) in one over Postgres tables. Virtual tables are SQLite's. A misplaced expression in `where`, `set` or an index fails where it is written; in a selection or a clause, the query requires `TableNotInQuery<"(Postgres only)">` and can't be run. A table of only core columns is portable and accepts standard SQL alone; a query that joins it to a Postgres table accepts Postgres syntax. See `dialect-types.test.ts`.
 - **Views.** A view's columns are typed from its query, including nullability from left joins. A view whose selection reads a table that isn't in its query is rejected, and views can't be written to.
 
 ## Repositories
@@ -885,7 +905,7 @@ It is built on the query builders, so it routes like them (the table's database,
 
 ```
 packages/core     @thomasfosterau/effect-orm: dialect-neutral, depends on effect (and @effect/platform-node for the bin)
-  src/Column.ts       ColumnBuilder and custom(sqlType, codec)
+  src/Column.ts       ColumnBuilder, custom(sqlType, codec) and the portable SQL-standard columns
   src/Table.ts        Table.make / alias, row types, derived Schemas
   src/Expr.ts         typed expressions: eq, and, like, count, sum, sql`...`.as(schema), ...
   src/Query.ts        select / insert / update / delete builders
