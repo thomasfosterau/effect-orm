@@ -523,11 +523,11 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
   // Every builder takes a table looked up by name; rows and values are untyped.
   const byName = Option.getOrThrow(Database.table(s.app, "users"));
   const emailColumn = Option.getOrThrow(Table.column(byName, "email"));
-  const found = db
+  const foundByName = db
     .select()
     .from(byName)
     .where(eq(emailColumn, "a@example.com" as unknown));
-  expectTypeOf<Requires<typeof found>>().toEqualTypeOf<never>();
+  expectTypeOf<Requires<typeof foundByName>>().toEqualTypeOf<never>();
   db.insert(byName).values({ email: "x" } as Record<string, unknown>);
   db.update(byName)
     .set({ email: "x" } as Record<string, unknown>)
