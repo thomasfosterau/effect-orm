@@ -750,7 +750,7 @@ const streamSelect = (
     const plan = planSelect(s);
     const compile = compileSelect(s, plan);
     const decode = decodeRow(plan, compile(s.conn.dialect).sql);
-    return streamRaw(s.conn, "select", compile, access).pipe(Stream.mapEffect(decode));
+    return streamRaw(s.conn, selectTarget(s), compile, access).pipe(Stream.mapEffect(decode));
   }
   const pageSize = options.pageSize ?? 1000;
   if (!Number.isInteger(pageSize) || pageSize < 1)
@@ -760,7 +760,14 @@ const streamSelect = (
     // No total order to seek by: read the whole result, then stream it.
     const plan = planSelect(s);
     return Stream.fromIterableEffect(
-      executeDecoded(s.conn, "select", compileSelect(s, plan), plan.prepare, plan.schema, access),
+      executeDecoded(
+        s.conn,
+        selectTarget(s),
+        compileSelect(s, plan),
+        plan.prepare,
+        plan.schema,
+        access,
+      ),
     );
   }
   return streamPages(s, keys, pageSize);
@@ -843,7 +850,7 @@ const streamPages = (
       offset: first ? s.offset : undefined,
     };
     const compile = compileSelect(pageState, plan);
-    return Effect.flatMap(executeRaw(s.conn, "select", compile, "read"), ({ rows, sql }) =>
+    return Effect.flatMap(executeRaw(s.conn, selectTarget(s), compile, "read"), ({ rows, sql }) =>
       Effect.map(
         Schema.decodeUnknownEffect(Schema.Array(plan.schema))(plan.prepare(rows)).pipe(
           Effect.mapError((cause) => new DecodeError({ cause, sql })),

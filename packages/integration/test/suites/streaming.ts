@@ -21,7 +21,7 @@ const countingSelects = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     const tracer = Tracer.make({
       ...(inner.context ? { context: inner.context.bind(inner) } : {}),
       span(options) {
-        if (options.name === "effect-orm.select") selects++;
+        if (options.name.startsWith("SELECT")) selects++;
         return inner.span(options);
       },
     });

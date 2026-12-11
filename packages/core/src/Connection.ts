@@ -227,19 +227,25 @@ export const streamsNatively = (dialect: Dialect): boolean => dialect.name === "
  */
 export const streamRaw = (
   conn: Connection,
-  operation: string,
+  target: Target,
   compile: (dialect: Dialect) => Compiled,
   access: Access = "read",
 ): Stream.Stream<Record<string, unknown>, SqlError | EncodeError> =>
   Stream.unwrap(
-    Effect.gen(function* () {
-      const compiled = compile(conn.dialect);
-      yield* Effect.annotateCurrentSpan({
-        "db.query.text": compiled.sql,
-        "db.system.name": conn.dialect.name,
-      });
-      const fragment = yield* toFragment(compiled);
-      const sql = (yield* clientFor(conn, access)).withoutTransforms();
-      return sql<Record<string, unknown>>`${fragment}`.stream;
+    Effect.withFiber((fiber) => {
+      const span: QuerySpan = { ...target, database: conn.database };
+      return Effect.succeed(
+        Stream.unwrap(
+          Effect.gen(function* () {
+            const fragment = yield* toFragment(compile(conn.dialect));
+            const sql = (yield* clientFor(conn, access)).withoutTransforms();
+            return sql<Record<string, unknown>>`${fragment}`.stream;
+          }),
+        ).pipe(
+          Stream.withSpan(fiber.getRef(SpanNameGenerator)(span), {
+            attributes: spanAttributes(span),
+          }),
+        ),
+      );
     }),
-  ).pipe(Stream.withSpan(`effect-orm.${operation}`));
+  );
