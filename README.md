@@ -750,8 +750,9 @@ db.select({ day: Postgres.dateTrunc("day", events.at), n: count() })
 // genRandomUuid, random, pgTypeof
 
 const { Sqlite: Lite } = Sqlite;
-db.select({ month: Lite.strftime("%Y-%m", events.at), next: Lite.date(events.at, "+1 day") })
-  .from(events);
+db.select({ month: Lite.strftime("%Y-%m", events.at), next: Lite.date(events.at, "+1 day") }).from(
+  events,
+);
 // also time, datetime, julianday (over millisecond timestamps), printf, glob, hex, quote,
 // typeOf, unicode, randomblob, changes, totalChanges, lastInsertRowid, version
 ```
