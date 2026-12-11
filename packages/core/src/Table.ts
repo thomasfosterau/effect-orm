@@ -14,7 +14,7 @@
 import * as Schema from "effect/Schema";
 import type { AnyColumnBuilder, ColumnBuilder, ColumnConfig } from "./Column.ts";
 import type { AnyConstraint, Constraint } from "./Constraint.ts";
-import { type AnyCodec, type Expr, ExprTypeId, type ExprType, type Node } from "./Expr.ts";
+import { type AnyCodec, type Expr, ExprTypeId, type ExprType, type Node, raw } from "./Expr.ts";
 
 export const TableTypeId: unique symbol = Symbol.for("effect-orm/Table");
 export type TableTypeId = typeof TableTypeId;
@@ -131,10 +131,12 @@ const bindColumn = (
   config: ColumnConfig,
 ): AnyColumn => {
   const name = config.name ?? key;
+  const node: Node = { _tag: "Column", table, name };
   return {
     [ExprTypeId]: phantom,
     _tag: "Column",
-    node: { _tag: "Column", table, name },
+    node,
+    selectNode: config.readAs ? raw("CAST(", node, ` AS ${config.readAs})`) : undefined,
     propagatesNull: true,
     key,
     name,
