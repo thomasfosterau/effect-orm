@@ -1,19 +1,25 @@
 /**
- * PostGIS columns and functions. Each column requires the `postgis`
- * extension, so a table that uses one only type checks in a database that
- * declares it:
+ * PostGIS: the extension, its columns and its functions. The columns and
+ * functions are members of the extension value, `Postgis.extension`, so
+ * the extension you declare is the one you take its types from. Each column
+ * requires the `postgis` extension, so a table that uses one only type
+ * checks in a database that declares it:
  *
- *     const postgis = Extension.make("postgis")
+ *     const postgis = Postgis.extension
  *     const places = Table.make("places", {
  *       id: Column.integer().autoIncrement(),
  *       name: Column.text(),
- *       at: Postgis.point(4326),
+ *       at: postgis.point(4326),
  *     })
- *     const app = Database.make("app", { postgis, places })
+ *     const app = Database.make("app", postgis, places)
  *
  *     db.select({ name: places.name })
  *       .from(places)
- *       .where(Postgis.dwithin(places.at, Postgis.makePoint(151.2, -33.9, 4326), 0.1))
+ *       .where(postgis.dwithin(places.at, postgis.makePoint(151.2, -33.9, 4326), 0.1))
+ *
+ * `Postgis.extension.with({ schema: "extensions" })` has the same members,
+ * and its columns depend on the moved extension. `Postgis.point` and the
+ * other functions of this module are the members of `Postgis.extension`.
  *
  * Leaving `postgis` out of the database is a type error that names the
  * table and the extension.
@@ -36,12 +42,6 @@ import {
   SqlNumber,
 } from "@thomasfosterau/effect-orm/Expr";
 import * as Extension from "./Extension.ts";
-
-/**
- * The `postgis` extension the columns of this module depend on. Declare it
- * (or your own `Extension.make("postgis", options)`) in the database.
- */
-export const extension: Extension.Extension<"postgis"> = Extension.make("postgis");
 
 /**
  * Any geometry, as Postgres prints it: hex EWKB. Write one as WKT or EWKT
@@ -93,25 +93,35 @@ const pointCodec = (srid: number): Schema.Codec<Point, string> =>
     ),
   );
 
+type PostgisExtension = Extension.Extension<"postgis", never, unknown>;
+
 /** A `geometry` column, of any geometry or of one `subtype`, optionally with an SRID. */
-export const geometry = (
+export type GeometryColumn = (
   subtype?: string,
   srid?: number,
-): ColumnBuilder<Requirement.With<typeof Geometry, "postgis">> =>
-  extension.type(
-    subtype === undefined
-      ? "geometry"
-      : `geometry(${subtype}${srid === undefined ? "" : `, ${srid}`})`,
-    Geometry,
-    // Drivers that read binary (@effect/sql-pg) can't decode geometry; its text is hex EWKB.
-    { readAs: "text" },
-  );
+) => ColumnBuilder<Requirement.With<typeof Geometry, "postgis">>;
+
+const geometryOf =
+  (extension: PostgisExtension): GeometryColumn =>
+  (subtype, srid) =>
+    extension.type(
+      subtype === undefined
+        ? "geometry"
+        : `geometry(${subtype}${srid === undefined ? "" : `, ${srid}`})`,
+      Geometry,
+      // Drivers that read binary (@effect/sql-pg) can't decode geometry; its text is hex EWKB.
+      { readAs: "text" },
+    );
 
 /** A `geometry(Point, srid)` column, decoded as `{ x, y }`. */
-export const point = (
-  srid = 4326,
-): ColumnBuilder<Requirement.With<Schema.Codec<Point, string>, "postgis">> =>
-  extension.type(`geometry(Point, ${srid})`, pointCodec(srid), { readAs: "text" });
+export type PointColumn = (
+  srid?: number,
+) => ColumnBuilder<Requirement.With<Schema.Codec<Point, string>, "postgis">>;
+
+const pointOf =
+  (extension: PostgisExtension): PointColumn =>
+  (srid = 4326) =>
+    extension.type(`geometry(Point, ${srid})`, pointCodec(srid), { readAs: "text" });
 
 // ---------------------------------------------------------------------------
 // Functions
@@ -184,3 +194,46 @@ export const asText = <A extends Operand<string>>(
   g: A,
 ): Expr<NullIf<TypeOf<A>, string>, TablesOf<A>> =>
   make(call("ST_AsText", [operandNode(g)]), Schema.NullOr(Schema.String));
+
+// ---------------------------------------------------------------------------
+// The extension
+// ---------------------------------------------------------------------------
+
+/** What `Postgis.extension` brings: its column types and functions. */
+export interface Members {
+  /** A `geometry` column, of any geometry or of one `subtype`, optionally with an SRID. */
+  readonly geometry: GeometryColumn;
+  /** A `geometry(Point, srid)` column (SRID 4326 by default), decoded as `{ x, y }`. */
+  readonly point: PointColumn;
+  /** `ST_DWithin(a, b, distance)`. See `dwithin`. */
+  readonly dwithin: typeof dwithin;
+  /** `ST_Distance(a, b)`. See `distance`. */
+  readonly distance: typeof distance;
+  /** `ST_SetSRID(ST_MakePoint(x, y), srid)`. See `makePoint`. */
+  readonly makePoint: typeof makePoint;
+  /** `ST_AsText(g)`. See `asText`. */
+  readonly asText: typeof asText;
+  /** A geometry from its WKT or EWKT text. */
+  readonly ewkt: typeof ewkt;
+}
+
+/**
+ * The `postgis` extension, with its column types and functions as members.
+ * Declare it (or `Postgis.extension.with(...)`) in the database.
+ */
+export const extension: Extension.Extension<"postgis", never, Members> = Extension.make("postgis", {
+  members: (extension): Members => ({
+    geometry: geometryOf(extension),
+    point: pointOf(extension),
+    dwithin,
+    distance,
+    makePoint,
+    asText,
+    ewkt,
+  }),
+});
+
+/** `Postgis.extension.geometry`. */
+export const geometry: GeometryColumn = extension.geometry;
+/** `Postgis.extension.point`. */
+export const point: PointColumn = extension.point;
