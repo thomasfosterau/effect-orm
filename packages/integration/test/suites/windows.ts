@@ -15,6 +15,7 @@ import {
   desc,
   eq,
   firstValue,
+  Json,
   lag,
   lastValue,
   lead,
@@ -174,6 +175,49 @@ export const windows = (h: Harness) => {
           .where(eq(ranked.r, 1))
           .orderBy(asc(ranked.title));
         expect(top.map((r) => r.title)).toEqual(["Effect", "Hello world", "Prisma"]);
+      }),
+    );
+
+    seeded("JSON values, empty frames and outer joins", (db, s) =>
+      Effect.gen(function* () {
+        const a = { tags: ["a"], featured: true };
+        const b = { tags: ["b"], featured: false };
+        yield* db.insert(s.documents).values([{ meta: a }, { meta: b }]);
+        const byId = { orderBy: [s.documents.id] };
+        const docs = yield* db
+          .select({
+            id: s.documents.id,
+            first: firstValue(s.documents.meta).over(byId),
+            // A JSON expression is selected as text on Postgres; so is its window.
+            obj: lastValue(Json.object({ id: s.documents.id, meta: s.documents.meta })).over(byId),
+            prev: lag(s.documents.meta).over(byId),
+            prevOr: lag(s.documents.meta, 1, a).over(byId),
+            // Empty on the first row: the frame ends before it starts.
+            before: firstValue(s.documents.meta).over({
+              ...byId,
+              frame: { rows: [{ preceding: 1 }, { preceding: 1 }] },
+            }),
+          })
+          .from(s.documents)
+          .orderBy(s.documents.id);
+        const [one, two] = docs.map((d) => d.id);
+        expect(docs).toEqual([
+          { id: one, first: a, obj: { id: one, meta: a }, prev: null, prevOr: a, before: null },
+          { id: two, first: a, obj: { id: two, meta: b }, prev: a, prevOr: a, before: a },
+        ]);
+
+        // Dee has no posts: count and rank stay numbers, lag is NULL.
+        const perUser = yield* db
+          .select({
+            name: s.users.name,
+            n: count(s.posts.id).over({ partitionBy: [s.users.id] }),
+            r: rank().over({ orderBy: [s.posts.id] }),
+            prev: lag(s.posts.views).over({ orderBy: [s.posts.id] }),
+          })
+          .from(s.users)
+          .leftJoin(s.posts, eq(s.posts.authorId, s.users.id))
+          .where(eq(s.users.name, "Dee"));
+        expect(perUser).toEqual([{ name: "Dee", n: 0, r: 1, prev: null }]);
       }),
     );
 

@@ -13,8 +13,10 @@ import {
   Database,
   desc,
   eq,
+  firstValue,
   gt,
   lag,
+  lastValue,
   lead,
   nthValue,
   rank,
@@ -114,6 +116,37 @@ export const windowTypeTests = () => {
   check("the window's tables must be in the query", () => {
     const q = db.select({ n: rowNumber().over({ partitionBy: [authors.name] }) }).from(posts);
     expectTypeOf<Run<typeof q>>().toEqualTypeOf<TableNotInQuery<"authors">>();
+  });
+
+  check("a window can't contain a window function", () => {
+    // @ts-expect-error nested in ORDER BY
+    rowNumber().over({ orderBy: [rowNumber().over()] });
+    // @ts-expect-error nested in PARTITION BY
+    sum(posts.views).over({ partitionBy: [rank().over()] });
+  });
+
+  check("outer joins: ranking and aggregates stay non-null, values become nullable", () => {
+    const q = db
+      .select({
+        n: count(posts.id).over({ partitionBy: [authors.id] }),
+        r: rank().over({ orderBy: [posts.views] }),
+        first: firstValue(posts.views).over({ orderBy: [posts.id] }),
+      })
+      .from(authors)
+      .leftJoin(posts, eq(posts.authorId, authors.id));
+    expectTypeOf<Rows<typeof q>>().toEqualTypeOf<
+      ReadonlyArray<{ readonly n: number; readonly r: number; readonly first: number | null }>
+    >();
+  });
+
+  check("firstValue and lastValue are nullable with an explicit frame", () => {
+    const plain = firstValue(posts.views).over({ orderBy: [posts.id] });
+    expectTypeOf<Col<typeof plain>["type"]>().toEqualTypeOf<number>();
+    const framed = lastValue(posts.views).over({
+      orderBy: [posts.id],
+      frame: { rows: [{ preceding: 2 }, { preceding: 1 }] },
+    });
+    expectTypeOf<Col<typeof framed>["type"]>().toEqualTypeOf<number | null>();
   });
 
   check("DISTINCT aggregates take no window", () => {

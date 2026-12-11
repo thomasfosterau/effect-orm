@@ -883,14 +883,38 @@ export interface WindowSpec<L extends string = never> {
   readonly frame?: Frame | undefined;
 }
 
+/** A window's own expressions can't be window functions. */
+type NoNestedWindow<L extends string> = [Extract<L, WindowMarker>] extends [never]
+  ? unknown
+  : { readonly "A window function can't be used in a window's PARTITION BY or ORDER BY": never };
+
 /**
  * Applies a window: `.over({ partitionBy, orderBy, frame })`. The result is
  * `NoInfer`, so that inside `select({...})` the window's tables are inferred
- * from `spec`, not from the selection's expected type.
+ * from `spec`, not from the selection's expected type. A ranking function or
+ * an aggregate is never NULL because of an outer join, like an aggregate.
  */
 export type Over<T, Tables extends string> = <L extends string = never>(
-  spec?: WindowSpec<L>,
+  spec?: WindowSpec<L> & NoNestedWindow<L>,
+) => NoInfer<Aggregate<T, Tables | L | WindowMarker>>;
+
+/** `.over(...)` of a function returning a row's value (`lag`, `nthValue`...). */
+export type ValueOver<T, Tables extends string> = <L extends string = never>(
+  spec?: WindowSpec<L> & NoNestedWindow<L>,
 ) => NoInfer<Expr<T, Tables | L | WindowMarker>>;
+
+/**
+ * `.over(...)` of `firstValue` and `lastValue`: the default frame always
+ * holds the current row, but an explicit `frame` may be empty, giving NULL.
+ */
+export interface FrameValueOver<T, Tables extends string> {
+  <L extends string = never>(
+    spec?: WindowSpec<L> & { readonly frame?: undefined } & NoNestedWindow<L>,
+  ): NoInfer<Expr<T, Tables | L | WindowMarker>>;
+  <L extends string = never>(
+    spec: WindowSpec<L> & NoNestedWindow<L>,
+  ): NoInfer<Expr<T | null, Tables | L | WindowMarker>>;
+}
 
 /** An aggregate that can also be a window function: `sum(x).over({ ... })`. */
 export interface Windowable<out T, out Tables extends string = never> extends Aggregate<T, Tables> {
@@ -945,16 +969,32 @@ export interface WindowFunction<out T, out Tables extends string = never> {
   readonly over: Over<T, Tables>;
 }
 
+/** A window function returning a row's value: `lag(e).over({ ... })`. */
+export interface ValueWindowFunction<out T, out Tables extends string = never> {
+  readonly over: ValueOver<T, Tables>;
+}
+
+/** `firstValue(e)` or `lastValue(e)`, before its window. */
+export interface FrameValueWindowFunction<out T, out Tables extends string = never> {
+  readonly over: FrameValueOver<T, Tables>;
+}
+
 /**
  * @internal A window function over `node`: its result decodes with
  * `schema`, and becomes NULL with an outer-joined table when `propagatesNull`.
+ * `selectNode` is the same call over its argument's `selectNode` (a `jsonb`
+ * argument is selected as text), when that differs.
  */
 export const windowFunction = <T, Tables extends string>(
   node: Node,
   schema: AnyCodec,
   propagatesNull = false,
-): WindowFunction<T, Tables> => ({
-  over: (spec) => make(overNode(node, spec), schema, propagatesNull),
+  selectNode?: Node,
+): { readonly over: (spec?: WindowSpec<string>) => Expr<T, Tables> } => ({
+  over: (spec) => ({
+    ...make<T, Tables>(overNode(node, spec), schema, propagatesNull),
+    selectNode: selectNode && overNode(selectNode, spec),
+  }),
 });
 
 const aggregate = <T, Tables extends string>(
@@ -962,7 +1002,8 @@ const aggregate = <T, Tables extends string>(
   schema: AnyCodec,
 ): Windowable<T, Tables> => ({
   ...(make<T, Tables>(node, schema, false) as Aggregate<T, Tables>),
-  over: (spec) => make(overNode(node, spec), schema, false),
+  over: ((spec?: WindowSpec<string>) =>
+    make(overNode(node, spec), schema, false)) as unknown as Over<T, Tables>,
 });
 
 /** A DISTINCT aggregate: neither dialect has it as a window function. */

@@ -114,6 +114,8 @@ export {
 export type {
   Frame,
   FrameBound,
+  FrameValueWindowFunction,
+  ValueWindowFunction,
   WindowFunction,
   WindowMarker,
   WindowSpec,
