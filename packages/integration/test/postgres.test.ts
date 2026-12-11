@@ -9,6 +9,7 @@ import { postgres as h } from "./harness.ts";
 import { suites } from "./suites/index.ts";
 import { postgresJson } from "./suites/json-dialects.ts";
 import { postgresColumns } from "./suites/pg-columns.ts";
+import { postgresSearch } from "./suites/pg-search.ts";
 import { postgresOnly } from "./suites/postgres.ts";
 
 describe.skipIf(!h.available)(h.name, () => {
@@ -16,4 +17,5 @@ describe.skipIf(!h.available)(h.name, () => {
   postgresOnly(h);
   postgresColumns(h);
   postgresJson(h);
+  postgresSearch(h);
 });
