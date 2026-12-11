@@ -37,6 +37,7 @@ import {
   or,
   sql,
   sum,
+  Repository,
   Table,
   View,
 } from "@thomasfosterau/effect-orm";
@@ -303,4 +304,46 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
       readonly known: boolean;
     }>
   >();
+
+  // --- repositories --------------------------------------------------------------
+
+  const Users = Repository.make(db, s.users);
+  const inserted = Users.insert({ name: "Ada", email: "a@x" });
+  expectTypeOf<Success<typeof inserted>>().toEqualTypeOf<Table.Select<typeof s.users>>();
+  expectTypeOf<Failure<typeof inserted>>().toEqualTypeOf<SqlError | EncodeError | DecodeError>();
+  const found = Users.findById(1);
+  expectTypeOf<Failure<typeof found>>().toEqualTypeOf<
+    SqlError | EncodeError | DecodeError | NotFoundError
+  >();
+  expectTypeOf<Success<ReturnType<typeof Users.findByIdOption>>>().toEqualTypeOf<
+    Option.Option<Table.Select<typeof s.users>>
+  >();
+  // @ts-expect-error the id has the primary key's type
+  Users.findById("1");
+  // @ts-expect-error insert needs the required columns
+  Users.insert({ name: "Ada" });
+  Users.update({ id: 1, name: "Ada L." });
+  // @ts-expect-error update needs the primary key
+  Users.update({ name: "Ada L." });
+  // @ts-expect-error update checks column types
+  Users.update({ id: 1, age: "old" });
+  // @ts-expect-error soft delete needs a nullable timestamp column
+  Repository.make(db, s.users, { softDelete: s.users.bio });
+  // @ts-expect-error soft delete needs a nullable timestamp column (createdAt is not null)
+  Repository.make(db, s.users, { softDelete: s.users.createdAt });
+  const keyless = Table.make("keyless", { a: sqliteColumns.integer() });
+  const pair = Table.make("pair", {
+    a: sqliteColumns.integer().primaryKey(),
+    b: sqliteColumns.integer().primaryKey(),
+  });
+  const keyed = Database.make("k", { keyless, pair });
+  const kdb = null as unknown as Client.Client<typeof keyed>;
+  // @ts-expect-error a repository needs a primary key
+  Repository.make(kdb, keyless);
+  // @ts-expect-error composite primary keys are not supported yet
+  Repository.make(kdb, pair);
+  // @ts-expect-error views cannot be written to
+  Repository.make(vdb, published);
+  // @ts-expect-error a table from another database
+  Repository.make(db, keyless);
 };

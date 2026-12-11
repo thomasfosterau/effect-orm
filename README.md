@@ -222,6 +222,22 @@ All of these are asserted in `packages/sqlite/test/types.test.ts`, either with `
 - **Databases.** A client only accepts tables its databases declare, a query can't join across databases, and a table declared in two databases must be addressed through `db.databases.<name>`.
 - **Views.** A view's columns are typed from its query, including nullability from left joins. A view whose selection reads a table that isn't in its query is rejected, and views can't be written to.
 
+## Repositories
+
+`Repository.make(db, table)` is the counterpart of `SqlModel.makeRepository` from `effect/unstable/sql`: typed CRUD by primary key, with types taken from the table.
+
+```ts
+const Users = Repository.make(db, users, { softDelete: users.deletedAt });
+
+const ada = yield * Users.insert({ name: "Ada", email: "a@x" }); // Table.Select<typeof users>
+yield * Users.update({ id: ada.id, name: "Ada L." }); // partial update by primary key
+yield * Users.findById(ada.id); // fails with NotFoundError when missing
+yield * Users.findByIdOption(ada.id); // Option
+yield * Users.delete(ada.id); // sets deletedAt, because of softDelete
+```
+
+It is built on the query builders, so it routes like them (the table's database, replicas for reads) and joins transactions: inside `db.transaction(...)`, or `sql.withTransaction` on the same `SqlClient`, its writes roll back with the rest and its reads go to the primary. `insertVoid` and `updateVoid` skip reading the row back. The table needs exactly one primary key column, and `softDelete` takes a nullable timestamp column; anything else is a type error. Reactivity invalidation (#40) and batched `findById` (#47) are still to come.
+
 ## Layout
 
 ```
@@ -235,6 +251,7 @@ packages/core     @thomasfosterau/effect-orm: dialect-neutral, depends only on e
   src/SchemaObject.ts the schema object protocol, and raw objects
   src/Database.ts     Database.make declarations
   src/Client.ts       clients over several databases, with read replicas
+  src/Repository.ts   Repository.make: CRUD by primary key, transaction-aware
   src/Snapshot.ts     snapshots and diffs
   src/Migration.ts    the migration engine: ordering, dependents, state table
 packages/sqlite   @thomasfosterau/effect-orm-sqlite: SQLite columns, triggers, migrator, driver (@effect/sql-sqlite-node)
