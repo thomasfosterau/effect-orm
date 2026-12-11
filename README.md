@@ -228,18 +228,19 @@ yield * db.insert(posts).values({ authorId: 1, title: "Hello" }); // titles re-r
 
 It handles these kinds of object:
 
-| Kind                                               | Declared with                        | SQLite                         | Postgres                |
-| -------------------------------------------------- | ------------------------------------ | ------------------------------ | ----------------------- |
-| Tables                                             | `Table.make`                         | yes                            | yes                     |
-| Views, typed from a query                          | `View.make`                          | yes                            | yes                     |
-| Materialized views, with `refresh`                 | `MaterializedView.make`              | –                              | yes                     |
-| Indexes: unique, partial, expressions, ordering    | `Index.make`, `Index.key`            | yes                            | yes                     |
-| Index methods, operator classes, `WITH`            | `Index.make(..., { using, with })`   | –                              | yes                     |
-| Triggers                                           | `Trigger.make`                       | statements in the trigger body | runs a trigger function |
-| Functions, including trigger functions             | `Function.make` / `.trigger`         | –                              | yes                     |
-| Enum types                                         | `Type.enum`                          | –                              | yes                     |
-| Domains                                            | `Type.domain`                        | –                              | yes                     |
-| Anything else (extensions, policies, sequences...) | `SchemaObject.raw({ create, drop })` | yes                            | yes                     |
+| Kind                                            | Declared with                        | SQLite                         | Postgres                |
+| ----------------------------------------------- | ------------------------------------ | ------------------------------ | ----------------------- |
+| Tables                                          | `Table.make`                         | yes                            | yes                     |
+| Views, typed from a query                       | `View.make`                          | yes                            | yes                     |
+| Materialized views, with `refresh`              | `MaterializedView.make`              | –                              | yes                     |
+| Indexes: unique, partial, expressions, ordering | `Index.make`, `Index.key`            | yes                            | yes                     |
+| Index methods, operator classes, `WITH`         | `Index.make(..., { using, with })`   | –                              | yes                     |
+| Triggers                                        | `Trigger.make`                       | statements in the trigger body | runs a trigger function |
+| Functions, including trigger functions          | `Function.make` / `.trigger`         | –                              | yes                     |
+| Enum types                                      | `Type.enum`                          | –                              | yes                     |
+| Domains                                         | `Type.domain`                        | –                              | yes                     |
+| Extensions, and columns of their types          | `Extension.make` / `ext.type(...)`   | –                              | yes                     |
+| Anything else (policies, sequences, grants...)  | `SchemaObject.raw({ create, drop })` | yes                            | yes                     |
 
 How it works:
 
@@ -251,6 +252,7 @@ How it works:
    - A Postgres column type change, or a dropped column, recreates the views over that table. Indexes and triggers are kept.
 5. **In place where possible.** These changes are made without dropping anything:
    - New enum values become `ALTER TYPE … ADD VALUE … BEFORE …`.
+   - An extension's new version or schema becomes `ALTER EXTENSION … UPDATE` / `SET SCHEMA`.
    - Domain constraints and defaults become `ALTER DOMAIN`.
    - A function body change with the same signature uses `CREATE OR REPLACE`, so its triggers stay.
    - Postgres columns are changed with `ALTER COLUMN` (`TYPE … USING`, `NOT NULL`, defaults, unique and foreign key constraints).
@@ -262,6 +264,37 @@ How it works:
    - On Postgres, DDL is transactional, and concurrent migrators queue on an advisory lock.
 
 `Migrator.plan(database)` is the dry run: it returns the changes, the objects it would recreate and the SQL. `Migrator.history(database)` lists past migrations. Renames are not detected: a renamed column shows up as a drop plus an add, which is the safe reading.
+
+## The `effect-orm` command
+
+The core package ships an `effect-orm` bin, a thin [Effect CLI](https://effect.website) over the same functions (`MigrationFiles` in core, and each dialect's `Migrator`). It reads `effect-orm.config.ts` from the working directory, or the file `--config` names:
+
+```ts
+import { defineConfig } from "@thomasfosterau/effect-orm/Cli";
+import { Migrator } from "@thomasfosterau/effect-orm-pg";
+import { PgClient } from "@effect/sql-pg";
+import { Redacted } from "effect";
+import { app } from "./src/schema.ts";
+
+export default defineConfig({
+  database: app,
+  dialect: Migrator.dialect,
+  out: "./migrations", // relative to this file; the default
+  connection: PgClient.layer({ url: Redacted.make(process.env.DATABASE_URL!) }), // for verify, plan and apply
+});
+```
+
+`defineConfig({ databases: [...] })` declares several, and `--database <name>` picks one.
+
+| Command                                           | What it does                                                                |
+| ------------------------------------------------- | --------------------------------------------------------------------------- |
+| `effect-orm generate [--custom <name>]`           | Write the next migration folder, or an empty one to fill in.                |
+| `effect-orm check`                                | Fail when a migration is missing or stale. Needs no database: run it in CI. |
+| `effect-orm baseline [--force]`                   | Take a drizzle-kit folder over (below).                                     |
+| `effect-orm verify`                               | Compare the live database's catalogs with the declaration (Postgres).       |
+| `effect-orm plan` / `apply [--allow-destructive]` | Show or run the statements `Migrator.apply` would run, without files.       |
+
+The config is a TypeScript module, so run the command on Node 22.18 or later, which strips types.
 
 ## Alchemy
 
@@ -281,6 +314,27 @@ const Db = yield * Cloudflare.D1.Database("Db", { migrations: d1Schema });
 ```
 
 `EffectOrm.Schema` diffs the declaration against the `snapshot.json` stored with the newest migration under `out` (default `./migrations`) and, when they differ, writes the next one as `{out}/{YYYYMMDDHHMMSS}_{database}/migration.sql`. That is drizzle-kit's v1 layout, so every Alchemy database resource with a `migrations` prop (`Neon.Branch`, `Cloudflare.D1.Database`, `Fly.Postgres`, ...) applies it in the same deploy and tracks it in `__alchemy_migrations`. The SQL comes from the same renderers as `Migrator.apply`, so views, indexes, triggers and types are rebuilt around table changes the same way. Drops of tables or columns are refused unless `allowDestructive: true`. Removing the resource keeps the files.
+
+### Taking over from drizzle-kit
+
+A database drizzle-kit (1.0) has been migrating keeps its folder. Point `EffectOrm.Schema` at it with `baseline: true`, declare the same schema, and the next deploy takes it over:
+
+```ts
+const schema =
+  yield * EffectOrm.Schema("app-schema", { database: app, out: "./migrations", baseline: true });
+```
+
+When the newest `snapshot.json` is drizzle-kit's, the resource replays drizzle-kit's snapshots (its base snapshot plus each migration's deltas, merges included) into the state the database is in, checks the declaration against it, and writes a `{timestamp}_{database}_baseline` migration that runs nothing but stores the declaration's snapshot. Alchemy records it after the drizzle-kit migrations, and the next migration holds only the next change. If the two differ, the deploy fails and lists each difference; `baseline: "force"` writes the baseline anyway. Every schema is compared: tables, columns (generated ones too), keys, unique, check and foreign key constraints with their actions, indexes with their methods, operator classes and ordering, enums, views and materialized views. CHECK and generated expressions and view bodies are compared by name only. What Effect ORM cannot declare yet (sequences, policies, grants, row level security) is listed as unchecked and stays in the database as it is. `Generate.baseline` (or `effect-orm baseline`) does the same outside a deploy, and `Migrator.baseline(app)` records the declaration in `_effect_orm_schema` for databases migrated with `apply`.
+
+### Custom migrations
+
+For what declarations can't express yet (data migrations, seeds), `Generate.custom({ out, name })` (or `effect-orm generate --custom <name>`) writes an empty `{timestamp}_{name}/migration.sql` to fill in, timestamped after every migration so it runs after the schema it builds on. Its `snapshot.json` is the previous one unchanged, so `generate` and `check` carry on as if it weren't there. Fill it in before the next deploy, because Alchemy applies it as soon as it exists. Extensions need none of this: declare them with `Extension.make`, and a column made with `ext.type("vector(1024)", schema)` brings its extension along.
+
+### Checking migrations in CI
+
+`effect-orm check` (or `Generate.check`, which takes the same options as `generate`) needs no database. It fails when the declaration has changes no migration holds yet (a schema change committed without its migration), when a migration was generated from another snapshot than the one before it (two branches each added one and both merged, so the later one misses the earlier one's changes), and when the folder still ends in drizzle-kit's snapshots. Each `snapshot.json` records the snapshot it was generated from for this.
+
+`Catalog.verify(app)` (`@thomasfosterau/effect-orm-pg`) (`effect-orm verify`) looks at the live database instead: it reads the catalogs and lists where they differ from the declaration, or from a recorded snapshot you pass, with the same comparison as `baseline`.
 
 At runtime, the bindings build a `Client` over Alchemy's deferred drivers, which connect once per request and never at deploy time:
 
@@ -412,10 +466,27 @@ All of these are asserted in `packages/sqlite/test/types.test.ts`, either with `
 - **Databases.** A client only accepts tables its databases declare, a query can't join across databases, and a table declared in two databases must be addressed through `db.databases.<name>`.
 - **Views.** A view's columns are typed from its query, including nullability from left joins. A view whose selection reads a table that isn't in its query is rejected, and views can't be written to.
 
+## Repositories
+
+`Repository.make(db, table)` is the counterpart of `SqlModel.makeRepository` from `effect/unstable/sql`: typed CRUD by primary key, with types taken from the table.
+
+```ts
+const Users = Repository.make(db, users, { softDelete: users.deletedAt });
+
+const ada = yield * Users.insert({ name: "Ada", email: "a@x" }); // Table.Select<typeof users>
+yield * Users.update({ id: ada.id, name: "Ada L." }); // partial update by primary key
+yield * Users.findById(ada.id); // fails with NotFoundError when missing
+yield * Users.findByIdOption(ada.id); // Option
+yield * Users.delete(ada.id); // sets deletedAt, because of softDelete
+Users.reactiveById(ada.id); // Stream<Option<row>>, re-runs on writes to the row
+```
+
+It is built on the query builders, so it routes like them (the table's database, replicas for reads) and joins transactions: inside `db.transaction(...)`, or `sql.withTransaction` on the same `SqlClient`, its writes roll back with the rest and its reads go to the primary. Its writes invalidate `Reactivity` row keys (`{ users: [id] }`, after the commit inside a transaction), and `Users.reactiveById(id)` is a `Stream` of the row that re-runs when it changes. `insertVoid` and `updateVoid` skip reading the row back. The table needs exactly one column marked `.primaryKey()`, and `softDelete` takes a nullable timestamp column; anything else is a type error. Batched `findById` (#47) is still to come.
+
 ## Layout
 
 ```
-packages/core     @thomasfosterau/effect-orm: dialect-neutral, depends only on effect
+packages/core     @thomasfosterau/effect-orm: dialect-neutral, depends on effect (and @effect/platform-node for the bin)
   src/Column.ts       ColumnBuilder and custom(sqlType, codec)
   src/Table.ts        Table.make / alias, row types, derived Schemas
   src/Expr.ts         typed expressions: eq, and, like, count, sum, sql`...`.as(schema), ...
@@ -425,8 +496,11 @@ packages/core     @thomasfosterau/effect-orm: dialect-neutral, depends only on e
   src/SchemaObject.ts the schema object protocol, and raw objects
   src/Database.ts     Database.make declarations
   src/Client.ts       clients over several databases, with read replicas
+  src/Repository.ts   Repository.make: CRUD by primary key, transaction-aware
   src/Snapshot.ts     snapshots and diffs
   src/Migration.ts    the migration engine: ordering, dependents, state table
+  src/MigrationFiles.ts migration folders: generate, check, baseline, custom
+  src/Cli.ts          the effect-orm command and defineConfig
 packages/sqlite   @thomasfosterau/effect-orm-sqlite: SQLite columns, triggers, migrator, driver (@effect/sql-sqlite-node)
 packages/pg       @thomasfosterau/effect-orm-pg: Postgres columns, enum/domain types, functions, triggers, migrator
                   (tests run on PGlite; use @effect/sql-pg or any Postgres SqlClient in production)

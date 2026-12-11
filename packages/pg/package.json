@@ -37,6 +37,8 @@
     "effect": "catalog:"
   },
   "devDependencies": {
-    "@effect/sql-pglite": "catalog:"
+    "@effect/platform-node": "catalog:",
+    "@effect/sql-pglite": "catalog:",
+    "@electric-sql/pglite": "catalog:"
   }
 }

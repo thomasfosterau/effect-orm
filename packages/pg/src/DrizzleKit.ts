@@ -1,0 +1,682 @@
+/**
+ * Reading what drizzle-kit (1.0) left behind, to take a database over from it.
+ *
+ * drizzle-kit writes one `snapshot.json` per migration folder. From format 9
+ * on, the first is a `base` snapshot holding every entity (`ddl`), and each
+ * later one a `diff` holding only its migration's changes (`deltas`), chained
+ * to its parents through `prevIds`. {@link reconstruct} replays that chain
+ * into the state after the newest migration, as drizzle-kit's own
+ * `reconstruct` does, and {@link compare} checks a declaration against it.
+ */
+import { Dialect, type Snapshot } from "@thomasfosterau/effect-orm";
+import * as MigrationFiles from "@thomasfosterau/effect-orm/MigrationFiles";
+import type { EnumDefinition } from "./Type.ts";
+
+/** One drizzle-kit entity: a table, column, index, constraint, enum, view... */
+export interface Row {
+  readonly entityType: string;
+  readonly [field: string]: unknown;
+}
+
+/** The database as drizzle-kit last migrated it. */
+export interface State {
+  /** The id of the newest snapshot. */
+  readonly id: string;
+  readonly rows: ReadonlyArray<Row>;
+  /**
+   * Whether `rows` lists the installed extensions (`extensions` rows). A
+   * live database does; drizzle-kit does not track extensions.
+   */
+  readonly extensions?: boolean;
+}
+
+export type SnapshotFile = MigrationFiles.SnapshotFile;
+export const DrizzleKitError = MigrationFiles.DrizzleKitError;
+export type DrizzleKitError = MigrationFiles.DrizzleKitError;
+
+const fail = (reason: string): never => {
+  throw new DrizzleKitError({ reason });
+};
+
+/** drizzle-kit's id for "no parent". */
+const originId = "00000000-0000-0000-0000-000000000000";
+
+type Delta =
+  | { readonly op: "create"; readonly row: Row }
+  | { readonly op: "drop"; readonly key: string }
+  | {
+      readonly op: "alter" | "rename";
+      readonly key: string;
+      readonly set: Record<string, unknown>;
+    };
+
+interface Parsed {
+  readonly folder: string;
+  readonly id: string;
+  readonly prevIds: ReadonlyArray<string>;
+  readonly ddl?: ReadonlyArray<Row>;
+  readonly deltas?: ReadonlyArray<Delta>;
+}
+
+const isRecord = (u: unknown): u is Record<string, unknown> =>
+  typeof u === "object" && u !== null && !Array.isArray(u);
+
+/**
+ * Whether a parsed `snapshot.json` was written by drizzle-kit, of any
+ * version or dialect.
+ */
+export const isSnapshot = (u: unknown): boolean =>
+  isRecord(u) && typeof u.id === "string" && typeof u.dialect === "string";
+
+const parse = ({ folder, snapshot: s }: SnapshotFile): Parsed => {
+  if (!isRecord(s) || s.dialect !== "postgres") {
+    return fail(`${folder}/snapshot.json is not a drizzle-kit Postgres snapshot`);
+  }
+  const prevIds = Array.isArray(s.prevIds) ? (s.prevIds as Array<string>) : [];
+  const id = s.id as string;
+  if (Array.isArray(s.deltas)) return { folder, id, prevIds, deltas: s.deltas as Array<Delta> };
+  if (Array.isArray(s.ddl)) return { folder, id, prevIds, ddl: s.ddl as Array<Row> };
+  return fail(
+    `${folder}/snapshot.json is in drizzle-kit's format ${String(s.version)}, from before drizzle-kit 1.0. Run drizzle-kit up to upgrade the folder first.`,
+  );
+};
+
+// drizzle-kit's identity of each entity type (`createDDL` in drizzle-kit).
+const identity: Record<string, (r: Row) => ReadonlyArray<unknown>> = {
+  schemas: (r) => [r.name],
+  roles: (r) => [r.name],
+  tables: (r) => [r.schema, r.name],
+  enums: (r) => [r.schema, r.name],
+  sequences: (r) => [r.schema, r.name],
+  views: (r) => [r.schema, r.name],
+  procedures: (r) => [r.schema, r.name],
+  indexes: (r) => [r.schema, r.name],
+  privileges: (r) => [r.schema, r.table, r.grantor, r.grantee, r.type],
+};
+
+/** drizzle-kit's key for a row: its entity type and identity, as in a delta's `key`. */
+export const keyOf = (row: Row): string =>
+  `${row.entityType}\0${JSON.stringify((identity[row.entityType] ?? ((r) => [r.schema, r.table, r.name]))(row))}`;
+
+class Entities {
+  private readonly rows = new Map<string, Row>();
+  constructor(rows: ReadonlyArray<Row> = []) {
+    for (const row of rows) this.create(row, "base");
+  }
+  create(row: Row, where: string) {
+    const key = keyOf(row);
+    const existing = this.rows.get(key);
+    if (existing && JSON.stringify(existing) !== JSON.stringify(row)) {
+      fail(`${where} creates ${row.entityType} ${key.split("\0")[1]}, which already exists`);
+    }
+    this.rows.set(key, row);
+  }
+  apply(delta: Delta, where: string) {
+    if (delta.op === "create") return this.create(delta.row, where);
+    if (delta.op === "drop") return void this.rows.delete(delta.key);
+    const row = this.rows.get(delta.key);
+    if (!row) return fail(`${where} changes ${delta.key.replace("\0", " ")}, which does not exist`);
+    const next = { ...row, ...delta.set } as Row;
+    this.rows.delete(delta.key);
+    this.create(next, where);
+  }
+  list = (): ReadonlyArray<Row> => [...this.rows.values()];
+}
+
+/**
+ * The state after the newest migration in a drizzle-kit migrations folder.
+ * Fails with {@link DrizzleKitError} when the history is broken: a missing
+ * parent, two unmerged heads, or two migrations that collide.
+ */
+export const reconstruct = (files: ReadonlyArray<SnapshotFile>): State => {
+  const snapshots = [...files].sort((a, b) => (a.folder < b.folder ? -1 : 1)).map(parse);
+  if (snapshots.length === 0) return fail("There are no drizzle-kit snapshots to read");
+  const byId = new Map(snapshots.map((s) => [s.id, s]));
+  const lookup = (id: string, from: string) =>
+    byId.get(id) ??
+    fail(`The parent ${id} of migration ${from} is missing; restore its folder from git`);
+  for (const s of snapshots) {
+    for (const id of s.prevIds) if (id !== originId) lookup(id, s.folder);
+  }
+  const parents = new Set(snapshots.flatMap((s) => s.prevIds));
+  const heads = snapshots.filter((s) => !parents.has(s.id));
+  if (heads.length !== 1) {
+    return fail(
+      `The drizzle-kit history has ${heads.length} heads (${heads.map((h) => h.folder).join(", ")}); generate a migration with drizzle-kit to merge them first`,
+    );
+  }
+  const head = heads[0]!;
+
+  // Every snapshot reachable from `ids`, except those in `known`.
+  const historyOf = (ids: ReadonlyArray<string>, from: string, known = new Set<string>()) => {
+    const found = new Set<string>();
+    const stack = [...ids];
+    while (stack.length > 0) {
+      const id = stack.pop()!;
+      if (id === originId || found.has(id) || known.has(id)) continue;
+      found.add(id);
+      stack.push(...lookup(id, from).prevIds);
+    }
+    return found;
+  };
+
+  const chain: Array<Parsed> = [];
+  let s = head;
+  while (s.deltas) {
+    chain.push(s);
+    const first = s.prevIds[0];
+    if (first === undefined || first === originId)
+      return fail(`Migration ${s.folder} does not descend from a base snapshot`);
+    s = lookup(first, s.folder);
+  }
+  const state = new Entities(s.ddl);
+  for (const step of chain.reverse()) {
+    if (step.prevIds.length > 1) {
+      // A merge: replay the other parents' own migrations, oldest folder first.
+      const [first, ...others] = step.prevIds;
+      const rest = historyOf(others, step.folder, historyOf([first!], step.folder));
+      for (const other of snapshots) {
+        if (rest.has(other.id) && other.deltas) {
+          for (const d of other.deltas) state.apply(d, `Migration ${other.folder}`);
+        }
+      }
+    }
+    for (const d of step.deltas!) state.apply(d, `Migration ${step.folder}`);
+  }
+  return { id: head.id, rows: state.list() };
+};
+
+// ---------------------------------------------------------------------------
+// Comparing with a declaration
+// ---------------------------------------------------------------------------
+
+/** How a declaration and drizzle-kit's state compare. */
+export type Comparison = MigrationFiles.Comparison;
+
+const pg = Dialect.postgres;
+
+const typeAliases: Record<string, string> = {
+  int: "integer",
+  int4: "integer",
+  int8: "bigint",
+  int2: "smallint",
+  bool: "boolean",
+  float8: "double precision",
+  float4: "real",
+  decimal: "numeric",
+  timestamptz: "timestamp with time zone",
+  timestamp: "timestamp without time zone",
+  "timestamp without time zone": "timestamp without time zone",
+  timetz: "time with time zone",
+  varchar: "character varying",
+  char: "character",
+};
+
+/** A SQL type, spelled one way: `varchar(8)` and `character varying(8)` are the same. */
+export const normalizeType = (type: string): string => {
+  const t = type.trim().replace(/"/g, "").replace(/\s+/g, " ").toLowerCase();
+  const array = /(\[\])+$/.exec(t)?.[0] ?? "";
+  const base = t.slice(0, t.length - array.length).replace(/\s*\(\s*/g, "(");
+  const m = /^([a-z0-9_ ]+?)(\(.*\))?$/.exec(base);
+  if (!m) return t;
+  return `${typeAliases[m[1]!] ?? m[1]}${(m[2] ?? "").replace(/\s+/g, "")}${array}`;
+};
+
+/** A default expression, spelled one way: `TRUE` and `true`, `'a'::text` and `'a'`. */
+export const normalizeDefault = (sql: string): string => {
+  let s = sql.trim();
+  while (s.startsWith("(") && s.endsWith(")") && balanced(s.slice(1, -1)))
+    s = s.slice(1, -1).trim();
+  s = s.replace(/::[a-z_][a-z0-9_ ]*(\(\d+(,\s*\d+)?\))?(\[\])*$/i, "");
+  if (/^(true|false|null)$/i.test(s)) return s.toLowerCase();
+  if (/^-?\d+(\.\d+)?$/.test(s)) return String(Number(s));
+  if (/^'-?\d+(\.\d+)?'$/.test(s)) return String(Number(s.slice(1, -1)));
+  if (/^'[[{]/.test(s) && s.endsWith("'")) {
+    // A JSON literal: jsonb respaces it, so compare it parsed.
+    try {
+      return `'${JSON.stringify(JSON.parse(s.slice(1, -1).replace(/''/g, "'"))).replace(/'/g, "''")}'`;
+    } catch {
+      return s;
+    }
+  }
+  return s.startsWith("'") ? s : s.toLowerCase();
+};
+
+const balanced = (s: string) => {
+  let depth = 0;
+  for (const c of s) {
+    depth += c === "(" ? 1 : c === ")" ? -1 : 0;
+    if (depth < 0) return false;
+  }
+  return depth === 0;
+};
+
+/** For SQL whose spelling can differ while meaning the same: index expressions, WHERE. */
+const loose = (sql: string) => sql.replace(/[\s"()]/g, "").toLowerCase();
+
+interface Facts {
+  readonly tables: Map<string, Map<string, string>>;
+  readonly constraints: Map<string, string>;
+  /** The table each constraint is on, to skip those of a table missing on one side. */
+  readonly constraintTables: Map<string, string>;
+  readonly indexes: Map<string, string>;
+  readonly enums: Map<string, string>;
+  /** Views by name: `"materialized"` for a materialized view, otherwise `""`. */
+  readonly views: Map<string, string>;
+  readonly schemas: Set<string>;
+  readonly extensions: Map<string, string>;
+  /** Names of CHECK constraints, whose expressions are not compared. */
+  readonly checks: Set<string>;
+  /** Generated columns, whose expressions are not compared. */
+  readonly generated: Set<string>;
+}
+
+const emptyFacts = (): Facts => ({
+  tables: new Map(),
+  constraints: new Map(),
+  constraintTables: new Map(),
+  indexes: new Map(),
+  enums: new Map(),
+  views: new Map(),
+  schemas: new Set(),
+  extensions: new Map(),
+  checks: new Set(),
+  generated: new Set(),
+});
+
+/** A name as the comparison spells it: `name` in `public`, `schema.name` elsewhere. */
+const qualified = (schema: unknown, name: unknown): string =>
+  typeof schema !== "string" || schema === "" || schema === "public"
+    ? String(name)
+    : `${schema}.${String(name)}`;
+
+const setConstraint = (f: Facts, table: string, key: string, value: string) => {
+  f.constraints.set(key, value);
+  f.constraintTables.set(key, table);
+};
+
+/** A foreign key's target and actions, with `NO ACTION` (the default) left out. */
+const foreignKeyFact = (
+  table: string,
+  columns: ReadonlyArray<string>,
+  onDelete: string | undefined,
+  onUpdate: string | undefined,
+) => {
+  const action = (on: string, a: string | undefined) =>
+    a === undefined || a.toLowerCase() === "no action" ? "" : ` on ${on} ${a.toLowerCase()}`;
+  return `${table}${cols(columns)}${action("delete", onDelete)}${action("update", onUpdate)}`;
+};
+
+const columnFact = (
+  type: string,
+  notNull: boolean,
+  def: string | undefined,
+  identity: boolean,
+  generated?: string,
+) =>
+  `${normalizeType(type)}${notNull ? " not null" : ""}${def === undefined ? "" : ` default ${normalizeDefault(def)}`}${identity ? " identity" : ""}${generated ? ` generated ${generated}` : ""}`;
+
+const cols = (names: ReadonlyArray<unknown>) => `(${names.join(", ")})`;
+
+/**
+ * An index key, spelled one way: its expression, operator class, `desc`, and
+ * its NULLS placement only where it isn't the default for its direction.
+ */
+const indexKey = (expr: string, opclass: string | undefined, desc: boolean, nullsFirst: boolean) =>
+  `${loose(expr)}${opclass ? ` ${opclass.toLowerCase()}` : ""}${desc ? " desc" : ""}${nullsFirst === desc ? "" : nullsFirst ? " nulls first" : " nulls last"}`;
+
+/** Parse a declared key: `"col"`, `(expr)`, then an operator class, ASC/DESC and NULLS. */
+const declaredIndexKey = (sql: string): string => {
+  let rest = sql.trim();
+  let nulls: boolean | undefined;
+  const n = /\s+NULLS\s+(FIRST|LAST)$/i.exec(rest);
+  if (n) {
+    nulls = n[1]!.toUpperCase() === "FIRST";
+    rest = rest.slice(0, n.index);
+  }
+  let desc = false;
+  const o = /\s+(ASC|DESC)$/i.exec(rest);
+  if (o) {
+    desc = o[1]!.toUpperCase() === "DESC";
+    rest = rest.slice(0, o.index);
+  }
+  let opclass: string | undefined;
+  const c = /^(\(.*\)|"[^"]*"|[a-z_][a-z0-9_]*)\s+([a-z_][a-z0-9_.]*)$/is.exec(rest);
+  if (c) {
+    rest = c[1]!;
+    opclass = c[2];
+  }
+  return indexKey(rest, opclass, desc, nulls ?? desc);
+};
+
+const withFact = (w: Readonly<Record<string, string | number | boolean>> | undefined) =>
+  w === undefined
+    ? ""
+    : Object.entries(w)
+        .map(([k, v]) => `${k}=${String(v)}`)
+        .sort()
+        .join(",")
+        .toLowerCase();
+
+const indexFact = (
+  unique: boolean,
+  table: string,
+  method: string,
+  keys: ReadonlyArray<string>,
+  where: string | undefined,
+  storage: string,
+) =>
+  `${unique ? "unique " : ""}on ${table}${method === "btree" ? "" : ` using ${method}`} ${keys.join(",")}${where ? ` where ${loose(where)}` : ""}${storage ? ` with ${storage}` : ""}`;
+
+const declaredFacts = (snapshot: Snapshot.Snapshot, unchecked: Array<string>): Facts => {
+  const f = emptyFacts();
+  for (const o of snapshot.objects) {
+    const name = qualified(o.namespace, o.name);
+    // The migrator creates a schema for whatever is in it, declared or not.
+    if (o.namespace !== undefined && o.namespace !== "public") f.schemas.add(o.namespace);
+    switch (o.kind) {
+      case "table": {
+        const columns = new Map<string, string>();
+        const t = o as Snapshot.TableSnapshot;
+        const pk: Array<string> = [];
+        for (const c of t.definition.columns) {
+          const def = c.default ? pg.literal(c.default.value) : c.defaultSql;
+          if (c.generated) f.generated.add(`${name}.${c.name}`);
+          columns.set(
+            c.name,
+            columnFact(
+              c.type,
+              c.notNull || c.primaryKey,
+              c.generated ? undefined : def,
+              c.autoIncrement,
+              c.generated?.mode,
+            ),
+          );
+          if (c.primaryKey) pk.push(c.name);
+          if (c.unique) setConstraint(f, name, `unique ${name}${cols([c.name])}`, "");
+          if (c.references) {
+            setConstraint(
+              f,
+              name,
+              `foreign key ${name}${cols([c.name])}`,
+              foreignKeyFact(
+                qualified(c.references.namespace, c.references.table),
+                [c.references.column],
+                c.references.onDelete,
+                c.references.onUpdate,
+              ),
+            );
+          }
+        }
+        if (pk.length > 0) setConstraint(f, name, `primary key ${name}`, cols(pk));
+        for (const k of t.definition.constraints ?? []) {
+          switch (k.type) {
+            case "primaryKey":
+              setConstraint(f, name, `primary key ${name}`, cols(k.columns));
+              break;
+            case "unique":
+              setConstraint(
+                f,
+                name,
+                `unique ${name}${cols(k.columns)}`,
+                k.nullsNotDistinct ? "nulls not distinct" : "",
+              );
+              break;
+            case "foreignKey":
+              setConstraint(
+                f,
+                name,
+                `foreign key ${name}${cols(k.columns)}`,
+                foreignKeyFact(
+                  qualified(k.references.namespace, k.references.table),
+                  k.references.columns,
+                  k.onDelete,
+                  k.onUpdate,
+                ),
+              );
+              break;
+            case "check":
+              setConstraint(f, name, `check ${k.name} on ${name}`, "");
+              f.checks.add(k.name);
+              break;
+          }
+        }
+        f.tables.set(name, columns);
+        break;
+      }
+      case "index": {
+        const d = o.definition as {
+          table: string;
+          namespace?: string;
+          on: Array<string>;
+          unique: boolean;
+          where?: string;
+          using?: string;
+          with?: Record<string, string | number | boolean>;
+        };
+        f.indexes.set(
+          qualified(d.namespace, o.name),
+          indexFact(
+            d.unique,
+            qualified(d.namespace, d.table),
+            d.using ?? "btree",
+            d.on.map(declaredIndexKey),
+            d.where,
+            withFact(d.with),
+          ),
+        );
+        break;
+      }
+      case "enum":
+        f.enums.set(name, (o.definition as EnumDefinition).values.join(", "));
+        break;
+      case "view":
+        f.views.set(name, "");
+        break;
+      case "materializedView":
+        f.views.set(name, "materialized");
+        break;
+      case "schema":
+        f.schemas.add(o.name);
+        break;
+      case "extension": {
+        const d = o.definition as { schema?: string; version?: string };
+        f.extensions.set(o.name, d.schema ?? "");
+        if (d.version !== undefined)
+          unchecked.push(`extension ${o.name}: its version is not compared`);
+        break;
+      }
+      default:
+        unchecked.push(`${o.kind} ${name}: drizzle-kit does not track it, so check it exists`);
+    }
+  }
+  return f;
+};
+
+const stateFacts = (state: State, unchecked: Array<string>): Facts => {
+  const f = emptyFacts();
+  const of = (type: string) => state.rows.filter((r) => r.entityType === type);
+  const tableOf = (r: Row) => qualified(r.schema, r.table);
+
+  for (const t of of("tables")) {
+    const name = qualified(t.schema, t.name);
+    f.tables.set(name, new Map());
+    if (t.isRlsEnabled) unchecked.push(`table ${name}: row level security`);
+  }
+  for (const c of of("columns")) {
+    const table = tableOf(c);
+    const where = `column ${table}.${String(c.name)}`;
+    const type = `${c.typeSchema === null || c.typeSchema === undefined ? "" : `${qualified(c.typeSchema, "")}`}${String(c.type)}${"[]".repeat(Number(c.dimensions ?? 0))}`;
+    const identity = isRecord(c.identity);
+    if (identity && (c.identity as { type?: string }).type === "always") {
+      unchecked.push(`${where}: GENERATED ALWAYS AS IDENTITY (declarations use BY DEFAULT)`);
+    }
+    const generated = isRecord(c.generated) ? (c.generated as { type?: string }) : undefined;
+    if (generated) f.generated.add(`${table}.${String(c.name)}`);
+    const def = typeof c.default === "string" && !generated ? c.default : undefined;
+    f.tables
+      .get(table)
+      ?.set(
+        c.name as string,
+        columnFact(type, c.notNull === true, def, identity, generated?.type ?? undefined),
+      );
+  }
+  for (const pk of of("pks")) {
+    const table = tableOf(pk);
+    setConstraint(f, table, `primary key ${table}`, cols(pk.columns as Array<string>));
+  }
+  for (const u of of("uniques")) {
+    const table = tableOf(u);
+    setConstraint(
+      f,
+      table,
+      `unique ${table}${cols(u.columns as Array<string>)}`,
+      u.nullsNotDistinct === true ? "nulls not distinct" : "",
+    );
+  }
+  for (const fk of of("fks")) {
+    const table = tableOf(fk);
+    setConstraint(
+      f,
+      table,
+      `foreign key ${table}${cols(fk.columns as Array<string>)}`,
+      foreignKeyFact(
+        qualified(fk.schemaTo, fk.tableTo),
+        fk.columnsTo as Array<string>,
+        typeof fk.onDelete === "string" ? fk.onDelete : undefined,
+        typeof fk.onUpdate === "string" ? fk.onUpdate : undefined,
+      ),
+    );
+  }
+  for (const c of of("checks")) {
+    const table = tableOf(c);
+    setConstraint(f, table, `check ${String(c.name)} on ${table}`, "");
+    f.checks.add(c.name as string);
+  }
+  for (const i of of("indexes")) {
+    const columns = i.columns as Array<{
+      value: string;
+      isExpression: boolean;
+      asc: boolean;
+      nullsFirst: boolean;
+      opclass: { name?: string; default?: boolean } | null;
+    }>;
+    const keys = columns.map((c) => {
+      // drizzle-kit keeps an operator class written into sql`...` in the expression.
+      const inline = c.isExpression ? /^(.*\S)\s+([a-z_][a-z0-9_]*_ops)$/is.exec(c.value) : null;
+      return indexKey(
+        inline ? inline[1]! : c.isExpression ? `(${c.value})` : c.value,
+        c.opclass && !c.opclass.default ? c.opclass.name : inline?.[2],
+        !c.asc,
+        c.nullsFirst,
+      );
+    });
+    const name = qualified(i.schema, i.name);
+    if (columns.some((c) => c.opclass && !c.opclass.default && !c.opclass.name)) {
+      unchecked.push(`index ${name}: operator classes`);
+    }
+    const storage = typeof i.with === "string" ? i.with.replace(/\s/g, "").toLowerCase() : "";
+    f.indexes.set(
+      name,
+      indexFact(
+        i.isUnique === true,
+        tableOf(i),
+        typeof i.method === "string" ? i.method : "btree",
+        keys,
+        typeof i.where === "string" ? i.where : undefined,
+        storage.split(",").filter(Boolean).sort().join(","),
+      ),
+    );
+  }
+  for (const e of of("enums")) {
+    f.enums.set(qualified(e.schema, e.name), (e.values as Array<string>).join(", "));
+  }
+  for (const e of of("extensions")) f.extensions.set(e.name as string, e.schema as string);
+  for (const v of of("views")) {
+    f.views.set(qualified(v.schema, v.name), v.materialized === true ? "materialized" : "");
+  }
+  for (const r of of("schemas")) if (r.name !== "public") f.schemas.add(r.name as string);
+  for (const type of ["sequences", "roles", "policies", "privileges", "procedures"]) {
+    for (const r of of(type)) {
+      unchecked.push(`${type.replace(/s$/, "")} ${String(r.name ?? r.grantee)}: not modelled`);
+    }
+  }
+  return f;
+};
+
+const compareMaps = (
+  what: string,
+  declared: ReadonlyMap<string, string>,
+  actual: ReadonlyMap<string, string>,
+  out: Array<string>,
+  /** Keys already reported another way, such as the constraints of a missing table. */
+  skip: (key: string, value: string) => boolean = () => false,
+) => {
+  for (const [k, v] of declared) {
+    if (skip(k, v)) continue;
+    const a = actual.get(k);
+    if (a === undefined) out.push(`${what}${k}: declared, but not in the database`);
+    else if (a !== v) out.push(`${what}${k}: declared ${v || "as is"}, but the database has ${a}`);
+  }
+  for (const [k, a] of actual) {
+    if (skip(k, a)) continue;
+    if (!declared.has(k))
+      out.push(`${what}${k}: in the database${a ? ` (${a})` : ""}, but not declared`);
+  }
+};
+
+/**
+ * Compare a declaration, as `Snapshot.fromDatabase` renders it for Postgres,
+ * with the state drizzle-kit left, in every schema. Names, types,
+ * nullability, defaults, constraints, indexes, enum values and schemas must
+ * match; view bodies, CHECK and generated expressions are compared by name
+ * only, and what either side cannot describe is listed in `unchecked`.
+ */
+export const compare = (declared: Snapshot.Snapshot, state: State): Comparison => {
+  const unchecked: Array<string> = [];
+  const differences: Array<string> = [];
+  const d = declaredFacts(declared, unchecked);
+  const s = stateFacts(state, unchecked);
+  const oneSided = new Set<string>();
+  for (const name of new Set([...d.tables.keys(), ...s.tables.keys()])) {
+    const dc = d.tables.get(name);
+    const sc = s.tables.get(name);
+    if (!sc) differences.push(`table ${name}: declared, but not in the database`);
+    else if (!dc) differences.push(`table ${name}: in the database, but not declared`);
+    else compareMaps(`column ${name}.`, dc, sc, differences);
+    if (!sc || !dc) oneSided.add(name);
+  }
+  compareMaps("", d.constraints, s.constraints, differences, (k) =>
+    oneSided.has(d.constraintTables.get(k) ?? s.constraintTables.get(k) ?? ""),
+  );
+  compareMaps("index ", d.indexes, s.indexes, differences, (_, v) =>
+    oneSided.has(/^(?:unique )?on (\S+)/.exec(v)?.[1] ?? ""),
+  );
+  compareMaps("enum ", d.enums, s.enums, differences);
+  compareMaps("view ", d.views, s.views, differences);
+  const schemas = (from: Set<string>) => new Map([...from].map((v) => [v, ""]));
+  compareMaps("schema ", schemas(d.schemas), schemas(s.schemas), differences);
+  if (state.extensions) {
+    // An extension declared without a schema may be in any.
+    const actual = new Map(
+      [...s.extensions].map(([name, schema]) => [
+        name,
+        d.extensions.get(name) === "" ? "" : schema,
+      ]),
+    );
+    compareMaps("extension ", d.extensions, actual, differences);
+  } else {
+    for (const name of d.extensions.keys()) {
+      unchecked.push(`extension ${name}: drizzle-kit does not track it, so check it exists`);
+    }
+  }
+  const checks = [...d.checks].filter((name) => s.checks.has(name));
+  if (checks.length > 0)
+    unchecked.push(`checks (${checks.join(", ")}): expressions are not compared`);
+  const generated = [...d.generated].filter((name) => s.generated.has(name));
+  if (generated.length > 0)
+    unchecked.push(`generated columns (${generated.join(", ")}): expressions are not compared`);
+  if (d.views.size > 0)
+    unchecked.push(`views (${[...d.views.keys()].join(", ")}): bodies are not compared`);
+  return { differences, unchecked };
+};
