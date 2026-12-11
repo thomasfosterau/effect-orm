@@ -40,7 +40,7 @@ declare const withView: Client.Client<
     "v",
     {
       users: typeof users;
-      authorsView: Table.AnyTable & { readonly [View.ViewTypeId]: View.ViewTypeId };
+      authorsView: Table.AnyTable & { readonly [View.ViewTypeId]: View.ViewConfig };
     }
   >
 >;

@@ -265,6 +265,34 @@ How it works:
 
 `Migrator.plan(database)` is the dry run: it returns the changes, the objects it would recreate and the SQL. `Migrator.history(database)` lists past migrations. Renames are not detected: a renamed column shows up as a drop plus an add, which is the safe reading.
 
+### Data migrations: version steps
+
+When a change needs data moved, not just DDL, declare the next version with `Database.add` and a step that moves it:
+
+```ts
+const v1 = Database.make("app", { users }); // users.name
+const app = Database.add(v1, { users: usersV2 }, (from, to) =>
+  // users.name split into first_name and last_name
+  to
+    .update(usersV2)
+    .set({
+      firstName: sql`split_part(${users.name}, ' ', 1)`.as(Schema.String),
+      lastName: sql`split_part(${users.name}, ' ', 2)`.as(Schema.String),
+    })
+    .all(),
+);
+```
+
+`Migrator.apply(app)` runs each step the database has not run yet, once, in the migration's transaction:
+
+1. **Expand.** The DDL that adds the next version's tables, columns and objects. A new `NOT NULL` column without a default is added nullable, and nothing is dropped or changed yet.
+2. **Step.** `from` and `to` are clients typed against the two versions, on the migration's connection.
+3. **Contract.** The DDL that finishes the next version: `SET NOT NULL`, dropped columns and tables, changed columns, constraints, and changed views and indexes.
+
+A step's failure rolls the whole migration back, with the step's own typed error: `apply`'s error and requirement types include every step's. Steps run are recorded in `_effect_orm_steps`, so a step never runs twice. A new database replays the chain from its first version, and a database migrated before it had a chain starts at the version its recorded schema matches. `plan.steps` shows each step's expand and contract statements. Chain as many versions as you need, `Database.add(Database.add(v1, v2Objects, step1), v3Objects, step2)`, and keep editing the latest declaration as usual: only a change that moves data needs a step.
+
+Migration folders (`effect-orm generate`, `EffectOrm.Schema`) hold SQL, so they can't run a step and refuse a database that has one. Write the data change as a custom migration there instead.
+
 ## The `effect-orm` command
 
 The core package ships an `effect-orm` bin, a thin [Effect CLI](https://effect.website) over the same functions (`MigrationFiles` in core, and each dialect's `Migrator`). It reads `effect-orm.config.ts` from the working directory, or the file `--config` names:
@@ -419,6 +447,37 @@ yield *
 ```
 
 On Postgres it is one statement read through the driver's `Statement.stream` (`@effect/sql-pg` uses a cursor). The SQLite drivers of `effect/sql` can't stream, so there it reads pages of `pageSize` rows (`stream({ pageSize })`, default 1000) by keyset pagination: each page seeks past the last row by the query's order plus the primary key. That works for a single table with a primary key, ordered by none or only non-null columns of it, without `groupBy`, `having` or `distinct`. Other queries are read whole and then streamed. Pages are separate statements, so outside a transaction they can see writes made meanwhile.
+
+## Metadata and generic helpers
+
+`Table.getColumns`, `Table.getName` and `Table.getConfig` (primary key, unique constraints, foreign keys and checks, whether declared on a column or the table) read a table, alias or view; `View.getConfig` gives a view's query and the tables it reads. Clauses that keep a query's shape return the same type, so a helper over `Query.AnySelect` keeps its caller's row type:
+
+```ts
+const page = <Q extends Query.AnySelect>(query: Q, n: number, size: number): Q =>
+  query.limit(size).offset(n * size);
+
+const query = page(db.select({ name: users.name }).from(users), 2, 20); // still yields { name: string }[]
+```
+
+`Query.Row<Q>` is a query's row type, `Query.Sources<Q>` the tables its clauses may use.
+
+## Query metrics and hooks
+
+Every statement updates two metrics, `effect_orm.queries` (a counter) and `effect_orm.query.duration` (a timer), with `db.operation.name`, `db.collection.name`, `db.system.name`, `db.namespace` and `outcome` attributes, and runs the hooks of `Observability.onQuery` in scope. A hook is the per-request kind: count a request's queries without wrapping the client.
+
+```ts
+const countQueries = <A, E, R>(handler: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const count = yield* Ref.make(0);
+    const result = yield* handler.pipe(
+      Observability.onQuery(() => Ref.update(count, (n) => n + 1)),
+    );
+    yield* Effect.annotateCurrentSpan("db.queries", yield* Ref.get(count));
+    return result;
+  });
+```
+
+The event carries the operation, table, SQL, dialect, database, read or write access, duration and the failure's tag.
 
 ## How it leans on Effect
 
