@@ -1,5 +1,7 @@
 /**
- * Errors: constraint violations surface as typed `SqlError`s, encode and
+ * Errors: constraint violations surface as `DatabaseError` violations naming
+ * the constraint (the same name on every dialect), other database failures
+ * as `SqlError`s with `effect/sql`'s typed reason, encode and
  * decode failures as `EncodeError` / `DecodeError`, missing rows as
  * `Cause.NoSuchElementError`. A failed statement leaves the data as it was.
  */
@@ -8,63 +10,233 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { describe, expect } from "vite-plus/test";
-import { count, DecodeError, EncodeError, eq, sql } from "@thomasfosterau/effect-orm";
-import { failure, type Harness } from "../harness.ts";
+import * as Exit from "effect/Exit";
+import {
+  Constraint,
+  count,
+  Database,
+  DatabaseError,
+  DecodeError,
+  EncodeError,
+  eq,
+  gte,
+  sql,
+  Table,
+} from "@thomasfosterau/effect-orm";
+import { failure, type Harness, setup, test as registerTest } from "../harness.ts";
 import { fixture } from "../schema.ts";
+
+class EmailTaken extends Schema.TaggedError<EmailTaken>()("EmailTaken", {
+  email: Schema.String,
+}) {}
+class NoSuchAuthor extends Schema.TaggedError<NoSuchAuthor>()("NoSuchAuthor", {}) {}
+
+/** Table-level constraints: a composite key, a named unique and a check. */
+const makeMemberships = (h: Harness) => {
+  const c = h.columns;
+  const memberships = Table.make(
+    "memberships",
+    {
+      teamId: c.integer().named("team_id"),
+      userId: c.integer().named("user_id"),
+      handle: c.text(),
+      seats: c.integer(),
+    },
+    (t) => [
+      Constraint.primaryKey({ columns: [t.teamId, t.userId] }),
+      Constraint.unique("memberships_handle_unique").on(t.teamId, t.handle),
+      Constraint.check("memberships_seats_check", gte(t.seats, 0)),
+    ],
+  );
+  return { memberships, teams: Database.make("teams", { memberships }) };
+};
 
 export const errors = (h: Harness) => {
   const { test, seeded } = fixture(h);
 
   describe("errors", () => {
-    seeded("a unique violation is a SqlError and inserts nothing", (db, s) =>
-      Effect.gen(function* () {
-        const err = yield* failure(
-          db.insert(s.users).values([
-            { name: "New", email: "new@example.com" },
-            { name: "Dup", email: "ada@example.com" },
-          ]),
-        );
-        expect(err._tag).toBe("SqlError");
-        expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 4 });
-      }),
+    seeded(
+      "a unique violation is a UniqueViolation naming the constraint, and inserts nothing",
+      (db, s) =>
+        Effect.gen(function* () {
+          const err = yield* failure(
+            db.insert(s.users).values([
+              { name: "New", email: "new@example.com" },
+              { name: "Dup", email: "ada@example.com" },
+            ]),
+          );
+          if (err._tag !== "UniqueViolation") return expect.fail(`got ${err._tag}`);
+          expect(err.constraint).toBe("users_email_key");
+          expect(err.table).toBe("users");
+          expect(err.columns).toEqual(["email"]);
+          expect(err.cause._tag).toBe("SqlError");
+          expect(err.message).toMatch(/unique/i);
+          expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 4 });
+        }),
     );
 
-    seeded("a unique violation on update is a SqlError", (db, s) =>
+    seeded("a unique violation on update is a UniqueViolation", (db, s) =>
       Effect.gen(function* () {
         const err = yield* failure(
           db.update(s.users).set({ email: "ada@example.com" }).where(eq(s.users.name, "Bob")),
         );
-        expect(err._tag).toBe("SqlError");
+        expect(err._tag).toBe("UniqueViolation");
+        if (err._tag === "UniqueViolation") expect(err.constraint).toBe("users_email_key");
       }),
     );
 
-    seeded("a primary key violation is a SqlError", (db, s) =>
+    seeded("a primary key violation is a UniqueViolation on <table>_pkey", (db, s) =>
       Effect.gen(function* () {
         const err = yield* failure(db.insert(s.users).values({ id: 1, name: "X", email: "x@x" }));
-        expect(err._tag).toBe("SqlError");
+        if (err._tag !== "UniqueViolation") return expect.fail(`got ${err._tag}`);
+        expect(err.constraint).toBe("users_pkey");
+        expect(err.columns).toEqual(["id"]);
       }),
     );
 
-    seeded("a foreign key violation on insert is a SqlError", (db, s) =>
+    seeded("a foreign key violation on insert is a ForeignKeyViolation", (db, s) =>
       Effect.gen(function* () {
         const err = yield* failure(db.insert(s.posts).values({ authorId: 999, title: "orphan" }));
-        expect(err._tag).toBe("SqlError");
+        if (err._tag !== "ForeignKeyViolation") return expect.fail(`got ${err._tag}`);
+        // SQLite does not say which foreign key failed.
+        if (h.dialect.name === "postgres") {
+          expect(err.constraint).toBe("posts_author_id_fkey");
+          expect(err.table).toBe("posts");
+          expect(err.columns).toEqual(["author_id"]);
+        }
         expect(yield* db.select({ n: count() }).from(s.posts).one()).toEqual({ n: 5 });
       }),
     );
 
-    seeded("deleting a referenced row is a SqlError", (db, s) =>
+    seeded("deleting a referenced row is a ForeignKeyViolation", (db, s) =>
       Effect.gen(function* () {
         const err = yield* failure(db.deleteFrom(s.users).where(eq(s.users.name, "Ada")));
-        expect(err._tag).toBe("SqlError");
+        if (err._tag !== "ForeignKeyViolation") return expect.fail(`got ${err._tag}`);
+        if (h.dialect.name === "postgres") expect(err.table).toMatch(/^(posts|comments)$/);
         expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 4 });
       }),
     );
 
-    test("a NOT NULL violation from raw SQL is a SqlError", (db) =>
+    seeded("a NOT NULL violation is a NotNullViolation naming the column", (db, s) =>
+      Effect.gen(function* () {
+        const err = yield* failure(
+          db
+            .update(s.users)
+            // An expression, so the column's schema does not reject the NULL first.
+            .set({ name: sql`NULL`.as(Schema.String) })
+            .where(eq(s.users.name, "Bob")),
+        );
+        if (err._tag !== "NotNullViolation") return expect.fail(`got ${err._tag}`);
+        expect(err.table).toBe("users");
+        expect(err.columns).toEqual(["name"]);
+      }),
+    );
+
+    seeded("a write in .returning() and db.batch is classified too", (db, s) =>
+      Effect.gen(function* () {
+        const ret = yield* failure(
+          db.insert(s.users).values({ name: "Dup", email: "bob@example.com" }).returning(),
+        );
+        expect(ret._tag).toBe("UniqueViolation");
+        const batch = yield* failure(
+          db.batch([
+            db.insert(s.users).values({ name: "Eve", email: "eve@example.com" }),
+            db.insert(s.users).values({ name: "Dup", email: "cy@example.com" }),
+          ]),
+        );
+        if (batch._tag !== "UniqueViolation") return expect.fail(`got ${batch._tag}`);
+        expect(batch.constraint).toBe("users_email_key");
+        expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 4 });
+      }),
+    );
+
+    seeded("mapConstraint turns named violations into domain errors", (db, s) =>
+      Effect.gen(function* () {
+        const insert = (email: string, authorId: number) =>
+          db
+            .transaction(
+              Effect.gen(function* () {
+                const [u] = yield* db.insert(s.users).values({ name: "N", email }).returning();
+                yield* db.insert(s.posts).values({ authorId: authorId || u!.id, title: "t" });
+              }),
+            )
+            .pipe(
+              DatabaseError.mapConstraint({
+                users_email_key: () => new EmailTaken({ email }),
+                posts_author_id_fkey: () => new NoSuchAuthor(),
+              }),
+            );
+        const taken = yield* failure(insert("ada@example.com", 0));
+        expect(taken).toBeInstanceOf(EmailTaken);
+        if (h.dialect.name === "postgres") {
+          expect(yield* failure(insert("new@example.com", 999))).toBeInstanceOf(NoSuchAuthor);
+        }
+        // Unmapped violations and successes pass through.
+        expect(yield* Effect.exit(insert("fresh@example.com", 0))).toEqual(Exit.void);
+      }),
+    );
+
+    registerTest(h, "table-level constraints are named on every dialect", () =>
+      Effect.gen(function* () {
+        const { memberships, teams } = makeMemberships(h);
+        const db = yield* setup(h, teams);
+        yield* db.insert(memberships).values({ teamId: 1, userId: 1, handle: "ada", seats: 1 });
+        const pk = yield* failure(
+          db.insert(memberships).values({ teamId: 1, userId: 1, handle: "bob", seats: 1 }),
+        );
+        if (pk._tag !== "UniqueViolation") return expect.fail(`got ${pk._tag}`);
+        expect(pk.constraint).toBe("memberships_pkey");
+        expect([...pk.columns].sort()).toEqual(["team_id", "user_id"]);
+        const unique = yield* failure(
+          db.insert(memberships).values({ teamId: 1, userId: 2, handle: "ada", seats: 1 }),
+        );
+        if (unique._tag !== "UniqueViolation") return expect.fail(`got ${unique._tag}`);
+        expect(unique.constraint).toBe("memberships_handle_unique");
+        const check = yield* failure(
+          db.insert(memberships).values({ teamId: 1, userId: 3, handle: "cy", seats: -1 }),
+        );
+        if (check._tag !== "CheckViolation") return expect.fail(`got ${check._tag}`);
+        expect(check.constraint).toBe("memberships_seats_check");
+      }),
+    );
+
+    if (h.dialect.name === "postgres") {
+      test("an exclusion constraint violation is an ExclusionViolation", (db, s) =>
+        Effect.gen(function* () {
+          yield* db.sql.unsafe(
+            `ALTER TABLE users ADD CONSTRAINT users_name_excl EXCLUDE USING btree (name WITH =)`,
+          );
+          yield* db.insert(s.users).values({ name: "Ada", email: "a@x" });
+          const err = yield* failure(db.insert(s.users).values({ name: "Ada", email: "b@x" }));
+          if (err._tag !== "ExclusionViolation") return expect.fail(`got ${err._tag}`);
+          expect(err.constraint).toBe("users_name_excl");
+        }));
+    }
+
+    test("a NOT NULL violation from raw SQL stays a SqlError", (db) =>
       Effect.gen(function* () {
         const err = yield* failure(db.sql.unsafe(`INSERT INTO users (name) VALUES ('x')`));
         expect(err._tag).toBe("SqlError");
+        expect(err.reason._tag).toBe("ConstraintError");
+        // ...which fromSqlError classifies on request.
+        const v = DatabaseError.fromSqlError(err, h.dialect);
+        expect(v?._tag).toBe("NotNullViolation");
+        expect(v?.columns).toEqual(["email"]);
+      }));
+
+    test("violations survive a round trip through their schema", (db, s) =>
+      Effect.gen(function* () {
+        yield* db.insert(s.users).values({ name: "Ada", email: "a@x" });
+        const err = yield* failure(db.insert(s.users).values({ name: "Ada", email: "a@x" }));
+        if (!DatabaseError.isConstraintViolation(err)) return expect.fail(`got ${err._tag}`);
+        const codec = Schema.toCodecJson(DatabaseError.ConstraintViolation);
+        const back = Schema.decodeUnknownSync(codec)(
+          JSON.parse(JSON.stringify(Schema.encodeSync(codec)(err))),
+        );
+        expect(back).toBeInstanceOf(DatabaseError.UniqueViolation);
+        expect(back.constraint).toBe("users_email_key");
+        expect(back.columns).toEqual(["email"]);
+        expect(DatabaseError.isConstraintViolation(back)).toBe(true);
       }));
 
     test("a value that fails its column schema is an EncodeError, and nothing runs", (db, s) =>
@@ -154,7 +326,7 @@ export const errors = (h: Harness) => {
           .values({ name: "Ada", email: "a@x" })
           .pipe(
             Effect.as("inserted"),
-            Effect.catchTag("SqlError", () => Effect.succeed("duplicate")),
+            Effect.catchTag("UniqueViolation", () => Effect.succeed("duplicate")),
           );
         expect(result).toBe("duplicate");
       }));

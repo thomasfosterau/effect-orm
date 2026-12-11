@@ -93,7 +93,7 @@ describe("Postgres migrator", () => {
 
         // The domain's CHECK holds.
         const bad = yield* db.insert(people).values({ name: "X", email: "nope" }).pipe(Effect.flip);
-        expect(bad._tag).toBe("SqlError");
+        expect(bad._tag).toBe("CheckViolation");
 
         // The trigger sets updated_at.
         const [updated] = yield* db

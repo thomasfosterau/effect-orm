@@ -161,12 +161,12 @@ export const repository = (h: Harness) => {
         expect((yield* db.select().from(accounts))[0]!.deletedAt).toEqual(row!.deletedAt);
       }));
 
-    test("unique violations surface as SqlError", (db) =>
+    test("unique violations surface as UniqueViolation", (db) =>
       Effect.gen(function* () {
         const Accounts = Repository.make(db, accounts);
         yield* Accounts.insert({ name: "Ada", email: "a@x" });
         const error = yield* Effect.flip(Accounts.insert({ name: "Ada 2", email: "a@x" }));
-        expect(error._tag).toBe("SqlError");
+        expect(error._tag).toBe("UniqueViolation");
       }));
 
     describe("transactions", () => {

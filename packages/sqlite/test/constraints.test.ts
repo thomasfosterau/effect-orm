@@ -73,15 +73,17 @@ describe("SQLite constraints", () => {
         const db = yield* Client.make(app);
         yield* db.insert(versions).values({ id: 1, version: 1 });
         yield* db.insert(links).values({ versionId: 1, version: 1, url: "a" });
-        expect(yield* failed(db.insert(versions).values({ id: 1, version: 1 }))).toBe("SqlError");
+        expect(yield* failed(db.insert(versions).values({ id: 1, version: 1 }))).toBe(
+          "UniqueViolation",
+        );
         expect(yield* failed(db.insert(versions).values({ id: 2, version: 1, words: -1 }))).toBe(
-          "SqlError",
+          "CheckViolation",
         );
         expect(yield* failed(db.insert(links).values({ versionId: 1, version: 1, url: "a" }))).toBe(
-          "SqlError",
+          "UniqueViolation",
         );
         expect(yield* failed(db.insert(links).values({ versionId: 1, version: 2, url: "b" }))).toBe(
-          "SqlError",
+          "ForeignKeyViolation",
         );
         yield* db.deleteFrom(versions).where(eq(versions.id, 1));
         expect(yield* db.select().from(links)).toEqual([]);
@@ -105,7 +107,9 @@ describe("SQLite constraints", () => {
         expect(yield* db2.select({ words: versions2.words }).from(versions2)).toEqual([
           { words: 3 },
         ]);
-        expect(yield* failed(db2.insert(versions2).values({ id: 2, version: 1 }))).toBe("SqlError");
+        expect(yield* failed(db2.insert(versions2).values({ id: 2, version: 1 }))).toBe(
+          "CheckViolation",
+        );
         expect((yield* Migrator.apply(v2)).changes).toEqual([]);
       }),
     ));

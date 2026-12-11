@@ -108,7 +108,7 @@ describe("Migrator", () => {
         expect(yield* db.select({ name: authors2.name }).from(authors2)).toEqual([{ name: "Ada" }]);
         // The new constraint is in force.
         const dup = yield* db.insert(authors2).values({ name: "Ada" }).pipe(Effect.flip);
-        expect(dup._tag).toBe("SqlError");
+        expect(dup._tag).toBe("UniqueViolation");
       }),
     ));
 

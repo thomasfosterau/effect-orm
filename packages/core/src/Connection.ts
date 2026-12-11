@@ -27,8 +27,10 @@ import * as Stream from "effect/Stream";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import * as Statement from "effect/sql/Statement";
+import { classify, type ConstraintViolation } from "./DatabaseError.ts";
 import { type Compiled, type Dialect, splitSlots } from "./Dialect.ts";
 import * as Observability from "./Observability.ts";
+import type * as Table from "./Table.ts";
 
 export interface Connection {
   readonly primary: SqlClient.SqlClient;
@@ -195,6 +197,12 @@ const causeMessage = (cause: unknown): string =>
   cause instanceof Error ? cause.message : String(cause);
 
 export type QueryError = SqlError | EncodeError | DecodeError;
+
+/**
+ * What a write (`insert`, `update`, `delete`, `db.batch`) fails with: a
+ * query's errors, and constraint violations reported by the database.
+ */
+export type WriteError = QueryError | ConstraintViolation;
 
 // ---------------------------------------------------------------------------
 // Execution
@@ -391,6 +399,8 @@ export interface BatchStep<A> {
    * function of the statement's decoded result that gives them.
    */
   readonly keys?: Keys | ((result: unknown) => Keys) | undefined;
+  /** The table a write changes, whose declaration names its constraints. */
+  readonly table?: Table.AnyTable | undefined;
   /** The table a write changes, for read-your-writes (`Client.request`). */
   readonly writes?: string | undefined;
 }
@@ -419,7 +429,7 @@ const atomicBatchDrivers = new Set(["pg", "libsql", "d1"]);
 export const executeBatch = (
   conn: Connection,
   steps: ReadonlyArray<BatchStep<unknown>>,
-): Effect.Effect<ReadonlyArray<unknown>, QueryError> =>
+): Effect.Effect<ReadonlyArray<unknown>, WriteError> =>
   Effect.gen(function* () {
     if (steps.length === 0) return [];
     for (const step of steps) {
@@ -440,9 +450,16 @@ export const executeBatch = (
     const inTransaction = Option.isSome(
       yield* Effect.serviceOption(conn.primary.transactionService),
     );
-    const results = yield* inTransaction || atomicBatchDrivers.has(conn.primary.driver)
-      ? run
-      : conn.primary.withTransaction(run);
+    const results = yield* (
+      inTransaction || atomicBatchDrivers.has(conn.primary.driver)
+        ? run
+        : conn.primary.withTransaction(run)
+    ).pipe(
+      classify(
+        conn.dialect,
+        steps.flatMap((step) => (step.table ? [step.table] : [])),
+      ),
+    );
     const decoded = yield* Effect.forEach(steps, (step, i) =>
       step.decode(results[i] as RawRows, step.compiled.sql),
     );

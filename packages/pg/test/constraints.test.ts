@@ -153,17 +153,21 @@ describe("Postgres constraints", () => {
           );
         // CHECK
         expect(yield* failed(db.insert(notes).values({ id: 2, version: 1, words: -1 }))).toBe(
-          "SqlError",
+          "CheckViolation",
         );
         // Composite primary key
-        expect(yield* failed(db.insert(notes).values({ id: 1, version: 1 }))).toBe("SqlError");
+        expect(yield* failed(db.insert(notes).values({ id: 1, version: 1 }))).toBe(
+          "UniqueViolation",
+        );
         // NULLS NOT DISTINCT: a second (NULL, NULL) collides.
         yield* db.insert(notes).values({ id: 2, version: 1 });
-        expect(yield* failed(db.insert(notes).values({ id: 3, version: 1 }))).toBe("SqlError");
+        expect(yield* failed(db.insert(notes).values({ id: 3, version: 1 }))).toBe(
+          "UniqueViolation",
+        );
         // Composite foreign key
         expect(
           yield* failed(db.insert(revisions).values({ noteId: 1, noteVersion: 9, body: "x" })),
-        ).toBe("SqlError");
+        ).toBe("ForeignKeyViolation");
 
         // Upsert on the composite key.
         yield* db
