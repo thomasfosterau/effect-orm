@@ -17,7 +17,7 @@ export const postgresPostgis = (h: Harness) => {
     name: Column.text(),
     at: Postgis.point(4326),
   });
-  const app = Database.make("geo", { postgis, places });
+  const app = Database.make("geo", postgis, places);
 
   describe("postgis", () => {
     test(h, "stores, decodes and queries points by distance", () =>

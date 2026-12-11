@@ -13,7 +13,7 @@ const places = Table.make("places", {
   area: Postgis.geometry("Polygon", 4326).nullable(),
 });
 
-const app = Database.make("app", { postgis: Postgis.extension, places });
+const app = Database.make("app", Postgis.extension, places);
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
   Effect.runPromise(effect.pipe(Effect.provide(PgliteClient.layer({ extensions: { postgis } }))));

@@ -88,6 +88,12 @@ export interface IndexOptions<N extends string> {
   readonly requires?: ReadonlyArray<object>;
 }
 
+/** An index, by name, needing `R` of its database (see `IndexOptions.requires`). */
+export type Index<N extends string = string, R extends string = never> = Requirement.With<
+  SchemaObject.SchemaObject & { readonly name: N },
+  R
+>;
+
 type RequiresOf<O> = O extends { readonly requires: ReadonlyArray<infer P> }
   ? Requirement.ProvidedBy<P>
   : never;
@@ -104,54 +110,58 @@ export interface IndexDefinition {
 }
 
 export const make = <
+  const N extends string,
   T extends Table.AnyTable,
   const O extends IndexOptions<Table.Name<T>> = IndexOptions<Table.Name<T>>,
 >(
-  name: string,
+  name: N,
   table: T,
   on: ReadonlyArray<Expr<unknown, Table.Name<T>> | Key<Table.Name<T>>>,
   options?: O,
-): Requirement.With<SchemaObject.SchemaObject, RequiresOf<O>> =>
-  SchemaObject.make({
-    kind: "index",
-    name,
-    snapshot: (ctx) => {
-      const c = new Compiler(ctx.dialect, true);
-      const m = Table.meta(table);
-      const postgresOnly = (what: string) => {
-        if (ctx.dialect.name !== "postgres") {
-          throw new Error(`Index ${name}: ${what} is Postgres only (not ${ctx.dialect.name})`);
-        }
-      };
-      if (options?.using !== undefined) postgresOnly("USING");
-      if (options?.with !== undefined) postgresOnly("WITH");
-      const renderKey = (entry: Expr<unknown, string> | Key<string>): string => {
-        const k = isKey(entry) ? entry : key(entry);
-        // A bare column is written as is; any other expression goes in parentheses.
-        const sql = c.node(k.expr.node, false);
-        let out = k.expr.node._tag === "Column" ? sql : `(${sql})`;
-        if (k.opclass !== undefined) {
-          postgresOnly("an operator class");
-          out += ` ${k.opclass}`;
-        }
-        if (k.order !== undefined) out += ` ${k.order}`;
-        if (k.nulls !== undefined) out += ` NULLS ${k.nulls}`;
-        return out;
-      };
-      return {
-        dependsOn: [
-          ctx.relationKey(Table.qualifiedName(table)),
-          ...(options?.requires ?? []).map(ctx.keyOf),
-        ],
-        definition: {
-          table: m.sqlName,
-          ...(m.namespace !== undefined ? { namespace: m.namespace } : {}),
-          on: on.map(renderKey),
-          unique: options?.unique ?? false,
-          ...(options?.where ? { where: c.node(options.where.node, false) } : {}),
-          ...(options?.using !== undefined ? { using: options.using } : {}),
-          ...(options?.with !== undefined ? { with: options.with } : {}),
-        } satisfies IndexDefinition,
-      };
+): Index<N, RequiresOf<O>> =>
+  SchemaObject.make(
+    {
+      kind: "index",
+      name,
+      snapshot: (ctx) => {
+        const c = new Compiler(ctx.dialect, true);
+        const m = Table.meta(table);
+        const postgresOnly = (what: string) => {
+          if (ctx.dialect.name !== "postgres") {
+            throw new Error(`Index ${name}: ${what} is Postgres only (not ${ctx.dialect.name})`);
+          }
+        };
+        if (options?.using !== undefined) postgresOnly("USING");
+        if (options?.with !== undefined) postgresOnly("WITH");
+        const renderKey = (entry: Expr<unknown, string> | Key<string>): string => {
+          const k = isKey(entry) ? entry : key(entry);
+          // A bare column is written as is; any other expression goes in parentheses.
+          const sql = c.node(k.expr.node, false);
+          let out = k.expr.node._tag === "Column" ? sql : `(${sql})`;
+          if (k.opclass !== undefined) {
+            postgresOnly("an operator class");
+            out += ` ${k.opclass}`;
+          }
+          if (k.order !== undefined) out += ` ${k.order}`;
+          if (k.nulls !== undefined) out += ` NULLS ${k.nulls}`;
+          return out;
+        };
+        return {
+          dependsOn: [
+            ctx.relationKey(Table.qualifiedName(table)),
+            ...(options?.requires ?? []).map(ctx.keyOf),
+          ],
+          definition: {
+            table: m.sqlName,
+            ...(m.namespace !== undefined ? { namespace: m.namespace } : {}),
+            on: on.map(renderKey),
+            unique: options?.unique ?? false,
+            ...(options?.where ? { where: c.node(options.where.node, false) } : {}),
+            ...(options?.using !== undefined ? { using: options.using } : {}),
+            ...(options?.with !== undefined ? { with: options.with } : {}),
+          } satisfies IndexDefinition,
+        };
+      },
     },
-  }) as Requirement.With<SchemaObject.SchemaObject, RequiresOf<O>>;
+    { name },
+  ) as Index<N, RequiresOf<O>>;

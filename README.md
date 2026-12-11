@@ -24,7 +24,7 @@ const posts = Table.make("posts", {
 });
 
 // Declare a database: a name and the objects in it.
-const app = Database.make("app", { users, posts });
+const app = Database.make("app", users, posts);
 
 // A client service over the declared databases. Db.layerFromEnv uses the SqlClient in the environment.
 class Db extends Client.Service<Db>()("app/Db", [app]) {}
@@ -61,12 +61,22 @@ node packages/integration/bench/types/run.ts   # type-check a 200-table, 150-vie
 
 ## Declared databases
 
-`Database.make(name, objects)` declares a database: its tables, plus views, indexes and whatever else it holds. Drizzle has no equivalent: there, a schema is just whatever tables you import. With declared databases, one program can talk to several databases (app, analytics, one per tenant) without mixing their tables up, and each one migrates on its own.
+`Database.make(name, ...objects)` declares a database: its tables, plus views, indexes, extensions and whatever else it holds. Each object is known by its own name. Drizzle has no equivalent: there, a schema is just whatever tables you import. With declared databases, one program can talk to several databases (app, analytics, one per tenant) without mixing their tables up, and each one migrates on its own.
 
 ```ts
-const app = Database.make("app", { users, posts, popularPosts, postsByAuthor, touchPosts });
-const analytics = Database.make("analytics", { events });
+const app = Database.make("app", users, posts, popularPosts, postsByAuthor, touchPosts);
+const analytics = Database.make("analytics", events);
 ```
+
+A large database is easier to declare in groups, one per domain, like Effect's `HttpApiGroup` and `RpcGroup`. Groups are flattened, so they cost nothing at run time:
+
+```ts
+export const auth = Database.group(users, sessions, sessionsByUser);
+export const geo = Database.group(postgis, places, placesByLocation);
+const app = Database.make("app", auth, geo, billing);
+```
+
+A record also works, e.g. a module of tables: `Database.make("app", schema)` after `import * as schema from "./schema.ts"`.
 
 ## Clients: several databases, read replicas
 
@@ -467,9 +477,9 @@ const places = Table.make("places", {
   at: Postgis.point(4326),
 });
 
-Database.make("app", { places });
+Database.make("app", places);
 // Table "places" needs extension "postgis". Declare it in the database: ...
-Database.make("app", { postgis, places }); // ok
+Database.make("app", postgis, places); // ok
 ```
 
 `Table.Requirements<typeof places>` is `"postgis"`. For a need the column types don't show, such as a default or check that calls an extension's function, add it with `Table.requires(table, extension)`; for an index whose method or operator class comes from an extension, pass `requires: [trgm]` to `Index.make`. Either way the extension is also created before the table or index. `Postgis` has `point` and `geometry` columns and `dwithin`, `distance`, `makePoint` and `asText`.

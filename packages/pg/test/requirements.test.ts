@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect, expectTypeOf, it } from "vite-plus/test";
-import { Database, Index, SchemaObject, Table } from "@thomasfosterau/effect-orm";
+import { Client, Database, Index, SchemaObject, Table } from "@thomasfosterau/effect-orm";
 import { Column, Extension, Migrator, Postgis } from "../src/index.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
@@ -110,4 +110,85 @@ describe("extension requirements", () => {
     // @ts-expect-error: the next version drops postgis while places still needs it
     Database.add(v1, { ci, places }, () => Effect.void);
   });
+});
+
+describe("variadic Database.make and groups", () => {
+  const notes = Table.make("notes", {
+    id: Column.integer().autoIncrement(),
+    title: Column.text(),
+  });
+  const byTitle = Index.make(
+    "notes_title_trgm_idx",
+    notes,
+    [Index.key(notes.title).op("gin_trgm_ops")],
+    {
+      using: "gin",
+      requires: [trgm],
+    },
+  );
+
+  it("declares objects by their own names, singly or in groups", () => {
+    const search = Database.group(trgm, notes, byTitle);
+    const geo = Database.group(postgis, ci, places);
+    const app = Database.make("app", search, geo);
+    expectTypeOf<Database.TableNames<typeof app>>().toEqualTypeOf<"notes" | "places">();
+    expectTypeOf(app.tables["notes"]).toEqualTypeOf<typeof notes | typeof places | undefined>();
+    expect(Object.keys(app.tables).sort()).toEqual(["notes", "places"]);
+    expect(Object.keys(app.objects).sort()).toEqual([
+      "extension:citext",
+      "extension:pg_trgm",
+      "extension:postgis",
+      "index:notes_title_trgm_idx",
+      "notes",
+      "places",
+    ]);
+    const empty = Database.make("empty");
+    expectTypeOf<Database.TableNames<typeof empty>>().toEqualTypeOf<never>();
+  });
+
+  it("routes queries by the tables a variadic database declares", () =>
+    run(
+      Effect.gen(function* () {
+        const app = Database.make("app", notes);
+        yield* Migrator.apply(app);
+        const db = yield* Client.make(app);
+        yield* db.insert(notes).values({ title: "hello" });
+        expect(yield* db.select({ title: notes.title }).from(notes)).toEqual([{ title: "hello" }]);
+        // @ts-expect-error: places is not part of app
+        const _rejected = () => db.insert(places);
+      }),
+    ));
+
+  it("rejects the argument that needs an undeclared extension", () => {
+    Database.make("app", postgis, ci, places);
+    // @ts-expect-error: places needs postgis
+    Database.make("app", ci, places);
+    // @ts-expect-error: the group's index needs pg_trgm
+    Database.make("app", Database.group(notes, byTitle));
+    // An extension in another group counts.
+    Database.make("app", Database.group(notes, byTitle), Database.group(trgm));
+
+    type Checked = Database.CheckItems<readonly [typeof ci, typeof places]>;
+    expectTypeOf<Checked[1]>().toEqualTypeOf<
+      typeof places &
+        `Table "places" needs extension "postgis". Declare it in the database: Database.make(name, Extension.make("postgis"), ...).`
+    >();
+  });
+
+  it("refuses an object declared twice", () => {
+    expect(() => Database.make("app", notes, Database.group(notes))).toThrow(/declared twice/);
+  });
+
+  it("migrates a variadic database, and chains versions", () =>
+    run(
+      Effect.gen(function* () {
+        const v1 = Database.make("app", notes);
+        const v2 = Database.add(v1, Database.make("app", trgm, notes, byTitle), () => Effect.void);
+        const plan = yield* Migrator.apply(v2);
+        expect(plan.statements.some((s) => s.startsWith("CREATE INDEX"))).toBe(true);
+        expect(() =>
+          Database.add(v1, Database.make("other", notes) as never, () => Effect.void),
+        ).toThrow(/not a version of/);
+      }),
+    ));
 });
