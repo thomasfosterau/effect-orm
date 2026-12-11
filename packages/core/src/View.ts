@@ -54,19 +54,18 @@ type NoMissingTables<Q> =
       : "A view's selection reads a table that is not in its query."
     : never;
 
-export const make = <
-  const Name extends string,
-  Q extends SelectQuery<Record<string, any>, any, any, any, any, any>,
->(
-  name: Name,
-  define: (q: QueryBuilders) => Q & NoMissingTables<Q>,
-): View<Name, RowOf<Q>> => {
+const makeView = (
+  namespace: string | undefined,
+  name: string,
+  define: (q: QueryBuilders) => SelectQuery<Record<string, any>, any, any, any, any, any>,
+): any => {
   const definition = define(builders).viewDefinition();
-  const table = Table.unsafeMakeDerived(name, definition.columns);
+  const table = Table.unsafeMakeDerived(name, definition.columns, { sqlName: name, namespace });
   return {
     ...SchemaObject.make({
       kind: "view",
       name,
+      namespace,
       snapshot: (ctx) => ({
         dependsOn: [...new Set(definition.sources.map(ctx.relationKey))],
         definition: { sql: definition.sql(ctx.dialect) },
@@ -75,5 +74,22 @@ export const make = <
     ...table,
     [Table.TableTypeId]: Table.meta(table),
     [ViewTypeId]: ViewTypeId,
-  } as any;
+  };
 };
+
+export const make = <
+  const Name extends string,
+  Q extends SelectQuery<Record<string, any>, any, any, any, any, any>,
+>(
+  name: Name,
+  define: (q: QueryBuilders) => Q & NoMissingTables<Q>,
+): View<Name, RowOf<Q>> => makeView(undefined, name, define);
+
+/** `make`, for a view in a namespace (a Postgres schema). */
+export const makeIn =
+  (namespace: string) =>
+  <const Name extends string, Q extends SelectQuery<Record<string, any>, any, any, any, any, any>>(
+    name: Name,
+    define: (q: QueryBuilders) => Q & NoMissingTables<Q>,
+  ): View<Name, RowOf<Q>> =>
+    makeView(namespace, name, define);

@@ -96,6 +96,29 @@ yield * db.databases.app.transaction(effect); // per-database operations
 - **Bound.** Queries carry their connection, so their type is `Effect<Rows, QueryError, never>`. Wrap the client in a `Context.Service` to share it.
 - **With a single database,** the client is also that database's client: `db.sql` is the raw `effect/sql` client, and `db.transaction(effect)` is `withTransaction`, so nested calls become savepoints.
 
+## Postgres schemas
+
+Tables, views, enums, domains and functions can live in a Postgres schema other than `public`:
+
+```ts
+import { PgSchema } from "@thomasfosterau/effect-orm-pg";
+
+const core = PgSchema.make("core");
+const nodeKind = core.enum("node_kind", ["block", "inline"]);
+const nodes = core.table("nodes", {
+  id: Column.integer().primaryKey(),
+  kind: Column.enumOf(nodeKind),
+});
+const blocks = core.view("blocks", (q) =>
+  q.select({ id: nodes.id }).from(nodes).where(eq(nodes.kind, "block")),
+);
+```
+
+- Queries and DDL qualify every name (`"core"."nodes"`). Indexes and triggers live in their table's schema.
+- The migrator creates a schema before anything in it, declared on the database or not. Declaring it (`Database.make("app", { core, nodes })`) also creates it while it is empty. A schema nothing uses any more is dropped, without `CASCADE`.
+- Tables with the same name in different schemas can share a database. To join two of them in one query, alias one with `Table.alias`, because columns are qualified by table name.
+- SQLite has no schemas and refuses them.
+
 ## Constraints
 
 Columns take `.primaryKey()`, `.unique()` and `.references(() => col, { onDelete, onUpdate, name })`. Everything else goes in `Table.make`'s third argument, which returns the table's constraints:

@@ -120,4 +120,14 @@ describe("SQLite constraints", () => {
         expect(error._tag).toBe("UnsupportedChangeError");
       }),
     ));
+
+  it("refuses tables in a namespace (a Postgres schema)", () =>
+    run(
+      Effect.gen(function* () {
+        const t = Table.makeIn("core")("t", { a: Column.integer() });
+        const error = yield* Migrator.apply(Database.make("x", { t })).pipe(Effect.flip);
+        expect(error._tag).toBe("UnsupportedChangeError");
+        expect(error.message).toContain("schema");
+      }),
+    ));
 });

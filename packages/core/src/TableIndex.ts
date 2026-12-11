@@ -31,9 +31,10 @@ export const make = <T extends Table.AnyTable>(
       const c = new Compiler(ctx.dialect, true);
       const m = Table.meta(table);
       return {
-        dependsOn: [ctx.relationKey(m.sqlName)],
+        dependsOn: [ctx.relationKey(Table.qualifiedName(table))],
         definition: {
           table: m.sqlName,
+          ...(m.namespace !== undefined ? { namespace: m.namespace } : {}),
           on: on.map((e) => c.node(e.node, false)),
           unique: options?.unique ?? false,
           ...(options?.where ? { where: c.node(options.where.node, false) } : {}),

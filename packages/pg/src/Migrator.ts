@@ -24,6 +24,9 @@ import type { DomainDefinition, EnumDefinition } from "./Type.ts";
 
 const pg = Dialect.postgres;
 const q = pg.quote;
+/** An object's namespace-qualified name: `"core"."node"`. */
+const qn = (o: { readonly name: string; readonly namespace?: string | undefined }) =>
+  Dialect.quoteQualified(pg, o.namespace, o.name);
 const lit = pg.literal;
 
 // ---------------------------------------------------------------------------
@@ -46,7 +49,7 @@ const referenceName = (table: string, col: Snapshot.ColumnSnapshot) =>
   col.references?.name ?? `${table}_${col.name}_fkey`;
 
 const references = (ref: NonNullable<Snapshot.ColumnSnapshot["references"]>) =>
-  `REFERENCES ${q(ref.table)}(${q(ref.column)})${actions(ref)}`;
+  `REFERENCES ${Dialect.quoteQualified(pg, ref.namespace, ref.table)}(${q(ref.column)})${actions(ref)}`;
 
 export const columnDefinition = (col: Snapshot.ColumnSnapshot): string => {
   let line = `${q(col.name)} ${col.type}`;
@@ -73,29 +76,30 @@ export const constraintDefinition = (c: Snapshot.ConstraintSnapshot): string => 
       case "check":
         return `CHECK (${c.expression})`;
       case "foreignKey":
-        return `FOREIGN KEY (${columnList(c.columns)}) REFERENCES ${q(c.references.table)}(${columnList(c.references.columns)})${actions(c)}`;
+        return `FOREIGN KEY (${columnList(c.columns)}) REFERENCES ${Dialect.quoteQualified(pg, c.references.namespace, c.references.table)}(${columnList(c.references.columns)})${actions(c)}`;
     }
   })();
   return `CONSTRAINT ${q(c.name)} ${body}`;
 };
 
 export const createTable = (table: Snapshot.TableSnapshot): string =>
-  `CREATE TABLE ${q(table.name)} (\n  ${[
+  `CREATE TABLE ${qn(table)} (\n  ${[
     ...table.definition.columns.map(columnDefinition),
     ...(table.definition.constraints ?? []).map(constraintDefinition),
   ].join(",\n  ")}\n)`;
 
 const alterColumn = (
-  table: string,
+  snapshot: Snapshot.TableSnapshot,
   before: Snapshot.ColumnSnapshot,
   after: Snapshot.ColumnSnapshot,
 ): ReadonlyArray<string> => {
+  const table = snapshot.name;
   if (before.autoIncrement !== after.autoIncrement) {
     return Migration.unsupported(
       `Changing the identity of ${table}.${after.name} needs a hand-written migration`,
     );
   }
-  const t = `ALTER TABLE ${q(table)}`;
+  const t = `ALTER TABLE ${qn(snapshot)}`;
   const c = q(after.name);
   const out: Array<string> = [];
   // Constraints Postgres names by convention: <table>_<column>_key / _fkey.
@@ -135,7 +139,7 @@ const primaryKey = (table: Snapshot.TableSnapshot) => {
 };
 
 const alterTable: Migration.TableRenderer["alter"] = (before, table, changes, constraints) => {
-  const t = `ALTER TABLE ${q(table.name)}`;
+  const t = `ALTER TABLE ${qn(table)}`;
   // The primary key is compared as a whole, whether it is declared on a
   // column or as a constraint: dropped first, added back last.
   const pkBefore = primaryKey(before);
@@ -154,7 +158,7 @@ const alterTable: Migration.TableRenderer["alter"] = (before, table, changes, co
         case "DropColumn":
           return [`${t} DROP COLUMN ${q(change.column.name)}`];
         case "AlterColumn":
-          return alterColumn(table.name, change.before, change.after);
+          return alterColumn(table, change.before, change.after);
       }
     }),
     ...(pkChanged && pkAfter
@@ -177,9 +181,9 @@ const alterTable: Migration.TableRenderer["alter"] = (before, table, changes, co
 
 const enumKind: Migration.KindRenderer = {
   create: (o) => [
-    `CREATE TYPE ${q(o.name)} AS ENUM (${(o.definition as EnumDefinition).values.map(lit).join(", ")})`,
+    `CREATE TYPE ${qn(o)} AS ENUM (${(o.definition as EnumDefinition).values.map(lit).join(", ")})`,
   ],
-  drop: (o) => [`DROP TYPE IF EXISTS ${q(o.name)}`],
+  drop: (o) => [`DROP TYPE IF EXISTS ${qn(o)}`],
   replace: (before, after) => {
     const old = (before.definition as EnumDefinition).values;
     const next = (after.definition as EnumDefinition).values;
@@ -193,7 +197,7 @@ const enumKind: Migration.KindRenderer = {
       if (old.includes(v)) return [];
       const anchor = next.slice(i + 1).find((n) => old.includes(n));
       return [
-        `ALTER TYPE ${q(after.name)} ADD VALUE ${lit(v)}${anchor ? ` BEFORE ${lit(anchor)}` : ""}`,
+        `ALTER TYPE ${qn(after)} ADD VALUE ${lit(v)}${anchor ? ` BEFORE ${lit(anchor)}` : ""}`,
       ];
     });
   },
@@ -203,10 +207,10 @@ const domainKind: Migration.KindRenderer = {
   create: (o) => {
     const d = o.definition as DomainDefinition;
     return [
-      `CREATE DOMAIN ${q(o.name)} AS ${d.baseType}${d.notNull ? " NOT NULL" : ""}${d.defaultSql ? ` DEFAULT ${d.defaultSql}` : ""}${d.check ? ` CONSTRAINT ${q(`${o.name}_check`)} CHECK (${d.check})` : ""}`,
+      `CREATE DOMAIN ${qn(o)} AS ${d.baseType}${d.notNull ? " NOT NULL" : ""}${d.defaultSql ? ` DEFAULT ${d.defaultSql}` : ""}${d.check ? ` CONSTRAINT ${q(`${o.name}_check`)} CHECK (${d.check})` : ""}`,
     ];
   },
-  drop: (o) => [`DROP DOMAIN IF EXISTS ${q(o.name)}`],
+  drop: (o) => [`DROP DOMAIN IF EXISTS ${qn(o)}`],
   replace: (before, after) => {
     const b = before.definition as DomainDefinition;
     const a = after.definition as DomainDefinition;
@@ -215,7 +219,7 @@ const domainKind: Migration.KindRenderer = {
         `Domain ${after.name}: changing the base type needs a hand-written migration`,
       );
     }
-    const t = `ALTER DOMAIN ${q(after.name)}`;
+    const t = `ALTER DOMAIN ${qn(after)}`;
     const out: Array<string> = [];
     if (a.check !== b.check) {
       if (b.check) out.push(`${t} DROP CONSTRAINT IF EXISTS ${q(`${after.name}_check`)}`);
@@ -228,21 +232,17 @@ const domainKind: Migration.KindRenderer = {
   },
 };
 
-const createFunction = (name: string, d: FunctionDefinition) =>
-  `CREATE OR REPLACE FUNCTION ${q(name)}(${d.args}) RETURNS ${d.returns} LANGUAGE ${d.language} ${d.volatility} AS $fn$\n${d.body}\n$fn$`;
+const createFunction = (o: Snapshot.ObjectSnapshot, d: FunctionDefinition) =>
+  `CREATE OR REPLACE FUNCTION ${qn(o)}(${d.args}) RETURNS ${d.returns} LANGUAGE ${d.language} ${d.volatility} AS $fn$\n${d.body}\n$fn$`;
 
 const functionKind: Migration.KindRenderer = {
-  create: (o) => [createFunction(o.name, o.definition as FunctionDefinition)],
-  drop: (o) => [
-    `DROP FUNCTION IF EXISTS ${q(o.name)}(${(o.definition as FunctionDefinition).args})`,
-  ],
+  create: (o) => [createFunction(o, o.definition as FunctionDefinition)],
+  drop: (o) => [`DROP FUNCTION IF EXISTS ${qn(o)}(${(o.definition as FunctionDefinition).args})`],
   replace: (before, after) => {
     const b = before.definition as FunctionDefinition;
     const a = after.definition as FunctionDefinition;
     // CREATE OR REPLACE keeps dependents, but only for the same signature.
-    return a.args === b.args && a.returns === b.returns
-      ? [createFunction(after.name, a)]
-      : undefined;
+    return a.args === b.args && a.returns === b.returns ? [createFunction(after, a)] : undefined;
   },
 };
 
@@ -250,11 +250,14 @@ const triggerKind: Migration.KindRenderer = {
   create: (o) => {
     const d = o.definition as TriggerDefinition;
     return [
-      `CREATE TRIGGER ${q(o.name)} ${d.timing} ${d.events.join(" OR ")} ON ${q(d.table)} FOR EACH ${d.forEach}${d.when ? ` WHEN (${d.when})` : ""} EXECUTE FUNCTION ${q(d.function)}()`,
+      `CREATE TRIGGER ${q(o.name)} ${d.timing} ${d.events.join(" OR ")} ON ${qn({ name: d.table, namespace: d.tableNamespace })} FOR EACH ${d.forEach}${d.when ? ` WHEN (${d.when})` : ""} EXECUTE FUNCTION ${qn({ name: d.function, namespace: d.functionNamespace })}()`,
     ];
   },
   drop: (o) => [
-    `DROP TRIGGER IF EXISTS ${q(o.name)} ON ${q((o.definition as TriggerDefinition).table)}`,
+    `DROP TRIGGER IF EXISTS ${q(o.name)} ON ${qn({
+      name: (o.definition as TriggerDefinition).table,
+      namespace: (o.definition as TriggerDefinition).tableNamespace,
+    })}`,
   ],
 };
 
@@ -262,10 +265,15 @@ export const renderer: Migration.Renderer = {
   dialect: pg,
   table: {
     create: (t) => [createTable(t)],
-    drop: (t) => [`DROP TABLE ${q(t.name)}`],
+    drop: (t) => [`DROP TABLE ${qn(t)}`],
     alter: alterTable,
   },
   kinds: {
+    schema: {
+      create: (o) => [`CREATE SCHEMA IF NOT EXISTS ${q(o.name)}`],
+      // Not CASCADE: whatever is left in it, the migrator did not create.
+      drop: (o) => [`DROP SCHEMA IF EXISTS ${q(o.name)}`],
+    },
     enum: enumKind,
     domain: domainKind,
     function: functionKind,

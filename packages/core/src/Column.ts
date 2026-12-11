@@ -22,6 +22,8 @@ export type AnyCodec = Schema.Codec<any, any, never, never>;
 export interface ColumnRef<out T> {
   readonly _tag: "Column";
   readonly table: string;
+  /** The Postgres schema of the column's table, if not the default one. */
+  readonly namespace?: string | undefined;
   readonly name: string;
   readonly codec: Schema.Codec<T, any, never, never>;
 }

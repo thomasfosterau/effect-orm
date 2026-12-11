@@ -49,6 +49,20 @@ export const postgres: Dialect = {
   defaultInValues: true,
 };
 
+/** An identity string for an object in a namespace (Postgres schema): `core.node`, or `node`. */
+export const qualifiedName = (namespace: string | undefined, name: string): string =>
+  namespace === undefined ? name : `${namespace}.${name}`;
+
+/** A quoted, namespace-qualified name: `"core"."node"`. */
+export const quoteQualified = (
+  dialect: Dialect,
+  namespace: string | undefined,
+  name: string,
+): string =>
+  namespace === undefined
+    ? dialect.quote(name)
+    : `${dialect.quote(namespace)}.${dialect.quote(name)}`;
+
 export interface Compiled {
   readonly sql: string;
   readonly params: ReadonlyArray<ParamNode>;

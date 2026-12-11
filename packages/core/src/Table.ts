@@ -39,6 +39,8 @@ export interface Column<
   readonly name: string;
   /** The table name, or alias, this column is bound to. */
   readonly table: TName;
+  /** The Postgres schema of the column's table, if not the default one. */
+  readonly namespace: string | undefined;
   /** The column's codec, without nullability. */
   readonly codec: S;
   readonly schema: NotNull extends true ? S : Schema.NullOr<S>;
@@ -62,6 +64,8 @@ export interface TableMeta<Name extends string, Cols, SqlName extends string = N
   readonly name: Name;
   /** The table's real name in the database (the same for an alias). */
   readonly sqlName: SqlName;
+  /** The Postgres schema the table lives in, if not the default one. */
+  readonly namespace?: string | undefined;
   readonly columns: Cols;
   /**
    * Set for sources that are not tables, e.g. `Json.elements(...)`: the SQL
@@ -106,6 +110,7 @@ const phantom = {} as Expr<any, any>[ExprTypeId];
 
 const bindColumn = (
   table: string,
+  namespace: string | undefined,
   key: string,
   schema: AnyCodec,
   config: ColumnConfig,
@@ -119,6 +124,7 @@ const bindColumn = (
     key,
     name,
     table,
+    namespace,
     codec: schema,
     schema: config.notNull ? schema : Schema.NullOr(schema),
     config,
@@ -130,16 +136,18 @@ const build = (
   sqlName: string,
   defs: Record<string, { schema: AnyCodec; config: ColumnConfig }>,
   constraintsOf?: (table: any) => ReadonlyArray<AnyConstraint>,
+  namespace?: string,
 ) => {
   const columns: Record<string, AnyColumn> = {};
   for (const [key, def] of Object.entries(defs))
-    columns[key] = bindColumn(name, key, def.schema, def.config);
+    columns[key] = bindColumn(name, namespace, key, def.schema, def.config);
   let built: ReadonlyArray<AnyConstraint> | undefined;
   const table: Record<string | symbol, unknown> = {
     ...columns,
     [TableTypeId]: {
       name,
       sqlName,
+      ...(namespace !== undefined ? { namespace } : {}),
       columns,
       ...(constraintsOf ? { constraints: () => (built ??= constraintsOf(table)) } : {}),
     },
@@ -166,6 +174,30 @@ export const make = <const TName extends string, const B extends Record<string, 
 ): Table<TName, BindColumns<TName, B>> => build(name, name, columns, constraints) as any;
 
 /**
+ * `make`, for a table in a namespace (a Postgres schema). Dialect packages
+ * wrap it: `PgSchema.make("core").table(...)`.
+ */
+export const makeIn =
+  (namespace: string) =>
+  <const TName extends string, const B extends Record<string, AnyColumnBuilder>>(
+    name: TName,
+    columns: B,
+    constraints?: (
+      table: Table<TName, BindColumns<TName, B>>,
+    ) => ReadonlyArray<Constraint<NoInfer<TName>>>,
+  ): Table<TName, BindColumns<TName, B>> =>
+    build(name, name, columns, constraints, namespace) as any;
+
+/**
+ * The table's identity in its database: `core.node` for a table in a
+ * namespace, its SQL name otherwise. Routing and migrations key on it.
+ */
+export const qualifiedName = (table: AnyTable): string => {
+  const m = meta(table);
+  return m.namespace === undefined ? m.sqlName : `${m.namespace}.${m.sqlName}`;
+};
+
+/**
  * Re-bind a table under another name, for self joins:
  *
  *     const author = Table.alias(users, "author")
@@ -179,7 +211,7 @@ export const alias = <T extends AnyTable, const A extends string>(
   const defs: Record<string, { schema: AnyCodec; config: ColumnConfig }> = {};
   for (const [key, col] of Object.entries(m.columns))
     defs[key] = { schema: col.codec, config: col.config };
-  return build(alias, m.sqlName, defs) as any;
+  return build(alias, m.sqlName, defs, undefined, m.namespace) as any;
 };
 
 // ---------------------------------------------------------------------------
@@ -323,14 +355,18 @@ const derivedConfig = (name: string): ColumnConfig => ({
 export const unsafeMakeDerived = (
   name: string,
   columns: Record<string, AnyCodec>,
-  options: { readonly sqlName: string; readonly source?: Node } = { sqlName: name },
+  options: {
+    readonly sqlName: string;
+    readonly source?: Node;
+    readonly namespace?: string | undefined;
+  } = { sqlName: name },
 ): AnyTable => {
   const defs: Record<string, { schema: AnyCodec; config: ColumnConfig }> = {};
   for (const [key, schema] of Object.entries(columns))
     defs[key] = { schema, config: derivedConfig(key) };
-  const table = build(name, options.sqlName, defs);
+  const table = build(name, options.sqlName, defs, undefined, options.namespace);
   return {
     ...table,
-    [TableTypeId]: { ...table[TableTypeId], source: options.source },
+    [TableTypeId]: { ...(table[TableTypeId] as object), source: options.source },
   } as unknown as AnyTable;
 };

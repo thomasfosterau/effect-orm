@@ -21,6 +21,8 @@ import { SchemaObject } from "@thomasfosterau/effect-orm";
 
 export interface EnumType<Values extends ReadonlyArray<string>> extends SchemaObject.SchemaObject {
   readonly name: string;
+  /** The Postgres schema the type lives in, if not the default one. */
+  readonly namespace?: string | undefined;
   readonly values: Values;
 }
 
@@ -31,14 +33,16 @@ export interface EnumDefinition {
 const enumType = <const Values extends ReadonlyArray<string>>(
   name: string,
   values: Values,
+  options?: { readonly namespace?: string | undefined },
 ): EnumType<Values> =>
   SchemaObject.make(
     {
       kind: "enum",
       name,
+      namespace: options?.namespace,
       snapshot: () => ({ dependsOn: [], definition: { values } satisfies EnumDefinition }),
     },
-    { name, values },
+    { name, values, namespace: options?.namespace },
   );
 
 export { enumType as enum };
@@ -49,6 +53,8 @@ export interface DomainOptions {
   readonly notNull?: boolean;
   /** A SQL default expression. */
   readonly defaultSql?: string;
+  /** The Postgres schema the domain lives in, if not the default one. */
+  readonly namespace?: string | undefined;
 }
 
 export interface DomainType<S extends Schema.Codec<any, any, never, never>>
@@ -56,6 +62,7 @@ export interface DomainType<S extends Schema.Codec<any, any, never, never>>
   readonly name: string;
   readonly baseType: string;
   readonly schema: S;
+  readonly namespace?: string | undefined;
 }
 
 export interface DomainDefinition {
@@ -75,6 +82,7 @@ export const domain = <S extends Schema.Codec<any, any, never, never>>(
     {
       kind: "domain",
       name,
+      namespace: options.namespace,
       snapshot: () => ({
         dependsOn: [],
         definition: {
@@ -85,5 +93,5 @@ export const domain = <S extends Schema.Codec<any, any, never, never>>(
         } satisfies DomainDefinition,
       }),
     },
-    { name, baseType, schema },
+    { name, baseType, schema, namespace: options.namespace },
   );

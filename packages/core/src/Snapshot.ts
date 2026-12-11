@@ -10,7 +10,7 @@
 import * as Schema from "effect/Schema";
 import * as Constraint from "./Constraint.ts";
 import type * as Database from "./Database.ts";
-import type { Dialect } from "./Dialect.ts";
+import { type Dialect, qualifiedName } from "./Dialect.ts";
 import * as SchemaObject from "./SchemaObject.ts";
 import * as Table from "./Table.ts";
 import { isView } from "./View.ts";
@@ -31,6 +31,8 @@ export interface ColumnSnapshot {
   readonly defaultSql?: string;
   readonly references?: {
     readonly table: string;
+    /** The referenced table's Postgres schema, if not the default one. */
+    readonly namespace?: string;
     readonly column: string;
     /** Only set when declared: otherwise the default name and `NO ACTION`. */
     readonly name?: string;
@@ -58,7 +60,10 @@ export interface Snapshot {
 
 export const empty: Snapshot = { version: 2, objects: [] };
 
-export const keyOf = (o: ObjectSnapshot): string => SchemaObject.key(o.kind, o.name);
+export const keyOf = (o: ObjectSnapshot): string => SchemaObject.key(o.kind, o.name, o.namespace);
+
+/** The kind of the objects that stand for Postgres schemas (namespaces). */
+export const namespaceKind = "schema";
 
 export const isTable = (o: ObjectSnapshot): o is TableSnapshot => o.kind === "table";
 
@@ -85,10 +90,11 @@ const columnSnapshot = (col: Table.AnyColumn): ColumnSnapshot => {
 };
 
 const referenceSnapshot = (
-  ref: { readonly table: string; readonly name: string },
+  ref: { readonly table: string; readonly namespace?: string | undefined; readonly name: string },
   options: Table.AnyColumn["config"]["referenceOptions"],
 ): NonNullable<ColumnSnapshot["references"]> => ({
   table: ref.table,
+  ...(ref.namespace !== undefined ? { namespace: ref.namespace } : {}),
   column: ref.name,
   ...(options?.name !== undefined ? { name: options.name } : {}),
   ...(options?.onDelete ? { onDelete: options.onDelete } : {}),
@@ -111,19 +117,22 @@ export const fromDatabase = (database: Database.AnyDatabase, dialect: Dialect): 
   const relations = new Map<string, string>();
   for (const o of objects) {
     if (Table.isTable(o)) {
-      const name = Table.meta(o).sqlName;
-      relations.set(name, SchemaObject.key(isView(o) ? "view" : "table", name));
+      const m = Table.meta(o);
+      relations.set(
+        Table.qualifiedName(o),
+        SchemaObject.key(isView(o) ? "view" : "table", m.sqlName, m.namespace),
+      );
     }
   }
-  const relationKey = (name: string) => relations.get(name) ?? SchemaObject.key("table", name);
+  const relationKey = (name: string) => relations.get(name) ?? `table:${name}`;
   // Schema objects referenced while snapshotting (a column's enum type, a
   // trigger's function) that may not be declared on the database themselves.
   const referenced = new Map<string, SchemaObject.SchemaObject>();
   const objectKey = (o: object): string => {
-    if (Table.isTable(o)) return relationKey(Table.meta(o).sqlName);
+    if (Table.isTable(o)) return relationKey(Table.qualifiedName(o));
     if (SchemaObject.isSchemaObject(o)) {
       const d = SchemaObject.get(o);
-      const key = SchemaObject.key(d.kind, d.name);
+      const key = SchemaObject.key(d.kind, d.name, d.namespace);
       if (!referenced.has(key)) referenced.set(key, o);
       return key;
     }
@@ -153,19 +162,24 @@ export const fromDatabase = (database: Database.AnyDatabase, dialect: Dialect): 
           `Table ${m.sqlName} declares a primary key constraint and a .primaryKey() column; use one`,
         );
       }
+      const self = Table.qualifiedName(o);
       const deps = new Set<string>();
+      const dependOn = (table: string, namespace: string | undefined) => {
+        const name = qualifiedName(namespace, table);
+        if (name !== self) deps.add(relationKey(name));
+      };
       for (const c of cols) {
         const ref = c.config.references?.();
-        if (ref && ref.table !== m.sqlName) deps.add(relationKey(ref.table));
+        if (ref) dependOn(ref.table, ref.namespace);
         for (const d of c.config.dependsOn) deps.add(objectKey(d));
       }
       for (const c of constraints) {
-        if (c.type === "foreignKey" && c.references.table !== m.sqlName)
-          deps.add(relationKey(c.references.table));
+        if (c.type === "foreignKey") dependOn(c.references.table, c.references.namespace);
       }
       return {
         kind: "table",
         name: m.sqlName,
+        ...(m.namespace !== undefined ? { namespace: m.namespace } : {}),
         dependsOn: [...deps],
         definition: {
           columns: cols.map(columnSnapshot),
@@ -184,7 +198,31 @@ export const fromDatabase = (database: Database.AnyDatabase, dialect: Dialect): 
     known.add(key);
     snapshots.push(SchemaObject.snapshot(o, ctx));
   }
-  return { version: 2, objects: sortByDependency(snapshots) };
+  return { version: 2, objects: sortByDependency(withNamespaces(snapshots)) };
+};
+
+/**
+ * Objects in a namespace depend on it, and a namespace something uses is
+ * created even when it is not declared itself.
+ */
+const withNamespaces = (
+  snapshots: ReadonlyArray<ObjectSnapshot>,
+): ReadonlyArray<ObjectSnapshot> => {
+  const known = new Set(snapshots.map(keyOf));
+  const out: Array<ObjectSnapshot> = [];
+  for (const o of snapshots) {
+    if (o.namespace === undefined) {
+      out.push(o);
+      continue;
+    }
+    const key = SchemaObject.key(namespaceKind, o.namespace);
+    if (!known.has(key)) {
+      known.add(key);
+      out.push({ kind: namespaceKind, name: o.namespace, dependsOn: [], definition: {} });
+    }
+    out.push(o.dependsOn.includes(key) ? o : { ...o, dependsOn: [...o.dependsOn, key] });
+  }
+  return out;
 };
 
 /** Topological order; ties keep declaration order. Cycles are left to the database. */
@@ -346,6 +384,7 @@ export const SnapshotFromJson: Schema.Codec<Snapshot, string> = Schema.fromJsonS
       Schema.Struct({
         kind: Schema.String,
         name: Schema.String,
+        namespace: Schema.optionalKey(Schema.String),
         dependsOn: Schema.Array(Schema.String),
         definition: Schema.Unknown,
       }),
