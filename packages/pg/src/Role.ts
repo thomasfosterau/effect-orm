@@ -1,0 +1,215 @@
+/**
+ * Postgres roles and grants, declared with the schema:
+ *
+ *     const reader = Role.make("app_reader")
+ *     const writer = Role.make("app_writer")
+ *
+ *     const app = Database.make("app", {
+ *       users,
+ *       posts,
+ *       readAll: Role.grant(reader, ["SELECT"], [users, posts]),
+ *       writePosts: Role.grant(writer, ["SELECT", "INSERT", "UPDATE", "DELETE"], [posts]),
+ *       // every table in a schema, now and later
+ *       readCore: Role.grant(reader, ["SELECT"], core),
+ *     })
+ *
+ * A role is a `NOLOGIN` group role: something to grant privileges to, and
+ * to grant to the login roles your services connect as (PlanetScale's
+ * managed credentials, say). The migrator creates a role before its grants,
+ * and drops its grants before the role. A role a grant uses need not be
+ * declared on the database itself.
+ *
+ * Roles have no dependencies, so changing or recreating a table only re-runs
+ * the grants on it: the role, and every login role that is a member of it,
+ * stay. Changing a grant's privileges revokes and grants in place.
+ *
+ * Roles belong to the whole Postgres cluster, not one database, so creating
+ * one that already exists adopts it (and dropping it drops it everywhere).
+ *
+ * A grant on tables in a schema other than `public` also grants `USAGE` on
+ * that schema, and leaves it when the grant goes (another grant may need
+ * it). A grant on a whole schema grants on every table and view in it,
+ * `USAGE` on the schema, and the same privileges on tables the migrating
+ * role creates there later (`ALTER DEFAULT PRIVILEGES`). Identity columns
+ * need no sequence privileges; `serial` columns' sequences are not covered.
+ */
+import {
+  Dialect,
+  type Migration,
+  SchemaObject,
+  type Snapshot,
+  Table,
+} from "@thomasfosterau/effect-orm";
+import type { PgSchema } from "./PgSchema.ts";
+
+/** Table privileges a grant can give. */
+export type Privilege =
+  | "SELECT"
+  | "INSERT"
+  | "UPDATE"
+  | "DELETE"
+  | "TRUNCATE"
+  | "REFERENCES"
+  | "TRIGGER";
+
+const privilegeOrder: ReadonlyArray<Privilege> = [
+  "SELECT",
+  "INSERT",
+  "UPDATE",
+  "DELETE",
+  "TRUNCATE",
+  "REFERENCES",
+  "TRIGGER",
+];
+
+export interface Role extends SchemaObject.SchemaObject {
+  readonly name: string;
+}
+
+/** A group role: `CREATE ROLE <name> NOLOGIN`. */
+export const make = (name: string): Role =>
+  SchemaObject.make(
+    { kind: "role", name, snapshot: () => ({ dependsOn: [], definition: {} }) },
+    { name },
+  );
+
+/** What a grant is on: tables and views, or a whole schema (`public` by name). */
+export type GrantTarget = ReadonlyArray<Table.AnyTable> | PgSchema | { readonly schema: string };
+
+export interface GrantDefinition {
+  readonly role: string;
+  readonly privileges: ReadonlyArray<Privilege>;
+  /** Tables and views, by namespace and name. */
+  readonly relations?: ReadonlyArray<{ readonly name: string; readonly namespace?: string }>;
+  /** Every table and view in this schema, now and later. */
+  readonly schema?: string;
+}
+
+export interface Grant extends SchemaObject.SchemaObject {
+  readonly role: Role;
+  readonly privileges: ReadonlyArray<Privilege>;
+}
+
+const isRelations = (on: GrantTarget): on is ReadonlyArray<Table.AnyTable> => Array.isArray(on);
+
+/**
+ * Grant `privileges` on tables and views, or on a whole schema, to `role`.
+ * A grant's identity is its role and target, so it can be declared once per
+ * role and target; changing its privileges changes it in place.
+ */
+export const grant = (role: Role, privileges: ReadonlyArray<Privilege>, on: GrantTarget): Grant => {
+  if (privileges.length === 0) throw new Error(`Grant to ${role.name}: no privileges`);
+  const sorted = privilegeOrder.filter((p) => privileges.includes(p));
+  const relations = isRelations(on) ? on : undefined;
+  if (relations !== undefined && relations.length === 0) {
+    throw new Error(`Grant to ${role.name}: no tables`);
+  }
+  const schemaName =
+    relations !== undefined ? undefined : "schema" in on ? on.schema : (on as PgSchema).name;
+  const target =
+    relations !== undefined
+      ? relations.map((t) => Table.qualifiedName(t)).join(",")
+      : `schema ${schemaName}`;
+  return SchemaObject.make(
+    {
+      kind: "grant",
+      name: `${role.name} on ${target}`,
+      snapshot: (ctx) => {
+        const dependsOn = [ctx.keyOf(role)];
+        if (relations !== undefined) {
+          for (const t of relations) dependsOn.push(ctx.keyOf(t));
+        } else if (SchemaObject.isSchemaObject(on)) {
+          dependsOn.push(ctx.keyOf(on));
+        }
+        return {
+          dependsOn,
+          definition: {
+            role: role.name,
+            privileges: sorted,
+            ...(relations !== undefined
+              ? {
+                  relations: relations.map((t) => {
+                    const m = Table.meta(t);
+                    return {
+                      name: m.sqlName,
+                      ...(m.namespace !== undefined ? { namespace: m.namespace } : {}),
+                    };
+                  }),
+                }
+              : { schema: schemaName! }),
+          } satisfies GrantDefinition,
+        };
+      },
+    },
+    { role, privileges: sorted },
+  );
+};
+
+// ---------------------------------------------------------------------------
+// Rendering
+// ---------------------------------------------------------------------------
+
+const pg = Dialect.postgres;
+const q = pg.quote;
+
+const grantStatements = (d: GrantDefinition): ReadonlyArray<string> => {
+  const privileges = d.privileges.join(", ");
+  const role = q(d.role);
+  if (d.schema !== undefined) {
+    const s = q(d.schema);
+    return [
+      `GRANT USAGE ON SCHEMA ${s} TO ${role}`,
+      `GRANT ${privileges} ON ALL TABLES IN SCHEMA ${s} TO ${role}`,
+      `ALTER DEFAULT PRIVILEGES IN SCHEMA ${s} GRANT ${privileges} ON TABLES TO ${role}`,
+    ];
+  }
+  const relations = d.relations ?? [];
+  const namespaces = [
+    ...new Set(relations.flatMap((r) => (r.namespace === undefined ? [] : [r.namespace]))),
+  ];
+  return [
+    ...namespaces.map((n) => `GRANT USAGE ON SCHEMA ${q(n)} TO ${role}`),
+    `GRANT ${privileges} ON ${relations.map((r) => Dialect.quoteQualified(pg, r.namespace, r.name)).join(", ")} TO ${role}`,
+  ];
+};
+
+const revokeStatements = (d: GrantDefinition): ReadonlyArray<string> => {
+  const privileges = d.privileges.join(", ");
+  const role = q(d.role);
+  if (d.schema !== undefined) {
+    const s = q(d.schema);
+    return [
+      `ALTER DEFAULT PRIVILEGES IN SCHEMA ${s} REVOKE ${privileges} ON TABLES FROM ${role}`,
+      `REVOKE ${privileges} ON ALL TABLES IN SCHEMA ${s} FROM ${role}`,
+      `REVOKE USAGE ON SCHEMA ${s} FROM ${role}`,
+    ];
+  }
+  const relations = d.relations ?? [];
+  return [
+    `REVOKE ${privileges} ON ${relations.map((r) => Dialect.quoteQualified(pg, r.namespace, r.name)).join(", ")} FROM ${role}`,
+  ];
+};
+
+/** The migrator's renderers for `role` and `grant` objects. */
+export const kinds: Record<string, Migration.KindRenderer> = {
+  role: {
+    // Roles are cluster-wide: adopt one that exists already.
+    create: (o: Snapshot.ObjectSnapshot) => [
+      `DO $$ BEGIN CREATE ROLE ${q(o.name)} NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$`,
+    ],
+    drop: (o: Snapshot.ObjectSnapshot) => [`DROP ROLE IF EXISTS ${q(o.name)}`],
+    replace: () => [],
+  },
+  grant: {
+    create: (o) => grantStatements(o.definition as GrantDefinition),
+    drop: (o) => revokeStatements(o.definition as GrantDefinition),
+    replace: (before, after) => [
+      ...revokeStatements(before.definition as GrantDefinition),
+      ...grantStatements(after.definition as GrantDefinition),
+    ],
+  },
+};
+
+/** `GRANT <roles> TO <member>`: make a login role a member of declared roles. */
+export const grantTo = (roles: ReadonlyArray<Role | string>, member: string): string =>
+  `GRANT ${roles.map((r) => q(typeof r === "string" ? r : r.name)).join(", ")} TO ${q(member)}`;

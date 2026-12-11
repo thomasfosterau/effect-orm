@@ -1,0 +1,54 @@
+/**
+ * How this package opens a connection from `Credentials`: `@effect/sql-pg`
+ * with verified TLS, by default. Replace it to tune the client, or in tests
+ * to point at a local database:
+ *
+ *     effect.pipe(Effect.provideService(Connector.Connector, (credentials, options) => ...))
+ */
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Reactivity from "effect/reactivity/Reactivity";
+import type * as Scope from "effect/Scope";
+import type * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
+import { PgClient } from "@effect/sql-pg";
+import type { PgClientConfig } from "@effect/sql-pg/PgClient";
+import * as Credentials from "./Credentials.ts";
+
+/** Driver settings besides where to connect and as whom. */
+export type ClientOptions = Omit<
+  PgClientConfig,
+  "url" | "host" | "port" | "username" | "password" | "database" | "path" | "stream"
+> & {
+  readonly maxConnections?: number | undefined;
+  readonly minConnections?: number | undefined;
+};
+
+export interface ConnectOptions extends Credentials.UrlOptions {
+  readonly client?: ClientOptions | undefined;
+}
+
+export type Connect = (
+  credentials: Credentials.Credentials,
+  options: ConnectOptions,
+) => Effect.Effect<SqlClient.SqlClient, SqlError, Scope.Scope>;
+
+/** `PgClient` settings for a connection to PlanetScale. */
+export const pgConfig = (credentials: Credentials.Credentials, options: ConnectOptions) => ({
+  ssl: true,
+  // PgBouncer in transaction mode may not keep named prepared statements.
+  ...(options.pooled ? { prepare: false } : {}),
+  ...options.client,
+  host: credentials.host,
+  port: Credentials.port(options),
+  username: Credentials.username(credentials, options.target),
+  password: credentials.password,
+  database: credentials.database,
+});
+
+export const pg: Connect = (credentials, options) =>
+  PgClient.make(pgConfig(credentials, options)).pipe(Effect.provide(Reactivity.layer));
+
+export const Connector = Context.Reference<Connect>("effect-orm-planetscale/Connector", {
+  defaultValue: () => pg,
+});
