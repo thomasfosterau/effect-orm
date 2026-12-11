@@ -208,6 +208,25 @@ db.select({ owner: users.id, pet: Json.value(pet.value, "name") })
 | Replicas     | Whether a read may go to a replica comes from the fiber's context: the SqlClient's transaction service, and a `Context.Reference` set by `Client.readFromPrimary`.                                 |
 | Tracing      | Every query runs in an `effect-orm.<operation>` span carrying `db.query.text`, and migrations run in `effect-orm.migrate`.                                                                         |
 
+## Composing with `effect/sql`
+
+Builders compile to an `effect/sql` `Statement.Fragment` and run through the driver's own compiler, so the driver numbers placeholders and binds parameters. That makes the two `sql` tags compose both ways:
+
+```ts
+const sql = yield * SqlClient.SqlClient;
+
+// A builder inside effect/sql: as a subquery, a CTE, INSERT ... SELECT, ...
+const older = yield * db.select({ id: users.id }).from(users).where(gt(users.age, 30)).toFragment();
+const rows = yield * sql`SELECT name FROM users WHERE name <> ${"Dee"} AND id IN (${older})`;
+
+// effect/sql inside a builder: fragments and identifiers are inlined, not bound.
+db.select({ label: Expr.sql`${sql`upper(${"x"})`} || ${users.name}`.as(Schema.String) }).from(
+  users,
+);
+```
+
+`.toFragment()` is effectful because parameters are encoded with their columns' schemas. Its columns are named by selection key (`key.column` for a selected table). `toSQL()` stays as a preview.
+
 ## What the types catch
 
 All of these are asserted in `packages/sqlite/test/types.test.ts`, either with `@ts-expect-error` or with `expectTypeOf`:

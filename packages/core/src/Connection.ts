@@ -16,7 +16,8 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
-import type { Compiled, Dialect } from "./Dialect.ts";
+import * as Statement from "effect/sql/Statement";
+import { type Compiled, type Dialect, splitSlots } from "./Dialect.ts";
 
 export interface Connection {
   readonly primary: SqlClient.SqlClient;
@@ -84,10 +85,28 @@ export type QueryError = SqlError | EncodeError | DecodeError;
 
 type RawRows = ReadonlyArray<Record<string, unknown>>;
 
-const encodeParams = (compiled: Compiled) =>
-  Effect.forEach(compiled.params, (p) => Schema.encodeUnknownEffect(p.encoder)(p.value)).pipe(
-    Effect.mapError((cause) => new EncodeError({ cause, sql: compiled.sql })),
-  );
+/**
+ * Encode a compiled statement's parameters and build the `effect/sql`
+ * fragment that runs it: literal text, encoded parameters (the driver numbers
+ * the placeholders) and embedded fragments as they are.
+ */
+export const toFragment = (compiled: Compiled): Effect.Effect<Statement.Fragment, EncodeError> =>
+  Effect.map(
+    Effect.forEach(
+      splitSlots<Effect.Effect<ReadonlyArray<Statement.Segment>, Schema.SchemaError>>(
+        compiled,
+        (text) => Effect.succeed([Statement.literal(text)]),
+        (slot) =>
+          slot._tag === "Param"
+            ? Effect.map(Schema.encodeUnknownEffect(slot.encoder)(slot.value), (v) => [
+                Statement.parameter(v),
+              ])
+            : Effect.succeed(slot.fragment.segments),
+      ),
+      (segments) => segments,
+    ),
+    (parts) => Statement.fragment(parts.flat()),
+  ).pipe(Effect.mapError((cause) => new EncodeError({ cause, sql: compiled.sql })));
 
 /** Encode parameters and run a compiled statement, returning raw driver rows. */
 export const executeRaw = (
@@ -102,9 +121,9 @@ export const executeRaw = (
       "db.query.text": compiled.sql,
       "db.system.name": conn.dialect.name,
     });
-    const params = yield* encodeParams(compiled);
+    const fragment = yield* toFragment(compiled);
     const sql = yield* clientFor(conn, access);
-    const rows = yield* sql.unsafe<Record<string, unknown>>(compiled.sql, params).withoutTransform;
+    const rows = yield* sql<Record<string, unknown>>`${fragment}`.withoutTransform;
     return { rows, sql: compiled.sql };
   }).pipe(Effect.withSpan(`effect-orm.${operation}`));
 

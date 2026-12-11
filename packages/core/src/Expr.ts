@@ -14,8 +14,10 @@
  * At runtime an expression is a small AST (`Node`) plus the Effect `Schema`
  * used to decode it when it appears in a select list.
  */
+import { hasProperty } from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
+import * as Statement from "effect/sql/Statement";
 
 export const ExprTypeId: unique symbol = Symbol.for("effect-orm/Expr");
 export type ExprTypeId = typeof ExprTypeId;
@@ -55,7 +57,17 @@ export interface VariantNode {
   readonly variants: Readonly<Record<string, Node>>;
 }
 
-export type Node = ColumnNode | ParamNode | RawNode | VariantNode;
+/**
+ * An `effect/sql` fragment (e.g. from `` sql`…` `` of an `SqlClient`, or a
+ * builder's `.toFragment()`), spliced into the statement as is: the driver
+ * compiles its identifiers, parameters and helpers.
+ */
+export interface FragmentNode {
+  readonly _tag: "Fragment";
+  readonly fragment: Statement.Fragment;
+}
+
+export type Node = ColumnNode | ParamNode | RawNode | VariantNode | FragmentNode;
 
 /** One node per dialect name. Compiling for a dialect with no variant throws. */
 export const variant = (variants: Readonly<Record<string, Node>>): VariantNode => ({
@@ -64,6 +76,10 @@ export const variant = (variants: Readonly<Record<string, Node>>): VariantNode =
 });
 
 export const raw = (...parts: ReadonlyArray<string | Node>): RawNode => ({ _tag: "Raw", parts });
+export const fragment = (fragment: Statement.Fragment): FragmentNode => ({
+  _tag: "Fragment",
+  fragment,
+});
 export const param = (value: unknown, encoder: AnyCodec): ParamNode => ({
   _tag: "Param",
   value,
@@ -337,8 +353,9 @@ type InterpolatedTables<Args extends ReadonlyArray<unknown>> = ExprTables<
 /**
  * Raw SQL with typed interpolation, in the spirit of Drizzle's `sql` tag.
  *
- * Interpolated expressions are inlined, any other value becomes a bound
- * parameter. The tables referenced by interpolated expressions are tracked, so
+ * Interpolated expressions and `effect/sql` fragments (such as
+ * `` sql`…` `` from an `SqlClient`, or `sql("name")`) are inlined, any other
+ * value becomes a bound parameter. The tables referenced by interpolated expressions are tracked, so
  * a raw fragment still cannot sneak a foreign table into a query.
  *
  * The result type is `unknown` until a schema is attached with `.as(schema)`:
@@ -354,7 +371,15 @@ export const sql = <const Args extends ReadonlyArray<unknown>>(
     parts.push(s);
     if (i < args.length) {
       const a = args[i];
-      parts.push(isExpr(a) ? a.node : param(a, Schema.Unknown));
+      parts.push(
+        isExpr(a)
+          ? a.node
+          : Statement.isFragment(a)
+            ? fragment(a)
+            : hasProperty(a, Statement.SegmentTypeId)
+              ? fragment(Statement.fragment([a as Statement.Segment]))
+              : param(a, Schema.Unknown),
+      );
     }
   });
   const node = raw(...parts);

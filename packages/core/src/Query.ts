@@ -30,6 +30,7 @@ import * as Effectable from "effect/Effectable";
 import type * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
+import type * as Statement from "effect/sql/Statement";
 import {
   type Connection,
   type DecodeError,
@@ -37,6 +38,7 @@ import {
   executeDecoded,
   executeRaw,
   NotFoundError,
+  toFragment,
   type QueryError,
 } from "./Connection.ts";
 import { type Compiled, Compiler, type Dialect } from "./Dialect.ts";
@@ -135,7 +137,11 @@ interface Plan {
 const planSelection = (
   selection: Selection,
   nullable: ReadonlySet<string>,
-  aliasFor?: (key: string) => string,
+  /**
+   * Column aliases by selection path (`[key]`, or `[key, column]` for a
+   * table). Without it, aliases are `c0`, `c1`...: short and collision free.
+   */
+  aliasFor?: (path: ReadonlyArray<string>) => string,
 ): Plan => {
   const fields: Array<{ alias: string; node: Node }> = [];
   const shapers: Array<(raw: Record<string, unknown>, out: Record<string, unknown>) => void> = [];
@@ -146,7 +152,7 @@ const planSelection = (
     if (Table.isTable(field)) {
       const m = Table.meta(field);
       const cols = Object.values(m.columns).map((c) => {
-        const alias = nextAlias();
+        const alias = aliasFor ? aliasFor([key, c.key]) : nextAlias();
         fields.push({ alias, node: c.selectNode ?? c.node });
         return { key: c.key, alias };
       });
@@ -163,7 +169,7 @@ const planSelection = (
       const s = Table.selectSchema(field);
       schemaFields[key] = isNullable ? Schema.NullOr(s) : s;
     } else {
-      const alias = aliasFor ? aliasFor(key) : nextAlias();
+      const alias = aliasFor ? aliasFor([key]) : nextAlias();
       fields.push({ alias, node: field.selectNode ?? field.node });
       shapers.push((raw, out) => {
         out[key] = raw[alias];
@@ -209,7 +215,7 @@ export interface SqlPreview {
 
 const preview = (compiled: Compiled): SqlPreview => ({
   sql: compiled.sql,
-  params: compiled.params.map((p) => p.value),
+  params: compiled.params,
 });
 
 // ---------------------------------------------------------------------------
@@ -220,27 +226,45 @@ export class ReturningQuery<Row> extends Effectable.Class<ReadonlyArray<Row>, Qu
   constructor(
     private readonly conn: Connection,
     private readonly operation: string,
-    private readonly compile: (dialect: Dialect) => Compiled,
-    private readonly plan: Plan,
+    private readonly compileWith: (plan: Plan) => (dialect: Dialect) => Compiled,
+    private readonly makePlan: (aliasFor?: (path: ReadonlyArray<string>) => string) => Plan,
   ) {
     super();
   }
   asEffect(): Effect.Effect<ReadonlyArray<Row>, QueryError, never> {
+    const plan = this.makePlan();
     return executeDecoded(
       this.conn,
       this.operation,
-      this.compile,
-      this.plan.prepare,
-      this.plan.schema,
+      this.compileWith(plan),
+      plan.prepare,
+      plan.schema,
     );
   }
   toSQL(dialect: Dialect = this.conn.dialect): SqlPreview {
-    return preview(this.compile(dialect));
+    return preview(this.compileWith(this.makePlan())(dialect));
+  }
+  /**
+   * The statement as an `effect/sql` fragment, to embed in an `SqlClient`'s
+   * `` sql`…` `` (as a subquery, a CTE, `INSERT ... SELECT`...). The driver
+   * numbers its placeholders along with the outer statement's. Effectful,
+   * because parameters are encoded with their columns' schemas.
+   */
+  toFragment(): Effect.Effect<Statement.Fragment, EncodeError> {
+    return toFragment(this.compileWith(this.makePlan(namedAliases))(this.conn.dialect));
   }
 }
 
-const returningPlan = (table: Table.AnyTable, selection?: Record<string, AnyExpr>) =>
-  planSelection(selection ?? Table.meta(table).columns, new Set());
+/**
+ * Aliases for a statement other code reads: the selection's keys, and
+ * `key.column` for a selected table.
+ */
+const namedAliases = (path: ReadonlyArray<string>) => path.join(".");
+
+const returningPlan =
+  (table: Table.AnyTable, selection?: Record<string, AnyExpr>) =>
+  (aliasFor?: (path: ReadonlyArray<string>) => string) =>
+    planSelection(selection ?? Table.meta(table).columns, new Set(), aliasFor);
 
 // ---------------------------------------------------------------------------
 // SELECT
@@ -272,10 +296,11 @@ const effectiveSelection = (s: SelectState): Selection => {
   return out;
 };
 
-const planSelect = (s: SelectState) =>
+const planSelect = (s: SelectState, aliasFor?: (path: ReadonlyArray<string>) => string) =>
   planSelection(
     effectiveSelection(s),
     new Set(s.joins.filter((j) => j.kind === "LEFT").map((j) => Table.meta(j.table).name)),
+    aliasFor,
   );
 
 const compileSelect =
@@ -442,6 +467,21 @@ export class SelectQuery<
   toSQL(dialect: Dialect = this.state.conn.dialect): SqlPreview {
     return preview(compileSelect(this.state, planSelect(this.state))(dialect));
   }
+  /**
+   * The statement as an `effect/sql` fragment, to embed in an `SqlClient`'s
+   * `` sql`…` `` (as a subquery, a CTE, `INSERT ... SELECT`...). The driver
+   * numbers its placeholders along with the outer statement's. Effectful,
+   * because parameters are encoded with their columns' schemas.
+   */
+  toFragment(): Effect.Effect<
+    Statement.Fragment,
+    EncodeError,
+    Requirements<Sel, keyof TM & string>
+  > {
+    return toFragment(
+      compileSelect(this.state, planSelect(this.state, namedAliases))(this.state.conn.dialect),
+    );
+  }
 
   /** @internal What `View.make` needs: the SQL with inlined values, and the column schemas. */
   viewDefinition(): ViewDefinition {
@@ -454,7 +494,7 @@ export class SelectQuery<
       new Set(
         this.state.joins.filter((j) => j.kind === "LEFT").map((j) => Table.meta(j.table).name),
       ),
-      (key) => key,
+      ([key]) => key!,
     );
     return {
       sql: (dialect) => compileSelect(this.state, plan, true)(dialect).sql,
@@ -640,8 +680,12 @@ export class InsertQuery<T extends Table.AnyTable> extends Effectable.Class<
     selection: S,
   ): ReturningQuery<SelectionResult<S, never>>;
   returning(selection?: Record<string, AnyExpr>): ReturningQuery<any> {
-    const plan = returningPlan(this.state.table, selection);
-    return new ReturningQuery(this.state.conn, "insert", compileInsert(this.state, plan), plan);
+    return new ReturningQuery(
+      this.state.conn,
+      "insert",
+      (plan) => compileInsert(this.state, plan),
+      returningPlan(this.state.table, selection),
+    );
   }
 
   asEffect(): Effect.Effect<void, SqlError | EncodeError, never> {
@@ -652,6 +696,15 @@ export class InsertQuery<T extends Table.AnyTable> extends Effectable.Class<
 
   toSQL(dialect: Dialect = this.state.conn.dialect): SqlPreview {
     return preview(compileInsert(this.state, undefined)(dialect));
+  }
+  /**
+   * The statement as an `effect/sql` fragment, to embed in an `SqlClient`'s
+   * `` sql`…` `` (as a subquery, a CTE, `INSERT ... SELECT`...). The driver
+   * numbers its placeholders along with the outer statement's. Effectful,
+   * because parameters are encoded with their columns' schemas.
+   */
+  toFragment(): Effect.Effect<Statement.Fragment, EncodeError> {
+    return toFragment(compileInsert(this.state, undefined)(this.state.conn.dialect));
   }
 }
 
@@ -723,8 +776,12 @@ export class UpdateQuery<T extends Table.AnyTable> extends Effectable.Class<
     selection: S,
   ): ReturningQuery<SelectionResult<S, never>>;
   returning(selection?: Record<string, AnyExpr>): ReturningQuery<any> {
-    const plan = returningPlan(this.state.table, selection);
-    return new ReturningQuery(this.state.conn, "update", compileUpdate(this.state, plan), plan);
+    return new ReturningQuery(
+      this.state.conn,
+      "update",
+      (plan) => compileUpdate(this.state, plan),
+      returningPlan(this.state.table, selection),
+    );
   }
   asEffect(): Effect.Effect<void, SqlError | EncodeError, never> {
     return Effect.asVoid(
@@ -733,6 +790,15 @@ export class UpdateQuery<T extends Table.AnyTable> extends Effectable.Class<
   }
   toSQL(dialect: Dialect = this.state.conn.dialect): SqlPreview {
     return preview(compileUpdate(this.state, undefined)(dialect));
+  }
+  /**
+   * The statement as an `effect/sql` fragment, to embed in an `SqlClient`'s
+   * `` sql`…` `` (as a subquery, a CTE, `INSERT ... SELECT`...). The driver
+   * numbers its placeholders along with the outer statement's. Effectful,
+   * because parameters are encoded with their columns' schemas.
+   */
+  toFragment(): Effect.Effect<Statement.Fragment, EncodeError> {
+    return toFragment(compileUpdate(this.state, undefined)(this.state.conn.dialect));
   }
 }
 
@@ -797,8 +863,12 @@ export class DeleteQuery<T extends Table.AnyTable> extends Effectable.Class<
     selection: S,
   ): ReturningQuery<SelectionResult<S, never>>;
   returning(selection?: Record<string, AnyExpr>): ReturningQuery<any> {
-    const plan = returningPlan(this.state.table, selection);
-    return new ReturningQuery(this.state.conn, "delete", compileDelete(this.state, plan), plan);
+    return new ReturningQuery(
+      this.state.conn,
+      "delete",
+      (plan) => compileDelete(this.state, plan),
+      returningPlan(this.state.table, selection),
+    );
   }
   asEffect(): Effect.Effect<void, SqlError | EncodeError, never> {
     return Effect.asVoid(
@@ -807,6 +877,15 @@ export class DeleteQuery<T extends Table.AnyTable> extends Effectable.Class<
   }
   toSQL(dialect: Dialect = this.state.conn.dialect): SqlPreview {
     return preview(compileDelete(this.state, undefined)(dialect));
+  }
+  /**
+   * The statement as an `effect/sql` fragment, to embed in an `SqlClient`'s
+   * `` sql`…` `` (as a subquery, a CTE, `INSERT ... SELECT`...). The driver
+   * numbers its placeholders along with the outer statement's. Effectful,
+   * because parameters are encoded with their columns' schemas.
+   */
+  toFragment(): Effect.Effect<Statement.Fragment, EncodeError> {
+    return toFragment(compileDelete(this.state, undefined)(this.state.conn.dialect));
   }
 }
 
