@@ -1,0 +1,571 @@
+/**
+ * Relations, read off foreign keys.
+ *
+ * There is nothing new to declare: a column declared with `.references(...)`
+ * is the relation, and you use it from either side, naming it where you
+ * load it:
+ *
+ *     const users = Table.make("users", { id: Column.integer().primaryKey(), name: Column.text() })
+ *     const posts = Table.make("posts", {
+ *       id: Column.integer().primaryKey(),
+ *       authorId: Column.integer().references(() => users.id),
+ *       title: Column.text(),
+ *     })
+ *
+ *     const authorOf = Relation.one(posts.authorId)                    // a post's author: Select<users>
+ *     const postsOf = Relation.many(posts.authorId)                    // a user's posts: ReadonlyArray<Select<posts>>
+ *     const tagsOf = Relation.through(postTags.postId, postTags.tagId) // a post's tags, over a junction table
+ *
+ * Fetch one row's related rows, or load them onto rows you already have.
+ * Either way it is batched: one query per relation and level, however many
+ * rows (through `Resolver`, so inside a transaction, under `Client.primary`
+ * and in a request they read where other queries would):
+ *
+ *     const adasPosts = yield* Relation.fetch(db, postsOf, ada)        // ReadonlyArray<Select<posts>>
+ *     const ada2 = yield* Users.findById(1).pipe(
+ *       Relation.load(db, { posts: postsOf.with({ comments: Relation.many(comments.postId) }) }),
+ *     )
+ *     ada2.posts[0].comments  // ReadonlyArray<Select<comments>>
+ *
+ * Or join on them:
+ *
+ *     db.select().from(posts).innerJoin(users, Relation.on(posts.authorId))
+ *
+ * A foreign key that references its own table needs an annotation to
+ * compile (`(): AnyColumn => emps.id`), which hides the referenced table's
+ * type: pass it to the relation instead,
+ * `Relation.one(emps.managerId, { to: emps })` /
+ * `Relation.many(emps.managerId, { from: emps })`.
+ */
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import type { QueryError } from "./Connection.ts";
+import type * as Database from "./Database.ts";
+import { eq, type Expr, inArray, type OrderTerm } from "./Expr.ts";
+import * as Resolver from "./Resolver.ts";
+import * as Table from "./Table.ts";
+
+export const TypeId: unique symbol = Symbol.for("effect-orm/Relation");
+export type TypeId = typeof TypeId;
+
+type Simplify<A> = { [K in keyof A]: A[K] } & {};
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+/** How many rows a relation gives each parent row. */
+export type Cardinality = "one" | "optional" | "many";
+
+/**
+ * A relation from rows of `Source` to rows of `Target`. `Row` is the shape
+ * of each related row, nested relations included.
+ */
+export interface Relation<
+  out Source extends Table.AnyTable,
+  out Target extends Table.AnyTable,
+  out Row,
+  out Card extends Cardinality,
+> {
+  readonly [TypeId]: {
+    readonly _Source: Source;
+    readonly _Target: Target;
+    readonly _Row: Row;
+    readonly _Card: Card;
+  };
+  readonly cardinality: Card;
+  /** The table of the parent rows. */
+  readonly source: Table.AnyTable;
+  /** The column of the parent rows the relation matches on. */
+  readonly sourceKey: Table.AnyColumn;
+  /** The table of the related rows. */
+  readonly target: Table.AnyTable;
+  /** The column of the related rows the relation matches on. */
+  readonly targetKey: Table.AnyColumn;
+  /** For `through`: the junction table, and its columns pointing at each side. */
+  readonly junction:
+    | {
+        readonly table: Table.AnyTable;
+        readonly sourceKey: Table.AnyColumn;
+        readonly targetKey: Table.AnyColumn;
+      }
+    | undefined;
+  /** The order of a parent's related rows (`many` and `through`). */
+  readonly orderBy: ReadonlyArray<OrderTerm<any> | Expr<unknown, any>>;
+  /** Relations to load on the related rows too. */
+  readonly nested: Spec;
+  /**
+   * Load relations on the related rows too, one more query per relation:
+   *
+   *     Relation.many(posts.authorId).with({ comments: Relation.many(comments.postId) })
+   */
+  with<const S extends Spec>(spec: S): Relation<Source, Target, Simplify<Row & Loaded<S>>, Card>;
+}
+
+export type AnyRelation = Relation<any, any, any, Cardinality>;
+
+/** Relations to load, keyed by the property each one adds to a row. */
+export type Spec = { readonly [name: string]: AnyRelation };
+
+/** What a relation adds to each parent row. */
+export type Value<R> =
+  R extends Relation<any, any, infer Row, infer Card>
+    ? Card extends "many"
+      ? ReadonlyArray<Row>
+      : Card extends "optional"
+        ? Row | null
+        : Row
+    : never;
+
+/** What a spec adds to each parent row. */
+export type Loaded<S extends Spec> = { readonly [K in keyof S]: Value<S[K]> };
+
+/** The table of a relation's parent rows. */
+export type Source<R> = R extends Relation<infer S, any, any, any> ? S : never;
+
+/** The column a foreign key column references, `never` for other columns. */
+export type Referenced<C> =
+  C extends Table.Column<any, any, any, any, any, any, infer R, any> ? R : never;
+
+/**
+ * `unknown` for a foreign key whose referenced table is known, otherwise a
+ * message that shows up in the type error.
+ */
+type ForeignKey<C, Fn extends string, Option extends string> = [Referenced<C>] extends [never]
+  ? `Relation.${Fn} needs a foreign key: a column declared with .references(() => ...).`
+  : [Table.Of<Referenced<C>>] extends [never]
+    ? `The table this foreign key references is not in its type (a self-reference annotated with AnyColumn?): pass it as { ${Option}: table }.`
+    : unknown;
+
+type FkColumn = Table.Column<string, any, boolean, boolean, boolean, boolean, unknown, unknown>;
+
+type Nullable<C> = C extends { readonly _NotNull: true } ? false : true;
+
+// ---------------------------------------------------------------------------
+// Constructors
+// ---------------------------------------------------------------------------
+
+const ownerOf = (column: object, what: string): Table.AnyTable => {
+  const table = Table.ofColumn(column);
+  if (table === undefined) throw new Error(`Relation: ${what} is not a column of a table`);
+  return table;
+};
+
+const referencedBy = (column: Table.AnyColumn): Table.AnyColumn => {
+  const ref = column.config.references;
+  if (ref === undefined) {
+    throw new Error(
+      `Relation: "${column.table}"."${column.name}" is not a foreign key (declare it with .references(...))`,
+    );
+  }
+  return ref() as Table.AnyColumn;
+};
+
+const make = (fields: {
+  readonly cardinality: Cardinality;
+  readonly source: Table.AnyTable;
+  readonly sourceKey: Table.AnyColumn;
+  readonly target: Table.AnyTable;
+  readonly targetKey: Table.AnyColumn;
+  readonly junction?: AnyRelation["junction"];
+  readonly orderBy?: AnyRelation["orderBy"] | undefined;
+  readonly nested?: Spec;
+}): AnyRelation => {
+  const self: AnyRelation = {
+    [TypeId]: undefined as any,
+    junction: undefined,
+    ...fields,
+    orderBy: fields.orderBy ?? [],
+    nested: fields.nested ?? {},
+    with: (spec: Spec) => make({ ...self, nested: { ...self.nested, ...spec } }),
+  };
+  return self;
+};
+
+/**
+ * The row a foreign key points at: a post's author, from `posts.authorId`.
+ * `null` when the foreign key is nullable and NULL.
+ *
+ *     Relation.one(posts.authorId)    // Relation<posts, users, Select<users>, "one">
+ */
+export const one: {
+  <C extends FkColumn>(
+    foreignKey: C & NoInfer<ForeignKey<C, "one", "to">>,
+  ): Relation<
+    Table.Of<C>,
+    Table.Of<Referenced<C>>,
+    Table.Select<Table.Of<Referenced<C>>>,
+    Nullable<C> extends true ? "optional" : "one"
+  >;
+  <C extends FkColumn, T extends Table.AnyTable>(
+    foreignKey: C,
+    options: { readonly to: T },
+  ): Relation<Table.Of<C>, T, Table.Select<T>, Nullable<C> extends true ? "optional" : "one">;
+} = (foreignKey: Table.AnyColumn, options?: { readonly to: Table.AnyTable }): any => {
+  const targetKey = referencedBy(foreignKey);
+  return make({
+    cardinality: foreignKey.config.notNull ? "one" : "optional",
+    source: ownerOf(foreignKey, `"${foreignKey.table}"."${foreignKey.name}"`),
+    sourceKey: foreignKey,
+    target: options?.to ?? ownerOf(targetKey, `the column "${foreignKey.name}" references`),
+    targetKey,
+  });
+};
+
+export interface ManyOptions<T extends Table.AnyTable> {
+  /** The order of each parent's rows, e.g. `[desc(posts.id)]`. */
+  readonly orderBy?: ReadonlyArray<OrderTerm<Table.Name<T>> | Expr<unknown, Table.Name<T>>>;
+}
+
+/**
+ * The rows whose foreign key points at a row: a user's posts, from
+ * `posts.authorId`.
+ *
+ *     Relation.many(posts.authorId)                              // Relation<users, posts, Select<posts>, "many">
+ *     Relation.many(posts.authorId, { orderBy: [desc(posts.id)] })
+ */
+export const many: {
+  <C extends FkColumn>(
+    foreignKey: C & NoInfer<ForeignKey<C, "many", "from">>,
+    options?: ManyOptions<Table.Of<C>>,
+  ): Relation<Table.Of<Referenced<C>>, Table.Of<C>, Table.Select<Table.Of<C>>, "many">;
+  <C extends FkColumn, S extends Table.AnyTable>(
+    foreignKey: C,
+    options: ManyOptions<Table.Of<C>> & { readonly from: S },
+  ): Relation<S, Table.Of<C>, Table.Select<Table.Of<C>>, "many">;
+} = (
+  foreignKey: Table.AnyColumn,
+  options?: ManyOptions<any> & { readonly from?: Table.AnyTable },
+): any => {
+  const sourceKey = referencedBy(foreignKey);
+  return make({
+    cardinality: "many",
+    source: options?.from ?? ownerOf(sourceKey, `the column "${foreignKey.name}" references`),
+    sourceKey,
+    target: ownerOf(foreignKey, `"${foreignKey.table}"."${foreignKey.name}"`),
+    targetKey: foreignKey,
+    orderBy: options?.orderBy,
+  });
+};
+
+type SameTable<A, B> = [Table.Name<Table.Of<A>>] extends [Table.Name<Table.Of<B>>]
+  ? unknown
+  : "Relation.through needs two foreign keys of the same (junction) table.";
+
+/**
+ * Many-to-many, over a junction table with a foreign key to each side: a
+ * post's tags, from `postTags.postId` and `postTags.tagId`.
+ *
+ *     Relation.through(postTags.postId, postTags.tagId)   // Relation<posts, tags, Select<tags>, "many">
+ */
+export const through = <From extends FkColumn, To extends FkColumn>(
+  from: From & NoInfer<ForeignKey<From, "through", "from">>,
+  to: To & NoInfer<ForeignKey<To, "through", "to"> & SameTable<From, To>>,
+  options?: ManyOptions<Table.Of<Referenced<To>>>,
+): Relation<
+  Table.Of<Referenced<From>>,
+  Table.Of<Referenced<To>>,
+  Table.Select<Table.Of<Referenced<To>>>,
+  "many"
+> => {
+  const f = from as unknown as Table.AnyColumn;
+  const t = to as unknown as Table.AnyColumn;
+  const junction = ownerOf(f, `"${f.table}"."${f.name}"`);
+  if (ownerOf(t, `"${t.table}"."${t.name}"`) !== junction) {
+    throw new Error(
+      `Relation.through: "${f.table}"."${f.name}" and "${t.table}"."${t.name}" are not columns of the same table`,
+    );
+  }
+  const sourceKey = referencedBy(f);
+  const targetKey = referencedBy(t);
+  return make({
+    cardinality: "many",
+    source: ownerOf(sourceKey, `the column "${f.name}" references`),
+    sourceKey,
+    target: ownerOf(targetKey, `the column "${t.name}" references`),
+    targetKey,
+    junction: { table: junction, sourceKey: f, targetKey: t },
+    orderBy: options?.orderBy,
+  }) as any;
+};
+
+// ---------------------------------------------------------------------------
+// Joins
+// ---------------------------------------------------------------------------
+
+/**
+ * The join condition of a foreign key, or of a `one` / `many` relation:
+ * `foreign key = referenced column`.
+ *
+ *     db.select().from(posts).innerJoin(users, Relation.on(posts.authorId))
+ *     // ... INNER JOIN "users" ON "posts"."author_id" = "users"."id"
+ */
+export const on: {
+  <C extends FkColumn>(
+    foreignKey: C & NoInfer<ForeignKey<C, "on", "to">>,
+  ): Expr<
+    Nullable<C> extends true ? boolean | null : boolean,
+    C["table"] | (Referenced<C> extends { readonly table: infer N extends string } ? N : never)
+  >;
+  <S extends Table.AnyTable, T extends Table.AnyTable>(
+    relation: Relation<S, T, any, "one" | "optional" | "many">,
+  ): Expr<boolean | null, Table.Name<S> | Table.Name<T>>;
+} = (arg: Table.AnyColumn | AnyRelation): any => {
+  if (isRelation(arg)) {
+    if (arg.junction !== undefined) {
+      throw new Error(
+        "Relation.on: a `through` relation joins two tables; join on each foreign key",
+      );
+    }
+    return eq(arg.targetKey as Expr<any, string>, arg.sourceKey as Expr<any, string>);
+  }
+  return eq(arg as Expr<any, string>, referencedBy(arg) as Expr<any, string>);
+};
+
+export const isRelation = (u: unknown): u is AnyRelation =>
+  typeof u === "object" && u !== null && TypeId in u;
+
+// ---------------------------------------------------------------------------
+// Loading
+// ---------------------------------------------------------------------------
+
+type Row = Record<string, unknown>;
+
+/** What `load` returns for a result `A` (a row, an array of rows or an `Option` of one). */
+export type With<A, S extends Spec> =
+  A extends ReadonlyArray<infer R>
+    ? ReadonlyArray<Simplify<R & Loaded<S>>>
+    : A extends Option.Option<infer R>
+      ? Option.Option<Simplify<R & Loaded<S>>>
+      : Simplify<A & Loaded<S>>;
+
+type RowOf<A> = A extends ReadonlyArray<infer R> ? R : A extends Option.Option<infer R> ? R : A;
+
+/** Every relation's parent rows must be rows of its source table. */
+type Parents<A, S extends Spec> = {
+  [K in keyof S]: RowOf<A> extends Table.Select<Source<S[K]>>
+    ? never
+    : `"${K & string}" loads onto rows of "${Table.SqlName<Source<S[K]>>}"`;
+}[keyof S];
+
+/** Each relation's target table must be one the client can route to. */
+type Targets<S extends Spec, Dbs extends Database.AnyDatabase> = [Dbs] extends [never]
+  ? unknown
+  : {
+        [K in keyof S]: S[K] extends Relation<any, infer T, any, any>
+          ? Database.Routable<T, Dbs> extends string
+            ? Database.Routable<T, Dbs>
+            : never
+          : never;
+      }[keyof S] extends infer M
+    ? [M] extends [never]
+      ? unknown
+      : M
+    : unknown;
+
+const unbounded = { concurrency: "unbounded" } as const;
+
+/**
+ * Resolvers per relation and client, so concurrent loads of one relation
+ * (e.g. `fetch` for many rows at once) share a query. A relation defined
+ * once and reused keeps its resolvers; one built inline gets fresh ones.
+ */
+const resolvers = new WeakMap<AnyRelation, WeakMap<object, unknown>>();
+const cached = <A>(relation: AnyRelation, db: object, make: () => A): A => {
+  let byDb = resolvers.get(relation);
+  if (byDb === undefined) resolvers.set(relation, (byDb = new WeakMap()));
+  let found = byDb.get(db) as A | undefined;
+  if (found === undefined) byDb.set(db, (found = make()));
+  return found;
+};
+
+/** Load one relation onto `parents`, giving each parent's value, in order. */
+const loadOne = (
+  db: Resolver.Queryable<any>,
+  parents: ReadonlyArray<Row>,
+  relation: AnyRelation,
+): Effect.Effect<ReadonlyArray<unknown>, QueryError> => {
+  const keyOf = (row: Row) => row[relation.sourceKey.key];
+  const options = { orderBy: relation.orderBy };
+  let values: Effect.Effect<ReadonlyArray<unknown>, QueryError>;
+  if (relation.junction !== undefined) {
+    values = loadThrough(db, parents, relation);
+  } else if (relation.cardinality === "many") {
+    const lookup = cached(relation, db, () =>
+      Resolver.grouped(db, relation.target as any, relation.targetKey as any, options),
+    );
+    values = Effect.forEach(
+      parents,
+      (row) => {
+        const key = keyOf(row);
+        return key === null || key === undefined
+          ? Effect.succeed([])
+          : (lookup.execute(key as never) as Effect.Effect<ReadonlyArray<unknown>, QueryError>);
+      },
+      unbounded,
+    );
+  } else {
+    const lookup = cached(relation, db, () =>
+      Resolver.findBy(db, relation.target as any, relation.targetKey as any),
+    );
+    values = Effect.forEach(
+      parents,
+      (row) => {
+        const key = keyOf(row);
+        return key === null || key === undefined
+          ? Effect.succeed(null)
+          : lookup
+              .executeOption(key as never)
+              .pipe(Effect.map((o) => (Option.isSome(o) ? o.value : null)));
+      },
+      unbounded,
+    );
+  }
+  if (Object.keys(relation.nested).length === 0) return values;
+  // One more round per nested relation, over every related row at once.
+  return Effect.flatMap(values, (vs) => {
+    const flat: Array<Row> = [];
+    for (const v of vs) {
+      if (Array.isArray(v)) flat.push(...v);
+      else if (v !== null) flat.push(v as Row);
+    }
+    return Effect.map(loadRows(db, flat, relation.nested), (loaded) => {
+      let i = 0;
+      return vs.map((v) =>
+        Array.isArray(v) ? v.map(() => loaded[i++]) : v === null ? null : loaded[i++],
+      );
+    });
+  });
+};
+
+/**
+ * `through`: look every parent's links up (one batched query on the
+ * junction table), then fetch every linked row in one query, in the
+ * relation's order, and hand each parent its rows in that order.
+ */
+const loadThrough = (
+  db: Resolver.Queryable<any>,
+  parents: ReadonlyArray<Row>,
+  relation: AnyRelation,
+): Effect.Effect<ReadonlyArray<unknown>, QueryError> => {
+  const j = relation.junction!;
+  const links = cached(relation, db, () =>
+    Resolver.grouped(db, j.table as any, j.sourceKey as any),
+  );
+  return Effect.gen(function* () {
+    const perParent = yield* Effect.forEach(
+      parents,
+      (row) => {
+        const key = row[relation.sourceKey.key];
+        return key === null || key === undefined
+          ? Effect.succeed([] as ReadonlyArray<Row>)
+          : (links.execute(key as never) as Effect.Effect<ReadonlyArray<Row>, QueryError>);
+      },
+      unbounded,
+    );
+    const keys = [
+      ...new Set(
+        perParent
+          .flat()
+          .map((l) => l[j.targetKey.key])
+          .filter((k) => k != null),
+      ),
+    ];
+    if (keys.length === 0) return parents.map(() => []);
+    const rows = (yield* db
+      .select()
+      .from(relation.target as any)
+      .where(inArray(relation.targetKey as any, keys as any))
+      .orderBy(...relation.orderBy)
+      .asEffect()) as ReadonlyArray<Row>;
+    const rank = new Map<unknown, number>();
+    rows.forEach((r, i) => rank.set(r[relation.targetKey.key], i));
+    return perParent.map((ls) =>
+      ls
+        .map((l) => l[j.targetKey.key])
+        .filter((k) => rank.has(k))
+        .sort((a, b) => rank.get(a)! - rank.get(b)!)
+        .map((k) => rows[rank.get(k)!]),
+    );
+  });
+};
+
+const loadRows = (
+  db: Resolver.Queryable<any>,
+  rows: ReadonlyArray<Row>,
+  spec: Spec,
+): Effect.Effect<ReadonlyArray<Row>, QueryError> => {
+  const names = Object.keys(spec);
+  if (rows.length === 0 || names.length === 0) return Effect.succeed(rows);
+  return Effect.map(
+    Effect.forEach(names, (name) => loadOne(db, rows, spec[name]!), unbounded),
+    (columns) =>
+      rows.map((row, i) => {
+        const out: Row = { ...row };
+        names.forEach((name, n) => (out[name] = columns[n]![i]));
+        return out;
+      }),
+  );
+};
+
+/**
+ * Load relations onto the rows an effect returns: a row, an array of rows,
+ * or an `Option` of a row (what `Repository.findByIdOption` gives). Each
+ * relation, and each level of `with`, is one query (two for `through`)
+ * however many rows there are.
+ *
+ *     yield* Users.findById(1).pipe(Relation.load(db, { posts: Relation.many(posts.authorId) }))
+ *     yield* db.select().from(posts).limit(20).pipe(Relation.load(db, { author: Relation.one(posts.authorId) }))
+ *
+ * The rows must be whole rows of each relation's source table (a
+ * `select()` without a field list, or a repository's rows): the relation
+ * matches on their keys.
+ */
+export const load =
+  <Dbs extends Database.AnyDatabase, const S extends Spec>(
+    db: Resolver.Queryable<Dbs>,
+    spec: S & NoInfer<Targets<S, Dbs>>,
+  ) =>
+  <A extends object, E, R>(
+    self: Effect.Effect<A, E, R> &
+      NoInfer<[Parents<A, S>] extends [never] ? unknown : Parents<A, S>>,
+  ): Effect.Effect<With<A, S>, E | QueryError, R> =>
+    Effect.flatMap(self as Effect.Effect<A, E, R>, (a): Effect.Effect<any, QueryError> => {
+      if (Option.isOption(a)) {
+        return Option.isNone(a)
+          ? Effect.succeed(a)
+          : Effect.map(loadRows(db, [a.value as Row], spec), (rows) => Option.some(rows[0]));
+      }
+      if (Array.isArray(a)) return loadRows(db, a as ReadonlyArray<Row>, spec);
+      return Effect.map(loadRows(db, [a as Row], spec), (rows) => rows[0]);
+    });
+
+/**
+ * A relation's value for one parent row (or for each of several), without
+ * attaching it: a user's posts, a post's author.
+ *
+ *     const postsOf = Relation.many(posts.authorId)
+ *     const adasPosts = yield* Relation.fetch(db, postsOf, ada)   // ReadonlyArray<Post>
+ *     const author = yield* Relation.fetch(db, Relation.one(posts.authorId), post)  // User
+ *
+ * Concurrent fetches of the same relation value share one query, so define
+ * relations once and reuse them:
+ *
+ *     yield* Effect.forEach(users, (u) => Relation.fetch(db, postsOf, u), { concurrency: "unbounded" })
+ *     // SELECT ... FROM posts WHERE author_id IN (?, ?, ...)
+ */
+export const fetch: {
+  <Dbs extends Database.AnyDatabase, Rel extends AnyRelation>(
+    db: Resolver.Queryable<Dbs>,
+    relation: Rel & NoInfer<Targets<{ readonly r: Rel }, Dbs>>,
+    parent: Table.Select<Source<Rel>>,
+  ): Effect.Effect<Value<Rel>, QueryError>;
+  <Dbs extends Database.AnyDatabase, Rel extends AnyRelation>(
+    db: Resolver.Queryable<Dbs>,
+    relation: Rel & NoInfer<Targets<{ readonly r: Rel }, Dbs>>,
+    parents: ReadonlyArray<Table.Select<Source<Rel>>>,
+  ): Effect.Effect<ReadonlyArray<Value<Rel>>, QueryError>;
+} = (db: Resolver.Queryable<any>, relation: AnyRelation, parent: Row | ReadonlyArray<Row>): any =>
+  Array.isArray(parent)
+    ? loadOne(db, parent, relation)
+    : Effect.map(loadOne(db, [parent as Row], relation), (values) => values[0]);

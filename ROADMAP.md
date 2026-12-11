@@ -171,7 +171,7 @@ These are choices, not gaps. Each one should be stated in the docs so a Drizzle 
 8. **Automatic read-your-writes.** Reads go to replicas by default, and a request that has written to a table reads that table from the primary (or, on Postgres, from a replica that has caught up). Drizzle makes you choose `db` or `db.$replica` at each call site and remember it after writes.
 9. **State-table migrations as the default.** `Migrator.apply` reconciles the database against its declaration, covering views, functions, triggers and types, with dependency-aware recreation. Generated files are an optional review step layered on the same engine, not the source of truth.
 10. **No hand-written migrations.** Extensions and similar objects are declared, data migrations and batched backfills are steps in the plan, and expand/contract changes are declared transitions the migrator carries through expand, deploy and contract. In Drizzle Kit each of these is a custom SQL file you write and sequence yourself.
-11. **Relations are not part of the schema (for now).** Joins go through the builder. A relational API, if it comes, is a layer on top (Phase 8), not a requirement for using the library.
+11. **Foreign keys are the relations.** There is no `defineRelations`: `Relation.one/many/through` read the join off a `.references(...)` column, are named where they are loaded, and load batched (one query per level) onto rows from any query or repository. A relational `findMany({ with })` API, if it comes, is a layer on top (Phase 8).
 12. **Effect services over global config.** Logger, cache, tracing and the connection come from layers, not a `drizzle({ ... })` options bag.
 
 ## 4. Phases
@@ -363,9 +363,9 @@ Goal: cover Drizzle's dialect list, starting with the ones people use most.
 
 The prototype chose the SQL builder over `findMany({ with })`. This phase is planned last and should only start once Phases 1 and 2 are done, because it is easiest to build on subqueries, lateral joins and JSON aggregation.
 
-1. **Decide whether to build it** (S). Write a design note with the options: Drizzle RQB v2 parity (`defineRelations`, object `where`, `with`, `through`, `extras`, nested `limit`/`orderBy`), or a smaller Effect-native take (typed `include` helpers built on lateral joins + JSON aggregation, decoded by nested Schemas), or `SqlResolver`-based loaders (one query per relation level, batched).
-2. **Relations declaration** (M). Separate from tables, and attached to a `Database`, so relations can be validated against the declared database (and never cross databases).
-3. **Query layer** (L). One query per call using lateral joins and `json_agg` (Postgres) / `json_group_array` (SQLite), decoded through Schemas; filters reuse the builder's expressions rather than a second filter language where possible.
+1. **Decide whether to build it** (S). Done in #78: relations are read off foreign keys (option A), class tables (option C) may come later as an optional way to declare tables. The options considered were Drizzle RQB v2 parity (`defineRelations`, object `where`, `with`, `through`, `extras`, nested `limit`/`orderBy`), or a smaller Effect-native take (typed `include` helpers built on lateral joins + JSON aggregation, decoded by nested Schemas), or `SqlResolver`-based loaders (one query per relation level, batched).
+2. **Relations declaration** (M). Done: `Relation.one/many/through` over foreign keys, `Relation.on` for joins, `Relation.load` (batched loaders, nested with `.with`). Loads check at the type level that targets are in the client's databases.
+3. **Query layer** (L). Next: `Relation.json`, nested results in one query (needs `Json.object` to decode Postgres timestamps). One query per call using lateral joins and `json_agg` (Postgres) / `json_group_array` (SQLite), decoded through Schemas; filters reuse the builder's expressions rather than a second filter language where possible.
 
 ### Phase 9: Polish and long tail
 

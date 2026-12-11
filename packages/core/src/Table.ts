@@ -34,6 +34,8 @@ export interface Column<
   out HasDefault extends boolean,
   out PrimaryKey extends boolean = false,
   out Generated extends boolean = false,
+  out Ref = never,
+  out Def = unknown,
 > extends Expr<NotNull extends true ? S["Type"] : S["Type"] | null, TName> {
   readonly _tag: "Column";
   /** The property key in the table definition. */
@@ -52,9 +54,13 @@ export interface Column<
   readonly _HasDefault: HasDefault;
   readonly _PrimaryKey: PrimaryKey;
   readonly _Generated: Generated;
+  /** The column this one references, if it is a foreign key (see `Relation`). */
+  readonly _Ref: Ref;
+  /** The column definitions of the column's table, to recover its table type (see `Of`). */
+  readonly _Def: Def;
 }
 
-export type AnyColumn = Column<string, AnyCodec, boolean, boolean, boolean, boolean>;
+export type AnyColumn = Column<string, AnyCodec, boolean, boolean, boolean, boolean, unknown>;
 
 /** The decoded type of a column, including `null` for nullable columns. */
 export type ColumnType<C> = C extends Expr<infer T, any> ? T : never;
@@ -109,15 +115,16 @@ export const getName = <T extends AnyTable>(table: T): SqlName<T> => meta(table)
 export const isTable = (u: unknown): u is AnyTable =>
   typeof u === "object" && u !== null && TableTypeId in u;
 
-type BindColumns<TName extends string, B> = {
+export type BindColumns<TName extends string, B> = {
   readonly [K in keyof B]: B[K] extends ColumnBuilder<
     infer S,
     infer NN,
     infer HD,
     infer PK,
-    infer G
+    infer G,
+    infer Ref
   >
-    ? Column<TName, S, NN, HD, PK, G>
+    ? Column<TName, S, NN, HD, PK, G, Ref, B>
     : never;
 };
 
@@ -128,11 +135,30 @@ type RebindColumns<TName extends string, Cols> = {
     infer NN,
     infer HD,
     infer PK,
-    infer G
+    infer G,
+    infer Ref,
+    infer Def
   >
-    ? Column<TName, S, NN, HD, PK, G>
+    ? Column<TName, S, NN, HD, PK, G, Ref, Def>
     : never;
 };
+
+/**
+ * The table a column belongs to, from the column's type alone: what
+ * `Relation` uses to type the rows on the other side of a foreign key.
+ * `never` for columns that are not a table's (e.g. of a `Json.elements` source).
+ */
+export type Of<C> =
+  C extends Column<infer N, any, any, any, any, any, any, infer Def>
+    ? unknown extends Def
+      ? never
+      : Table<N, BindColumns<N, Def>>
+    : never;
+
+const tables = new WeakMap<object, AnyTable>();
+
+/** The table (or alias) a column was declared on, if any. */
+export const ofColumn = (column: object): AnyTable | undefined => tables.get(column);
 
 const phantom = {} as Expr<any, any>[ExprTypeId];
 
@@ -182,6 +208,7 @@ const build = (
       ...(constraintsOf ? { constraints: () => (built ??= constraintsOf(table)) } : {}),
     },
   };
+  for (const c of Object.values(columns)) tables.set(c, table as unknown as AnyTable);
   return table;
 };
 

@@ -137,6 +137,57 @@ const program = Effect.gen(function* () {
 - Repeated keys are fetched once. `batchSize` (default 1000) caps the keys in one query.
 - Make a resolver once and share it: each one batches only its own lookups. `.resolver` is the underlying `RequestResolver`, e.g. for `RequestResolver.withCache`.
 
+## Relations
+
+A foreign key is the relation: there is no separate declaration. Use the column from either side, name the relation where you load it, and load it onto rows you already have. Each relation, and each level of nesting, is one batched query (through `Resolver`, so it joins transactions and reads where other queries would):
+
+```ts
+import { asc, Relation } from "@thomasfosterau/effect-orm";
+
+// Relation values: define them once (next to your tables) and reuse them.
+export const authorOf = Relation.one(posts.authorId); // a post's author (`| null` if the key is nullable)
+export const postsOf = Relation.many(posts.authorId, { orderBy: [asc(posts.id)] }); // a user's posts
+export const tagsOf = Relation.through(postTags.postId, postTags.tagId); // a post's tags, via a junction table
+export const commentsOf = Relation.many(comments.postId);
+
+const program = Effect.gen(function* () {
+  // Fetch one row's related rows.
+  const adasPosts = yield* Relation.fetch(db, postsOf, ada); // ReadonlyArray<Post>
+  const author = yield* Relation.fetch(db, authorOf, adasPosts[0]); // User
+  console.log(`${author.name} wrote ${adasPosts.length} posts`);
+
+  // Or attach them to rows, nested: one query per relation and level.
+  const user = yield* Users.findById(1).pipe(
+    Relation.load(db, { posts: postsOf.with({ comments: commentsOf, tags: tagsOf }) }),
+  );
+  for (const post of user.posts) {
+    console.log(
+      post.title,
+      post.tags.map((t) => t.label),
+      post.comments.length,
+    );
+  }
+
+  const feed = yield* db
+    .select()
+    .from(posts)
+    .limit(20)
+    .pipe(Relation.load(db, { author: authorOf }));
+  feed.map((p) => `${p.title} by ${p.author.name}`);
+
+  // Or join on a foreign key.
+  const titles = yield* db
+    .select({ title: posts.title, author: users.name })
+    .from(posts)
+    .innerJoin(users, Relation.on(posts.authorId)); // ON posts.author_id = users.id
+});
+```
+
+- `fetch` takes one parent row or an array of them. Concurrent fetches of the same relation value share one query, so `Effect.forEach(users, (u) => Relation.fetch(db, postsOf, u), { concurrency: "unbounded" })` is one `SELECT ... WHERE author_id IN (...)`.
+- `load` takes an effect of a row, an array of rows or an `Option` (from `findByIdOption`). The rows must be whole rows of the relation's source table; anything else, a column that isn't a foreign key, or a target table the client doesn't route to, is a type error.
+- `.references(() => users.id)` now carries the referenced column in its type, which is how `one`/`many` know both tables. A self-reference needs its usual annotation (`(): AnyColumn => emps.id`), which hides the table, so pass it: `Relation.one(emps.managerId, { to: emps })`, `Relation.many(emps.managerId, { from: emps })`.
+- Not yet: nested JSON in a single query (`Relation.json`), and named relations on tables. See issue #78.
+
 ## Postgres schemas
 
 Tables, views, enums, domains and functions can live in a Postgres schema other than `public`:
@@ -263,6 +314,78 @@ yield * db.insert(posts).values({ authorId: 1, title: "Hello" }); // titles re-r
 - **Which `Reactivity`.** The one in `Client.make`'s environment, so `Reactivity.invalidate` and `sql.reactive` on the same service work with the builders. Without one, clients over the same primary `SqlClient` share a private one.
 - `.reactiveMailbox()` gives the results as a scoped `Queue` instead of a `Stream`.
 
+## Functions and triggers
+
+Postgres functions are declared in two layers. The declaration is `CREATE FUNCTION` without a language: typed arguments and return type (column builders), volatility, `strict`, `security`, `parallel`, `cost`, `set`. The body is pluggable: `Function.sql(...)` for a SQL function, `Plpgsql.block(...)` for PL/pgSQL. A typed function is callable in queries, with named arguments.
+
+```ts
+import { Column, Function, Plpgsql, Trigger } from "@thomasfosterau/effect-orm-pg";
+const q = Query.unbound; // query builders bound to no database, for bodies
+
+const slugify = Function.make(
+  "slugify",
+  { args: { input: Column.text() }, returns: Column.text(), volatility: "immutable", strict: true },
+  ({ input }) =>
+    Function.sql(sql`lower(regexp_replace(${input}, '[^a-z0-9]+', '-', 'g'))`.as(Schema.String)),
+);
+db.select({ slug: slugify({ input: posts.title }) }).from(posts); // Expr<string, "posts">
+
+const reserve = Function.make(
+  "reserve",
+  {
+    args: { item: Column.integer(), wanted: Column.integer().default(1) },
+    returns: Column.integer(),
+  },
+  ({ item, wanted }) =>
+    Plpgsql.block({ declare: { quantity: Column.integer().nullable() } }, ({ quantity }) => [
+      Plpgsql.into(
+        q.select({ quantity: stock.quantity }).from(stock).where(eq(stock.itemId, item)),
+        { quantity },
+      ),
+      Plpgsql.if(isNull(quantity), [
+        Plpgsql.raise.exception`no stock for item ${item}`.with({ errcode: "P0002" }),
+      ]).elsif(lt(quantity, wanted), [Plpgsql.return(0)]),
+      q
+        .update(stock)
+        .set({ quantity: sql`${stock.quantity} - ${wanted}`.as(Schema.Int) })
+        .where(eq(stock.itemId, item)),
+      Plpgsql.return(wanted), // checked against `returns`
+    ]),
+);
+```
+
+Trigger functions get the trigger's table as typed `NEW` and `OLD`: `NEW` exists when every event has one (INSERT, UPDATE), `OLD` likewise (UPDATE, DELETE), and `Plpgsql.onEvent` narrows by `TG_OP`. Declare the function and its trigger together, or separately: `Trigger.make` then checks the function was written for that table and those events.
+
+```ts
+const touch = Trigger.make(
+  "posts_touch",
+  {
+    table: posts,
+    timing: "BEFORE",
+    events: ["UPDATE"],
+    when: ({ NEW, OLD }) => ne(NEW.title, OLD.title),
+  },
+  ({ NEW }) => Plpgsql.block([Plpgsql.assign(NEW.updatedAt, now), Plpgsql.return(NEW)]),
+);
+
+const audit = Function.trigger(
+  "posts_audit",
+  { table: posts, events: ["INSERT", "UPDATE", "DELETE"] },
+  (t) =>
+    Plpgsql.block([
+      Plpgsql.onEvent(t, {
+        INSERT: ({ NEW }) => [q.insert(postLog).values({ postId: NEW.id, action: "created" })],
+        DELETE: ({ OLD }) => [q.insert(postLog).values({ postId: OLD.id, action: "deleted" })],
+      }),
+      Plpgsql.return(null),
+    ]),
+);
+```
+
+The statements: `assign`, `if` / `elsif` / `else`, `case`, `loop`, `while`, `for` (integer range), `forEach(query, (row) => ...)` (rows typed from the selection), `exit` / `continue`, `return`, `perform`, `into` (from a select or `returning`), `raise.<level>` with `errcode` / `detail` / `hint`, nested `block`s with `declare` and `exception` handlers, `rowCount`, `found`, and `raw` as the escape hatch. Queries from `Query.unbound` are statements too; a bare select is `PERFORM`ed. Arguments and variables are written qualified (`"reserve"."item"`, `"_b1"."quantity"`) and bodies start with `#variable_conflict use_column`, so a variable never clashes with a column of the same name. The tables a body uses become dependencies, created first.
+
+SQLite triggers take the same kind of typed body: statements from `Query.unbound` over typed `NEW` / `OLD`, a typed `when`, and `Trigger.raise("abort", message, { when })`.
+
 ## Migrations: tables, views, types, functions, triggers
 
 `Migrator.apply(database)` brings a database up to its declaration. Each dialect package has its own `Migrator`, and both share the engine in core (`Migration`).
@@ -276,7 +399,7 @@ It handles these kinds of object:
 | Materialized views, with `refresh`              | `MaterializedView.make`              | –                              | yes                     |
 | Indexes: unique, partial, expressions, ordering | `Index.make`, `Index.key`            | yes                            | yes                     |
 | Index methods, operator classes, `WITH`         | `Index.make(..., { using, with })`   | –                              | yes                     |
-| Triggers                                        | `Trigger.make`                       | statements in the trigger body | runs a trigger function |
+| Triggers, typed or as SQL text                  | `Trigger.make`                       | statements in the trigger body | runs a trigger function |
 | Functions, including trigger functions          | `Function.make` / `.trigger`         | –                              | yes                     |
 | Enum types                                      | `Type.enum`                          | –                              | yes                     |
 | Domains                                         | `Type.domain`                        | –                              | yes                     |
@@ -420,6 +543,64 @@ const db = yield * Postgres(app, hyperdrive.connectionString, { client: { prepar
 | `LibSQL`   | `Turso.Connect(db)`, or any `{ url, authToken }` | `@alchemy.run/sql` + `@effect/sql-libsql`          |
 
 Two caveats of the file-based path. The migration history is Alchemy's table, not `_effect_orm_schema`, so pick one way to migrate each database. And on SQLite the files run without the migrator's `PRAGMA foreign_keys = OFF` wrapper, so a table rebuild of a table that other tables reference can fail; additive changes are fine.
+
+## PlanetScale
+
+`@thomasfosterau/effect-orm-planetscale` goes deeper into [PlanetScale Postgres](https://planetscale.com/docs/postgres) than a connection string: the roles you declare become the privileges of the credentials PlanetScale issues, branches are created and migrated from the declaration, reads reach replicas through the `Client`, and statements carry query tags for Insights. (Vitess/MySQL databases need a MySQL dialect effect-orm does not have yet.)
+
+Declare roles and grants with the schema (`Role` is in `@thomasfosterau/effect-orm-pg`, so it works on any Postgres):
+
+```ts
+import { Role } from "@thomasfosterau/effect-orm-pg";
+
+const reader = Role.make("app_reader"); // NOLOGIN group role
+const writer = Role.make("app_writer");
+
+const app = Database.make("app", {
+  users,
+  posts,
+  readAll: Role.grant(reader, ["SELECT"], [users, posts]),
+  writePosts: Role.grant(writer, ["SELECT", "INSERT", "UPDATE", "DELETE"], [posts]),
+  readCore: Role.grant(reader, ["SELECT"], core), // every table in a schema, now and later
+});
+```
+
+The migrator creates roles before their grants and revokes before it drops. A role never depends on a table, so recreating a table re-runs only its grants and the role keeps its members; changing a grant's privileges revokes and grants in place.
+
+Then issue PlanetScale credentials that hold exactly those roles, and connect with replicas:
+
+```ts
+import {
+  Api,
+  Branch,
+  Connection,
+  Credentials,
+  QueryTags,
+} from "@thomasfosterau/effect-orm-planetscale";
+
+yield * Branch.migrate({ database: "app", branch: "main" }, app);
+const creds =
+  yield *
+  Credentials.create(
+    { database: "app", branch: "main" },
+    { roles: [writer], ttl: "30 days" }, // a login role with none of PlanetScale's built-in privileges
+  );
+
+const DbLive = Db.layer({ app: Connection.config(creds, { replicas: true, pooled: true }) });
+const program = main.pipe(Effect.provide(QueryTags.layer({ app: "web" }))); // /*app='web'*/
+// Api.layerConfig: PLANETSCALE_ORGANIZATION and PLANETSCALE_SERVICE_TOKEN
+```
+
+| Module        | What it does                                                                                                                                   |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Api`         | Service-token client for branches (create, wait until ready, delete) and roles (create, delete), failing with `PlanetScaleError`               |
+| `Credentials` | `create` / `scoped` login roles granted declared roles; `admin`, short-lived credentials inheriting `postgres`; usernames and URLs per target  |
+| `Branch`      | `create` / `scoped` branches, `migrate` with the Postgres migrator, `preview`: a migrated branch with credentials, deleted with its scope      |
+| `Connection`  | `Db.layer` entries: the primary (PgBouncer on 6432 when `pooled`) and replicas (`\|replica` or stable `\|r-...` tokens, always direct on 5432) |
+| `QueryTags`   | SQLCommenter tags on every statement (`layer`, `tagged`), checked against PlanetScale's rules; optional W3C `traceparent`                      |
+| `Connector`   | how a connection is opened (`@effect/sql-pg` with verified TLS by default); replace it to tune the driver or in tests                          |
+
+PlanetScale Postgres has no deploy requests (they are Vitess only): a schema change is plain DDL, which `Branch.migrate` runs with the migrator on any branch.
 
 ## Typed JSON
 
@@ -683,15 +864,17 @@ packages/core     @thomasfosterau/effect-orm: dialect-neutral, depends on effect
   src/MigrationFiles.ts migration folders: generate, check, baseline, custom
   src/Cli.ts          the effect-orm command and defineConfig
 packages/sqlite   @thomasfosterau/effect-orm-sqlite: SQLite columns, triggers, migrator, driver (@effect/sql-sqlite-node)
-packages/pg       @thomasfosterau/effect-orm-pg: Postgres columns, enum/domain types, functions, triggers, migrator
+packages/pg       @thomasfosterau/effect-orm-pg: Postgres columns, enum/domain types, functions, triggers, roles and grants, migrator
                   (tests run on PGlite; use @effect/sql-pg or any Postgres SqlClient in production)
 packages/alchemy  @thomasfosterau/effect-orm-alchemy: the EffectOrm.Schema resource (migration files) and
                   Postgres / D1 / LibSQL client bindings for Alchemy stacks
+packages/planetscale  @thomasfosterau/effect-orm-planetscale: PlanetScale Postgres credentials for declared
+                  roles, branches, replica routing and query tags
 packages/integration  one integration suite run against SQLite, PGlite and real Postgres;
                   bugs it found (now fixed) are in packages/integration/BUGS.md
 ```
 
-`pnpm run build` compiles the four library packages to `lib/`; [docs/releasing.md](docs/releasing.md) covers publishing them to npm.
+`pnpm run build` compiles the five library packages to `lib/`; [docs/releasing.md](docs/releasing.md) covers publishing them to npm.
 
 ## Design notes
 

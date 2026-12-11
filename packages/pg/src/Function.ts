@@ -1,5 +1,26 @@
 /**
- * Postgres functions, including trigger functions:
+ * Postgres functions, including trigger functions.
+ *
+ * A function is declared in two layers: the language-neutral declaration
+ * (`CREATE FUNCTION`: name, typed arguments and return type, volatility,
+ * security...) and a body in some language. Bodies are pluggable:
+ * `Function.sql(...)` for a SQL function, `Plpgsql.block(...)` for
+ * PL/pgSQL, or anything else implementing `Body`.
+ *
+ *     const slugify = Function.make("slugify", {
+ *       args: { input: Column.text() },
+ *       returns: Column.text(),
+ *       volatility: "immutable",
+ *       strict: true,
+ *     }, ({ input }) => Function.sql(sql`lower(regexp_replace(${input}, '[^a-z0-9]+', '-', 'g'))`.as(Schema.String)))
+ *
+ *     db.select({ slug: slugify({ input: posts.title }) }).from(posts)   // Expr<string, "posts">
+ *
+ * The body callback gets the arguments as typed expressions, and the type a
+ * body returns is checked against `returns`. Trigger functions get the
+ * trigger's table as typed `NEW` / `OLD` rows (see `trigger`).
+ *
+ * The string forms still work:
  *
  *     const touch = Function.trigger("touch_updated_at", `
  *       BEGIN
@@ -7,19 +28,19 @@
  *         RETURN NEW;
  *       END`)
  *
- *     const slugify = Function.make("slugify", {
- *       args: "input text",
- *       returns: "text",
- *       language: "sql",
- *       volatility: "IMMUTABLE",
- *       body: "SELECT lower(regexp_replace(input, '[^a-zA-Z0-9]+', '-', 'g'))",
- *     })
- *
  * A changed body (same arguments and return type) is applied in place with
  * `CREATE OR REPLACE`, so triggers using the function stay. A changed
  * signature drops and recreates the function and everything that uses it.
  */
-import { SchemaObject } from "@thomasfosterau/effect-orm";
+import * as Schema from "effect/Schema";
+import { Dialect, Expr, Query, SchemaObject, Table } from "@thomasfosterau/effect-orm";
+import type { AnyCodec, ColumnBuilder } from "@thomasfosterau/effect-orm/Column";
+
+// ---------------------------------------------------------------------------
+// Definitions (what the migrator stores and renders)
+// ---------------------------------------------------------------------------
+
+export type Volatility = "volatile" | "stable" | "immutable" | "VOLATILE" | "STABLE" | "IMMUTABLE";
 
 export interface FunctionOptions {
   /** The argument list, e.g. `"a integer, b integer"`. */
@@ -27,19 +48,32 @@ export interface FunctionOptions {
   readonly returns: string;
   readonly language?: "plpgsql" | "sql" | (string & {});
   readonly body: string;
-  readonly volatility?: "VOLATILE" | "STABLE" | "IMMUTABLE";
+  readonly volatility?: Volatility;
   /** Objects the function uses (types, tables...), so it is created after them. */
   readonly dependsOn?: ReadonlyArray<object>;
   /** The Postgres schema the function lives in, if not the default one. */
   readonly namespace?: string | undefined;
 }
 
+/**
+ * The function as the migrator sees it. Options left at Postgres's defaults
+ * are left out, so declarations that do not use them snapshot as before.
+ */
 export interface FunctionDefinition {
   readonly args: string;
   readonly returns: string;
   readonly language: string;
   readonly body: string;
   readonly volatility: string;
+  /** The argument list without defaults, when `args` has some (for `DROP FUNCTION`). */
+  readonly signature?: string;
+  readonly strict?: true;
+  readonly security?: "DEFINER";
+  readonly parallel?: "SAFE" | "RESTRICTED";
+  readonly leakproof?: true;
+  readonly cost?: number;
+  /** `SET name = value` configuration, e.g. `{ search_path: "pg_catalog, public" }`. */
+  readonly set?: Readonly<Record<string, string>>;
 }
 
 export interface PgFunction extends SchemaObject.SchemaObject {
@@ -47,7 +81,7 @@ export interface PgFunction extends SchemaObject.SchemaObject {
   readonly namespace?: string | undefined;
 }
 
-export const make = (name: string, options: FunctionOptions): PgFunction =>
+const makeUntyped = (name: string, options: FunctionOptions): PgFunction =>
   SchemaObject.make(
     {
       kind: "function",
@@ -60,19 +94,494 @@ export const make = (name: string, options: FunctionOptions): PgFunction =>
           returns: options.returns,
           language: options.language ?? "plpgsql",
           body: options.body.trim(),
-          volatility: options.volatility ?? "VOLATILE",
+          volatility: (options.volatility ?? "VOLATILE").toUpperCase(),
         } satisfies FunctionDefinition,
       }),
     },
     { name, namespace: options.namespace },
   );
 
-/** A PL/pgSQL trigger function: `RETURNS trigger`, with `NEW`, `OLD`, `TG_OP`... in scope. */
-export const trigger = (
+// ---------------------------------------------------------------------------
+// Bodies
+// ---------------------------------------------------------------------------
+
+export const BodyTypeId: unique symbol = Symbol.for("effect-orm-pg/Function/Body");
+export type BodyTypeId = typeof BodyTypeId;
+
+/**
+ * A function body in some language. `R` is the type it returns, checked
+ * against the declaration's `returns`.
+ */
+export interface Body<out R> {
+  readonly [BodyTypeId]: { readonly R: (_: never) => R };
+  /** The `LANGUAGE` of the function. */
+  readonly language: string;
+  /** The body's source text, for `AS $fn$ ... $fn$`. */
+  readonly render: (dialect: Dialect.Dialect) => string;
+  /** Qualified names of the tables and views the body reads and writes. */
+  readonly sources: () => ReadonlyArray<string>;
+}
+
+export const makeBody = <R>(options: {
+  readonly language: string;
+  readonly render: (dialect: Dialect.Dialect) => string;
+  readonly sources?: () => ReadonlyArray<string>;
+}): Body<R> => ({
+  [BodyTypeId]: { R: undefined as never },
+  language: options.language,
+  render: options.render,
+  sources: options.sources ?? (() => []),
+});
+
+export const isBody = (u: unknown): u is Body<unknown> =>
+  typeof u === "object" && u !== null && BodyTypeId in u;
+
+const renderExpr = (dialect: Dialect.Dialect, node: Expr.Node): string =>
+  new Dialect.Compiler(dialect, true).node(node);
+
+/**
+ * A SQL-language body: one expression (`SELECT <expr>`), or a query built
+ * with `Query.unbound`. Arguments are referred to as `function.argument`,
+ * so they never clash with column names.
+ */
+export function sql<T>(value: Expr.Expr<T>): Body<T>;
+export function sql(value: Query.Embeddable): Body<any>;
+export function sql(value: Expr.AnyExpr | Query.Embeddable): Body<unknown> {
+  if (Query.isEmbeddable(value)) {
+    const e = value[Query.EmbedId]();
+    return makeBody({ language: "sql", render: e.sql, sources: () => e.sources });
+  }
+  return makeBody({
+    language: "sql",
+    render: (dialect) => `SELECT ${renderExpr(dialect, value.node)}`,
+    sources: () => [...Expr.subquerySources(value.node)],
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Typed declarations
+// ---------------------------------------------------------------------------
+
+export type AnyBuilder = ColumnBuilder<AnyCodec, boolean, boolean, boolean, boolean>;
+
+/** Arguments, by name, typed by column builders: `{ input: Column.text() }`. */
+export type Args = { readonly [name: string]: AnyBuilder };
+
+/** What a column builder decodes to, `null` included when it is nullable. */
+export type TypeOf<B> =
+  B extends ColumnBuilder<infer S, infer NN, any, any, any>
+    ? NN extends true
+      ? S["Type"]
+      : S["Type"] | null
+    : never;
+
+type HasDefault<B> = B extends ColumnBuilder<any, any, infer D, any, any> ? D : false;
+
+/** The arguments inside the body: typed expressions. */
+export type ArgExprs<A extends Args> = { readonly [K in keyof A]: Expr.Expr<TypeOf<A[K]>> };
+
+type Operand<T> = T | Expr.Expr<T, string>;
+
+/** What a call takes: a value or an expression per argument; arguments with a default are optional. */
+export type CallArgs<A extends Args> = {
+  readonly [K in keyof A as HasDefault<A[K]> extends true ? never : K]: Operand<TypeOf<A[K]>>;
+} & {
+  readonly [K in keyof A as HasDefault<A[K]> extends true ? K : never]?: Operand<TypeOf<A[K]>>;
+};
+
+type CallTables<C> = {
+  [K in keyof C]: C[K] extends Expr.Expr<any, infer L> ? L : never;
+}[keyof C];
+
+type Returns<Ret> = Ret extends AnyBuilder ? TypeOf<Ret> : void;
+
+/**
+ * A typed function: a schema object, and callable in queries with named
+ * arguments (`f(name => value)`), so their order cannot go wrong.
+ */
+export type TypedFunction<A extends Args, R> = PgFunction & {
+  readonly args: A;
+} & ({} extends CallArgs<A>
+    ? {
+        (): Expr.Expr<R>;
+        <const C extends CallArgs<A>>(args: C): Expr.Expr<R, CallTables<C>>;
+      }
+    : { <const C extends CallArgs<A>>(args: C): Expr.Expr<R, CallTables<C>> });
+
+/** The language-neutral part of `CREATE FUNCTION`. */
+export interface Declaration<A extends Args, Ret extends AnyBuilder | undefined> {
+  readonly args?: A;
+  /** The return type. Left out, the function returns `void`. */
+  readonly returns?: Ret;
+  readonly volatility?: Volatility;
+  /** `STRICT`: the function is not called (and returns NULL) when an argument is NULL. */
+  readonly strict?: boolean;
+  /** `SECURITY DEFINER` runs with the owner's privileges: set `set.search_path` with it. */
+  readonly security?: "invoker" | "definer";
+  readonly parallel?: "unsafe" | "restricted" | "safe";
+  readonly leakproof?: boolean;
+  readonly cost?: number;
+  /** Configuration set while the function runs, e.g. `{ search_path: "pg_catalog, public" }`. */
+  readonly set?: Readonly<Record<string, string>>;
+  /** Objects the function uses beyond the tables its body reads and writes. */
+  readonly dependsOn?: ReadonlyArray<object>;
+  /** The Postgres schema the function lives in, if not the default one. */
+  readonly namespace?: string | undefined;
+}
+
+const argRef = (fn: string, arg: string): Expr.Node =>
+  Expr.raw(Expr.identifier(fn), ".", Expr.identifier(arg));
+
+const codecOf = (b: AnyBuilder): AnyCodec =>
+  b.config.notNull ? b.schema : (Schema.NullOr(b.schema) as unknown as AnyCodec);
+
+const defaultOf = (dialect: Dialect.Dialect, b: AnyBuilder): string | undefined => {
+  if (b.config.defaultValue)
+    return dialect.literal(Schema.encodeUnknownSync(codecOf(b))(b.config.defaultValue.value));
+  return b.config.defaultSql;
+};
+
+const renderArgs = (dialect: Dialect.Dialect, args: Args, defaults = true): string =>
+  Object.entries(args)
+    .map(([name, b]) => {
+      const d = defaults ? defaultOf(dialect, b) : undefined;
+      return `${dialect.quote(name)} ${b.config.sqlType}${d === undefined ? "" : ` DEFAULT ${d}`}`;
+    })
+    .join(", ");
+
+const optionsDefinition = (
+  d: Omit<Declaration<Args, AnyBuilder | undefined>, "args" | "returns">,
+): Partial<FunctionDefinition> => ({
+  ...(d.strict ? { strict: true as const } : {}),
+  ...(d.security === "definer" ? { security: "DEFINER" as const } : {}),
+  ...(d.parallel && d.parallel !== "unsafe"
+    ? { parallel: d.parallel.toUpperCase() as "SAFE" | "RESTRICTED" }
+    : {}),
+  ...(d.leakproof ? { leakproof: true as const } : {}),
+  ...(d.cost !== undefined ? { cost: d.cost } : {}),
+  ...(d.set && Object.keys(d.set).length ? { set: d.set } : {}),
+});
+
+/** Build a schema object for a function whose body has been built. */
+const declare = (
+  name: string,
+  d: Declaration<Args, AnyBuilder | undefined>,
+  returnsSql: string,
+  body: Body<unknown>,
+  extraDependsOn: ReadonlyArray<object> = [],
+): SchemaObject.Definition => ({
+  kind: "function",
+  name,
+  namespace: d.namespace,
+  snapshot: (ctx) => {
+    const builders = [...Object.values(d.args ?? {}), ...(d.returns ? [d.returns] : [])];
+    const objects = [
+      ...(d.dependsOn ?? []),
+      ...extraDependsOn,
+      ...builders.flatMap((b) => b.config.dependsOn),
+    ];
+    const keys = [...objects.map(ctx.keyOf), ...body.sources().map(ctx.relationKey)];
+    const args = renderArgs(ctx.dialect, d.args ?? {});
+    const signature = renderArgs(ctx.dialect, d.args ?? {}, false);
+    return {
+      dependsOn: [...new Set(keys)],
+      definition: {
+        args,
+        ...(signature !== args ? { signature } : {}),
+        returns: returnsSql,
+        language: body.language,
+        body: body.render(ctx.dialect).trim(),
+        volatility: (d.volatility ?? "volatile").toUpperCase(),
+        ...optionsDefinition(d),
+      } satisfies FunctionDefinition,
+    };
+  },
+});
+
+const callNode = (
+  name: string,
+  namespace: string | undefined,
+  args: Args,
+  given: Readonly<Record<string, unknown>>,
+): Expr.Node => {
+  const parts: Array<string | Expr.Node> = [];
+  if (namespace !== undefined) parts.push(Expr.identifier(namespace), ".");
+  parts.push(Expr.identifier(name), "(");
+  let first = true;
+  for (const [key, value] of Object.entries(given)) {
+    if (value === undefined) continue;
+    const b = args[key];
+    if (!b) throw new Error(`Function ${name} has no argument ${key}`);
+    if (!first) parts.push(", ");
+    first = false;
+    parts.push(
+      Expr.identifier(key),
+      " => ",
+      Expr.isExpr(value) ? value.node : Expr.param(value, codecOf(b)),
+    );
+  }
+  parts.push(")");
+  return Expr.raw(...parts);
+};
+
+const callable = <F extends object>(
+  name: string,
+  namespace: string | undefined,
+  args: Args,
+  returns: AnyCodec,
+  definition: SchemaObject.Definition,
+  fields: F,
+) => {
+  const fn = (given: Readonly<Record<string, unknown>> = {}) =>
+    Expr.make(callNode(name, namespace, args, given), returns);
+  Object.defineProperty(fn, "name", { value: name });
+  return Object.assign(fn, fields, { namespace, args, [SchemaObject.TypeId]: definition });
+};
+
+/**
+ * Declare a function.
+ *
+ * With a declaration and a body callback, it is typed: the callback gets
+ * the arguments as expressions and returns a `Body` (`Function.sql(...)`,
+ * `Plpgsql.block(...)`), and the result is callable in queries. With
+ * `FunctionOptions`, everything is a string, as before.
+ */
+export function make<const A extends Args = {}, Ret extends AnyBuilder | undefined = undefined>(
+  name: string,
+  declaration: Declaration<A, Ret>,
+  body: (args: ArgExprs<A>) => Body<Returns<Ret>>,
+): TypedFunction<A, Returns<Ret>>;
+export function make(name: string, options: FunctionOptions): PgFunction;
+export function make(
+  name: string,
+  options: FunctionOptions | Declaration<Args, AnyBuilder | undefined>,
+  body?: (args: ArgExprs<Args>) => Body<unknown>,
+): PgFunction {
+  if (body === undefined) return makeUntyped(name, options as FunctionOptions);
+  const d = options as Declaration<Args, AnyBuilder | undefined>;
+  const args = d.args ?? {};
+  const exprs = Object.fromEntries(
+    Object.entries(args).map(([key, b]) => [key, Expr.make(argRef(name, key), codecOf(b))]),
+  );
+  const built = body(exprs);
+  return callable(
+    name,
+    d.namespace,
+    args,
+    d.returns ? codecOf(d.returns) : (Schema.Unknown as AnyCodec),
+    declare(name, d, d.returns ? d.returns.config.sqlType : "void", built),
+    {},
+  ) as any;
+}
+
+// ---------------------------------------------------------------------------
+// Assignable references (variables, NEW)
+// ---------------------------------------------------------------------------
+
+export const VarTypeId: unique symbol = Symbol.for("effect-orm-pg/Function/Var");
+export type VarTypeId = typeof VarTypeId;
+
+/** Something a `T` can be written to: a variable whose type includes `T`. */
+export interface Writable<in T> {
+  readonly [VarTypeId]: { readonly In: (_: T) => void };
+}
+
+/** An assignable reference, such as a PL/pgSQL variable or a field of `NEW`. */
+export interface Var<in out T> extends Expr.Expr<T>, Writable<T> {}
+
+export const makeVar = <T>(node: Expr.Node, schema: AnyCodec): Var<T> =>
+  ({ ...Expr.make<T>(node, schema), [VarTypeId]: { In: () => undefined } }) as Var<T>;
+
+export const isVar = (u: unknown): u is Var<unknown> => Expr.isExpr(u) && VarTypeId in u;
+
+// ---------------------------------------------------------------------------
+// Trigger functions
+// ---------------------------------------------------------------------------
+
+export type TriggerEvent = "INSERT" | "UPDATE" | "DELETE" | "TRUNCATE";
+export type ForEach = "ROW" | "STATEMENT";
+
+export const RowRefTypeId: unique symbol = Symbol.for("effect-orm-pg/Function/RowRef");
+export type RowRefTypeId = typeof RowRefTypeId;
+
+/** A whole trigger row (`NEW` or `OLD`), which a row trigger may return. */
+export interface RowRef<out T extends Table.AnyTable> {
+  readonly [RowRefTypeId]: { readonly table: T; readonly node: Expr.Node };
+}
+
+export const isRowRef = (u: unknown): u is RowRef<Table.AnyTable> =>
+  typeof u === "object" && u !== null && RowRefTypeId in u;
+
+type ColumnTypes<T extends Table.AnyTable> = {
+  readonly [K in keyof Table.Columns<T>]: Table.ColumnType<Table.Columns<T>[K]>;
+};
+
+/** `NEW`: its fields can be assigned in a BEFORE trigger. */
+export type NewRow<T extends Table.AnyTable> = RowRef<T> & {
+  readonly [K in keyof ColumnTypes<T>]: Var<ColumnTypes<T>[K]>;
+};
+
+/** `OLD`: read only. */
+export type OldRow<T extends Table.AnyTable> = RowRef<T> & {
+  readonly [K in keyof ColumnTypes<T>]: Expr.Expr<ColumnTypes<T>[K]>;
+};
+
+type Only<E, Allowed> = [Exclude<E, Allowed>] extends [never] ? true : false;
+
+/**
+ * What a trigger function's body sees. `NEW` exists when every event has
+ * one (INSERT, UPDATE), `OLD` likewise (UPDATE, DELETE); neither on
+ * statement-level triggers. Narrow by event with `Plpgsql.onEvent`.
+ */
+export type TriggerContext<T extends Table.AnyTable, E extends TriggerEvent, F extends ForEach> = {
+  readonly table: T;
+  readonly events: ReadonlyArray<E>;
+  readonly forEach: F;
+  /** The event that fired the trigger. */
+  readonly TG_OP: Expr.Expr<E>;
+  readonly TG_WHEN: Expr.Expr<"BEFORE" | "AFTER" | "INSTEAD OF">;
+  readonly TG_TABLE_NAME: Expr.Expr<string>;
+  readonly TG_TABLE_SCHEMA: Expr.Expr<string>;
+  /** The trigger's name. */
+  readonly TG_NAME: Expr.Expr<string>;
+} & (F extends "ROW"
+  ? (Only<E, "INSERT" | "UPDATE"> extends true ? { readonly NEW: NewRow<T> } : {}) &
+      (Only<E, "UPDATE" | "DELETE"> extends true ? { readonly OLD: OldRow<T> } : {})
+  : {});
+
+export type AnyTriggerContext = TriggerContext<Table.AnyTable, TriggerEvent, ForEach>;
+
+/** What a trigger body returns: a row (`NEW`, `OLD`), or NULL to skip the row. */
+export type TriggerResult<T extends Table.AnyTable> = RowRef<T> | null | void;
+
+const rowRef = (table: Table.AnyTable, name: "new" | "old", assignable: boolean) => {
+  const fields: Record<string | symbol, unknown> = {
+    [RowRefTypeId]: { table, node: Expr.identifier(name) },
+  };
+  for (const col of Object.values(Table.meta(table).columns)) {
+    const node = Expr.raw(Expr.identifier(name), ".", Expr.identifier(col.name));
+    fields[col.key] = assignable ? makeVar(node, col.schema) : Expr.make(node, col.schema);
+  }
+  return fields;
+};
+
+const special = <T>(name: string) => Expr.make<T>(Expr.raw(name), Schema.String as AnyCodec);
+
+/** @internal The context a trigger body gets. */
+export const triggerContext = (
+  table: Table.AnyTable,
+  events: ReadonlyArray<TriggerEvent>,
+  forEach: ForEach,
+): AnyTriggerContext =>
+  ({
+    table,
+    events,
+    forEach,
+    TG_OP: special("TG_OP"),
+    TG_WHEN: special("TG_WHEN"),
+    TG_TABLE_NAME: special("TG_TABLE_NAME"),
+    TG_TABLE_SCHEMA: special("TG_TABLE_SCHEMA"),
+    TG_NAME: special("TG_NAME"),
+    ...(forEach === "ROW"
+      ? { NEW: rowRef(table, "new", true), OLD: rowRef(table, "old", false) }
+      : {}),
+  }) as any;
+
+/** The context for one of its events, as when `TG_OP` is that event. */
+export const narrow = <
+  T extends Table.AnyTable,
+  E extends TriggerEvent,
+  F extends ForEach,
+  K extends E,
+>(
+  ctx: TriggerContext<T, E, F>,
+  event: K,
+): TriggerContext<T, K, F> => ({ ...ctx, events: [event] }) as any;
+
+export interface TriggerInfo<T extends Table.AnyTable, E extends TriggerEvent, F extends ForEach> {
+  readonly table: T;
+  readonly events: ReadonlyArray<E>;
+  readonly forEach: F;
+}
+
+/** A trigger function written for one table and some of its events. */
+export interface TriggerFunction<
+  T extends Table.AnyTable,
+  E extends TriggerEvent,
+  F extends ForEach = "ROW",
+> extends PgFunction {
+  readonly trigger: TriggerInfo<T, E, F>;
+}
+
+export type TriggerDeclaration<
+  T extends Table.AnyTable,
+  E extends TriggerEvent,
+  F extends ForEach,
+> = Omit<Declaration<{}, undefined>, "args" | "returns" | "strict"> & {
+  readonly table: T;
+  readonly events: ReadonlyArray<E>;
+  /** `ROW` (the default) or `STATEMENT`. */
+  readonly forEach?: F;
+};
+
+/**
+ * A trigger function, `RETURNS trigger`.
+ *
+ * With a declaration naming the table and events, the body is typed:
+ *
+ *     const touch = Function.trigger("posts_touch", { table: posts, events: ["UPDATE"] }, ({ NEW }) =>
+ *       Plpgsql.block([Plpgsql.assign(NEW.updatedAt, now()), Plpgsql.return(NEW)]))
+ *
+ * and `Trigger.make` checks it is attached to that table, for those events.
+ * With a string, the body is PL/pgSQL text, as before.
+ */
+export function trigger<
+  T extends Table.AnyTable,
+  const E extends TriggerEvent,
+  F extends ForEach = "ROW",
+>(
+  name: string,
+  declaration: TriggerDeclaration<T, E, F>,
+  body: (ctx: TriggerContext<T, E, F>) => Body<TriggerResult<T>>,
+): TriggerFunction<T, E, F>;
+export function trigger(
   name: string,
   body: string,
   options?: {
     readonly dependsOn?: ReadonlyArray<object>;
     readonly namespace?: string | undefined;
   },
-): PgFunction => make(name, { returns: "trigger", language: "plpgsql", body, ...options });
+): PgFunction;
+export function trigger(
+  name: string,
+  declaration: string | TriggerDeclaration<Table.AnyTable, TriggerEvent, ForEach>,
+  body?:
+    | ((ctx: AnyTriggerContext) => Body<unknown>)
+    | { readonly dependsOn?: ReadonlyArray<object>; readonly namespace?: string | undefined },
+): PgFunction {
+  if (typeof declaration === "string") {
+    const options = body as
+      | { readonly dependsOn?: ReadonlyArray<object>; readonly namespace?: string | undefined }
+      | undefined;
+    return makeUntyped(name, {
+      returns: "trigger",
+      language: "plpgsql",
+      body: declaration,
+      ...options,
+    });
+  }
+  const forEach = declaration.forEach ?? "ROW";
+  const built = (body as (ctx: AnyTriggerContext) => Body<unknown>)(
+    triggerContext(declaration.table, declaration.events, forEach),
+  );
+  const info: TriggerInfo<Table.AnyTable, TriggerEvent, ForEach> = {
+    table: declaration.table,
+    events: declaration.events,
+    forEach,
+  };
+  return SchemaObject.make(declare(name, declaration, "trigger", built, [declaration.table]), {
+    name,
+    namespace: declaration.namespace,
+    trigger: info,
+  });
+}

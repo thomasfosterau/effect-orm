@@ -66,7 +66,7 @@ import {
   ReadFromPrimary,
 } from "./Connection.ts";
 import { classify, type ConstraintViolation } from "./DatabaseError.ts";
-import { type Compiled, Compiler, type Dialect, quoteQualified } from "./Dialect.ts";
+import { type Compiled, Compiler, type Dialect, inlineSql, quoteQualified } from "./Dialect.ts";
 import {
   type Aggregate,
   type AnyCodec,
@@ -264,6 +264,47 @@ const preview = (compiled: Compiled): SqlPreview => ({
 });
 
 // ---------------------------------------------------------------------------
+// Embedding statements in DDL (function and trigger bodies)
+// ---------------------------------------------------------------------------
+
+export const EmbedId: unique symbol = Symbol.for("effect-orm/Query/Embed");
+export type EmbedId = typeof EmbedId;
+
+/**
+ * @internal A statement rendered for a function or trigger body: its SQL
+ * with values inlined as literals, the fields it returns (in order, for
+ * `SELECT ... INTO` and loops over its rows), and the tables it reads and
+ * writes (so the function is created after them).
+ */
+export interface Embedded {
+  readonly kind: "select" | "insert" | "update" | "delete";
+  readonly sql: (dialect: Dialect) => string;
+  readonly fields: ReadonlyArray<readonly [key: string, codec: AnyCodec]>;
+  readonly sources: ReadonlyArray<string>;
+}
+
+/** A query that can be embedded in a function or trigger body. */
+export interface Embeddable {
+  readonly [EmbedId]: () => Embedded;
+}
+
+export const isEmbeddable = (u: unknown): u is Embeddable =>
+  typeof u === "object" && u !== null && EmbedId in u;
+
+const embedFields = (plan: Plan): Embedded["fields"] =>
+  plan.fields.map((f) => [f.alias, plan.fieldSchemas[f.alias] ?? Schema.Unknown] as const);
+
+/** The table a write targets, and the tables its expressions' subqueries read. */
+const writeSources = (table: Table.AnyTable, nodes: ReadonlyArray<Node>) => {
+  const acc = new Set<string>([Table.qualifiedName(table)]);
+  for (const n of nodes) subquerySources(n, acc);
+  return [...acc];
+};
+
+const valueNodes = (values: Record<string, unknown>): Array<Node> =>
+  Object.values(values).flatMap((v) => (isExpr(v) ? [v.node] : []));
+
+// ---------------------------------------------------------------------------
 // Returning queries (shared by insert / update / delete)
 // ---------------------------------------------------------------------------
 
@@ -277,8 +318,20 @@ export class ReturningQuery<Row> extends Effectable.Class<ReadonlyArray<Row>, Wr
     /** Static keys, or keys computed from the returned rows. */
     private readonly keys: Keys | ((rows: ReadonlyArray<unknown>) => Keys),
     private readonly access: Access,
+    /** The tables the statement touches, for `Embedded.sources`. */
+    private readonly sources: ReadonlyArray<string> = [],
   ) {
     super();
+  }
+  /** @internal */
+  [EmbedId](): Embedded {
+    const plan = this.makePlan(namedAliases);
+    return {
+      kind: this.target.operation.toLowerCase() as Embedded["kind"],
+      sql: (dialect) => inlineSql(this.compileWith(plan)(dialect), dialect),
+      fields: embedFields(plan),
+      sources: this.sources,
+    };
   }
   asEffect(): Effect.Effect<ReadonlyArray<Row>, WriteError, never> {
     const plan = this.makePlan();
@@ -914,6 +967,17 @@ export class SelectQuery<
     return table as any;
   }
 
+  /** @internal */
+  [EmbedId](): Embedded {
+    const plan = planSelect(this.state, namedAliases);
+    return {
+      kind: "select",
+      sql: (dialect) => inlineSql(compileSelect(this.state, plan)(dialect), dialect),
+      fields: embedFields(plan),
+      sources: sourcesOf(this.state),
+    };
+  }
+
   /** @internal What `exists`, `inArray` and `scalar` render. */
   get [SubqueryTypeId](): Subquery<
     RowOf<Sel, TM, Nullable, Joined>,
@@ -1512,6 +1576,20 @@ export class CompoundQuery<Row, Outer extends string>
   }
 
   /** @internal */
+  [EmbedId](): Embedded {
+    const { plan, keys } = this.state;
+    return {
+      kind: "select",
+      sql: (dialect) => {
+        const c = new Compiler(dialect);
+        return inlineSql(c.done(renderCompound(c, this.state)), dialect);
+      },
+      fields: keys.map((k) => [k, plan.fieldSchemas[k] ?? Schema.Unknown] as const),
+      sources: compoundSources(this.state),
+    };
+  }
+
+  /** @internal */
   get [SubqueryTypeId](): Subquery<Row, Outer>[SubqueryTypeId] {
     return {
       node: compoundNode(this.state),
@@ -1707,7 +1785,12 @@ const compileInsert =
     };
     const values = rows.map(
       (row) =>
-        `(${columns.map((col) => (row[col.key] === undefined ? fill(col) : c.node(param(row[col.key], col.schema)))).join(", ")})`,
+        `(${columns
+          .map((col) => {
+            const v = row[col.key];
+            return v === undefined ? fill(col) : c.node(isExpr(v) ? v.node : param(v, col.schema));
+          })
+          .join(", ")})`,
     );
     let sql =
       columns.length === 0
@@ -1727,6 +1810,13 @@ const compileInsert =
   };
 
 type ColumnOf<T extends Table.AnyTable> = ColumnsOf<T>[keyof ColumnsOf<T>];
+
+const insertSources = (s: InsertState) =>
+  writeSources(s.table, [
+    ...s.rows.flatMap(valueNodes),
+    ...(s.onConflict?._tag === "Update" ? valueNodes(s.onConflict.set) : []),
+    ...(s.onConflict?._tag === "Update" && s.onConflict.setWhere ? [s.onConflict.setWhere] : []),
+  ]);
 
 export class InsertQuery<T extends Table.AnyTable> extends Effectable.Class<
   void,
@@ -1794,7 +1884,18 @@ export class InsertQuery<T extends Table.AnyTable> extends Effectable.Class<
       returningPlan(this.state.table, selection),
       returningKeys(this.state.table, insertKeys(this.state), selection),
       writeOf(this.state.table),
+      insertSources(this.state),
     );
+  }
+
+  /** @internal */
+  [EmbedId](): Embedded {
+    return {
+      kind: "insert",
+      sql: (dialect) => inlineSql(compileInsert(this.state, undefined)(dialect), dialect),
+      fields: [],
+      sources: insertSources(this.state),
+    };
   }
 
   asEffect(): Effect.Effect<void, SqlError | EncodeError | ConstraintViolation, never> {
@@ -1876,6 +1977,9 @@ interface MutationState {
   readonly where: ReadonlyArray<Node>;
 }
 
+const mutationSources = (s: MutationState) =>
+  writeSources(s.table, [...s.where, ...valueNodes(s.set)]);
+
 const compileUpdate =
   (s: MutationState, returning: Plan | undefined) =>
   (dialect: Dialect): Compiled => {
@@ -1910,8 +2014,19 @@ export class UpdateQuery<T extends Table.AnyTable> extends Effectable.Class<
       returningPlan(this.state.table, selection),
       returningKeys(this.state.table, mutationKeys(this.state), selection),
       writeOf(this.state.table),
+      mutationSources(this.state),
     );
   }
+  /** @internal */
+  [EmbedId](): Embedded {
+    return {
+      kind: "update",
+      sql: (dialect) => inlineSql(compileUpdate(this.state, undefined)(dialect), dialect),
+      fields: [],
+      sources: mutationSources(this.state),
+    };
+  }
+
   asEffect(): Effect.Effect<void, SqlError | EncodeError | ConstraintViolation, never> {
     return executeRaw(
       this.state.conn,
@@ -2017,8 +2132,19 @@ export class DeleteQuery<T extends Table.AnyTable> extends Effectable.Class<
       returningPlan(this.state.table, selection),
       returningKeys(this.state.table, mutationKeys(this.state), selection),
       writeOf(this.state.table),
+      mutationSources(this.state),
     );
   }
+  /** @internal */
+  [EmbedId](): Embedded {
+    return {
+      kind: "delete",
+      sql: (dialect) => inlineSql(compileDelete(this.state, undefined)(dialect), dialect),
+      fields: [],
+      sources: mutationSources(this.state),
+    };
+  }
+
   asEffect(): Effect.Effect<void, SqlError | EncodeError | ConstraintViolation, never> {
     return executeRaw(
       this.state.conn,
@@ -2077,3 +2203,52 @@ export class DeleteBuilder<T extends Table.AnyTable> {
 
 /** Exported for type tests. */
 export type { DecodeError };
+
+// ---------------------------------------------------------------------------
+// Unbound builders, for statements inside definitions
+// ---------------------------------------------------------------------------
+
+const unboundConnection: Connection = new Proxy({} as Connection, {
+  get: () => {
+    throw new Error(
+      "This query belongs to a definition (a view, function or trigger) and cannot be run: pass a dialect to toSQL()",
+    );
+  },
+});
+const unboundRoute = () => unboundConnection;
+
+/**
+ * What an unbound `insert(table).values(...)` accepts: values, or
+ * expressions over no table (a function's arguments and variables, a
+ * trigger's `NEW` and `OLD`).
+ */
+export type InsertValues<T extends Table.AnyTable> = {
+  readonly [K in keyof Table.Insert<T>]:
+    | Table.Insert<T>[K]
+    | Expr<Exclude<Table.Insert<T>[K], undefined>, never>;
+};
+
+export interface UnboundInsertBuilder<T extends Table.AnyTable> {
+  values(rows: InsertValues<T> | ReadonlyArray<InsertValues<T>>): InsertQuery<T>;
+}
+
+/**
+ * Query builders bound to no database, for statements that become part of
+ * a definition rather than run: function and trigger bodies. Their values
+ * are inlined as literals when the definition is rendered.
+ */
+export interface UnboundBuilders {
+  select<const S extends Selection>(selection: S): SelectBuilder<S, never>;
+  selectDistinct<const S extends Selection>(selection: S): SelectBuilder<S, never>;
+  insert<T extends Table.AnyTable>(table: T): UnboundInsertBuilder<T>;
+  update<T extends Table.AnyTable>(table: T): UpdateBuilder<T>;
+  deleteFrom<T extends Table.AnyTable>(table: T): DeleteBuilder<T>;
+}
+
+export const unbound: UnboundBuilders = {
+  select: (selection) => new SelectBuilder(unboundRoute, selection, false),
+  selectDistinct: (selection) => new SelectBuilder(unboundRoute, selection, true),
+  insert: (table) => new InsertBuilder(unboundConnection, table) as any,
+  update: (table) => new UpdateBuilder(unboundConnection, table),
+  deleteFrom: (table) => new DeleteBuilder(unboundConnection, table),
+};

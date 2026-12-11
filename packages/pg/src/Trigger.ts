@@ -8,21 +8,43 @@
  *       function: touch,
  *     })
  *
+ * A typed trigger function (`Function.trigger(name, { table, events }, body)`)
+ * is checked against the trigger: same table, and only events it was
+ * written for. Or declare both at once, the function taking the trigger's
+ * name:
+ *
+ *     const postsTouch = Trigger.make("posts_touch", { table: posts, timing: "BEFORE", events: ["UPDATE"] },
+ *       ({ NEW }) => Plpgsql.block([Plpgsql.assign(NEW.updatedAt, now()), Plpgsql.return(NEW)]))
+ *
  * The migrator creates a trigger after its table and function, and
  * recreates it when either is recreated.
  */
-import { SchemaObject, Table } from "@thomasfosterau/effect-orm";
-import type { PgFunction } from "./Function.ts";
+import { Dialect, type Expr, SchemaObject, Table } from "@thomasfosterau/effect-orm";
+import * as Function from "./Function.ts";
 
-export interface TriggerOptions<T extends Table.AnyTable> {
+type Event = Function.TriggerEvent;
+
+export interface TriggerOptions<T extends Table.AnyTable, E extends Event = Event> {
   readonly table: T;
   readonly timing: "BEFORE" | "AFTER" | "INSTEAD OF";
-  readonly events: ReadonlyArray<"INSERT" | "UPDATE" | "DELETE" | "TRUNCATE">;
-  readonly forEach?: "ROW" | "STATEMENT";
-  /** A condition over `NEW` / `OLD`. */
+  readonly events: ReadonlyArray<E>;
+  readonly forEach?: Function.ForEach;
+  /** A condition over `NEW` / `OLD`: SQL text. */
   readonly when?: string;
-  readonly function: PgFunction;
+  readonly function: Function.PgFunction;
 }
+
+/** Fails to type check when a typed trigger function was written for another table or other events. */
+type Compatible<F, T extends Table.AnyTable, E extends Event, FE> =
+  F extends Function.TriggerFunction<infer FT, infer FEvents, infer FF>
+    ? [Table.Name<T>] extends [Table.Name<FT>]
+      ? [E] extends [FEvents]
+        ? [FE] extends [FF]
+          ? unknown
+          : "This trigger function was written for another FOR EACH"
+        : "This trigger function was not written for all of these events"
+      : "This trigger function was written for another table"
+    : unknown;
 
 export interface TriggerDefinition {
   readonly table: string;
@@ -35,9 +57,34 @@ export interface TriggerDefinition {
   readonly functionNamespace?: string;
 }
 
-export const make = <T extends Table.AnyTable>(
+/** Declare a typed trigger function and its trigger together. */
+export interface InlineOptions<
+  T extends Table.AnyTable,
+  E extends Event,
+  F extends Function.ForEach,
+> extends Omit<Function.TriggerDeclaration<T, E, F>, "namespace"> {
+  readonly timing: "BEFORE" | "AFTER" | "INSTEAD OF";
+  /**
+   * A condition over `NEW` / `OLD`, typed like the body's context, or SQL
+   * text. The trigger only fires when it holds.
+   */
+  readonly when?: string | ((ctx: Function.TriggerContext<T, E, F>) => Expr.Predicate);
+  /** The function's name, if not the trigger's. */
+  readonly functionName?: string;
+  /** The Postgres schema of the function, if not the default one. */
+  readonly functionNamespace?: string | undefined;
+}
+
+const makeTrigger = (
   name: string,
-  options: TriggerOptions<T>,
+  options: {
+    readonly table: Table.AnyTable;
+    readonly timing: string;
+    readonly events: ReadonlyArray<string>;
+    readonly forEach?: string | undefined;
+    readonly when?: string | ((dialect: Dialect.Dialect) => string) | undefined;
+    readonly function: Function.PgFunction;
+  },
 ): SchemaObject.SchemaObject =>
   SchemaObject.make({
     kind: "trigger",
@@ -45,6 +92,7 @@ export const make = <T extends Table.AnyTable>(
     snapshot: (ctx) => {
       const m = Table.meta(options.table);
       const fn = SchemaObject.get(options.function);
+      const when = typeof options.when === "function" ? options.when(ctx.dialect) : options.when;
       return {
         dependsOn: [
           ctx.relationKey(Table.qualifiedName(options.table)),
@@ -56,10 +104,97 @@ export const make = <T extends Table.AnyTable>(
           timing: options.timing,
           events: options.events,
           forEach: options.forEach ?? "ROW",
-          ...(options.when ? { when: options.when } : {}),
-          function: options.function.name,
+          ...(when ? { when } : {}),
+          function: fn.name,
           ...(fn.namespace !== undefined ? { functionNamespace: fn.namespace } : {}),
         } satisfies TriggerDefinition,
       };
     },
   });
+
+const checkCompatible = (
+  name: string,
+  table: Table.AnyTable,
+  events: ReadonlyArray<string>,
+  forEach: string,
+  fn: Function.PgFunction,
+) => {
+  const info = (fn as Partial<Function.TriggerFunction<Table.AnyTable, Event, Function.ForEach>>)
+    .trigger;
+  if (!info) return;
+  if (Table.qualifiedName(info.table) !== Table.qualifiedName(table))
+    throw new Error(
+      `Trigger ${name}: function ${fn.name} was written for table ${Table.qualifiedName(info.table)}`,
+    );
+  const missing = events.filter((e) => !(info.events as ReadonlyArray<string>).includes(e));
+  if (missing.length)
+    throw new Error(
+      `Trigger ${name}: function ${fn.name} was not written for ${missing.join(", ")}`,
+    );
+  if (info.forEach !== forEach)
+    throw new Error(
+      `Trigger ${name}: function ${fn.name} was written for FOR EACH ${info.forEach}`,
+    );
+};
+
+/**
+ * Declare a trigger. With `function`, it runs that trigger function; with a
+ * body callback instead, it declares a typed trigger function too (named
+ * like the trigger, or `functionName`), which the migrator creates with it.
+ */
+export function make<
+  T extends Table.AnyTable,
+  const E extends Event,
+  F extends Function.ForEach = "ROW",
+>(
+  name: string,
+  options: InlineOptions<T, E, F>,
+  body: (ctx: Function.TriggerContext<T, E, F>) => Function.Body<Function.TriggerResult<T>>,
+): SchemaObject.SchemaObject & { readonly function: Function.TriggerFunction<T, E, F> };
+export function make<
+  T extends Table.AnyTable,
+  const E extends Event,
+  Fn extends Function.PgFunction,
+>(
+  name: string,
+  options: TriggerOptions<T, E> & { readonly function: Fn & Compatible<Fn, T, E, "ROW"> },
+): SchemaObject.SchemaObject;
+export function make(
+  name: string,
+  options: TriggerOptions<Table.AnyTable> | InlineOptions<Table.AnyTable, Event, Function.ForEach>,
+  body?: (ctx: Function.AnyTriggerContext) => Function.Body<unknown>,
+): SchemaObject.SchemaObject {
+  const forEach = options.forEach ?? "ROW";
+  if (body === undefined) {
+    const o = options as TriggerOptions<Table.AnyTable>;
+    checkCompatible(name, o.table, o.events, forEach, o.function);
+    return makeTrigger(name, o);
+  }
+  const o = options as InlineOptions<Table.AnyTable, Event, Function.ForEach>;
+  const fn = Function.trigger(
+    o.functionName ?? name,
+    {
+      ...o,
+      namespace: o.functionNamespace,
+    } as Function.TriggerDeclaration<Table.AnyTable, Event, Function.ForEach>,
+    body as any,
+  );
+  const when = o.when;
+  const trigger = makeTrigger(name, {
+    table: o.table,
+    timing: o.timing,
+    events: o.events,
+    forEach,
+    when:
+      typeof when === "function"
+        ? (dialect) =>
+            renderWhen(dialect, when(Function.triggerContext(o.table, o.events, forEach)).node)
+        : when,
+    function: fn,
+  });
+  return Object.assign(trigger, { function: fn });
+}
+
+/** A typed `WHEN` condition. In a trigger's WHEN, `NEW` and `OLD` are upper case by convention. */
+const renderWhen = (dialect: Dialect.Dialect, node: Expr.Node): string =>
+  new Dialect.Compiler(dialect, true).node(node);

@@ -8,20 +8,32 @@
  *       body: `UPDATE posts SET updated_at = unixepoch() * 1000 WHERE id = NEW.id`,
  *     })
  *
+ * Or typed: the body is a list of statements built with `Query.unbound`,
+ * over `NEW` and `OLD` typed from the table (`NEW` for INSERT and UPDATE,
+ * `OLD` for UPDATE and DELETE), and `when` is a typed condition:
+ *
+ *     const q = Query.unbound
+ *     const logRenames = Trigger.make("posts_log", {
+ *       table: posts,
+ *       timing: "AFTER",
+ *       event: "UPDATE",
+ *       when: ({ NEW, OLD }) => ne(NEW.title, OLD.title),
+ *     }, ({ NEW, OLD }) => [
+ *       q.insert(postLog).values({ postId: NEW.id, detail: OLD.title }),
+ *     ])
+ *
  * Declare it in a database next to its table. The migrator creates it after
- * the table, recreates it when its definition changes, and recreates it
- * when the table is rebuilt.
+ * the table (and the tables its body uses), recreates it when its
+ * definition changes, and recreates it when the table is rebuilt.
  */
-import { SchemaObject, Table } from "@thomasfosterau/effect-orm";
+import { Dialect, Expr, Query, SchemaObject, Table } from "@thomasfosterau/effect-orm";
+
+type Event = "INSERT" | "DELETE" | "UPDATE" | { readonly update: ReadonlyArray<Table.AnyColumn> };
 
 export interface TriggerOptions<T extends Table.AnyTable> {
   readonly table: T;
   readonly timing: "BEFORE" | "AFTER" | "INSTEAD OF";
-  readonly event:
-    | "INSERT"
-    | "DELETE"
-    | "UPDATE"
-    | { readonly update: ReadonlyArray<Table.AnyColumn> };
+  readonly event: Event;
   /** A SQL condition over `NEW` / `OLD`. */
   readonly when?: string;
   /** One or more statements. */
@@ -36,26 +48,127 @@ export interface TriggerDefinition {
   readonly body: ReadonlyArray<string>;
 }
 
-export const make = <T extends Table.AnyTable>(
+type EventName<E> = E extends string ? E : "UPDATE";
+
+type Row<T extends Table.AnyTable> = {
+  readonly [K in keyof Table.Columns<T>]: Expr.Expr<Table.ColumnType<Table.Columns<T>[K]>>;
+};
+
+/** What a typed trigger's `when` and body see: `NEW` and `OLD` where the event has them. */
+export type TriggerContext<
+  T extends Table.AnyTable,
+  E extends Event,
+> = ("DELETE" extends EventName<E> ? {} : { readonly NEW: Row<T> }) &
+  ("INSERT" extends EventName<E> ? {} : { readonly OLD: Row<T> });
+
+export const StatementTypeId: unique symbol = Symbol.for("effect-orm-sqlite/Trigger/Statement");
+
+/** A statement of a typed trigger body that is not a query, such as `raise`. */
+export interface Statement {
+  readonly [StatementTypeId]: (dialect: Dialect.Dialect) => string;
+}
+
+export type Stmt = Statement | Query.Embeddable;
+
+/**
+ * `SELECT RAISE(kind, message) [WHERE condition]`: abort (or ignore) the
+ * statement that fired the trigger, when `when` holds.
+ */
+export const raise = (
+  kind: "abort" | "fail" | "rollback" | "ignore",
+  message?: string,
+  options?: { readonly when?: Expr.Predicate },
+): Statement => ({
+  [StatementTypeId]: (dialect) => {
+    const args =
+      kind === "ignore" ? "IGNORE" : `${kind.toUpperCase()}, ${dialect.literal(message ?? "")}`;
+    const where = options?.when ? ` WHERE ${render(dialect, options.when.node)}` : "";
+    return `SELECT RAISE(${args})${where}`;
+  },
+});
+
+const render = (dialect: Dialect.Dialect, node: Expr.Node): string =>
+  new Dialect.Compiler(dialect, true).node(node);
+
+const row = (table: Table.AnyTable, name: "new" | "old"): Record<string, Expr.AnyExpr> =>
+  Object.fromEntries(
+    Object.values(Table.meta(table).columns).map((col) => [
+      col.key,
+      Expr.make(Expr.raw(Expr.identifier(name), ".", Expr.identifier(col.name)), col.schema),
+    ]),
+  );
+
+/** Typed trigger options: `when` is a condition over `NEW` / `OLD`. */
+export interface TypedTriggerOptions<T extends Table.AnyTable, E extends Event> {
+  readonly table: T;
+  readonly timing: "BEFORE" | "AFTER" | "INSTEAD OF";
+  readonly event: E;
+  readonly when?: (ctx: TriggerContext<T, E>) => Expr.Predicate;
+}
+
+/**
+ * Declare a trigger: its body as SQL text (`body`), or typed, as a callback
+ * returning statements.
+ */
+export function make<T extends Table.AnyTable, const E extends Event>(
+  name: string,
+  options: TypedTriggerOptions<T, E>,
+  body: (ctx: TriggerContext<T, E>) => ReadonlyArray<Stmt>,
+): SchemaObject.SchemaObject;
+export function make<T extends Table.AnyTable>(
   name: string,
   options: TriggerOptions<T>,
-): SchemaObject.SchemaObject =>
-  SchemaObject.make({
+): SchemaObject.SchemaObject;
+export function make(
+  name: string,
+  options: TriggerOptions<Table.AnyTable> | TypedTriggerOptions<Table.AnyTable, Event>,
+  body?: (ctx: TriggerContext<Table.AnyTable, Event>) => ReadonlyArray<Stmt>,
+): SchemaObject.SchemaObject {
+  const ctx = { NEW: row(options.table, "new"), OLD: row(options.table, "old") } as any;
+  const statements = body?.(ctx);
+  const when = typeof options.when === "function" ? options.when(ctx) : options.when;
+  return SchemaObject.make({
     kind: "trigger",
     name,
-    snapshot: (ctx) => {
+    snapshot: (snap) => {
       const m = Table.meta(options.table);
       const event =
         typeof options.event === "string"
           ? options.event
-          : `UPDATE OF ${options.event.update.map((c) => ctx.dialect.quote(c.name)).join(", ")}`;
+          : `UPDATE OF ${options.event.update.map((c) => snap.dialect.quote(c.name)).join(", ")}`;
+      const sources = new Set<string>();
+      const rendered = statements
+        ? statements.map((s) => {
+            if (StatementTypeId in s) return s[StatementTypeId](snap.dialect);
+            const e = s[Query.EmbedId]();
+            for (const source of e.sources) sources.add(source);
+            return e.sql(snap.dialect);
+          })
+        : (() => {
+            const b = (options as TriggerOptions<Table.AnyTable>).body;
+            return typeof b === "string" ? [b] : b;
+          })();
+      const whenSql =
+        when === undefined
+          ? undefined
+          : typeof when === "string"
+            ? when
+            : render(snap.dialect, when.node);
       const definition: TriggerDefinition = {
         table: m.sqlName,
         timing: options.timing,
         event,
-        ...(options.when ? { when: options.when } : {}),
-        body: typeof options.body === "string" ? [options.body] : options.body,
+        ...(whenSql ? { when: whenSql } : {}),
+        body: rendered,
       };
-      return { dependsOn: [ctx.relationKey(Table.qualifiedName(options.table))], definition };
+      sources.delete(Table.qualifiedName(options.table));
+      return {
+        dependsOn: [
+          snap.relationKey(Table.qualifiedName(options.table)),
+          ...[...sources].map(snap.relationKey),
+        ],
+        definition,
+      };
     },
   });
+}
