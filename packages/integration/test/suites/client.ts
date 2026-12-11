@@ -67,7 +67,6 @@ export const client = (h: Harness) => {
         const missing = yield* analyticsSql.unsafe(`SELECT count(*) FROM users`).pipe(Effect.flip);
         expect(missing._tag).toBe("SqlError");
       }),
-      ["B3"],
     );
 
     test(
@@ -93,7 +92,6 @@ export const client = (h: Harness) => {
           n: 1,
         });
       }),
-      ["B3"],
     );
 
     test(

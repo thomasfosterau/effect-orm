@@ -5,7 +5,7 @@
  * channels, over both dialects' columns.
  *
  * `@ts-expect-error` lines assert that a mistake is rejected. A line marked
- * `known bug Bn` asserts a bug (see bugs.ts): when the bug is fixed the
+ * `known bug Bn` would assert an open bug (see bugs.ts): once it is fixed the
  * directive becomes unused, `vp check` fails, and the marker goes.
  */
 import type * as DateTime from "effect/DateTime";
@@ -32,6 +32,7 @@ import {
   like,
   max,
   min,
+  not,
   type NotFoundError,
   or,
   sql,
@@ -39,7 +40,7 @@ import {
   Table,
   View,
 } from "@effect-orm/core";
-import type { Predicate } from "@effect-orm/core/Expr";
+import type { Expr, Predicate } from "@effect-orm/core/Expr";
 import * as Pg from "@effect-orm/pg";
 import * as Sqlite from "@effect-orm/sqlite";
 import type { Columns } from "./harness.ts";
@@ -126,11 +127,23 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
 
   // --- operators -----------------------------------------------------------------
 
-  expectTypeOf(eq(s.users.age, 3)).toEqualTypeOf<Predicate<"users">>();
-  expectTypeOf(and(eq(s.users.id, 1), eq(s.posts.id, 2))).toEqualTypeOf<
-    Predicate<"users" | "posts">
+  // Comparisons are NULL when an operand can be (three-valued logic).
+  expectTypeOf(eq(s.users.age, 3)).toEqualTypeOf<Expr<boolean | null, "users">>();
+  expectTypeOf(eq(s.users.id, 3)).toEqualTypeOf<Expr<boolean, "users">>();
+  expectTypeOf(eq(s.posts.reviewerId, s.users.id)).toEqualTypeOf<
+    Expr<boolean | null, "posts" | "users">
   >();
-  expectTypeOf(or()).toEqualTypeOf<Predicate<never>>();
+  expectTypeOf(isNull(s.users.age)).toEqualTypeOf<Expr<boolean, "users">>();
+  expectTypeOf(and(eq(s.users.id, 1), eq(s.posts.id, 2))).toEqualTypeOf<
+    Expr<boolean, "users" | "posts">
+  >();
+  expectTypeOf(or(eq(s.users.id, 1), gt(s.users.age, 2))).toEqualTypeOf<
+    Expr<boolean | null, "users">
+  >();
+  expectTypeOf(not(like(s.users.bio, "%"))).toEqualTypeOf<Expr<boolean | null, "users">>();
+  expectTypeOf(or()).toEqualTypeOf<Expr<boolean, never>>();
+  // Every comparison is a Predicate, so where() takes it.
+  expectTypeOf(eq(s.users.age, 3)).toExtend<Predicate<"users">>();
   inArray(s.users.id, [1, 2]);
   // @ts-expect-error inArray elements are typed by the column
   inArray(s.users.id, ["1"]);
@@ -274,21 +287,20 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
   // @ts-expect-error a view from another database
   db.select().from(published);
 
-  // --- known bugs ----------------------------------------------------------------
+  // --- comparisons inside select({...}) ----------------------------------------
 
-  // B5: inside select({...}), a comparison with a plain value infers its
-  // tables as `string`, so the query requires `TableNotInQuery<string>` and
-  // cannot be run. The same predicate annotated first works.
-  const b5 = db.select({ old: gt(s.users.age, 30) }).from(s.users);
-  // @ts-expect-error known bug B5: should be never
-  expectTypeOf<Requires<typeof b5>>().toEqualTypeOf<never>();
-  const old: Predicate<"users"> = gt(s.users.age, 30);
-  const annotated = db.select({ old }).from(s.users);
-  expectTypeOf<Requires<typeof annotated>>().toEqualTypeOf<never>();
-
-  // B2: a comparison over a nullable column can be NULL, but decodes as boolean.
-  const b2 = db.select({ old: old }).from(s.users);
-  type B2Row = Success<typeof b2>[number];
-  // @ts-expect-error known bug B2: should be boolean | null
-  expectTypeOf<B2Row["old"]>().toEqualTypeOf<boolean | null>();
+  // A comparison with a plain value adds no tables, even where the expected
+  // type is "an expression over any table" (fixed bug B5).
+  const selected = db
+    .select({ old: gt(s.users.age, 30), id: eq(s.users.id, 1), known: isNull(s.users.bio) })
+    .from(s.users);
+  expectTypeOf<Requires<typeof selected>>().toEqualTypeOf<never>();
+  // Selected comparisons are NULL when their operand can be (fixed bug B2).
+  expectTypeOf<Success<typeof selected>>().toEqualTypeOf<
+    ReadonlyArray<{
+      readonly old: boolean | null;
+      readonly id: boolean;
+      readonly known: boolean;
+    }>
+  >();
 };

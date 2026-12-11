@@ -5,13 +5,24 @@
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { Dialect } from "@effect-orm/core";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 import { type AnyCodec, custom } from "@effect-orm/core/Column";
+import { NumberFromBigInt } from "@effect-orm/core/Expr";
 import type { DomainType, EnumType } from "./Type.ts";
 
 export { custom };
 
 export const integer = () => custom("integer", Schema.Int);
-export const bigint = () => custom("bigint", Schema.Int);
+/**
+ * int8, decoded as a `number` (exact up to `Number.MAX_SAFE_INTEGER`).
+ * Drivers return it as a number (PGlite), a `bigint` (`@effect/sql-pg`) or
+ * a string (node-postgres); all three decode.
+ */
+export const bigint = () =>
+  custom(
+    "bigint",
+    Schema.Union([Schema.Int, NumberFromBigInt, Schema.NumberFromString]).check(Schema.isInt()),
+  );
 export const doublePrecision = () => custom("double precision", Schema.Number);
 export const text = () => custom("text", Schema.String);
 export const varchar = (length: number) => custom(`varchar(${length})`, Schema.String);
@@ -25,8 +36,24 @@ export const literals = <const L extends ReadonlyArray<string>>(values: L) =>
 /** `timestamptz`, decoded as an Effect `DateTime.Utc`. */
 export const timestamp = () => custom("timestamptz", Schema.DateTimeUtcFromDate);
 
-/** Any schema, stored as `jsonb`. */
-export const jsonb = <S extends AnyCodec>(schema: S) => custom("jsonb", schema);
+/**
+ * Any schema, stored as `jsonb`. Values are sent as JSON text, which every
+ * driver can bind (Postgres casts it to `jsonb`), and read back from the
+ * parsed value Postgres drivers return.
+ */
+export const jsonb = <S extends AnyCodec>(schema: S) =>
+  custom(
+    "jsonb",
+    Schema.Unknown.pipe(
+      Schema.decodeTo(
+        schema,
+        SchemaTransformation.transform({
+          decode: (parsed: unknown) => parsed as S["Encoded"],
+          encode: (value: S["Encoded"]): unknown => JSON.stringify(value),
+        }),
+      ),
+    ),
+  );
 
 /** A column of a Postgres enum type. */
 export const enumOf = <const Values extends ReadonlyArray<string>>(type: EnumType<Values>) =>

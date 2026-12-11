@@ -13,25 +13,21 @@ export const transactions = (h: Harness) => {
   const { test, seeded } = fixture(h);
 
   describe("transactions", () => {
-    test(
-      "commits and returns the effect's value",
-      (db, s) =>
-        Effect.gen(function* () {
-          const id = yield* db.transaction(
-            Effect.gen(function* () {
-              const [u] = yield* db
-                .insert(s.users)
-                .values({ name: "Ada", email: "a@x" })
-                .returning({ id: s.users.id });
-              yield* db.insert(s.posts).values({ authorId: u!.id, title: "t" });
-              return u!.id;
-            }),
-          );
-          expect(id).toBe(1);
-          expect(yield* db.select({ n: count() }).from(s.posts).one()).toEqual({ n: 1 });
-        }),
-      ["B3"],
-    );
+    test("commits and returns the effect's value", (db, s) =>
+      Effect.gen(function* () {
+        const id = yield* db.transaction(
+          Effect.gen(function* () {
+            const [u] = yield* db
+              .insert(s.users)
+              .values({ name: "Ada", email: "a@x" })
+              .returning({ id: s.users.id });
+            yield* db.insert(s.posts).values({ authorId: u!.id, title: "t" });
+            return u!.id;
+          }),
+        );
+        expect(id).toBe(1);
+        expect(yield* db.select({ n: count() }).from(s.posts).one()).toEqual({ n: 1 });
+      }));
 
     test("rolls back every statement when the effect fails", (db, s) =>
       Effect.gen(function* () {
@@ -76,20 +72,16 @@ export const transactions = (h: Harness) => {
         expect(yield* db.select().from(s.users)).toEqual([]);
       }));
 
-    test(
-      "reads inside a transaction see its own writes",
-      (db, s) =>
-        Effect.gen(function* () {
-          const inside = yield* db.transaction(
-            Effect.gen(function* () {
-              yield* db.insert(s.users).values({ name: "Ada", email: "a@x" });
-              return yield* db.select({ n: count() }).from(s.users).one();
-            }),
-          );
-          expect(inside).toEqual({ n: 1 });
-        }),
-      ["B3"],
-    );
+    test("reads inside a transaction see its own writes", (db, s) =>
+      Effect.gen(function* () {
+        const inside = yield* db.transaction(
+          Effect.gen(function* () {
+            yield* db.insert(s.users).values({ name: "Ada", email: "a@x" });
+            return yield* db.select({ n: count() }).from(s.users).one();
+          }),
+        );
+        expect(inside).toEqual({ n: 1 });
+      }));
 
     test("a nested transaction that fails rolls back only itself (savepoint)", (db, s) =>
       Effect.gen(function* () {
@@ -112,20 +104,16 @@ export const transactions = (h: Harness) => {
         expect(names.map((r) => r.name)).toEqual(["Outer", "After"]);
       }));
 
-    test(
-      "a nested transaction that succeeds commits with its parent",
-      (db, s) =>
-        Effect.gen(function* () {
-          yield* db.transaction(
-            Effect.gen(function* () {
-              yield* db.insert(s.users).values({ name: "Outer", email: "o@x" });
-              yield* db.transaction(db.insert(s.users).values({ name: "Inner", email: "i@x" }));
-            }),
-          );
-          expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 2 });
-        }),
-      ["B3"],
-    );
+    test("a nested transaction that succeeds commits with its parent", (db, s) =>
+      Effect.gen(function* () {
+        yield* db.transaction(
+          Effect.gen(function* () {
+            yield* db.insert(s.users).values({ name: "Outer", email: "o@x" });
+            yield* db.transaction(db.insert(s.users).values({ name: "Inner", email: "i@x" }));
+          }),
+        );
+        expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 2 });
+      }));
 
     test("an outer failure rolls back committed savepoints too", (db, s) =>
       Effect.gen(function* () {

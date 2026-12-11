@@ -321,11 +321,12 @@ export const select = (h: Harness) => {
 
     seeded("predicates as selected values decode to booleans", (db, s) =>
       Effect.gen(function* () {
-        // Annotated: inferred inside select({...}), a comparison with a value
-        // widens its tables to `string` (known bug B5, see types.test.ts).
-        const admin: Predicate<"users"> = eq(s.users.isAdmin, true);
         const rows = yield* db
-          .select({ name: s.users.name, known: isNotNull(s.users.age), admin })
+          .select({
+            name: s.users.name,
+            known: isNotNull(s.users.age),
+            admin: eq(s.users.isAdmin, true),
+          })
           .from(s.users)
           .orderBy(s.users.id);
         expect(rows).toEqual([
@@ -337,24 +338,20 @@ export const select = (h: Harness) => {
       }),
     );
 
-    seeded(
-      "a selected comparison over a NULL column is NULL, not a DecodeError",
-      (db, s) =>
-        Effect.gen(function* () {
-          const old: Predicate<"users"> = gt(s.users.age, 30);
-          const rows = yield* db
-            .select({ name: s.users.name, old, known: isNotNull(s.users.age) })
-            .from(s.users)
-            .orderBy(s.users.id);
-          expect(rows).toEqual([
-            { name: "Ada", old: true, known: true },
-            { name: "Bob", old: false, known: true },
-            // `NULL > 30` is NULL: the predicate's type should allow it.
-            { name: "Cy", old: null, known: false },
-            { name: "Dee", old: true, known: true },
-          ]);
-        }),
-      ["B2"],
+    seeded("a selected comparison over a NULL column is NULL, not a DecodeError", (db, s) =>
+      Effect.gen(function* () {
+        const rows = yield* db
+          .select({ name: s.users.name, old: gt(s.users.age, 30), known: isNotNull(s.users.age) })
+          .from(s.users)
+          .orderBy(s.users.id);
+        expect(rows).toEqual([
+          { name: "Ada", old: true, known: true },
+          { name: "Bob", old: false, known: true },
+          // `NULL > 30` is NULL: the predicate's type should allow it.
+          { name: "Cy", old: null, known: false },
+          { name: "Dee", old: true, known: true },
+        ]);
+      }),
     );
 
     seeded("raw sql predicates with parameters", (db, s) =>

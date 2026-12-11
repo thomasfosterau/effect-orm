@@ -176,32 +176,24 @@ END`,
         expect(row.slug).toBe("hello-world-");
       }));
 
-    test(
-      "jsonb operators through sql``",
-      (db) =>
-        Effect.gen(function* () {
-          yield* db
-            .insert(docs)
-            .values([{ data: { labels: ["bug", "ui"] } }, { data: { labels: ["docs"] } }]);
-          const rows = yield* db
-            .select({ id: docs.id })
-            .from(docs)
-            .where(sql`${docs.data} -> 'labels' ? ${"bug"}`.as(Schema.Boolean));
-          expect(rows).toEqual([{ id: 1 }]);
-        }),
-      ["B1"],
-    );
+    test("jsonb operators through sql``", (db) =>
+      Effect.gen(function* () {
+        yield* db
+          .insert(docs)
+          .values([{ data: { labels: ["bug", "ui"] } }, { data: { labels: ["docs"] } }]);
+        const rows = yield* db
+          .select({ id: docs.id })
+          .from(docs)
+          .where(sql`${docs.data} -> 'labels' ? ${"bug"}`.as(Schema.Boolean));
+        expect(rows).toEqual([{ id: 1 }]);
+      }));
 
-    test(
-      "bigint columns hold values past 2^31",
-      (db) =>
-        Effect.gen(function* () {
-          yield* db.insert(scores).values([{ points: 3_000_000_000 }, { points: -1 }]);
-          const rows = yield* db.select({ points: scores.points }).from(scores).orderBy(scores.id);
-          expect(rows).toEqual([{ points: 3_000_000_000 }, { points: -1 }]);
-        }),
-      ["B3"],
-    );
+    test("bigint columns hold values past 2^31", (db) =>
+      Effect.gen(function* () {
+        yield* db.insert(scores).values([{ points: 3_000_000_000 }, { points: -1 }]);
+        const rows = yield* db.select({ points: scores.points }).from(scores).orderBy(scores.id);
+        expect(rows).toEqual([{ points: 3_000_000_000 }, { points: -1 }]);
+      }));
 
     test("LIKE is case-sensitive on Postgres", (db) =>
       Effect.gen(function* () {

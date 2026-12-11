@@ -510,15 +510,24 @@ interface InsertState {
   readonly onConflict: OnConflict | undefined;
 }
 
-/** Render `SET a = ?, b = expr` for update and upsert. */
-const renderSet = (c: Compiler, table: Table.AnyTable, values: Record<string, unknown>) => {
+/**
+ * Render `SET a = ?, b = expr` for update and upsert. Upserts qualify the
+ * column references in expressions: in `ON CONFLICT DO UPDATE` Postgres has
+ * both the target row and `excluded` in scope, so a bare name is ambiguous.
+ */
+const renderSet = (
+  c: Compiler,
+  table: Table.AnyTable,
+  values: Record<string, unknown>,
+  qualify = false,
+) => {
   const cols = Table.meta(table).columns;
   const parts: Array<string> = [];
   for (const [key, value] of Object.entries(values)) {
     const col = cols[key];
     if (!col || value === undefined) continue;
     const rhs = isExpr(value) ? value.node : param(value, col.schema);
-    parts.push(`${c.quote(col.name)} = ${c.node(rhs, false)}`);
+    parts.push(`${c.quote(col.name)} = ${c.node(rhs, qualify)}`);
   }
   if (parts.length === 0) throw new Error(`Empty SET for table ${Table.meta(table).sqlName}`);
   return parts.join(", ");
@@ -563,7 +572,7 @@ const compileInsert =
       sql +=
         s.onConflict._tag === "Nothing"
           ? ` ON CONFLICT${target} DO NOTHING`
-          : ` ON CONFLICT${target} DO UPDATE SET ${renderSet(c, s.table, s.onConflict.set)}`;
+          : ` ON CONFLICT${target} DO UPDATE SET ${renderSet(c, s.table, s.onConflict.set, true)}`;
     }
     if (returning) sql += ` RETURNING ${renderFields(c, returning, false)}`;
     return c.done(sql);
