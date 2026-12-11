@@ -14,7 +14,9 @@
     "@effect/sql-sqlite-node": "catalog:",
     "@thomasfosterau/effect-orm": "workspace:*",
     "@thomasfosterau/effect-orm-pg": "workspace:*",
+    "@thomasfosterau/effect-orm-plv8": "workspace:*",
     "@thomasfosterau/effect-orm-sqlite": "workspace:*",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "esbuild": "catalog:"
   }
 }

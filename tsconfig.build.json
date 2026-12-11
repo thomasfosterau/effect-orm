@@ -5,6 +5,7 @@
     { "path": "packages/pg/tsconfig.build.json" },
     { "path": "packages/sqlite/tsconfig.build.json" },
     { "path": "packages/alchemy/tsconfig.build.json" },
-    { "path": "packages/planetscale/tsconfig.build.json" }
+    { "path": "packages/planetscale/tsconfig.build.json" },
+    { "path": "packages/plv8/tsconfig.build.json" }
   ]
 }

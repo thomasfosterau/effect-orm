@@ -384,6 +384,41 @@ const audit = Function.trigger(
 
 The statements: `assign`, `if` / `elsif` / `else`, `case`, `loop`, `while`, `for` (integer range), `forEach(query, (row) => ...)` (rows typed from the selection), `exit` / `continue`, `return`, `perform`, `into` (from a select or `returning`), `raise.<level>` with `errcode` / `detail` / `hint`, nested `block`s with `declare` and `exception` handlers, `rowCount`, `found`, and `raw` as the escape hatch. Queries from `Query.unbound` are statements too; a bare select is `PERFORM`ed. Arguments and variables are written qualified (`"reserve"."item"`, `"_b1"."quantity"`) and bodies start with `#variable_conflict use_column`, so a variable never clashes with a column of the same name. The tables a body uses become dependencies, created first.
 
+### PL/v8 functions in their own files
+
+A PL/v8 function's body can be a TypeScript file. `Plv8.make` takes the same declaration as `Function.make`. The migrator bundles the file with esbuild into the function's source, so editing the file produces a `CREATE OR REPLACE` migration, including through `@effect-orm/alchemy`. esbuild is an optional peer dependency, needed only where migrations are generated.
+
+```ts
+// schema.ts
+import { Column, Plv8 } from "@thomasfosterau/effect-orm-pg";
+
+export const slugifySignature = Plv8.signature({
+  args: { input: Column.text(), max: Column.integer().default(80) },
+  returns: Column.text(),
+  volatility: "immutable",
+});
+export const slugify = Plv8.make(
+  "slugify",
+  slugifySignature,
+  // Checks the file's default export against the declaration.
+  Plv8.file<typeof import("./functions/slugify.ts")>(import.meta.resolve("./functions/slugify.ts")),
+);
+const app = Database.make("app", Plv8.extension, posts, slugify); // a type error without the extension
+
+// functions/slugify.ts: bundled into the function, never imported by the app
+import { Plv8 } from "@thomasfosterau/effect-orm-plv8";
+import type { slugifySignature } from "../schema.ts"; // types only: erased from the bundle
+
+export default Plv8.implement<typeof slugifySignature>(({ input, max }) =>
+  input
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .slice(0, max),
+);
+```
+
+The signature is a value of its own so that the file can import its type without a cycle. The file gets its arguments by name, as PL/v8 converts them (`Plv8.JsValue`: `Date` for timestamps, numbers for `bigint` and `numeric`, parsed JSON). `Plv8Effect.implement` runs an Effect program instead. It gets a `SqlClient` over `plv8.execute`, logs go to `plv8.elog`, and `Plv8Effect.subtransaction` recovers from a failed statement. Programs run with `Effect.runSync`, because PL/v8 has no event loop. `Plv8.trigger` takes a trigger's implementation, which gets `NEW` and `OLD` by the table's keys and narrows them by `TG_OP`. See [`packages/plv8`](packages/plv8/README.md).
+
 SQLite triggers take the same kind of typed body: statements from `Query.unbound` over typed `NEW` / `OLD`, a typed `when`, and `Trigger.raise("abort", message, { when })`.
 
 ## Migrations: tables, views, types, functions, triggers

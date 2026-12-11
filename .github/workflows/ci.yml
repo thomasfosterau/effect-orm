@@ -58,6 +58,40 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm vp test run packages/integration/test/postgres.test.ts -t postgis
 
+  plv8:
+    # PL/v8 functions bundled from their files, on a real server. PL/v8
+    # publishes no images of its own (only Dockerfiles, and V8 is slow to
+    # build), so this uses a community image, pinned by digest: PL/v8 3.2.4
+    # on Postgres 17.6.
+    name: Tests (PL/v8, Postgres 17)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: sibedge/postgres-plv8:17.6-3.2.4@sha256:08cdf3704330e490dd589dc784c9eb26abae6eaacbdfff7d7c78c585580d6659
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: effect_orm
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      POSTGRES_URL: postgres://postgres:postgres@localhost:5432/effect_orm
+      REQUIRE_PLV8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm vp test run packages/integration/test/postgres.test.ts -t plv8
+
   test:
     # SQLite and PGlite always run; the real-Postgres suite runs against the
     # service container below through POSTGRES_URL.

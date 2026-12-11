@@ -194,7 +194,7 @@ type CallTables<C> = {
   [K in keyof C]: C[K] extends Expr.Expr<any, infer L> ? L : never;
 }[keyof C];
 
-type Returns<Ret> = Ret extends AnyBuilder ? TypeOf<Ret> : void;
+export type Returns<Ret> = Ret extends AnyBuilder ? TypeOf<Ret> : void;
 
 /**
  * A typed function: a schema object, and callable in queries with named

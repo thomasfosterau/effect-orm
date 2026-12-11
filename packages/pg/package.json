@@ -40,6 +40,16 @@
     "@effect/platform-node": "catalog:",
     "@effect/sql-pglite": "catalog:",
     "@electric-sql/pglite": "catalog:",
-    "@electric-sql/pglite-postgis": "catalog:"
+    "@electric-sql/pglite-postgis": "catalog:",
+    "@thomasfosterau/effect-orm-plv8": "workspace:*",
+    "esbuild": "catalog:"
+  },
+  "peerDependencies": {
+    "esbuild": "catalog:"
+  },
+  "peerDependenciesMeta": {
+    "esbuild": {
+      "optional": true
+    }
   }
 }

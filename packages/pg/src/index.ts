@@ -10,6 +10,7 @@ export * as Migrator from "./Migrator.ts";
 export * as Plpgsql from "./Plpgsql.ts";
 export * as PgSchema from "./PgSchema.ts";
 export * as Pgvector from "./Pgvector.ts";
+export * as Plv8 from "./Plv8.ts";
 export * as Postgis from "./Postgis.ts";
 export * as Role from "./Role.ts";
 export * as Search from "./Search.ts";
