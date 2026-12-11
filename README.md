@@ -389,6 +389,8 @@ packages/integration  one integration suite run against SQLite, PGlite and real 
                   bugs it found (now fixed) are in packages/integration/BUGS.md
 ```
 
+`pnpm run build` compiles the four library packages to `lib/`; [docs/releasing.md](docs/releasing.md) covers publishing them to npm.
+
 ## Design notes
 
 - **Columns are NOT NULL by default**, the reverse of Drizzle. Use `.nullable()` to allow nulls.
