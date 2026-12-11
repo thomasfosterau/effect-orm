@@ -1,0 +1,231 @@
+/**
+ * Repositories: typed CRUD by primary key over one table, the effect-orm
+ * equivalent of `effect/unstable/sql`'s `SqlModel.makeRepository`.
+ *
+ *     const Users = Repository.make(db, users, { softDelete: users.deletedAt })
+ *
+ *     const ada = yield* Users.insert({ name: "Ada", email: "a@x" })  // Table.Select<users>
+ *     yield* Users.update({ id: ada.id, name: "Ada L." })             // partial, by primary key
+ *     yield* Users.findById(ada.id)                                   // NotFoundError if missing
+ *     yield* Users.findByIdOption(ada.id)                             // Option
+ *     yield* Users.delete(ada.id)                                     // sets deletedAt
+ *     Users.reactiveById(ada.id)                                      // Stream<Option<row>>
+ *
+ * A repository is a thin layer over the client's query builders, so it
+ * behaves exactly like them:
+ *
+ * - it runs on the database that declares the table, reading from a replica
+ *   and writing to the primary;
+ * - inside `db.transaction(...)` (or `sql.withTransaction` on the same
+ *   `SqlClient`) every call joins the transaction, and its reads go to the
+ *   primary so they see the transaction's writes;
+ * - its writes invalidate `Reactivity` row keys (`{ users: [id] }`), after
+ *   the commit inside a transaction, and `reactiveById` listens to them;
+ * - it fails with the same errors (`SqlError`, `EncodeError`,
+ *   `DecodeError`, `NotFoundError`).
+ *
+ * Types come from the table: `Table.Insert`, `Table.Select`, and the type of
+ * its single primary key column. A table without exactly one column marked
+ * `.primaryKey()` (or `.autoIncrement()`), or a view, is a type error; so is
+ * a table whose key is a table-level `Constraint.primaryKey`, for now.
+ */
+import * as DateTime from "effect/DateTime";
+import * as Arr from "effect/Array";
+import * as Effect from "effect/Effect";
+import type * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import type { SqlError } from "effect/sql/SqlError";
+import type * as Client from "./Client.ts";
+import type { EncodeError, NotFoundError, QueryError } from "./Connection.ts";
+import type * as Database from "./Database.ts";
+import { and, eq, type ExprType, isNull, type Predicate } from "./Expr.ts";
+import * as Table from "./Table.ts";
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+type IsUnion<U, A = U> = U extends unknown ? ([A] extends [U] ? false : true) : never;
+
+/** The key of the table's primary key column(s). */
+export type PrimaryKey<T extends Table.AnyTable> = {
+  [K in keyof Table.Columns<T>]: Table.Columns<T>[K] extends { readonly _PrimaryKey: true }
+    ? K
+    : never;
+}[keyof Table.Columns<T>];
+
+/** The type of the table's primary key. */
+export type Id<T extends Table.AnyTable> = NonNullable<ExprType<Table.Columns<T>[PrimaryKey<T>]>>;
+
+/**
+ * `unknown` when `T` has exactly one primary key column, otherwise a message
+ * that shows up in the type error.
+ */
+export type SinglePrimaryKey<T extends Table.AnyTable> = [PrimaryKey<T>] extends [never]
+  ? `"${Table.SqlName<T>}" has no column marked .primaryKey() or .autoIncrement(), which a repository needs (a table-level Constraint.primaryKey is not supported yet).`
+  : true extends IsUnion<PrimaryKey<T>>
+    ? `"${Table.SqlName<T>}" has a composite primary key, which repositories do not support yet.`
+    : unknown;
+
+/** What `update` takes: the primary key, and the columns to change. */
+export type Update<T extends Table.AnyTable> = {
+  readonly [K in PrimaryKey<T>]: Id<T>;
+} & Omit<Table.Update<T>, PrimaryKey<T>>;
+
+/** Columns that can mark a row as deleted: a nullable timestamp. */
+export type SoftDeleteColumn<T extends Table.AnyTable> = {
+  [K in keyof Table.Columns<T>]: null extends ExprType<Table.Columns<T>[K]>
+    ? DateTime.Utc extends ExprType<Table.Columns<T>[K]>
+      ? Table.Columns<T>[K]
+      : never
+    : never;
+}[keyof Table.Columns<T>];
+
+export interface Options<T extends Table.AnyTable> {
+  /**
+   * A nullable timestamp column of the table. When set, `delete` stamps it
+   * with the current time instead of deleting the row, and `findById`,
+   * `findByIdOption`, `update` and `delete` ignore rows where it is set.
+   */
+  readonly softDelete?: SoftDeleteColumn<T>;
+  /** Prefix of the spans around each method. Defaults to `<table>Repository`. */
+  readonly spanPrefix?: string;
+}
+
+export interface Repository<T extends Table.AnyTable> {
+  readonly table: T;
+  /** Insert a row and return it as stored (defaults and generated ids filled in). */
+  insert(row: Table.Insert<T>): Effect.Effect<Table.Select<T>, QueryError>;
+  /** Insert a row without reading it back. */
+  insertVoid(row: Table.Insert<T>): Effect.Effect<void, SqlError | EncodeError>;
+  /**
+   * Update the given columns of the row with this primary key, and return
+   * the row. Fails with `NotFoundError` when there is no such row.
+   */
+  update(row: Update<T>): Effect.Effect<Table.Select<T>, QueryError | NotFoundError>;
+  /** Like `update`, without reading the row back (and without `NotFoundError`). */
+  updateVoid(row: Update<T>): Effect.Effect<void, SqlError | EncodeError>;
+  /** The row with this primary key. Fails with `NotFoundError` when there is none. */
+  findById(id: Id<T>): Effect.Effect<Table.Select<T>, QueryError | NotFoundError>;
+  /** The row with this primary key, if any. */
+  findByIdOption(id: Id<T>): Effect.Effect<Option.Option<Table.Select<T>>, QueryError>;
+  /** Delete the row with this primary key; soft delete when configured. */
+  delete(id: Id<T>): Effect.Effect<void, SqlError | EncodeError>;
+  /**
+   * The row with this primary key now, then again each time it is written:
+   * by this repository, or by any builder write that pins its id (see
+   * `SelectQuery.reactive`). Writes inside a transaction show up once it
+   * commits.
+   */
+  reactiveById(id: Id<T>): Stream.Stream<Option.Option<Table.Select<T>>, QueryError>;
+}
+
+// ---------------------------------------------------------------------------
+// Construction
+// ---------------------------------------------------------------------------
+
+/**
+ * A repository for `table`, running through `db` (a `Client`, or one of
+ * its `db.databases.<name>`).
+ */
+export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>(
+  db: Client.Builders<Dbs>,
+  table: T & Database.Writable<T, Dbs> & SinglePrimaryKey<T>,
+  options: Options<T> = {},
+): Repository<T> => {
+  const m = Table.meta(table);
+  const pk = Table.primaryKey(table);
+  if (pk === undefined)
+    throw new Error(`Repository.make: "${m.sqlName}" needs exactly one primary key column`);
+  const softDelete = options.softDelete as Table.AnyColumn | undefined;
+  const prefix = options.spanPrefix ?? `${m.sqlName}Repository`;
+  // The builders are typed by the table they were given; here the table is
+  // generic, so go through `any` once and type the methods instead.
+  const b = db as unknown as Client.Builders<any>;
+  const t = table as any;
+
+  const byId = (id: unknown): Predicate<any> => {
+    const match = eq(pk as any, id as any) as Predicate<any>;
+    return softDelete ? and(match, isNull(softDelete)) : match;
+  };
+
+  const span =
+    (name: string, id?: unknown) =>
+    <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      effect.pipe(
+        Effect.withSpan(`${prefix}.${name}`, {
+          attributes: id === undefined ? {} : { id },
+        }),
+      );
+
+  const split = (row: Record<string, unknown>) => {
+    const { [pk.key]: id, ...set } = row;
+    return { id, set };
+  };
+
+  const findByIdOption = (id: unknown) =>
+    b.select().from(t).where(byId(id)).first().pipe(span("findByIdOption", id));
+
+  const rowKey = (id: unknown) => `${Table.qualifiedName(table)}:${String(id)}`;
+
+  const repository: Repository<any> = {
+    table,
+    insert: (row) =>
+      b
+        .insert(t)
+        .values(row)
+        .returning()
+        .pipe(
+          Effect.map((rows) => rows[0]!),
+          span("insert"),
+        ),
+    insertVoid: (row) => b.insert(t).values(row).asEffect().pipe(span("insertVoid")),
+    update: (row) => {
+      const { id, set } = split(row);
+      // Nothing to change: just read the row, so a missing one still fails.
+      if (Object.keys(set).length === 0)
+        return b.select().from(t).where(byId(id)).one().pipe(span("update", id));
+      return b
+        .update(t)
+        .set(set)
+        .where(byId(id))
+        .returning()
+        .pipe(
+          Effect.flatMap((rows) =>
+            rows.length > 0
+              ? Effect.succeed(rows[0])
+              : // Reuse the builder's NotFoundError, which carries the SQL.
+                b.select().from(t).where(byId(id)).one(),
+          ),
+          span("update", id),
+        ) as any;
+    },
+    updateVoid: (row) => {
+      const { id, set } = split(row);
+      if (Object.keys(set).length === 0) return Effect.void;
+      return b.update(t).set(set).where(byId(id)).asEffect().pipe(span("updateVoid", id));
+    },
+    findById: (id) => b.select().from(t).where(byId(id)).one().pipe(span("findById", id)),
+    findByIdOption,
+    delete: (id) =>
+      (softDelete
+        ? Effect.flatMap(DateTime.now, (now) =>
+            b
+              .update(t)
+              .set({ [softDelete.key]: now })
+              .where(byId(id))
+              .asEffect(),
+          )
+        : b.deleteFrom(t).where(byId(id)).asEffect()
+      ).pipe(span("delete", id)),
+    reactiveById: (id) =>
+      b
+        .select()
+        .from(t)
+        .where(byId(id))
+        .limit(1)
+        .reactive({ keys: [rowKey(id)] })
+        .pipe(Stream.map(Arr.head)),
+  };
+  return repository as Repository<T>;
+};

@@ -420,6 +420,37 @@ yield *
 
 On Postgres it is one statement read through the driver's `Statement.stream` (`@effect/sql-pg` uses a cursor). The SQLite drivers of `effect/sql` can't stream, so there it reads pages of `pageSize` rows (`stream({ pageSize })`, default 1000) by keyset pagination: each page seeks past the last row by the query's order plus the primary key. That works for a single table with a primary key, ordered by none or only non-null columns of it, without `groupBy`, `having` or `distinct`. Other queries are read whole and then streamed. Pages are separate statements, so outside a transaction they can see writes made meanwhile.
 
+## Metadata and generic helpers
+
+`Table.getColumns`, `Table.getName` and `Table.getConfig` (primary key, unique constraints, foreign keys and checks, whether declared on a column or the table) read a table, alias or view; `View.getConfig` gives a view's query and the tables it reads. Clauses that keep a query's shape return the same type, so a helper over `Query.AnySelect` keeps its caller's row type:
+
+```ts
+const page = <Q extends Query.AnySelect>(query: Q, n: number, size: number): Q =>
+  query.limit(size).offset(n * size);
+
+const query = page(db.select({ name: users.name }).from(users), 2, 20); // still yields { name: string }[]
+```
+
+`Query.Row<Q>` is a query's row type, `Query.Sources<Q>` the tables its clauses may use.
+
+## Query metrics and hooks
+
+Every statement updates two metrics, `effect_orm.queries` (a counter) and `effect_orm.query.duration` (a timer), with `db.operation.name`, `db.collection.name`, `db.system.name`, `db.namespace` and `outcome` attributes, and runs the hooks of `Observability.onQuery` in scope. A hook is the per-request kind: count a request's queries without wrapping the client.
+
+```ts
+const countQueries = <A, E, R>(handler: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const count = yield* Ref.make(0);
+    const result = yield* handler.pipe(
+      Observability.onQuery(() => Ref.update(count, (n) => n + 1)),
+    );
+    yield* Effect.annotateCurrentSpan("db.queries", yield* Ref.get(count));
+    return result;
+  });
+```
+
+The event carries the operation, table, SQL, dialect, database, read or write access, duration and the failure's tag.
+
 ## How it leans on Effect
 
 | Piece        | What does the work                                                                                                                                                                                                                                                                                                     |
@@ -466,6 +497,23 @@ All of these are asserted in `packages/sqlite/test/types.test.ts`, either with `
 - **Databases.** A client only accepts tables its databases declare, a query can't join across databases, and a table declared in two databases must be addressed through `db.databases.<name>`.
 - **Views.** A view's columns are typed from its query, including nullability from left joins. A view whose selection reads a table that isn't in its query is rejected, and views can't be written to.
 
+## Repositories
+
+`Repository.make(db, table)` is the counterpart of `SqlModel.makeRepository` from `effect/unstable/sql`: typed CRUD by primary key, with types taken from the table.
+
+```ts
+const Users = Repository.make(db, users, { softDelete: users.deletedAt });
+
+const ada = yield * Users.insert({ name: "Ada", email: "a@x" }); // Table.Select<typeof users>
+yield * Users.update({ id: ada.id, name: "Ada L." }); // partial update by primary key
+yield * Users.findById(ada.id); // fails with NotFoundError when missing
+yield * Users.findByIdOption(ada.id); // Option
+yield * Users.delete(ada.id); // sets deletedAt, because of softDelete
+Users.reactiveById(ada.id); // Stream<Option<row>>, re-runs on writes to the row
+```
+
+It is built on the query builders, so it routes like them (the table's database, replicas for reads) and joins transactions: inside `db.transaction(...)`, or `sql.withTransaction` on the same `SqlClient`, its writes roll back with the rest and its reads go to the primary. Its writes invalidate `Reactivity` row keys (`{ users: [id] }`, after the commit inside a transaction), and `Users.reactiveById(id)` is a `Stream` of the row that re-runs when it changes. `insertVoid` and `updateVoid` skip reading the row back. The table needs exactly one column marked `.primaryKey()`, and `softDelete` takes a nullable timestamp column; anything else is a type error. Batched `findById` (#47) is still to come.
+
 ## Layout
 
 ```
@@ -479,6 +527,7 @@ packages/core     @thomasfosterau/effect-orm: dialect-neutral, depends on effect
   src/SchemaObject.ts the schema object protocol, and raw objects
   src/Database.ts     Database.make declarations
   src/Client.ts       clients over several databases, with read replicas
+  src/Repository.ts   Repository.make: CRUD by primary key, transaction-aware
   src/Snapshot.ts     snapshots and diffs
   src/Migration.ts    the migration engine: ordering, dependents, state table
   src/MigrationFiles.ts migration folders: generate, check, baseline, custom

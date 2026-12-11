@@ -13,9 +13,13 @@
  *
  * @internal
  */
+import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import type * as Reactivity from "effect/reactivity/Reactivity";
 import * as Schema from "effect/Schema";
@@ -24,6 +28,7 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import * as Statement from "effect/sql/Statement";
 import { type Compiled, type Dialect, splitSlots } from "./Dialect.ts";
+import * as Observability from "./Observability.ts";
 
 export interface Connection {
   readonly primary: SqlClient.SqlClient;
@@ -194,7 +199,47 @@ const spanAttributes = (span: QuerySpan): Record<string, string> => {
 /** What a builder passes to `executeRaw`; the connection adds the database. */
 export type Target = Omit<QuerySpan, "database">;
 
-/** Encode parameters and run a compiled statement, returning raw driver rows. */
+const failureOf = (exit: Exit.Exit<unknown, unknown>): string | undefined => {
+  if (Exit.isSuccess(exit)) return undefined;
+  return Option.match(Cause.findErrorOption(exit.cause), {
+    onNone: () => (Cause.hasInterrupts(exit.cause) ? "Interrupted" : "Defect"),
+    onSome: (error) =>
+      typeof error === "object" &&
+      error !== null &&
+      "_tag" in error &&
+      typeof error._tag === "string"
+        ? error._tag
+        : "Error",
+  });
+};
+
+/** Report a finished statement to `Observability`: metrics, then hooks. */
+const report = (
+  conn: Connection,
+  target: Target,
+  sql: string,
+  access: Access,
+  start: bigint,
+  exit: Exit.Exit<unknown, unknown>,
+) =>
+  Effect.flatMap(Clock.currentTimeNanos, (end) =>
+    Observability.record({
+      operation: target.operation,
+      collection: target.collection,
+      sql,
+      system: conn.dialect.name,
+      database: conn.database,
+      access,
+      duration: Duration.nanos(end - start),
+      failure: failureOf(exit),
+    }),
+  );
+
+/**
+ * Encode parameters and run a compiled statement, returning raw driver rows.
+ * Every run is reported to `Observability` (metrics and hooks), failed ones
+ * included.
+ */
 export const executeRaw: (
   conn: Connection,
   target: Target,
@@ -204,15 +249,18 @@ export const executeRaw: (
   Effect.fnUntraced(
     function* (
       conn: Connection,
-      _target: Target,
+      target: Target,
       compile: (dialect: Dialect) => Compiled,
       access: Access = "write",
     ) {
       const compiled = compile(conn.dialect);
-      const fragment = yield* toFragment(compiled);
-      const sql = yield* clientFor(conn, access);
-      const rows = yield* sql<Record<string, unknown>>`${fragment}`.withoutTransform;
-      return { rows, sql: compiled.sql };
+      const start = yield* Clock.currentTimeNanos;
+      return yield* Effect.gen(function* () {
+        const fragment = yield* toFragment(compiled);
+        const sql = yield* clientFor(conn, access);
+        const rows = yield* sql<Record<string, unknown>>`${fragment}`.withoutTransform;
+        return { rows, sql: compiled.sql };
+      }).pipe(Effect.onExit((exit) => report(conn, target, compiled.sql, access, start, exit)));
     },
     (effect, conn, target) =>
       Effect.withFiber((fiber) => {
@@ -256,8 +304,11 @@ export interface BatchStep<A> {
   readonly conn: Connection;
   readonly compiled: Compiled;
   readonly decode: (rows: RawRows, sql: string) => Effect.Effect<A, DecodeError>;
-  /** The `Reactivity` keys a write invalidates once the batch succeeds. */
-  readonly keys?: Keys | undefined;
+  /**
+   * The `Reactivity` keys a write invalidates once the batch succeeds, or a
+   * function of the statement's decoded result that gives them.
+   */
+  readonly keys?: Keys | ((result: unknown) => Keys) | undefined;
 }
 
 export const BatchStepId: unique symbol = Symbol.for("effect-orm/BatchStep") as any;
@@ -311,7 +362,10 @@ export const executeBatch = (
     const decoded = yield* Effect.forEach(steps, (step, i) =>
       step.decode(results[i] as RawRows, step.compiled.sql),
     );
-    for (const step of steps) if (step.keys) yield* invalidate(conn, step.keys);
+    for (const [i, step] of steps.entries()) {
+      if (!step.keys) continue;
+      yield* invalidate(conn, typeof step.keys === "function" ? step.keys(decoded[i]) : step.keys);
+    }
     return decoded;
   }).pipe(
     // OpenTelemetry names batches `BATCH`; the driver's child span records the SQL.
@@ -344,9 +398,14 @@ export const streamRaw = (
       return Effect.succeed(
         Stream.unwrap(
           Effect.gen(function* () {
-            const fragment = yield* toFragment(compile(conn.dialect));
+            const compiled = compile(conn.dialect);
+            const start = yield* Clock.currentTimeNanos;
+            const fragment = yield* toFragment(compiled);
             const sql = (yield* clientFor(conn, access)).withoutTransforms();
-            return sql<Record<string, unknown>>`${fragment}`.stream;
+            // Reported once the stream ends: its duration spans every row read.
+            return sql<Record<string, unknown>>`${fragment}`.stream.pipe(
+              Stream.onExit((exit) => report(conn, target, compiled.sql, access, start, exit)),
+            );
           }),
         ).pipe(
           Stream.withSpan(fiber.getRef(SpanNameGenerator)(span), {
