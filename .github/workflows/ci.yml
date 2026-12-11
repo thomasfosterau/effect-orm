@@ -23,6 +23,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm vp check
       - run: pnpm run build
+      # A 200-table, 150-view schema must stay within budget.json's instantiations and types.
+      - run: node packages/integration/bench/types/run.ts
 
   test:
     # SQLite and PGlite always run; the real-Postgres suite runs against the
@@ -35,7 +37,7 @@ jobs:
         postgres: ["14", "17"]
     services:
       postgres:
-        image: postgres:${{ matrix.postgres }}
+        image: pgvector/pgvector:pg${{ matrix.postgres }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres

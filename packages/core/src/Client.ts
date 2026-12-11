@@ -39,6 +39,7 @@
  *       static readonly layer = Layer.effect(Db, Client.make(app))
  *     }
  */
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Reactivity from "effect/reactivity/Reactivity";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -65,6 +66,7 @@ import {
 
 export type { Batchable } from "./Connection.ts";
 export { type TransactionOptions, TransactionOptionsError } from "./Dialect.ts";
+import type { AnyExpr, ExprTables } from "./Expr.ts";
 import {
   DeleteBuilder,
   InsertBuilder,
@@ -88,6 +90,20 @@ export interface Builders<Dbs extends Database.AnyDatabase> {
   select<const S extends Selection>(selection: S): SelectBuilder<S, Dbs>;
   selectDistinct(): SelectBuilder<undefined, Dbs>;
   selectDistinct<const S extends Selection>(selection: S): SelectBuilder<S, Dbs>;
+  /**
+   * `SELECT DISTINCT ON (...)` (Postgres): the first row of each group of
+   * rows equal on `on`, by the query's `orderBy`, which must start with `on`.
+   *
+   *     db.selectDistinctOn([versions.docId], { id: versions.docId, v: versions.version })
+   *       .from(versions).orderBy(versions.docId, desc(versions.version))
+   */
+  selectDistinctOn<const On extends ReadonlyArray<AnyExpr>>(
+    on: On,
+  ): SelectBuilder<undefined, Dbs, ExprTables<On[number]>>;
+  selectDistinctOn<const On extends ReadonlyArray<AnyExpr>, const S extends Selection>(
+    on: On,
+    selection: S,
+  ): SelectBuilder<S, Dbs, ExprTables<On[number]>>;
 
   insert<T extends Table.AnyTable>(table: T & Database.Writable<T, Dbs>): InsertBuilder<T>;
   update<T extends Table.AnyTable>(table: T & Database.Writable<T, Dbs>): UpdateBuilder<T>;
@@ -179,7 +195,10 @@ export interface ConnectOptions<E, R> {
   readonly primary?: Effect.Effect<SqlClient.SqlClient, E, R>;
   /** Read replicas. Reads are spread over them, round robin. */
   readonly replicas?: ReadonlyArray<Effect.Effect<SqlClient.SqlClient, E, R>>;
-  /** Defaults to the dialect matching the primary's driver. */
+  /**
+   * Defaults to the primary's SQL dialect, read from its statement compiler
+   * (not from its `driver` name).
+   */
   readonly dialect?: Dialect;
 }
 
@@ -204,14 +223,35 @@ type DatabaseOf<I> =
 type EffectsOf<O> =
   | (O extends { readonly primary: infer P } ? P : never)
   | (O extends { readonly replicas: ReadonlyArray<infer P> } ? P : never);
-type ErrorOf<I> = I extends Connect<any, infer O> ? Effect.Error<EffectsOf<O>> : never;
+type ErrorOf<I> =
+  | UnsupportedDialectError
+  | (I extends Connect<any, infer O> ? Effect.Error<EffectsOf<O>> : never);
 type RequirementsOf<I> =
   I extends Connect<any, infer O>
     ? | Effect.Services<EffectsOf<O>>
       | (O extends { readonly primary: unknown } ? never : SqlClient.SqlClient)
     : SqlClient.SqlClient;
 
-const dialectFor = (driver: string): Dialect => (/pg|postgres/i.test(driver) ? postgres : sqlite);
+/** The primary's SQL dialect is one effect-orm has no `Dialect` for yet. */
+export class UnsupportedDialectError extends Data.TaggedError("UnsupportedDialectError")<{
+  /** The client's `driver`, e.g. "mysql2". */
+  readonly driver: string;
+}> {
+  override get message() {
+    return `effect-orm does not support the SQL dialect of driver "${this.driver}" yet; pass \`dialect\` to Client.connect to choose one`;
+  }
+}
+
+/**
+ * The dialect of a client, from its statement compiler. `driver` names the
+ * package, not the dialect, so it is not used here.
+ */
+const dialectOf = (client: SqlClient.SqlClient): Effect.Effect<Dialect, UnsupportedDialectError> =>
+  client.onDialectOrElse({
+    pg: () => Effect.succeed(postgres),
+    sqlite: () => Effect.succeed(sqlite),
+    orElse: () => Effect.fail(new UnsupportedDialectError({ driver: client.driver })),
+  });
 
 // ---------------------------------------------------------------------------
 // Construction
@@ -221,6 +261,14 @@ const builders = (route: (table: Table.AnyTable) => Connection): Builders<any> =
   ({
     select: (selection?: Selection) => new SelectBuilder(route, selection, false),
     selectDistinct: (selection?: Selection) => new SelectBuilder(route, selection, true),
+    selectDistinctOn: (on: ReadonlyArray<AnyExpr>, selection?: Selection) => {
+      if (on.length === 0) throw new Error("selectDistinctOn needs at least one expression");
+      return new SelectBuilder(
+        route,
+        selection,
+        on.map((e) => e.node),
+      );
+    },
     insert: (table: Table.AnyTable) => new InsertBuilder(route(table), table),
     update: (table: Table.AnyTable) => new UpdateBuilder(route(table), table),
     deleteFrom: (table: Table.AnyTable) => new DeleteBuilder(route(table), table),
@@ -322,10 +370,11 @@ export const make = <const I extends ReadonlyArray<Input>>(
       if (clients[database.name]) throw new Error(`Database "${database.name}" is connected twice`);
       const primary = options.primary ? yield* options.primary : yield* SqlClient.SqlClient;
       const replicas = yield* Effect.all(options.replicas ?? []);
+      const dialect = options.dialect ?? (yield* dialectOf(primary));
       const conn: Connection = {
         primary,
         replicas,
-        dialect: options.dialect ?? dialectFor(primary.driver),
+        dialect,
         database: database.name,
         reactivity: yield* reactivityFor(primary),
       };

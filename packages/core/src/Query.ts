@@ -438,6 +438,7 @@ interface SelectState {
   readonly from: Table.AnyTable;
   readonly joins: ReadonlyArray<{
     readonly kind: "INNER" | "LEFT" | "CROSS";
+    readonly lateral: boolean;
     readonly table: Table.AnyTable;
     readonly on: Node | undefined;
   }>;
@@ -447,7 +448,8 @@ interface SelectState {
   readonly orderBy: ReadonlyArray<{ readonly node: Node; readonly direction: "ASC" | "DESC" }>;
   readonly limit: number | undefined;
   readonly offset: number | undefined;
-  readonly distinct: boolean;
+  /** `true` for DISTINCT, expressions for DISTINCT ON (Postgres). */
+  readonly distinct: boolean | ReadonlyArray<Node>;
   readonly lock: Lock | undefined;
 }
 
@@ -493,6 +495,18 @@ const effectiveSelection = (s: SelectState): Selection => {
 const planSelect = (s: SelectState, aliasFor?: (path: ReadonlyArray<string>) => string) =>
   planSelection(effectiveSelection(s), leftJoined(s), aliasFor);
 
+const postgresOnly = (c: Compiler, what: string) => {
+  if (c.dialect.name !== "postgres")
+    throw new Error(`${what} are not supported on ${c.dialect.name}`);
+};
+
+const renderDistinct = (c: Compiler, distinct: SelectState["distinct"]) => {
+  if (distinct === false) return "";
+  if (distinct === true) return "DISTINCT ";
+  postgresOnly(c, "DISTINCT ON selects");
+  return `DISTINCT ON (${distinct.map((n) => c.node(n)).join(", ")}) `;
+};
+
 const renderLock = (c: Compiler, lock: Lock) => {
   if (c.dialect.name !== "postgres")
     throw new Error(
@@ -503,9 +517,11 @@ const renderLock = (c: Compiler, lock: Lock) => {
 };
 
 const renderSelect = (c: Compiler, s: SelectState, plan: Plan): string => {
-  let sql = `SELECT ${s.distinct ? "DISTINCT " : ""}${renderFields(c, plan, true)} FROM ${renderTable(c, s.from)}`;
-  for (const j of s.joins)
-    sql += ` ${j.kind} JOIN ${renderTable(c, j.table)}${j.on ? ` ON ${c.node(j.on)}` : ""}`;
+  let sql = `SELECT ${renderDistinct(c, s.distinct)}${renderFields(c, plan, true)} FROM ${renderTable(c, s.from)}`;
+  for (const j of s.joins) {
+    if (j.lateral) postgresOnly(c, "LATERAL joins");
+    sql += ` ${j.kind} JOIN ${j.lateral ? "LATERAL " : ""}${renderTable(c, j.table)}${j.on ? ` ON ${c.node(j.on)}` : ""}`;
+  }
   if (s.where.length) sql += ` WHERE ${andAll(c, s.where)}`;
   if (s.groupBy.length) sql += ` GROUP BY ${s.groupBy.map((n) => c.node(n)).join(", ")}`;
   if (s.having.length) sql += ` HAVING ${andAll(c, s.having)}`;
@@ -573,6 +589,7 @@ const readsOf = (
     ...s.groupBy,
     ...s.orderBy.map((o) => o.node),
     ...s.joins.flatMap((j) => (j.on ? [j.on] : [])),
+    ...(Array.isArray(s.distinct) ? s.distinct : []),
   ];
   for (const field of Object.values(effectiveSelection(s)))
     if (!Table.isTable(field)) nodes.push(field.selectNode ?? field.node);
@@ -615,15 +632,58 @@ type SourceDeps<T, Sources extends string> = T extends {
     ? T
     : MissingSourceError<Exclude<D, Sources>>
   : T;
-/** A subquery in FROM / JOIN, under its alias. */
-export type Derived<A extends string, Row> = Table.Table<A, Table.DerivedColumns<A, Row>, never>;
+export const LateralTypeId: unique symbol = Symbol.for("effect-orm/Lateral");
+export type LateralTypeId = typeof LateralTypeId;
 
-type JoinTarget<T extends Table.AnyTable, Sources extends string, DB extends string> =
+/**
+ * A subquery in FROM / JOIN, under its alias. A correlated one reads `Deps`,
+ * tables of the enclosing query, so it can only be joined with a LATERAL join
+ * after them.
+ */
+export type Derived<A extends string, Row, Deps extends string = never> = Table.Table<
+  A,
+  Table.DerivedColumns<A, Row>,
+  never
+> & { readonly [LateralTypeId]: (_: never) => Deps };
+
+/** The tables of the enclosing query a correlated subquery source reads. */
+type LateralDeps<T> = T extends { readonly [LateralTypeId]: (_: never) => infer D extends string }
+  ? D
+  : never;
+
+type NeedsLateralError =
+  "This subquery is correlated: join it with innerJoinLateral, leftJoinLateral or crossJoinLateral.";
+
+type JoinTarget<T extends Table.AnyTable, Sources extends string, DB extends string> = [
+  LateralDeps<T>,
+] extends [never]
+  ? JoinTable<T, Sources, DB>
+  : NeedsLateralError;
+type JoinTable<T extends Table.AnyTable, Sources extends string, DB extends string> =
   Table.SqlName<T> extends DB
     ? Table.Name<T> extends Sources
       ? DuplicateTableError<Table.Name<T>>
       : SourceDeps<T, Sources>
     : NotInDatabaseError<Table.SqlName<T>>;
+
+/** A LATERAL join target: a subquery (or table-valued function) that may read the tables before it. */
+type LateralTarget<T extends Table.AnyTable, Sources extends string> = [Table.SqlName<T>] extends [
+  never,
+]
+  ? Table.Name<T> extends Sources
+    ? DuplicateTableError<Table.Name<T>>
+    : [Exclude<LateralDeps<T>, Sources>] extends [never]
+      ? SourceDeps<T, Sources>
+      : MissingSourceError<Exclude<LateralDeps<T>, Sources>>
+  : "A LATERAL join takes a subquery: query.as(alias).";
+
+type SelectSetOperations<
+  Sel extends Selection | undefined,
+  TM extends TablesMap,
+  Nullable extends string,
+  Joined extends boolean,
+  Outer extends string,
+> = SetOperations<RowOf<Sel, TM, Nullable, Joined>, FreeTables<Sel, keyof TM & string, Outer>>;
 
 export class SelectQuery<
   Sel extends Selection | undefined,
@@ -638,7 +698,9 @@ export class SelectQuery<
     QueryError,
     Requirements<Sel, keyof TM & string, Outer>
   >
-  implements Subquery<RowOf<Sel, TM, Nullable, Joined>, FreeTables<Sel, keyof TM & string, Outer>>
+  implements
+    Subquery<RowOf<Sel, TM, Nullable, Joined>, FreeTables<Sel, keyof TM & string, Outer>>,
+    SetOperations<RowOf<Sel, TM, Nullable, Joined>, FreeTables<Sel, keyof TM & string, Outer>>
 {
   constructor(private readonly state: SelectState) {
     super();
@@ -647,6 +709,18 @@ export class SelectQuery<
   private with(patch: Partial<SelectState>): any {
     return new SelectQuery({ ...this.state, ...patch });
   }
+
+  private ops = setOperations(() => ({ _tag: "Select", state: this.state }));
+  union: SelectSetOperations<Sel, TM, Nullable, Joined, Outer>["union"] = this.ops.union as any;
+  unionAll: SelectSetOperations<Sel, TM, Nullable, Joined, Outer>["unionAll"] = this.ops
+    .unionAll as any;
+  intersect: SelectSetOperations<Sel, TM, Nullable, Joined, Outer>["intersect"] = this.ops
+    .intersect as any;
+  intersectAll: SelectSetOperations<Sel, TM, Nullable, Joined, Outer>["intersectAll"] = this.ops
+    .intersectAll as any;
+  except: SelectSetOperations<Sel, TM, Nullable, Joined, Outer>["except"] = this.ops.except as any;
+  exceptAll: SelectSetOperations<Sel, TM, Nullable, Joined, Outer>["exceptAll"] = this.ops
+    .exceptAll as any;
 
   /**
    * Make this a correlated subquery: its clauses may refer to `tables`, which
@@ -672,7 +746,9 @@ export class SelectQuery<
     table: T & JoinTarget<T, keyof TM & string, DB>,
     on: Predicate<(keyof TM & string) | Table.Name<T> | Outer>,
   ): SelectQuery<Sel, TM & { readonly [K in Table.Name<T>]: T }, Nullable, true, DB, Outer> {
-    return this.with({ joins: [...this.state.joins, { kind: "INNER", table, on: on.node }] });
+    return this.with({
+      joins: [...this.state.joins, { kind: "INNER", lateral: false, table, on: on.node }],
+    });
   }
 
   /**
@@ -682,7 +758,9 @@ export class SelectQuery<
   crossJoin<T extends Table.AnyTable>(
     table: T & JoinTarget<T, keyof TM & string, DB>,
   ): SelectQuery<Sel, TM & { readonly [K in Table.Name<T>]: T }, Nullable, true, DB, Outer> {
-    return this.with({ joins: [...this.state.joins, { kind: "CROSS", table, on: undefined }] });
+    return this.with({
+      joins: [...this.state.joins, { kind: "CROSS", lateral: false, table, on: undefined }],
+    });
   }
 
   /** The joined table's columns become nullable in the result. */
@@ -697,14 +775,60 @@ export class SelectQuery<
     DB,
     Outer
   > {
-    return this.with({ joins: [...this.state.joins, { kind: "LEFT", table, on: on.node }] });
+    return this.with({
+      joins: [...this.state.joins, { kind: "LEFT", lateral: false, table, on: on.node }],
+    });
+  }
+
+  /**
+   * `INNER JOIN LATERAL`: the subquery may read the tables already in the
+   * query (`correlate` them). Postgres only.
+   *
+   *     const recent = db.select({ id: comments.id, body: comments.body }).from(comments)
+   *       .correlate(posts).where(eq(comments.postId, posts.id))
+   *       .orderBy(desc(comments.id)).limit(3).as("recent")
+   *     db.select({ title: posts.title, body: recent.body }).from(posts).crossJoinLateral(recent)
+   */
+  innerJoinLateral<T extends Table.AnyTable>(
+    table: T & LateralTarget<T, keyof TM & string>,
+    on: Predicate<(keyof TM & string) | Table.Name<T> | Outer>,
+  ): SelectQuery<Sel, TM & { readonly [K in Table.Name<T>]: T }, Nullable, true, DB, Outer> {
+    return this.with({
+      joins: [...this.state.joins, { kind: "INNER", lateral: true, table, on: on.node }],
+    });
+  }
+
+  /** `LEFT JOIN LATERAL`: as `innerJoinLateral`, keeping rows without a match (nullable columns). */
+  leftJoinLateral<T extends Table.AnyTable>(
+    table: T & LateralTarget<T, keyof TM & string>,
+    on: Predicate<(keyof TM & string) | Table.Name<T> | Outer>,
+  ): SelectQuery<
+    Sel,
+    TM & { readonly [K in Table.Name<T>]: T },
+    Nullable | Table.Name<T>,
+    true,
+    DB,
+    Outer
+  > {
+    return this.with({
+      joins: [...this.state.joins, { kind: "LEFT", lateral: true, table, on: on.node }],
+    });
+  }
+
+  /** `CROSS JOIN LATERAL`: every row of the subquery, run for each row before it. */
+  crossJoinLateral<T extends Table.AnyTable>(
+    table: T & LateralTarget<T, keyof TM & string>,
+  ): SelectQuery<Sel, TM & { readonly [K in Table.Name<T>]: T }, Nullable, true, DB, Outer> {
+    return this.with({
+      joins: [...this.state.joins, { kind: "CROSS", lateral: true, table, on: undefined }],
+    });
   }
 
   orderBy(
     ...terms: ReadonlyArray<
       OrderTerm<(keyof TM & string) | Outer> | Expr<unknown, (keyof TM & string) | Outer>
     >
-  ): SelectQuery<Sel, TM, Nullable, Joined, DB, Outer> {
+  ): this {
     const order = terms.map((t) =>
       isExpr(t)
         ? { node: t.node, direction: "ASC" as const }
@@ -713,23 +837,19 @@ export class SelectQuery<
     return this.with({ orderBy: [...this.state.orderBy, ...order] });
   }
 
-  groupBy(
-    ...exprs: ReadonlyArray<Expr<unknown, (keyof TM & string) | Outer>>
-  ): SelectQuery<Sel, TM, Nullable, Joined, DB, Outer> {
+  groupBy(...exprs: ReadonlyArray<Expr<unknown, (keyof TM & string) | Outer>>): this {
     return this.with({ groupBy: [...this.state.groupBy, ...exprs.map((e) => e.node)] });
   }
 
-  having(
-    predicate: Predicate<(keyof TM & string) | Outer>,
-  ): SelectQuery<Sel, TM, Nullable, Joined, DB, Outer> {
+  having(predicate: Predicate<(keyof TM & string) | Outer>): this {
     return this.with({ having: [...this.state.having, predicate.node] });
   }
 
-  limit(n: number): SelectQuery<Sel, TM, Nullable, Joined, DB, Outer> {
+  limit(n: number): this {
     return this.with({ limit: n });
   }
 
-  offset(n: number): SelectQuery<Sel, TM, Nullable, Joined, DB, Outer> {
+  offset(n: number): this {
     return this.with({ offset: n });
   }
 
@@ -767,11 +887,8 @@ export class SelectQuery<
    *       .from(docs).innerJoin(latest, eq(latest.id, docs.id))
    */
   as<const A extends string>(
-    alias: A &
-      ([FreeTables<Sel, keyof TM & string, Outer>] extends [never]
-        ? unknown
-        : "A correlated subquery cannot be a FROM or JOIN source"),
-  ): Derived<A, RowOf<Sel, TM, Nullable, Joined>> {
+    alias: A,
+  ): Derived<A, RowOf<Sel, TM, Nullable, Joined>, FreeTables<Sel, keyof TM & string, Outer>> {
     const plan = planFlat(this.state, "A subquery in FROM");
     const source = raw("(", subqueryNode(this.state, plan), ") AS ", identifier(alias));
     const table = Table.unsafeMakeDerived(alias, plan.fieldSchemas, { sqlName: "", source });
@@ -1097,6 +1214,322 @@ const streamPages = (
   );
 };
 
+/**
+ * Any select query, for helpers that work on queries generically. Clauses
+ * that keep the query's shape (`where`, `orderBy`, `groupBy`, `having`,
+ * `limit`, `offset`) return the same type, so a helper keeps its caller's
+ * row type:
+ *
+ *     const page = <Q extends Query.AnySelect>(query: Q, n: number, size: number): Q =>
+ *       query.limit(size).offset(n * size)
+ */
+export type AnySelect = SelectQuery<any, any, any, any, any, any>;
+
+/** The row type of a select query (or any query that returns rows). */
+export type Row<Q> = Q extends { asEffect(): Effect.Effect<ReadonlyArray<infer R>, any, any> }
+  ? R
+  : never;
+
+/** The table names a select query reads: what its `where` and `orderBy` accept. */
+export type Sources<Q> =
+  Q extends SelectQuery<any, infer TM, any, any, any> ? keyof TM & string : never;
+
+// Set operations
+// ---------------------------------------------------------------------------
+
+export type SetOperator =
+  | "UNION"
+  | "UNION ALL"
+  | "INTERSECT"
+  | "INTERSECT ALL"
+  | "EXCEPT"
+  | "EXCEPT ALL";
+
+/** A query that can stand in a set operation. */
+export type AnySetOperand = SelectQuery<any, any, any, any, any, any> | CompoundQuery<any, any>;
+
+type OperandRow<Q> = Q extends Subquery<infer R, any> ? R : never;
+type OperandOuter<Q> = Q extends Subquery<any, infer O> ? O : never;
+
+/** Fails to type check unless `Other` has the same fields as `Row`, each assignable to `Row`'s. */
+export type SameShape<Row, Other> = [keyof Row] extends [keyof Other]
+  ? [keyof Other] extends [keyof Row]
+    ? [Other] extends [Row]
+      ? unknown
+      : "Both queries must select the same fields: a field's type differs"
+    : "Both queries must select the same fields"
+  : "Both queries must select the same fields";
+
+type Operand =
+  | { readonly _tag: "Select"; readonly state: SelectState }
+  | { readonly _tag: "Compound"; readonly state: CompoundState };
+
+interface CompoundState {
+  readonly conn: Connection;
+  /** The output columns, in order: the first query's fields. */
+  readonly keys: ReadonlyArray<string>;
+  readonly plan: Plan;
+  readonly first: Operand;
+  readonly parts: ReadonlyArray<{ readonly op: SetOperator; readonly operand: Operand }>;
+  readonly orderBy: ReadonlyArray<{ readonly key: string; readonly direction: "ASC" | "DESC" }>;
+  readonly limit: number | undefined;
+  readonly offset: number | undefined;
+}
+
+/** A select's flat selection, planned with its fields in `keys` order (SQL matches columns by position). */
+const planOrdered = (s: SelectState, keys: ReadonlyArray<string>): Plan => {
+  const selection = s.selection;
+  if (!selection || Object.values(selection).some(Table.isTable)) {
+    throw new Error("A set operation needs flat selections: select({ a: t.a, ... })");
+  }
+  const own = Object.keys(selection);
+  if (own.length !== keys.length || own.some((k) => !keys.includes(k))) {
+    throw new Error(
+      `A set operation's queries must select the same fields: ${keys.join(", ")} / ${own.join(", ")}`,
+    );
+  }
+  const ordered: Selection = {};
+  for (const k of keys) ordered[k] = selection[k]!;
+  return planSelection(ordered, leftJoined(s), (path) => path.join("."));
+};
+
+const operandOf = (q: AnySetOperand): Operand =>
+  q instanceof CompoundQuery
+    ? { _tag: "Compound", state: q["state"] }
+    : { _tag: "Select", state: (q as SelectQuery<any, any, any, any, any, any>)["state"] };
+
+const operandKeys = (o: Operand): ReadonlyArray<string> =>
+  o._tag === "Compound" ? o.state.keys : Object.keys(o.state.selection ?? {});
+
+const renderOperand = (c: Compiler, o: Operand, keys: ReadonlyArray<string>, i: number): string => {
+  const columns = () => keys.map((k) => c.quote(k)).join(", ");
+  if (o._tag === "Compound")
+    return `SELECT ${columns()} FROM (${renderCompound(c, o.state)}) AS ${c.quote(`_s${i}`)}`;
+  const s = o.state;
+  const sql = renderSelect(c, s, planOrdered(s, keys));
+  // Neither dialect lets ORDER BY / LIMIT inside an operand without a subquery (SQLite at all).
+  return s.orderBy.length || s.limit !== undefined || s.offset !== undefined || s.lock
+    ? `SELECT ${columns()} FROM (${sql}) AS ${c.quote(`_s${i}`)}`
+    : sql;
+};
+
+const renderCompound = (c: Compiler, s: CompoundState): string => {
+  let sql = renderOperand(c, s.first, s.keys, 0);
+  s.parts.forEach((p, i) => {
+    if (p.op.endsWith(" ALL") && p.op !== "UNION ALL") postgresOnly(c, `${p.op} operations`);
+    sql += ` ${p.op} ${renderOperand(c, p.operand, s.keys, i + 1)}`;
+  });
+  if (s.orderBy.length)
+    sql += ` ORDER BY ${s.orderBy.map((o) => `${c.quote(o.key)} ${o.direction}`).join(", ")}`;
+  if (s.limit !== undefined || s.offset !== undefined) {
+    sql += ` LIMIT ${s.limit === undefined ? c.dialect.noLimit : c.node(param(s.limit, Schema.Number))}`;
+    if (s.offset !== undefined) sql += ` OFFSET ${c.node(param(s.offset, Schema.Number))}`;
+  }
+  return sql;
+};
+
+const operandSources = (o: Operand): ReadonlyArray<string> =>
+  o._tag === "Select" ? sourcesOf(o.state) : compoundSources(o.state);
+
+const compoundSources = (s: CompoundState): ReadonlyArray<string> => [
+  ...new Set([s.first, ...s.parts.map((p) => p.operand)].flatMap(operandSources)),
+];
+
+const compoundNode = (s: CompoundState): SubqueryNode => ({
+  _tag: "Subquery",
+  render: (c) => renderCompound(c, s),
+  sources: compoundSources(s),
+});
+
+const compoundStart = (first: Operand, conn: Connection): CompoundState => {
+  const keys = operandKeys(first);
+  return {
+    conn,
+    keys,
+    plan: first._tag === "Compound" ? first.state.plan : planOrdered(first.state, keys),
+    first,
+    parts: [],
+    orderBy: [],
+    limit: undefined,
+    offset: undefined,
+  };
+};
+
+/** Combine `left` with `right`, left-associatively whatever the operators' SQL precedence. */
+const combine = (left: Operand, op: SetOperator, right: AnySetOperand): CompoundQuery<any, any> => {
+  const conn = left.state.conn;
+  let base: CompoundState;
+  if (left._tag === "Select") base = compoundStart(left, conn);
+  else {
+    const s = left.state;
+    // INTERSECT binds tighter than UNION and EXCEPT, and ORDER BY / LIMIT apply to the whole.
+    const wrap =
+      s.orderBy.length > 0 ||
+      s.limit !== undefined ||
+      s.offset !== undefined ||
+      (op.startsWith("INTERSECT") && s.parts.some((p) => !p.op.startsWith("INTERSECT")));
+    base = wrap ? compoundStart(left, conn) : s;
+  }
+  const operand = operandOf(right);
+  if (operand._tag === "Select") planOrdered(operand.state, base.keys);
+  return new CompoundQuery({ ...base, parts: [...base.parts, { op, operand }] });
+};
+
+/**
+ * Methods shared by selects and compound queries. Each combines this query
+ * with `other`, which must select the same fields (types may only narrow).
+ */
+interface SetOperations<Row, Outer extends string> {
+  /** `UNION`: rows of either query, without duplicates. */
+  readonly union: <Q extends AnySetOperand>(
+    other: Q & SameShape<Row, OperandRow<Q>>,
+  ) => CompoundQuery<Row, Outer | OperandOuter<Q>>;
+  /** `UNION ALL`: rows of either query, duplicates kept. */
+  readonly unionAll: <Q extends AnySetOperand>(
+    other: Q & SameShape<Row, OperandRow<Q>>,
+  ) => CompoundQuery<Row, Outer | OperandOuter<Q>>;
+  /** `INTERSECT`: rows in both. */
+  readonly intersect: <Q extends AnySetOperand>(
+    other: Q & SameShape<Row, OperandRow<Q>>,
+  ) => CompoundQuery<Row, Outer | OperandOuter<Q>>;
+  /** `INTERSECT ALL` (Postgres). */
+  readonly intersectAll: <Q extends AnySetOperand>(
+    other: Q & SameShape<Row, OperandRow<Q>>,
+  ) => CompoundQuery<Row, Outer | OperandOuter<Q>>;
+  /** `EXCEPT`: rows of this query that `other` does not return. */
+  readonly except: <Q extends AnySetOperand>(
+    other: Q & SameShape<Row, OperandRow<Q>>,
+  ) => CompoundQuery<Row, Outer | OperandOuter<Q>>;
+  /** `EXCEPT ALL` (Postgres). */
+  readonly exceptAll: <Q extends AnySetOperand>(
+    other: Q & SameShape<Row, OperandRow<Q>>,
+  ) => CompoundQuery<Row, Outer | OperandOuter<Q>>;
+}
+
+const setOperations = (self: () => Operand): SetOperations<any, any> => ({
+  union: (other) => combine(self(), "UNION", other),
+  unionAll: (other) => combine(self(), "UNION ALL", other),
+  intersect: (other) => combine(self(), "INTERSECT", other),
+  intersectAll: (other) => combine(self(), "INTERSECT ALL", other),
+  except: (other) => combine(self(), "EXCEPT", other),
+  exceptAll: (other) => combine(self(), "EXCEPT ALL", other),
+});
+
+/** An ORDER BY term over a compound query's output fields: a key, or `[key, "desc"]`. */
+export type CompoundOrder<Row> =
+  | (keyof Row & string)
+  | readonly [keyof Row & string, "asc" | "desc"];
+
+/**
+ * Selects combined with `union`, `unionAll`, `intersect` or `except`. Its
+ * rows have the first select's fields; `orderBy` and `limit` apply to the
+ * whole. It is also a subquery: `as(alias)`, `exists`, `inArray`...
+ *
+ *     const people = db.select({ name: users.name }).from(users)
+ *       .unionAll(db.select({ name: authors.name }).from(authors))
+ *       .orderBy("name")
+ */
+export class CompoundQuery<Row, Outer extends string>
+  extends Effectable.Class<
+    ReadonlyArray<Row>,
+    QueryError,
+    [Outer] extends [never] ? never : TableNotInQuery<Outer>
+  >
+  implements Subquery<Row, Outer>, SetOperations<Row, Outer>
+{
+  constructor(private readonly state: CompoundState) {
+    super();
+  }
+
+  private ops = setOperations(() => ({ _tag: "Compound", state: this.state }));
+  union: SetOperations<Row, Outer>["union"] = this.ops.union as any;
+  unionAll: SetOperations<Row, Outer>["unionAll"] = this.ops.unionAll as any;
+  intersect: SetOperations<Row, Outer>["intersect"] = this.ops.intersect as any;
+  intersectAll: SetOperations<Row, Outer>["intersectAll"] = this.ops.intersectAll as any;
+  except: SetOperations<Row, Outer>["except"] = this.ops.except as any;
+  exceptAll: SetOperations<Row, Outer>["exceptAll"] = this.ops.exceptAll as any;
+
+  orderBy(...terms: ReadonlyArray<CompoundOrder<Row>>): CompoundQuery<Row, Outer> {
+    const order = terms.map((t) =>
+      typeof t === "string"
+        ? { key: t, direction: "ASC" as const }
+        : { key: t[0], direction: t[1] === "desc" ? ("DESC" as const) : ("ASC" as const) },
+    );
+    return new CompoundQuery({ ...this.state, orderBy: [...this.state.orderBy, ...order] });
+  }
+
+  limit(n: number): CompoundQuery<Row, Outer> {
+    return new CompoundQuery({ ...this.state, limit: n });
+  }
+
+  offset(n: number): CompoundQuery<Row, Outer> {
+    return new CompoundQuery({ ...this.state, offset: n });
+  }
+
+  /** The combined rows as a source for FROM or a join, under `alias`. */
+  as<const A extends string>(alias: A): Derived<A, Row, Outer> {
+    const source = raw("(", compoundNode(this.state), ") AS ", identifier(alias));
+    const table = Table.unsafeMakeDerived(alias, this.state.plan.fieldSchemas, {
+      sqlName: "",
+      source,
+    });
+    derivedConnections.set(table, this.state.conn);
+    return table as any;
+  }
+
+  /** @internal */
+  get [SubqueryTypeId](): Subquery<Row, Outer>[SubqueryTypeId] {
+    return {
+      node: compoundNode(this.state),
+      columns: Object.values(this.state.plan.fieldSchemas),
+    } as any;
+  }
+
+  asEffect(): Effect.Effect<
+    ReadonlyArray<Row>,
+    QueryError,
+    [Outer] extends [never] ? never : TableNotInQuery<Outer>
+  > {
+    const { plan } = this.state;
+    return executeDecoded(
+      this.state.conn,
+      { operation: "SELECT" },
+      (dialect) => {
+        const c = new Compiler(dialect);
+        return c.done(renderCompound(c, this.state));
+      },
+      plan.prepare,
+      plan.schema,
+      "read",
+    ) as any;
+  }
+
+  toSQL(dialect: Dialect = this.state.conn.dialect): SqlPreview {
+    const c = new Compiler(dialect);
+    return preview(c.done(renderCompound(c, this.state)));
+  }
+}
+
+const setFunction =
+  (op: "union" | "unionAll" | "intersect" | "intersectAll" | "except" | "exceptAll") =>
+  <Q extends AnySetOperand, Rest extends ReadonlyArray<AnySetOperand>>(
+    first: Q,
+    ...rest: Rest & { readonly [K in keyof Rest]: SameShape<OperandRow<Q>, OperandRow<Rest[K]>> }
+  ): CompoundQuery<OperandRow<Q>, OperandOuter<Q> | OperandOuter<Rest[number]>> => {
+    if (rest.length === 0) throw new Error(`${op} needs at least two queries`);
+    let acc: any = first;
+    for (const q of rest) acc = acc[op](q);
+    return acc;
+  };
+
+/** `union(a, b, ...)`: the same as `a.union(b).union(...)`. */
+export const union = setFunction("union");
+export const unionAll = setFunction("unionAll");
+export const intersect = setFunction("intersect");
+export const intersectAll = setFunction("intersectAll");
+export const except = setFunction("except");
+export const exceptAll = setFunction("exceptAll");
+
 export interface ViewDefinition {
   readonly sql: (dialect: Dialect) => string;
   readonly columns: Record<string, AnyCodec>;
@@ -1107,7 +1540,12 @@ export interface ViewDefinition {
 }
 
 /** A source to select from: a table or a view, which belongs to one of the client's databases. */
-type FromTarget<T extends Table.AnyTable, Dbs extends Database.AnyDatabase> = [Dbs] extends [never]
+type FromTarget<T extends Table.AnyTable, Dbs extends Database.AnyDatabase> = [
+  LateralDeps<T>,
+] extends [never]
+  ? FromTable<T, Dbs>
+  : "A correlated subquery cannot be selected from: join it laterally.";
+type FromTable<T extends Table.AnyTable, Dbs extends Database.AnyDatabase> = [Dbs] extends [never]
   ? unknown
   : [Table.SqlName<T>] extends [never]
     ? unknown
@@ -1122,11 +1560,13 @@ type QueryTables<T extends Table.AnyTable, Dbs extends Database.AnyDatabase> = [
 export class SelectBuilder<
   Sel extends Selection | undefined,
   Dbs extends Database.AnyDatabase = Database.AnyDatabase,
+  /** Tables the DISTINCT ON expressions read: the query must have them. */
+  On extends string = never,
 > {
   constructor(
     private readonly route: (table: Table.AnyTable) => Connection,
     private readonly selection: Sel,
-    private readonly distinct: boolean,
+    private readonly distinct: boolean | ReadonlyArray<Node>,
   ) {}
 
   /**
@@ -1135,7 +1575,7 @@ export class SelectBuilder<
    */
   from<T extends Table.AnyTable>(
     table: T & FromTarget<T, Dbs>,
-  ): SelectQuery<Sel, { readonly [K in Table.Name<T>]: T }, never, false, QueryTables<T, Dbs>> {
+  ): SelectQuery<Sel, { readonly [K in Table.Name<T>]: T }, never, false, QueryTables<T, Dbs>, On> {
     return new SelectQuery({
       conn: derivedConnections.get(table) ?? this.route(table),
       selection: this.selection,
@@ -1160,13 +1600,19 @@ export class SelectBuilder<
 type ColumnsOf<T extends Table.AnyTable> = Table.Columns<T>;
 type ReturningSelection<T extends Table.AnyTable> = Record<string, Expr<any, Table.Name<T>>>;
 
+interface ConflictTarget {
+  readonly target: ReadonlyArray<string>;
+  /** The predicate of a partial unique index the target matches. */
+  readonly targetWhere: Node | undefined;
+}
+
 type OnConflict =
-  | { readonly _tag: "Nothing"; readonly target: ReadonlyArray<string> }
-  | {
+  | ({ readonly _tag: "Nothing" } & ConflictTarget)
+  | ({
       readonly _tag: "Update";
-      readonly target: ReadonlyArray<string>;
       readonly set: Record<string, unknown>;
-    };
+      readonly setWhere: Node | undefined;
+    } & ConflictTarget);
 
 interface InsertState {
   readonly conn: Connection;
@@ -1233,13 +1679,13 @@ const compileInsert =
         ? `INSERT INTO ${quoteQualified(dialect, m.namespace, m.sqlName)} DEFAULT VALUES`
         : `INSERT INTO ${quoteQualified(dialect, m.namespace, m.sqlName)} (${columns.map((col) => c.quote(col.name)).join(", ")}) VALUES ${values.join(", ")}`;
     if (s.onConflict) {
-      const target = s.onConflict.target.length
-        ? ` (${s.onConflict.target.map((t) => c.quote(t)).join(", ")})`
-        : "";
+      const oc = s.onConflict;
+      let target = oc.target.length ? ` (${oc.target.map((t) => c.quote(t)).join(", ")})` : "";
+      if (oc.targetWhere) target += ` WHERE ${c.node(oc.targetWhere, false)}`;
       sql +=
-        s.onConflict._tag === "Nothing"
+        oc._tag === "Nothing"
           ? ` ON CONFLICT${target} DO NOTHING`
-          : ` ON CONFLICT${target} DO UPDATE SET ${renderSet(c, s.table, s.onConflict.set, true)}`;
+          : ` ON CONFLICT${target} DO UPDATE SET ${renderSet(c, s.table, oc.set, true)}${oc.setWhere ? ` WHERE ${c.node(oc.setWhere)}` : ""}`;
     }
     if (returning) sql += ` RETURNING ${renderFields(c, returning, false)}`;
     return c.done(sql);
@@ -1256,23 +1702,47 @@ export class InsertQuery<T extends Table.AnyTable> extends Effectable.Class<
     super();
   }
 
+  /**
+   * `ON CONFLICT DO NOTHING`. `where` is the predicate of the partial unique
+   * index `target` names (Drizzle's `where`; `targetWhere` in `onConflictDoUpdate`).
+   */
   onConflictDoNothing(options?: {
     readonly target?: ColumnOf<T> | ReadonlyArray<ColumnOf<T>>;
+    readonly where?: Predicate<Table.Name<T>>;
   }): InsertQuery<T> {
     return new InsertQuery({
       ...this.state,
-      onConflict: { _tag: "Nothing", target: targetNames(options?.target) },
+      onConflict: {
+        _tag: "Nothing",
+        target: targetNames(options?.target),
+        targetWhere: options?.where?.node,
+      },
     });
   }
 
-  /** Upsert. Use `excluded(column)` to refer to the row that failed to insert. */
+  /**
+   * Upsert. Use `excluded(column)` to refer to the row that failed to insert.
+   *
+   * - `targetWhere`: the predicate of the partial unique index `target` names.
+   * - `setWhere`: update only the conflicting rows it holds for, e.g. only
+   *   when the incoming row is newer: `gt(excluded(t.updatedAt), t.updatedAt)`.
+   *   The others are left as they are (and are not returned).
+   */
   onConflictDoUpdate(options: {
     readonly target: ColumnOf<T> | ReadonlyArray<ColumnOf<T>>;
+    readonly targetWhere?: Predicate<Table.Name<T>>;
     readonly set: Table.Update<T>;
+    readonly setWhere?: Predicate<Table.Name<T>>;
   }): InsertQuery<T> {
     return new InsertQuery({
       ...this.state,
-      onConflict: { _tag: "Update", target: targetNames(options.target), set: options.set },
+      onConflict: {
+        _tag: "Update",
+        target: targetNames(options.target),
+        targetWhere: options.targetWhere?.node,
+        set: options.set,
+        setWhere: options.setWhere?.node,
+      },
     });
   }
 

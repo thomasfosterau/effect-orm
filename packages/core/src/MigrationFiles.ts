@@ -25,6 +25,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
+import type * as Database from "./Database.ts";
 import * as Migration from "./Migration.ts";
 import * as Snapshot from "./Snapshot.ts";
 
@@ -350,6 +351,22 @@ export const generate = Effect.fn("effect-orm.generate")(function* (options: Gen
     snapshotHash: sha256(snapshotJson(options.snapshot)),
   } as Generated;
 });
+
+/** Version steps run only through a migrator: a migration folder holds SQL. */
+export class VersionStepsError extends Data.TaggedError("VersionStepsError")<{
+  readonly database: string;
+  readonly steps: number;
+}> {
+  override get message() {
+    return `"${this.database}" declares ${this.steps} version step${this.steps === 1 ? "" : "s"} (Database.add), which a migration folder cannot run: migrate it with apply, or write the data changes as a custom migration and declare only the latest version.`;
+  }
+}
+
+/** Fail with `VersionStepsError` when the database has version steps. */
+export const withoutSteps = (database: Database.AnyDatabase) =>
+  database.steps.length === 0
+    ? Effect.void
+    : Effect.fail(new VersionStepsError({ database: database.name, steps: database.steps.length }));
 
 /** A custom migration needs a folder that effect-orm already manages. */
 export class CustomMigrationError extends Data.TaggedError("CustomMigrationError")<{

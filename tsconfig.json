@@ -15,5 +15,11 @@
     "lib": ["ES2022"],
     "types": ["node"]
   },
-  "include": ["packages/*/src", "packages/*/test", "packages/*/examples", "vite.config.ts"]
+  "include": [
+    "packages/*/src",
+    "packages/*/test",
+    "packages/*/examples",
+    "packages/*/bench/*/*.ts",
+    "vite.config.ts"
+  ]
 }

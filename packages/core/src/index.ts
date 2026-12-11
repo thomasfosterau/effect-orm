@@ -8,6 +8,7 @@ export * as Expr from "./Expr.ts";
 export * as Index from "./TableIndex.ts";
 export * as Json from "./Json.ts";
 export * as Migration from "./Migration.ts";
+export * as Observability from "./Observability.ts";
 export * as Query from "./Query.ts";
 export * as Repository from "./Repository.ts";
 export * as SchemaObject from "./SchemaObject.ts";
@@ -53,4 +54,4 @@ export {
   sql,
   sum,
 } from "./Expr.ts";
-export { excluded } from "./Query.ts";
+export { except, exceptAll, excluded, intersect, intersectAll, union, unionAll } from "./Query.ts";
