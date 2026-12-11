@@ -7,16 +7,17 @@
  *     const app = Database.make("app", Sqlean.extension, users)
  *     // Sqlite.layer({ filename, extensions: [app] }) loads it.
  *
- *     db.select({ id: users.id, slug: Sqlean.text.lower(users.name) })
+ *     db.select({ id: users.id, slug: Sqlean.Text.lower(users.name) })
  *       .from(users)
- *       .where(Sqlean.regexp.like(users.email, "@example\\.(com|org)$"))
+ *       .where(Sqlean.Regexp.like(users.email, "@example\\.(com|org)$"))
  *
  *     Sqlean.extension.with("/opt/sqlean/sqlean")   // the library elsewhere
- *     Sqlean.uuid.with("/opt/sqlean/uuid")          // one module
+ *     Database.make("app", Sqlean.uuid, users)      // one module: Sqlean.uuid.with(path)
  *
- * The functions are the modules' members (`Sqlean.uuid.uuid7()`, also
- * `Sqlean.extension.uuid.uuid7()`). Most return NULL for a NULL or invalid
- * argument, so their results are nullable. Written against sqlean 0.29.
+ * Each module is an extension value (`Sqlean.regexp`) and a namespace of
+ * its functions (`Sqlean.Regexp.like`). Most functions return NULL for a
+ * NULL or invalid argument, so their results are nullable. Written against
+ * sqlean 0.29.
  */
 import * as Schema from "effect/Schema";
 import { Dialect, type Requirement, Table } from "@thomasfosterau/effect-orm";
@@ -31,7 +32,7 @@ import {
   SqlNumber,
 } from "@thomasfosterau/effect-orm/Expr";
 import * as Extension from "./Extension.ts";
-import { type Blob, call, type Num, type TablesOf, type Text } from "./internal/fn.ts";
+import { type Blob, call, type Num, type TablesOf, type Text as TextArg } from "./internal/fn.ts";
 
 const Bytes = Schema.NullOr(Schema.Uint8Array as never);
 const Str = Schema.NullOr(Schema.String);
@@ -39,7 +40,7 @@ const Int = Schema.NullOr(SqlInt);
 const Real = Schema.NullOr(SqlNumber);
 const Bool = SqlBoolean;
 
-type Data = Text | Blob;
+type Data = TextArg | Blob;
 type Fn1<R> = <X extends Data | Num>(x: X) => Expr<R | null, TablesOf<X>>;
 type Fn2<R> = <X extends Data | Num, Y extends Data | Num>(
   x: X,
@@ -60,9 +61,8 @@ const aggregate = <X>(
 ): Aggregate<number | null, TablesOf<X>> =>
   ({ ...make(call(name, args), Real), propagatesNull: false }) as never;
 
-type Module<Name extends string, M> = Extension.Extension<Name, never, M>;
-const defineModule = <const Name extends string, M>(name: Name, library: string, members: M) =>
-  Extension.make(name, { load: library, members: () => members }) as Module<Name, M>;
+const defineModule = <const Name extends string>(name: Name, library: string) =>
+  Extension.make(name, { load: library });
 
 // ---------------------------------------------------------------------------
 // crypto
@@ -95,12 +95,14 @@ const cryptoMembers = {
   encode: <X extends Data>(data: X, encoding: Encoding): Expr<string | null, TablesOf<X>> =>
     make(call("crypto_encode", [data, encoding]), Str),
   /** `crypto_decode(text, encoding)`: text back to bytes; NULL if it doesn't decode. */
-  decode: <X extends Text>(text: X, encoding: Encoding): Expr<Uint8Array | null, TablesOf<X>> =>
+  decode: <X extends TextArg>(text: X, encoding: Encoding): Expr<Uint8Array | null, TablesOf<X>> =>
     make(call("crypto_decode", [text, encoding]), Bytes),
 };
 
 /** Hashes (MD5, SHA-1/2, BLAKE3, xxHash) and encodings (base32/64/85, hex, url). */
-export const crypto = defineModule("sqlean_crypto", "crypto", cryptoMembers);
+export const crypto = defineModule("sqlean_crypto", "crypto");
+/** The functions of `crypto`. */
+export const Crypto = cryptoMembers;
 
 // ---------------------------------------------------------------------------
 // fuzzy
@@ -134,7 +136,9 @@ const fuzzyMembers = {
 };
 
 /** Fuzzy matching: edit distances and phonetic codes. */
-export const fuzzy = defineModule("sqlean_fuzzy", "fuzzy", fuzzyMembers);
+export const fuzzy = defineModule("sqlean_fuzzy", "fuzzy");
+/** The functions of `fuzzy`. */
+export const Fuzzy = fuzzyMembers;
 
 // ---------------------------------------------------------------------------
 // ipaddr
@@ -150,14 +154,16 @@ const ipaddrMembers = {
   /** `ip_network(ip)`: the network address, with its prefix length. */
   network: fn1<string>("ip_network", Str),
   /** `ip_contains(subnet, ip)`: the subnet contains the address. */
-  contains: <S extends Text, I extends Text>(
+  contains: <S extends TextArg, I extends TextArg>(
     subnet: S,
     ip: I,
   ): Predicate<TablesOf<S> | TablesOf<I>> => make(call("ip_contains", [subnet, ip]), Bool),
 };
 
 /** IP addresses and subnets (IPv4 and IPv6), as text. */
-export const ipaddr = defineModule("sqlean_ipaddr", "ipaddr", ipaddrMembers);
+export const ipaddr = defineModule("sqlean_ipaddr", "ipaddr");
+/** The functions of `ipaddr`. */
+export const Ipaddr = ipaddrMembers;
 
 // ---------------------------------------------------------------------------
 // math
@@ -175,7 +181,9 @@ const mathMembers = {
  * `math_round`. Loading it replaces SQLite's built-in math functions on
  * the connection.
  */
-export const math = defineModule("sqlean_math", "math", mathMembers);
+export const math = defineModule("sqlean_math", "math");
+/** The functions of `math`. */
+export const Math = mathMembers;
 
 // ---------------------------------------------------------------------------
 // regexp
@@ -183,25 +191,25 @@ export const math = defineModule("sqlean_math", "math", mathMembers);
 
 const regexpMembers = {
   /** `regexp_like(text, pattern)`: `text` matches the PCRE2 pattern (also `text REGEXP pattern`). */
-  like: <T extends Text, P extends Text>(
+  like: <T extends TextArg, P extends TextArg>(
     text: T,
     pattern: P,
   ): Predicate<TablesOf<T> | TablesOf<P>> => make(call("regexp_like", [text, pattern]), Bool),
   /** `regexp_substr(text, pattern)`: the first match. */
-  substr: <T extends Text, P extends Text>(
+  substr: <T extends TextArg, P extends TextArg>(
     text: T,
     pattern: P,
   ): Expr<string | null, TablesOf<T> | TablesOf<P>> =>
     make(call("regexp_substr", [text, pattern]), Str),
   /** `regexp_capture(text, pattern, group)`: a group of the first match (0, the default, is the whole match). */
-  capture: <T extends Text, P extends Text>(
+  capture: <T extends TextArg, P extends TextArg>(
     text: T,
     pattern: P,
     group = 0,
   ): Expr<string | null, TablesOf<T> | TablesOf<P>> =>
     make(call("regexp_capture", [text, pattern, group]), Str),
   /** `regexp_replace(text, pattern, replacement)`: every match replaced (`$1` refers to a group). */
-  replace: <T extends Text, P extends Text, R extends Text>(
+  replace: <T extends TextArg, P extends TextArg, R extends TextArg>(
     text: T,
     pattern: P,
     replacement: R,
@@ -210,7 +218,9 @@ const regexpMembers = {
 };
 
 /** PCRE2 regular expressions, and the `REGEXP` operator. */
-export const regexp = defineModule("sqlean_regexp", "regexp", regexpMembers);
+export const regexp = defineModule("sqlean_regexp", "regexp");
+/** The functions of `regexp`. */
+export const Regexp = regexpMembers;
 
 // ---------------------------------------------------------------------------
 // stats
@@ -259,7 +269,9 @@ const statsMembers = {
 };
 
 /** Statistics aggregates (median, percentiles, variance) and `stats_seq`. */
-export const stats = defineModule("sqlean_stats", "stats", statsMembers);
+export const stats = defineModule("sqlean_stats", "stats");
+/** The functions of `stats`. */
+export const Stats = statsMembers;
 
 // ---------------------------------------------------------------------------
 // text
@@ -270,64 +282,66 @@ type Tn<A extends ReadonlyArray<unknown>> = Expr<string | null, TablesOf<A[numbe
 
 const textMembers = {
   /** `text_substring(s, start, length)`: characters from `start` (from 1). */
-  substring: <S extends Text>(s: S, start: number, length?: number): T1<S> =>
+  substring: <S extends TextArg>(s: S, start: number, length?: number): T1<S> =>
     make(call("text_substring", length === undefined ? [s, start] : [s, start, length]), Str),
   /** `text_slice(s, start, end)`: characters `start` to `end` (exclusive; negative counts from the end). */
-  slice: <S extends Text>(s: S, start: number, end?: number): T1<S> =>
+  slice: <S extends TextArg>(s: S, start: number, end?: number): T1<S> =>
     make(call("text_slice", end === undefined ? [s, start] : [s, start, end]), Str),
   /** `text_left(s, n)`: the first `n` characters. */
-  left: <S extends Text>(s: S, n: number): T1<S> => make(call("text_left", [s, n]), Str),
+  left: <S extends TextArg>(s: S, n: number): T1<S> => make(call("text_left", [s, n]), Str),
   /** `text_right(s, n)`: the last `n` characters. */
-  right: <S extends Text>(s: S, n: number): T1<S> => make(call("text_right", [s, n]), Str),
+  right: <S extends TextArg>(s: S, n: number): T1<S> => make(call("text_right", [s, n]), Str),
   /** `text_index(s, other)`: where `other` first occurs (from 1), 0 if not at all. */
   index: fn2<number>("text_index", Int),
   /** `text_last_index(s, other)`: where `other` last occurs, 0 if not at all. */
   lastIndex: fn2<number>("text_last_index", Int),
   /** `text_contains(s, other)`. */
-  contains: <S extends Text, O extends Text>(
+  contains: <S extends TextArg, O extends TextArg>(
     s: S,
     other: O,
   ): Predicate<TablesOf<S> | TablesOf<O>> => make(call("text_contains", [s, other]), Bool),
   /** `text_has_prefix(s, prefix)`. */
-  hasPrefix: <S extends Text, O extends Text>(
+  hasPrefix: <S extends TextArg, O extends TextArg>(
     s: S,
     prefix: O,
   ): Predicate<TablesOf<S> | TablesOf<O>> => make(call("text_has_prefix", [s, prefix]), Bool),
   /** `text_has_suffix(s, suffix)`. */
-  hasSuffix: <S extends Text, O extends Text>(
+  hasSuffix: <S extends TextArg, O extends TextArg>(
     s: S,
     suffix: O,
   ): Predicate<TablesOf<S> | TablesOf<O>> => make(call("text_has_suffix", [s, suffix]), Bool),
   /** `text_count(s, other)`: how many times `other` occurs. */
   count: fn2<number>("text_count", Int),
   /** `text_like(pattern, s)`: a case-insensitive (Unicode) LIKE. */
-  like: <P extends Text, S extends Text>(pattern: P, s: S): Predicate<TablesOf<P> | TablesOf<S>> =>
-    make(call("text_like", [pattern, s]), Bool),
+  like: <P extends TextArg, S extends TextArg>(
+    pattern: P,
+    s: S,
+  ): Predicate<TablesOf<P> | TablesOf<S>> => make(call("text_like", [pattern, s]), Bool),
   /** `text_split(s, separator, n)`: the `n`th part (from 1; negative counts from the end). */
-  split: <S extends Text>(s: S, separator: string, n: number): T1<S> =>
+  split: <S extends TextArg>(s: S, separator: string, n: number): T1<S> =>
     make(call("text_split", [s, separator, n]), Str),
   /** `text_concat(...)`: the strings joined, NULLs skipped. */
-  concat: <const A extends ReadonlyArray<Text>>(...strings: A): Tn<A> =>
+  concat: <const A extends ReadonlyArray<TextArg>>(...strings: A): Tn<A> =>
     make(call("text_concat", strings), Str),
   /** `text_join(separator, ...)`: the strings joined with `separator`, NULLs skipped. */
-  join: <const A extends ReadonlyArray<Text>>(separator: string, ...strings: A): Tn<A> =>
+  join: <const A extends ReadonlyArray<TextArg>>(separator: string, ...strings: A): Tn<A> =>
     make(call("text_join", [separator, ...strings]), Str),
   /** `text_repeat(s, n)`. */
-  repeat: <S extends Text>(s: S, n: number): T1<S> => make(call("text_repeat", [s, n]), Str),
+  repeat: <S extends TextArg>(s: S, n: number): T1<S> => make(call("text_repeat", [s, n]), Str),
   /** `text_ltrim(s, chars)`: without leading `chars` (spaces by default). */
-  ltrim: <S extends Text>(s: S, chars?: string): T1<S> =>
+  ltrim: <S extends TextArg>(s: S, chars?: string): T1<S> =>
     make(call("text_ltrim", chars === undefined ? [s] : [s, chars]), Str),
   /** `text_rtrim(s, chars)`: without trailing `chars`. */
-  rtrim: <S extends Text>(s: S, chars?: string): T1<S> =>
+  rtrim: <S extends TextArg>(s: S, chars?: string): T1<S> =>
     make(call("text_rtrim", chars === undefined ? [s] : [s, chars]), Str),
   /** `text_trim(s, chars)`: without leading and trailing `chars`. */
-  trim: <S extends Text>(s: S, chars?: string): T1<S> =>
+  trim: <S extends TextArg>(s: S, chars?: string): T1<S> =>
     make(call("text_trim", chars === undefined ? [s] : [s, chars]), Str),
   /** `text_lpad(s, length, fill)`: padded on the left to `length` characters. */
-  lpad: <S extends Text>(s: S, length: number, fill?: string): T1<S> =>
+  lpad: <S extends TextArg>(s: S, length: number, fill?: string): T1<S> =>
     make(call("text_lpad", fill === undefined ? [s, length] : [s, length, fill]), Str),
   /** `text_rpad(s, length, fill)`: padded on the right to `length` characters. */
-  rpad: <S extends Text>(s: S, length: number, fill?: string): T1<S> =>
+  rpad: <S extends TextArg>(s: S, length: number, fill?: string): T1<S> =>
     make(call("text_rpad", fill === undefined ? [s, length] : [s, length, fill]), Str),
   /** `text_upper(s)`: upper case (Unicode). */
   upper: fn1<string>("text_upper", Str),
@@ -338,7 +352,7 @@ const textMembers = {
   /** `text_casefold(s)`: case-folded, for case-insensitive comparison. */
   casefold: fn1<string>("text_casefold", Str),
   /** `text_replace(s, old, new, count)`: occurrences of `old` replaced (all, or the first `count`). */
-  replace: <S extends Text>(s: S, old: string, replacement: string, count?: number): T1<S> =>
+  replace: <S extends TextArg>(s: S, old: string, replacement: string, count?: number): T1<S> =>
     make(
       call(
         "text_replace",
@@ -347,7 +361,7 @@ const textMembers = {
       Str,
     ),
   /** `text_translate(s, from, to)`: each character of `from` replaced by the one at its position in `to`. */
-  translate: <S extends Text>(s: S, from: string, to: string): T1<S> =>
+  translate: <S extends TextArg>(s: S, from: string, to: string): T1<S> =>
     make(call("text_translate", [s, from, to]), Str),
   /** `text_reverse(s)`. */
   reverse: fn1<string>("text_reverse", Str),
@@ -360,7 +374,9 @@ const textMembers = {
 };
 
 /** Unicode-aware string functions, and the `text_nocase` collation. */
-export const text = defineModule("sqlean_text", "text", textMembers);
+export const text = defineModule("sqlean_text", "text");
+/** The functions of `text`. */
+export const Text = textMembers;
 
 // ---------------------------------------------------------------------------
 // time
@@ -442,11 +458,13 @@ const timeMembers = {
   fmtIso: <T extends TimeArg>(t: T, offsetSec?: number): Expr<string | null, TablesOf<T>> =>
     make(call("time_fmt_iso", offsetSec === undefined ? [t] : [t, offsetSec]), Str),
   /** `time_parse(s)`: a time from ISO 8601 text. */
-  parse: <S extends Text>(s: S): TimeResult<S> => asTime(call("time_parse", [s])),
+  parse: <S extends TextArg>(s: S): TimeResult<S> => asTime(call("time_parse", [s])),
 };
 
 /** High-precision dates and times (as 13-byte values) and durations (in nanoseconds). */
-export const time = defineModule("sqlean_time", "time", timeMembers);
+export const time = defineModule("sqlean_time", "time");
+/** The functions of `time`. */
+export const Time = timeMembers;
 
 // ---------------------------------------------------------------------------
 // uuid
@@ -466,31 +484,20 @@ const uuidMembers = {
 };
 
 /** UUIDs: version 4 and 7, as text or bytes. */
-export const uuid = defineModule("sqlean_uuid", "uuid", uuidMembers);
+export const uuid = defineModule("sqlean_uuid", "uuid");
+/** The functions of `uuid`. */
+export const Uuid = uuidMembers;
 
 // ---------------------------------------------------------------------------
 // The rest, and the bundle
 // ---------------------------------------------------------------------------
 
 /** `define(name, body)` user-defined functions, `eval(sql)` and `define` table-valued functions. */
-export const define = defineModule("sqlean_define", "define", {});
+export const define = defineModule("sqlean_define", "define");
 /** File I/O: `fileio_read`, `fileio_write`, `fileio_ls`... */
-export const fileio = defineModule("sqlean_fileio", "fileio", {});
+export const fileio = defineModule("sqlean_fileio", "fileio");
 /** The `vsv` virtual table, over CSV and other separated-values files. */
-export const vsv = defineModule("sqlean_vsv", "vsv", {});
-
-/** What the bundle brings: each module's functions. */
-export interface Members {
-  readonly crypto: typeof cryptoMembers;
-  readonly fuzzy: typeof fuzzyMembers;
-  readonly ipaddr: typeof ipaddrMembers;
-  readonly math: typeof mathMembers;
-  readonly regexp: typeof regexpMembers;
-  readonly stats: typeof statsMembers;
-  readonly text: typeof textMembers;
-  readonly time: typeof timeMembers;
-  readonly uuid: typeof uuidMembers;
-}
+export const vsv = defineModule("sqlean_vsv", "vsv");
 
 type ModuleName =
   | "sqlean_crypto"
@@ -511,18 +518,5 @@ type ModuleName =
  * each module, so `Table.requires(users, Sqlean.regexp)` is satisfied by
  * declaring the bundle.
  */
-export const extension: Extension.Extension<"sqlean", never, Members> &
-  Requirement.Provides<ModuleName> = Extension.make("sqlean", {
-  load: "sqlean",
-  members: (): Members => ({
-    crypto: cryptoMembers,
-    fuzzy: fuzzyMembers,
-    ipaddr: ipaddrMembers,
-    math: mathMembers,
-    regexp: regexpMembers,
-    stats: statsMembers,
-    text: textMembers,
-    time: timeMembers,
-    uuid: uuidMembers,
-  }),
-}) as never;
+export const extension: Extension.Extension<"sqlean"> & Requirement.Provides<ModuleName> =
+  Extension.make("sqlean", { load: "sqlean" }) as never;

@@ -3,8 +3,7 @@
  * into SQLite (`node:sqlite`, D1, libSQL). An R*Tree table is an integer id,
  * a min/max column pair per dimension, and any auxiliary columns:
  *
- *     const rtree = Rtree.extension
- *     const placesIndex = rtree.table(
+ *     const placesIndex = Rtree.table(
  *       "places_index",
  *       {
  *         id: Column.integer().autoIncrement(),
@@ -14,10 +13,10 @@
  *       },
  *       { auxiliary: ["name"] },
  *     )
- *     const app = Database.make("app", rtree, placesIndex)
+ *     const app = Database.make("app", Rtree.extension, placesIndex)
  *
  *     db.select().from(placesIndex)
- *       .where(rtree.overlaps(placesIndex, { minX: 0, maxX: 10, minY: 0, maxY: 10 }))
+ *       .where(Rtree.overlaps(placesIndex, { minX: 0, maxX: 10, minY: 0, maxY: 10 }))
  *
  * The coordinate columns are the columns after the first one that aren't
  * auxiliary, in order: min, max, min, max...
@@ -112,19 +111,8 @@ export const contains = <T extends Table.AnyTable>(
 ): Predicate<Table.Name<T>> =>
   and(...pairs(table, box).flatMap(([min, max, lo, hi]) => [lte(min, lo), gte(max, hi)])) as never;
 
-/** What `Rtree.extension` brings: its tables and predicates. */
-export interface Members {
-  /** An R*Tree virtual table. See `TableOptions`. */
-  readonly table: TableFn;
-  readonly overlaps: typeof overlaps;
-  readonly within: typeof within;
-  readonly contains: typeof contains;
-}
-
 /** R*Tree, compiled into SQLite. Declare it in a database with R*Tree tables. */
-export const extension: Extension.Extension<"rtree", never, Members> = Extension.make("rtree", {
-  members: (extension): Members => ({ table: tableOf(extension), overlaps, within, contains }),
-});
+export const extension: Extension.Extension<"rtree"> = Extension.make("rtree");
 
-/** `Rtree.extension.table`. */
-export const table: TableFn = extension.table;
+/** An R*Tree virtual table. See `TableOptions`. */
+export const table: TableFn = tableOf(extension);

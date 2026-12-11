@@ -41,10 +41,7 @@ export interface Load {
   readonly entryPoint?: string | undefined;
 }
 
-export interface ExtensionOptions<
-  Requires extends Extension<string, any> = never,
-  Members = unknown,
-> {
+export interface ExtensionOptions<Requires extends Extension<string, any> = never> {
   /**
    * How to load the extension: its library's path, or a function that finds
    * it (an npm package's `getLoadablePath`), called when the extension is
@@ -53,25 +50,14 @@ export interface ExtensionOptions<
   readonly load?: string | Load | (() => string | Load) | undefined;
   /** Extensions this one needs. A database that declares it must declare them, and they load first. */
   readonly requires?: ReadonlyArray<Requires>;
-  /**
-   * The tables, columns and functions the extension brings, as members of
-   * the extension value itself (`Fts5.extension.table(...)`). Called with
-   * the extension, so its tables depend on it; `with` calls it again.
-   */
-  readonly members?: (extension: Extension<any, any>) => Members;
 }
 
 /**
- * An extension: a schema object that provides its name as a requirement,
- * plus the members it was made with (its tables, columns and functions).
+ * An extension: a schema object that provides its name as a requirement.
+ * Its functions, tables and column types are not members of this value:
+ * they live in the extension's module (`Fts5.match`, `SqliteVec.knn`).
  */
-export type Extension<
-  Name extends string = string,
-  Deps extends string = never,
-  Members = unknown,
-> = ExtensionBase<Name, Deps, Members> & Members;
-
-export interface ExtensionBase<Name extends string, Deps extends string, Members>
+export interface Extension<Name extends string = string, Deps extends string = never>
   extends SchemaObject.SchemaObject, Requirement.Provides<Name>, Requirement.Requires<Deps> {
   readonly name: Name;
   /** The extensions it needs (see `ExtensionOptions.requires`). */
@@ -84,11 +70,11 @@ export interface ExtensionBase<Name extends string, Deps extends string, Members
    * The same extension, loaded from another library:
    * `SqliteVec.extension.with({ path: "/opt/sqlite/vec0" })`.
    */
-  readonly with: (load: string | Load | (() => string | Load)) => Extension<Name, Deps, Members>;
+  readonly with: (load: string | Load | (() => string | Load)) => Extension<Name, Deps>;
 }
 
 /** Any extension. */
-export type AnyExtension = Extension<string, any, unknown>;
+export type AnyExtension = Extension<string, any>;
 
 export const TypeId: unique symbol = Symbol.for("effect-orm/sqlite/Extension");
 
@@ -106,16 +92,12 @@ const resolve = (load: ExtensionOptions["load"]): Load | undefined => {
  * extension is taken to be compiled into SQLite. For the well-known ones,
  * import a typed value instead (`Extensions`, `Fts5.extension`...).
  */
-export const make = <
-  const Name extends string,
-  Requires extends Extension<string, any> = never,
-  Members = unknown,
->(
+export const make = <const Name extends string, Requires extends Extension<string, any> = never>(
   name: Name,
-  options: ExtensionOptions<Requires, Members> = {},
-): Extension<Name, Requires["name"], Members> => {
+  options: ExtensionOptions<Requires> = {},
+): Extension<Name, Requires["name"]> => {
   const requires = options.requires ?? [];
-  const extension = SchemaObject.make(
+  return SchemaObject.make(
     {
       kind: "extension",
       name,
@@ -131,9 +113,7 @@ export const make = <
       library: () => resolve(options.load),
       with: (load: string | Load | (() => string | Load)) => make(name, { ...options, load }),
     },
-  ) as unknown as Extension<Name, Requires["name"], Members>;
-  if (options.members) Object.assign(extension, options.members(extension));
-  return extension;
+  ) as unknown as Extension<Name, Requires["name"]>;
 };
 
 /**

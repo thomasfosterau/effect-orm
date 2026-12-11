@@ -20,8 +20,7 @@ const run = <A, E>(
 ) => Effect.runPromise(effect.pipe(Effect.provide(layer({ filename: ":memory:", extensions }))));
 
 describe("R*Tree", () => {
-  const rtree = Rtree.extension;
-  const boxes = rtree.table(
+  const boxes = Rtree.table(
     "boxes",
     {
       id: Column.integer().autoIncrement(),
@@ -33,7 +32,7 @@ describe("R*Tree", () => {
     },
     { auxiliary: ["label"] },
   );
-  const app = Database.make("app", rtree, boxes);
+  const app = Database.make("app", Rtree.extension, boxes);
 
   it("creates the table and queries boxes", () =>
     run(
@@ -51,18 +50,18 @@ describe("R*Tree", () => {
         const hit = yield* db
           .select({ label: boxes.label })
           .from(boxes)
-          .where(rtree.overlaps(boxes, { minX: 1, maxX: 6, minY: 1, maxY: 6 }))
+          .where(Rtree.overlaps(boxes, { minX: 1, maxX: 6, minY: 1, maxY: 6 }))
           .orderBy(boxes.id);
         expect(hit).toEqual([{ label: "small" }, { label: "big" }]);
         const inside = yield* db
           .select({ label: boxes.label })
           .from(boxes)
-          .where(rtree.within(boxes, { minX: -1, maxX: 3, minY: -1, maxY: 3 }));
+          .where(Rtree.within(boxes, { minX: -1, maxX: 3, minY: -1, maxY: 3 }));
         expect(inside).toEqual([{ label: "small" }]);
         const around = yield* db
           .select({ label: boxes.label })
           .from(boxes)
-          .where(rtree.contains(boxes, { minX: 6, maxX: 7, minY: 6, maxY: 7 }));
+          .where(Rtree.contains(boxes, { minX: 6, maxX: 7, minY: 6, maxY: 7 }));
         expect(around).toEqual([{ label: "big" }]);
       }),
     ));
@@ -73,7 +72,7 @@ describe("R*Tree", () => {
         yield* Migrator.apply(app);
         const db = yield* Client.make(app);
         yield* db.insert(boxes).values({ id: 3, minX: 0, maxX: 1, minY: 0, maxY: 1, label: "x" });
-        const boxes2 = rtree.table(
+        const boxes2 = Rtree.table(
           "boxes",
           {
             id: Column.integer().autoIncrement(),
@@ -86,7 +85,7 @@ describe("R*Tree", () => {
           },
           { auxiliary: ["label", "color"] },
         );
-        const app2 = Database.make("app", rtree, boxes2);
+        const app2 = Database.make("app", Rtree.extension, boxes2);
         yield* Migrator.apply(app2);
         const db2 = yield* Client.make(app2);
         expect(
@@ -98,16 +97,15 @@ describe("R*Tree", () => {
     ));
 
   it("checks its columns", () => {
-    expect(() => rtree.table("bad", { id: Column.integer(), x: Column.real() })).toThrow(
+    expect(() => Rtree.table("bad", { id: Column.integer(), x: Column.real() })).toThrow(
       /min\/max column pairs/,
     );
   });
 });
 
 describe("Geopoly", () => {
-  const geopoly = Geopoly.extension;
-  const zones = geopoly.table("zones", { name: Column.text() });
-  const app = Database.make("app", geopoly, zones);
+  const zones = Geopoly.table("zones", { name: Column.text() });
+  const app = Database.make("app", Geopoly.extension, zones);
 
   it("stores and queries polygons", () =>
     run(
@@ -134,9 +132,9 @@ describe("Geopoly", () => {
           },
         ]);
         const rows = yield* db
-          .select({ name: zones.name, shape: zones.shape, area: geopoly.area(zones.shape) })
+          .select({ name: zones.name, shape: zones.shape, area: Geopoly.area(zones.shape) })
           .from(zones)
-          .where(geopoly.containsPoint(zones.shape, 5, 5));
+          .where(Geopoly.containsPoint(zones.shape, 5, 5));
         expect(rows).toEqual([
           {
             name: "square",
@@ -151,10 +149,10 @@ describe("Geopoly", () => {
           },
         ]);
         const overlapping = yield* db
-          .select({ name: zones.name, box: geopoly.bbox(zones.shape) })
+          .select({ name: zones.name, box: Geopoly.bbox(zones.shape) })
           .from(zones)
           .where(
-            geopoly.overlap(zones.shape, [
+            Geopoly.overlap(zones.shape, [
               [9, 9],
               [12, 9],
               [12, 12],
@@ -163,8 +161,8 @@ describe("Geopoly", () => {
         expect(overlapping.map((r) => r.name)).toEqual(["square"]);
         const [hex] = yield* db
           .select({
-            p: geopoly.regular(0, 0, 1, 6),
-            svg: geopoly.svg(
+            p: Geopoly.regular(0, 0, 1, 6),
+            svg: Geopoly.svg(
               [
                 [0, 0],
                 [1, 0],
@@ -177,7 +175,7 @@ describe("Geopoly", () => {
           .limit(1);
         expect(hex!.p).toHaveLength(7);
         expect(hex!.svg).toContain("<polyline");
-        const [group] = yield* db.select({ box: geopoly.groupBbox(zones.shape) }).from(zones);
+        const [group] = yield* db.select({ box: Geopoly.groupBbox(zones.shape) }).from(zones);
         expect(group!.box![0]).toEqual([0, 0]);
       }),
     ));
@@ -187,9 +185,8 @@ describe("math functions", () => {
   it("are typed calls", () =>
     run(
       Effect.gen(function* () {
-        const m = MathFunctions.extension;
         const t = Table.make("nums", { x: Column.real(), y: Column.real().nullable() });
-        const app = Database.make("app", m, t);
+        const app = Database.make("app", MathFunctions.extension, t);
         yield* Migrator.apply(app);
         const db = yield* Client.make(app);
         yield* db.insert(t).values([
@@ -198,12 +195,12 @@ describe("math functions", () => {
         ]);
         const rows = yield* db
           .select({
-            sqrt: m.sqrt(t.x),
-            pow: m.pow(t.x, 2),
-            floor: m.floor(m.pi()),
-            atan2: m.atan2(1, 1),
-            y: m.ceil(t.y),
-            log: m.log(2, 8),
+            sqrt: MathFunctions.sqrt(t.x),
+            pow: MathFunctions.pow(t.x, 2),
+            floor: MathFunctions.floor(MathFunctions.pi()),
+            atan2: MathFunctions.atan2(1, 1),
+            y: MathFunctions.ceil(t.y),
+            log: MathFunctions.log(2, 8),
           })
           .from(t)
           .orderBy(t.x);
@@ -216,12 +213,11 @@ describe("math functions", () => {
 });
 
 describe("sqlite-vec", () => {
-  const vec = SqliteVec.extension;
-  const items = vec.table(
+  const items = SqliteVec.table(
     "items",
     {
       id: Column.integer().primaryKey(),
-      embedding: vec.float32(3),
+      embedding: SqliteVec.float32(3),
       kind: Column.text(),
       note: Column.text().nullable(),
     },
@@ -229,9 +225,9 @@ describe("sqlite-vec", () => {
   );
   const plain = Table.make("plain", {
     id: Column.integer().autoIncrement(),
-    v: vec.float32(3),
+    v: SqliteVec.float32(3),
   });
-  const app = Database.make("app", vec, items, plain);
+  const app = Database.make("app", SqliteVec.extension, items, plain);
 
   it("loads the extension with the layer, and runs KNN queries", () =>
     run(
@@ -248,29 +244,29 @@ describe("sqlite-vec", () => {
           { id: 3, embedding: [0.9, 0.1, 0], kind: "b" },
         ]);
         const near = yield* db
-          .select({ id: items.id, distance: vec.distance(items), embedding: items.embedding })
+          .select({ id: items.id, distance: SqliteVec.distance(items), embedding: items.embedding })
           .from(items)
-          .where(vec.knn(items.embedding, [1, 0, 0], 2))
-          .orderBy(vec.distance(items));
+          .where(SqliteVec.knn(items.embedding, [1, 0, 0], 2))
+          .orderBy(SqliteVec.distance(items));
         expect(near.map((r) => r.id)).toEqual([1, 3]);
         expect(near[0]!.embedding).toEqual([1, 0, 0]);
         const filtered = yield* db
           .select({ id: items.id })
           .from(items)
-          .where(and(vec.knn(items.embedding, [1, 0, 0], 2), eq(items.kind, "a")))
-          .orderBy(vec.distance(items));
+          .where(and(SqliteVec.knn(items.embedding, [1, 0, 0], 2), eq(items.kind, "a")))
+          .orderBy(SqliteVec.distance(items));
         expect(filtered.map((r) => r.id)).toEqual([1, 2]);
 
         yield* db.insert(plain).values({ v: [3, 4, 0] });
         const [row] = yield* db
           .select({
             v: plain.v,
-            l2: vec.distanceL2(plain.v, [0, 0, 0]),
-            n: vec.normalize(plain.v),
-            len: vec.length(plain.v),
-            json: vec.toJson(plain.v),
-            type: vec.type(plain.v),
-            version: vec.version(),
+            l2: SqliteVec.distanceL2(plain.v, [0, 0, 0]),
+            n: SqliteVec.normalize(plain.v),
+            len: SqliteVec.length(plain.v),
+            json: SqliteVec.toJson(plain.v),
+            type: SqliteVec.type(plain.v),
+            version: SqliteVec.version(),
           })
           .from(plain);
         expect(row).toMatchObject({
@@ -289,12 +285,12 @@ describe("sqlite-vec", () => {
   it("keeps rowids, partitions and integer metadata", () =>
     run(
       Effect.gen(function* () {
-        const chunks = vec.table(
+        const chunks = SqliteVec.table(
           "chunks",
-          { userId: Column.integer(), page: Column.integer(), embedding: vec.float32(2) },
+          { userId: Column.integer(), page: Column.integer(), embedding: SqliteVec.float32(2) },
           { partitionKeys: ["userId"] },
         );
-        const app2 = Database.make("app", vec, chunks);
+        const app2 = Database.make("app", SqliteVec.extension, chunks);
         yield* Migrator.apply(app2);
         const db = yield* Client.make(app2);
         yield* db.insert(chunks).values([
@@ -306,11 +302,15 @@ describe("sqlite-vec", () => {
           .select({ id: chunks.rowid, page: chunks.page })
           .from(chunks)
           .where(
-            and(vec.knn(chunks.embedding, [1, 0.1], 5), eq(chunks.userId, 1), eq(chunks.page, 2)),
+            and(
+              SqliteVec.knn(chunks.embedding, [1, 0.1], 5),
+              eq(chunks.userId, 1),
+              eq(chunks.page, 2),
+            ),
           );
         expect(rows).toEqual([{ id: 2, page: 2 }]);
       }),
-      [vec],
+      [SqliteVec.extension],
     ));
 
   it("is loaded by the migrator", () =>
@@ -349,6 +349,16 @@ describe("Extension", () => {
     // @ts-expect-error the database doesn't declare R*Tree
     Database.make("app", boxes);
     Database.make("app", Rtree.extension, boxes);
+    const embeddings = Table.make("embeddings", {
+      id: Column.integer().autoIncrement(),
+      v: Column.vector(3),
+      zone: Column.polygon(),
+    });
+    // @ts-expect-error needs sqlite-vec and geopoly
+    Database.make("app", embeddings);
+    // @ts-expect-error still needs geopoly
+    Database.make("app", SqliteVec.extension, embeddings);
+    Database.make("app", SqliteVec.extension, Geopoly.extension, embeddings);
     const c = Extension.make("c", { requires: [Rtree.extension] });
     // @ts-expect-error c needs rtree
     Database.make("app", c);

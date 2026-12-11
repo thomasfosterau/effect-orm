@@ -2,14 +2,13 @@
  * Geopoly: polygons in a plane, indexed by an R*Tree. Compiled into
  * `node:sqlite` (`SQLITE_ENABLE_GEOPOLY`); not every SQLite build has it.
  *
- *     const geopoly = Geopoly.extension
- *     const zones = geopoly.table("zones", { name: Column.text() })
- *     const app = Database.make("app", geopoly, zones)
+ *     const zones = Geopoly.table("zones", { name: Column.text() })
+ *     const app = Database.make("app", Geopoly.extension, zones)
  *
  *     db.insert(zones).values({ name: "a", shape: [[0, 0], [10, 0], [10, 10], [0, 10]] })
- *     db.select({ name: zones.name, area: geopoly.area(zones.shape) })
+ *     db.select({ name: zones.name, area: Geopoly.area(zones.shape) })
  *       .from(zones)
- *       .where(geopoly.containsPoint(zones.shape, 5, 5))
+ *       .where(Geopoly.containsPoint(zones.shape, 5, 5))
  *
  * A Geopoly table's `shape` column (`_shape` in SQL) holds the polygon,
  * decoded as its vertices, counter-clockwise. Its other columns are
@@ -18,8 +17,12 @@
  */
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
-import type { Table } from "@thomasfosterau/effect-orm";
-import { type AnyColumnBuilder, custom } from "@thomasfosterau/effect-orm/Column";
+import type { Requirement, Table } from "@thomasfosterau/effect-orm";
+import {
+  type AnyColumnBuilder,
+  type ColumnBuilder,
+  custom,
+} from "@thomasfosterau/effect-orm/Column";
 import { Dialect } from "@thomasfosterau/effect-orm";
 import {
   type Aggregate,
@@ -75,7 +78,7 @@ const operand = (p: Operand) =>
   isExpr(p) ? p.node : param(JSON.stringify(close(p)), Schema.String);
 
 /** A polygon result: Geopoly's binary form, selected as JSON so it decodes to vertices. */
-const polygon = <T, L extends string>(node: ReturnType<typeof call>): Expr<T, L> => ({
+const polygonResult = <T, L extends string>(node: ReturnType<typeof call>): Expr<T, L> => ({
   ...make<T, L>(node, Json),
   selectNode: raw("geopoly_json(", node, ")"),
 });
@@ -150,15 +153,18 @@ export const containsPoint = <P extends Operand, X extends Num, Y extends Num>(
 
 /** `geopoly_bbox(p)`: the polygon's bounding box, as a polygon. */
 export const bbox = <P extends Operand>(p: P): Expr<Polygon | null, TablesOf<P>> =>
-  polygon(raw("geopoly_bbox(", operand(p), ")"));
+  polygonResult(raw("geopoly_bbox(", operand(p), ")"));
 
 /** `geopoly_group_bbox(p)`: the bounding box of every polygon in the group. */
 export const groupBbox = <P extends Operand>(p: P): Aggregate<Polygon | null, TablesOf<P>> =>
-  ({ ...polygon(raw("geopoly_group_bbox(", operand(p), ")")), propagatesNull: false }) as never;
+  ({
+    ...polygonResult(raw("geopoly_group_bbox(", operand(p), ")")),
+    propagatesNull: false,
+  }) as never;
 
 /** `geopoly_ccw(p)`: the polygon with its vertices counter-clockwise. */
 export const ccw = <P extends Operand>(p: P): Expr<Polygon | null, TablesOf<P>> =>
-  polygon(raw("geopoly_ccw(", operand(p), ")"));
+  polygonResult(raw("geopoly_ccw(", operand(p), ")"));
 
 /**
  * `geopoly_xform(p, a, b, c, d, e, f)`: the affine transform
@@ -173,7 +179,7 @@ export const xform = <P extends Operand>(
   e: number,
   f: number,
 ): Expr<Polygon | null, TablesOf<P>> =>
-  polygon(raw("geopoly_xform(", operand(p), ", ", list([a, b, c, d, e, f]), ")"));
+  polygonResult(raw("geopoly_xform(", operand(p), ", ", list([a, b, c, d, e, f]), ")"));
 
 /** `geopoly_regular(x, y, r, n)`: a regular polygon of `n` sides (3 to 1000) about (x, y). */
 export const regular = <X extends Num, Y extends Num, R extends Num>(
@@ -184,7 +190,7 @@ export const regular = <X extends Num, Y extends Num, R extends Num>(
 ): Expr<
   NullIf<TypeOf<X> | TypeOf<Y> | TypeOf<R>, Polygon>,
   TablesOf<X> | TablesOf<Y> | TablesOf<R>
-> => polygon(call("geopoly_regular", [x, y, radius, sides]));
+> => polygonResult(call("geopoly_regular", [x, y, radius, sides]));
 
 /** `geopoly_svg(p, ...attributes)`: an SVG `<polyline>` of the polygon. */
 export const svg = <P extends Operand>(
@@ -205,38 +211,15 @@ export const svg = <P extends Operand>(
 // The extension
 // ---------------------------------------------------------------------------
 
-/** What `Geopoly.extension` brings: its tables and functions. */
-export interface Members {
-  /** A Geopoly virtual table, with its auxiliary columns. */
-  readonly table: TableFn;
-  readonly overlap: typeof overlap;
-  readonly within: typeof within;
-  readonly area: typeof area;
-  readonly containsPoint: typeof containsPoint;
-  readonly bbox: typeof bbox;
-  readonly groupBbox: typeof groupBbox;
-  readonly ccw: typeof ccw;
-  readonly xform: typeof xform;
-  readonly regular: typeof regular;
-  readonly svg: typeof svg;
-}
-
 /** Geopoly, compiled into SQLite. Declare it in a database with Geopoly tables. */
-export const extension: Extension.Extension<"geopoly", never, Members> = Extension.make("geopoly", {
-  members: (extension): Members => ({
-    table: tableOf(extension),
-    overlap,
-    within,
-    area,
-    containsPoint,
-    bbox,
-    groupBbox,
-    ccw,
-    xform,
-    regular,
-    svg,
-  }),
-});
+export const extension: Extension.Extension<"geopoly"> = Extension.make("geopoly");
 
-/** `Geopoly.extension.table`. */
-export const table: TableFn = extension.table;
+/** A Geopoly virtual table, with its auxiliary columns (and `rowid` and `shape`). */
+export const table: TableFn = tableOf(extension);
+
+/**
+ * A polygon column of an ordinary table, stored as Geopoly's JSON text, for
+ * the functions of this module. It requires `Geopoly.extension`.
+ */
+export const polygon = (): ColumnBuilder<Requirement.With<typeof PolygonFromJson, "geopoly">> =>
+  custom("TEXT", PolygonFromJson, { dependsOn: [extension] }) as never;

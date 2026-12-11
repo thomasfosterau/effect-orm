@@ -96,41 +96,5 @@ export const tanh: Total = total("tanh");
 /** `trunc(x)`: `x` without its fractional part, toward zero. */
 export const trunc: Total = total("trunc");
 
-const functions = {
-  acos,
-  acosh,
-  asin,
-  asinh,
-  atan,
-  atan2,
-  atanh,
-  ceil,
-  cos,
-  cosh,
-  degrees,
-  exp,
-  floor,
-  ln,
-  log10,
-  log2,
-  log,
-  mod,
-  pi,
-  pow,
-  radians,
-  sin,
-  sinh,
-  sqrt,
-  tan,
-  tanh,
-  trunc,
-};
-
-/** What `MathFunctions.extension` brings: the functions of this module. */
-export type Members = typeof functions;
-
-/** The math functions, compiled into SQLite, with the functions as members. */
-export const extension: Extension.Extension<"math_functions", never, Members> = Extension.make(
-  "math_functions",
-  { members: () => functions },
-);
+/** The math functions, compiled into SQLite. Declare it to record that a database relies on them. */
+export const extension: Extension.Extension<"math_functions"> = Extension.make("math_functions");

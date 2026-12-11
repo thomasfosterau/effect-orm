@@ -4,14 +4,13 @@
  * (`ext/misc/spellfix.c`), loaded as the `spellfix` library from the
  * system's library path or from `Spellfix1.extension.with(path)`.
  *
- *     const spellfix = Spellfix1.extension
- *     const vocabulary = spellfix.table("vocabulary")
- *     const app = Database.make("app", spellfix, vocabulary)
+ *     const vocabulary = Spellfix1.table("vocabulary")
+ *     const app = Database.make("app", Spellfix1.extension, vocabulary)
  *
  *     db.insert(vocabulary).values([{ word: "kennel" }, { word: "kernel" }])
  *     db.select({ word: vocabulary.word, distance: vocabulary.distance })
  *       .from(vocabulary)
- *       .where(spellfix.match(vocabulary, "kernal", { top: 5 }))
+ *       .where(Spellfix1.match(vocabulary, "kernal", { top: 5 }))
  */
 import * as Schema from "effect/Schema";
 import { Table } from "@thomasfosterau/effect-orm";
@@ -121,32 +120,10 @@ export const translit = <X extends Text>(x: X): Expr<string | null, TablesOf<X>>
 export const scriptcode = <X extends Text>(x: X): Expr<number | null, TablesOf<X>> =>
   make(call("spellfix1_scriptcode", [x]), Schema.NullOr(SqlInt));
 
-/** What `Spellfix1.extension` brings: its table and functions. */
-export interface Members {
-  /** A spellfix1 virtual table: a vocabulary to suggest words from. */
-  readonly table: TableFn;
-  readonly match: typeof match;
-  readonly editdist3: typeof editdist3;
-  readonly phonehash: typeof phonehash;
-  readonly translit: typeof translit;
-  readonly scriptcode: typeof scriptcode;
-}
-
 /** spellfix1, loaded as the `spellfix` library. */
-export const extension: Extension.Extension<"spellfix1", never, Members> = Extension.make(
-  "spellfix1",
-  {
-    load: "spellfix",
-    members: (extension): Members => ({
-      table: tableOf(extension),
-      match,
-      editdist3,
-      phonehash,
-      translit,
-      scriptcode,
-    }),
-  },
-);
+export const extension: Extension.Extension<"spellfix1"> = Extension.make("spellfix1", {
+  load: "spellfix",
+});
 
-/** `Spellfix1.extension.table`. */
-export const table: TableFn = extension.table;
+/** A spellfix1 virtual table: a vocabulary to suggest words from. */
+export const table: TableFn = tableOf(extension);

@@ -4,17 +4,16 @@
  * the extension loads nothing; declare it so the database records that it
  * relies on it.
  *
- *     const fts5 = Fts5.extension
- *     const postsSearch = fts5.table("posts_search", {
+ *     const postsSearch = Fts5.table("posts_search", {
  *       title: Column.text(),
  *       body: Column.text(),
  *     }, { content: posts, tokenize: "porter unicode61" })
- *     const app = Database.make("app", fts5, posts, postsSearch)
+ *     const app = Database.make("app", Fts5.extension, posts, postsSearch)
  *
- *     db.select({ id: postsSearch.rowid, title: fts5.highlight(postsSearch, postsSearch.title, "<b>", "</b>") })
+ *     db.select({ id: postsSearch.rowid, title: Fts5.highlight(postsSearch, postsSearch.title, "<b>", "</b>") })
  *       .from(postsSearch)
- *       .where(fts5.match(postsSearch, Fts5.terms(input)))
- *       .orderBy(fts5.rank(postsSearch))
+ *       .where(Fts5.match(postsSearch, Fts5.terms(input)))
+ *       .orderBy(Fts5.rank(postsSearch))
  *
  * A table with `content` indexes another table (an "external content"
  * table): its columns are that table's, by SQL name, and its `rowid` is that
@@ -318,32 +317,8 @@ export const terms = (text: string, options?: { readonly prefix?: boolean }): st
 // The extension
 // ---------------------------------------------------------------------------
 
-/** What `Fts5.extension` brings: its tables and functions. */
-export interface Members {
-  /** An FTS5 virtual table. See `TableOptions`. */
-  readonly table: TableFn;
-  readonly match: typeof match;
-  readonly rank: typeof rank;
-  readonly bm25: typeof bm25;
-  readonly highlight: typeof highlight;
-  readonly snippet: typeof snippet;
-  readonly phrase: typeof phrase;
-  readonly terms: typeof terms;
-}
-
 /** FTS5, compiled into SQLite. Declare it in a database with FTS5 tables. */
-export const extension: Extension.Extension<"fts5", never, Members> = Extension.make("fts5", {
-  members: (extension): Members => ({
-    table: tableOf(extension),
-    match,
-    rank,
-    bm25,
-    highlight,
-    snippet,
-    phrase,
-    terms,
-  }),
-});
+export const extension: Extension.Extension<"fts5"> = Extension.make("fts5");
 
-/** `Fts5.extension.table`. */
-export const table: TableFn = extension.table;
+/** An FTS5 virtual table. See `TableOptions`. */
+export const table: TableFn = tableOf(extension);

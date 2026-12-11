@@ -672,14 +672,13 @@ Database.make("app", Postgis.extension, places); // ok
 SQLite extensions are typed values too, declared in `Database.make` and type checked the same way. Built-in ones (FTS5, R*Tree, Geopoly, the math functions) load nothing; loadable ones (sqlite-vec, sqlean, spellfix1, SQLite's `ext/misc`) are loaded into the connection by `layer({ filename, extensions: [app] })` and by the migrator. Each brings its virtual tables and typed functions:
 
 ```ts
-const fts5 = Fts5.extension;
-const postsSearch = fts5.table("posts_search", { title: Column.text() }, { content: posts });
-const app = Database.make("app", fts5, posts, postsSearch);
+const postsSearch = Fts5.table("posts_search", { title: Column.text() }, { content: posts });
+const app = Database.make("app", Fts5.extension, posts, postsSearch);
 
 db.select({ id: postsSearch.rowid })
   .from(postsSearch)
-  .where(fts5.match(postsSearch, Fts5.terms(input)))
-  .orderBy(fts5.rank(postsSearch));
+  .where(Fts5.match(postsSearch, Fts5.terms(input)))
+  .orderBy(Fts5.rank(postsSearch));
 ```
 
 See [docs/sqlite-extensions.md](docs/sqlite-extensions.md) for FTS5, R*Tree, Geopoly, math functions, sqlite-vec, spellfix1, sqlean and the rest.

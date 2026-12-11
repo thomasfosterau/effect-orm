@@ -4,20 +4,19 @@
  * `SqliteVec.extension` finds it, or point it at the library with
  * `SqliteVec.extension.with("/path/to/vec0")`.
  *
- *     const vec = SqliteVec.extension
- *     const docs = vec.table("docs", {
+ *     const docs = SqliteVec.table("docs", {
  *       id: Column.integer().primaryKey(),
- *       embedding: vec.float32(384),
+ *       embedding: Column.vector(384),   // or SqliteVec.float32(384)
  *       lang: Column.text(),
  *       body: Column.text(),
  *     }, { distanceMetric: { embedding: "cosine" }, auxiliary: ["body"] })
- *     const app = Database.make("app", vec, docs)
+ *     const app = Database.make("app", SqliteVec.extension, docs)
  *
  *     // Sqlite.layer({ filename, extensions: [app] }) loads it into the connection.
- *     db.select({ id: docs.id, distance: vec.distance(docs) })
+ *     db.select({ id: docs.id, distance: SqliteVec.distance(docs) })
  *       .from(docs)
- *       .where(and(vec.knn(docs.embedding, query, 10), eq(docs.lang, "en")))
- *       .orderBy(vec.distance(docs))
+ *       .where(and(SqliteVec.knn(docs.embedding, query, 10), eq(docs.lang, "en")))
+ *       .orderBy(SqliteVec.distance(docs))
  *
  * Vectors decode to `ReadonlyArray<number>` (`bit` vectors to their bytes)
  * and are sent as sqlite-vec's binary form. Vector columns also work in
@@ -348,32 +347,6 @@ export type Int8Column = (dimensions: number) => VecColumn<typeof Int8>;
 /** A column of bit vectors of `dimensions` bits (`bit[N]`). */
 export type BitColumn = (dimensions: number) => VecColumn<typeof Bit>;
 
-/** What `SqliteVec.extension` brings: its columns, tables and functions. */
-export interface Members {
-  readonly float32: VectorColumn;
-  readonly int8: Int8Column;
-  readonly bit: BitColumn;
-  /** A `vec0` virtual table. See `TableOptions`. */
-  readonly table: TableFn;
-  readonly knn: typeof knn;
-  readonly distance: typeof distance;
-  readonly distanceL2: Distance;
-  readonly distanceL1: Distance;
-  readonly distanceCosine: Distance;
-  readonly distanceHamming: typeof distanceHamming;
-  readonly length: typeof length;
-  readonly type: typeof type;
-  readonly normalize: typeof normalize;
-  readonly slice: typeof slice;
-  readonly add: typeof add;
-  readonly sub: typeof sub;
-  readonly toJson: typeof toJson;
-  readonly f32: typeof f32;
-  readonly quantizeBinary: typeof quantizeBinary;
-  readonly quantizeInt8: typeof quantizeInt8;
-  readonly version: typeof version;
-}
-
 /** The library of the `sqlite-vec` npm package, for this platform. */
 export const loadablePath = (): string => {
   const require = createRequire(import.meta.url);
@@ -389,37 +362,16 @@ export const loadablePath = (): string => {
 };
 
 /**
- * sqlite-vec, loaded from the `sqlite-vec` npm package. Its types (vector
- * columns), `vec0` tables and functions are members.
+ * sqlite-vec, loaded from the `sqlite-vec` npm package (or from
+ * `SqliteVec.extension.with(path)`).
  */
-export const extension: Extension.Extension<"vec", never, Members> = Extension.make("vec", {
-  load: loadablePath,
-  members: (extension): Members => ({
-    float32: vector(extension, "float", Float32),
-    int8: vector(extension, "int8", Int8),
-    bit: vector(extension, "bit", Bit),
-    table: tableOf(extension),
-    knn,
-    distance,
-    distanceL2,
-    distanceL1,
-    distanceCosine,
-    distanceHamming,
-    length,
-    type,
-    normalize,
-    slice,
-    add,
-    sub,
-    toJson,
-    f32,
-    quantizeBinary,
-    quantizeInt8,
-    version,
-  }),
-});
+export const extension: Extension.Extension<"vec"> = Extension.make("vec", { load: loadablePath });
 
-/** `SqliteVec.extension.float32`. */
-export const float32: VectorColumn = extension.float32;
-/** `SqliteVec.extension.table`. */
-export const table: TableFn = extension.table;
+/** A column of float32 vectors of `dimensions` dimensions (`float[N]` in `vec0`). */
+export const float32: VectorColumn = vector(extension, "float", Float32);
+/** A column of int8 vectors (`int8[N]`). */
+export const int8: Int8Column = vector(extension, "int8", Int8);
+/** A column of bit vectors of `dimensions` bits (`bit[N]`). */
+export const bit: BitColumn = vector(extension, "bit", Bit);
+/** A `vec0` virtual table. See `TableOptions`. */
+export const table: TableFn = tableOf(extension);

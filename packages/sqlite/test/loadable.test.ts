@@ -35,15 +35,15 @@ describe("sqlean", () => {
   it("renders typed calls", () => {
     const q = db
       .select({
-        slug: Sqlean.text.lower(users.name),
-        part: Sqlean.text.split(users.name, " ", 1),
-        id: Sqlean.uuid.uuid7(),
-        domain: Sqlean.regexp.capture(users.email, "@(.+)$", 1),
-        hash: Sqlean.crypto.encode(Sqlean.crypto.hash("sha256", users.name), "hex"),
-        dist: Sqlean.fuzzy.leven(users.name, "Ada"),
+        slug: Sqlean.Text.lower(users.name),
+        part: Sqlean.Text.split(users.name, " ", 1),
+        id: Sqlean.Uuid.uuid7(),
+        domain: Sqlean.Regexp.capture(users.email, "@(.+)$", 1),
+        hash: Sqlean.Crypto.encode(Sqlean.Crypto.hash("sha256", users.name), "hex"),
+        dist: Sqlean.Fuzzy.leven(users.name, "Ada"),
       })
       .from(users)
-      .where(Sqlean.regexp.like(users.email, "@example\\.com$"));
+      .where(Sqlean.Regexp.like(users.email, "@example\\.com$"));
     expect(q.toSQL().sql).toBe(
       `SELECT text_lower("users"."name") AS "c0", text_split("users"."name", ?, ?) AS "c1", uuid7() AS "c2", regexp_capture("users"."email", ?, ?) AS "c3", crypto_encode(crypto_sha256("users"."name"), ?) AS "c4", fuzzy_leven("users"."name", ?) AS "c5" FROM "users" WHERE regexp_like("users"."email", ?)`,
     );
@@ -64,10 +64,10 @@ describe("sqlean", () => {
   });
 
   it("renders aggregates and table-valued functions", () => {
-    const s = Sqlean.stats.seq(1, 3, 1, "s");
+    const s = Sqlean.Stats.seq(1, 3, 1, "s");
     expect(
       db
-        .select({ m: Sqlean.stats.median(users.score), p: Sqlean.stats.perc(users.score, 90) })
+        .select({ m: Sqlean.Stats.median(users.score), p: Sqlean.Stats.perc(users.score, 90) })
         .from(users)
         .toSQL().sql,
     ).toBe(
@@ -87,7 +87,6 @@ describe("sqlean", () => {
     expect(Sqlean.extension.library()).toEqual({ path: "sqlean" });
     expect(Sqlean.uuid.library()).toEqual({ path: "uuid" });
     expect(Sqlean.extension.with("/opt/sqlean").library()).toEqual({ path: "/opt/sqlean" });
-    expect(Sqlean.extension.regexp.like).toBe(Sqlean.regexp.like);
   });
 });
 
@@ -112,16 +111,16 @@ describe("spellfix1", () => {
 });
 
 describe("Extensions", () => {
-  it("are typed values with members", () => {
-    const n = Extensions.generateSeries(1, 10, 2, "n");
-    expect(db.select({ n: n.value, id: Extensions.uuid.uuid() }).from(n).toSQL().sql).toBe(
+  it("are typed values, with functions on the namespace", () => {
+    const n = Extensions.Series.generate(1, 10, 2, "n");
+    expect(db.select({ n: n.value, id: Extensions.Uuid.uuid() }).from(n).toSQL().sql).toBe(
       `SELECT "n"."value" AS "c0", uuid() AS "c1" FROM generate_series(?, ?, ?) AS "n"`,
     );
     expect(
       db
         .select({ id: users.id })
         .from(users)
-        .where(Extensions.regexp.regexp(users.name, "^A"))
+        .where(Extensions.Regexp.matches(users.name, "^A"))
         .toSQL().sql,
     ).toBe(`SELECT "users"."id" AS "c0" FROM "users" WHERE "users"."name" REGEXP ?`);
     expect(Extensions.sha3.library()).toEqual({ path: "shathree" });

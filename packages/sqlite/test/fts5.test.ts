@@ -4,8 +4,6 @@ import { describe, expect, it } from "vite-plus/test";
 import { Client, Database, eq, Table } from "@thomasfosterau/effect-orm";
 import { Column, Fts5, layer, Migrator } from "../src/index.ts";
 
-const fts5 = Fts5.extension;
-
 const articles = Table.make("articles", {
   id: Column.integer().autoIncrement(),
   title: Column.text(),
@@ -13,19 +11,19 @@ const articles = Table.make("articles", {
   views: Column.integer().default(0),
 });
 
-const articlesSearch = fts5.table(
+const articlesSearch = Fts5.table(
   "articles_search",
   { title: Column.text(), body: Column.text() },
   { content: articles, tokenize: "porter unicode61" },
 );
 
-const notes = fts5.table(
+const notes = Fts5.table(
   "notes",
   { text: Column.text(), tag: Column.text() },
   { unindexed: ["tag"], prefix: [2, 3] },
 );
 
-const app = Database.make("app", fts5, articles, articlesSearch, notes);
+const app = Database.make("app", Fts5.extension, articles, articlesSearch, notes);
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
   Effect.runPromise(effect.pipe(Effect.provide(layer({ filename: ":memory:" }))));
@@ -60,18 +58,18 @@ describe("FTS5", () => {
         const rows = yield* db
           .select({
             id: articlesSearch.rowid,
-            title: fts5.highlight(articlesSearch, articlesSearch.title, "[", "]"),
-            snippet: fts5.snippet(articlesSearch, {
+            title: Fts5.highlight(articlesSearch, articlesSearch.title, "[", "]"),
+            snippet: Fts5.snippet(articlesSearch, {
               column: articlesSearch.body,
               open: "<",
               close: ">",
               tokens: 4,
             }),
-            score: fts5.bm25(articlesSearch, 10, 1),
+            score: Fts5.bm25(articlesSearch, 10, 1),
           })
           .from(articlesSearch)
-          .where(fts5.match(articlesSearch, Fts5.terms("run")))
-          .orderBy(fts5.rank(articlesSearch));
+          .where(Fts5.match(articlesSearch, Fts5.terms("run")))
+          .orderBy(Fts5.rank(articlesSearch));
         expect(rows).toHaveLength(1);
         expect(rows[0]).toMatchObject({ id: 1, title: "[Running] with Effect" });
         expect(rows[0]!.snippet).toContain("<run>");
@@ -82,14 +80,14 @@ describe("FTS5", () => {
           .select({ id: articles.id, views: articles.views })
           .from(articlesSearch)
           .innerJoin(articles, eq(articles.id, articlesSearch.rowid))
-          .where(fts5.match(articlesSearch.body, "index*"));
+          .where(Fts5.match(articlesSearch.body, "index*"));
         expect(joined).toEqual([{ id: 2, views: 0 }]);
 
         yield* db.deleteFrom(articles).where(eq(articles.id, 2));
         const after = yield* db
           .select({ id: articlesSearch.rowid })
           .from(articlesSearch)
-          .where(fts5.match(articlesSearch, "fts5"));
+          .where(Fts5.match(articlesSearch, "fts5"));
         expect(after).toEqual([]);
       }),
     ));
@@ -105,20 +103,20 @@ describe("FTS5", () => {
         ]);
         const n = Table.alias(notes, "n");
         const rows = yield* db
-          .select({ id: n.rowid, tag: n.tag, h: fts5.highlight(n, n.text, "*", "*") })
+          .select({ id: n.rowid, tag: n.tag, h: Fts5.highlight(n, n.text, "*", "*") })
           .from(n)
-          .where(fts5.match(n, Fts5.terms('"hello" AND', { prefix: true })))
-          .orderBy(fts5.rank(n));
+          .where(Fts5.match(n, Fts5.terms('"hello" AND', { prefix: true })))
+          .orderBy(Fts5.rank(n));
         expect(rows.map((r) => r.tag)).toEqual(["b"]);
         const none = yield* db
           .select()
           .from(notes)
-          .where(fts5.match(notes, Fts5.terms("  ")));
+          .where(Fts5.match(notes, Fts5.terms("  ")));
         expect(none).toEqual([]);
         const prefixed = yield* db
           .select({ tag: notes.tag })
           .from(notes)
-          .where(fts5.match(notes, Fts5.terms("good", { prefix: true })));
+          .where(Fts5.match(notes, Fts5.terms("good", { prefix: true })));
         expect(prefixed).toEqual([{ tag: "b" }]);
       }),
     ));
@@ -130,27 +128,27 @@ describe("FTS5", () => {
         const db = yield* Client.make(app);
         yield* db.insert(notes).values({ rowid: 7, text: "kept text", tag: "x" });
         yield* db.insert(articles).values({ title: "Indexed", body: "again" });
-        const notes2 = fts5.table(
+        const notes2 = Fts5.table(
           "notes",
           { text: Column.text(), tag: Column.text() },
           { tokenize: "trigram" },
         );
-        const articlesSearch2 = fts5.table(
+        const articlesSearch2 = Fts5.table(
           "articles_search",
           { title: Column.text() },
           { content: articles },
         );
-        const app2 = Database.make("app", fts5, articles, articlesSearch2, notes2);
+        const app2 = Database.make("app", Fts5.extension, articles, articlesSearch2, notes2);
         yield* Migrator.apply(app2);
         const db2 = yield* Client.make(app2);
-        expect(yield* db2.select().from(notes2).where(fts5.match(notes2, "ept"))).toEqual([
+        expect(yield* db2.select().from(notes2).where(Fts5.match(notes2, "ept"))).toEqual([
           { rowid: 7, text: "kept text", tag: "x" },
         ]);
         expect(
           yield* db2
             .select({ id: articlesSearch2.rowid })
             .from(articlesSearch2)
-            .where(fts5.match(articlesSearch2, "indexed")),
+            .where(Fts5.match(articlesSearch2, "indexed")),
         ).toEqual([{ id: 1 }]);
         void db;
       }),

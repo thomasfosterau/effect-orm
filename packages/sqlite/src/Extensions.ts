@@ -5,9 +5,14 @@
  *     const app = Database.make("app", Extensions.uuid, Extensions.regexp, users)
  *     Extensions.uuid.with("/opt/sqlite/ext/uuid")
  *
+ * An extension's functions are in a namespace of its name, capitalized:
+ * `Extensions.Uuid.uuid()`, `Extensions.Regexp.matches(text, pattern)`,
+ * `Extensions.Series.generate(1, 10, 1, "n")`.
+ *
  * An extension with tables and columns of its own lives in its own module,
- * as that module's `extension`: `Fts5`, `Rtree`, `Geopoly`, `MathFunctions`,
- * `SqliteVec`, `Spellfix1`, `Sqlean`.
+ * as that module's `extension`, with its tables and functions beside it:
+ * `Fts5`, `Rtree`, `Geopoly`, `MathFunctions`, `SqliteVec`, `Spellfix1`,
+ * `Sqlean`.
  *
  * The built-in ones (compiled into `node:sqlite`, D1 and libSQL) load
  * nothing. The loadable ones are the extensions in SQLite's own source tree
@@ -58,10 +63,10 @@ export type Series<A extends string> = Table.Table<
  * `generate_series(start, stop, step)` as a source named `alias`: the
  * integers from `start` to `stop`.
  *
- *     const n = Extensions.generateSeries(1, 10, 1, "n")
+ *     const n = Extensions.Series.generate(1, 10, 1, "n")
  *     db.select({ n: n.value }).from(n)
  */
-export const generateSeries = <const A extends string>(
+const generateSeries = <const A extends string>(
   start: number,
   stop: number,
   step: number,
@@ -79,36 +84,35 @@ export const generateSeries = <const A extends string>(
     },
   ) as never;
 
-/** `series`: the `generate_series` table-valued function. (Built into the SQLite shell, not the library.) */
-export const series: Extension.Extension<
-  "series",
-  never,
-  { readonly generateSeries: typeof generateSeries }
-> = Extension.make("series", { load: "series", members: () => ({ generateSeries }) });
+/** `series`: the `generate_series` table-valued function (`Series.generate`). Built into the SQLite shell, not the library. */
+export const series: Extension.Extension<"series"> = Extension.make("series", { load: "series" });
 
-const uuidFunctions = {
+/** The functions of `series`. */
+export const Series = { generate: generateSeries };
+
+/** The functions of `uuid`. */
+export const Uuid = {
   /** `uuid()`: a random (version 4) UUID, as text. */
   uuid: (): Expr<string> => make(call("uuid", []), Schema.String),
   /** `uuid_str(x)`: a UUID (text or blob) as canonical text; NULL if it isn't one. */
-  uuidStr: <X extends Text | Expr<Uint8Array | null, string>>(
-    x: X,
-  ): Expr<string | null, TablesOf<X>> => make(call("uuid_str", [x]), Schema.NullOr(Schema.String)),
+  str: <X extends Text | Expr<Uint8Array | null, string>>(x: X): Expr<string | null, TablesOf<X>> =>
+    make(call("uuid_str", [x]), Schema.NullOr(Schema.String)),
   /** `uuid_blob(x)`: a UUID as its 16 bytes; NULL if it isn't one. */
-  uuidBlob: <X extends Text | Expr<Uint8Array | null, string>>(
+  blob: <X extends Text | Expr<Uint8Array | null, string>>(
     x: X,
   ): Expr<Uint8Array | null, TablesOf<X>> =>
     make(call("uuid_blob", [x]), Schema.NullOr(Schema.Uint8Array as never)),
 };
 
 /** `uuid`: `uuid()`, `uuid_str` and `uuid_blob`. */
-export const uuid: Extension.Extension<"uuid", never, typeof uuidFunctions> = Extension.make(
-  "uuid",
-  { load: "uuid", members: () => uuidFunctions },
-);
+export const uuid: Extension.Extension<"uuid"> = Extension.make("uuid", {
+  load: "uuid",
+});
 
-const regexpFunctions = {
+/** The functions of `regexp`. */
+export const Regexp = {
   /** `text REGEXP pattern`: `text` matches the regular expression. */
-  regexp: <T extends Text, P extends Text>(
+  matches: <T extends Text, P extends Text>(
     text: T,
     pattern: P,
   ): Predicate<TablesOf<T> | TablesOf<P>> =>
@@ -116,16 +120,16 @@ const regexpFunctions = {
 };
 
 /** `regexp`: the `REGEXP` operator. (`Sqlean.regexp` is a fuller alternative.) */
-export const regexp: Extension.Extension<"regexp", never, typeof regexpFunctions> = Extension.make(
-  "regexp",
-  { load: "regexp", members: () => regexpFunctions },
-);
+export const regexp: Extension.Extension<"regexp"> = Extension.make("regexp", {
+  load: "regexp",
+});
 
 type Agg<X> = Aggregate<number | null, TablesOf<X>>;
 const agg = (node: ReturnType<typeof call>) =>
   ({ ...make(node, Schema.NullOr(SqlNumber)), propagatesNull: false }) as never;
 
-const percentileFunctions = {
+/** The functions of `percentile`. */
+export const Percentile = {
   /** `median(x)`. */
   median: <X extends Num>(x: X): Agg<X> => agg(call("median", [x])),
   /** `percentile(x, p)`, `p` from 0 to 100. */
@@ -143,10 +147,12 @@ const percentileFunctions = {
  * `Extension.make("percentile")` (which loads nothing) and use these
  * functions as they are.
  */
-export const percentile: Extension.Extension<"percentile", never, typeof percentileFunctions> =
-  Extension.make("percentile", { load: "percentile", members: () => percentileFunctions });
+export const percentile: Extension.Extension<"percentile"> = Extension.make("percentile", {
+  load: "percentile",
+});
 
-const decimalFunctions = {
+/** The functions of `decimal`. */
+export const Decimal = {
   /** `decimal(x)`: `x` as exact decimal text. */
   decimal: <X extends Text | Num>(x: X): Expr<NullIf<TypeOf<X>, string>, TablesOf<X>> =>
     make(call("decimal", [x]), Schema.NullOr(Schema.String)),
@@ -183,12 +189,14 @@ const decimalFunctions = {
 };
 
 /** `decimal`: exact decimal arithmetic on text. */
-export const decimal: Extension.Extension<"decimal", never, typeof decimalFunctions> =
-  Extension.make("decimal", { load: "decimal", members: () => decimalFunctions });
+export const decimal: Extension.Extension<"decimal"> = Extension.make("decimal", {
+  load: "decimal",
+});
 
-const sha3Functions = {
+/** The functions of `sha3`. */
+export const Sha3 = {
   /** `sha3(x, bits)`: the SHA-3 hash (224, 256, 384 or 512 bits; 256 by default). */
-  sha3: <X extends Text | Expr<Uint8Array | null, string>>(
+  hash: <X extends Text | Expr<Uint8Array | null, string>>(
     x: X,
     bits: 224 | 256 | 384 | 512 = 256,
   ): Expr<Uint8Array | null, TablesOf<X>> =>
@@ -196,10 +204,9 @@ const sha3Functions = {
 };
 
 /** `sha3` (library `shathree`): the `sha3` function. */
-export const sha3: Extension.Extension<"sha3", never, typeof sha3Functions> = Extension.make(
-  "sha3",
-  { load: "shathree", members: () => sha3Functions },
-);
+export const sha3: Extension.Extension<"sha3"> = Extension.make("sha3", {
+  load: "shathree",
+});
 
 /** `csv`: the `csv` virtual table, over a CSV file or text. */
 export const csv: Extension.Extension<"csv"> = Extension.make("csv", { load: "csv" });
