@@ -1,0 +1,207 @@
+/**
+ * The functions only one dialect has: `Pg.Postgres` and `Sqlite.Sqlite`. Each
+ * runs against its own dialect's harnesses, over the shared tables declared
+ * as that dialect's (`Table.of`).
+ */
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import { describe, expect } from "vite-plus/test";
+import { eq, lower, upper } from "@thomasfosterau/effect-orm";
+import * as Pg from "@thomasfosterau/effect-orm-pg";
+import * as Sqlite from "@thomasfosterau/effect-orm-sqlite";
+import type { Harness } from "../harness.ts";
+import { fixture } from "../schema.ts";
+
+const at = DateTime.makeUnsafe("2026-03-15T13:45:30.250Z");
+
+export const dialectFunctions = (h: Harness) => {
+  const { seeded, test } = fixture(h);
+
+  if (h.dialect.name === "postgres") {
+    const { Postgres } = Pg;
+    describe("Postgres functions", () => {
+      seeded("strings", (db, s) =>
+        Effect.gen(function* () {
+          const users = Pg.Table.of(s.users);
+          const rows = yield* db
+            .select({
+              initcap: Postgres.initcap(upper(users.name)),
+              lpad: Postgres.lpad(users.name, 5, "*"),
+              rpad: Postgres.rpad(users.name, 5),
+              repeat: Postgres.repeat(users.name, 2),
+              reverse: Postgres.reverse(users.name),
+              domain: Postgres.splitPart(users.email, "@", 2),
+              vowels: Postgres.regexpReplace(users.email, "[aeiou]", "_", "g"),
+              first: Postgres.regexpReplace(users.email, "[aeiou]", "_"),
+              md5: Postgres.md5(users.name),
+              joined: Postgres.concatWs("-", users.name, users.bio, "x"),
+              starts: Postgres.matches(users.email, "^a"),
+              startsI: Postgres.matches(users.email, "^A", { caseInsensitive: true }),
+              ilike: Postgres.ilike(users.name, "a%"),
+              startsWith: Postgres.startsWith(users.name, "A"),
+            })
+            .from(users)
+            .where(eq(users.name, "Ada"));
+          expect(rows).toEqual([
+            {
+              initcap: "Ada",
+              lpad: "**Ada",
+              rpad: "Ada  ",
+              repeat: "AdaAda",
+              reverse: "adA",
+              domain: "example.com",
+              vowels: "_d_@_x_mpl_.c_m",
+              first: "_da@example.com",
+              md5: "1a382809b7c03f686e12dd15677c5497",
+              joined: "Ada-Mathematician-x",
+              starts: true,
+              startsI: true,
+              ilike: true,
+              startsWith: true,
+            },
+          ]);
+          const [bob] = yield* db
+            .select({ joined: Postgres.concatWs("-", users.name, users.bio, "x") })
+            .from(users)
+            .where(eq(users.name, "Bob"));
+          expect(bob).toEqual({ joined: "Bob-x" });
+        }),
+      );
+
+      test("time", (db, s) =>
+        Effect.gen(function* () {
+          yield* db.insert(s.samples).values({ ts: at, int: 1 });
+          const samples = Pg.Table.of(s.samples);
+          const [row] = yield* db
+            .select({
+              day: Postgres.dateTrunc("day", samples.ts, "UTC"),
+              year: Postgres.extract("year", samples.ts),
+              epoch: Postgres.extract("epoch", samples.ts),
+              text: Postgres.toChar(samples.ts, "YYYY"),
+              zero: Postgres.toTimestamp(0),
+              clock: Postgres.clockTimestamp(),
+              type: Postgres.pgTypeof(samples.int),
+            })
+            .from(samples);
+          expect(row).toMatchObject({
+            year: 2026,
+            epoch: 1773582330.25,
+            text: "2026",
+            type: "integer",
+          });
+          expect(row && DateTime.formatIso(row.day!)).toBe("2026-03-15T00:00:00.000Z");
+          expect(row && DateTime.toEpochMillis(row.zero!)).toBe(0);
+          expect(row && DateTime.toEpochMillis(row.clock)).toBeGreaterThan(0);
+          const [nulls] = yield* db
+            .insert(s.samples)
+            .values({ int: 2 })
+            .returning({ id: s.samples.id });
+          const [empty] = yield* db
+            .select({ day: Postgres.dateTrunc("hour", samples.ts) })
+            .from(samples)
+            .where(eq(samples.id, nulls!.id));
+          expect(empty).toEqual({ day: null });
+          expect(() => Postgres.dateTrunc("fortnight" as never, samples.ts)).toThrow(
+            "Unknown time unit",
+          );
+        }));
+
+      test("values", (db, s) =>
+        Effect.gen(function* () {
+          yield* db.insert(s.samples).values({ int: 1 });
+          const samples = Pg.Table.of(s.samples);
+          const [row] = yield* db
+            .select({ id: Postgres.genRandomUuid(), n: Postgres.random() })
+            .from(samples);
+          expect(row?.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-/);
+          expect(row?.n).toBeGreaterThanOrEqual(0);
+          expect(row?.n).toBeLessThan(1);
+        }));
+    });
+  }
+
+  if (h.dialect.name === "sqlite") {
+    const { Sqlite: Lite } = Sqlite;
+    describe("SQLite functions", () => {
+      test("time", (db, s) =>
+        Effect.gen(function* () {
+          yield* db.insert(s.samples).values({ ts: at });
+          const samples = Sqlite.Table.of(s.samples);
+          const [row] = yield* db
+            .select({
+              month: Lite.strftime("%Y-%m", samples.ts),
+              stamp: Lite.strftime("%H:%M:%f", samples.ts),
+              date: Lite.date(samples.ts),
+              time: Lite.time(samples.ts),
+              start: Lite.datetime(samples.ts, "start of month"),
+              next: Lite.date(samples.ts, "+1 day"),
+              julian: Lite.julianday(samples.ts),
+            })
+            .from(samples);
+          expect(row).toMatchObject({
+            month: "2026-03",
+            stamp: "13:45:30.250",
+            date: "2026-03-15",
+            time: "13:45:30",
+            start: "2026-03-01 00:00:00",
+            next: "2026-03-16",
+          });
+          expect(row?.julian).toBeCloseTo(2461115.073, 3);
+        }));
+
+      seeded("strings and values", (db, s) =>
+        Effect.gen(function* () {
+          const users = Sqlite.Table.of(s.users);
+          const rows = yield* db
+            .select({
+              printf: Lite.printf("%s is %d", users.name, users.age),
+              padded: Lite.printf("%06.2f", 2.25),
+              glob: Lite.glob(users.email, "b*"),
+              globCase: Lite.glob(users.email, "B*"),
+              hex: Lite.hex(users.name),
+              quote: Lite.quote(users.bio),
+              type: Lite.typeOf(users.age),
+              nullType: Lite.typeOf(users.bio),
+              unicode: Lite.unicode(lower(users.name)),
+            })
+            .from(users)
+            .where(eq(users.name, "Bob"));
+          expect(rows).toEqual([
+            {
+              printf: "Bob is 25",
+              padded: "002.25",
+              glob: true,
+              globCase: false,
+              hex: "426F62",
+              quote: "NULL",
+              type: "integer",
+              nullType: "null",
+              unicode: 98,
+            },
+          ]);
+        }),
+      );
+
+      test("the connection", (db, s) =>
+        Effect.gen(function* () {
+          yield* db.insert(s.samples).values([{ int: 1 }, { int: 2 }]);
+          const samples = Sqlite.Table.of(s.samples);
+          const [row] = yield* db
+            .select({
+              changes: Lite.changes(),
+              total: Lite.totalChanges(),
+              last: Lite.lastInsertRowid(),
+              version: Lite.version(),
+              blob: Lite.randomblob(4),
+            })
+            .from(samples)
+            .limit(1);
+          expect(row?.changes).toBe(2);
+          expect(row?.total).toBeGreaterThanOrEqual(2);
+          expect(row?.last).toBeGreaterThanOrEqual(2);
+          expect(row?.version).toMatch(/^3\./);
+          expect(row?.blob).toHaveLength(4);
+        }));
+    });
+  }
+};

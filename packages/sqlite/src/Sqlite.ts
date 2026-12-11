@@ -1,0 +1,158 @@
+/**
+ * SQL functions and operators only SQLite has. Each carries
+ * `Dialect.SqliteOnly`, so a query over Postgres or portable tables that uses
+ * one is a type error. Functions both dialects have are exported flat from
+ * the core package (`lower`, `round`, `now`...); functions of loadable
+ * extensions live in their modules (`MathFunctions`, `Sqlean`...).
+ *
+ *     db.select({ day: Sqlite.date(events.at), n: count() })
+ *       .from(events)
+ *       .groupBy(Sqlite.date(events.at))
+ */
+import type * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
+import type { SqliteOnly } from "@thomasfosterau/effect-orm/Dialect";
+import {
+  type AnyCodec,
+  type Expr,
+  isExpr,
+  make,
+  type Node,
+  param,
+  raw,
+  SqlBoolean,
+  SqlInt,
+  SqlNumber,
+} from "@thomasfosterau/effect-orm/Expr";
+import type { Arg, Nullable } from "@thomasfosterau/effect-orm/Functions";
+
+/** A result: SQLite only. `NoInfer`, as in core's functions. */
+type Result<T, L extends string> = NoInfer<Expr<T, L | SqliteOnly>>;
+
+type ArgType<A> = A extends Expr<infer T, any> ? T : A;
+type ArgTables<A> = A extends Expr<any, infer L> ? L : never;
+
+type Str = string | null;
+type Instant = DateTime.Utc | null;
+
+const NullableText: AnyCodec = Schema.NullOr(Schema.String);
+const NullableInt: AnyCodec = Schema.NullOr(SqlInt);
+const NullableNumber: AnyCodec = Schema.NullOr(SqlNumber);
+
+const arg = (a: unknown, schema: AnyCodec): Node => (isExpr(a) ? a.node : param(a, schema));
+
+const call = (name: string, args: ReadonlyArray<Node>): Node => {
+  const parts: Array<string | Node> = [`${name}(`];
+  args.forEach((a, i) => parts.push(...(i === 0 ? [a] : [", ", a])));
+  parts.push(")");
+  return raw(...parts);
+};
+
+// ---------------------------------------------------------------------------
+// Time. `Sqlite.Column.timestamp()` stores milliseconds since the epoch; these
+// take such a timestamp and pass it to SQLite's date functions as seconds.
+// ---------------------------------------------------------------------------
+
+/** `at` (milliseconds) as the arguments of SQLite's date functions. */
+const timeArgs = (at: Expr<Instant, string>, modifiers: ReadonlyArray<string>): Array<Node> => [
+  raw(at.node, " / 1000.0"),
+  raw("'unixepoch'"),
+  ...modifiers.map((m) => param(m, Schema.String)),
+];
+
+/**
+ * `strftime(format, at)`: the timestamp formatted (`"%Y-%m-%d %H:%M"`), in
+ * UTC, after any `modifiers` (`"start of month"`, `"+1 day"`, `"localtime"`).
+ */
+export const strftime = <T extends Instant, L extends string>(
+  format: string,
+  at: Expr<T, L>,
+  ...modifiers: ReadonlyArray<string>
+): Result<Nullable<T, string>, L> =>
+  make(call("strftime", [param(format, Schema.String), ...timeArgs(at, modifiers)]), NullableText);
+
+const formatted =
+  (name: string) =>
+  <T extends Instant, L extends string>(
+    at: Expr<T, L>,
+    ...modifiers: ReadonlyArray<string>
+  ): Result<Nullable<T, string>, L> =>
+    make(call(name, timeArgs(at, modifiers)), NullableText);
+
+/** `date(at)`: the UTC date, `YYYY-MM-DD`, after any `modifiers`. */
+export const date = formatted("date");
+/** `time(at)`: the UTC time, `HH:MM:SS`, after any `modifiers`. */
+export const time = formatted("time");
+/** `datetime(at)`: `YYYY-MM-DD HH:MM:SS` in UTC, after any `modifiers`. */
+export const datetime = formatted("datetime");
+
+/** `julianday(at)`: the Julian day number, with the time as its fraction. */
+export const julianday = <T extends Instant, L extends string>(
+  at: Expr<T, L>,
+  ...modifiers: ReadonlyArray<string>
+): Result<Nullable<T, number>, L> =>
+  make(call("julianday", timeArgs(at, modifiers)), NullableNumber);
+
+// ---------------------------------------------------------------------------
+// Strings and values
+// ---------------------------------------------------------------------------
+
+/** `printf(format, ...args)`: C-style formatting (`"%05.2f"`). */
+export const printf = <const A extends ReadonlyArray<Arg<unknown>>>(
+  format: string,
+  ...args: A
+): Result<string, ArgTables<A[number]>> =>
+  make(
+    call("printf", [
+      param(format, Schema.String),
+      ...args.map((a) => (isExpr(a) ? a.node : param(a, Schema.Unknown as AnyCodec))),
+    ]),
+    Schema.String,
+  );
+
+/** `s GLOB pattern`: a case-sensitive match with Unix wildcards (`*`, `?`, `[...]`). */
+export const glob = <T extends Str, L extends string, const P extends Arg<string>>(
+  s: Expr<T, L>,
+  pattern: P,
+): Result<Nullable<T | ArgType<P>, boolean>, L | ArgTables<P>> =>
+  make(raw("(", s.node, " GLOB ", arg(pattern, Schema.String), ")"), SqlBoolean);
+
+/** `hex(x)`: the upper-case hex of a blob, or of a value's text. */
+export const hex = <T, L extends string>(x: Expr<T, L>): Result<Nullable<T, string>, L> =>
+  make(call("hex", [x.node]), NullableText);
+
+/** `quote(x)`: the value as an SQL literal. */
+export const quote = <T, L extends string>(x: Expr<T, L>): Result<string, L> =>
+  make(call("quote", [x.node]), Schema.String);
+
+/** `typeof(x)`: the storage class of a value. */
+export const typeOf = <T, L extends string>(
+  x: Expr<T, L>,
+): Result<"null" | "integer" | "real" | "text" | "blob", L> =>
+  make(call("typeof", [x.node]), Schema.Literals(["null", "integer", "real", "text", "blob"]));
+
+/** `unicode(s)`: the code point of the first character. */
+export const unicode = <T extends Str, L extends string>(
+  s: Expr<T, L>,
+): Result<Nullable<T, number>, L> => make(call("unicode", [s.node]), NullableInt);
+
+/** `randomblob(n)`: `n` random bytes. */
+export const randomblob = (n: number): Result<Uint8Array, never> =>
+  make(call("randomblob", [param(n, SqlInt)]), Schema.Uint8Array as AnyCodec);
+
+// ---------------------------------------------------------------------------
+// The connection
+// ---------------------------------------------------------------------------
+
+/** `changes()`: the rows the last INSERT, UPDATE or DELETE changed. */
+export const changes = (): Result<number, never> => make(raw("changes()"), SqlInt);
+
+/** `total_changes()`: the rows changed since the connection opened. */
+export const totalChanges = (): Result<number, never> => make(raw("total_changes()"), SqlInt);
+
+/** `last_insert_rowid()`: the rowid of the connection's last INSERT. */
+export const lastInsertRowid = (): Result<number, never> =>
+  make(raw("last_insert_rowid()"), SqlInt);
+
+/** `sqlite_version()`. */
+export const version = (): Result<string, never> => make(raw("sqlite_version()"), Schema.String);

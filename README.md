@@ -721,6 +721,42 @@ db.select({
 
 `sumDistinct` and `avgDistinct` join `countDistinct`. `greatest` and `least` ignore NULLs, as Postgres does, on SQLite too, where the scalar `max`/`min` would return NULL.
 
+## SQL functions
+
+Functions both dialects have are exported flat, like `eq` and `count`, and render each dialect's SQL where it differs. A result is nullable when an argument is.
+
+```ts
+db.select({
+  initial: upper(substr(users.name, 1, 1)),
+  handle: lower(replace(trim(users.name), " ", "-")),
+  short: left(posts.title, 20), // also right
+  at: position(users.email, "@"), // strpos on Postgres, instr on SQLite
+  label: concat(posts.title, " (", posts.status, ")"), // NULL if any part is
+  score: round(posts.rating, 1), // also abs, ceil, floor, trunc, sign, sqrt, power, mod, exp, ln, log10
+})
+  .from(posts)
+  .where(gt(now(), posts.publishAt)); // now() compares with either dialect's timestamp columns
+```
+
+Functions only one dialect has are in that dialect's namespace, `Pg.Postgres` and `Sqlite.Sqlite`, and need a table of that dialect in the query (see "Dialects" below):
+
+```ts
+const { Postgres } = Pg;
+db.select({ day: Postgres.dateTrunc("day", events.at), n: count() })
+  .from(events)
+  .groupBy(Postgres.dateTrunc("day", events.at));
+// also initcap, lpad/rpad, repeat, reverse, splitPart, regexpReplace, concatWs, md5,
+// matches (~, ~*), ilike, startsWith, extract, toChar, toTimestamp, clockTimestamp,
+// genRandomUuid, random, pgTypeof
+
+const { Sqlite: Lite } = Sqlite;
+db.select({ month: Lite.strftime("%Y-%m", events.at), next: Lite.date(events.at, "+1 day") }).from(
+  events,
+);
+// also time, datetime, julianday (over millisecond timestamps), printf, glob, hex, quote,
+// typeOf, unicode, randomblob, changes, totalChanges, lastInsertRowid, version
+```
+
 ## Subqueries, raw SQL and row locks
 
 A query is also a subquery. A correlated one names the enclosing query's tables with `correlate`, and can't be run on its own:

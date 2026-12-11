@@ -69,3 +69,31 @@ export {
   sumDistinct,
 } from "./Expr.ts";
 export { except, exceptAll, excluded, intersect, intersectAll, union, unionAll } from "./Query.ts";
+// SQL functions both dialects have (Postgres-only ones: `Postgres` in the pg package).
+export {
+  abs,
+  ceil,
+  concat,
+  exp,
+  floor,
+  left,
+  length,
+  ln,
+  log10,
+  lower,
+  ltrim,
+  mod,
+  now,
+  position,
+  power,
+  replace,
+  right,
+  round,
+  rtrim,
+  sign,
+  sqrt,
+  substr,
+  trim,
+  trunc,
+  upper,
+} from "./Functions.ts";

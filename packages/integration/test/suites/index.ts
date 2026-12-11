@@ -6,6 +6,8 @@ import { crud } from "./crud.ts";
 import { errors } from "./errors.ts";
 import { expressions } from "./expressions.ts";
 import { fragments } from "./fragments.ts";
+import { dialectFunctions } from "./dialectFunctions.ts";
+import { functions } from "./functions.ts";
 import { joins } from "./joins.ts";
 import { relations } from "./relations.ts";
 import { resolver } from "./resolver.ts";
@@ -35,6 +37,8 @@ export const suites: ReadonlyArray<(h: Harness) => void> = [
   locking,
   aggregates,
   expressions,
+  functions,
+  dialectFunctions,
   types,
   portable,
   json,

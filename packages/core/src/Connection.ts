@@ -14,6 +14,7 @@
  *
  * @internal
  */
+import * as Inspectable from "effect/Inspectable";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -193,8 +194,15 @@ export class DecodeError extends Schema.TaggedError<DecodeError>("effect-orm/Dec
   }
 }
 
-const causeMessage = (cause: unknown): string =>
-  cause instanceof Error ? cause.message : String(cause);
+const causeMessage = (cause: unknown): string => {
+  if (cause instanceof Error) return cause.message;
+  try {
+    return String(cause);
+  } catch {
+    // An object without a usable toString (e.g. a null-prototype one).
+    return Inspectable.toStringUnknown(cause);
+  }
+};
 
 export type QueryError = SqlError | EncodeError | DecodeError;
 
