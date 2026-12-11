@@ -152,7 +152,7 @@ export const postgresPlv8 = (h: Harness) => {
             `SELECT plv8_types(9007199254740993::bigint, 1.5::numeric, now(), '{"a":1}'::jsonb, ARRAY[1,2], '\\x0102'::bytea) AS kinds`,
           ).withoutTransform;
           expect(JSON.parse(rows[0]!.kinds)).toEqual({
-            big: "number",
+            big: "bigint",
             num: "number",
             at: "Date",
             doc: "object",

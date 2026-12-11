@@ -417,7 +417,7 @@ export default Plv8.implement<typeof slugifySignature>(({ input, max }) =>
 );
 ```
 
-The signature is a value of its own so that the file can import its type without a cycle. The file gets its arguments by name, as PL/v8 converts them (`Plv8.JsValue`: `Date` for timestamps, numbers for `bigint` and `numeric`, parsed JSON). `Plv8Effect.implement` runs an Effect program instead. It gets a `SqlClient` over `plv8.execute`, logs go to `plv8.elog`, and `Plv8Effect.subtransaction` recovers from a failed statement. Programs run with `Effect.runSync`, because PL/v8 has no event loop. `Plv8.trigger` takes a trigger's implementation, which gets `NEW` and `OLD` by the table's keys and narrows them by `TG_OP`. See [`packages/plv8`](packages/plv8/README.md).
+The signature is a value of its own so that the file can import its type without a cycle. The file gets its arguments by name, as PL/v8 converts them (`Plv8.JsValue`: `Date` for timestamps, a number for `numeric`, a JavaScript bigint for `bigint`, parsed JSON). `Plv8Effect.implement` runs an Effect program instead. It gets a `SqlClient` over `plv8.execute`, logs go to `plv8.elog`, and `Plv8Effect.subtransaction` recovers from a failed statement. Programs run with `Effect.runSync`, because PL/v8 has no event loop. `Plv8.trigger` takes a trigger's implementation, which gets `NEW` and `OLD` by the table's keys and narrows them by `TG_OP`. See [`packages/plv8`](packages/plv8/README.md).
 
 SQLite triggers take the same kind of typed body: statements from `Query.unbound` over typed `NEW` / `OLD`, a typed `when`, and `Trigger.raise("abort", message, { when })`.
 

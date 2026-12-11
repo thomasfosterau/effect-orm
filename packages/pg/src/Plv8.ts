@@ -60,21 +60,20 @@ export const extension: Extension.Extension<"plv8"> = Extension.make("plv8");
 
 /**
  * The JavaScript value PL/v8 passes for a column of type `T` (what the
- * column decodes to): timestamps and dates are `Date`, `bigint` and
- * `numeric` are numbers, JSON is parsed, arrays are arrays. Anything else
- * is as the column decodes it.
+ * column decodes to): timestamps and dates are `Date`, `numeric` is a
+ * number, `bigint` a JavaScript bigint, `bytea` a `Uint8Array`, JSON is
+ * parsed, arrays are arrays. Anything else is as the column decodes it.
+ * Checked against PL/v8 3.2.4 in the PL/v8 integration suite.
  */
 export type JsValue<T> = T extends null
   ? null
   : T extends DateTime.DateTime
     ? Date
-    : T extends bigint
+    : T extends BigDecimal.BigDecimal
       ? number
-      : T extends BigDecimal.BigDecimal
-        ? number
-        : T extends ReadonlyArray<infer E>
-          ? ReadonlyArray<JsValue<E>>
-          : T;
+      : T extends ReadonlyArray<infer E>
+        ? ReadonlyArray<JsValue<E>>
+        : T;
 
 /** The arguments an implementation gets: by name, as JavaScript values. */
 export type JsArgs<A extends Function.Args> = {
