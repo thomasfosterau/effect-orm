@@ -433,6 +433,24 @@ const query = page(db.select({ name: users.name }).from(users), 2, 20); // still
 
 `Query.Row<Q>` is a query's row type, `Query.Sources<Q>` the tables its clauses may use.
 
+## Query metrics and hooks
+
+Every statement updates two metrics, `effect_orm.queries` (a counter) and `effect_orm.query.duration` (a timer), with `db.operation.name`, `db.collection.name`, `db.system.name`, `db.namespace` and `outcome` attributes, and runs the hooks of `Observability.onQuery` in scope. A hook is the per-request kind: count a request's queries without wrapping the client.
+
+```ts
+const countQueries = <A, E, R>(handler: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const count = yield* Ref.make(0);
+    const result = yield* handler.pipe(
+      Observability.onQuery(() => Ref.update(count, (n) => n + 1)),
+    );
+    yield* Effect.annotateCurrentSpan("db.queries", yield* Ref.get(count));
+    return result;
+  });
+```
+
+The event carries the operation, table, SQL, dialect, database, read or write access, duration and the failure's tag.
+
 ## How it leans on Effect
 
 | Piece        | What does the work                                                                                                                                                                                                                                                                                                     |

@@ -7,6 +7,7 @@ export * as Expr from "./Expr.ts";
 export * as Index from "./TableIndex.ts";
 export * as Json from "./Json.ts";
 export * as Migration from "./Migration.ts";
+export * as Observability from "./Observability.ts";
 export * as Query from "./Query.ts";
 export * as SchemaObject from "./SchemaObject.ts";
 export * as Snapshot from "./Snapshot.ts";
