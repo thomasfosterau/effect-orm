@@ -144,29 +144,46 @@ A foreign key is the relation: there is no separate declaration. Use the column 
 ```ts
 import { asc, Relation } from "@thomasfosterau/effect-orm";
 
-Relation.one(posts.authorId); // a post's author (`| null` when the key is nullable)
-Relation.many(posts.authorId, { orderBy: [asc(posts.id)] }); // a user's posts
-Relation.through(postTags.postId, postTags.tagId); // a post's tags, over a junction table
+// Relation values: define them once (next to your tables) and reuse them.
+export const authorOf = Relation.one(posts.authorId); // a post's author (`| null` if the key is nullable)
+export const postsOf = Relation.many(posts.authorId, { orderBy: [asc(posts.id)] }); // a user's posts
+export const tagsOf = Relation.through(postTags.postId, postTags.tagId); // a post's tags, via a junction table
+export const commentsOf = Relation.many(comments.postId);
 
-const ada =
-  yield *
-  Users.findById(1).pipe(
-    Relation.load(db, {
-      posts: Relation.many(posts.authorId).with({ comments: Relation.many(comments.postId) }),
-    }),
+const program = Effect.gen(function* () {
+  // Fetch one row's related rows.
+  const adasPosts = yield* Relation.fetch(db, postsOf, ada); // ReadonlyArray<Post>
+  const author = yield* Relation.fetch(db, authorOf, adasPosts[0]); // User
+  console.log(`${author.name} wrote ${adasPosts.length} posts`);
+
+  // Or attach them to rows, nested: one query per relation and level.
+  const user = yield* Users.findById(1).pipe(
+    Relation.load(db, { posts: postsOf.with({ comments: commentsOf, tags: tagsOf }) }),
   );
-ada.posts[0].comments; // ReadonlyArray<Table.Select<typeof comments>>
+  for (const post of user.posts) {
+    console.log(
+      post.title,
+      post.tags.map((t) => t.label),
+      post.comments.length,
+    );
+  }
 
-yield *
-  db
+  const feed = yield* db
     .select()
     .from(posts)
     .limit(20)
-    .pipe(Relation.load(db, { author: Relation.one(posts.authorId) }));
+    .pipe(Relation.load(db, { author: authorOf }));
+  feed.map((p) => `${p.title} by ${p.author.name}`);
 
-db.select().from(posts).innerJoin(users, Relation.on(posts.authorId)); // ON posts.author_id = users.id
+  // Or join on a foreign key.
+  const titles = yield* db
+    .select({ title: posts.title, author: users.name })
+    .from(posts)
+    .innerJoin(users, Relation.on(posts.authorId)); // ON posts.author_id = users.id
+});
 ```
 
+- `fetch` takes one parent row or an array of them. Concurrent fetches of the same relation value share one query, so `Effect.forEach(users, (u) => Relation.fetch(db, postsOf, u), { concurrency: "unbounded" })` is one `SELECT ... WHERE author_id IN (...)`.
 - `load` takes an effect of a row, an array of rows or an `Option` (from `findByIdOption`). The rows must be whole rows of the relation's source table; anything else, a column that isn't a foreign key, or a target table the client doesn't route to, is a type error.
 - `.references(() => users.id)` now carries the referenced column in its type, which is how `one`/`many` know both tables. A self-reference needs its usual annotation (`(): AnyColumn => emps.id`), which hides the table, so pass it: `Relation.one(emps.managerId, { to: emps })`, `Relation.many(emps.managerId, { from: emps })`.
 - Not yet: nested JSON in a single query (`Relation.json`), and named relations on tables. See issue #78.

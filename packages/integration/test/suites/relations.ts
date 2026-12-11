@@ -260,6 +260,40 @@ export const relations = (h: Harness) => {
       }),
     );
 
+    seeded("fetch: one parent's related rows, without attaching them", (db, { ada, bob }) =>
+      Effect.gen(function* () {
+        const postsOf = Relation.many(posts.authorId, { orderBy: [asc(posts.id)] });
+        const authorOf = Relation.one(posts.authorId);
+        const adasPosts = yield* Relation.fetch(db, postsOf, ada);
+        expectTypeOf(adasPosts).toEqualTypeOf<ReadonlyArray<Table.Select<typeof posts>>>();
+        expect(adasPosts.map((p) => p.title)).toEqual(["Effect", "Drizzle"]);
+        const author = yield* Relation.fetch(db, authorOf, adasPosts[0]!);
+        expectTypeOf(author).toEqualTypeOf<Table.Select<typeof users>>();
+        expect(author.name).toBe("Ada");
+        const reviewer = yield* Relation.fetch(db, Relation.one(posts.reviewerId), adasPosts[0]!);
+        expect(reviewer).toBeNull();
+        const both = yield* Relation.fetch(db, postsOf, [ada, bob]);
+        expect(both.map((ps) => ps.length)).toEqual([2, 1]);
+      }),
+    );
+
+    seeded("fetch: concurrent fetches of one relation share a query", (db, { ada, bob, cy }) =>
+      Effect.gen(function* () {
+        const postsOf = Relation.many(posts.authorId, { orderBy: [asc(posts.id)] });
+        const { result, selects } = yield* countingSelects(
+          Effect.forEach([ada, bob, cy], (u) => Relation.fetch(db, postsOf, u), {
+            concurrency: "unbounded",
+          }),
+        );
+        expect(result.map((ps) => ps.map((p) => p.title))).toEqual([
+          ["Effect", "Drizzle"],
+          ["Hello"],
+          [],
+        ]);
+        expect(selects).toBe(1);
+      }),
+    );
+
     seeded("loads see the transaction's writes", (db, { cy }) =>
       Effect.gen(function* () {
         const result = yield* db.transaction(
@@ -328,6 +362,8 @@ export const relations = (h: Harness) => {
     const _typeErrors = (db: Db) => {
       // @ts-expect-error not a foreign key
       Relation.one(posts.title);
+      // @ts-expect-error a post is not a user
+      Relation.fetch(db, Relation.many(posts.authorId), { id: 1, title: "x" });
       // @ts-expect-error not a foreign key
       Relation.many(users.id);
       // @ts-expect-error a self-reference annotated with AnyColumn needs { to: emps }
