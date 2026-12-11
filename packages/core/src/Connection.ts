@@ -8,12 +8,16 @@
  * inside a transaction, or the effect asked for primary reads with
  * `Client.readFromPrimary`. Writes always go to the primary.
  *
+ * Writes invalidate the connection's `Reactivity` keys (see `invalidate`),
+ * so reactive selects (`.reactive()`) re-run when a table they read changes.
+ *
  * @internal
  */
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import type * as Reactivity from "effect/reactivity/Reactivity";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -27,7 +31,29 @@ export interface Connection {
   readonly dialect: Dialect;
   /** The declared database's name (`Database.make(name, ...)`), for spans. */
   readonly database?: string | undefined;
+  /** Where writes are announced and reactive selects listen. */
+  readonly reactivity: Reactivity.Reactivity;
 }
+
+/** `Reactivity` keys: table names, or table names with row ids (`{ users: [1] }`). */
+export type Keys = ReadonlyArray<unknown> | Readonly<Record<string, ReadonlyArray<unknown>>>;
+
+/**
+ * Announce a write to `keys`. Inside a transaction on this connection's
+ * primary, the invalidation waits for the outermost commit and is dropped on
+ * rollback (including a rolled-back savepoint); outside one it happens now,
+ * or at the end of an enclosing `Reactivity.withBatch`.
+ *
+ * `afterCommit` does the deferring rather than the `Reactivity` that
+ * `withTransaction` puts in the transaction's context, because that one wraps
+ * whichever `Reactivity` the caller had, which need not be this connection's.
+ */
+export const invalidate = (conn: Connection, keys: Keys): Effect.Effect<void> =>
+  Effect.flatMap(Effect.serviceOption(conn.primary.transactionService), (tx) =>
+    tx._tag === "Some"
+      ? conn.primary.afterCommit(Effect.sync(() => conn.reactivity.invalidateUnsafe(keys)))
+      : conn.reactivity.invalidate(keys),
+  );
 
 export type Access = "read" | "write";
 
@@ -230,6 +256,8 @@ export interface BatchStep<A> {
   readonly conn: Connection;
   readonly compiled: Compiled;
   readonly decode: (rows: RawRows, sql: string) => Effect.Effect<A, DecodeError>;
+  /** The `Reactivity` keys a write invalidates once the batch succeeds. */
+  readonly keys?: Keys | undefined;
 }
 
 export const BatchStepId: unique symbol = Symbol.for("effect-orm/BatchStep") as any;
@@ -280,9 +308,11 @@ export const executeBatch = (
     const results = yield* inTransaction || atomicBatchDrivers.has(conn.primary.driver)
       ? run
       : conn.primary.withTransaction(run);
-    return yield* Effect.forEach(steps, (step, i) =>
+    const decoded = yield* Effect.forEach(steps, (step, i) =>
       step.decode(results[i] as RawRows, step.compiled.sql),
     );
+    for (const step of steps) if (step.keys) yield* invalidate(conn, step.keys);
+    return decoded;
   }).pipe(
     // OpenTelemetry names batches `BATCH`; the driver's child span records the SQL.
     Effect.withSpan("BATCH"),

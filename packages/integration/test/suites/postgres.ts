@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect, it } from "vite-plus/test";
-import { Client, Database, eq, inArray, like, sql, Table } from "@thomasfosterau/effect-orm";
+import { Client, Database, eq, inArray, like, min, sql, Table } from "@thomasfosterau/effect-orm";
 import { Column, Function, Migrator, Trigger, Type } from "@thomasfosterau/effect-orm-pg";
 import type { BugId } from "../bugs.ts";
 import {
@@ -63,7 +63,7 @@ END`,
   /** int8 in a table of its own: see known bug B3. */
   const scores = Table.make("scores", {
     id: Column.integer().autoIncrement(),
-    points: Column.bigint().default(0),
+    points: Column.bigint().default(0n),
   });
   const app = Database.make("pgapp", { tickets, touch, ticketsTouch, slugify, docs, scores });
 
@@ -186,9 +186,22 @@ END`,
 
     test("bigint columns hold values past 2^31", (db) =>
       Effect.gen(function* () {
-        yield* db.insert(scores).values([{ points: 3_000_000_000 }, { points: -1 }]);
+        yield* db.insert(scores).values([{ points: 3_000_000_000n }, { points: -1n }]);
         const rows = yield* db.select({ points: scores.points }).from(scores).orderBy(scores.id);
-        expect(rows).toEqual([{ points: 3_000_000_000 }, { points: -1 }]);
+        expect(rows).toEqual([{ points: 3_000_000_000n }, { points: -1n }]);
+      }));
+
+    test("bigint columns are exact past 2^53, as values and in filters", (db) =>
+      Effect.gen(function* () {
+        const big = 9_007_199_254_740_993n; // 2^53 + 1
+        yield* db.insert(scores).values([{ points: big }, { points: -big }]);
+        const rows = yield* db
+          .select({ points: scores.points })
+          .from(scores)
+          .where(eq(scores.points, big));
+        expect(rows).toEqual([{ points: big }]);
+        const [lowest] = yield* db.select({ m: min(scores.points) }).from(scores);
+        expect(lowest).toEqual({ m: -big });
       }));
 
     test("LIKE is case-sensitive on Postgres", (db) =>

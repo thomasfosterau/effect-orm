@@ -23,6 +23,16 @@
  * except inside a transaction or under `Client.readFromPrimary`; writes go
  * to the primary.
  *
+ * Writes through the builders invalidate their tables' `Reactivity` keys, and
+ * `.reactive()` on a select re-runs it when they do:
+ *
+ *     db.select().from(users).reactive()  // Stream of the rows, refreshed on writes
+ *
+ * The client uses the `Reactivity` service in the environment of
+ * `Client.make`. Without one (a `SqlClient` layer usually provides its own
+ * privately), it uses one per primary `SqlClient`, shared by every client
+ * built over it.
+ *
  * To share a client through your application, wrap it in a service:
  *
  *     class Db extends Context.Service<Db, Client.Client<typeof app>>()("app/Db") {
@@ -30,6 +40,7 @@
  *     }
  */
 import * as Effect from "effect/Effect";
+import * as Reactivity from "effect/reactivity/Reactivity";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import {
@@ -213,6 +224,19 @@ const builders = (route: (table: Table.AnyTable) => Connection): Builders<any> =
     deleteFrom: (table: Table.AnyTable) => new DeleteBuilder(route(table), table),
   }) as any;
 
+/** Fallback `Reactivity` services, one per primary, for clients built without one. */
+const fallbackReactivity = new WeakMap<SqlClient.SqlClient, Reactivity.Reactivity>();
+
+const reactivityFor = (primary: SqlClient.SqlClient): Effect.Effect<Reactivity.Reactivity> =>
+  Effect.flatMap(Effect.serviceOption(Reactivity.Reactivity), (found) => {
+    if (found._tag === "Some") return Effect.succeed(found.value);
+    const cached = fallbackReactivity.get(primary);
+    if (cached) return Effect.succeed(cached);
+    return Effect.tap(Reactivity.make, (r) =>
+      Effect.sync(() => fallbackReactivity.set(primary, r)),
+    );
+  });
+
 const databaseClient = (database: Database.AnyDatabase, conn: Connection): DatabaseClient<any> => {
   const names = new Set(
     (Object.values(database.tables) as ReadonlyArray<Table.AnyTable>).map((t) =>
@@ -288,7 +312,7 @@ export const make = <const I extends ReadonlyArray<Input>>(
 ): Effect.Effect<Client<DatabaseOf<I[number]>>, ErrorOf<I[number]>, RequirementsOf<I[number]>> =>
   Effect.gen(function* () {
     const clients: Record<string, DatabaseClient<any>> = {};
-    const owners = new Map<string, Array<DatabaseClient<any>>>();
+    const owners = new Map<string, Array<Connection>>();
     for (const input of inputs) {
       const { database, options } = Database.isDatabase(input)
         ? { database: input, options: {} as ConnectOptions<any, any> }
@@ -301,12 +325,13 @@ export const make = <const I extends ReadonlyArray<Input>>(
         replicas,
         dialect: options.dialect ?? dialectFor(primary.driver),
         database: database.name,
+        reactivity: yield* reactivityFor(primary),
       };
       const client = databaseClient(database, conn);
       clients[database.name] = client;
       for (const t of Object.values(database.tables) as ReadonlyArray<Table.AnyTable>) {
         const name = Table.qualifiedName(t);
-        owners.set(name, [...(owners.get(name) ?? []), client]);
+        owners.set(name, [...(owners.get(name) ?? []), conn]);
       }
     }
     const routed = builders((table) => {
@@ -319,18 +344,11 @@ export const make = <const I extends ReadonlyArray<Input>>(
             : `Table "${name}" is declared in more than one database; use client.databases.<name>`,
         );
       }
-      return connectionOf(found[0]!);
+      return found[0]!;
     });
     const single = inputs.length === 1 ? Object.values(clients)[0] : undefined;
     return { ...single, ...routed, databases: clients } as any;
   }) as any;
-
-const connectionOf = (client: DatabaseClient<any>): Connection => ({
-  primary: client.sql,
-  replicas: client.replicas,
-  dialect: client.dialect,
-  database: client.database.name,
-});
 
 /** Run `effect` with every read going to the primary (read-your-writes). */
 export const readFromPrimary = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
