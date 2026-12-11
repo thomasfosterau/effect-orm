@@ -683,6 +683,25 @@ db.select({ id: postsSearch.rowid })
 
 See [docs/sqlite-extensions.md](docs/sqlite-extensions.md) for FTS5, R*Tree, Geopoly, math functions, sqlite-vec, spellfix1, sqlean and the rest.
 
+## Conditional and null expressions
+
+```ts
+db.select({
+  about: coalesce(users.bio, users.name), // Expr<string>: one argument is never NULL
+  age: coalesce(users.age, 0),
+  views: nullif(posts.views, 0), // NULL when 0
+  heat: caseWhen(gte(posts.views, 100), "hot").when(gte(posts.views, 10), "warm").else("cold"), // Expr<string>; without else, string | null
+  rank: caseOf(posts.status).when("draft", 0).when("published", 1).else(2),
+  label: cast(posts.views, Pg.Column.text()), // CAST(... AS text), typed by the column
+  best: greatest(posts.rating, 4), // NULLs ignored on both dialects
+})
+  .from(posts)
+  .where(isDistinctFrom(users.bio, null)) // also isNotDistinctFrom
+  .orderBy(asc(users.age, { nulls: "last" }));
+```
+
+`sumDistinct` and `avgDistinct` join `countDistinct`. `greatest` and `least` ignore NULLs, as Postgres does, on SQLite too, where the scalar `max`/`min` would return NULL.
+
 ## Subqueries, raw SQL and row locks
 
 A query is also a subquery. A correlated one names the enclosing query's tables with `correlate`, and can't be run on its own:

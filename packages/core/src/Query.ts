@@ -87,6 +87,7 @@ import {
   type SubqueryNode,
   subquerySources,
   tablesOf,
+  orderSuffix,
 } from "./Expr.ts";
 import type * as Database from "./Database.ts";
 import type * as Json from "./Json.ts";
@@ -504,7 +505,11 @@ interface SelectState {
   readonly where: ReadonlyArray<Node>;
   readonly groupBy: ReadonlyArray<Node>;
   readonly having: ReadonlyArray<Node>;
-  readonly orderBy: ReadonlyArray<{ readonly node: Node; readonly direction: "ASC" | "DESC" }>;
+  readonly orderBy: ReadonlyArray<{
+    readonly node: Node;
+    readonly direction: "ASC" | "DESC";
+    readonly nulls?: "first" | "last" | undefined;
+  }>;
   readonly limit: number | undefined;
   readonly offset: number | undefined;
   /** `true` for DISTINCT, expressions for DISTINCT ON (Postgres). */
@@ -589,7 +594,7 @@ const renderSelect = (c: Compiler, s: SelectState, plan: Plan): string => {
   if (s.groupBy.length) sql += ` GROUP BY ${s.groupBy.map((n) => c.node(n)).join(", ")}`;
   if (s.having.length) sql += ` HAVING ${andAll(c, s.having)}`;
   if (s.orderBy.length)
-    sql += ` ORDER BY ${s.orderBy.map((o) => `${c.node(o.node)} ${o.direction}`).join(", ")}`;
+    sql += ` ORDER BY ${s.orderBy.map((o) => `${c.node(o.node)}${orderSuffix(o)}`).join(", ")}`;
   if (s.limit !== undefined || s.offset !== undefined) {
     sql += ` LIMIT ${s.limit === undefined ? c.dialect.noLimit : c.node(param(s.limit, Schema.Number))}`;
     if (s.offset !== undefined) sql += ` OFFSET ${c.node(param(s.offset, Schema.Number))}`;
@@ -895,7 +900,7 @@ export class SelectQuery<
     const order = terms.map((t) =>
       isExpr(t)
         ? { node: t.node, direction: "ASC" as const }
-        : { node: t.expr.node, direction: t.direction },
+        : { node: t.expr.node, direction: t.direction, nulls: t.nulls },
     );
     return this.with({ orderBy: [...this.state.orderBy, ...order] });
   }

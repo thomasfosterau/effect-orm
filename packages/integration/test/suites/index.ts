@@ -4,6 +4,7 @@ import { client } from "./client.ts";
 import { combining } from "./combining.ts";
 import { crud } from "./crud.ts";
 import { errors } from "./errors.ts";
+import { expressions } from "./expressions.ts";
 import { fragments } from "./fragments.ts";
 import { joins } from "./joins.ts";
 import { relations } from "./relations.ts";
@@ -32,6 +33,7 @@ export const suites: ReadonlyArray<(h: Harness) => void> = [
   combining,
   locking,
   aggregates,
+  expressions,
   types,
   json,
   transactions,
