@@ -305,7 +305,9 @@ describe("sqlite-vec", () => {
         const rows = yield* db
           .select({ id: chunks.rowid, page: chunks.page })
           .from(chunks)
-          .where(and(vec.knn(chunks.embedding, [1, 0.1], 5), eq(chunks.userId, 1), eq(chunks.page, 2)));
+          .where(
+            and(vec.knn(chunks.embedding, [1, 0.1], 5), eq(chunks.userId, 1), eq(chunks.page, 2)),
+          );
         expect(rows).toEqual([{ id: 2, page: 2 }]);
       }),
       [vec],
