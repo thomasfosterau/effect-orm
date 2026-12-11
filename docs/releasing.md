@@ -1,6 +1,6 @@
 # Releasing
 
-Five packages are published to npm, always at the same version:
+Six packages are published to npm, always at the same version:
 
 | Package                                  | Directory              |
 | ---------------------------------------- | ---------------------- |
@@ -9,6 +9,7 @@ Five packages are published to npm, always at the same version:
 | `@thomasfosterau/effect-orm-sqlite`      | `packages/sqlite`      |
 | `@thomasfosterau/effect-orm-alchemy`     | `packages/alchemy`     |
 | `@thomasfosterau/effect-orm-planetscale` | `packages/planetscale` |
+| `@thomasfosterau/effect-orm-plv8`        | `packages/plv8`        |
 
 `@thomasfosterau/effect-orm-integration` is test-only and stays private.
 
@@ -29,9 +30,9 @@ npm can only add a trusted publisher to a package that already exists, so the fi
 ```sh
 pnpm install
 pnpm run build
-pnpm -r --filter ./packages/core --filter ./packages/pg --filter ./packages/sqlite --filter ./packages/alchemy --filter ./packages/planetscale \
+pnpm -r --filter ./packages/core --filter ./packages/pg --filter ./packages/sqlite --filter ./packages/alchemy --filter ./packages/planetscale --filter ./packages/plv8 \
   exec npm version 0.1.0 --no-git-tag-version
-pnpm -r --filter ./packages/core --filter ./packages/pg --filter ./packages/sqlite --filter ./packages/alchemy --filter ./packages/planetscale \
+pnpm -r --filter ./packages/core --filter ./packages/pg --filter ./packages/sqlite --filter ./packages/alchemy --filter ./packages/planetscale --filter ./packages/plv8 \
   pack --pack-destination /tmp/effect-orm-packs
 for tarball in /tmp/effect-orm-packs/*.tgz; do npm publish "$tarball" --access public; done
 git checkout -- packages/*/package.json

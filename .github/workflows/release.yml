@@ -34,7 +34,7 @@ jobs:
     env:
       VERSION: ${{ inputs.version }}
       TAG: ${{ inputs.tag }}
-      PACKAGES: --filter ./packages/core --filter ./packages/pg --filter ./packages/sqlite --filter ./packages/alchemy --filter ./packages/planetscale
+      PACKAGES: --filter ./packages/core --filter ./packages/pg --filter ./packages/sqlite --filter ./packages/alchemy --filter ./packages/planetscale --filter ./packages/plv8
     steps:
       - uses: actions/checkout@v4
         with:
