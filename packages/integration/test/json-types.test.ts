@@ -40,8 +40,15 @@ const lite = Table.make("lite", { doc: Sqlite.Column.json(Profile) });
 
 type Result<E> = E extends Expr.Expr<infer T, any> ? T : never;
 
+/** Type assertions only: the bodies are type-checked but never run. */
+const check = (_name: string, _body: () => void): void => {};
+
 describe("Json types", () => {
-  it("get follows the schema, adding null for steps that may be missing", () => {
+  it("compiles", () => {});
+});
+
+export const jsonTypeTests = () => {
+  check("get follows the schema, adding null for steps that may be missing", () => {
     expectTypeOf<Result<ReturnType<typeof get1>>>().toEqualTypeOf<string>();
     expectTypeOf<Result<ReturnType<typeof get2>>>().toEqualTypeOf<string | null>();
     expectTypeOf<Result<ReturnType<typeof get3>>>().toEqualTypeOf<string | null>();
@@ -56,7 +63,7 @@ describe("Json types", () => {
     expectTypeOf<Result<ReturnType<typeof get9>>>().toEqualTypeOf<string | null>();
   });
 
-  it("rejects paths the schema does not have", () => {
+  check("rejects paths the schema does not have", () => {
     // @ts-expect-error not a key of the profile
     Json.get(users.profile, "adress");
     // @ts-expect-error tags is an array: index it with a number
@@ -67,7 +74,7 @@ describe("Json types", () => {
     Json.value(users.profile, "address");
   });
 
-  it("set, append and remove check values and paths", () => {
+  check("set, append and remove check values and paths", () => {
     Json.set(users.profile, ["address", "city"], "Paris");
     // @ts-expect-error city is a string
     Json.set(users.profile, ["address", "city"], 1);
@@ -83,7 +90,7 @@ describe("Json types", () => {
     Json.remove(users.profile, "age");
   });
 
-  it("value, object and agg are typed", () => {
+  check("value, object and agg are typed", () => {
     const q = db
       .select({
         age: Json.value(users.profile, "age"),
@@ -103,7 +110,7 @@ describe("Json types", () => {
     >();
   });
 
-  it("elements and entries join as sources, after the table they read", () => {
+  check("elements and entries join as sources, after the table they read", () => {
     const pet = Json.elements(Json.get(users.profile, "pets"), "pet");
     const q = db
       .select({ id: users.id, pet: Json.value(pet.value, "name"), i: pet.index })
@@ -123,7 +130,7 @@ describe("Json types", () => {
     >();
   });
 
-  it("Pg.Json operators need jsonb and follow the schema", () => {
+  check("Pg.Json operators need jsonb and follow the schema", () => {
     Pg.Json.contains(users.profile, { tags: ["a"], address: { city: "x" } });
     // @ts-expect-error tags holds strings
     Pg.Json.contains(users.profile, { tags: [1] });
@@ -143,7 +150,7 @@ describe("Json types", () => {
     // @ts-expect-error city is required: a merge patch cannot remove it
     Sqlite.Json.patch(lite.doc, { address: { city: null } });
   });
-});
+};
 
 type Rows<Q extends Effect.Effect<any, any, any>> = Effect.Success<Q>;
 
