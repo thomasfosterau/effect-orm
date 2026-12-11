@@ -26,7 +26,12 @@ import * as DrizzleKit from "./DrizzleKit.ts";
 import type { ExtensionDefinition } from "./Extension.ts";
 import type { FunctionDefinition } from "./Function.ts";
 import type { MaterializedViewDefinition } from "./MaterializedView.ts";
+import * as PgCron from "./PgCron.ts";
+import * as PgPartman from "./PgPartman.ts";
+import * as PgSqueeze from "./PgSqueeze.ts";
 import * as Role from "./Role.ts";
+import * as Timescaledb from "./Timescaledb.ts";
+import type { PartitionBy } from "./Table.ts";
 import type { TriggerDefinition } from "./Trigger.ts";
 import type { DomainDefinition, EnumDefinition } from "./Type.ts";
 
@@ -96,11 +101,18 @@ export const constraintDefinition = (c: Snapshot.ConstraintSnapshot): string => 
   return `CONSTRAINT ${q(c.name)} ${body}`;
 };
 
+/** `PARTITION BY ...` for a partitioned table (see `Table.partitionBy`), or nothing. */
+const partitionClause = (table: Snapshot.TableSnapshot): string => {
+  const p = (table.definition.options as { readonly partitionBy?: PartitionBy } | undefined)
+    ?.partitionBy;
+  return p ? ` PARTITION BY ${p.method} (${p.keys.join(", ")})` : "";
+};
+
 export const createTable = (table: Snapshot.TableSnapshot): string =>
   `CREATE TABLE ${qn(table)} (\n  ${[
     ...table.definition.columns.map(columnDefinition),
     ...(table.definition.constraints ?? []).map(constraintDefinition),
-  ].join(",\n  ")}\n)`;
+  ].join(",\n  ")}\n)${partitionClause(table)}`;
 
 const alterColumn = (
   snapshot: Snapshot.TableSnapshot,
@@ -162,6 +174,11 @@ const primaryKey = (table: Snapshot.TableSnapshot) => {
 
 const alterTable: Migration.TableRenderer["alter"] = (before, table, changes, constraints) => {
   const t = `ALTER TABLE ${qn(table)}`;
+  if (partitionClause(before) !== partitionClause(table)) {
+    return Migration.unsupported(
+      `Table ${table.name}: partitioning a table, or changing how, needs a hand-written migration (create the new table and copy the rows)`,
+    );
+  }
   // The primary key is compared as a whole, whether it is declared on a
   // column or as a constraint: dropped first, added back last.
   const pkBefore = primaryKey(before);
@@ -316,6 +333,8 @@ const extensionKind: Migration.KindRenderer = {
   create: (o) => {
     const d = o.definition as ExtensionDefinition;
     return [
+      // The schema an extension goes in (pg_partman's `partman`) need not be declared.
+      ...(d.schema ? [`CREATE SCHEMA IF NOT EXISTS ${q(d.schema)}`] : []),
       `CREATE EXTENSION IF NOT EXISTS ${q(o.name)}${d.schema ? ` SCHEMA ${q(d.schema)}` : ""}${d.version ? ` VERSION ${lit(d.version)}` : ""}`,
     ];
   },
@@ -368,6 +387,10 @@ export const renderer: Migration.Renderer = {
     function: functionKind,
     trigger: triggerKind,
     ...Role.kinds,
+    ...PgCron.kinds,
+    ...Timescaledb.kinds,
+    ...PgPartman.kinds,
+    ...PgSqueeze.kinds,
   },
 };
 

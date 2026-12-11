@@ -5,6 +5,7 @@
  */
 export * as Api from "./Api.ts";
 export * as Branch from "./Branch.ts";
+export * as ClusterExtensions from "./ClusterExtensions.ts";
 export * as Connection from "./Connection.ts";
 export * as Connector from "./Connector.ts";
 export * as Credentials from "./Credentials.ts";

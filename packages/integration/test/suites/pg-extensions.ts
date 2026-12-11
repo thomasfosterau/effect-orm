@@ -6,13 +6,39 @@
  */
 import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";
-import { Extensions, Pgvector, Postgis } from "@thomasfosterau/effect-orm-pg";
+import {
+  Extensions,
+  Hypopg,
+  PgCron,
+  PgDuckdb,
+  PgHintPlan,
+  PgPartman,
+  PgSqueeze,
+  Pgvector,
+  Pgvectorscale,
+  Postgis,
+  Roaringbitmap,
+  Timescaledb,
+  Tin,
+} from "@thomasfosterau/effect-orm-pg";
 import { type Harness, rawQuery, test } from "../harness.ts";
 
 const typed = new Set<string>([
   ...Object.values(Extensions).map((extension) => extension.name),
-  Postgis.extension.name,
-  Pgvector.extension.name,
+  ...[
+    Postgis,
+    Pgvector,
+    Pgvectorscale,
+    Hypopg,
+    PgCron,
+    PgDuckdb,
+    PgHintPlan,
+    PgPartman,
+    PgSqueeze,
+    Roaringbitmap,
+    Timescaledb,
+    Tin,
+  ].map((module) => module.extension.name),
 ]);
 
 export const postgresExtensions = (h: Harness) => {

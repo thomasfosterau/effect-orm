@@ -4,6 +4,8 @@
  * their column types. Everything else is re-exported as it is.
  */
 import type { AnyColumnBuilder } from "@thomasfosterau/effect-orm/Column";
+import { Compiler, postgres } from "@thomasfosterau/effect-orm/Dialect";
+import type { Expr } from "@thomasfosterau/effect-orm/Expr";
 import * as Table from "@thomasfosterau/effect-orm/Table";
 
 export * from "@thomasfosterau/effect-orm/Table";
@@ -36,3 +38,55 @@ export const makeIn =
  * so its queries accept Postgres's own syntax. The same table at run time.
  */
 export const of = <T extends Table.AnyTable>(table: T): Of<T> => table as Of<T>;
+
+/** How a partitioned table splits its rows, as its snapshot stores it. */
+export interface PartitionBy {
+  readonly method: "RANGE" | "LIST" | "HASH";
+  /** Each key as SQL: a column, or an expression in parentheses. */
+  readonly keys: ReadonlyArray<string>;
+}
+
+/**
+ * Declare a table partitioned (`CREATE TABLE ... PARTITION BY RANGE (key)`):
+ * a parent that holds no rows itself, with partitions to hold them. Create
+ * the partitions with a partition manager such as `PgPartman.parent`, or
+ * TimescaleDB, or by hand. A partitioned table's primary key and unique
+ * constraints must include every partition key.
+ *
+ *     const events = Table.partitionBy(
+ *       Table.make("events", { id: Column.bigint(), at: Column.timestamp(), ... },
+ *         (t) => [Constraint.primaryKey({ columns: [t.id, t.at] })]),
+ *       "range",
+ *       [(t) => t.at],
+ *     )
+ *
+ * Partitioning a table that exists, or changing how, needs a hand-written
+ * migration: the migrator refuses it.
+ */
+export const partitionBy = <T extends Table.AnyTable>(
+  table: T,
+  method: "range" | "list" | "hash",
+  keys: ReadonlyArray<
+    Expr<unknown, Table.Scope<T>> | ((table: T) => Expr<unknown, Table.Scope<T>>)
+  >,
+): T => {
+  if (keys.length === 0) throw new Error(`Table ${Table.meta(table).sqlName}: no partition keys`);
+  const c = new Compiler(postgres, true);
+  const partition: PartitionBy = {
+    method: method.toUpperCase() as PartitionBy["method"],
+    keys: keys.map((k) => {
+      const e = typeof k === "function" ? k(table) : k;
+      const sql = c.node(e.node, false);
+      return e.node._tag === "Column" ? sql : `(${sql})`;
+    }),
+  };
+  const m = Table.meta(table);
+  return {
+    ...table,
+    [Table.TableTypeId]: { ...m, options: { ...m.options, partitionBy: partition } },
+  } as T;
+};
+
+/** How a table is partitioned, or `undefined`. */
+export const partitioning = (table: Table.AnyTable): PartitionBy | undefined =>
+  Table.meta(table).options?.["partitionBy"] as PartitionBy | undefined;
