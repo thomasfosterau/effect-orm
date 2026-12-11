@@ -265,6 +265,7 @@ const quoteTable = (c: Compiler, table: Table.AnyTable) => {
 
 const renderTable = (c: Compiler, table: Table.AnyTable) => {
   const m = Table.meta(table);
+  if (c.ctes.has(table)) return c.quote(m.name);
   if (m.source) return c.node(m.source);
   const real = quoteQualified(c.dialect, m.namespace, m.sqlName);
   return m.sqlName === m.name ? real : `${real} AS ${c.quote(m.name)}`;
@@ -539,6 +540,8 @@ interface SelectState {
   /** Set by `.primary()`: read from the primary even with replicas. */
   readonly primary: boolean;
   readonly lock: Lock | undefined;
+  /** Common table expressions: `WITH name AS (query), ...` (see `db.with`). */
+  readonly ctes: ReadonlyArray<Table.AnyTable>;
 }
 
 /** Row lock strengths, strongest first. */
@@ -606,8 +609,31 @@ const renderLock = (c: Compiler, lock: Lock) => {
   return ` FOR ${lock.strength.toUpperCase()}${of}${lock.wait}`;
 };
 
+/**
+ * `WITH name AS (query), ...`: the query's CTEs, and any recursive one it
+ * reads that isn't in scope yet (a recursive CTE has no other form).
+ */
+const renderWith = (c: Compiler, s: SelectState): string => {
+  const ctes = [...s.ctes];
+  for (const t of [s.from, ...s.joins.map((j) => j.table)])
+    if (Table.meta(t).cte?.recursive && !c.ctes.has(t) && !ctes.includes(t)) ctes.push(t);
+  const fresh = ctes.filter((t) => !c.ctes.has(t));
+  if (fresh.length === 0) return "";
+  const recursive = fresh.some((t) => Table.meta(t).cte?.recursive);
+  const parts = fresh.map((t) => {
+    const m = Table.meta(t);
+    if (!m.cte) throw new Error(`"${m.name}" is not a subquery: db.with takes query.as(name)`);
+    // A recursive body names itself; a plain one may name the CTEs before it.
+    if (m.cte.recursive) c.ctes.add(t);
+    const sql = `${c.quote(m.name)} AS (${c.node(m.cte.body)})`;
+    c.ctes.add(t);
+    return sql;
+  });
+  return `WITH ${recursive ? "RECURSIVE " : ""}${parts.join(", ")} `;
+};
+
 const renderSelect = (c: Compiler, s: SelectState, plan: Plan): string => {
-  let sql = `SELECT ${renderDistinct(c, s.distinct)}${renderFields(c, plan, true)} FROM ${renderTable(c, s.from)}`;
+  let sql = `${renderWith(c, s)}SELECT ${renderDistinct(c, s.distinct)}${renderFields(c, plan, true)} FROM ${renderTable(c, s.from)}`;
   for (const j of s.joins) {
     if (j.lateral) postgresOnly(c, "LATERAL joins");
     sql += ` ${j.kind} JOIN ${j.lateral ? "LATERAL " : ""}${renderTable(c, j.table)}${j.on ? ` ON ${c.node(j.on)}` : ""}`;
@@ -667,8 +693,10 @@ const readsOf = (
   walk: (node: Node, acc: Set<string>) => unknown,
 ): ReadonlyArray<string> => {
   const acc = new Set<string>();
-  const tables = [s.from, ...s.joins.map((j) => j.table)];
+  const tables = [s.from, ...s.joins.map((j) => j.table), ...s.ctes];
   for (const t of tables) {
+    const cte = Table.meta(t).cte;
+    if (cte) walk(cte.body, acc);
     for (const name of names(t)) acc.add(name);
     const source = Table.meta(t).source;
     if (source) walk(source, acc);
@@ -740,6 +768,28 @@ export type Derived<
   /** The dialects of the subquery's tables (see `Table.Dialects`). */
   readonly [Table.DialectTypeId]: (_: never) => D;
 };
+
+/** What `db.with` takes: an uncorrelated subquery source, `query.as(name)` or `Query.recursive`. */
+export type CteSource = Table.AnyTable & { readonly [LateralTypeId]: (_: never) => never };
+
+/** The first name among `Cs` that another of them has too. */
+type DuplicateCteName<Cs> = Cs extends readonly [
+  infer H extends Table.AnyTable,
+  ...infer R extends ReadonlyArray<Table.AnyTable>,
+]
+  ? Table.Name<H> extends Table.Name<R[number]>
+    ? Table.Name<H>
+    : DuplicateCteName<R>
+  : never;
+
+/** `Cs`, unless two of them have the same name: then those two fail with a message. */
+export type UniqueCtes<Cs extends ReadonlyArray<CteSource>> = [DuplicateCteName<Cs>] extends [never]
+  ? Cs
+  : {
+      readonly [K in keyof Cs]: Table.Name<Cs[K]> extends DuplicateCteName<Cs>
+        ? `Two CTEs are named "${DuplicateCteName<Cs>}"`
+        : Cs[K];
+    };
 
 /** The tables of the enclosing query a correlated subquery source reads. */
 type LateralDeps<T> = T extends { readonly [LateralTypeId]: (_: never) => infer D extends string }
@@ -1012,8 +1062,13 @@ export class SelectQuery<
     TablesDialects<TM>
   > {
     const plan = planFlat(this.state, "A subquery in FROM");
-    const source = raw("(", subqueryNode(this.state, plan), ") AS ", identifier(alias));
-    const table = Table.unsafeMakeDerived(alias, plan.fieldSchemas, { sqlName: "", source });
+    const body = subqueryNode(this.state, plan);
+    const source = raw("(", body, ") AS ", identifier(alias));
+    const table = Table.unsafeMakeDerived(alias, plan.fieldSchemas, {
+      sqlName: "",
+      source,
+      cte: { body, recursive: false },
+    });
     derivedConnections.set(table, this.state.conn);
     return table as any;
   }
@@ -1391,6 +1446,9 @@ export type SetOperator =
 export type AnySetOperand = SelectQuery<any, any, any, any, any, any> | CompoundQuery<any, any>;
 
 type OperandRow<Q> = Q extends Subquery<infer R, any> ? R : never;
+/** The dialects of a select's tables (see `Table.Dialects`); a compound query's are not tracked. */
+type OperandDialects<Q> =
+  Q extends SelectQuery<any, infer TM, any, any, any, any> ? TablesDialects<TM> : never;
 type OperandOuter<Q> = Q extends Subquery<any, infer O> ? O : never;
 
 /** Fails to type check unless `Other` has the same fields as `Row`, each assignable to `Row`'s. */
@@ -1591,6 +1649,53 @@ const setOperations = (self: () => Operand): SetOperations<any, any, any> => ({
   exceptAll: (other) => combine(self(), "EXCEPT ALL", other),
 });
 
+/**
+ * A recursive common table expression, `WITH RECURSIVE name AS (base UNION
+ * ALL step)`: `step` reads the rows found so far through `self`, until it
+ * returns none. Select from the result like any subquery; queries that read
+ * it declare it in their `WITH` themselves. `{ distinct: true }` uses `UNION`,
+ * which drops repeated rows (and so stops on cycles).
+ *
+ *     const subtree = Query.recursive(
+ *       "subtree",
+ *       db.select({ id: nodes.id, depth: sql<number>`0` }).from(nodes).where(eq(nodes.id, rootId)),
+ *       (self) =>
+ *         db.select({ id: nodes.id, depth: add(self.depth, 1) })
+ *           .from(nodes).innerJoin(self, eq(nodes.parentId, self.id)),
+ *     )
+ *     db.select().from(subtree)
+ */
+export const recursive = <const A extends string, Q extends AnySetOperand, S extends AnySetOperand>(
+  name: A,
+  base: Q,
+  step: (
+    self: Derived<A, OperandRow<Q>, never, OperandDialects<Q>>,
+  ) => S & SameShape<OperandRow<Q>, OperandRow<S>>,
+  options?: { readonly distinct?: boolean },
+): Derived<
+  A,
+  OperandRow<Q>,
+  OperandOuter<Q> | Exclude<OperandOuter<S>, A>,
+  OperandDialects<Q> | OperandDialects<S>
+> => {
+  const first = operandOf(base);
+  const start = compoundStart(first, first.state.conn);
+  // `self` is the CTE by name: its rows so far.
+  const self = Table.unsafeMakeDerived(name, start.plan.fieldSchemas, {
+    sqlName: "",
+    source: identifier(name),
+  });
+  derivedConnections.set(self, start.conn);
+  const combined = combine(first, options?.distinct ? "UNION" : "UNION ALL", step(self as any));
+  const table = Table.unsafeMakeDerived(name, start.plan.fieldSchemas, {
+    sqlName: "",
+    source: identifier(name),
+    cte: { body: compoundNode(combined["state"]), recursive: true },
+  });
+  derivedConnections.set(table, start.conn);
+  return table as any;
+};
+
 /** An ORDER BY term over a compound query's output fields: a key, or `[key, "desc"]`. */
 export type CompoundOrder<Row> =
   | (keyof Row & string)
@@ -1647,10 +1752,12 @@ export class CompoundQuery<Row, Outer extends string, A extends string = AnyMark
 
   /** The combined rows as a source for FROM or a join, under `alias`. */
   as<const A extends string>(alias: A): Derived<A, Row, Outer> {
-    const source = raw("(", compoundNode(this.state), ") AS ", identifier(alias));
+    const body = compoundNode(this.state);
+    const source = raw("(", body, ") AS ", identifier(alias));
     const table = Table.unsafeMakeDerived(alias, this.state.plan.fieldSchemas, {
       sqlName: "",
       source,
+      cte: { body, recursive: false },
     });
     derivedConnections.set(table, this.state.conn);
     return table as any;
@@ -1760,6 +1867,7 @@ export class SelectBuilder<
     private readonly route: (table: Table.AnyTable) => Connection,
     private readonly selection: Sel,
     private readonly distinct: boolean | ReadonlyArray<Node>,
+    private readonly ctes: ReadonlyArray<Table.AnyTable> = [],
   ) {}
 
   /**
@@ -1783,6 +1891,7 @@ export class SelectBuilder<
       distinct: this.distinct,
       primary: false,
       lock: undefined,
+      ctes: this.ctes,
     });
   }
 }

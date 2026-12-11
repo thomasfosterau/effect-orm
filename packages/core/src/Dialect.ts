@@ -280,6 +280,8 @@ export const inlineSql = (compiled: Compiled, dialect: Dialect): string =>
 
 export class Compiler {
   readonly slots: Array<Slot> = [];
+  /** The common table expressions in scope (`WITH`): rendered by name in FROM / JOIN. */
+  readonly ctes = new Set<object>();
   /** With `inline`, parameters are encoded and rendered as literals (for views). */
   constructor(
     readonly dialect: Dialect,

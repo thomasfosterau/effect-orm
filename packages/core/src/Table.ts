@@ -83,6 +83,11 @@ export interface TableMeta<Name extends string, Cols, SqlName extends string = N
    * that goes in FROM / JOIN, alias included.
    */
   readonly source?: Node | undefined;
+  /**
+   * For a subquery source: its query, for `WITH name AS (query)` when the
+   * source is a common table expression (`db.with(source)`).
+   */
+  readonly cte?: { readonly body: Node; readonly recursive: boolean } | undefined;
   /** Table-level constraints, built on first use (see `Constraint`). */
   readonly constraints?: (() => ReadonlyArray<AnyConstraint>) | undefined;
   /** Schema objects the table needs beyond its columns' (see `requires`). */
@@ -600,6 +605,7 @@ export const unsafeMakeDerived = (
   options: {
     readonly sqlName: string;
     readonly source?: Node;
+    readonly cte?: { readonly body: Node; readonly recursive: boolean };
     readonly namespace?: string | undefined;
   } = { sqlName: name },
 ): AnyTable => {
@@ -609,6 +615,6 @@ export const unsafeMakeDerived = (
   const table = build(name, options.sqlName, defs, undefined, options.namespace);
   return {
     ...table,
-    [TableTypeId]: { ...(table[TableTypeId] as object), source: options.source },
+    [TableTypeId]: { ...(table[TableTypeId] as object), source: options.source, cte: options.cte },
   } as unknown as AnyTable;
 };
