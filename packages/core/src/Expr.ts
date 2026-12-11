@@ -14,8 +14,10 @@
  * At runtime an expression is a small AST (`Node`) plus the Effect `Schema`
  * used to decode it when it appears in a select list.
  */
+import { hasProperty } from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
+import * as Statement from "effect/sql/Statement";
 import type { Compiler } from "./Dialect.ts";
 
 export const ExprTypeId: unique symbol = Symbol.for("effect-orm/Expr");
@@ -75,7 +77,24 @@ export interface SubqueryNode {
   readonly keys?: ReadonlyArray<string>;
 }
 
-export type Node = ColumnNode | ParamNode | RawNode | VariantNode | IdentifierNode | SubqueryNode;
+/**
+ * An `effect/sql` fragment (e.g. from `` sql`…` `` of an `SqlClient`, or a
+ * builder's `.toFragment()`), spliced into the statement as is: the driver
+ * compiles its identifiers, parameters and helpers.
+ */
+export interface FragmentNode {
+  readonly _tag: "Fragment";
+  readonly fragment: Statement.Fragment;
+}
+
+export type Node =
+  | ColumnNode
+  | ParamNode
+  | RawNode
+  | VariantNode
+  | IdentifierNode
+  | SubqueryNode
+  | FragmentNode;
 
 /** One node per dialect name. Compiling for a dialect with no variant throws. */
 export const variant = (variants: Readonly<Record<string, Node>>): VariantNode => ({
@@ -84,6 +103,10 @@ export const variant = (variants: Readonly<Record<string, Node>>): VariantNode =
 });
 
 export const raw = (...parts: ReadonlyArray<string | Node>): RawNode => ({ _tag: "Raw", parts });
+export const fragment = (fragment: Statement.Fragment): FragmentNode => ({
+  _tag: "Fragment",
+  fragment,
+});
 export const param = (value: unknown, encoder: AnyCodec): ParamNode => ({
   _tag: "Param",
   value,
@@ -552,13 +575,23 @@ const sqlExpr = <Tables extends string>(node: Node): SqlExpr<unknown, Tables> =>
 
 /** An expression is inlined, a subquery parenthesized, anything else bound as a parameter. */
 const chunk = (a: unknown): Node =>
-  isExpr(a) ? a.node : isSubquery(a) ? parenthesized(a) : param(a, Schema.Unknown);
+  isExpr(a)
+    ? a.node
+    : isSubquery(a)
+      ? parenthesized(a)
+      : Statement.isFragment(a)
+        ? fragment(a)
+        : hasProperty(a, Statement.SegmentTypeId)
+          ? fragment(Statement.fragment([a as Statement.Segment]))
+          : param(a, Schema.Unknown);
 
 /**
  * Raw SQL with typed interpolation, in the spirit of Drizzle's `sql` tag.
  *
  * Interpolated expressions are inlined, subqueries are inlined in
- * parentheses, and any other value becomes a bound parameter. The tables
+ * parentheses, `effect/sql` fragments (such as `` sql`…` `` from an
+ * `SqlClient`, or its `sql("name")`) are spliced in for the driver to
+ * compile, and any other value becomes a bound parameter. The tables
  * referenced by interpolated expressions are tracked, so a raw fragment
  * still cannot sneak a foreign table into a query.
  *

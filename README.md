@@ -94,7 +94,7 @@ yield * db.databases.app.transaction(effect); // per-database operations
 - **Routing by table.** Each query runs on the database that declares its `FROM` (or `INSERT`/`UPDATE`/`DELETE`) table. Joins have to stay inside that database. A table that no database declares is a type error. So is a table declared in two databases (say, per-tenant copies); address those through `db.databases.<name>`.
 - **Read replicas.** Reads go to the replicas, round robin. Writes, including `RETURNING` queries, go to the primary, and so does every read inside a transaction on that database. To read your own writes outside a transaction, wrap the effect in `Client.readFromPrimary(effect)`.
 - **Bound.** Queries carry their connection, so their type is `Effect<Rows, QueryError, never>`. Wrap the client in a `Context.Service` to share it.
-- **With a single database,** the client is also that database's client: `db.sql` is the raw `effect/sql` client, and `db.transaction(effect)` is `withTransaction`, so nested calls become savepoints.
+- **With a single database,** the client is also that database's client: `db.sql` is the raw `effect/sql` client, and `db.transaction(effect)` is `withTransaction`, so nested calls become savepoints. `db.transaction(effect, { isolationLevel: "serializable" })` sets the isolation level and access mode (Postgres) or locking behavior (SQLite) in its `BEGIN`; retry serialization failures by retrying the outermost transaction (see its doc comment). `db.batch([...queries])` runs builder queries as one atomic `sql.batch`, in one round trip on Postgres, libSQL and D1.
 
 ## Postgres schemas
 
@@ -355,18 +355,48 @@ db.select({ name: users.name, views: top.views })
 
 The `sql` tag takes trusted fragments: `sql.raw(text)`, `sql.identifier(name)`, `sql.join(fragments, separator)` and `sql.empty()`; `.mapWith(schema)` is Drizzle's name for `.as(schema)`. On Postgres, `.for("update" | "no key update" | "share" | "key share", { noWait, skipLocked, of })` locks the rows a select reads, and always runs on the primary.
 
+## Streaming selects
+
+`.stream()` turns a select into a `Stream` of decoded rows, for results too large to hold in memory:
+
+```ts
+yield *
+  db.select().from(events).where(gt(events.at, since)).stream().pipe(Stream.runForEach(publish));
+```
+
+On Postgres it is one statement read through the driver's `Statement.stream` (`@effect/sql-pg` uses a cursor). The SQLite drivers of `effect/sql` can't stream, so there it reads pages of `pageSize` rows (`stream({ pageSize })`, default 1000) by keyset pagination: each page seeks past the last row by the query's order plus the primary key. That works for a single table with a primary key, ordered by none or only non-null columns of it, without `groupBy`, `having` or `distinct`. Other queries are read whole and then streamed. Pages are separate statements, so outside a transaction they can see writes made meanwhile.
+
 ## How it leans on Effect
 
-| Piece        | What does the work                                                                                                                                                                                 |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Column types | One `Schema` codec per column. `boolean()` is `BooleanFromBit`, `timestamp()` is `DateTimeUtcFromMillis`, `json(S)` is `fromJsonString(S)`, and `custom(sqlType, codec)` covers anything else.     |
-| Queries      | Builders are immutable, and a finished builder is an `Effect` (`Effectable.Class`). There is no `.execute()`: you `yield*` it, or retry, race or pipe it like any effect.                          |
-| Parameters   | Encoded with the column's schema at run time, so `true` is sent as `1` and JSON as text. Bad values fail with `EncodeError`.                                                                       |
-| Rows         | Decoded with a schema built from the selection. Unexpected data fails with `DecodeError`.                                                                                                          |
-| Errors       | `SqlError` from `effect/sql`, with reasons like `UniqueViolation`, plus `EncodeError`, `DecodeError` and `NotFoundError` from `.one()`. Inserts without `returning` can't fail with `DecodeError`. |
-| Services     | A `Client` is a plain value built by an effect from the connections you give it (any `Effect<SqlClient>`, scoped or not). Wrap it in a `Context.Service` and `Layer.effect`.                       |
-| Replicas     | Whether a read may go to a replica comes from the fiber's context: the SqlClient's transaction service, and a `Context.Reference` set by `Client.readFromPrimary`.                                 |
-| Tracing      | Every query runs in an `effect-orm.<operation>` span carrying `db.query.text`, and migrations run in `effect-orm.migrate`.                                                                         |
+| Piece        | What does the work                                                                                                                                                                                                                                                                                                     |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Column types | One `Schema` codec per column. `boolean()` is `BooleanFromBit`, `timestamp()` is `DateTimeUtcFromMillis`, `json(S)` is `fromJsonString(S)`, and `custom(sqlType, codec)` covers anything else.                                                                                                                         |
+| Queries      | Builders are immutable, and a finished builder is an `Effect` (`Effectable.Class`). There is no `.execute()`: you `yield*` it, or retry, race or pipe it like any effect.                                                                                                                                              |
+| Parameters   | Encoded with the column's schema at run time, so `true` is sent as `1` and JSON as text. Bad values fail with `EncodeError`.                                                                                                                                                                                           |
+| Rows         | Decoded with a schema built from the selection. Unexpected data fails with `DecodeError`.                                                                                                                                                                                                                              |
+| Errors       | `SqlError` from `effect/sql`, with reasons like `UniqueViolation`, plus `EncodeError`, `DecodeError` and `NotFoundError` from `.one()`. Inserts without `returning` can't fail with `DecodeError`.                                                                                                                     |
+| Services     | A `Client` is a plain value built by an effect from the connections you give it (any `Effect<SqlClient>`, scoped or not). Wrap it in a `Context.Service` and `Layer.effect`.                                                                                                                                           |
+| Replicas     | Whether a read may go to a replica comes from the fiber's context: the SqlClient's transaction service, and a `Context.Reference` set by `Client.readFromPrimary`.                                                                                                                                                     |
+| Tracing      | Every query runs in a span named per the OpenTelemetry DB conventions (`SELECT users`; rename with `Client.SpanNameGenerator`) carrying `db.operation.name`, `db.collection.name` and `effect_orm.database`; the driver's child span has `db.system.name` and `db.query.text`. Migrations run in `effect-orm.migrate`. |
+
+## Composing with `effect/sql`
+
+Builders compile to an `effect/sql` `Statement.Fragment` and run through the driver's own compiler, so the driver numbers placeholders and binds parameters. That makes the two `sql` tags compose both ways:
+
+```ts
+const sql = yield * SqlClient.SqlClient;
+
+// A builder inside effect/sql: as a subquery, a CTE, INSERT ... SELECT, ...
+const older = yield * db.select({ id: users.id }).from(users).where(gt(users.age, 30)).toFragment();
+const rows = yield * sql`SELECT name FROM users WHERE name <> ${"Dee"} AND id IN (${older})`;
+
+// effect/sql inside a builder: fragments and identifiers are inlined, not bound.
+db.select({ label: Expr.sql`${sql`upper(${"x"})`} || ${users.name}`.as(Schema.String) }).from(
+  users,
+);
+```
+
+`.toFragment()` is effectful because parameters are encoded with their columns' schemas. Its columns are named by selection key (`key.column` for a selected table). `toSQL()` stays as a preview.
 
 ## What the types catch
 
