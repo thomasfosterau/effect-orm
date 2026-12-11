@@ -169,6 +169,32 @@ const db = yield * Postgres(app, hyperdrive.connectionString, { client: { prepar
 
 Two caveats of the file-based path. The migration history is Alchemy's table, not `_effect_orm_schema`, so pick one way to migrate each database. And on SQLite the files run without the migrator's `PRAGMA foreign_keys = OFF` wrapper, so a table rebuild of a table that other tables reference can fail; additive changes are fine.
 
+## Typed JSON
+
+JSON columns are declared with a Schema, and the `Json` functions follow it: paths are checked and autocomplete, values written into a document are encoded with the schema at that path, and results decode with the sub-schema. The same calls render to Postgres `jsonb` and SQLite JSON1.
+
+```ts
+const users = Table.make("users", {
+  id: Column.integer().autoIncrement(),
+  profile: Column.jsonb(Profile),
+});
+
+db.select({ city: Json.get(users.profile, "address", "city") }) // string
+  .from(users)
+  .where(gt(Json.value(users.profile, "age"), 30));
+
+db.update(users)
+  .set({ profile: Json.append(users.profile, ["tags"], "admin") })
+  .all();
+
+const pet = Json.elements(Json.get(users.profile, "pets"), "pet");
+db.select({ owner: users.id, pet: Json.value(pet.value, "name") })
+  .from(users)
+  .crossJoin(pet);
+```
+
+`Json.object` / `Json.agg` build typed nested results, and `Pg.Json` adds containment, key existence and SQL/JSON path. See [docs/typed-json.md](docs/typed-json.md) for the design and the full list.
+
 ## How it leans on Effect
 
 | Piece        | What does the work                                                                                                                                                                                 |
