@@ -268,7 +268,12 @@ export const postgresOpsExtensions = (h: Harness) => {
         );
         expect(nearest).toEqual([
           { id: 1, half: [1, 0, 0], sparse: { dimensions: 5, values: { 1: 1, 5: 2 } } },
-          { id: 3, half: [0.8999023, 0.099975586, 0], sparse: { dimensions: 5, values: {} } },
+          {
+            id: 3,
+            // Half precision: 0.9 and 0.1 come back rounded.
+            half: [expect.closeTo(0.9, 3), expect.closeTo(0.1, 3), 0],
+            sparse: { dimensions: 5, values: {} },
+          },
         ]);
         const sparse = yield* db
           .select({ d: Search.l2Distance(items.sparse, { dimensions: 5, values: { 1: 1 } }) })
