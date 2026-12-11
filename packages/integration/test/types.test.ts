@@ -10,7 +10,9 @@
  */
 import type * as Cause from "effect/Cause";
 import type * as DateTime from "effect/DateTime";
-import type * as Effect from "effect/Effect";
+import * as Effect from "effect/Effect";
+import type * as Layer from "effect/Layer";
+import type * as SqlClient from "effect/sql/SqlClient";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
@@ -19,7 +21,7 @@ import {
   and,
   avg,
   between,
-  type Client,
+  Client,
   Constraint,
   count,
   countDistinct,
@@ -536,4 +538,49 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
   const other = Database.make("other", { t: Table.make("t", {}) });
   // @ts-expect-error a table of another database
   db.select().from(Option.getOrThrow(Database.table(other, "t")));
+};
+
+// ---------------------------------------------------------------------------
+// Client.Service
+// ---------------------------------------------------------------------------
+
+declare const serviceSchema: ReturnType<typeof makeSchema>;
+declare const appPrimary: Layer.Layer<SqlClient.SqlClient, SqlError>;
+declare const replicaLayer: Layer.Layer<SqlClient.SqlClient, "ReplicaError", "ReplicaConfig">;
+
+// Type checks only: the declared values do not exist at run time.
+export const serviceTypes = () => {
+  const serviceEvents = Table.make("events", { id: Sqlite.Column.integer().autoIncrement() });
+  const serviceAnalytics = Database.make("analytics", { events: serviceEvents });
+  class ServiceDb extends Client.Service<ServiceDb>()("types/Db", [
+    serviceSchema.app,
+    serviceAnalytics,
+  ]) {}
+
+  const serviceLayer = ServiceDb.layer({
+    app: { primary: appPrimary, replicas: [replicaLayer] },
+    analytics: appPrimary,
+  });
+  expectTypeOf(serviceLayer).toEqualTypeOf<
+    Layer.Layer<ServiceDb | SqlClient.SqlClient, SqlError | "ReplicaError", "ReplicaConfig">
+  >();
+  expectTypeOf(ServiceDb.layerFromEnv).toEqualTypeOf<
+    Layer.Layer<ServiceDb, never, SqlClient.SqlClient>
+  >();
+
+  // @ts-expect-error every declared database needs a connection
+  ServiceDb.layer({ app: appPrimary });
+  // @ts-expect-error a database the service does not declare
+  ServiceDb.layer({ app: appPrimary, analytics: appPrimary, billing: appPrimary });
+
+  const serviceProgram = Effect.gen(function* () {
+    const db = yield* ServiceDb;
+    expectTypeOf(db.app.sql).toEqualTypeOf<SqlClient.SqlClient>();
+    expectTypeOf(db.analytics.database).toEqualTypeOf<typeof serviceAnalytics>();
+    db.analytics.select().from(serviceEvents);
+    // @ts-expect-error users lives in app, not analytics
+    db.analytics.select().from(serviceSchema.users);
+    return yield* db.select().from(serviceEvents);
+  });
+  expectTypeOf<Requires<typeof serviceProgram>>().toEqualTypeOf<ServiceDb>();
 };

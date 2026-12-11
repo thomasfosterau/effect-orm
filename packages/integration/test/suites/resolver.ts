@@ -197,7 +197,7 @@ export const resolver = (h: Harness) => {
     return sql;
   });
 
-  register(h, "resolver: reads go to the replica, except under readFromPrimary", () =>
+  register(h, "resolver: reads go to the replica, except under Client.primary", () =>
     Effect.runPromise(
       Effect.gen(function* () {
         // Two separate databases stand in for a primary and a lagging replica.
@@ -214,7 +214,7 @@ export const resolver = (h: Harness) => {
         expect(Option.isNone(yield* userById.executeOption(1))).toBe(true);
         // Batched together, but a primary read is not answered from the replica.
         const [fromReplica, fromPrimary] = yield* Effect.all(
-          [userById.executeOption(1), Client.readFromPrimary(userById.executeOption(1))],
+          [userById.executeOption(1), Client.primary(userById.executeOption(1))],
           unbounded,
         );
         expect(Option.isNone(fromReplica)).toBe(true);

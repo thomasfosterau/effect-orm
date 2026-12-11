@@ -16,9 +16,9 @@
  *
  * The queries are ordinary builder queries, so they run on the database
  * that declares the table, read from a replica outside transactions, and
- * read from the primary inside one or under `Client.readFromPrimary`.
+ * read from the primary inside one or under `Client.primary`.
  * Lookups are only batched with others in the same transaction (as
- * `SqlResolver` does) and with the same `readFromPrimary` setting.
+ * `SqlResolver` does) and with the same `Client.primary` setting and request.
  *
  * Make a resolver once (e.g. when you build a service) and share it: each
  * resolver batches only its own lookups.
@@ -32,7 +32,7 @@ import type * as Request from "effect/Request";
 import * as RequestResolver from "effect/RequestResolver";
 import * as Schema from "effect/Schema";
 import * as SqlResolver from "effect/sql/SqlResolver";
-import { type QueryError, ReadFromPrimary } from "./Connection.ts";
+import { type QueryError, ReadFromPrimary, RequestWrites } from "./Connection.ts";
 import type * as Database from "./Database.ts";
 import { type Expr, inArray, type OrderTerm } from "./Expr.ts";
 import type { SelectBuilder } from "./Query.ts";
@@ -111,8 +111,10 @@ const passthrough = <A>(): Schema.Codec<A, A> => Schema.Unknown as any;
 
 /**
  * Keep `SqlResolver`'s batch key (the active transaction), and also keep
- * lookups under `Client.readFromPrimary` apart from the rest: a batch runs
- * with its first lookup's context, which decides primary or replica.
+ * lookups under `Client.primary`, and lookups from different requests
+ * (`Client.request`, whose writes send reads to the primary), apart from
+ * the rest: a batch runs with its first lookup's context, which decides
+ * primary or replica.
  */
 const byReadTarget = <A extends Request.Any>(
   resolver: RequestResolver.RequestResolver<A>,
@@ -120,6 +122,7 @@ const byReadTarget = <A extends Request.Any>(
   RequestResolver.grouped(resolver, (entry) => [
     resolver.batchKey(entry),
     Context.get(entry.context as Context.Context<never>, ReadFromPrimary as any) as boolean,
+    Context.get(entry.context as Context.Context<never>, RequestWrites as any) as unknown,
   ]);
 
 const limit = <A extends Request.Any>(
