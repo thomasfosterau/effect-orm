@@ -331,6 +331,9 @@ export const unsafeMakeDerived = (
   const table = build(name, options.sqlName, defs);
   return {
     ...table,
-    [TableTypeId]: { ...table[TableTypeId], source: options.source },
+    [TableTypeId]: {
+      ...(table[TableTypeId] as AnyTable[typeof TableTypeId]),
+      source: options.source,
+    },
   } as unknown as AnyTable;
 };
