@@ -180,7 +180,8 @@ export const fromDatabase = (database: Database.AnyDatabase, dialect: Dialect): 
   const ctx: SchemaObject.SnapshotContext = { dialect, keyOf: objectKey, relationKey };
 
   const snapshots = objects.map((o): ObjectSnapshot => {
-    if (isView(o)) return SchemaObject.snapshot(o, ctx);
+    // Views, and tables of another kind (SQLite virtual tables), snapshot themselves.
+    if (isView(o) || SchemaObject.isSchemaObject(o)) return SchemaObject.snapshot(o, ctx);
     if (Table.isTable(o)) {
       const m = Table.meta(o);
       const cols = Object.values(m.columns);
@@ -358,9 +359,15 @@ export type Change =
       readonly constraints: ReadonlyArray<ConstraintChange>;
     };
 
+/**
+ * Kinds of object that hold rows, so dropping one loses data: tables, and
+ * SQLite virtual tables (FTS5, R*Tree, vec0...).
+ */
+export const dataKinds: ReadonlySet<string> = new Set(["table", "virtual_table"]);
+
 /** Changes that can lose data. Migrators refuse them unless asked. */
 export const isDestructive = (change: Change): boolean =>
-  (change._tag === "Drop" && change.object.kind === "table") ||
+  (change._tag === "Drop" && dataKinds.has(change.object.kind)) ||
   (change._tag === "AlterTable" && change.columns.some((c) => c._tag === "DropColumn"));
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);

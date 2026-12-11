@@ -1,7 +1,17 @@
 export * as Column from "./Column.ts";
 export * as Ddl from "./Ddl.ts";
+export * as Extension from "./Extension.ts";
+export * as Extensions from "./Extensions.ts";
+export * as Fts5 from "./Fts5.ts";
+export * as Geopoly from "./Geopoly.ts";
 export * as Json from "./Json.ts";
-export { layer, SqliteClient } from "./Client.ts";
+export { layer, SqliteClient, type Config } from "./Client.ts";
+export * as MathFunctions from "./MathFunctions.ts";
 export * as Migrator from "./Migrator.ts";
+export * as Rtree from "./Rtree.ts";
+export * as Spellfix1 from "./Spellfix1.ts";
+export * as Sqlean from "./Sqlean.ts";
+export * as SqliteVec from "./SqliteVec.ts";
 export * as Trigger from "./Trigger.ts";
 export * as Table from "./Table.ts";
+export * as VirtualTable from "./VirtualTable.ts";

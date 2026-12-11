@@ -39,5 +39,16 @@
     "@effect/sql-sqlite-node": "catalog:",
     "@thomasfosterau/effect-orm": "workspace:*",
     "effect": "catalog:"
+  },
+  "devDependencies": {
+    "sqlite-vec": "catalog:"
+  },
+  "peerDependencies": {
+    "sqlite-vec": ">=0.1.6"
+  },
+  "peerDependenciesMeta": {
+    "sqlite-vec": {
+      "optional": true
+    }
   }
 }

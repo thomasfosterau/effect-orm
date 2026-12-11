@@ -97,6 +97,12 @@ export const dialectTypeTests = () => {
     lite.select({ m: Sqlite.Json.patch(liteDocs.meta, { a: 1 }) }).from(liteDocs);
     const q = pg.select({ ok: Sqlite.Json.valid(pgDocs.title as never) }).from(pgDocs);
     expectTypeOf<Run<typeof q>>().toEqualTypeOf<TableNotInQuery<SqliteOnly>>();
+    // SQLite extension functions, and their virtual tables, are SQLite's.
+    lite.select({ n: Sqlite.MathFunctions.sqrt(liteDocs.id) }).from(liteDocs);
+    // @ts-expect-error regexp (sqlean) is SQLite only
+    pg.select().from(pgDocs).where(Sqlite.Sqlean.regexp.like(pgDocs.title, "^a"));
+    const words = Sqlite.Fts5.table("words", { body: Sqlite.Column.text() });
+    expectTypeOf<Table.Dialects<typeof words>>().toEqualTypeOf<"sqlite">();
   });
 
   check("Postgres-only clauses", () => {

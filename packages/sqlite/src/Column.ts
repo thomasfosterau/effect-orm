@@ -13,6 +13,8 @@ import {
 import type * as Dialect from "@thomasfosterau/effect-orm/Dialect";
 import { BigIntFromInt, orBigInt, SqlInt } from "@thomasfosterau/effect-orm/Expr";
 import * as Json from "@thomasfosterau/effect-orm/Json";
+import * as Geopoly from "./Geopoly.ts";
+import * as SqliteVec from "./SqliteVec.ts";
 
 export * from "@thomasfosterau/effect-orm/Column";
 
@@ -77,3 +79,20 @@ export const json = <S extends AnyCodec>(
   schema: S,
 ): ColumnBuilder<Dialect.With<Json.JsonCodec<"json", S>, "sqlite">> =>
   Json.column("TEXT", "json", schema, Schema.fromJsonString(schema)) as any;
+
+/**
+ * A sqlite-vec vector of `dimensions` float32s, decoded as
+ * `ReadonlyArray<number>` (`SqliteVec.float32`). It requires
+ * `SqliteVec.extension` of the database its table is declared in. Use it in
+ * a `SqliteVec.table` (a `vec0` index) or an ordinary table (a BLOB).
+ */
+export const vector = (dimensions: number): ReturnType<typeof SqliteVec.float32> =>
+  SqliteVec.float32(dimensions);
+/** A sqlite-vec vector of `dimensions` int8s (`SqliteVec.int8`). Requires `SqliteVec.extension`. */
+export const int8Vector = (dimensions: number): ReturnType<typeof SqliteVec.int8> =>
+  SqliteVec.int8(dimensions);
+/** A sqlite-vec vector of `dimensions` bits, as bytes (`SqliteVec.bit`). Requires `SqliteVec.extension`. */
+export const bitVector = (dimensions: number): ReturnType<typeof SqliteVec.bit> =>
+  SqliteVec.bit(dimensions);
+/** A Geopoly polygon, stored as JSON text (`Geopoly.polygon`). Requires `Geopoly.extension`. */
+export const polygon = (): ReturnType<typeof Geopoly.polygon> => Geopoly.polygon();

@@ -413,8 +413,14 @@ export const make = <const I extends ReadonlyArray<Input>>(
         owners.set(name, [...(owners.get(name) ?? []), conn]);
       }
     }
+    const connections = [...new Set([...owners.values()].flat())];
     const routed = builders((table) => {
       const name = Table.qualifiedName(table);
+      // A table-valued function (`json_each`, `generate_series`...) belongs
+      // to no database: with only one, it runs there.
+      if (Table.meta(table).source !== undefined && connections.length === 1) {
+        return connections[0]!;
+      }
       const found = owners.get(name) ?? [];
       if (found.length !== 1) {
         throw new Error(

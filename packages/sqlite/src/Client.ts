@@ -2,8 +2,39 @@
  * The SQLite driver, re-exported so applications depend on one package.
  */
 import { SqliteClient } from "@effect/sql-sqlite-node";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import type * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
+import type { Database } from "@thomasfosterau/effect-orm";
+import * as Extension from "./Extension.ts";
 
 export { SqliteClient };
 
-/** A `SqlClient` layer for `Client.make`, backed by `node:sqlite`. */
-export const layer = SqliteClient.layer;
+export interface Config extends SqliteClient.SqliteClientConfig {
+  /**
+   * Extensions to load into the connection when it opens: extension values,
+   * or databases whose declared extensions to load. Built-in extensions
+   * load nothing.
+   *
+   *     Sqlite.layer({ filename: "app.db", extensions: [app] })
+   */
+  readonly extensions?: ReadonlyArray<Extension.AnyExtension | Database.AnyDatabase> | undefined;
+}
+
+/**
+ * A `SqlClient` layer for `Client.make`, backed by `node:sqlite`, with the
+ * given extensions loaded.
+ */
+export const layer = (
+  config: Config,
+): Layer.Layer<SqliteClient.SqliteClient | SqlClient.SqlClient, SqlError> => {
+  const { extensions, ...options } = config;
+  const base = SqliteClient.layer(options);
+  if (!extensions || extensions.length === 0) return base;
+  return Layer.effectDiscard(
+    Effect.flatMap(SqliteClient.SqliteClient, (client) =>
+      Extension.loadInto(client, ...extensions),
+    ),
+  ).pipe(Layer.provideMerge(base));
+};
