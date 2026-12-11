@@ -24,6 +24,7 @@
  */
 import type * as Effect from "effect/Effect";
 import type * as Client from "./Client.ts";
+import * as Option from "effect/Option";
 import * as SchemaObject from "./SchemaObject.ts";
 import * as Table from "./Table.ts";
 import type { ViewTypeId } from "./View.ts";
@@ -176,6 +177,39 @@ export const add = <
     // SAFETY: a step is only called with clients for its `before` and `after`.
     { before, after, run: step as unknown as Step["run"] },
   ]);
+};
+
+/**
+ * Some table or view of `D`, its name known only at run time. Every builder
+ * of a client for `D` accepts it; rows and values are untyped.
+ */
+export type AnyTableOf<D extends AnyDatabase> = Table.AnyTable & {
+  readonly [Table.TableTypeId]: Table.TableMeta<
+    string,
+    Record<string, Table.AnyColumn>,
+    TableNames<D>
+  >;
+};
+
+/**
+ * Look up a table or view of `database` by its key in the declaration or its
+ * SQL name, for code that only knows names at run time (e.g. an auth
+ * library's adapter). Pair it with `Table.column`.
+ *
+ *     const users = Option.getOrThrow(Database.table(app, "users"))
+ *     db.select().from(users).where(eq(Option.getOrThrow(Table.column(users, "email")), email))
+ */
+export const table = <D extends AnyDatabase>(
+  database: D,
+  name: string,
+): Option.Option<AnyTableOf<D>> => {
+  const tables = database.tables as Record<string, Table.AnyTable>;
+  const byKey = Object.hasOwn(tables, name) ? tables[name] : undefined;
+  return Option.fromUndefinedOr(
+    (byKey ?? Object.values(tables).find((t) => Table.meta(t).sqlName === name)) as
+      | AnyTableOf<D>
+      | undefined,
+  );
 };
 
 export const isDatabase = (u: unknown): u is AnyDatabase =>

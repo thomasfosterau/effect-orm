@@ -16,6 +16,7 @@
 import type * as Effect from "effect/Effect";
 import type { Connection } from "./Connection.ts";
 import type { Dialect } from "./Dialect.ts";
+import type { AnyExpr, ExprTables } from "./Expr.ts";
 import { SelectBuilder, type SelectQuery, type Selection, SourceKeys } from "./Query.ts";
 import * as SchemaObject from "./SchemaObject.ts";
 import * as Table from "./Table.ts";
@@ -49,6 +50,10 @@ export const getConfig = (view: { readonly [ViewTypeId]: ViewConfig }): ViewConf
 export interface QueryBuilders {
   select<const S extends Selection>(selection: S): SelectBuilder<S, never>;
   selectDistinct<const S extends Selection>(selection: S): SelectBuilder<S, never>;
+  selectDistinctOn<const On extends ReadonlyArray<AnyExpr>, const S extends Selection>(
+    on: On,
+    selection: S,
+  ): SelectBuilder<S, never, ExprTables<On[number]>>;
 }
 
 const unbound: Connection = new Proxy({} as Connection, {
@@ -60,6 +65,12 @@ const unbound: Connection = new Proxy({} as Connection, {
 const builders: QueryBuilders = {
   select: (selection) => new SelectBuilder(() => unbound, selection, false),
   selectDistinct: (selection) => new SelectBuilder(() => unbound, selection, true),
+  selectDistinctOn: (on, selection) =>
+    new SelectBuilder(
+      () => unbound,
+      selection,
+      on.map((e) => e.node),
+    ),
 };
 
 /** Any query a view can be defined by. */
