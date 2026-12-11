@@ -1,0 +1,144 @@
+/**
+ * SQLite-only behaviour: storage formats, triggers, table rebuilds that
+ * keep foreign keys honest, and case-insensitive LIKE.
+ */
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import { describe, expect } from "vite-plus/test";
+import { Client, Database, eq, like, Table } from "@effect-orm/core";
+import { Column, Migrator, Trigger } from "@effect-orm/sqlite";
+import type { BugId } from "../bugs.ts";
+import { type Env, failure, type Harness, rawQuery, test as registerTest } from "../harness.ts";
+
+export const sqliteOnly = (h: Harness) => {
+  const users = Table.make("users", {
+    id: Column.integer().autoIncrement(),
+    name: Column.text(),
+    active: Column.boolean().default(true),
+    seenAt: Column.timestamp().named("seen_at").nullable(),
+    edits: Column.integer().default(0),
+  });
+  const posts = Table.make("posts", {
+    id: Column.integer().autoIncrement(),
+    authorId: Column.integer()
+      .named("author_id")
+      .references(() => users.id),
+    title: Column.text(),
+  });
+  const countEdits = Trigger.make("users_count_edits", {
+    table: users,
+    timing: "AFTER",
+    event: { update: [users.name] },
+    body: `UPDATE users SET edits = edits + 1 WHERE id = NEW.id`,
+  });
+  const app = Database.make("app", { users, posts, countEdits });
+
+  const test = <A, E>(
+    name: string,
+    f: (db: Client.Client<typeof app>) => Effect.Effect<A, E, Env>,
+    bugs?: ReadonlyArray<BugId>,
+  ) =>
+    registerTest(
+      h,
+      name,
+      () =>
+        Effect.gen(function* () {
+          yield* Migrator.apply(app);
+          return yield* f(yield* Client.make(app));
+        }),
+      bugs,
+    );
+
+  describe("sqlite storage and objects", () => {
+    test("booleans are stored as 0/1 and timestamps as epoch milliseconds", (db) =>
+      Effect.gen(function* () {
+        const at = DateTime.makeUnsafe("2024-01-02T03:04:05.006Z");
+        yield* db.insert(users).values({ name: "Ada", active: false, seenAt: at });
+        const [raw] = yield* rawQuery<{ active: number; seen_at: number }>(
+          `SELECT active, seen_at FROM users`,
+        );
+        expect(raw).toEqual({ active: 0, seen_at: DateTime.toEpochMillis(at) });
+      }));
+
+    test("foreign keys are enforced", (db) =>
+      Effect.gen(function* () {
+        const err = yield* failure(db.insert(posts).values({ authorId: 42, title: "orphan" }));
+        expect(err._tag).toBe("SqlError");
+      }));
+
+    test("triggers fire on the declared columns only", (db) =>
+      Effect.gen(function* () {
+        yield* db.insert(users).values({ name: "Ada" });
+        yield* db.update(users).set({ name: "Ada L." }).where(eq(users.id, 1));
+        yield* db.update(users).set({ active: false }).where(eq(users.id, 1));
+        const row = yield* db.select({ edits: users.edits }).from(users).one();
+        expect(row.edits).toBe(1);
+      }));
+
+    test("LIKE is case-insensitive for ASCII on SQLite", (db) =>
+      Effect.gen(function* () {
+        yield* db.insert(users).values({ name: "Ada" });
+        expect(yield* db.select().from(users).where(like(users.name, "ada"))).toHaveLength(1);
+      }));
+
+    test("a table rebuild keeps rows, foreign keys and triggers", () =>
+      Effect.gen(function* () {
+        yield* rawQuery(`INSERT INTO users (name) VALUES ('Ada'), ('Bob')`);
+        yield* rawQuery(`INSERT INTO posts (author_id, title) VALUES (2, 'Hi')`);
+        // Changing a column's type rebuilds the table.
+        const users2 = Table.make("users", {
+          id: Column.integer().autoIncrement(),
+          name: Column.text(),
+          active: Column.boolean().default(true),
+          seenAt: Column.text().named("seen_at").nullable(),
+          edits: Column.integer().default(0),
+        });
+        const countEdits2 = Trigger.make("users_count_edits", {
+          table: users2,
+          timing: "AFTER",
+          event: { update: [users2.name] },
+          body: `UPDATE users SET edits = edits + 1 WHERE id = NEW.id`,
+        });
+        const plan = yield* Migrator.apply(
+          Database.make("app", { users: users2, posts, countEdits: countEdits2 }),
+        );
+        expect(plan.statements.join("\n")).toMatch(/__new_users/);
+        const db2 = yield* Client.make(Database.make("app", { users: users2, posts }));
+        expect(yield* db2.select({ name: users2.name }).from(users2).orderBy(users2.id)).toEqual([
+          { name: "Ada" },
+          { name: "Bob" },
+        ]);
+        // The trigger was recreated.
+        yield* db2.update(users2).set({ name: "Bobby" }).where(eq(users2.id, 2));
+        expect(
+          yield* db2.select({ edits: users2.edits }).from(users2).where(eq(users2.id, 2)).one(),
+        ).toEqual({ edits: 1 });
+        // The posts -> users foreign key still holds.
+        const err = yield* failure(db2.deleteFrom(users2).where(eq(users2.id, 2)));
+        expect(err._tag).toBe("SqlError");
+      }));
+
+    test("a rebuild that would break a foreign key fails with ForeignKeyError and changes nothing", () =>
+      Effect.gen(function* () {
+        yield* rawQuery(`INSERT INTO users (name) VALUES ('Ada')`);
+        yield* rawQuery(`INSERT INTO posts (author_id, title) VALUES (1, 'Hi')`);
+        // Point posts.author_id at a table where id 1 does not exist.
+        const authors = Table.make("authors", { id: Column.integer().autoIncrement() });
+        const posts2 = Table.make("posts", {
+          id: Column.integer().autoIncrement(),
+          authorId: Column.integer()
+            .named("author_id")
+            .references(() => authors.id),
+          title: Column.text(),
+        });
+        const err = yield* failure(
+          Migrator.apply(Database.make("app", { users, authors, posts: posts2, countEdits })),
+        );
+        expect(err._tag).toBe("ForeignKeyError");
+        const tables = yield* rawQuery<{ name: string }>(
+          `SELECT name FROM sqlite_master WHERE name = 'authors'`,
+        );
+        expect(tables).toEqual([]);
+      }));
+  });
+};

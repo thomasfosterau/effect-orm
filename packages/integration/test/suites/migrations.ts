@@ -1,0 +1,486 @@
+/**
+ * The migrator against a real database: creating, evolving and dropping
+ * tables, columns, views, indexes and raw objects, keeping data, refusing
+ * destructive changes, rolling back failures and recording history.
+ *
+ * Each test declares successive versions of a database and applies them in
+ * turn, like a deploy would.
+ */
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { describe, expect } from "vite-plus/test";
+import { Client, Database, eq, Index, SchemaObject, sql, Table, View } from "@effect-orm/core";
+import { type Env, failure, type Harness, rawQuery, test as registerTest } from "../harness.ts";
+
+export const migrations = (h: Harness) => {
+  const c = h.columns;
+  const m = h.migrator;
+  const test = <A, E>(name: string, f: () => Effect.Effect<A, E, Env>) => registerTest(h, name, f);
+
+  /** Names of the user tables and views, as the database reports them. */
+  const relations = Effect.map(
+    rawQuery<{ name: string }>(
+      h.dialect.name === "sqlite"
+        ? `SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '\\_%' ESCAPE '\\' ORDER BY name`
+        : `SELECT table_name AS name FROM information_schema.tables WHERE table_schema = current_schema() AND table_name NOT LIKE '\\_%' ORDER BY table_name`,
+    ),
+    (rows) => rows.map((r) => r.name),
+  );
+
+  const columnsOf = (table: string) =>
+    Effect.map(
+      rawQuery<{ name: string }>(
+        h.dialect.name === "sqlite"
+          ? `SELECT name FROM pragma_table_info('${table}') ORDER BY cid`
+          : `SELECT column_name AS name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = '${table}' ORDER BY ordinal_position`,
+      ),
+      (rows) => rows.map((r) => r.name),
+    );
+
+  // Version 1 of a small schema.
+  const authors1 = Table.make("authors", {
+    id: c.integer().autoIncrement(),
+    name: c.text(),
+  });
+  const books1 = Table.make("books", {
+    id: c.integer().autoIncrement(),
+    authorId: c
+      .integer()
+      .named("author_id")
+      .references(() => authors1.id),
+    title: c.text(),
+    pages: c.integer().nullable(),
+  });
+  const v1 = Database.make("lib", { authors: authors1, books: books1 });
+
+  const seedV1 = Effect.gen(function* () {
+    const db = yield* Client.make(v1);
+    yield* db.insert(authors1).values([{ name: "Le Guin" }, { name: "Pratchett" }]);
+    yield* db.insert(books1).values([
+      { authorId: 1, title: "The Dispossessed", pages: 387 },
+      { authorId: 2, title: "Mort", pages: null },
+    ]);
+  });
+
+  describe("migrations", () => {
+    test("creates tables in dependency order, then has nothing to do", () =>
+      Effect.gen(function* () {
+        // Declared child-first: the migrator still creates the parent first.
+        const reversed = Database.make("lib", { books: books1, authors: authors1 });
+        const plan = yield* m.apply(reversed);
+        expect(plan.changes.map((ch) => ch._tag)).toEqual(["Create", "Create"]);
+        expect(plan.statements[0]).toMatch(/^CREATE TABLE "authors"/);
+        expect(plan.statements[1]).toMatch(/^CREATE TABLE "books"/);
+        expect(yield* relations).toEqual(["authors", "books"]);
+        const again = yield* m.apply(reversed);
+        expect(again.changes).toEqual([]);
+        expect(again.statements).toEqual([]);
+      }));
+
+    test("plan is a dry run", () =>
+      Effect.gen(function* () {
+        const plan = yield* m.plan(v1);
+        expect(plan.statements).toHaveLength(2);
+        expect(yield* relations).toEqual([]);
+        expect(yield* m.history(v1)).toEqual([]);
+      }));
+
+    test("records every applied migration in the history", () =>
+      Effect.gen(function* () {
+        yield* m.apply(v1);
+        const v2 = Database.make("lib", {
+          authors: authors1,
+          books: Table.make("books", {
+            id: c.integer().autoIncrement(),
+            authorId: c
+              .integer()
+              .named("author_id")
+              .references(() => authors1.id),
+            title: c.text(),
+            pages: c.integer().nullable(),
+            isbn: c.text().nullable(),
+          }),
+        });
+        yield* m.apply(v2);
+        yield* m.apply(v2);
+        const history = yield* m.history(v1);
+        expect(history).toHaveLength(2);
+        expect(history[0]!.statements).toHaveLength(2);
+        expect(history[1]!.statements.join("\n")).toMatch(/isbn/);
+        expect(history[0]!.id).toBeLessThan(history[1]!.id);
+        expect(history[1]!.appliedAt.getTime()).toBeGreaterThan(Date.now() - 60_000);
+      }));
+
+    test("adds a nullable column, keeping existing rows", () =>
+      Effect.gen(function* () {
+        yield* m.apply(v1);
+        yield* seedV1;
+        const books = Table.make("books", {
+          id: c.integer().autoIncrement(),
+          authorId: c
+            .integer()
+            .named("author_id")
+            .references(() => authors1.id),
+          title: c.text(),
+          pages: c.integer().nullable(),
+          subtitle: c.text().nullable(),
+        });
+        const v2 = Database.make("lib", { authors: authors1, books });
+        const plan = yield* m.apply(v2);
+        expect(plan.destructive).toBe(false);
+        const db = yield* Client.make(v2);
+        const rows = yield* db
+          .select({ title: books.title, subtitle: books.subtitle })
+          .from(books)
+          .orderBy(books.id);
+        expect(rows).toEqual([
+          { title: "The Dispossessed", subtitle: null },
+          { title: "Mort", subtitle: null },
+        ]);
+      }));
+
+    test("adds a NOT NULL column with a default, filling existing rows", () =>
+      Effect.gen(function* () {
+        yield* m.apply(v1);
+        yield* seedV1;
+        const books = Table.make("books", {
+          id: c.integer().autoIncrement(),
+          authorId: c
+            .integer()
+            .named("author_id")
+            .references(() => authors1.id),
+          title: c.text(),
+          pages: c.integer().nullable(),
+          inPrint: c.boolean().named("in_print").default(true),
+          rating: c.real().default(0),
+        });
+        const v2 = Database.make("lib", { authors: authors1, books });
+        yield* m.apply(v2);
+        const db = yield* Client.make(v2);
+        const rows = yield* db.select({ inPrint: books.inPrint, rating: books.rating }).from(books);
+        expect(rows).toEqual([
+          { inPrint: true, rating: 0 },
+          { inPrint: true, rating: 0 },
+        ]);
+      }));
+
+    test("refuses to drop a column unless allowed, then drops it keeping the rest", () =>
+      Effect.gen(function* () {
+        yield* m.apply(v1);
+        yield* seedV1;
+        const books = Table.make("books", {
+          id: c.integer().autoIncrement(),
+          authorId: c
+            .integer()
+            .named("author_id")
+            .references(() => authors1.id),
+          title: c.text(),
+        });
+        const v2 = Database.make("lib", { authors: authors1, books });
+        const err = yield* failure(m.apply(v2));
+        expect(err._tag).toBe("DestructiveMigrationError");
+        expect(String((err as Error).message)).toMatch(/drop column books\.pages/);
+        expect(yield* columnsOf("books")).toContain("pages");
+
+        const plan = yield* m.apply(v2, { allowDestructive: true });
+        expect(plan.destructive).toBe(true);
+        expect(yield* columnsOf("books")).toEqual(["id", "author_id", "title"]);
+        const db = yield* Client.make(v2);
+        expect(
+          yield* db
+            .select({ title: books.title, author: books.authorId })
+            .from(books)
+            .orderBy(books.id),
+        ).toEqual([
+          { title: "The Dispossessed", author: 1 },
+          { title: "Mort", author: 2 },
+        ]);
+      }));
+
+    test("refuses to drop a table unless allowed", () =>
+      Effect.gen(function* () {
+        yield* m.apply(v1);
+        const v2 = Database.make("lib", { authors: authors1 });
+        const err = yield* failure(m.apply(v2));
+        expect(err._tag).toBe("DestructiveMigrationError");
+        expect(yield* relations).toEqual(["authors", "books"]);
+        yield* m.apply(v2, { allowDestructive: true });
+        expect(yield* relations).toEqual(["authors"]);
+      }));
+
+    test("a renamed column is a drop plus an add (destructive)", () =>
+      Effect.gen(function* () {
+        yield* m.apply(v1);
+        const books = Table.make("books", {
+          id: c.integer().autoIncrement(),
+          authorId: c
+            .integer()
+            .named("author_id")
+            .references(() => authors1.id),
+          name: c.text().named("name"),
+          pages: c.integer().nullable(),
+        });
+        const plan = yield* m.plan(Database.make("lib", { authors: authors1, books }));
+        expect(plan.destructive).toBe(true);
+      }));
+
+    test("changes a column's type, converting the data", () =>
+      Effect.gen(function* () {
+        yield* m.apply(v1);
+        yield* seedV1;
+        const books = Table.make("books", {
+          id: c.integer().autoIncrement(),
+          authorId: c
+            .integer()
+            .named("author_id")
+            .references(() => authors1.id),
+          title: c.text(),
+          pages: c.text().nullable(),
+        });
+        const v2 = Database.make("lib", { authors: authors1, books });
+        yield* m.apply(v2);
+        const db = yield* Client.make(v2);
+        const rows = yield* db.select({ pages: books.pages }).from(books).orderBy(books.id);
+        expect(rows).toEqual([{ pages: "387" }, { pages: null }]);
+      }));
+
+    test("makes a nullable column NOT NULL when the data allows it", () =>
+      Effect.gen(function* () {
+        yield* m.apply(v1);
+        const db1 = yield* Client.make(v1);
+        yield* db1.insert(authors1).values({ name: "A" });
+        yield* db1.insert(books1).values({ authorId: 1, title: "t", pages: 10 });
+        const books = Table.make("books", {
+          id: c.integer().autoIncrement(),
+          authorId: c
+            .integer()
+            .named("author_id")
+            .references(() => authors1.id),
+          title: c.text(),
+          pages: c.integer(),
+        });
+        const v2 = Database.make("lib", { authors: authors1, books });
+        yield* m.apply(v2);
+        const err = yield* failure(
+          rawQuery(`INSERT INTO books (author_id, title) VALUES (1, 'x')`),
+        );
+        expect(err._tag).toBe("SqlError");
+      }));
+
+    test("a failing migration changes nothing: schema, data and state roll back", () =>
+      Effect.gen(function* () {
+        yield* m.apply(v1);
+        yield* seedV1; // Mort has no page count
+        const books = Table.make("books", {
+          id: c.integer().autoIncrement(),
+          authorId: c
+            .integer()
+            .named("author_id")
+            .references(() => authors1.id),
+          title: c.text(),
+          pages: c.integer(),
+          blurb: c.text().nullable(),
+        });
+        const v2 = Database.make("lib", { authors: authors1, books });
+        const err = yield* failure(m.apply(v2));
+        expect(err._tag).toBe("SqlError");
+        expect(yield* columnsOf("books")).toEqual(["id", "author_id", "title", "pages"]);
+        expect(yield* m.history(v1)).toHaveLength(1);
+        const rows = yield* rawQuery<{ title: string }>(`SELECT title FROM books ORDER BY id`);
+        expect(rows.map((r) => r.title)).toEqual(["The Dispossessed", "Mort"]);
+        // The declaration still plans the same change.
+        expect((yield* m.plan(v2)).changes).toHaveLength(1);
+      }));
+
+    test("adds a unique constraint, then enforces it", () =>
+      Effect.gen(function* () {
+        yield* m.apply(v1);
+        yield* seedV1;
+        const authors = Table.make("authors", {
+          id: c.integer().autoIncrement(),
+          name: c.text().unique(),
+        });
+        const v2 = Database.make("lib", { authors, books: books1 });
+        yield* m.apply(v2);
+        const err = yield* failure(
+          rawQuery(`INSERT INTO authors (name) VALUES ('Mort'), ('Mort')`),
+        );
+        expect(err._tag).toBe("SqlError");
+        // And removes it again.
+        yield* m.apply(v1);
+        yield* rawQuery(`INSERT INTO authors (name) VALUES ('Twin'), ('Twin')`);
+      }));
+
+    test("changes a column default for new rows only", () =>
+      Effect.gen(function* () {
+        const t1 = Table.make("counters", {
+          id: c.integer().autoIncrement(),
+          n: c.integer().default(1),
+        });
+        yield* m.apply(Database.make("lib", { counters: t1 }));
+        yield* rawQuery(`INSERT INTO counters (id) VALUES (1)`);
+        const t2 = Table.make("counters", {
+          id: c.integer().autoIncrement(),
+          n: c.integer().default(2),
+        });
+        yield* m.apply(Database.make("lib", { counters: t2 }));
+        yield* rawQuery(`INSERT INTO counters (id) VALUES (2)`);
+        const rows = yield* rawQuery<{ n: number }>(`SELECT n FROM counters ORDER BY id`);
+        expect(rows.map((r) => Number(r.n))).toEqual([1, 2]);
+      }));
+
+    test("adds a foreign key to an existing table", () =>
+      Effect.gen(function* () {
+        yield* m.apply(v1);
+        yield* seedV1;
+        const books = Table.make("books", {
+          id: c.integer().autoIncrement(),
+          authorId: c
+            .integer()
+            .named("author_id")
+            .references(() => authors1.id),
+          title: c.text(),
+          pages: c.integer().nullable(),
+          editorId: c
+            .integer()
+            .named("editor_id")
+            .nullable()
+            .references(() => authors1.id),
+        });
+        yield* m.apply(Database.make("lib", { authors: authors1, books }));
+        yield* rawQuery(`UPDATE books SET editor_id = 2 WHERE id = 1`);
+        const err = yield* failure(rawQuery(`UPDATE books SET editor_id = 99 WHERE id = 1`));
+        expect(err._tag).toBe("SqlError");
+      }));
+
+    test("creates views after their tables and recreates them when the tables change", () =>
+      Effect.gen(function* () {
+        const titles1 = View.make("book_titles", (q) =>
+          q
+            .select({ title: books1.title, author: authors1.name })
+            .from(books1)
+            .innerJoin(authors1, eq(books1.authorId, authors1.id)),
+        );
+        // Declared before its tables.
+        yield* m.apply(Database.make("lib", { titles: titles1, authors: authors1, books: books1 }));
+        yield* seedV1;
+        expect(yield* relations).toEqual(["authors", "book_titles", "books"]);
+
+        // Change the type of a column the view reads.
+        const books = Table.make("books", {
+          id: c.integer().autoIncrement(),
+          authorId: c
+            .integer()
+            .named("author_id")
+            .references(() => authors1.id),
+          title: c.text(),
+          pages: c.text().nullable(),
+        });
+        const titles2 = View.make("book_titles", (q) =>
+          q
+            .select({ title: books.title, author: authors1.name, pages: books.pages })
+            .from(books)
+            .innerJoin(authors1, eq(books.authorId, authors1.id)),
+        );
+        const v2 = Database.make("lib", { titles: titles2, authors: authors1, books });
+        yield* m.apply(v2);
+        const db = yield* Client.make(v2);
+        const rows = yield* db.select().from(titles2).orderBy(titles2.title);
+        expect(rows).toEqual([
+          { title: "Mort", author: "Pratchett", pages: null },
+          { title: "The Dispossessed", author: "Le Guin", pages: "387" },
+        ]);
+      }));
+
+    test("drops views, indexes and raw objects that are no longer declared", () =>
+      Effect.gen(function* () {
+        const view = View.make("short_books", (q) =>
+          q.select({ title: books1.title }).from(books1),
+        );
+        const index = Index.make("books_title_idx", books1, [books1.title]);
+        const extra = SchemaObject.raw("extra_table", {
+          create: `CREATE TABLE extra (x integer)`,
+          drop: `DROP TABLE extra`,
+        });
+        yield* m.apply(
+          Database.make("lib", { authors: authors1, books: books1, view, index, extra }),
+        );
+        expect(yield* relations).toEqual(["authors", "books", "extra", "short_books"]);
+        const plan = yield* m.apply(v1);
+        expect(plan.destructive).toBe(false);
+        expect(yield* relations).toEqual(["authors", "books"]);
+      }));
+
+    test("recreates an index whose definition changes", () =>
+      Effect.gen(function* () {
+        const i1 = Index.make("books_idx", books1, [books1.title]);
+        yield* m.apply(Database.make("lib", { authors: authors1, books: books1, i1 }));
+        yield* seedV1;
+        const i2 = Index.make("books_idx", books1, [books1.title], { unique: true });
+        const plan = yield* m.apply(Database.make("lib", { authors: authors1, books: books1, i2 }));
+        expect(plan.statements.join("\n")).toMatch(/CREATE UNIQUE INDEX "books_idx"/);
+        const err = yield* failure(
+          rawQuery(`INSERT INTO books (author_id, title) VALUES (1, 'Mort')`),
+        );
+        expect(err._tag).toBe("SqlError");
+      }));
+
+    test("index expressions and partial indexes", () =>
+      Effect.gen(function* () {
+        const lower = Index.make("authors_lower_idx", authors1, [sql`lower(${authors1.name})`], {
+          unique: true,
+        });
+        yield* m.apply(Database.make("lib", { authors: authors1, books: books1, lower }));
+        yield* rawQuery(`INSERT INTO authors (name) VALUES ('Ada')`);
+        const err = yield* failure(rawQuery(`INSERT INTO authors (name) VALUES ('ADA')`));
+        expect(err._tag).toBe("SqlError");
+      }));
+
+    test("tracks each declared database separately in one connection", () =>
+      Effect.gen(function* () {
+        const other = Table.make("other", { id: c.integer().autoIncrement() });
+        const db2 = Database.make("second", { other });
+        yield* m.apply(v1);
+        yield* m.apply(db2);
+        expect((yield* m.apply(v1)).changes).toEqual([]);
+        expect((yield* m.apply(db2)).changes).toEqual([]);
+        expect(yield* m.history(v1)).toHaveLength(1);
+        expect(yield* m.history(db2)).toHaveLength(1);
+        expect(yield* relations).toEqual(["authors", "books", "other"]);
+      }));
+
+    test("a corrupt state row is a StateError", () =>
+      Effect.gen(function* () {
+        yield* m.apply(v1);
+        yield* rawQuery(`UPDATE _effect_orm_schema SET snapshot = '{"version": 99}'`);
+        const err = yield* failure(m.plan(v1));
+        expect(err._tag).toBe("StateError");
+      }));
+
+    test("migrates many versions in a row", () =>
+      Effect.gen(function* () {
+        let cols: Record<string, ReturnType<typeof c.text>> = {};
+        for (let i = 0; i < 8; i++) {
+          cols = { ...cols, [`c${i}`]: c.text().nullable() as never };
+          const t = Table.make("wide", { id: c.integer().autoIncrement(), ...cols });
+          yield* m.apply(Database.make("lib", { wide: t }));
+          yield* rawQuery(`INSERT INTO wide (c${i}) VALUES ('v${i}')`);
+        }
+        expect(yield* columnsOf("wide")).toHaveLength(9);
+        expect(yield* m.history(Database.make("lib", {}))).toHaveLength(8);
+        const rows = yield* rawQuery(`SELECT * FROM wide`);
+        expect(rows).toHaveLength(8);
+      }));
+
+    test("raw SchemaObjects run their SQL", () =>
+      Effect.gen(function* () {
+        const seq = SchemaObject.raw("ten", {
+          create: `CREATE VIEW ten AS SELECT 10 AS n`,
+          drop: `DROP VIEW ten`,
+        });
+        yield* m.apply(Database.make("lib", { seq }));
+        const rows = yield* rawQuery<{ n: unknown }>(`SELECT n FROM ten`);
+        expect(Schema.decodeUnknownSync(Schema.Number)(Number(rows[0]!.n))).toBe(10);
+      }));
+  });
+};

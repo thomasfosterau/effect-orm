@@ -1,0 +1,12 @@
+/**
+ * The shared suites, plus the Postgres-only suite, against PGlite.
+ */
+import { describe } from "vite-plus/test";
+import { pglite as h } from "./harness.ts";
+import { suites } from "./suites/index.ts";
+import { postgresOnly } from "./suites/postgres.ts";
+
+describe(h.name, () => {
+  for (const suite of suites) suite(h);
+  postgresOnly(h);
+});

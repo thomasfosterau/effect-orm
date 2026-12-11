@@ -1,0 +1,223 @@
+/**
+ * Test harnesses: one per database the shared suites run against.
+ *
+ * Like Drizzle's `pg-common.ts` (one suite, many drivers) and Prisma's
+ * functional test matrix (one suite, many providers), every suite in
+ * `suites/` is a function of a `Harness`. A harness says how to open a
+ * fresh, isolated database, which column constructors and migrator to use,
+ * and which dialect it speaks.
+ *
+ * - `sqlite`   `node:sqlite` in memory, through `@effect/sql-sqlite-node`
+ * - `pglite`   PGlite (Postgres compiled to WASM), one instance per test
+ * - `postgres` a real Postgres server at `POSTGRES_URL`, one schema per
+ *              test (`search_path`), dropped afterwards. Skipped when
+ *              `POSTGRES_URL` is not set.
+ */
+import { PgClient } from "@effect/sql-pg";
+import { PgliteClient } from "@effect/sql-pglite";
+import { SqliteClient } from "@effect/sql-sqlite-node";
+import type * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
+import * as Reactivity from "effect/reactivity/Reactivity";
+import type * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
+import * as SqlClient from "effect/sql/SqlClient";
+import { Client, type Database, Dialect, type Migration } from "@effect-orm/core";
+import type { AnyCodec, ColumnBuilder } from "@effect-orm/core/Column";
+import * as Pg from "@effect-orm/pg";
+import { it } from "vite-plus/test";
+import { affecting, type BugId } from "./bugs.ts";
+import * as Sqlite from "@effect-orm/sqlite";
+
+type Codec<T> = Schema.Codec<T, any, never, never>;
+
+/**
+ * The column constructors every dialect offers, typed by what they decode
+ * to. Suites build their schema from these, so the same test reads the
+ * same rows on every database.
+ */
+export interface Columns {
+  readonly integer: () => ColumnBuilder<Codec<number>>;
+  readonly real: () => ColumnBuilder<Codec<number>>;
+  readonly text: () => ColumnBuilder<Codec<string>>;
+  readonly boolean: () => ColumnBuilder<Codec<boolean>>;
+  readonly timestamp: () => ColumnBuilder<Codec<DateTime.Utc>>;
+  readonly json: <S extends AnyCodec>(schema: S) => ColumnBuilder<Codec<S["Type"]>>;
+  readonly literals: <const L extends ReadonlyArray<string>>(
+    values: L,
+  ) => ColumnBuilder<Codec<L[number]>>;
+  /** A SQL default expression for `timestamp()` columns. */
+  readonly nowSql: string;
+}
+
+export interface Migrator {
+  readonly apply: Migration.Migrator["apply"];
+  readonly plan: Migration.Migrator["plan"];
+  readonly history: Migration.Migrator["history"];
+}
+
+export type Env = SqlClient.SqlClient | Reactivity.Reactivity | Scope.Scope;
+
+export interface Harness {
+  readonly name: "sqlite" | "pglite" | "postgres";
+  readonly dialect: Dialect.Dialect;
+  readonly columns: Columns;
+  readonly migrator: Migrator;
+  /** False when the database is not available here (e.g. no `POSTGRES_URL`). */
+  readonly available: boolean;
+  /** Open a fresh, empty database. Closed (and cleaned up) with the scope. */
+  readonly connect: Effect.Effect<
+    SqlClient.SqlClient,
+    unknown,
+    Scope.Scope | Reactivity.Reactivity
+  >;
+}
+
+// ---------------------------------------------------------------------------
+// Harnesses
+// ---------------------------------------------------------------------------
+
+export const sqlite: Harness = {
+  name: "sqlite",
+  dialect: Dialect.sqlite,
+  columns: {
+    integer: Sqlite.Column.integer,
+    real: Sqlite.Column.real,
+    text: Sqlite.Column.text,
+    boolean: Sqlite.Column.boolean,
+    timestamp: Sqlite.Column.timestamp,
+    json: Sqlite.Column.json,
+    literals: Sqlite.Column.literals,
+    nowSql: Sqlite.Column.nowMillis,
+  },
+  migrator: Sqlite.Migrator,
+  available: true,
+  connect: SqliteClient.make({ filename: ":memory:" }),
+};
+
+const pgColumns: Columns = {
+  integer: Pg.Column.integer,
+  real: Pg.Column.doublePrecision,
+  text: Pg.Column.text,
+  boolean: Pg.Column.boolean,
+  timestamp: Pg.Column.timestamp,
+  json: Pg.Column.jsonb,
+  literals: Pg.Column.literals,
+  nowSql: Pg.Column.nowSql,
+};
+
+export const pglite: Harness = {
+  name: "pglite",
+  dialect: Dialect.postgres,
+  columns: pgColumns,
+  migrator: Pg.Migrator,
+  available: true,
+  connect: PgliteClient.make(),
+};
+
+export const postgresUrl = process.env.POSTGRES_URL;
+
+let schemaCounter = 0;
+
+export const postgres: Harness = {
+  name: "postgres",
+  dialect: Dialect.postgres,
+  columns: pgColumns,
+  migrator: Pg.Migrator,
+  available: postgresUrl !== undefined && postgresUrl !== "",
+  connect: Effect.gen(function* () {
+    const url = Redacted.make(postgresUrl!);
+    const schema = `t_${process.pid}_${Date.now().toString(36)}_${schemaCounter++}`;
+    const admin = yield* PgClient.make({ url, maxConnections: 1 });
+    yield* Effect.acquireRelease(admin.unsafe(`CREATE SCHEMA "${schema}"`), () =>
+      admin.unsafe(`DROP SCHEMA "${schema}" CASCADE`).pipe(Effect.ignore),
+    );
+    return yield* PgClient.make({
+      url,
+      maxConnections: 4,
+      startupParameters: { search_path: schema },
+    });
+  }),
+};
+
+export const harnesses: ReadonlyArray<Harness> = [sqlite, pglite, postgres];
+
+// ---------------------------------------------------------------------------
+// Running
+// ---------------------------------------------------------------------------
+
+/** A layer with a fresh database from `h`. */
+export const layer = (h: Harness): Layer.Layer<SqlClient.SqlClient, unknown> =>
+  Layer.effect(SqlClient.SqlClient, h.connect).pipe(Layer.provide(Reactivity.layer));
+
+/** Run `effect` against a fresh database from `h`. */
+export const run = <A, E>(h: Harness, effect: Effect.Effect<A, E, Env>): Promise<A> =>
+  Effect.runPromise(
+    effect.pipe(
+      Effect.provide(Layer.fresh(layer(h))),
+      Effect.scoped,
+      Effect.provide(Reactivity.layer),
+    ) as Effect.Effect<A, unknown>,
+  );
+
+/** Like `run`, but returns the `Exit`. */
+export const runExit = <A, E>(h: Harness, effect: Effect.Effect<A, E, Env>) =>
+  Effect.runPromise(
+    Effect.exit(effect).pipe(
+      Effect.provide(Layer.fresh(layer(h))),
+      Effect.scoped,
+      Effect.provide(Reactivity.layer),
+    ) as Effect.Effect<Exit.Exit<A, E>, unknown>,
+  );
+
+/** Migrate `database` on the current connection and return a client for it. */
+export const setup = <D extends Database.AnyDatabase>(h: Harness, database: D) =>
+  Effect.gen(function* () {
+    yield* h.migrator.apply(database);
+    return yield* Client.make(database);
+  });
+
+/** The failure of an effect, as a value (fails the test if it succeeds). */
+export const failure = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(
+    Effect.flatMap((a) => Effect.die(new Error(`Expected a failure, got ${JSON.stringify(a)}`))),
+    Effect.flip,
+  );
+
+/** Raw rows from the current connection. */
+export const rawQuery = <A extends object = Record<string, unknown>>(
+  statement: string,
+  params: ReadonlyArray<unknown> = [],
+) =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) => sql.unsafe<A>(statement, params).withoutTransform);
+
+export const TIMEOUT = 60_000;
+
+/**
+ * Register a test. When one of `bugs` affects `h`, it is an expected
+ * failure, labelled with the bug ids (see bugs.ts).
+ */
+export const register = (
+  h: Harness,
+  name: string,
+  body: () => Promise<unknown>,
+  bugs?: ReadonlyArray<BugId>,
+) => {
+  const open = affecting(h, bugs);
+  if (open.length === 0) return it(name, body, TIMEOUT);
+  // KNOWN_BUGS=show runs them as ordinary tests, to see how they fail.
+  if (process.env.KNOWN_BUGS === "show")
+    return it(`${name} [known bug ${open.join(", ")}]`, body, TIMEOUT);
+  return it.fails(`${name} [known bug ${open.join(", ")}]`, body, TIMEOUT);
+};
+
+/** Register a test that runs `effect` on a fresh database from `h`. */
+export const test = <A, E>(
+  h: Harness,
+  name: string,
+  effect: () => Effect.Effect<A, E, Env>,
+  bugs?: ReadonlyArray<BugId>,
+) => register(h, name, () => run(h, effect()), bugs);

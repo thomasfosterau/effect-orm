@@ -1,0 +1,15 @@
+/**
+ * The shared suites, plus the Postgres-only suite, against a real Postgres
+ * server at POSTGRES_URL (one schema per test). Skipped without POSTGRES_URL.
+ *
+ *     POSTGRES_URL=postgres://postgres:postgres@localhost:5432/postgres pnpm vp test
+ */
+import { describe } from "vite-plus/test";
+import { postgres as h } from "./harness.ts";
+import { suites } from "./suites/index.ts";
+import { postgresOnly } from "./suites/postgres.ts";
+
+describe.skipIf(!h.available)(h.name, () => {
+  for (const suite of suites) suite(h);
+  postgresOnly(h);
+});
