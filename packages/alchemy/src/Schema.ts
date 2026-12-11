@@ -36,6 +36,17 @@ export interface SchemaOptions {
    * @default false
    */
   readonly allowDestructive?: boolean | undefined;
+  /**
+   * Take `out` over from drizzle-kit (1.0, Postgres): when its newest
+   * snapshot is drizzle-kit's, check the declaration against the state its
+   * migrations left and write a baseline migration that runs nothing (see
+   * `Generate.baseline`). The deploy fails if they differ; `"force"` writes
+   * the baseline anyway. Once the baseline is written this does nothing, so
+   * it can stay set.
+   *
+   * @default false
+   */
+  readonly baseline?: boolean | "force" | undefined;
 }
 
 /** The resource's stored props: the declaration as plain JSON. */
@@ -47,6 +58,7 @@ export interface SchemaProps {
   readonly snapshot: Snapshot.Snapshot;
   readonly out?: string | undefined;
   readonly allowDestructive?: boolean | undefined;
+  readonly baseline?: boolean | "force" | undefined;
 }
 
 export type Schema = Resource<
@@ -109,6 +121,12 @@ export const SchemaResource = Resource<Schema>("EffectOrm.Schema");
  * are meant to be checked in.
  */
 export const Schema = (id: string, options: SchemaOptions) => {
+  if (options.database.steps.length > 0) {
+    throw new Generate.VersionStepsError({
+      database: options.database.name,
+      steps: options.database.steps.length,
+    });
+  }
   const dialect = options.dialect ?? "postgres";
   return SchemaResource(id, {
     database: options.database.name,
@@ -121,6 +139,7 @@ export const Schema = (id: string, options: SchemaOptions) => {
     ...(options.allowDestructive !== undefined
       ? { allowDestructive: options.allowDestructive }
       : {}),
+    ...(options.baseline !== undefined ? { baseline: options.baseline } : {}),
   });
 };
 
@@ -156,6 +175,9 @@ export const SchemaProvider = () =>
         list: () => Effect.succeed([]),
         diff: Effect.fn(function* ({ news, output }) {
           if (!isResolved(news) || !output) return undefined;
+          if (news.baseline && (yield* provide(Generate.needsBaseline(resolveOut(news))))) {
+            return { action: "update" };
+          }
           // Flag an update only when there is a migration to write, so
           // resources reading `schema.out` don't see an unresolved output
           // during plan and update for nothing.
@@ -176,6 +198,24 @@ export const SchemaProvider = () =>
           };
         }),
         reconcile: Effect.fn(function* ({ news, session }) {
+          if (news.baseline) {
+            const baselined = yield* provide(
+              Generate.baseline({
+                database: news.database,
+                snapshot: news.snapshot,
+                out: resolveOut(news),
+                force: news.baseline === "force",
+              }),
+            );
+            if (baselined.written) {
+              const c = baselined.comparison!;
+              yield* session.note(
+                `Wrote baseline ${baselined.written} for ${news.database}, taking over from drizzle-kit` +
+                  (c.differences.length > 0 ? ` despite ${c.differences.length} differences` : "") +
+                  (c.unchecked.length > 0 ? ` (${c.unchecked.length} things left unchecked)` : ""),
+              );
+            }
+          }
           const generated = yield* provide(Generate.generate(options(news)));
           if (generated.written) {
             yield* session.note(`Wrote migration ${generated.written} for ${news.database}`);

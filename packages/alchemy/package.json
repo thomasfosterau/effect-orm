@@ -1,13 +1,36 @@
 {
   "name": "@thomasfosterau/effect-orm-alchemy",
   "version": "0.0.0",
-  "private": true,
   "description": "Alchemy resources and bindings for Effect ORM: migrations from declared databases, and clients over Alchemy-managed databases",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/thomasfosterau/effect-orm.git",
+    "directory": "packages/alchemy"
+  },
+  "files": [
+    "lib",
+    "src"
+  ],
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./*": "./src/*.ts"
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./lib/index.d.ts",
+        "default": "./lib/index.js"
+      },
+      "./*": {
+        "types": "./lib/*.d.ts",
+        "default": "./lib/*.js"
+      },
+      "./package.json": "./package.json"
+    },
+    "access": "public"
   },
   "dependencies": {
     "@thomasfosterau/effect-orm": "workspace:*",

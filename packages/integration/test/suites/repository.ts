@@ -1,0 +1,338 @@
+/**
+ * Repositories (`Repository.make`): CRUD by primary key, soft deletes,
+ * joining transactions, and routing to replicas and the right database.
+ */
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Reactivity from "effect/reactivity/Reactivity";
+import type * as Scope from "effect/Scope";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
+import { describe, expect } from "vite-plus/test";
+import { Client, Database, Repository, Table } from "@thomasfosterau/effect-orm";
+import { type Env, type Harness, register, setup, test as registerTest } from "../harness.ts";
+
+export const repository = (h: Harness) => {
+  const c = h.columns;
+  const accounts = Table.make("accounts", {
+    id: c.integer().autoIncrement(),
+    name: c.text(),
+    email: c.text().unique(),
+    plan: c.literals(["free", "pro"]).default("free"),
+    deletedAt: c.timestamp().named("deleted_at").nullable(),
+  });
+  const notes = Table.make("notes", {
+    slug: c.text().primaryKey(),
+    body: c.text(),
+  });
+  const events = Table.make("events", {
+    id: c.integer().autoIncrement(),
+    name: c.text(),
+  });
+  const app = Database.make("app", { accounts, notes });
+  const analytics = Database.make("analytics", { events });
+
+  const test = <A, E>(
+    name: string,
+    f: (db: Client.Client<typeof app>) => Effect.Effect<A, E, Env>,
+  ) => registerTest(h, name, () => Effect.flatMap(setup(h, app), f));
+
+  /** For tests that open their own databases. */
+  const testOwn = <A, E>(
+    name: string,
+    f: Effect.Effect<A, E, Scope.Scope | Reactivity.Reactivity>,
+  ) =>
+    register(h, name, () =>
+      Effect.runPromise(
+        Effect.scoped(f).pipe(Effect.provide(Reactivity.layer)) as Effect.Effect<A, unknown>,
+      ),
+    );
+
+  const open = (database: Database.AnyDatabase) =>
+    Effect.gen(function* () {
+      const sql = yield* h.connect;
+      yield* h.migrator.apply(database).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+      return sql;
+    });
+
+  describe("repository", () => {
+    test("insert returns the stored row, with defaults and generated id", (db) =>
+      Effect.gen(function* () {
+        const Accounts = Repository.make(db, accounts);
+        const ada = yield* Accounts.insert({ name: "Ada", email: "a@x" });
+        expect(ada).toEqual({ id: 1, name: "Ada", email: "a@x", plan: "free", deletedAt: null });
+        yield* Accounts.insertVoid({ name: "Bob", email: "b@x", plan: "pro" });
+        expect((yield* Accounts.findById(2)).plan).toBe("pro");
+      }));
+
+    test("findById fails with NotFoundError; findByIdOption returns None", (db) =>
+      Effect.gen(function* () {
+        const Accounts = Repository.make(db, accounts);
+        const error = yield* Effect.flip(Accounts.findById(42));
+        expect(error._tag).toBe("NotFoundError");
+        expect(yield* Accounts.findByIdOption(42)).toEqual(Option.none());
+        const ada = yield* Accounts.insert({ name: "Ada", email: "a@x" });
+        expect(yield* Accounts.findByIdOption(ada.id)).toEqual(Option.some(ada));
+      }));
+
+    test("update changes only the given columns and returns the row", (db) =>
+      Effect.gen(function* () {
+        const Accounts = Repository.make(db, accounts);
+        const ada = yield* Accounts.insert({ name: "Ada", email: "a@x" });
+        const updated = yield* Accounts.update({ id: ada.id, name: "Ada L." });
+        expect(updated).toEqual({ ...ada, name: "Ada L." });
+        yield* Accounts.updateVoid({ id: ada.id, plan: "pro" });
+        expect(yield* Accounts.findById(ada.id)).toEqual({ ...ada, name: "Ada L.", plan: "pro" });
+        // Nothing to set: reads the row back.
+        expect(yield* Accounts.update({ id: ada.id })).toEqual(yield* Accounts.findById(ada.id));
+      }));
+
+    test("update of a missing row fails with NotFoundError", (db) =>
+      Effect.gen(function* () {
+        const Accounts = Repository.make(db, accounts);
+        expect((yield* Effect.flip(Accounts.update({ id: 7, name: "x" })))._tag).toBe(
+          "NotFoundError",
+        );
+        expect((yield* Effect.flip(Accounts.update({ id: 7 })))._tag).toBe("NotFoundError");
+        yield* Accounts.updateVoid({ id: 7, name: "x" });
+      }));
+
+    test("delete removes the row", (db) =>
+      Effect.gen(function* () {
+        const Accounts = Repository.make(db, accounts);
+        const ada = yield* Accounts.insert({ name: "Ada", email: "a@x" });
+        const bob = yield* Accounts.insert({ name: "Bob", email: "b@x" });
+        yield* Accounts.delete(ada.id);
+        expect(yield* db.select({ id: accounts.id }).from(accounts)).toEqual([{ id: bob.id }]);
+      }));
+
+    test("works with a non-generated primary key", (db) =>
+      Effect.gen(function* () {
+        const Notes = Repository.make(db, notes);
+        yield* Notes.insert({ slug: "hello", body: "world" });
+        expect(yield* Notes.update({ slug: "hello", body: "there" })).toEqual({
+          slug: "hello",
+          body: "there",
+        });
+        yield* Notes.delete("hello");
+        expect(yield* Notes.findByIdOption("hello")).toEqual(Option.none());
+      }));
+
+    test("soft delete stamps the column and hides the row", (db) =>
+      Effect.gen(function* () {
+        const Accounts = Repository.make(db, accounts, { softDelete: accounts.deletedAt });
+        const ada = yield* Accounts.insert({ name: "Ada", email: "a@x" });
+        const before = yield* DateTime.now;
+        yield* Accounts.delete(ada.id);
+        const [row] = yield* db.select().from(accounts);
+        expect(row!.deletedAt).not.toBeNull();
+        expect(DateTime.toEpochMillis(row!.deletedAt!)).toBeGreaterThanOrEqual(
+          DateTime.toEpochMillis(before) - 1000,
+        );
+        expect(yield* Accounts.findByIdOption(ada.id)).toEqual(Option.none());
+        expect((yield* Effect.flip(Accounts.findById(ada.id)))._tag).toBe("NotFoundError");
+        expect((yield* Effect.flip(Accounts.update({ id: ada.id, name: "x" })))._tag).toBe(
+          "NotFoundError",
+        );
+        // Deleting again leaves the first timestamp alone.
+        yield* Accounts.delete(ada.id);
+        expect((yield* db.select().from(accounts))[0]!.deletedAt).toEqual(row!.deletedAt);
+      }));
+
+    test("unique violations surface as SqlError", (db) =>
+      Effect.gen(function* () {
+        const Accounts = Repository.make(db, accounts);
+        yield* Accounts.insert({ name: "Ada", email: "a@x" });
+        const error = yield* Effect.flip(Accounts.insert({ name: "Ada 2", email: "a@x" }));
+        expect(error._tag).toBe("SqlError");
+      }));
+
+    describe("transactions", () => {
+      test("an insert followed by a failure is rolled back", (db) =>
+        Effect.gen(function* () {
+          const Accounts = Repository.make(db, accounts);
+          const exit = yield* Effect.exit(
+            db.transaction(
+              Effect.gen(function* () {
+                yield* Accounts.insert({ name: "Ada", email: "a@x" });
+                yield* Accounts.update({ id: 1, plan: "pro" });
+                return yield* Effect.fail("boom" as const);
+              }),
+            ),
+          );
+          expect(Exit.isFailure(exit)).toBe(true);
+          expect(yield* db.select().from(accounts)).toEqual([]);
+        }));
+
+      test("reads inside the transaction see its writes; commit keeps them", (db) =>
+        Effect.gen(function* () {
+          const Accounts = Repository.make(db, accounts);
+          const seen = yield* db.transaction(
+            Effect.gen(function* () {
+              const ada = yield* Accounts.insert({ name: "Ada", email: "a@x" });
+              yield* Accounts.update({ id: ada.id, name: "Ada L." });
+              return yield* Accounts.findById(ada.id);
+            }),
+          );
+          expect(seen.name).toBe("Ada L.");
+          expect(yield* Accounts.findById(seen.id)).toEqual(seen);
+        }));
+
+      test("joins sql.withTransaction on the same SqlClient", (db) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const Accounts = Repository.make(db, accounts);
+          yield* sql
+            .withTransaction(
+              Effect.gen(function* () {
+                yield* Accounts.insert({ name: "Ada", email: "a@x" });
+                return yield* Effect.fail("boom" as const);
+              }),
+            )
+            .pipe(Effect.ignore);
+          expect(yield* Accounts.findByIdOption(1)).toEqual(Option.none());
+        }));
+
+      test("a nested transaction rolls back only its own repository writes", (db) =>
+        Effect.gen(function* () {
+          const Accounts = Repository.make(db, accounts);
+          yield* db.transaction(
+            Effect.gen(function* () {
+              yield* Accounts.insert({ name: "Outer", email: "o@x" });
+              yield* db
+                .transaction(
+                  Effect.gen(function* () {
+                    yield* Accounts.insert({ name: "Inner", email: "i@x" });
+                    return yield* Effect.fail("inner" as const);
+                  }),
+                )
+                .pipe(Effect.ignore);
+            }),
+          );
+          const names = yield* db.select({ name: accounts.name }).from(accounts);
+          expect(names).toEqual([{ name: "Outer" }]);
+        }));
+    });
+
+    describe("reactivity", () => {
+      /** Count the invalidations of each key, synchronously as they happen. */
+      const listen = (...keys: ReadonlyArray<string>) =>
+        Effect.gen(function* () {
+          const reactivity = yield* Reactivity.Reactivity;
+          const counts: Record<string, number> = Object.fromEntries(keys.map((k) => [k, 0]));
+          for (const key of keys) {
+            const cancel = reactivity.registerUnsafe([key], () => counts[key]!++);
+            yield* Effect.addFinalizer(() => Effect.sync(cancel));
+          }
+          return counts;
+        });
+
+      test("reactiveById follows one row through insert, update and soft delete", (db) =>
+        Effect.gen(function* () {
+          const Accounts = Repository.make(db, accounts, { softDelete: accounts.deletedAt });
+          const rows = yield* Accounts.reactiveById(1).pipe(
+            Stream.toQueue({ capacity: "unbounded" }),
+          );
+          expect(yield* Queue.take(rows)).toEqual(Option.none());
+          // A generated id still reaches the row's listeners, through RETURNING.
+          const ada = yield* Accounts.insert({ name: "Ada", email: "a@x" });
+          expect(yield* Queue.take(rows)).toEqual(Option.some(ada));
+          yield* Accounts.update({ id: 1, name: "Ada L." });
+          expect(Option.map(yield* Queue.take(rows), (r) => r.name)).toEqual(Option.some("Ada L."));
+          yield* Accounts.delete(1);
+          expect(yield* Queue.take(rows)).toEqual(Option.none());
+        }));
+
+      test("writes invalidate the table and only the rows they touch", (db) =>
+        Effect.gen(function* () {
+          const Accounts = Repository.make(db, accounts);
+          const counts = yield* listen("accounts", "accounts:1", "accounts:2");
+          yield* Accounts.insert({ name: "Ada", email: "a@x" });
+          yield* Accounts.insertVoid({ id: 2, name: "Bob", email: "b@x" });
+          expect(counts).toEqual({ accounts: 2, "accounts:1": 1, "accounts:2": 1 });
+          yield* Accounts.update({ id: 1, name: "Ada L." });
+          yield* Accounts.updateVoid({ id: 1, plan: "pro" });
+          yield* Accounts.delete(1);
+          expect(counts).toEqual({ accounts: 5, "accounts:1": 4, "accounts:2": 1 });
+        }));
+
+      test("a reactive select over the table re-runs after repository writes", (db) =>
+        Effect.gen(function* () {
+          const Accounts = Repository.make(db, accounts);
+          const names = yield* db.select({ name: accounts.name }).from(accounts).reactiveMailbox();
+          expect(yield* Queue.take(names)).toEqual([]);
+          yield* Accounts.insert({ name: "Ada", email: "a@x" });
+          expect(yield* Queue.take(names)).toEqual([{ name: "Ada" }]);
+          yield* Accounts.delete(1);
+          expect(yield* Queue.take(names)).toEqual([]);
+        }));
+
+      test("inside a transaction, invalidation waits for the commit and is dropped on rollback", (db) =>
+        Effect.gen(function* () {
+          const Accounts = Repository.make(db, accounts);
+          const counts = yield* listen("accounts:1");
+          yield* db
+            .transaction(
+              Effect.gen(function* () {
+                yield* Accounts.insert({ name: "Ada", email: "a@x" });
+                return yield* Effect.fail("rollback" as const);
+              }),
+            )
+            .pipe(Effect.ignore);
+          expect(counts["accounts:1"]).toBe(0);
+          yield* db.transaction(
+            Effect.gen(function* () {
+              yield* Accounts.insert({ id: 1, name: "Ada", email: "a@x" });
+              yield* Accounts.update({ id: 1, name: "Ada L." });
+              expect(counts["accounts:1"]).toBe(0);
+            }),
+          );
+          expect(counts["accounts:1"]).toBe(2);
+        }));
+    });
+
+    testOwn(
+      "reads go to a replica, and to the primary inside a transaction",
+      Effect.gen(function* () {
+        const primary = yield* open(app);
+        const replica = yield* open(app);
+        yield* replica.unsafe(`INSERT INTO accounts (name, email) VALUES ('On replica', 'r@x')`);
+        const db = yield* Client.make(
+          Client.connect(app, {
+            primary: Effect.succeed(primary),
+            replicas: [Effect.succeed(replica)],
+          }),
+        );
+        const Accounts = Repository.make(db, accounts);
+        const written = yield* Accounts.insert({ name: "On primary", email: "p@x" });
+        expect(written.name).toBe("On primary");
+        expect((yield* Accounts.findById(1)).name).toBe("On replica");
+        const inside = yield* db.transaction(Accounts.findById(1));
+        expect(inside.name).toBe("On primary");
+      }),
+    );
+
+    testOwn(
+      "runs on the database that declares the table",
+      Effect.gen(function* () {
+        const appSql = yield* open(app);
+        const analyticsSql = yield* open(analytics);
+        const db = yield* Client.make(
+          Client.connect(app, { primary: Effect.succeed(appSql) }),
+          Client.connect(analytics, { primary: Effect.succeed(analyticsSql) }),
+        );
+        const Events = Repository.make(db, events);
+        const Accounts = Repository.make(db.databases.app, accounts);
+        yield* Events.insert({ name: "signup" });
+        yield* Accounts.insert({ name: "Ada", email: "a@x" });
+        const rows = yield* analyticsSql.unsafe<{ name: string }>("SELECT name FROM events");
+        expect(rows.map((r) => r.name)).toEqual(["signup"]);
+        const accountRows = yield* appSql.unsafe<{ name: string }>("SELECT name FROM accounts");
+        expect(accountRows.map((r) => r.name)).toEqual(["Ada"]);
+      }),
+    );
+  });
+};

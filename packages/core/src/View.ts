@@ -15,19 +15,35 @@
  */
 import type * as Effect from "effect/Effect";
 import type { Connection } from "./Connection.ts";
-import { SelectBuilder, type SelectQuery, type Selection } from "./Query.ts";
+import type { Dialect } from "./Dialect.ts";
+import { SelectBuilder, type SelectQuery, type Selection, SourceKeys } from "./Query.ts";
 import * as SchemaObject from "./SchemaObject.ts";
 import * as Table from "./Table.ts";
 
 export const ViewTypeId: unique symbol = Symbol.for("effect-orm/View");
 export type ViewTypeId = typeof ViewTypeId;
 
+/** What a view is defined as. */
+export interface ViewConfig {
+  readonly name: string;
+  /** The view's query, with values inlined, as `CREATE VIEW` would use it. */
+  readonly sql: (dialect: Dialect) => string;
+  /** SQL names of the tables and views the query reads. */
+  readonly sources: ReadonlyArray<string>;
+}
+
 export type View<Name extends string, Row> = Table.Table<Name, Table.DerivedColumns<Name, Row>> & {
-  readonly [ViewTypeId]: ViewTypeId;
+  readonly [ViewTypeId]: ViewConfig;
 } & SchemaObject.SchemaObject;
 
-export const isView = (u: unknown): u is Table.AnyTable & SchemaObject.SchemaObject =>
+export const isView = (
+  u: unknown,
+): u is Table.AnyTable & SchemaObject.SchemaObject & { readonly [ViewTypeId]: ViewConfig } =>
   typeof u === "object" && u !== null && ViewTypeId in u;
+
+/** The view's name, query and sources (Drizzle's `getViewConfig`). Its columns: `Table.getColumns`. */
+export const getConfig = (view: { readonly [ViewTypeId]: ViewConfig }): ViewConfig =>
+  view[ViewTypeId];
 
 /** Unbound query builders, for view definitions. */
 export interface QueryBuilders {
@@ -95,7 +111,8 @@ const makeView = (
     }),
     ...table,
     [Table.TableTypeId]: Table.meta(table),
-    [ViewTypeId]: ViewTypeId,
+    [ViewTypeId]: { name, sql: definition.sql, sources: definition.sources },
+    [SourceKeys]: definition.keys,
   };
 };
 

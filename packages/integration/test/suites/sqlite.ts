@@ -54,10 +54,14 @@ export const sqliteOnly = (h: Harness) => {
       Effect.gen(function* () {
         const at = DateTime.makeUnsafe("2024-01-02T03:04:05.006Z");
         yield* db.insert(users).values({ name: "Ada", active: false, seenAt: at });
-        const [raw] = yield* rawQuery<{ active: number; seen_at: number }>(
+        const [raw] = yield* rawQuery<{ active: number | bigint; seen_at: number | bigint }>(
           `SELECT active, seen_at FROM users`,
         );
-        expect(raw).toEqual({ active: 0, seen_at: DateTime.toEpochMillis(at) });
+        // As bigints when the harness turns SqlClient.SafeIntegers on.
+        expect({ active: Number(raw!.active), seen_at: Number(raw!.seen_at) }).toEqual({
+          active: 0,
+          seen_at: DateTime.toEpochMillis(at),
+        });
       }));
 
     test("foreign keys are enforced", (db) =>

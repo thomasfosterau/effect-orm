@@ -68,6 +68,12 @@ export interface ColumnConfig {
         readonly mode: "stored" | "virtual";
       }
     | undefined;
+  /**
+   * Read the column as `CAST(column AS <readAs>)`. For types a driver cannot
+   * parse (e.g. `tsvector` or `vector` on `@effect/sql-pg`): the codec then
+   * decodes the cast's text.
+   */
+  readonly readAs?: string | undefined;
 }
 
 export class ColumnBuilder<
@@ -207,10 +213,12 @@ export const custom = <S extends AnyCodec>(
   options?: {
     readonly dependsOn?: ReadonlyArray<object>;
     readonly json?: Pick<JsonInfo, "kind" | "schema">;
+    readonly readAs?: string;
   },
 ): ColumnBuilder<S> =>
   new ColumnBuilder(schema, {
     ...base(sqlType),
     dependsOn: options?.dependsOn ?? [],
+    readAs: options?.readAs,
     json: options?.json ? { ...options.json, nullable: false } : undefined,
   });
