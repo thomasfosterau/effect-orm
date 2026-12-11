@@ -8,13 +8,13 @@
     "url": "git+https://github.com/thomasfosterau/effect-orm.git",
     "directory": "packages/core"
   },
+  "bin": {
+    "effect-orm": "./src/bin.ts"
+  },
   "files": [
     "lib",
     "src"
   ],
-  "bin": {
-    "effect-orm": "./src/bin.ts"
-  },
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
@@ -22,6 +22,9 @@
     "./package.json": "./package.json"
   },
   "publishConfig": {
+    "bin": {
+      "effect-orm": "./lib/bin.js"
+    },
     "exports": {
       ".": {
         "types": "./lib/index.d.ts",
@@ -32,9 +35,6 @@
         "default": "./lib/*.js"
       },
       "./package.json": "./package.json"
-    },
-    "bin": {
-      "effect-orm": "./lib/bin.js"
     },
     "access": "public"
   },
