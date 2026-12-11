@@ -83,8 +83,11 @@ export class ColumnBuilder<
   out HasDefault extends boolean = false,
   out PrimaryKey extends boolean = false,
   out Generated extends boolean = false,
+  out Ref = never,
 > {
   declare readonly _Generated: Generated;
+  /** The column a foreign key references (see `references`), for `Relation`. */
+  declare readonly _Ref: Ref;
   declare readonly _NotNull: NotNull;
   declare readonly _HasDefault: HasDefault;
   declare readonly _PrimaryKey: PrimaryKey;
@@ -96,48 +99,48 @@ export class ColumnBuilder<
 
   private with<N extends boolean, D extends boolean, P extends boolean>(
     patch: Partial<ColumnConfig>,
-  ): ColumnBuilder<S, N, D, P, Generated> {
+  ): ColumnBuilder<S, N, D, P, Generated, Ref> {
     return new ColumnBuilder(this.schema, { ...this.config, ...patch });
   }
 
   /** Override the database column name (defaults to the property key). */
-  named(name: string): ColumnBuilder<S, NotNull, HasDefault, PrimaryKey, Generated> {
+  named(name: string): ColumnBuilder<S, NotNull, HasDefault, PrimaryKey, Generated, Ref> {
     return this.with({ name });
   }
 
   /** Allow `NULL`: the column decodes to `T | null` and becomes optional on insert. */
-  nullable(): ColumnBuilder<S, false, HasDefault, PrimaryKey, Generated> {
+  nullable(): ColumnBuilder<S, false, HasDefault, PrimaryKey, Generated, Ref> {
     return this.with({
       notNull: false,
       json: this.config.json ? { ...this.config.json, nullable: true } : undefined,
     });
   }
 
-  primaryKey(): ColumnBuilder<S, NotNull, HasDefault, true, Generated> {
+  primaryKey(): ColumnBuilder<S, NotNull, HasDefault, true, Generated, Ref> {
     return this.with({ primaryKey: true });
   }
 
   /** `INTEGER PRIMARY KEY AUTOINCREMENT`; the column becomes optional on insert. */
-  autoIncrement(): ColumnBuilder<S, NotNull, true, true, Generated> {
+  autoIncrement(): ColumnBuilder<S, NotNull, true, true, Generated, Ref> {
     return this.with({ primaryKey: true, autoIncrement: true });
   }
 
-  unique(): ColumnBuilder<S, NotNull, HasDefault, PrimaryKey, Generated> {
+  unique(): ColumnBuilder<S, NotNull, HasDefault, PrimaryKey, Generated, Ref> {
     return this.with({ unique: true });
   }
 
   /** A typed default. It is encoded with the column's schema. */
-  default(value: S["Type"]): ColumnBuilder<S, NotNull, true, PrimaryKey, Generated> {
+  default(value: S["Type"]): ColumnBuilder<S, NotNull, true, PrimaryKey, Generated, Ref> {
     return this.with({ defaultValue: { value } });
   }
 
   /** A raw SQL default expression. */
-  defaultSql(expression: string): ColumnBuilder<S, NotNull, true, PrimaryKey, Generated> {
+  defaultSql(expression: string): ColumnBuilder<S, NotNull, true, PrimaryKey, Generated, Ref> {
     return this.with({ defaultSql: expression });
   }
 
   /** An application side default, evaluated per inserted row (like Drizzle's `$defaultFn`). */
-  defaultFn(fn: () => S["Type"]): ColumnBuilder<S, NotNull, true, PrimaryKey, Generated> {
+  defaultFn(fn: () => S["Type"]): ColumnBuilder<S, NotNull, true, PrimaryKey, Generated, Ref> {
     return this.with({ defaultFn: fn });
   }
 
@@ -146,11 +149,15 @@ export class ColumnBuilder<
    *
    *     authorId: Column.integer().references(() => users.id, { onDelete: "cascade" })
    */
-  references(
-    ref: () => ColumnRef<S["Type"]>,
+  references<R extends ColumnRef<S["Type"]>>(
+    ref: () => R,
     options?: ReferenceOptions,
-  ): ColumnBuilder<S, NotNull, HasDefault, PrimaryKey, Generated> {
-    return this.with({ references: ref, referenceOptions: options });
+  ): ColumnBuilder<S, NotNull, HasDefault, PrimaryKey, Generated, R> {
+    return new ColumnBuilder(this.schema, {
+      ...this.config,
+      references: ref,
+      referenceOptions: options,
+    });
   }
 
   /**
@@ -165,7 +172,8 @@ export class ColumnBuilder<
     NotNull,
     HasDefault,
     PrimaryKey,
-    Generated
+    Generated,
+    Ref
   > {
     return new ColumnBuilder(Schema.Array(this.schema) as any, {
       ...this.config,
@@ -189,7 +197,7 @@ export class ColumnBuilder<
   generatedAlwaysAs(
     expression: string | Expr<unknown, any> | (() => Expr<unknown, any>),
     options?: { readonly mode?: "stored" | "virtual" },
-  ): ColumnBuilder<S, NotNull, HasDefault, PrimaryKey, true> {
+  ): ColumnBuilder<S, NotNull, HasDefault, PrimaryKey, true, Ref> {
     return new ColumnBuilder(this.schema, {
       ...this.config,
       generated: { expression, mode: options?.mode ?? "stored" },
@@ -197,7 +205,7 @@ export class ColumnBuilder<
   }
 }
 
-export type AnyColumnBuilder = ColumnBuilder<AnyCodec, boolean, boolean, boolean, boolean>;
+export type AnyColumnBuilder = ColumnBuilder<AnyCodec, boolean, boolean, boolean, boolean, unknown>;
 
 const base = (sqlType: string): ColumnConfig => ({
   sqlType,
