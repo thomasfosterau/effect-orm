@@ -665,6 +665,25 @@ Database.make("app", postgis, places); // ok
 
 `Table.Requirements<typeof places>` is `"postgis"`. For a need the column types don't show, such as a default or check that calls an extension's function, add it with `Table.requires(table, extension)`; for an index whose method or operator class comes from an extension, pass `requires: [trgm]` to `Index.make`. Either way the extension is also created before the table or index. `Postgis` has `point` and `geometry` columns and `dwithin`, `distance`, `makePoint` and `asText`.
 
+## Conditional and null expressions
+
+```ts
+db.select({
+  about: coalesce(users.bio, users.name), // Expr<string>: one argument is never NULL
+  age: coalesce(users.age, 0),
+  views: nullif(posts.views, 0), // NULL when 0
+  heat: caseWhen(gte(posts.views, 100), "hot").when(gte(posts.views, 10), "warm").else("cold"), // Expr<string>; without else, string | null
+  rank: caseOf(posts.status).when("draft", 0).when("published", 1).else(2),
+  label: cast(posts.views, Pg.Column.text()), // CAST(... AS text), typed by the column
+  best: greatest(posts.rating, 4), // NULLs ignored on both dialects
+})
+  .from(posts)
+  .where(isDistinctFrom(users.bio, null)) // also isNotDistinctFrom
+  .orderBy(asc(users.age, { nulls: "last" }));
+```
+
+`sumDistinct` and `avgDistinct` join `countDistinct`. `greatest` and `least` ignore NULLs, as Postgres does, on SQLite too, where the scalar `max`/`min` would return NULL.
+
 ## Subqueries, raw SQL and row locks
 
 A query is also a subquery. A correlated one names the enclosing query's tables with `correlate`, and can't be run on its own:

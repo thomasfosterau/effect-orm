@@ -515,6 +515,320 @@ export const not = <T extends boolean | null, L extends string>(p: Expr<T, L>): 
   make(raw("NOT (", p.node, ")"), SqlBoolean);
 
 // ---------------------------------------------------------------------------
+// Conditional and null expressions
+// ---------------------------------------------------------------------------
+
+/** `a IS DISTINCT FROM b`: `<>` that treats NULL as a value. Never NULL. */
+export const isDistinctFrom: {
+  <T, L extends string>(left: Expr<T, L>, right: NoInfer<NonNullable<T>> | null): Expr<boolean, L>;
+  <T, L extends string, R extends string, U extends NoInfer<T> | null>(
+    left: Expr<T, L>,
+    right: Expr<U, R>,
+  ): Expr<boolean, L | R>;
+} = ((left: AnyExpr, right: unknown) =>
+  make(
+    distinct(left, right, "IS DISTINCT FROM", "IS NOT"),
+    Schema.Union([Schema.Boolean, orBigInt(Schema.BooleanFromBit)]),
+  )) as any;
+
+/** `a IS NOT DISTINCT FROM b`: `=` that treats NULL as a value. Never NULL. */
+export const isNotDistinctFrom: typeof isDistinctFrom = ((left: AnyExpr, right: unknown) =>
+  make(
+    distinct(left, right, "IS NOT DISTINCT FROM", "IS"),
+    Schema.Union([Schema.Boolean, orBigInt(Schema.BooleanFromBit)]),
+  )) as any;
+
+function distinct(left: AnyExpr, right: unknown, pg: string, sqlite: string): Node {
+  const r = right === null ? raw("NULL") : operand(left, right);
+  return variant({
+    postgres: raw("(", left.node, ` ${pg} `, r, ")"),
+    sqlite: raw("(", left.node, ` ${sqlite} `, r, ")"),
+  });
+}
+
+/** Whether any of `Args` (expressions or plain values) can never be NULL. */
+type AnyNonNull<Args extends ReadonlyArray<unknown>> = true extends (
+  Args[number] extends infer A
+    ? A extends Expr<infer U, any>
+      ? null extends U
+        ? false
+        : true
+      : true
+    : never
+)
+  ? true
+  : false;
+
+/** The tables of the expressions among `Args`. */
+type ArgTables<Args extends ReadonlyArray<unknown>> = Args[number] extends infer A
+  ? A extends Expr<any, infer L>
+    ? L
+    : never
+  : never;
+
+/** Expressions, or plain values of the same type. */
+type SameTypeArgs<T> = ReadonlyArray<Expr<NoInfer<T> | null, string> | NoInfer<NonNullable<T>>>;
+
+/**
+ * `COALESCE(a, b, ...)`: the first argument that is not NULL. NULL only when
+ * every argument can be, so `coalesce(users.age, 0)` is an `Expr<number>`.
+ * Plain values are bound with the first expression's schema.
+ */
+export const coalesce = <T, L extends string, const Rest extends SameTypeArgs<T>>(
+  first: Expr<T, L>,
+  ...rest: Rest
+): Expr<AnyNonNull<Rest> extends true ? NonNullable<T> : T, L | ArgTables<Rest>> => {
+  const parts: Array<string | Node> = ["COALESCE(", first.node];
+  for (const a of rest) parts.push(", ", operand(first, a));
+  parts.push(")");
+  return { ...make(raw(...parts), first.schema), bind: first.bind, selectNode: undefined };
+};
+
+/** `NULLIF(a, b)`: NULL when `a = b`, otherwise `a`. */
+export const nullif: {
+  <T, L extends string>(left: Expr<T, L>, right: NoInfer<NonNullable<T>>): Expr<T | null, L>;
+  <T, L extends string, R extends string>(
+    left: Expr<T, L>,
+    right: Expr<NoInfer<T> | null, R>,
+  ): Expr<T | null, L | R>;
+} = ((left: AnyExpr, right: unknown) =>
+  make(
+    raw("NULLIF(", left.node, ", ", operand(left, right), ")"),
+    Schema.NullOr(left.schema),
+  )) as any;
+
+/**
+ * The largest argument, ignoring NULLs: NULL only when all are. Postgres
+ * `GREATEST`; on SQLite, whose scalar `max` is NULL when any argument is,
+ * each argument is first coalesced with the others.
+ */
+export const greatest = <T, L extends string, const Rest extends SameTypeArgs<T>>(
+  first: Expr<T, L>,
+  ...rest: Rest
+): Expr<AnyNonNull<Rest> extends true ? NonNullable<T> : T, L | ArgTables<Rest>> =>
+  extreme("GREATEST", "max", first, rest) as any;
+
+/** The smallest argument, ignoring NULLs: NULL only when all are. See `greatest`. */
+export const least = <T, L extends string, const Rest extends SameTypeArgs<T>>(
+  first: Expr<T, L>,
+  ...rest: Rest
+): Expr<AnyNonNull<Rest> extends true ? NonNullable<T> : T, L | ArgTables<Rest>> =>
+  extreme("LEAST", "min", first, rest) as any;
+
+const list = (nodes: ReadonlyArray<Node>): Array<string | Node> =>
+  nodes.flatMap((n, i) => (i === 0 ? [n] : [", ", n]));
+
+const extreme = (
+  pg: string,
+  sqlite: string,
+  first: AnyExpr,
+  rest: ReadonlyArray<unknown>,
+): AnyExpr => {
+  const nodes = [first.node, ...rest.map((a) => operand(first, a))];
+  const sqliteNode =
+    nodes.length === 1
+      ? nodes[0]!
+      : raw(
+          `${sqlite}(`,
+          ...list(
+            nodes.map((n, i) =>
+              raw("COALESCE(", ...list([n, ...nodes.filter((_, j) => j !== i)]), ")"),
+            ),
+          ),
+          ")",
+        );
+  return {
+    ...make(
+      variant({ postgres: raw(`${pg}(`, ...list(nodes), ")"), sqlite: sqliteNode }),
+      first.schema,
+    ),
+    bind: first.bind,
+  };
+};
+
+/** A value that is not an expression, given a SQL type so Postgres can infer it. */
+const literalValue = (value: unknown): AnyExpr => {
+  if (isExpr(value)) return value;
+  if (value === null) return make(raw("NULL"), Schema.Null);
+  const typed = (schema: AnyCodec, pgType: string) => {
+    const p = param(value, schema);
+    return make(variant({ postgres: raw("CAST(", p, ` AS ${pgType})`), sqlite: p }), schema);
+  };
+  switch (typeof value) {
+    case "string":
+      return typed(Schema.String, "text");
+    case "boolean":
+      return make(
+        variant({
+          postgres: raw(param(value, Schema.Boolean), "::boolean"),
+          sqlite: raw(value ? "1" : "0"),
+        }),
+        Schema.Union([Schema.Boolean, orBigInt(Schema.BooleanFromBit)]),
+      );
+    case "number":
+      return Number.isInteger(value)
+        ? typed(SqlNumber, "bigint")
+        : typed(SqlNumber, "double precision");
+    case "bigint":
+      return typed(Schema.Union([Schema.BigInt, BigIntFromInt, Schema.BigIntFromString]), "bigint");
+    default:
+      throw new Error(
+        `A CASE result must be an expression, a string, number, boolean, bigint or null; got ${typeof value}`,
+      );
+  }
+};
+
+/** A CASE result: an expression, or a plain value of the same type. */
+type CaseValue<T> = Expr<T, string> | T;
+type ValueTables<V> = V extends Expr<any, infer L> ? L : never;
+type ValueType<V> = V extends Expr<infer U, any> ? U : V;
+
+/**
+ * A `CASE` expression with no `ELSE` yet: NULL when no branch matches. Add
+ * branches with `when`, finish with `else`.
+ */
+export interface Case<out T, out Tables extends string> extends Expr<T | null, Tables> {
+  readonly when: <L extends string, const V extends CaseValue<NoInfer<T> | null>>(
+    condition: Predicate<L>,
+    then: V,
+  ) => Case<T, Tables | L | ValueTables<V>>;
+  readonly else: <const V extends CaseValue<NoInfer<T> | null>>(
+    value: V,
+  ) => Expr<T | ValueType<V>, Tables | ValueTables<V>>;
+}
+
+/** A simple `CASE subject WHEN value THEN ...` with no `ELSE` yet. */
+export interface SimpleCase<S, out T, out Tables extends string> extends Expr<T | null, Tables> {
+  readonly when: <const V extends CaseValue<NoInfer<T> | null>>(
+    value: Operand<S, string>,
+    then: V,
+  ) => SimpleCase<S, T, Tables | ValueTables<V>>;
+  readonly else: <const V extends CaseValue<NoInfer<T> | null>>(
+    value: V,
+  ) => Expr<T | ValueType<V>, Tables | ValueTables<V>>;
+}
+
+interface CaseState {
+  readonly subject: AnyExpr | undefined;
+  readonly branches: ReadonlyArray<{ readonly when: unknown; readonly result: unknown }>;
+}
+
+/**
+ * The schema the CASE decodes with: the first expression branch's, or else
+ * that of the first plain value. Plain values are then bound with it, so
+ * Postgres sees one result type.
+ */
+const caseTyping = (values: ReadonlyArray<unknown>): AnyExpr | undefined =>
+  values.find((v): v is AnyExpr => isExpr(v)) ??
+  values.filter((v) => v !== null).map(literalValue)[0];
+
+const caseValue = (typing: AnyExpr | undefined, v: unknown): Node =>
+  isExpr(v) ? v.node : v === null ? raw("NULL") : typing ? bindTo(typing, v) : literalValue(v).node;
+
+const renderCase = (s: CaseState, otherwise: { readonly value: unknown } | undefined) => {
+  const values = [...s.branches.map((b) => b.result), ...(otherwise ? [otherwise.value] : [])];
+  const typing = caseTyping(values);
+  // A typing taken from a plain value carries its own cast, so bind the others the same way.
+  const typed = typing && !values.some(isExpr) ? undefined : typing;
+  const parts: Array<string | Node> = ["(CASE"];
+  if (s.subject) parts.push(" ", s.subject.node);
+  for (const b of s.branches) {
+    parts.push(
+      " WHEN ",
+      s.subject ? operand(s.subject, b.when) : (b.when as AnyExpr).node,
+      " THEN ",
+      caseValue(typed, b.result),
+    );
+  }
+  if (otherwise) parts.push(" ELSE ", caseValue(typed, otherwise.value));
+  parts.push(" END)");
+  const schema = typing ? typing.schema : Schema.Null;
+  return make(raw(...parts), otherwise ? schema : Schema.NullOr(schema));
+};
+
+const caseExpr = (s: CaseState): any => ({
+  ...renderCase(s, undefined),
+  when: (when: unknown, then: unknown) =>
+    caseExpr({ subject: s.subject, branches: [...s.branches, { when, result: then }] }),
+  else: (value: unknown) => renderCase(s, { value }),
+});
+
+/**
+ * A searched `CASE`: the first branch whose condition holds.
+ *
+ *     caseWhen(gte(posts.views, 100), "hot")
+ *       .when(gte(posts.views, 10), "warm")
+ *       .else("cold")                       // Expr<string, "posts">
+ *
+ * Results are expressions or plain values of one type. Without `else`, the
+ * result is NULL when no branch matches.
+ */
+export const caseWhen = <L extends string, const V>(
+  condition: Predicate<L>,
+  then: V,
+): Case<
+  ValueType<V> extends infer U
+    ? U extends string
+      ? string
+      : U extends number
+        ? number
+        : U extends boolean
+          ? boolean
+          : U
+    : never,
+  L | ValueTables<V>
+> => caseExpr({ subject: undefined, branches: [{ when: condition, result: then }] });
+
+/**
+ * A simple `CASE`: compares `subject` with each branch's value.
+ *
+ *     caseOf(posts.status)
+ *       .when("draft", 0)
+ *       .when("published", 1)
+ *       .else(2)                            // Expr<number, "posts">
+ */
+export const caseOf = <S, L extends string>(
+  subject: Expr<S, L>,
+): {
+  readonly when: <const V>(
+    value: Operand<S, string>,
+    then: V,
+  ) => SimpleCase<
+    S,
+    ValueType<V> extends infer U
+      ? U extends string
+        ? string
+        : U extends number
+          ? number
+          : U extends boolean
+            ? boolean
+            : U
+      : never,
+    L | ValueTables<V>
+  >;
+} =>
+  ({
+    when: (value: unknown, then: unknown) =>
+      caseExpr({ subject, branches: [{ when: value, result: then }] }),
+  }) as any;
+
+/** A column type to `cast` to: a column builder of the database's dialect. */
+export interface CastTarget<out T> {
+  readonly schema: Schema.Codec<T, any, never, never>;
+  readonly config: { readonly sqlType: string };
+}
+
+/**
+ * `CAST(e AS type)`, where the type is a column builder of the dialect, e.g.
+ * `cast(posts.views, Pg.Column.text())`. NULL stays NULL.
+ */
+export const cast = <T, L extends string, U>(
+  e: Expr<T, L>,
+  to: CastTarget<U>,
+): Expr<null extends T ? U | null : U, L> =>
+  make(raw("CAST(", e.node, ` AS ${to.config.sqlType})`), Schema.NullOr(to.schema));
+
+// ---------------------------------------------------------------------------
 // Aggregates
 // ---------------------------------------------------------------------------
 
@@ -539,6 +853,14 @@ export const min = <T, L extends string>(e: Expr<T, L>): Aggregate<T | null, L> 
   aggregate(raw("min(", e.node, ")"), Schema.NullOr(e.schema));
 export const max = <T, L extends string>(e: Expr<T, L>): Aggregate<T | null, L> =>
   aggregate(raw("max(", e.node, ")"), Schema.NullOr(e.schema));
+export const sumDistinct = <L extends string>(
+  e: Expr<number | null, L>,
+): Aggregate<number | null, L> =>
+  aggregate(raw("sum(DISTINCT ", e.node, ")"), Schema.NullOr(SqlNumber));
+export const avgDistinct = <L extends string>(
+  e: Expr<number | null, L>,
+): Aggregate<number | null, L> =>
+  aggregate(raw("avg(DISTINCT ", e.node, ")"), Schema.NullOr(SqlNumber));
 
 // ---------------------------------------------------------------------------
 // Ordering
@@ -548,18 +870,39 @@ export interface OrderTerm<out Tables extends string = never> {
   readonly _tag: "OrderTerm";
   readonly expr: Expr<unknown, Tables>;
   readonly direction: "ASC" | "DESC";
+  /** Where NULLs sort. By default they sort as larger than any value on Postgres, smaller on SQLite. */
+  readonly nulls?: "first" | "last" | undefined;
 }
 
-export const asc = <L extends string>(expr: Expr<unknown, L>): OrderTerm<L> => ({
+export interface OrderOptions {
+  readonly nulls?: "first" | "last" | undefined;
+}
+
+export const asc = <L extends string>(
+  expr: Expr<unknown, L>,
+  options?: OrderOptions,
+): OrderTerm<L> => ({
   _tag: "OrderTerm",
   expr,
   direction: "ASC",
+  nulls: options?.nulls,
 });
-export const desc = <L extends string>(expr: Expr<unknown, L>): OrderTerm<L> => ({
+export const desc = <L extends string>(
+  expr: Expr<unknown, L>,
+  options?: OrderOptions,
+): OrderTerm<L> => ({
   _tag: "OrderTerm",
   expr,
   direction: "DESC",
+  nulls: options?.nulls,
 });
+
+/** ` ASC`, ` DESC NULLS LAST`...: the SQL after an ordering expression. */
+export const orderSuffix = (o: {
+  readonly direction: "ASC" | "DESC";
+  readonly nulls?: "first" | "last" | undefined;
+}): string =>
+  ` ${o.direction}${o.nulls === undefined ? "" : o.nulls === "first" ? " NULLS FIRST" : " NULLS LAST"}`;
 
 // ---------------------------------------------------------------------------
 // Raw SQL

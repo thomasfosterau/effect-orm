@@ -47,6 +47,7 @@ import {
   SqlBoolean,
   SqlInt,
   variant,
+  orderSuffix,
 } from "./Expr.ts";
 import { type ColumnBuilder, custom } from "./Column.ts";
 import { type Column as TableColumn, TableTypeId, type Table } from "./Table.ts";
@@ -738,9 +739,7 @@ const aggTail = (options: AggOptions<string> | undefined): { order: Node; filter
       : [options.orderBy as OrderTerm<string>]
     : [];
   const order: Array<string | Node> = [];
-  terms.forEach((t, i) =>
-    order.push(i === 0 ? " ORDER BY " : ", ", t.expr.node, ` ${t.direction}`),
-  );
+  terms.forEach((t, i) => order.push(i === 0 ? " ORDER BY " : ", ", t.expr.node, orderSuffix(t)));
   return {
     order: raw(...order),
     filter: options?.filter ? raw(" FILTER (WHERE ", options.filter.node, ")") : raw(),
