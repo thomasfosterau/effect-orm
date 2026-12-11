@@ -1,10 +1,14 @@
 /**
- * SQL rendering. A dialect decides identifier quoting and placeholder syntax;
- * the compiler walks expression nodes and collects parameters (still
- * unencoded: encoding is effectful and happens at execution time).
+ * SQL rendering. A dialect decides identifier quoting, literals and what
+ * `effect/sql`'s own compiler does not know (`noLimit`, `defaultInValues`).
+ * The compiler walks expression nodes and collects parameters (still
+ * unencoded: encoding is effectful and happens at execution time). Queries
+ * run as `effect/sql` fragments, so the driver numbers placeholders; the
+ * dialect's `placeholder` is only used for `toSQL()` previews.
  */
 import * as Schema from "effect/Schema";
-import type { Node, ParamNode } from "./Expr.ts";
+import type * as Statement from "effect/sql/Statement";
+import type { FragmentNode, Node, ParamNode } from "./Expr.ts";
 
 export interface Dialect {
   readonly name: string;
@@ -16,7 +20,68 @@ export interface Dialect {
   readonly noLimit: string;
   /** Whether the `DEFAULT` keyword may stand for a value inside INSERT ... VALUES. */
   readonly defaultInValues: boolean;
+  /**
+   * The statement that starts a top-level transaction with these options,
+   * or `undefined` for the driver's own. Throws `TransactionOptionsError`
+   * for options the database does not support.
+   */
+  readonly beginTransaction: (options: TransactionOptions) => string | undefined;
 }
+
+/**
+ * How a top-level transaction runs. Only the outermost transaction takes
+ * options: a nested one is a savepoint of it.
+ *
+ * Postgres takes `isolationLevel`, `accessMode` and `deferrable`, rendered
+ * into its `BEGIN`. SQLite transactions are always serializable, so it takes
+ * `isolationLevel: "serializable"` (a no-op) and `behavior`, the lock
+ * `BEGIN DEFERRED | IMMEDIATE | EXCLUSIVE` takes.
+ */
+export interface TransactionOptions {
+  readonly isolationLevel?:
+    | "read uncommitted"
+    | "read committed"
+    | "repeatable read"
+    | "serializable"
+    | undefined;
+  /** Postgres: `READ WRITE` or `READ ONLY`. */
+  readonly accessMode?: "read write" | "read only" | undefined;
+  /**
+   * Postgres: `DEFERRABLE` / `NOT DEFERRABLE`. A serializable, read-only,
+   * deferrable transaction waits for a safe snapshot and then cannot fail
+   * with a serialization error.
+   */
+  readonly deferrable?: boolean | undefined;
+  /** SQLite: when the transaction takes its locks. */
+  readonly behavior?: "deferred" | "immediate" | "exclusive" | undefined;
+}
+
+/** Transaction options the database does not support. */
+export class TransactionOptionsError extends Error {
+  override readonly name = "TransactionOptionsError";
+}
+
+const unsupported = (dialect: string, option: string) =>
+  new TransactionOptionsError(`${dialect} does not support the transaction option ${option}`);
+
+const allowed = {
+  isolationLevel: ["read uncommitted", "read committed", "repeatable read", "serializable"],
+  accessMode: ["read write", "read only"],
+  behavior: ["deferred", "immediate", "exclusive"],
+} as const;
+
+/** The options are rendered into raw SQL, so reject anything outside the declared values. */
+const checkValues = (options: TransactionOptions): void => {
+  for (const key of ["isolationLevel", "accessMode", "behavior"] as const) {
+    const value = options[key];
+    if (value !== undefined && !(allowed[key] as ReadonlyArray<string>).includes(value))
+      throw new TransactionOptionsError(`Invalid transaction option ${key}: ${String(value)}`);
+  }
+  if (options.deferrable !== undefined && typeof options.deferrable !== "boolean")
+    throw new TransactionOptionsError(
+      `Invalid transaction option deferrable: ${String(options.deferrable)}`,
+    );
+};
 
 const doubleQuote = (id: string) => `"${id.replace(/"/g, '""')}"`;
 const quoteString = (text: string) => `'${text.replace(/'/g, "''")}'`;
@@ -38,6 +103,15 @@ export const sqlite: Dialect = {
   literal: literalWith((b) => (b ? "1" : "0")),
   noLimit: "-1",
   defaultInValues: false,
+  beginTransaction: (options) => {
+    checkValues(options);
+    if (options.isolationLevel !== undefined && options.isolationLevel !== "serializable")
+      throw unsupported("SQLite", `isolationLevel "${options.isolationLevel}"`);
+    if (options.accessMode !== undefined)
+      throw unsupported("SQLite", `accessMode "${options.accessMode}"`);
+    if (options.deferrable !== undefined) throw unsupported("SQLite", "deferrable");
+    return options.behavior === undefined ? undefined : `BEGIN ${options.behavior.toUpperCase()}`;
+  },
 };
 
 const pgElementText = (v: unknown): string =>
@@ -68,6 +142,18 @@ export const postgres: Dialect = {
   literal: (value) => (Array.isArray(value) ? quoteString(pgArrayText(value)) : pgLiteral(value)),
   noLimit: "ALL",
   defaultInValues: true,
+  beginTransaction: (options) => {
+    checkValues(options);
+    if (options.behavior !== undefined)
+      throw unsupported("Postgres", `behavior "${options.behavior}"`);
+    const modes: Array<string> = [];
+    if (options.isolationLevel !== undefined)
+      modes.push(`ISOLATION LEVEL ${options.isolationLevel.toUpperCase()}`);
+    if (options.accessMode !== undefined) modes.push(options.accessMode.toUpperCase());
+    if (options.deferrable !== undefined)
+      modes.push(options.deferrable ? "DEFERRABLE" : "NOT DEFERRABLE");
+    return modes.length === 0 ? undefined : `BEGIN ${modes.join(", ")}`;
+  },
 };
 
 /** An identity string for an object in a namespace (Postgres schema): `core.node`, or `node`. */
@@ -84,13 +170,78 @@ export const quoteQualified = (
     ? dialect.quote(name)
     : `${dialect.quote(namespace)}.${dialect.quote(name)}`;
 
+/** A parameter or an embedded Effect fragment, in the order they appear. */
+export type Slot = ParamNode | FragmentNode;
+
+/**
+ * A compiled statement. `text` is the SQL with a marker where each slot goes;
+ * `sql` and `params` are the preview for this dialect (placeholders numbered,
+ * parameters unencoded). Execution turns `text` and the encoded slots into an
+ * `effect/sql` `Statement.Fragment`, so the driver numbers and binds them.
+ */
 export interface Compiled {
+  readonly text: string;
+  readonly slots: ReadonlyArray<Slot>;
   readonly sql: string;
-  readonly params: ReadonlyArray<ParamNode>;
+  readonly params: ReadonlyArray<unknown>;
 }
 
+// oxlint-disable-next-line no-control-regex -- NUL cannot appear in SQL text
+const MARKER = /\u0000(\d+)\u0000/g;
+const marker = (index: number) => `\u0000${index}\u0000`;
+
+/** Split compiled text around its slots: text, slot, text, ..., text. */
+export const splitSlots = <A>(
+  compiled: Compiled,
+  onText: (text: string) => A,
+  onSlot: (slot: Slot, index: number) => A,
+): Array<A> => {
+  const out: Array<A> = [];
+  let last = 0;
+  for (const m of compiled.text.matchAll(MARKER)) {
+    if (m.index > last) out.push(onText(compiled.text.slice(last, m.index)));
+    const i = Number(m[1]);
+    out.push(onSlot(compiled.slots[i]!, i));
+    last = m.index + m[0].length;
+  }
+  if (last < compiled.text.length) out.push(onText(compiled.text.slice(last)));
+  return out;
+};
+
+/** Render an Effect fragment's segments for a preview or an inlined definition. */
+const renderFragment = (
+  dialect: Dialect,
+  fragment: Statement.Fragment,
+  bind: (value: unknown) => string,
+  strict: boolean,
+): string =>
+  fragment.segments
+    .map((segment) => {
+      switch (segment._tag) {
+        case "Literal":
+          if (segment.params?.length && strict)
+            throw new Error("An Effect fragment with literal parameters cannot be inlined");
+          // A literal's own placeholders are already in its text.
+          for (const p of segment.params ?? []) bind(p);
+          return segment.value;
+        case "Identifier":
+          return dialect.quote(segment.value);
+        case "Parameter":
+          return bind(segment.value);
+        case "ArrayHelper":
+          return `(${segment.value.map(bind).join(", ")})`;
+        default:
+          // Helpers and custom types are compiled by the driver; a preview
+          // shows where they go.
+          if (strict)
+            throw new Error(`An Effect fragment with a ${segment._tag} cannot be inlined`);
+          return `/* ${segment._tag} */`;
+      }
+    })
+    .join("");
+
 export class Compiler {
-  readonly params: Array<ParamNode> = [];
+  readonly slots: Array<Slot> = [];
   /** With `inline`, parameters are encoded and rendered as literals (for views). */
   constructor(
     readonly dialect: Dialect,
@@ -111,8 +262,13 @@ export class Compiler {
       case "Param":
         if (this.inline)
           return this.dialect.literal(Schema.encodeUnknownSync(node.encoder)(node.value));
-        this.params.push(node);
-        return this.dialect.placeholder(this.params.length - 1);
+        this.slots.push(node);
+        return marker(this.slots.length - 1);
+      case "Fragment":
+        if (this.inline)
+          return renderFragment(this.dialect, node.fragment, (v) => this.dialect.literal(v), true);
+        this.slots.push(node);
+        return marker(this.slots.length - 1);
       case "Raw":
         return node.parts.map((p) => (typeof p === "string" ? p : this.node(p, qualify))).join("");
       case "Identifier":
@@ -127,7 +283,21 @@ export class Compiler {
     }
   }
 
-  done(sql: string): Compiled {
-    return { sql, params: this.params };
+  done(text: string): Compiled {
+    const params: Array<unknown> = [];
+    const bind = (value: unknown) => {
+      params.push(value);
+      return this.dialect.placeholder(params.length - 1);
+    };
+    const partial = { text, slots: this.slots, sql: "", params };
+    const sql = splitSlots(
+      partial,
+      (t) => t,
+      (slot) =>
+        slot._tag === "Param"
+          ? bind(slot.value)
+          : renderFragment(this.dialect, slot.fragment, bind, false),
+    ).join("");
+    return { ...partial, sql };
   }
 }

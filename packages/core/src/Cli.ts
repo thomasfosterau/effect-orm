@@ -1,0 +1,308 @@
+/**
+ * The `effect-orm` command: a thin wrapper around `MigrationFiles` and the
+ * dialects' migrators, configured by `effect-orm.config.ts`:
+ *
+ *     import { defineConfig } from "@thomasfosterau/effect-orm/Cli"
+ *     import { Migrator } from "@thomasfosterau/effect-orm-pg"
+ *     import { app } from "./src/schema.ts"
+ *
+ *     export default defineConfig({ database: app, dialect: Migrator.dialect, out: "./migrations" })
+ */
+import * as Console from "effect/Console";
+import * as Effect from "effect/Effect";
+import type * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
+import type * as SqlClient from "effect/sql/SqlClient";
+import { CliError, Command, Flag } from "effect/cli";
+import { pathToFileURL } from "node:url";
+import type * as Database from "./Database.ts";
+import * as MigrationFiles from "./MigrationFiles.ts";
+import * as Snapshot from "./Snapshot.ts";
+
+// ---------------------------------------------------------------------------
+// Config
+// ---------------------------------------------------------------------------
+
+export interface DatabaseConfig {
+  /** The declared database, from `Database.make`. */
+  readonly database: Database.AnyDatabase;
+  /** The dialect package's `Migrator.dialect`. */
+  readonly dialect: MigrationFiles.Dialect;
+  /**
+   * The migrations folder, relative to the config file.
+   *
+   * @default "./migrations"
+   */
+  readonly out?: string;
+  /** Let `generate` write migrations that drop tables or columns. */
+  readonly allowDestructive?: boolean;
+  /**
+   * A connection to the live database, for `verify`, `plan` and `apply`: any
+   * layer that provides a `SqlClient`, such as `PgClient.layer({ url })`.
+   */
+  readonly connection?: Layer.Layer<SqlClient.SqlClient, unknown>;
+}
+
+const ConfigTypeId = "~effect-orm/Cli/Config" as const;
+
+export interface Config {
+  readonly [ConfigTypeId]: typeof ConfigTypeId;
+  readonly databases: ReadonlyArray<DatabaseConfig>;
+}
+
+const isConfig = (u: unknown): u is Config => Predicate.hasProperty(u, ConfigTypeId);
+
+/** Declare the database the command works on, or several. */
+export const defineConfig = (
+  config: DatabaseConfig | { readonly databases: ReadonlyArray<DatabaseConfig> },
+): Config => ({
+  [ConfigTypeId]: ConfigTypeId,
+  databases: "databases" in config ? config.databases : [config],
+});
+
+/** A database's config, with `out` made absolute and the declaration snapshotted. */
+export interface Target extends DatabaseConfig {
+  readonly out: string;
+  readonly snapshot: Snapshot.Snapshot;
+}
+
+const fail = (message: string) =>
+  Effect.fail(new CliError.UserError({ cause: message, userMessage: message }));
+
+/**
+ * Load a config file and resolve each database. A TypeScript config needs a
+ * runtime that loads `.ts`: Node 22.18 and later strip types.
+ */
+export const loadConfig = Effect.fn("effect-orm.cli.loadConfig")(function* (
+  file: string,
+  only: Option.Option<string>,
+) {
+  const path = yield* Path.Path;
+  const absolute = path.resolve(file);
+  const loaded = yield* Effect.tryPromise({
+    try: () => import(pathToFileURL(absolute).href) as Promise<{ readonly default?: unknown }>,
+    catch: (cause) =>
+      new CliError.UserError({ cause, userMessage: `Could not load ${file}: ${String(cause)}` }),
+  });
+  const config = loaded.default;
+  if (!isConfig(config)) {
+    return yield* fail(`${file} must export defineConfig(...) as its default`);
+  }
+  const dir = path.dirname(absolute);
+  const targets = config.databases
+    .filter((d) => Option.isNone(only) || d.database.name === only.value)
+    .map((d): Target => ({
+      ...d,
+      out: path.resolve(dir, d.out ?? "./migrations"),
+      snapshot: Snapshot.fromDatabase(d.database, d.dialect.renderer.dialect),
+    }));
+  if (targets.length === 0) {
+    return yield* fail(
+      Option.isSome(only)
+        ? `${file} declares no database named "${only.value}"`
+        : `${file} declares no databases`,
+    );
+  }
+  return targets;
+});
+
+// ---------------------------------------------------------------------------
+// Commands
+// ---------------------------------------------------------------------------
+
+/** Show a failure's message, not its stack: these are the user's to fix. */
+const asUserError = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.mapError(effect, (e) =>
+    e instanceof CliError.UserError
+      ? e
+      : new CliError.UserError({
+          cause: e,
+          userMessage: e instanceof Error ? e.message : String(e),
+        }),
+  );
+
+const list = (title: string, lines: ReadonlyArray<string>) =>
+  lines.length === 0
+    ? Effect.void
+    : Console.log([title, ...lines.map((l) => `  - ${l}`)].join("\n"));
+
+const root = Command.make("effect-orm").pipe(
+  Command.withSharedFlags({
+    config: Flag.String("config").pipe(
+      Flag.withAlias("c"),
+      Flag.withDescription("The config file"),
+      Flag.withDefault("effect-orm.config.ts"),
+    ),
+    database: Flag.String("database").pipe(
+      Flag.withAlias("d"),
+      Flag.withDescription("Only this declared database"),
+      Flag.optional,
+    ),
+  }),
+  Command.withDescription("Migration files and checks for Effect ORM databases"),
+);
+
+/** Each target of the command's config in turn. */
+const eachTarget = <E, R>(f: (target: Target) => Effect.Effect<void, E, R>) =>
+  Effect.gen(function* () {
+    const { config, database } = yield* root;
+    for (const target of yield* loadConfig(config, database)) yield* asUserError(f(target));
+  });
+
+const fileOptions = (t: Target): MigrationFiles.GenerateOptions => ({
+  database: t.database.name,
+  dialect: t.dialect,
+  snapshot: t.snapshot,
+  out: t.out,
+  allowDestructive: t.allowDestructive,
+});
+
+const generate = Command.make(
+  "generate",
+  {
+    custom: Flag.String("custom").pipe(
+      Flag.withDescription("Write an empty migration with this name, to fill in by hand"),
+      Flag.optional,
+    ),
+  },
+  ({ custom }) =>
+    eachTarget((t) =>
+      Effect.gen(function* () {
+        if (Option.isSome(custom)) {
+          const written = yield* MigrationFiles.custom({ out: t.out, name: custom.value });
+          return yield* Console.log(`${t.database.name}: wrote ${written}, to fill in`);
+        }
+        const generated = yield* MigrationFiles.generate(fileOptions(t));
+        yield* Console.log(
+          generated.written
+            ? `${t.database.name}: wrote ${generated.written}`
+            : `${t.database.name}: no changes`,
+        );
+      }),
+    ),
+).pipe(Command.withDescription("Write the next migration for each declared database"));
+
+const check = Command.make("check", {}, () =>
+  eachTarget((t) =>
+    Effect.gen(function* () {
+      yield* MigrationFiles.check(fileOptions(t));
+      yield* Console.log(`${t.database.name}: migrations match the declaration`);
+    }),
+  ),
+).pipe(
+  Command.withDescription(
+    "Fail if the declaration has changes without a migration, or migrations from two branches conflict",
+  ),
+);
+
+const baseline = Command.make(
+  "baseline",
+  {
+    force: Flag.Boolean("force").pipe(
+      Flag.withDescription("Write the baseline even if the declaration does not match"),
+      Flag.withDefault(false),
+    ),
+  },
+  ({ force }) =>
+    eachTarget((t) =>
+      Effect.gen(function* () {
+        const result = yield* MigrationFiles.baseline({
+          database: t.database.name,
+          dialect: t.dialect,
+          snapshot: t.snapshot,
+          out: t.out,
+          force,
+        });
+        if (!result.written) {
+          return yield* Console.log(`${t.database.name}: nothing to take over`);
+        }
+        yield* Console.log(`${t.database.name}: wrote ${result.written}`);
+        yield* list("Differences, written anyway:", result.comparison?.differences ?? []);
+        yield* list("Not compared, left as they are:", result.comparison?.unchecked ?? []);
+      }),
+    ),
+).pipe(Command.withDescription("Take a migrations folder over from drizzle-kit"));
+
+/** Run `f` against the target's live database. */
+const live = <A, E>(
+  t: Target,
+  what: string,
+  f: (dialect: MigrationFiles.Dialect) => Effect.Effect<A, E, SqlClient.SqlClient>,
+) =>
+  t.connection === undefined
+    ? fail(`${t.database.name}: ${what} needs a connection in the config`)
+    : Effect.provide(f(t.dialect), t.connection);
+
+const verify = Command.make("verify", {}, () =>
+  eachTarget((t) =>
+    live(t, "verify", (dialect) =>
+      dialect.verify
+        ? Effect.gen(function* () {
+            const result = yield* dialect.verify!(t.snapshot);
+            yield* list("Not compared:", result.unchecked);
+            if (result.differences.length > 0) {
+              return yield* fail(
+                `${t.database.name} differs from its declaration:\n${result.differences.map((d) => `  - ${d}`).join("\n")}`,
+              );
+            }
+            yield* Console.log(`${t.database.name}: the database matches the declaration`);
+          })
+        : fail(`${t.database.name}: its dialect cannot read a live database`),
+    ),
+  ),
+).pipe(Command.withDescription("Compare the live database with the declaration"));
+
+const migrator = (t: Target) =>
+  t.dialect.migrator
+    ? Effect.succeed(t.dialect.migrator)
+    : fail(`${t.database.name}: its dialect has no migrator`);
+
+const plan = Command.make("plan", {}, () =>
+  eachTarget((t) =>
+    live(t, "plan", () =>
+      Effect.gen(function* () {
+        const p = yield* (yield* migrator(t)).plan(t.database);
+        yield* Console.log(
+          p.statements.length === 0
+            ? `${t.database.name}: up to date`
+            : `${t.database.name}:\n${p.statements.map((s) => `${s};`).join("\n")}`,
+        );
+      }),
+    ),
+  ),
+).pipe(Command.withDescription("Print the SQL apply would run against the live database"));
+
+const apply = Command.make(
+  "apply",
+  {
+    allowDestructive: Flag.Boolean("allow-destructive").pipe(
+      Flag.withDescription("Allow dropping tables or columns"),
+      Flag.withDefault(false),
+    ),
+  },
+  ({ allowDestructive }) =>
+    eachTarget((t) =>
+      live(t, "apply", () =>
+        Effect.gen(function* () {
+          const p = yield* (yield* migrator(t)).apply(t.database, {
+            allowDestructive: allowDestructive || t.allowDestructive === true,
+          });
+          yield* Console.log(
+            `${t.database.name}: ${p.statements.length === 0 ? "up to date" : `ran ${p.statements.length} statements`}`,
+          );
+        }),
+      ),
+    ),
+).pipe(
+  Command.withDescription("Migrate the live database to its declaration, without migration files"),
+);
+
+/** The `effect-orm` command and its subcommands. */
+export const command = root.pipe(
+  Command.withSubcommands([generate, check, baseline, verify, plan, apply]),
+);
+
+/** Run the command on the given arguments (without the executable and script). */
+export const run = Command.runWith(command, { version: "0.0.0" });
