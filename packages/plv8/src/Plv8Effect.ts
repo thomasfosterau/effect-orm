@@ -76,7 +76,11 @@ export const implement = <F>(
 ): Implementation<F> =>
   ((args: Args<F>) => runSync(Effect.suspend(() => f(args)))) as Implementation<F>;
 
-const rollback = /* @__PURE__ */ Symbol("effect-orm-plv8/rollback");
+/**
+ * Thrown inside `plv8.subtransaction` to roll it back. An `Error`: PL/v8
+ * crashes the backend (signal 11) when the callback throws a symbol.
+ */
+const makeRollback = () => new Error("effect-orm-plv8: subtransaction rolled back");
 
 /**
  * Runs `effect` in a subtransaction (`plv8.subtransaction`): when it fails,
@@ -90,10 +94,12 @@ export const subtransaction = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.
       try {
         api().subtransaction(() => {
           exit = Effect.runSyncExitWith(ctx)(effect);
-          if (Exit.isFailure(exit)) throw rollback;
+          if (Exit.isFailure(exit)) throw makeRollback();
         });
       } catch (error) {
-        if (error !== rollback) return Effect.die(error);
+        // PL/v8 may rethrow its own error rather than ours: what decides is
+        // whether the effect failed.
+        if (exit === undefined || Exit.isSuccess(exit)) return Effect.die(error);
       }
       return exit!;
     }),
