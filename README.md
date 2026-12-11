@@ -96,6 +96,31 @@ yield * db.databases.app.transaction(effect); // per-database operations
 - **Bound.** Queries carry their connection, so their type is `Effect<Rows, QueryError, never>`. Wrap the client in a `Context.Service` to share it.
 - **With a single database,** the client is also that database's client: `db.sql` is the raw `effect/sql` client, and `db.transaction(effect)` is `withTransaction`, so nested calls become savepoints.
 
+## Batched lookups
+
+`Resolver` wraps `effect/sql`'s `SqlResolver` for tables, so concurrent lookups by key share one `SELECT ... WHERE key IN (...)` query instead of N queries:
+
+```ts
+import { desc, Resolver } from "@thomasfosterau/effect-orm";
+
+const userById = Resolver.findById(db, users); // by primary key
+const userByEmail = Resolver.findBy(db, users, users.email); // by a unique column
+const postsByAuthor = Resolver.grouped(db, posts, posts.authorId, { orderBy: [desc(posts.id)] });
+
+// One query for all three users, one for all their posts.
+const authors = yield * Effect.forEach(ids, userById.execute, { concurrency: "unbounded" });
+const theirPosts =
+  yield *
+  Effect.forEach(authors, (a) => postsByAuthor.execute(a.id), {
+    concurrency: "unbounded",
+  });
+```
+
+- `execute(id)` fails with `Cause.NoSuchElementError` when there is no row; `executeOption(id)` returns an `Option`. `grouped(...).execute(key)` returns `[]` for a key with no rows.
+- Lookups are plain builder queries, so they route like any other read: to the table's database, to a replica outside transactions, and to the primary inside one or under `Client.readFromPrimary`. Lookups in different transactions, or with different `readFromPrimary` settings, are never batched together.
+- Repeated keys are fetched once. `batchSize` (default 1000) caps the keys in one query.
+- Make a resolver once and share it: each one batches only its own lookups. `.resolver` is the underlying `RequestResolver`, e.g. for `RequestResolver.withCache`.
+
 ## Migrations: tables, views, types, functions, triggers
 
 `Migrator.apply(database)` brings a database up to its declaration. Each dialect package has its own `Migrator`, and both share the engine in core (`Migration`).

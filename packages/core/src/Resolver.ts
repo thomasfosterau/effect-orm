@@ -1,0 +1,276 @@
+/**
+ * Batched lookups, on `effect/sql`'s `SqlResolver`.
+ *
+ * Concurrent lookups through one resolver share a single
+ * `SELECT ... WHERE col IN (...)` query:
+ *
+ *     const userById = Resolver.findById(db, users)
+ *     const [ada, bob] = yield* Effect.all([userById.execute(1), userById.execute(2)], {
+ *       concurrency: "unbounded",
+ *     })
+ *     // SELECT ... FROM "users" WHERE "users"."id" IN (?, ?)
+ *
+ *     const postsByAuthor = Resolver.grouped(db, posts, posts.authorId)
+ *     yield* Effect.forEach(authors, (a) => postsByAuthor.execute(a.id), { concurrency: "unbounded" })
+ *     // SELECT ... FROM "posts" WHERE "posts"."author_id" IN (?, ?, ...)
+ *
+ * The queries are ordinary builder queries, so they run on the database
+ * that declares the table, read from a replica outside transactions, and
+ * read from the primary inside one or under `Client.readFromPrimary`.
+ * Lookups are only batched with others in the same transaction (as
+ * `SqlResolver` does) and with the same `readFromPrimary` setting.
+ *
+ * Make a resolver once (e.g. when you build a service) and share it: each
+ * resolver batches only its own lookups.
+ */
+import * as Arr from "effect/Array";
+import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import type * as Request from "effect/Request";
+import * as RequestResolver from "effect/RequestResolver";
+import * as Schema from "effect/Schema";
+import * as SqlResolver from "effect/sql/SqlResolver";
+import { type QueryError, ReadFromPrimary } from "./Connection.ts";
+import type * as Database from "./Database.ts";
+import { type Expr, inArray, type OrderTerm } from "./Expr.ts";
+import type { SelectBuilder } from "./Query.ts";
+import * as Table from "./Table.ts";
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+/** Anything with Drizzle-style `select()`: a `Client`, or one of its `databases`. */
+export interface Queryable<Dbs extends Database.AnyDatabase> {
+  select(): SelectBuilder<undefined, Dbs>;
+}
+
+/** The table must belong to exactly one of the client's databases. */
+type Target<T extends Table.AnyTable, Dbs extends Database.AnyDatabase> = [Dbs] extends [never]
+  ? unknown
+  : Database.Routable<T, Dbs>;
+
+type IsUnion<U, A = U> = U extends unknown ? ([A] extends [U] ? false : true) : never;
+
+type PrimaryKeyKeys<T extends Table.AnyTable> = {
+  [K in keyof Table.Columns<T>]: Table.Columns<T>[K] extends { readonly _PrimaryKey: true }
+    ? K
+    : never;
+}[keyof Table.Columns<T>];
+
+/** The type of the table's primary key, or `never` unless it has exactly one primary key column. */
+export type PrimaryKey<T extends Table.AnyTable> = [PrimaryKeyKeys<T>] extends [never]
+  ? never
+  : true extends IsUnion<PrimaryKeyKeys<T>>
+    ? never
+    : Table.ColumnType<Table.Columns<T>[PrimaryKeyKeys<T>]>;
+
+export interface Options {
+  /**
+   * The most keys in one query. Beyond it, lookups are split over several
+   * queries. Defaults to 1000, well under the bound-parameter limits of
+   * SQLite (32766) and Postgres (65535).
+   */
+  readonly batchSize?: number | undefined;
+}
+
+/** A batched lookup of one row by a unique key. */
+export interface FindBy<K, A> {
+  /** The row with key `key`, or `NoSuchElementError` when there is none. */
+  readonly execute: (key: K) => Effect.Effect<A, QueryError | Cause.NoSuchElementError>;
+  /** The row with key `key`, if there is one. */
+  readonly executeOption: (key: K) => Effect.Effect<Option.Option<A>, QueryError>;
+  /** The underlying `SqlResolver`, e.g. to add `RequestResolver.withCache`. */
+  readonly resolver: RequestResolver.RequestResolver<
+    SqlResolver.SqlRequest<K, A, QueryError | Cause.NoSuchElementError, never>
+  >;
+}
+
+/** A batched lookup of every row with a given key: one-to-many. */
+export interface Grouped<K, A> {
+  /** The rows with key `key`; empty when there are none. */
+  readonly execute: (key: K) => Effect.Effect<ReadonlyArray<A>, QueryError>;
+  /** The underlying `SqlResolver`. It fails with `NoSuchElementError` for a key with no rows. */
+  readonly resolver: RequestResolver.RequestResolver<
+    SqlResolver.SqlRequest<K, Arr.NonEmptyArray<A>, QueryError | Cause.NoSuchElementError, never>
+  >;
+}
+
+// ---------------------------------------------------------------------------
+// Internals
+// ---------------------------------------------------------------------------
+
+/**
+ * Keys and rows are already in their decoded form: the builders encode
+ * parameters and decode rows themselves. So `SqlResolver`'s schemas pass
+ * values through as they are.
+ */
+const passthrough = <A>(): Schema.Codec<A, A> => Schema.Unknown as any;
+
+/**
+ * Keep `SqlResolver`'s batch key (the active transaction), and also keep
+ * lookups under `Client.readFromPrimary` apart from the rest: a batch runs
+ * with its first lookup's context, which decides primary or replica.
+ */
+const byReadTarget = <A extends Request.Any>(
+  resolver: RequestResolver.RequestResolver<A>,
+): RequestResolver.RequestResolver<A> =>
+  RequestResolver.grouped(resolver, (entry) => [
+    resolver.batchKey(entry),
+    Context.get(entry.context as Context.Context<never>, ReadFromPrimary as any) as boolean,
+  ]);
+
+const limit = <A extends Request.Any>(
+  resolver: RequestResolver.RequestResolver<A>,
+  options: Options | undefined,
+): RequestResolver.RequestResolver<A> =>
+  RequestResolver.batchN(byReadTarget(resolver), options?.batchSize ?? 1000);
+
+/**
+ * `SqlResolver` adds `SchemaError` for its request and result schemas. Ours
+ * pass values through unchecked, so it cannot happen.
+ */
+const noSchemaError = <A, E, R>(effect: Effect.Effect<A, E | Schema.SchemaError, R>) =>
+  Effect.catchIf(
+    effect,
+    (e): e is Schema.SchemaError => Schema.isSchemaError(e),
+    (e) => Effect.die(e),
+  ) as Effect.Effect<A, Exclude<E, Schema.SchemaError>, R>;
+
+const columnOf = (table: Table.AnyTable, column: Table.AnyColumn): Table.AnyColumn => {
+  const own = Table.meta(table).columns[column.key];
+  if (own === undefined || own.name !== column.name || column.table !== Table.meta(table).name) {
+    throw new Error(
+      `Column "${column.table}"."${column.name}" is not a column of "${Table.meta(table).name}"`,
+    );
+  }
+  return own;
+};
+
+const selectWhereIn = (
+  db: Queryable<any>,
+  table: Table.AnyTable,
+  column: Table.AnyColumn,
+  orderBy: ReadonlyArray<OrderTerm<any> | Expr<unknown, any>>,
+) => {
+  const from = db.select().from(table as any);
+  return (keys: ReadonlyArray<unknown>) =>
+    from
+      .where(inArray(column, keys as ReadonlyArray<any>))
+      .orderBy(...orderBy)
+      .asEffect() as Effect.Effect<ReadonlyArray<Record<string, unknown>>, QueryError>;
+};
+
+// ---------------------------------------------------------------------------
+// Resolvers
+// ---------------------------------------------------------------------------
+
+/**
+ * Look rows up by `column`, which should be unique (when it is not, one of
+ * the matching rows is returned). Concurrent lookups share one query.
+ *
+ *     const userByEmail = Resolver.findBy(db, users, users.email)
+ *     yield* userByEmail.execute("ada@example.com")
+ */
+export const findBy = <
+  Dbs extends Database.AnyDatabase,
+  T extends Table.AnyTable,
+  C extends Table.Columns<T>[keyof Table.Columns<T>],
+>(
+  db: Queryable<Dbs>,
+  table: T & Target<T, Dbs>,
+  column: C,
+  options?: Options,
+): FindBy<NonNullable<Table.ColumnType<C>>, Table.Select<T>> => {
+  const col = columnOf(table, column);
+  const query = selectWhereIn(db, table, col, []);
+  const resolver = limit(
+    SqlResolver.findById({
+      Id: passthrough<unknown>(),
+      Result: passthrough<Record<string, unknown>>(),
+      ResultId: (row) => row[col.key],
+      execute: query,
+    }),
+    options,
+  );
+  const execute = (key: unknown) => noSchemaError(SqlResolver.request(key, resolver));
+  return {
+    execute,
+    executeOption: (key) =>
+      execute(key).pipe(
+        Effect.map(Option.some),
+        Effect.catchTag("NoSuchElementError", () => Effect.succeedNone),
+      ),
+    resolver,
+  } as FindBy<any, any>;
+};
+
+/**
+ * Look rows up by primary key. Concurrent lookups share one query. The
+ * table needs exactly one primary key column.
+ *
+ *     const userById = Resolver.findById(db, users)
+ *     yield* userById.execute(1)        // NoSuchElementError when missing
+ *     yield* userById.executeOption(1)  // Option
+ */
+export const findById = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>(
+  db: Queryable<Dbs>,
+  table: T & Target<T, Dbs>,
+  options?: Options,
+): FindBy<PrimaryKey<T>, Table.Select<T>> => {
+  const pk = Table.primaryKey(table);
+  if (pk === undefined) {
+    throw new Error(
+      `Resolver.findById needs exactly one primary key column on "${Table.meta(table).name}"`,
+    );
+  }
+  return findBy(db as Queryable<any>, table as any, pk as any, options) as any;
+};
+
+export interface GroupedOptions<T extends Table.AnyTable> extends Options {
+  /** The order of each group's rows, e.g. `[desc(posts.createdAt)]`. */
+  readonly orderBy?: ReadonlyArray<OrderTerm<Table.Name<T>> | Expr<unknown, Table.Name<T>>>;
+}
+
+/**
+ * Look up every row with a given value of `column`, for one-to-many
+ * relations. Concurrent lookups share one query; a key with no rows gets
+ * an empty array.
+ *
+ *     const postsByAuthor = Resolver.grouped(db, posts, posts.authorId, {
+ *       orderBy: [desc(posts.id)],
+ *     })
+ *     yield* postsByAuthor.execute(ada.id)   // ReadonlyArray<Post>
+ */
+export const grouped = <
+  Dbs extends Database.AnyDatabase,
+  T extends Table.AnyTable,
+  C extends Table.Columns<T>[keyof Table.Columns<T>],
+>(
+  db: Queryable<Dbs>,
+  table: T & Target<T, Dbs>,
+  column: C,
+  options?: GroupedOptions<T>,
+): Grouped<NonNullable<Table.ColumnType<C>>, Table.Select<T>> => {
+  const col = columnOf(table, column);
+  const query = selectWhereIn(db, table, col, options?.orderBy ?? []);
+  const resolver = limit(
+    SqlResolver.grouped({
+      Request: passthrough<unknown>(),
+      RequestGroupKey: (key) => key,
+      Result: passthrough<Record<string, unknown>>(),
+      ResultGroupKey: (row) => row[col.key],
+      execute: query,
+    }),
+    options,
+  );
+  return {
+    execute: (key: unknown) =>
+      noSchemaError(SqlResolver.request(key, resolver)).pipe(
+        Effect.catchTag("NoSuchElementError", () => Effect.succeed([])),
+      ),
+    resolver,
+  } as Grouped<any, any>;
+};

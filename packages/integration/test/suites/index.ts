@@ -4,6 +4,7 @@ import { client } from "./client.ts";
 import { crud } from "./crud.ts";
 import { errors } from "./errors.ts";
 import { joins } from "./joins.ts";
+import { resolver } from "./resolver.ts";
 import { json } from "./json.ts";
 import { migrations } from "./migrations.ts";
 import { select } from "./select.ts";
@@ -23,5 +24,6 @@ export const suites: ReadonlyArray<(h: Harness) => void> = [
   errors,
   views,
   client,
+  resolver,
   migrations,
 ];
