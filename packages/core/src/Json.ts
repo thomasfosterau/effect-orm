@@ -42,8 +42,10 @@ import {
   type OrderTerm,
   param,
   type Predicate,
+  orBigInt,
   raw,
   SqlBoolean,
+  SqlInt,
   variant,
 } from "./Expr.ts";
 import { type ColumnBuilder, custom } from "./Column.ts";
@@ -504,8 +506,9 @@ export const value = <J extends JsonInput, const P extends ScalarPath<ExprType<J
         : text;
   const node = variant({ postgres: pg, sqlite: raw("(", json.node, ` ->> ${sqlitePath(path)})`) });
   const sub = schemaOf(at.ast);
-  // SQLite returns JSON booleans as 0 / 1.
-  const decode = scalar === "boolean" ? SqlBoolean : sub;
+  // SQLite returns JSON booleans as 0 / 1, and JSON integers as a `bigint`
+  // under `SqlClient.SafeIntegers`.
+  const decode = scalar === "boolean" ? SqlBoolean : scalar === "number" ? orBigInt(sub) : sub;
   return {
     [ExprTypeId]: phantom,
     node,
@@ -567,7 +570,7 @@ export const arrayLength = <J extends JsonInput, const P extends ArrayPath<ExprT
       postgres: raw(`${fn(i.kind, "array_length")}(`, pgTarget, ")"),
       sqlite: raw("json_array_length(", json.node, `, ${sqlitePath(path)})`),
     }),
-    schema: Schema.NullOr(Schema.Number),
+    schema: Schema.NullOr(SqlInt),
     propagatesNull: true,
   };
 };
@@ -884,7 +887,7 @@ export const elements = <
       postgres: raw("(", columnOf(alias, "ordinality"), " - 1)::integer"),
       sqlite: columnOf(alias, "key"),
     }),
-    schema: Schema.Number,
+    schema: SqlInt,
     propagatesNull: true,
   };
   const source = variant({

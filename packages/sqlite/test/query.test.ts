@@ -4,6 +4,7 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
 import { describe, expect, it } from "vite-plus/test";
 import {
   and,
@@ -303,6 +304,54 @@ describe("toSQL", () => {
     expect(q.toSQL(Dialect.postgres).sql).toContain(
       `"users"."name" = $1 AND "users"."isAdmin" = $2) LIMIT $3`,
     );
+  });
+
+  it("previews an embedded effect/sql fragment, numbering its parameters", () => {
+    const fake = { driver: "sqlite" } as SqlClient.SqlClient;
+    const db = Effect.runSync(Client.make(Client.connect(app, { primary: Effect.succeed(fake) })));
+    const inner = Statement.fragment([
+      Statement.literal("lower("),
+      Statement.identifier("email"),
+      Statement.literal(") = "),
+      Statement.parameter("ada@example.com"),
+    ]);
+    const q = db
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.name, "Ada"), sql`${inner}`.as(Schema.Boolean), eq(users.isAdmin, true)));
+    expect(q.toSQL(Dialect.postgres)).toEqual({
+      sql: `SELECT "users"."id" AS "c0" FROM "users" WHERE ("users"."name" = $1 AND lower("email") = $2 AND "users"."isAdmin" = $3)`,
+      params: ["Ada", "ada@example.com", true],
+    });
+  });
+
+  it("toFragment encodes parameters and names columns by selection key", () => {
+    const fake = { driver: "sqlite" } as SqlClient.SqlClient;
+    const db = Effect.runSync(Client.make(Client.connect(app, { primary: Effect.succeed(fake) })));
+    const fragment = Effect.runSync(
+      db.select({ id: users.id }).from(users).where(eq(users.isAdmin, true)).toFragment(),
+    );
+    // A Postgres-style compiler, to check that the driver renumbers placeholders.
+    const pg = Statement.makeCompiler({
+      dialect: "pg",
+      placeholder: (n) => "$" + n,
+      onIdentifier: (id) => `"${id}"`,
+      onRecordUpdate: () => ["", []],
+      onCustom: () => ["", []],
+    });
+    const outer = Statement.fragment([
+      Statement.literal("SELECT * FROM t WHERE a = "),
+      Statement.parameter("before"),
+      Statement.literal(" AND id IN ("),
+      ...fragment.segments,
+      Statement.literal(") AND b = "),
+      Statement.parameter("after"),
+    ]);
+    expect(pg.compile(outer, true)).toEqual([
+      `SELECT * FROM t WHERE a = $1 AND id IN (SELECT "users"."id" AS "id" FROM "users" WHERE "users"."isAdmin" = $2) AND b = $3`,
+      // The boolean column encodes `true` as 1 on SQLite.
+      ["before", 1, "after"],
+    ]);
   });
 
   it("renders DDL from the declaration", () => {

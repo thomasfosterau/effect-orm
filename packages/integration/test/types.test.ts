@@ -125,7 +125,7 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
   });
   expectTypeOf<Table.Select<typeof pgTable>>().toEqualTypeOf<{
     readonly id: string;
-    readonly big: number;
+    readonly big: bigint;
     readonly code: string;
     readonly mood: "happy" | "sad";
     readonly email: string;

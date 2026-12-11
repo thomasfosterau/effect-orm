@@ -16,16 +16,21 @@
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import type * as Reactivity from "effect/reactivity/Reactivity";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
-import type { Compiled, Dialect } from "./Dialect.ts";
+import * as Statement from "effect/sql/Statement";
+import { type Compiled, type Dialect, splitSlots } from "./Dialect.ts";
 
 export interface Connection {
   readonly primary: SqlClient.SqlClient;
   readonly replicas: ReadonlyArray<SqlClient.SqlClient>;
   readonly dialect: Dialect;
+  /** The declared database's name (`Database.make(name, ...)`), for spans. */
+  readonly database?: string | undefined;
   /** Where writes are announced and reactive selects listen. */
   readonly reactivity: Reactivity.Reactivity;
 }
@@ -110,41 +115,250 @@ export type QueryError = SqlError | EncodeError | DecodeError;
 
 type RawRows = ReadonlyArray<Record<string, unknown>>;
 
-const encodeParams = (compiled: Compiled) =>
-  Effect.forEach(compiled.params, (p) => Schema.encodeUnknownEffect(p.encoder)(p.value)).pipe(
-    Effect.mapError((cause) => new EncodeError({ cause, sql: compiled.sql })),
-  );
+/**
+ * Encode a compiled statement's parameters and build the `effect/sql`
+ * fragment that runs it: literal text, encoded parameters (the driver numbers
+ * the placeholders) and embedded fragments as they are.
+ */
+export const toFragment = (compiled: Compiled): Effect.Effect<Statement.Fragment, EncodeError> =>
+  Effect.map(
+    Effect.forEach(
+      splitSlots<Effect.Effect<ReadonlyArray<Statement.Segment>, Schema.SchemaError>>(
+        compiled,
+        (text) => Effect.succeed([Statement.literal(text)]),
+        (slot) =>
+          slot._tag === "Param"
+            ? Effect.map(Schema.encodeUnknownEffect(slot.encoder)(slot.value), (v) => [
+                Statement.parameter(v),
+              ])
+            : Effect.succeed(slot.fragment.segments),
+      ),
+      (segments) => segments,
+    ),
+    (parts) => Statement.fragment(parts.flat()),
+  ).pipe(Effect.mapError((cause) => new EncodeError({ cause, sql: compiled.sql })));
+
+// ---------------------------------------------------------------------------
+// Tracing
+// ---------------------------------------------------------------------------
+
+/** The kind of statement a builder runs, as OpenTelemetry's `db.operation.name`. */
+export type Operation = "SELECT" | "INSERT" | "UPDATE" | "DELETE";
+
+/** What effect-orm knows about a query, beyond what the driver's span records. */
+export interface QuerySpan {
+  /** `db.operation.name`. */
+  readonly operation: Operation;
+  /**
+   * `db.collection.name`: the table or view the statement targets. Left
+   * unset when a select reads more than one (joins) or a derived table.
+   */
+  readonly collection?: string | undefined;
+  /** The declared database's name (`effect_orm.database`). */
+  readonly database?: string | undefined;
+}
+
+/**
+ * The default query span name, per the OpenTelemetry database conventions:
+ * `{db.operation.name} {db.collection.name}` (e.g. `SELECT users`), or the
+ * operation alone when there is no single collection.
+ */
+export const spanName = (span: QuerySpan): string =>
+  span.collection === undefined ? span.operation : `${span.operation} ${span.collection}`;
+
+/**
+ * Names the span effect-orm opens around each query. Provide another function
+ * to change it, as `effect/sql`'s `Statement.SpanNameGenerator` does for the
+ * driver's statement spans. Resolved when each query runs.
+ *
+ * @example
+ *   Effect.provideService(effect, Client.SpanNameGenerator, (span) => `db ${span.operation}`)
+ */
+export const SpanNameGenerator = Context.Reference<(span: QuerySpan) => string>(
+  "effect-orm/SpanNameGenerator",
+  { defaultValue: () => spanName },
+);
+
+/**
+ * The span's attributes: only what the driver's child span does not carry.
+ * The driver records `db.system.name`, `db.namespace`, `db.query.text` and
+ * the server address with their OpenTelemetry values.
+ */
+const spanAttributes = (span: QuerySpan): Record<string, string> => {
+  const attributes: Record<string, string> = { "db.operation.name": span.operation };
+  if (span.collection !== undefined) attributes["db.collection.name"] = span.collection;
+  if (span.database !== undefined) attributes["effect_orm.database"] = span.database;
+  return attributes;
+};
+
+/** What a builder passes to `executeRaw`; the connection adds the database. */
+export type Target = Omit<QuerySpan, "database">;
 
 /** Encode parameters and run a compiled statement, returning raw driver rows. */
-export const executeRaw = (
+export const executeRaw: (
   conn: Connection,
-  operation: string,
+  target: Target,
   compile: (dialect: Dialect) => Compiled,
-  access: Access = "write",
-): Effect.Effect<{ readonly rows: RawRows; readonly sql: string }, SqlError | EncodeError> =>
-  Effect.gen(function* () {
-    const compiled = compile(conn.dialect);
-    yield* Effect.annotateCurrentSpan({
-      "db.query.text": compiled.sql,
-      "db.system.name": conn.dialect.name,
-    });
-    const params = yield* encodeParams(compiled);
-    const sql = yield* clientFor(conn, access);
-    const rows = yield* sql.unsafe<Record<string, unknown>>(compiled.sql, params).withoutTransform;
-    return { rows, sql: compiled.sql };
-  }).pipe(Effect.withSpan(`effect-orm.${operation}`));
+  access?: Access,
+) => Effect.Effect<{ readonly rows: RawRows; readonly sql: string }, SqlError | EncodeError> =
+  Effect.fnUntraced(
+    function* (
+      conn: Connection,
+      _target: Target,
+      compile: (dialect: Dialect) => Compiled,
+      access: Access = "write",
+    ) {
+      const compiled = compile(conn.dialect);
+      const fragment = yield* toFragment(compiled);
+      const sql = yield* clientFor(conn, access);
+      const rows = yield* sql<Record<string, unknown>>`${fragment}`.withoutTransform;
+      return { rows, sql: compiled.sql };
+    },
+    (effect, conn, target) =>
+      Effect.withFiber((fiber) => {
+        const span: QuerySpan = { ...target, database: conn.database };
+        return Effect.withSpan(effect, fiber.getRef(SpanNameGenerator)(span), {
+          attributes: spanAttributes(span),
+        });
+      }),
+  );
 
 /** Run a statement and decode its rows with `schema`. */
 export const executeDecoded = <A>(
   conn: Connection,
-  operation: string,
+  target: Target,
   compile: (dialect: Dialect) => Compiled,
   prepare: (rows: RawRows) => ReadonlyArray<unknown>,
   schema: Schema.Codec<A, any, never, never>,
   access: Access = "write",
 ): Effect.Effect<ReadonlyArray<A>, QueryError> =>
-  Effect.flatMap(executeRaw(conn, operation, compile, access), ({ rows, sql }) =>
+  Effect.flatMap(executeRaw(conn, target, compile, access), ({ rows, sql }) =>
+    decodeRows(prepare, schema)(rows, sql),
+  );
+
+/** Decode raw rows with a selection's schema. */
+export const decodeRows =
+  <A>(
+    prepare: (rows: RawRows) => ReadonlyArray<unknown>,
+    schema: Schema.Codec<A, any, never, never>,
+  ) =>
+  (rows: RawRows, sql: string): Effect.Effect<ReadonlyArray<A>, DecodeError> =>
     Schema.decodeUnknownEffect(Schema.Array(schema))(prepare(rows)).pipe(
       Effect.mapError((cause) => new DecodeError({ cause, sql })),
-    ),
+    );
+
+// ---------------------------------------------------------------------------
+// Batches
+// ---------------------------------------------------------------------------
+
+/** One statement of a batch: what to run, where, and how to read its rows. */
+export interface BatchStep<A> {
+  readonly conn: Connection;
+  readonly compiled: Compiled;
+  readonly decode: (rows: RawRows, sql: string) => Effect.Effect<A, DecodeError>;
+  /**
+   * The `Reactivity` keys a write invalidates once the batch succeeds, or a
+   * function of the statement's decoded result that gives them.
+   */
+  readonly keys?: Keys | ((result: unknown) => Keys) | undefined;
+}
+
+export const BatchStepId: unique symbol = Symbol.for("effect-orm/BatchStep") as any;
+
+/** A query that can run as one statement of `db.batch`. */
+export interface Batchable<A = any, E = any, R = any> extends Effect.Effect<A, E, R> {
+  readonly [BatchStepId]: () => BatchStep<A>;
+}
+
+export const isBatchable = (u: unknown): u is Batchable =>
+  typeof u === "object" && u !== null && BatchStepId in u;
+
+/**
+ * Drivers whose `sql.batch` is one round trip and one implicit transaction.
+ * Elsewhere `sql.batch` runs the statements one at a time, so `batch` wraps
+ * it in a transaction to keep it atomic.
+ */
+const atomicBatchDrivers = new Set(["pg", "libsql", "d1"]);
+
+/**
+ * Run statements as one `sql.batch` on the primary and decode each result.
+ * Atomic on every driver: a failing statement keeps nothing.
+ */
+export const executeBatch = (
+  conn: Connection,
+  steps: ReadonlyArray<BatchStep<unknown>>,
+): Effect.Effect<ReadonlyArray<unknown>, QueryError> =>
+  Effect.gen(function* () {
+    if (steps.length === 0) return [];
+    for (const step of steps) {
+      if (step.conn.primary !== conn.primary)
+        return yield* Effect.die(
+          new Error("db.batch: every query must run on the database the batch runs on"),
+        );
+    }
+    yield* Effect.annotateCurrentSpan({
+      "db.operation.name": "BATCH",
+      "db.operation.batch.size": steps.length,
+      ...(conn.database === undefined ? {} : { "effect_orm.database": conn.database }),
+    });
+    const fragments = yield* Effect.forEach(steps, (step) => toFragment(step.compiled));
+    // The builders alias their columns themselves, so no name transforms.
+    const raw = conn.primary.withoutTransforms();
+    const run = raw.batch(fragments.map((fragment) => raw<Record<string, unknown>>`${fragment}`));
+    const inTransaction = Option.isSome(
+      yield* Effect.serviceOption(conn.primary.transactionService),
+    );
+    const results = yield* inTransaction || atomicBatchDrivers.has(conn.primary.driver)
+      ? run
+      : conn.primary.withTransaction(run);
+    const decoded = yield* Effect.forEach(steps, (step, i) =>
+      step.decode(results[i] as RawRows, step.compiled.sql),
+    );
+    for (const [i, step] of steps.entries()) {
+      if (!step.keys) continue;
+      yield* invalidate(conn, typeof step.keys === "function" ? step.keys(decoded[i]) : step.keys);
+    }
+    return decoded;
+  }).pipe(
+    // OpenTelemetry names batches `BATCH`; the driver's child span records the SQL.
+    Effect.withSpan("BATCH"),
+  );
+
+/**
+ * Whether this dialect's `effect/sql` drivers implement `Statement.stream`.
+ * In effect 4.2 the Postgres drivers do (`sql-pg` with a cursor, `sql-pglite`
+ * from one result); the SQLite ones (`sql-sqlite-node`, `sql-d1`,
+ * `sql-libsql`) die with "executeStream not implemented", so streams over
+ * them must be built from ordinary queries.
+ */
+export const streamsNatively = (dialect: Dialect): boolean => dialect.name === "postgres";
+
+/**
+ * Stream a compiled statement's raw rows with the driver's `Statement.stream`
+ * (on Postgres, a cursor). Only for dialects where `streamsNatively` holds.
+ * Transforms are off, as in `executeRaw`: rows keep the compiled aliases.
+ */
+export const streamRaw = (
+  conn: Connection,
+  target: Target,
+  compile: (dialect: Dialect) => Compiled,
+  access: Access = "read",
+): Stream.Stream<Record<string, unknown>, SqlError | EncodeError> =>
+  Stream.unwrap(
+    Effect.withFiber((fiber) => {
+      const span: QuerySpan = { ...target, database: conn.database };
+      return Effect.succeed(
+        Stream.unwrap(
+          Effect.gen(function* () {
+            const fragment = yield* toFragment(compile(conn.dialect));
+            const sql = (yield* clientFor(conn, access)).withoutTransforms();
+            return sql<Record<string, unknown>>`${fragment}`.stream;
+          }),
+        ).pipe(
+          Stream.withSpan(fiber.getRef(SpanNameGenerator)(span), {
+            attributes: spanAttributes(span),
+          }),
+        ),
+      );
+    }),
   );

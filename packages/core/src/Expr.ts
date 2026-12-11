@@ -14,8 +14,10 @@
  * At runtime an expression is a small AST (`Node`) plus the Effect `Schema`
  * used to decode it when it appears in a select list.
  */
+import { hasProperty } from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
+import * as Statement from "effect/sql/Statement";
 import type { Compiler } from "./Dialect.ts";
 
 export const ExprTypeId: unique symbol = Symbol.for("effect-orm/Expr");
@@ -75,7 +77,24 @@ export interface SubqueryNode {
   readonly keys?: ReadonlyArray<string>;
 }
 
-export type Node = ColumnNode | ParamNode | RawNode | VariantNode | IdentifierNode | SubqueryNode;
+/**
+ * An `effect/sql` fragment (e.g. from `` sql`…` `` of an `SqlClient`, or a
+ * builder's `.toFragment()`), spliced into the statement as is: the driver
+ * compiles its identifiers, parameters and helpers.
+ */
+export interface FragmentNode {
+  readonly _tag: "Fragment";
+  readonly fragment: Statement.Fragment;
+}
+
+export type Node =
+  | ColumnNode
+  | ParamNode
+  | RawNode
+  | VariantNode
+  | IdentifierNode
+  | SubqueryNode
+  | FragmentNode;
 
 /** One node per dialect name. Compiling for a dialect with no variant throws. */
 export const variant = (variants: Readonly<Record<string, Node>>): VariantNode => ({
@@ -84,6 +103,10 @@ export const variant = (variants: Readonly<Record<string, Node>>): VariantNode =
 });
 
 export const raw = (...parts: ReadonlyArray<string | Node>): RawNode => ({ _tag: "Raw", parts });
+export const fragment = (fragment: Statement.Fragment): FragmentNode => ({
+  _tag: "Fragment",
+  fragment,
+});
 export const param = (value: unknown, encoder: AnyCodec): ParamNode => ({
   _tag: "Param",
   value,
@@ -180,6 +203,51 @@ export const isExpr = (u: unknown): u is AnyExpr =>
   typeof u === "object" && u !== null && ExprTypeId in u;
 
 // ---------------------------------------------------------------------------
+// Result codecs
+// ---------------------------------------------------------------------------
+
+/**
+ * An int8 the driver returns as a `bigint` (as `@effect/sql-pg` does),
+ * decoded as a `number`. Exact up to `Number.MAX_SAFE_INTEGER`.
+ */
+export const NumberFromBigInt = Schema.BigInt.pipe(
+  Schema.decodeTo(
+    Schema.Number,
+    SchemaTransformation.transform({
+      decode: (n: bigint) => Number(n),
+      encode: (n: number) => BigInt(n),
+    }),
+  ),
+);
+
+/**
+ * A numeric result, however the driver returns it: SQLite and PGlite as a
+ * number, `@effect/sql-pg` int8 as a `bigint`, numeric (e.g. `avg`) and
+ * node-postgres int8 as a string.
+ */
+export const SqlNumber: Schema.Codec<number, number | string | bigint, never, never> = Schema.Union(
+  [Schema.Number, Schema.NumberFromString, NumberFromBigInt],
+);
+
+/**
+ * `schema`, whose encoded side is a number (e.g. `Schema.Int`,
+ * `Schema.BooleanFromBit`, `Schema.DateTimeUtcFromMillis`), also read from a
+ * `bigint`: what `@effect/sql-pg` returns for int8, and what
+ * `@effect/sql-sqlite-node` returns for every integer under
+ * `SqlClient.SafeIntegers`. Exact up to `Number.MAX_SAFE_INTEGER`. Encodes
+ * to a number.
+ */
+export const orBigInt = <S extends Schema.Codec<any, number, never, never>>(
+  schema: S,
+): Schema.Codec<S["Type"], S["Encoded"] | bigint, never, never> =>
+  Schema.Union([Schema.Number, NumberFromBigInt]).pipe(
+    Schema.decodeTo(schema, SchemaTransformation.passthrough({ strict: false })),
+  );
+
+/** An integer, decoded as a `number` whether the driver returns a number or a `bigint`. */
+export const SqlInt: Schema.Codec<number, number | bigint, never, never> = orBigInt(Schema.Int);
+
+// ---------------------------------------------------------------------------
 // Operators
 // ---------------------------------------------------------------------------
 
@@ -189,7 +257,7 @@ export const isExpr = (u: unknown): u is AnyExpr =>
  * logic), so the decoder accepts all of these.
  */
 export const SqlBoolean: AnyCodec = Schema.NullOr(
-  Schema.Union([Schema.Boolean, Schema.BooleanFromBit]),
+  Schema.Union([Schema.Boolean, orBigInt(Schema.BooleanFromBit)]),
 );
 
 /**
@@ -436,29 +504,6 @@ export const not = <T extends boolean | null, L extends string>(p: Expr<T, L>): 
 // Aggregates
 // ---------------------------------------------------------------------------
 
-/**
- * An int8 the driver returns as a `bigint` (as `@effect/sql-pg` does),
- * decoded as a `number`. Exact up to `Number.MAX_SAFE_INTEGER`.
- */
-export const NumberFromBigInt = Schema.BigInt.pipe(
-  Schema.decodeTo(
-    Schema.Number,
-    SchemaTransformation.transform({
-      decode: (n: bigint) => Number(n),
-      encode: (n: number) => BigInt(n),
-    }),
-  ),
-);
-
-/**
- * A numeric result, however the driver returns it: SQLite and PGlite as a
- * number, `@effect/sql-pg` int8 as a `bigint`, numeric (e.g. `avg`) and
- * node-postgres int8 as a string.
- */
-export const SqlNumber: Schema.Codec<number, number | string | bigint, never, never> = Schema.Union(
-  [Schema.Number, Schema.NumberFromString, NumberFromBigInt],
-);
-
 const aggregate = <T, Tables extends string>(node: Node, schema: AnyCodec): Aggregate<T, Tables> =>
   make<T, Tables>(node, schema, false) as Aggregate<T, Tables>;
 
@@ -530,13 +575,23 @@ const sqlExpr = <Tables extends string>(node: Node): SqlExpr<unknown, Tables> =>
 
 /** An expression is inlined, a subquery parenthesized, anything else bound as a parameter. */
 const chunk = (a: unknown): Node =>
-  isExpr(a) ? a.node : isSubquery(a) ? parenthesized(a) : param(a, Schema.Unknown);
+  isExpr(a)
+    ? a.node
+    : isSubquery(a)
+      ? parenthesized(a)
+      : Statement.isFragment(a)
+        ? fragment(a)
+        : hasProperty(a, Statement.SegmentTypeId)
+          ? fragment(Statement.fragment([a as Statement.Segment]))
+          : param(a, Schema.Unknown);
 
 /**
  * Raw SQL with typed interpolation, in the spirit of Drizzle's `sql` tag.
  *
  * Interpolated expressions are inlined, subqueries are inlined in
- * parentheses, and any other value becomes a bound parameter. The tables
+ * parentheses, `effect/sql` fragments (such as `` sql`…` `` from an
+ * `SqlClient`, or its `sql("name")`) are spliced in for the driver to
+ * compile, and any other value becomes a bound parameter. The tables
  * referenced by interpolated expressions are tracked, so a raw fragment
  * still cannot sneak a foreign table into a query.
  *

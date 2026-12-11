@@ -123,6 +123,17 @@ export const reactivity = (h: Harness) => {
         expect(counts).toEqual({ users: 1, posts: 0 });
       }));
 
+    test("writes in db.batch invalidate once the batch succeeds", (db, s) =>
+      Effect.gen(function* () {
+        const counts = yield* listen("users", "posts");
+        yield* db.batch([
+          db.insert(s.users).values({ name: "Ada", email: "a@x" }),
+          db.update(s.users).set({ age: 1 }).all().returning({ id: s.users.id }),
+          db.select({ n: count() }).from(s.posts),
+        ]);
+        expect(counts).toEqual({ users: 2, posts: 0 });
+      }));
+
     test("writes in a transaction invalidate once it commits", (db, s) =>
       Effect.gen(function* () {
         const counts = yield* listen("users");
