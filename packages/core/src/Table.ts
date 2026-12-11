@@ -12,8 +12,8 @@
  *     Table.selectSchema(users)  // the same row, as an Effect Schema
  */
 import * as Schema from "effect/Schema";
-import type { AnyColumnBuilder, ColumnBuilder, ColumnConfig } from "./Column.ts";
-import type { AnyConstraint, Constraint } from "./Constraint.ts";
+import type { AnyColumnBuilder, ColumnBuilder, ColumnConfig, ReferentialAction } from "./Column.ts";
+import type { AnyConstraint, Check, Constraint, KeyColumn } from "./Constraint.ts";
 import { type AnyCodec, type Expr, ExprTypeId, type ExprType, type Node, raw } from "./Expr.ts";
 
 export const TableTypeId: unique symbol = Symbol.for("effect-orm/Table");
@@ -93,6 +93,15 @@ export type Name<T extends AnyTable> = T[TableTypeId]["name"];
 export type Columns<T extends AnyTable> = T[TableTypeId]["columns"];
 
 export const meta = <T extends AnyTable>(table: T): T[TableTypeId] => table[TableTypeId];
+
+/**
+ * The columns of a table, alias or view, keyed by property name (Drizzle's
+ * `getColumns`). Each is a typed `Column`, usable in any clause.
+ */
+export const getColumns = <T extends AnyTable>(table: T): Columns<T> => meta(table).columns;
+
+/** The table's real name in the database, the same for an alias (Drizzle's `getTableName`). */
+export const getName = <T extends AnyTable>(table: T): SqlName<T> => meta(table).sqlName;
 export const isTable = (u: unknown): u is AnyTable =>
   typeof u === "object" && u !== null && TableTypeId in u;
 
@@ -352,6 +361,100 @@ export const primaryKeyColumns = (table: AnyTable): ReadonlyArray<AnyColumn> => 
   const pk = constraints(table).find((c) => c._tag === "PrimaryKey");
   if (pk) return pk.columns.map((k) => all.find((c) => c.name === k.name)!);
   return all.filter((c) => c.config.primaryKey);
+};
+
+/** A unique constraint, declared on a column (`.unique()`) or the table. */
+export interface UniqueConfig {
+  readonly name: string | undefined;
+  readonly columns: ReadonlyArray<AnyColumn>;
+  readonly nullsNotDistinct: boolean;
+}
+
+/** A foreign key, declared on a column (`.references(...)`) or the table. */
+export interface ForeignKeyConfig {
+  readonly name: string | undefined;
+  readonly columns: ReadonlyArray<AnyColumn>;
+  /** The referenced columns, in key order. */
+  readonly foreignColumns: ReadonlyArray<KeyColumn>;
+  readonly onDelete: ReferentialAction | undefined;
+  readonly onUpdate: ReferentialAction | undefined;
+}
+
+/**
+ * What a table declares, for code that builds queries from table metadata
+ * (sorting, filtering, JSON:API resources). The analogue of Drizzle's
+ * `getTableConfig`: column-level and table-level constraints side by side.
+ */
+export interface TableConfig<T extends AnyTable> {
+  /** The name columns are qualified with: the table name, or its alias. */
+  readonly name: Name<T>;
+  /** The table's real name in the database. */
+  readonly sqlName: SqlName<T>;
+  readonly columns: Columns<T>;
+  /** The primary key's columns, in key order. Empty when there is none. */
+  readonly primaryKey: ReadonlyArray<AnyColumn>;
+  readonly uniques: ReadonlyArray<UniqueConfig>;
+  readonly foreignKeys: ReadonlyArray<ForeignKeyConfig>;
+  readonly checks: ReadonlyArray<Check>;
+}
+
+export const getConfig = <T extends AnyTable>(table: T): TableConfig<T> => {
+  const m = meta(table);
+  const all = Object.values(m.columns);
+  const own = (keys: ReadonlyArray<KeyColumn>) =>
+    keys.map((k) => all.find((c) => c.name === k.name)!);
+  const declared = constraints(table);
+  return {
+    name: m.name,
+    sqlName: m.sqlName,
+    columns: m.columns as Columns<T>,
+    primaryKey: primaryKeyColumns(table),
+    uniques: [
+      ...all
+        .filter((c) => c.config.unique)
+        .map((c) => ({ name: undefined, columns: [c], nullsNotDistinct: false })),
+      ...declared.flatMap((c) =>
+        c._tag === "Unique"
+          ? [
+              {
+                name: c.name,
+                columns: own(c.columns),
+                nullsNotDistinct: c.nulls === "not distinct",
+              },
+            ]
+          : [],
+      ),
+    ],
+    foreignKeys: [
+      ...all.flatMap((c) => {
+        if (!c.config.references) return [];
+        const options = c.config.referenceOptions;
+        return [
+          {
+            name: options?.name,
+            columns: [c],
+            foreignColumns: [c.config.references() as KeyColumn],
+            onDelete: options?.onDelete,
+            onUpdate: options?.onUpdate,
+          },
+        ];
+      }),
+      ...declared.flatMap((c) =>
+        c._tag === "ForeignKey"
+          ? [
+              {
+                name: c.name,
+                columns: own(c.columns),
+                foreignColumns: c.foreignColumns,
+                onDelete: c.onDelete,
+                onUpdate: c.onUpdate,
+              },
+            ]
+          : [],
+      ),
+    ],
+    checks: declared.filter((c): c is Check => c._tag === "Check"),
+  };
 };
 
 /** The primary key column, if the key is a single column. */
