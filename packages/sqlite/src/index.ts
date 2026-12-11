@@ -10,6 +10,7 @@ export * as MathFunctions from "./MathFunctions.ts";
 export * as Migrator from "./Migrator.ts";
 export * as Rtree from "./Rtree.ts";
 export * as Spellfix1 from "./Spellfix1.ts";
+export * as Sqlite from "./Sqlite.ts";
 export * as Sqlean from "./Sqlean.ts";
 export * as SqliteVec from "./SqliteVec.ts";
 export * as Trigger from "./Trigger.ts";

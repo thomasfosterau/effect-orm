@@ -738,6 +738,24 @@ db.select({
   .where(gt(now(), posts.publishAt)); // now() compares with either dialect's timestamp columns
 ```
 
+Functions only one dialect has are in that dialect's namespace, `Pg.Postgres` and `Sqlite.Sqlite`, and need a table of that dialect in the query (see "Dialects" below):
+
+```ts
+const { Postgres } = Pg;
+db.select({ day: Postgres.dateTrunc("day", events.at), n: count() })
+  .from(events)
+  .groupBy(Postgres.dateTrunc("day", events.at));
+// also initcap, lpad/rpad, repeat, reverse, splitPart, regexpReplace, concatWs, md5,
+// matches (~, ~*), ilike, startsWith, extract, toChar, toTimestamp, clockTimestamp,
+// genRandomUuid, random, pgTypeof
+
+const { Sqlite: Lite } = Sqlite;
+db.select({ month: Lite.strftime("%Y-%m", events.at), next: Lite.date(events.at, "+1 day") })
+  .from(events);
+// also time, datetime, julianday (over millisecond timestamps), printf, glob, hex, quote,
+// typeOf, unicode, randomblob, changes, totalChanges, lastInsertRowid, version
+```
+
 ## Subqueries, raw SQL and row locks
 
 A query is also a subquery. A correlated one names the enclosing query's tables with `correlate`, and can't be run on its own:

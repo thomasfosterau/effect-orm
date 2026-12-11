@@ -11,6 +11,7 @@ export * as Plpgsql from "./Plpgsql.ts";
 export * as PgSchema from "./PgSchema.ts";
 export * as Pgvector from "./Pgvector.ts";
 export * as Postgis from "./Postgis.ts";
+export * as Postgres from "./Postgres.ts";
 export * as Role from "./Role.ts";
 export * as Search from "./Search.ts";
 export * as Trigger from "./Trigger.ts";

@@ -18,6 +18,7 @@ import {
 import { custom } from "@thomasfosterau/effect-orm/Column";
 import type { PostgresOnly, SqliteOnly } from "@thomasfosterau/effect-orm/Dialect";
 import type { TableNotInQuery } from "@thomasfosterau/effect-orm/Query";
+import type { Expr } from "@thomasfosterau/effect-orm/Expr";
 import * as Pg from "@thomasfosterau/effect-orm-pg";
 import * as Sqlite from "@thomasfosterau/effect-orm-sqlite";
 
@@ -103,6 +104,20 @@ export const dialectTypeTests = () => {
     pg.select().from(pgDocs).where(Sqlite.Sqlean.regexp.like(pgDocs.title, "^a"));
     const words = Sqlite.Fts5.table("words", { body: Sqlite.Column.text() });
     expectTypeOf<Table.Dialects<typeof words>>().toEqualTypeOf<"sqlite">();
+  });
+
+  check("dialect-only functions", () => {
+    pg.select({ t: Pg.Postgres.initcap(pgDocs.title) }).from(pgDocs);
+    lite.select({ t: Sqlite.Sqlite.hex(liteDocs.title) }).from(liteDocs);
+    expectTypeOf(Pg.Postgres.lpad(pgDocs.title, 3)).toEqualTypeOf<
+      Expr<string, "pg_docs" | PostgresOnly>
+    >();
+    // @ts-expect-error ILIKE is Postgres only
+    lite.select().from(liteDocs).where(Pg.Postgres.ilike(liteDocs.title, "a%"));
+    // @ts-expect-error GLOB is SQLite only
+    pg.select().from(pgDocs).where(Sqlite.Sqlite.glob(pgDocs.title, "a*"));
+    const portable = pg.select({ t: Pg.Postgres.reverse(plainDocs.title) }).from(plainDocs);
+    expectTypeOf<Run<typeof portable>>().toEqualTypeOf<TableNotInQuery<PostgresOnly>>();
   });
 
   check("Postgres-only clauses", () => {
