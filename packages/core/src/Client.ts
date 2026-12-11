@@ -33,6 +33,8 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { type Connection, ReadFromPrimary } from "./Connection.ts";
+
+export { type Operation, type QuerySpan, SpanNameGenerator, spanName } from "./Connection.ts";
 import * as Database from "./Database.ts";
 import { type Dialect, postgres, sqlite } from "./Dialect.ts";
 import {
@@ -180,6 +182,7 @@ export const make = <const I extends ReadonlyArray<Input>>(
         primary,
         replicas,
         dialect: options.dialect ?? dialectFor(primary.driver),
+        database: database.name,
       };
       const client = databaseClient(database, conn);
       clients[database.name] = client;
@@ -208,6 +211,7 @@ const connectionOf = (client: DatabaseClient<any>): Connection => ({
   primary: client.sql,
   replicas: client.replicas,
   dialect: client.dialect,
+  database: client.database.name,
 });
 
 /** Run `effect` with every read going to the primary (read-your-writes). */
