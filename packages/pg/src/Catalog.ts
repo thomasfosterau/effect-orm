@@ -144,6 +144,11 @@ export const read = Effect.gen(function* () {
     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE c.relkind IN ('v', 'm') AND ${userSchemas} AND ${notExtension("c.oid", "pg_class")}`);
 
+  const extensions = yield* query<{ name: string; schema: string }>(`
+    SELECT e.extname AS name, n.nspname AS schema
+    FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace
+    WHERE e.extname <> 'plpgsql'`);
+
   const action = (code: string) =>
     ({ a: "NO ACTION", r: "RESTRICT", c: "CASCADE", n: "SET NULL", d: "SET DEFAULT" })[code] ??
     null;
@@ -241,8 +246,9 @@ export const read = Effect.gen(function* () {
       values: list<string>(e.values),
     })),
     ...views.map((v) => ({ entityType: "views", ...v })),
+    ...extensions.map((e) => ({ entityType: "extensions", ...e })),
   ];
-  return { id: "live", rows } as DrizzleKit.State;
+  return { id: "live", rows, extensions: true } as DrizzleKit.State;
 }).pipe(Effect.withSpan("effect-orm.catalog.read"));
 
 const parseArray = (text: string): Array<unknown> => {

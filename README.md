@@ -211,18 +211,19 @@ const noteVersions = Table.make(
 
 It handles these kinds of object:
 
-| Kind                                               | Declared with                        | SQLite                         | Postgres                |
-| -------------------------------------------------- | ------------------------------------ | ------------------------------ | ----------------------- |
-| Tables                                             | `Table.make`                         | yes                            | yes                     |
-| Views, typed from a query                          | `View.make`                          | yes                            | yes                     |
-| Materialized views, with `refresh`                 | `MaterializedView.make`              | –                              | yes                     |
-| Indexes: unique, partial, expressions, ordering    | `Index.make`, `Index.key`            | yes                            | yes                     |
-| Index methods, operator classes, `WITH`            | `Index.make(..., { using, with })`   | –                              | yes                     |
-| Triggers                                           | `Trigger.make`                       | statements in the trigger body | runs a trigger function |
-| Functions, including trigger functions             | `Function.make` / `.trigger`         | –                              | yes                     |
-| Enum types                                         | `Type.enum`                          | –                              | yes                     |
-| Domains                                            | `Type.domain`                        | –                              | yes                     |
-| Anything else (extensions, policies, sequences...) | `SchemaObject.raw({ create, drop })` | yes                            | yes                     |
+| Kind                                            | Declared with                        | SQLite                         | Postgres                |
+| ----------------------------------------------- | ------------------------------------ | ------------------------------ | ----------------------- |
+| Tables                                          | `Table.make`                         | yes                            | yes                     |
+| Views, typed from a query                       | `View.make`                          | yes                            | yes                     |
+| Materialized views, with `refresh`              | `MaterializedView.make`              | –                              | yes                     |
+| Indexes: unique, partial, expressions, ordering | `Index.make`, `Index.key`            | yes                            | yes                     |
+| Index methods, operator classes, `WITH`         | `Index.make(..., { using, with })`   | –                              | yes                     |
+| Triggers                                        | `Trigger.make`                       | statements in the trigger body | runs a trigger function |
+| Functions, including trigger functions          | `Function.make` / `.trigger`         | –                              | yes                     |
+| Enum types                                      | `Type.enum`                          | –                              | yes                     |
+| Domains                                         | `Type.domain`                        | –                              | yes                     |
+| Extensions, and columns of their types          | `Extension.make` / `ext.type(...)`   | –                              | yes                     |
+| Anything else (policies, sequences, grants...)  | `SchemaObject.raw({ create, drop })` | yes                            | yes                     |
 
 How it works:
 
@@ -234,6 +235,7 @@ How it works:
    - A Postgres column type change, or a dropped column, recreates the views over that table. Indexes and triggers are kept.
 5. **In place where possible.** These changes are made without dropping anything:
    - New enum values become `ALTER TYPE … ADD VALUE … BEFORE …`.
+   - An extension's new version or schema becomes `ALTER EXTENSION … UPDATE` / `SET SCHEMA`.
    - Domain constraints and defaults become `ALTER DOMAIN`.
    - A function body change with the same signature uses `CREATE OR REPLACE`, so its triggers stay.
    - Postgres columns are changed with `ALTER COLUMN` (`TYPE … USING`, `NOT NULL`, defaults, unique and foreign key constraints).
@@ -275,6 +277,10 @@ const schema =
 ```
 
 When the newest `snapshot.json` is drizzle-kit's, the resource replays drizzle-kit's snapshots (its base snapshot plus each migration's deltas, merges included) into the state the database is in, checks the declaration against it, and writes a `{timestamp}_{database}_baseline` migration that runs nothing but stores the declaration's snapshot. Alchemy records it after the drizzle-kit migrations, and the next migration holds only the next change. If the two differ, the deploy fails and lists each difference; `baseline: "force"` writes the baseline anyway. What neither side can describe (CHECK constraints, generated columns, index methods and operator classes, objects outside `public`) is not compared and stays in the database as it is. `Generate.baseline` does the same outside a deploy, and `Migrator.baseline(app)` records the declaration in `_effect_orm_schema` for databases migrated with `apply`.
+
+### Custom migrations
+
+For what declarations can't express yet (data migrations, seeds), `Generate.custom({ out, name })` writes an empty `{timestamp}_{name}/migration.sql` to fill in, timestamped after every migration so it runs after the schema it builds on. Its `snapshot.json` is the previous one unchanged, so `generate` and `check` carry on as if it weren't there. Fill it in before the next deploy, because Alchemy applies it as soon as it exists. Extensions need none of this: declare them with `Extension.make`, and a column made with `ext.type("vector(1024)", schema)` brings its extension along.
 
 ### Checking migrations in CI
 

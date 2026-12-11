@@ -492,6 +492,41 @@ describe("Generate.check", () => {
     ));
 });
 
+describe("Generate.custom", () => {
+  it("writes an empty migration that runs after the schema and leaves the diff alone", () =>
+    run(
+      (out) =>
+        Effect.gen(function* () {
+          const refused = yield* Effect.flip(Generate.custom({ out, name: "seed" }));
+          expect(refused.message).toContain("no migrations yet");
+
+          const first = yield* Generate.generate(options(pgV1, "postgres", out));
+          const seed = yield* Generate.custom({ out, name: "seed-users" });
+          expect(seed).toMatch(/^\d{14}_seed-users$/);
+          expect(seed > first.written!).toBe(true);
+          const fs = yield* FileSystem.FileSystem;
+          yield* fs.writeFileString(
+            `${out}/${seed}/migration.sql`,
+            `INSERT INTO "users" ("name") VALUES ('Ada');\n`,
+          );
+          yield* Generate.check(options(pgV1, "postgres", out));
+
+          const next = yield* Generate.generate(options(pgV2, "postgres", out));
+          expect(yield* readFile(`${out}/${next.written}/migration.sql`)).toBe(
+            `ALTER TABLE "users" ADD COLUMN "email" text;\n`,
+          );
+          yield* Generate.check(options(pgV2, "postgres", out));
+
+          yield* applyWithAlchemy(out, "postgres");
+          const db = yield* Client.make(pgV2);
+          expect(yield* db.select({ name: pgUsersV2.name }).from(pgUsersV2)).toEqual([
+            { name: "Ada" },
+          ]);
+        }),
+      PgliteClient.layer(),
+    ));
+});
+
 describe("EffectOrm.Schema provider", () => {
   const session = { note: () => Effect.void } as any;
   const base = { id: "app-schema", fqn: "app-schema", instanceId: "1" };

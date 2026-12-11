@@ -300,6 +300,52 @@ export const generate = Effect.fn("effect-orm.generate")(function* (options: Gen
   } as Generated;
 });
 
+/** A custom migration needs a folder that effect-orm already manages. */
+export class CustomMigrationError extends Data.TaggedError("CustomMigrationError")<{
+  readonly reason: string;
+}> {
+  override get message() {
+    return this.reason;
+  }
+}
+
+export interface CustomOptions {
+  /** Absolute path of the migrations folder. */
+  readonly out: string;
+  /** What the migration does, for its folder name: `seed-moderation-thresholds`. */
+  readonly name: string;
+}
+
+/**
+ * Write an empty migration to fill in by hand (drizzle-kit's
+ * `generate --custom`), for what declarations can't express yet: data
+ * migrations, seeds, one-off fixes. Its `snapshot.json` is the newest
+ * snapshot unchanged, so `generate` and `check` carry on as if it weren't
+ * there, and its timestamp sorts after every migration, so it runs after the
+ * schema it builds on. Fill it in before the next deploy: Alchemy applies it,
+ * and records it, as soon as it exists.
+ *
+ * Each use is a sign that a declarative object is missing; an extension,
+ * for one, is `Extension.make` in `@thomasfosterau/effect-orm-pg`.
+ */
+export const custom = Effect.fn("effect-orm.custom")(function* (options: CustomOptions) {
+  const latest = (yield* readSnapshots(options.out)).at(-1);
+  if (latest === undefined || latest.writer !== "effect-orm") {
+    return yield* new CustomMigrationError({
+      reason:
+        latest === undefined
+          ? `${options.out} has no migrations yet: generate the first one before a custom one`
+          : `The newest snapshot, ${latest.file}, is drizzle-kit's: baseline the folder before writing a custom migration`,
+    });
+  }
+  return yield* writeMigration(
+    options.out,
+    options.name,
+    `-- Custom migration "${options.name}": write its SQL here. effect-orm generated nothing,\n-- and the snapshot beside it is the one before, unchanged.\n`,
+    yield* decodeStored(latest),
+  );
+});
+
 // ---------------------------------------------------------------------------
 // Taking a folder over from drizzle-kit
 // ---------------------------------------------------------------------------

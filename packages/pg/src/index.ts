@@ -1,6 +1,7 @@
 export * as Catalog from "./Catalog.ts";
 export * as Column from "./Column.ts";
 export * as DrizzleKit from "./DrizzleKit.ts";
+export * as Extension from "./Extension.ts";
 export * as Function from "./Function.ts";
 export * as Json from "./Json.ts";
 export * as MaterializedView from "./MaterializedView.ts";

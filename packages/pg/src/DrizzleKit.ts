@@ -23,6 +23,11 @@ export interface State {
   /** The id of the newest snapshot. */
   readonly id: string;
   readonly rows: ReadonlyArray<Row>;
+  /**
+   * Whether `rows` lists the installed extensions (`extensions` rows). A
+   * live database does; drizzle-kit does not track extensions.
+   */
+  readonly extensions?: boolean;
 }
 
 /** A `snapshot.json` drizzle-kit wrote, with the folder it is in. */
@@ -275,6 +280,7 @@ interface Facts {
   readonly indexes: Map<string, string>;
   readonly enums: Map<string, string>;
   readonly views: Set<string>;
+  readonly extensions: Map<string, string>;
 }
 
 const emptyFacts = (): Facts => ({
@@ -283,6 +289,7 @@ const emptyFacts = (): Facts => ({
   indexes: new Map(),
   enums: new Map(),
   views: new Set(),
+  extensions: new Map(),
 });
 
 const columnFact = (type: string, notNull: boolean, def: string | undefined, identity: boolean) =>
@@ -333,6 +340,13 @@ const declaredFacts = (snapshot: Snapshot.Snapshot, unchecked: Array<string>): F
       case "view":
         f.views.add(o.name);
         break;
+      case "extension": {
+        const d = o.definition as { schema?: string; version?: string };
+        f.extensions.set(o.name, d.schema ?? "");
+        if (d.version !== undefined)
+          unchecked.push(`extension ${o.name}: its version is not compared`);
+        break;
+      }
       default:
         unchecked.push(`${o.kind} ${o.name}: drizzle-kit does not track it, so check it exists`);
     }
@@ -436,6 +450,7 @@ const stateFacts = (state: State, unchecked: Array<string>): Facts => {
         `enum ${String(e.schema)}.${String(e.name)}: only the public schema is compared`,
       );
   }
+  for (const e of of("extensions")) f.extensions.set(e.name as string, e.schema as string);
   for (const v of of("views")) {
     if (!inPublic(v)) {
       unchecked.push(
@@ -460,13 +475,17 @@ const compareMaps = (
   declared: ReadonlyMap<string, string>,
   actual: ReadonlyMap<string, string>,
   out: Array<string>,
+  /** Keys already reported another way, such as the constraints of a missing table. */
+  skip: (key: string, value: string) => boolean = () => false,
 ) => {
   for (const [k, v] of declared) {
+    if (skip(k, v)) continue;
     const a = actual.get(k);
     if (a === undefined) out.push(`${what}${k}: declared, but not in the database`);
     else if (a !== v) out.push(`${what}${k}: declared ${v || "as is"}, but the database has ${a}`);
   }
   for (const [k, a] of actual) {
+    if (skip(k, a)) continue;
     if (!declared.has(k))
       out.push(`${what}${k}: in the database (${a || "as is"}), but not declared`);
   }
@@ -483,18 +502,38 @@ export const compare = (declared: Snapshot.Snapshot, state: State): Comparison =
   const differences: Array<string> = [];
   const d = declaredFacts(declared, unchecked);
   const s = stateFacts(state, unchecked);
+  const oneSided = new Set<string>();
   for (const name of new Set([...d.tables.keys(), ...s.tables.keys()])) {
     const dc = d.tables.get(name);
     const sc = s.tables.get(name);
     if (!sc) differences.push(`table ${name}: declared, but not in the database`);
     else if (!dc) differences.push(`table ${name}: in the database, but not declared`);
     else compareMaps(`column ${name}.`, dc, sc, differences);
+    if (!sc || !dc) oneSided.add(name);
   }
-  compareMaps("", d.constraints, s.constraints, differences);
-  compareMaps("index ", d.indexes, s.indexes, differences);
+  compareMaps("", d.constraints, s.constraints, differences, (k) =>
+    oneSided.has(/^(?:primary key|unique|foreign key) ([^(]+)/.exec(k)?.[1] ?? ""),
+  );
+  compareMaps("index ", d.indexes, s.indexes, differences, (_, v) =>
+    oneSided.has(/^(?:unique )?on (\S+)/.exec(v)?.[1] ?? ""),
+  );
   compareMaps("enum ", d.enums, s.enums, differences);
   const views = (from: Set<string>) => new Map([...from].map((v) => [v, ""]));
   compareMaps("view ", views(d.views), views(s.views), differences);
+  if (state.extensions) {
+    // An extension declared without a schema may be in any.
+    const actual = new Map(
+      [...s.extensions].map(([name, schema]) => [
+        name,
+        d.extensions.get(name) === "" ? "" : schema,
+      ]),
+    );
+    compareMaps("extension ", d.extensions, actual, differences);
+  } else {
+    for (const name of d.extensions.keys()) {
+      unchecked.push(`extension ${name}: drizzle-kit does not track it, so check it exists`);
+    }
+  }
   if (d.views.size > 0)
     unchecked.push(`views (${[...d.views].join(", ")}): bodies are not compared`);
   return { differences, unchecked };

@@ -5,6 +5,7 @@ catalogMode: prefer
 
 catalog:
   "@effect/sql-pglite": ^4.2.0
+  "@electric-sql/pglite": ^0.5.17
   "@effect/sql-sqlite-node": ^4.2.0
   "@types/node": ^22.20.7
   effect: ^4.2.0
