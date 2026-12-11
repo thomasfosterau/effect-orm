@@ -72,7 +72,7 @@ A large database is easier to declare in groups, one per domain, like Effect's `
 
 ```ts
 export const auth = Database.group(users, sessions, sessionsByUser);
-export const geo = Database.group(postgis, places, placesByLocation);
+export const geo = Database.group(Postgis.extension, places, placesByLocation);
 const app = Database.make("app", auth, geo, billing);
 ```
 
@@ -473,17 +473,17 @@ A column whose type comes from an extension requires it of the database its tabl
 ```ts
 const places = Table.make("places", {
   id: Column.integer().autoIncrement(),
-  at: Postgis.point(4326),
+  at: Postgis.extension.point(4326),
 });
 
 Database.make("app", places);
 // Table "places" needs extension "postgis". Declare the extension in the same Database.make.
-Database.make("app", Extensions.postgis, places); // ok
+Database.make("app", Postgis.extension, places); // ok
 ```
 
 `Table.Requirements<typeof places>` is `"postgis"`. For a need the column types don't show, such as a default or check that calls an extension's function, add it with `Table.requires(table, extension)`; for an index whose method or operator class comes from an extension, pass `requires: [Extensions.pgTrgm]` to `Index.make`. Either way the extension is also created before the table or index.
 
-`Extensions` has typed values for well-known extensions (`postgis`, `postgisTopology`, `vector`, `pgTrgm`, `citext`, `hstore`, `ltree`, `cube`, `earthdistance`, `uuidOssp`, `pgcrypto`, `btreeGist`...), so you import them rather than spell their names. `.with({ schema, version })` installs one elsewhere or at a version. An extension that needs another (`postgisTopology` needs `postgis`) requires it of the database too, and is created after it. For anything else, `Extension.make(name, { requires: [...] })`. `Postgis` has `point` and `geometry` columns and `dwithin`, `distance`, `makePoint` and `asText`.
+`Extensions` has typed values for well-known extensions (`postgisTopology`, `vector`, `pgTrgm`, `citext`, `hstore`, `ltree`, `cube`, `earthdistance`, `uuidOssp`, `pgcrypto`, `btreeGist`...), so you import them rather than spell their names. An extension that brings column types and functions of its own has its own module, with the extension as `extension`: PostGIS is `Postgis.extension`, and its `point` and `geometry` columns and `dwithin`, `distance`, `makePoint` and `asText` functions are members of it (`Postgis.extension.point(4326)`; `Postgis.point` is the same function). `.with({ schema, version })` installs one elsewhere or at a version, members included, and the columns of the moved extension depend on it. An extension that needs another (`postgisTopology` needs `Postgis.extension`) requires it of the database too, and is created after it. For anything else, `Extension.make(name, { requires: [...], members: (extension) => ({ ... }) })`.
 
 ## Subqueries, raw SQL and row locks
 

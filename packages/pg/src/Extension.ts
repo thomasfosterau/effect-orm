@@ -4,6 +4,7 @@
  *     const pgvector = Extensions.vector // typed values for well-known extensions
  *     const trgm = Extensions.pgTrgm.with({ version: "1.6" })
  *     const mine = Extension.make("my_extension", { requires: [Extensions.citext] })
+ *     Postgis.extension.point(4326) // an extension's members: its types and functions
  *
  *     const docs = Table.make("docs", {
  *       id: Column.uuid(),
@@ -26,7 +27,10 @@ import { custom } from "@thomasfosterau/effect-orm/Column";
 import type { Requirement } from "@thomasfosterau/effect-orm";
 import { SchemaObject } from "@thomasfosterau/effect-orm";
 
-export interface ExtensionOptions<Requires extends Extension<string, any> = never> {
+export interface ExtensionOptions<
+  Requires extends Extension<string, any> = never,
+  Members = unknown,
+> {
   /** The schema to install its objects in. Postgres picks one when omitted. */
   readonly schema?: string;
   /** The version to install, or update to. The default version when omitted. */
@@ -36,6 +40,13 @@ export interface ExtensionOptions<Requires extends Extension<string, any> = neve
    * created first, and a database that declares this one must declare them.
    */
   readonly requires?: ReadonlyArray<Requires>;
+  /**
+   * The column types and functions the extension brings, as members of the
+   * extension value itself (`Postgis.extension.point(4326)`). Called with
+   * the extension, so its columns depend on it; `with` calls it again for
+   * the moved extension.
+   */
+  readonly members?: (extension: Extension<any, any>) => Members;
 }
 
 export interface ExtensionDefinition {
@@ -43,7 +54,17 @@ export interface ExtensionDefinition {
   readonly version?: string;
 }
 
-export interface Extension<Name extends string = string, Deps extends string = never>
+/**
+ * An extension: a schema object that provides its name as a requirement,
+ * plus the members it was made with (its column types and functions).
+ */
+export type Extension<
+  Name extends string = string,
+  Deps extends string = never,
+  Members = unknown,
+> = ExtensionBase<Name, Deps, Members> & Members;
+
+export interface ExtensionBase<Name extends string, Deps extends string, Members>
   extends SchemaObject.SchemaObject, Requirement.Provides<Name>, Requirement.Requires<Deps> {
   readonly name: Name;
   /** The extensions it needs (see `ExtensionOptions.requires`). */
@@ -59,19 +80,25 @@ export interface Extension<Name extends string = string, Deps extends string = n
   ) => ColumnBuilder<Requirement.With<S, Name>>;
   /**
    * The same extension, installed in another schema or at another version:
-   * `Extensions.postgis.with({ schema: "extensions" })`.
+   * `Postgis.extension.with({ schema: "extensions" })`.
    */
-  readonly with: (options: Omit<ExtensionOptions, "requires">) => Extension<Name, Deps>;
+  readonly with: (
+    options: Omit<ExtensionOptions, "requires" | "members">,
+  ) => Extension<Name, Deps, Members>;
 }
 
 /**
  * An extension, by its SQL name. For the well-known ones, import a typed
  * value from `Extensions` instead.
  */
-export const make = <const Name extends string, Requires extends Extension<string, any> = never>(
+export const make = <
+  const Name extends string,
+  Requires extends Extension<string, any> = never,
+  Members = unknown,
+>(
   name: Name,
-  options: ExtensionOptions<Requires> = {},
-): Extension<Name, Requires["name"]> => {
+  options: ExtensionOptions<Requires, Members> = {},
+): Extension<Name, Requires["name"], Members> => {
   const requires = options.requires ?? [];
   const extension = SchemaObject.make(
     {
@@ -97,9 +124,10 @@ export const make = <const Name extends string, Requires extends Extension<strin
           dependsOn: [extension],
           ...(typeOptions?.readAs !== undefined ? { readAs: typeOptions.readAs } : {}),
         }) as ColumnBuilder<Requirement.With<S, Name>>,
-      with: (next: Omit<ExtensionOptions, "requires">) =>
+      with: (next: Omit<ExtensionOptions, "requires" | "members">) =>
         make(name, { ...options, ...next, requires }),
     },
-  ) as unknown as Extension<Name, Requires["name"]>;
+  ) as unknown as Extension<Name, Requires["name"], Members>;
+  if (options.members) Object.assign(extension, options.members(extension));
   return extension;
 };

@@ -2,28 +2,30 @@
  * Typed values for well-known Postgres extensions, so you import them
  * instead of spelling their names:
  *
- *     const app = Database.make("app", Extensions.postgis, Extensions.pgTrgm, places)
- *     Extensions.postgis.with({ schema: "extensions" })
+ *     const app = Database.make("app", Extensions.pgTrgm, Extensions.citext, users)
+ *     Extensions.pgTrgm.with({ schema: "extensions" })
  *
- * An extension that needs another (`postgisTopology` needs `postgis`)
- * requires it of the database, and the migrator creates it first. For any
- * other extension, use `Extension.make(name)`.
+ * An extension with column types and functions of its own lives in its own
+ * module, as that module's `extension`: PostGIS is `Postgis.extension`.
+ *
+ * An extension that needs another (`postgisTopology` needs
+ * `Postgis.extension`) requires it of the database, and the migrator
+ * creates it first. For any other extension, use `Extension.make(name)`.
  */
 import * as Extension from "./Extension.ts";
+import * as Postgis from "./Postgis.ts";
 
 // PostGIS
 
-/** PostGIS: `geometry` and `geography` types, spatial functions and GiST support. */
-export const postgis: Extension.Extension<"postgis"> = Extension.make("postgis");
-/** PostGIS topology types and functions. Needs `postgis`. */
+/** PostGIS topology types and functions. Needs `Postgis.extension`. */
 export const postgisTopology: Extension.Extension<"postgis_topology", "postgis"> = Extension.make(
   "postgis_topology",
-  { requires: [postgis] },
+  { requires: [Postgis.extension] },
 );
-/** PostGIS raster support. Needs `postgis`. */
+/** PostGIS raster support. Needs `Postgis.extension`. */
 export const postgisRaster: Extension.Extension<"postgis_raster", "postgis"> = Extension.make(
   "postgis_raster",
-  { requires: [postgis] },
+  { requires: [Postgis.extension] },
 );
 
 // Search and similarity

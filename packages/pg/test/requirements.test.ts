@@ -13,7 +13,7 @@ const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
     effect.pipe(Effect.provide(PgliteClient.layer({ extensions: { citext, pg_trgm } }))),
   );
 
-const postgis = Extensions.postgis;
+const postgis = Postgis.extension;
 const ci = Extensions.citext;
 const trgm = Extensions.pgTrgm;
 const pgvector = Extensions.vector;

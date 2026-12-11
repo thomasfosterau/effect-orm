@@ -6,16 +6,16 @@
 import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";
 import { asc, Database, Table } from "@thomasfosterau/effect-orm";
-import { Column, Extensions, Postgis } from "@thomasfosterau/effect-orm-pg";
+import { Column, Postgis } from "@thomasfosterau/effect-orm-pg";
 import { type Harness, rawQuery, setup, test } from "../harness.ts";
 
 export const postgresPostgis = (h: Harness) => {
   // Installed once in `public`, which every test schema has on its search_path.
-  const postgis = Extensions.postgis.with({ schema: "public" });
+  const postgis = Postgis.extension.with({ schema: "public" });
   const places = Table.make("places", {
     id: Column.integer().autoIncrement(),
     name: Column.text(),
-    at: Postgis.point(4326),
+    at: postgis.point(4326),
   });
   const app = Database.make("geo", postgis, places);
 
@@ -39,7 +39,7 @@ export const postgresPostgis = (h: Harness) => {
         const near = yield* db
           .select({ name: places.name, at: places.at })
           .from(places)
-          .where(Postgis.dwithin(places.at, { x: 151.2093, y: -33.8688 }, 0.5))
+          .where(postgis.dwithin(places.at, { x: 151.2093, y: -33.8688 }, 0.5))
           .orderBy(asc(places.name));
         expect(near).toEqual([
           { name: "Parramatta", at: { x: 151.0011, y: -33.815 } },

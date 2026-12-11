@@ -21,11 +21,11 @@ describe("Extensions", () => {
     expectTypeOf(Extensions.uuidOssp.name).toEqualTypeOf<"uuid-ossp">();
     expect(Extensions.uuidOssp.name).toBe("uuid-ossp");
     expectTypeOf(Extensions.vector).toEqualTypeOf<Extension.Extension<"vector">>();
-    expect(Postgis.extension).toBe(Extensions.postgis);
+    expectTypeOf(Postgis.extension.name).toEqualTypeOf<"postgis">();
   });
 
   it("require what they depend on of the database", () => {
-    Database.make("app", Extensions.postgis, Extensions.postgisTopology);
+    Database.make("app", Postgis.extension, Extensions.postgisTopology);
     // @ts-expect-error: postgis_topology needs postgis
     Database.make("app", Extensions.postgisTopology);
     // @ts-expect-error: earthdistance needs cube
@@ -41,6 +41,24 @@ describe("Extensions", () => {
     expect(moved.name).toBe("earthdistance");
     expect(moved.requires).toEqual([Extensions.cube]);
     expect(Extensions.earthdistance.requires).toEqual([Extensions.cube]);
+  });
+
+  it("carry their column types and functions as members", () => {
+    expect(Postgis.extension.point).toBe(Postgis.point);
+    expect(Postgis.extension.dwithin).toBe(Postgis.dwithin);
+    const moved = Postgis.extension.with({ schema: "extensions" });
+    expectTypeOf(moved).toEqualTypeOf<typeof Postgis.extension>();
+    expect(moved.dwithin).toBe(Postgis.dwithin);
+    // A column of the moved extension depends on it, not on the original.
+    const places = Table.make("places", { at: moved.point(4326) });
+    expect(Table.meta(places).columns.at.config.dependsOn).toEqual([moved]);
+    expectTypeOf<Table.Requirements<typeof places>>().toEqualTypeOf<"postgis">();
+
+    const mine = Extension.make("mine", {
+      members: (extension) => ({ thing: () => extension.type("thing", Schema.String) }),
+    });
+    expectTypeOf(mine.thing).toBeFunction();
+    expect(mine.with({ version: "2" }).thing).toBeTypeOf("function");
   });
 
   it("are created after, and dropped before, what they depend on", () =>
