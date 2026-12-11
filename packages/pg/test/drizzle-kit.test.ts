@@ -231,12 +231,12 @@ describe("DrizzleKit.compare", () => {
     );
     expect(result.differences).toEqual([
       "column users.nickname: declared character varying(20) not null, but the database has character varying(20)",
+      "check users.users_name_check: in the database (as is), but not declared",
       "enum mood: declared, but not in the database",
     ]);
     expect(result.unchecked).toEqual([
       "table core.audit: only the public schema is compared",
       "column users.search: generated column",
-      "check users_name_check on users",
       "index users_search_idx: method, operator class, order or storage options",
     ]);
   });

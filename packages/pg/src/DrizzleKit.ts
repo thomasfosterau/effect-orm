@@ -261,6 +261,8 @@ interface Facts {
   readonly enums: Map<string, string>;
   readonly views: Set<string>;
   readonly extensions: Map<string, string>;
+  /** Names of CHECK constraints, whose expressions are not compared. */
+  readonly checks: Set<string>;
 }
 
 const emptyFacts = (): Facts => ({
@@ -270,7 +272,20 @@ const emptyFacts = (): Facts => ({
   enums: new Map(),
   views: new Set(),
   extensions: new Map(),
+  checks: new Set(),
 });
+
+/** A foreign key's target and actions, with `NO ACTION` (the default) left out. */
+const foreignKeyFact = (
+  table: string,
+  columns: ReadonlyArray<string>,
+  onDelete: string | undefined,
+  onUpdate: string | undefined,
+) => {
+  const action = (on: string, a: string | undefined) =>
+    a === undefined || a.toLowerCase() === "no action" ? "" : ` on ${on} ${a.toLowerCase()}`;
+  return `${table}${cols(columns)}${action("delete", onDelete)}${action("update", onUpdate)}`;
+};
 
 const columnFact = (type: string, notNull: boolean, def: string | undefined, identity: boolean) =>
   `${normalizeType(type)}${notNull ? " not null" : ""}${def === undefined ? "" : ` default ${normalizeDefault(def)}`}${identity ? " identity" : ""}`;
@@ -293,11 +308,39 @@ const declaredFacts = (snapshot: Snapshot.Snapshot, unchecked: Array<string>): F
           if (c.references) {
             f.constraints.set(
               `foreign key ${o.name}${cols([c.name])}`,
-              `${c.references.table}${cols([c.references.column])}`,
+              foreignKeyFact(
+                c.references.table,
+                [c.references.column],
+                c.references.onDelete,
+                c.references.onUpdate,
+              ),
             );
           }
         }
         if (pk.length > 0) f.constraints.set(`primary key ${o.name}`, cols(pk));
+        for (const k of t.definition.constraints ?? []) {
+          switch (k.type) {
+            case "primaryKey":
+              f.constraints.set(`primary key ${o.name}`, cols(k.columns));
+              break;
+            case "unique":
+              f.constraints.set(
+                `unique ${o.name}${cols(k.columns)}`,
+                k.nullsNotDistinct ? "nulls not distinct" : "",
+              );
+              break;
+            case "foreignKey":
+              f.constraints.set(
+                `foreign key ${o.name}${cols(k.columns)}`,
+                foreignKeyFact(k.references.table, k.references.columns, k.onDelete, k.onUpdate),
+              );
+              break;
+            case "check":
+              f.constraints.set(`check ${o.name}.${k.name}`, "");
+              f.checks.add(k.name);
+              break;
+          }
+        }
         f.tables.set(o.name, columns);
         break;
       }
@@ -381,24 +424,27 @@ const stateFacts = (state: State, unchecked: Array<string>): Facts => {
   }
   for (const u of of("uniques")) {
     if (!ownTable(u)) continue;
-    f.constraints.set(`unique ${String(u.table)}${cols(u.columns as Array<string>)}`, "");
-    if (u.nullsNotDistinct) unchecked.push(`unique ${String(u.name)}: NULLS NOT DISTINCT`);
+    f.constraints.set(
+      `unique ${String(u.table)}${cols(u.columns as Array<string>)}`,
+      u.nullsNotDistinct === true ? "nulls not distinct" : "",
+    );
   }
   for (const fk of of("fks")) {
     if (!ownTable(fk)) continue;
     f.constraints.set(
       `foreign key ${String(fk.table)}${cols(fk.columns as Array<string>)}`,
-      `${fk.schemaTo === "public" ? "" : `${String(fk.schemaTo)}.`}${String(fk.tableTo)}${cols(fk.columnsTo as Array<string>)}`,
+      foreignKeyFact(
+        `${fk.schemaTo === "public" ? "" : `${String(fk.schemaTo)}.`}${String(fk.tableTo)}`,
+        fk.columnsTo as Array<string>,
+        typeof fk.onDelete === "string" ? fk.onDelete : undefined,
+        typeof fk.onUpdate === "string" ? fk.onUpdate : undefined,
+      ),
     );
-    for (const action of ["onDelete", "onUpdate"] as const) {
-      const a = fk[action];
-      if (typeof a === "string" && a !== "NO ACTION") {
-        unchecked.push(`foreign key ${String(fk.name)}: ${action} ${a}`);
-      }
-    }
   }
   for (const c of of("checks")) {
-    if (ownTable(c)) unchecked.push(`check ${String(c.name)} on ${String(c.table)}`);
+    if (!ownTable(c)) continue;
+    f.constraints.set(`check ${String(c.table)}.${String(c.name)}`, "");
+    f.checks.add(c.name as string);
   }
   for (const i of of("indexes")) {
     if (!ownTable(i)) continue;
@@ -492,7 +538,7 @@ export const compare = (declared: Snapshot.Snapshot, state: State): Comparison =
     if (!sc || !dc) oneSided.add(name);
   }
   compareMaps("", d.constraints, s.constraints, differences, (k) =>
-    oneSided.has(/^(?:primary key|unique|foreign key) ([^(]+)/.exec(k)?.[1] ?? ""),
+    oneSided.has(/^(?:primary key|unique|foreign key|check) ([^(.]+)/.exec(k)?.[1] ?? ""),
   );
   compareMaps("index ", d.indexes, s.indexes, differences, (_, v) =>
     oneSided.has(/^(?:unique )?on (\S+)/.exec(v)?.[1] ?? ""),
@@ -514,6 +560,9 @@ export const compare = (declared: Snapshot.Snapshot, state: State): Comparison =
       unchecked.push(`extension ${name}: drizzle-kit does not track it, so check it exists`);
     }
   }
+  const checks = [...d.checks].filter((name) => s.checks.has(name));
+  if (checks.length > 0)
+    unchecked.push(`checks (${checks.join(", ")}): expressions are not compared`);
   if (d.views.size > 0)
     unchecked.push(`views (${[...d.views].join(", ")}): bodies are not compared`);
   return { differences, unchecked };
