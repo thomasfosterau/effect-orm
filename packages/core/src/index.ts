@@ -1,5 +1,6 @@
 export * as Client from "./Client.ts";
 export * as Column from "./Column.ts";
+export * as Constraint from "./Constraint.ts";
 export * as Database from "./Database.ts";
 export * as Dialect from "./Dialect.ts";
 export * as Expr from "./Expr.ts";
@@ -24,8 +25,10 @@ export {
   countDistinct,
   desc,
   eq,
+  exists,
   gt,
   gte,
+  ilike,
   inArray,
   isNotNull,
   isNull,
@@ -36,7 +39,13 @@ export {
   min,
   ne,
   not,
+  notBetween,
+  notExists,
+  notIlike,
+  notInArray,
+  notLike,
   or,
+  scalar,
   sql,
   sum,
 } from "./Expr.ts";
