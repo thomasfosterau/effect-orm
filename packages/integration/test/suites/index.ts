@@ -26,6 +26,7 @@ import { transactions } from "./transactions.ts";
 import { tracing } from "./tracing.ts";
 import { types } from "./types.ts";
 import { views } from "./views.ts";
+import { windows } from "./windows.ts";
 
 /** Every shared suite. Each one is a function of the harness it runs against. */
 export const suites: ReadonlyArray<(h: Harness) => void> = [
@@ -38,6 +39,7 @@ export const suites: ReadonlyArray<(h: Harness) => void> = [
   ctes,
   locking,
   aggregates,
+  windows,
   expressions,
   functions,
   dialectFunctions,

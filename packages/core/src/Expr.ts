@@ -844,35 +844,200 @@ export const cast = <T, L extends string, U>(
 // Aggregates
 // ---------------------------------------------------------------------------
 
-const aggregate = <T, Tables extends string>(node: Node, schema: AnyCodec): Aggregate<T, Tables> =>
-  make<T, Tables>(node, schema, false) as Aggregate<T, Tables>;
+// ---------------------------------------------------------------------------
+// Windows
+// ---------------------------------------------------------------------------
 
-export function count(): Aggregate<number>;
-export function count<L extends string>(e: Expr<unknown, L>): Aggregate<number, L>;
-export function count(e?: AnyExpr): Aggregate<number, string> {
+/**
+ * The marker a window function's result carries among its tables: a query
+ * accepts it in its selection and ORDER BY only, so a window function in
+ * WHERE, GROUP BY, HAVING, a join condition or RETURNING is a type error.
+ */
+export type WindowMarker = "(window function)";
+
+/** A frame boundary. Offsets are whole numbers of rows (or groups, or of the ORDER BY value for `range`). */
+export type FrameBound =
+  | "unboundedPreceding"
+  | "currentRow"
+  | "unboundedFollowing"
+  | { readonly preceding: number }
+  | { readonly following: number };
+
+/**
+ * A window frame: the rows of the partition the function sees, from `start`
+ * to `end` (the current row by default), counted in rows, peer groups, or
+ * by the ORDER BY value.
+ *
+ *     { rows: ["unboundedPreceding", "currentRow"] }   // running total
+ *     { rows: [{ preceding: 2 }, { following: 2 }] }   // moving window of 5
+ */
+export type Frame =
+  | { readonly rows: readonly [start: FrameBound, end?: FrameBound] }
+  | { readonly range: readonly [start: FrameBound, end?: FrameBound] }
+  | { readonly groups: readonly [start: FrameBound, end?: FrameBound] };
+
+/** `OVER (PARTITION BY ... ORDER BY ... frame)`. Every part is optional. */
+export interface WindowSpec<L extends string = never> {
+  readonly partitionBy?: ReadonlyArray<Expr<unknown, L>> | undefined;
+  readonly orderBy?: ReadonlyArray<OrderTerm<L> | Expr<unknown, L>> | undefined;
+  readonly frame?: Frame | undefined;
+}
+
+/** A window's own expressions can't be window functions. */
+type NoNestedWindow<L extends string> = [Extract<L, WindowMarker>] extends [never]
+  ? unknown
+  : { readonly "A window function can't be used in a window's PARTITION BY or ORDER BY": never };
+
+/**
+ * Applies a window: `.over({ partitionBy, orderBy, frame })`. The result is
+ * `NoInfer`, so that inside `select({...})` the window's tables are inferred
+ * from `spec`, not from the selection's expected type. A ranking function or
+ * an aggregate is never NULL because of an outer join, like an aggregate.
+ */
+export type Over<T, Tables extends string> = <L extends string = never>(
+  spec?: WindowSpec<L> & NoNestedWindow<L>,
+) => NoInfer<Aggregate<T, Tables | L | WindowMarker>>;
+
+/** `.over(...)` of a function returning a row's value (`lag`, `nthValue`...). */
+export type ValueOver<T, Tables extends string> = <L extends string = never>(
+  spec?: WindowSpec<L> & NoNestedWindow<L>,
+) => NoInfer<Expr<T, Tables | L | WindowMarker>>;
+
+/**
+ * `.over(...)` of `firstValue` and `lastValue`: the default frame always
+ * holds the current row, but an explicit `frame` may be empty, giving NULL.
+ */
+export interface FrameValueOver<T, Tables extends string> {
+  <L extends string = never>(
+    spec?: WindowSpec<L> & { readonly frame?: undefined } & NoNestedWindow<L>,
+  ): NoInfer<Expr<T, Tables | L | WindowMarker>>;
+  <L extends string = never>(
+    spec: WindowSpec<L> & NoNestedWindow<L>,
+  ): NoInfer<Expr<T | null, Tables | L | WindowMarker>>;
+}
+
+/** An aggregate that can also be a window function: `sum(x).over({ ... })`. */
+export interface Windowable<out T, out Tables extends string = never> extends Aggregate<T, Tables> {
+  readonly over: Over<T, Tables>;
+}
+
+const frameBound = (b: FrameBound): string => {
+  if (typeof b === "string")
+    return b === "unboundedPreceding"
+      ? "UNBOUNDED PRECEDING"
+      : b === "unboundedFollowing"
+        ? "UNBOUNDED FOLLOWING"
+        : "CURRENT ROW";
+  const n = "preceding" in b ? b.preceding : b.following;
+  if (!Number.isSafeInteger(n) || n < 0)
+    throw new Error(`A frame offset must be a whole number of at least 0, not ${n}`);
+  return `${n} ${"preceding" in b ? "PRECEDING" : "FOLLOWING"}`;
+};
+
+const frameSql = (frame: Frame): string => {
+  const [unit, [start, end]] =
+    "rows" in frame
+      ? (["ROWS", frame.rows] as const)
+      : "range" in frame
+        ? (["RANGE", frame.range] as const)
+        : (["GROUPS", frame.groups] as const);
+  return `${unit} BETWEEN ${frameBound(start)} AND ${frameBound(end ?? "currentRow")}`;
+};
+
+const orderNode = (o: OrderTerm<string> | AnyExpr): Node =>
+  "_tag" in o && o._tag === "OrderTerm"
+    ? raw(o.expr.node, orderSuffix(o))
+    : raw((o as AnyExpr).node);
+
+const joinNodes = (nodes: ReadonlyArray<Node>): Array<string | Node> =>
+  nodes.flatMap((n, i) => (i === 0 ? [n] : [", ", n]));
+
+/** `fn OVER (...)`. */
+export const overNode = (fn: Node, spec: WindowSpec<string> = {}): Node => {
+  const parts: Array<string | Node> = [];
+  const gap = () => (parts.length ? [" "] : []);
+  if (spec.partitionBy?.length)
+    parts.push("PARTITION BY ", ...joinNodes(spec.partitionBy.map((e) => e.node)));
+  if (spec.orderBy?.length)
+    parts.push(...gap(), "ORDER BY ", ...joinNodes(spec.orderBy.map(orderNode)));
+  if (spec.frame) parts.push(...gap(), frameSql(spec.frame));
+  return raw(fn, " OVER (", ...parts, ")");
+};
+
+/** A function that is only valid with a window: `rowNumber().over({ ... })`. */
+export interface WindowFunction<out T, out Tables extends string = never> {
+  readonly over: Over<T, Tables>;
+}
+
+/** A window function returning a row's value: `lag(e).over({ ... })`. */
+export interface ValueWindowFunction<out T, out Tables extends string = never> {
+  readonly over: ValueOver<T, Tables>;
+}
+
+/** `firstValue(e)` or `lastValue(e)`, before its window. */
+export interface FrameValueWindowFunction<out T, out Tables extends string = never> {
+  readonly over: FrameValueOver<T, Tables>;
+}
+
+/**
+ * @internal A window function over `node`: its result decodes with
+ * `schema`, and becomes NULL with an outer-joined table when `propagatesNull`.
+ * `selectNode` is the same call over its argument's `selectNode` (a `jsonb`
+ * argument is selected as text), when that differs.
+ */
+export const windowFunction = <T, Tables extends string>(
+  node: Node,
+  schema: AnyCodec,
+  propagatesNull = false,
+  selectNode?: Node,
+): { readonly over: (spec?: WindowSpec<string>) => Expr<T, Tables> } => ({
+  over: (spec) => ({
+    ...make<T, Tables>(overNode(node, spec), schema, propagatesNull),
+    selectNode: selectNode && overNode(selectNode, spec),
+  }),
+});
+
+const aggregate = <T, Tables extends string>(
+  node: Node,
+  schema: AnyCodec,
+): Windowable<T, Tables> => ({
+  ...(make<T, Tables>(node, schema, false) as Aggregate<T, Tables>),
+  over: ((spec?: WindowSpec<string>) =>
+    make(overNode(node, spec), schema, false)) as unknown as Over<T, Tables>,
+});
+
+/** A DISTINCT aggregate: neither dialect has it as a window function. */
+const distinctAggregate = <T, Tables extends string>(
+  node: Node,
+  schema: AnyCodec,
+): Aggregate<T, Tables> => make<T, Tables>(node, schema, false) as Aggregate<T, Tables>;
+
+export function count(): Windowable<number>;
+export function count<L extends string>(e: Expr<unknown, L>): Windowable<number, L>;
+export function count(e?: AnyExpr): Windowable<number, string> {
   return aggregate(e ? raw("count(", e.node, ")") : raw("count(*)"), SqlNumber);
 }
 
 export const countDistinct = <L extends string>(e: Expr<unknown, L>): Aggregate<number, L> =>
-  aggregate(raw("count(DISTINCT ", e.node, ")"), SqlNumber);
+  distinctAggregate(raw("count(DISTINCT ", e.node, ")"), SqlNumber);
 
 /** `sum`, `avg`, `min`, `max` are `null` over an empty set. */
-export const sum = <L extends string>(e: Expr<number | null, L>): Aggregate<number | null, L> =>
+export const sum = <L extends string>(e: Expr<number | null, L>): Windowable<number | null, L> =>
   aggregate(raw("sum(", e.node, ")"), Schema.NullOr(SqlNumber));
-export const avg = <L extends string>(e: Expr<number | null, L>): Aggregate<number | null, L> =>
+export const avg = <L extends string>(e: Expr<number | null, L>): Windowable<number | null, L> =>
   aggregate(raw("avg(", e.node, ")"), Schema.NullOr(SqlNumber));
-export const min = <T, L extends string>(e: Expr<T, L>): Aggregate<T | null, L> =>
+export const min = <T, L extends string>(e: Expr<T, L>): Windowable<T | null, L> =>
   aggregate(raw("min(", e.node, ")"), Schema.NullOr(e.schema));
-export const max = <T, L extends string>(e: Expr<T, L>): Aggregate<T | null, L> =>
+export const max = <T, L extends string>(e: Expr<T, L>): Windowable<T | null, L> =>
   aggregate(raw("max(", e.node, ")"), Schema.NullOr(e.schema));
 export const sumDistinct = <L extends string>(
   e: Expr<number | null, L>,
 ): Aggregate<number | null, L> =>
-  aggregate(raw("sum(DISTINCT ", e.node, ")"), Schema.NullOr(SqlNumber));
+  distinctAggregate(raw("sum(DISTINCT ", e.node, ")"), Schema.NullOr(SqlNumber));
 export const avgDistinct = <L extends string>(
   e: Expr<number | null, L>,
 ): Aggregate<number | null, L> =>
-  aggregate(raw("avg(DISTINCT ", e.node, ")"), Schema.NullOr(SqlNumber));
+  distinctAggregate(raw("avg(DISTINCT ", e.node, ")"), Schema.NullOr(SqlNumber));
 
 // ---------------------------------------------------------------------------
 // Ordering

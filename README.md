@@ -812,6 +812,29 @@ db.select()
   .where(inArray(files.folderId, db.select({ id: subtree.id }).from(subtree)));
 ```
 
+Window functions compute over the rows around each one without grouping them: `rowNumber`, `rank`, `denseRank`, `percentRank`, `cumeDist`, `ntile`, `lag`, `lead`, `firstValue`, `lastValue` and `nthValue`, plus `count`, `sum`, `avg`, `min` and `max`, each with `.over({ partitionBy, orderBy, frame })`. Every part of the window is optional. A window function goes in the selection or `orderBy`; filtering on one takes a subquery.
+
+```ts
+const byAuthor = { partitionBy: [posts.authorId], orderBy: [desc(posts.views)] };
+const ranked = db
+  .select({
+    title: posts.title,
+    r: rowNumber().over(byAuthor),
+    prev: lag(posts.views).over(byAuthor), // number | null; lag(e, 1, 0) is number
+    running: sum(posts.views).over({
+      orderBy: [posts.id],
+      frame: { rows: ["unboundedPreceding"] },
+    }),
+    moving: avg(posts.views).over({
+      orderBy: [posts.id],
+      frame: { rows: [{ preceding: 1 }, { following: 1 }] }, // also range, groups
+    }),
+  })
+  .from(posts)
+  .as("ranked");
+db.select({ title: ranked.title }).from(ranked).where(eq(ranked.r, 1)); // top post per author
+```
+
 Selects combine with `union`, `unionAll`, `intersect` and `except` (methods or functions, left to right, fields matched by name), and the result is a query and a subquery in turn. A correlated subquery in a join needs a lateral join (Postgres):
 
 ```ts
@@ -944,6 +967,7 @@ All of these are asserted in `packages/sqlite/test/types.test.ts`, either with `
 - **No accidental full-table writes.** `update().set()` and `deleteFrom()` aren't runnable until you call `.where(...)` or `.all()`.
 - **Databases.** A client only accepts tables its databases declare, a query can't join across databases, and a table declared in two databases must be addressed through `db.<name>`.
 - **CTEs.** A CTE's columns are typed under its name and usable only where it is in FROM; `db.with` takes only uncorrelated subqueries with distinct names; `Query.recursive`'s `self` has the base's columns and its step must select the same fields with the same types. A CTE keeps its tables' dialect. See `cte-types.test.ts`.
+- **Window functions.** A window function's result is typed (`lag` and `lead` are nullable unless given a default of the same type) and it can't be used in `where`, `groupBy`, `having` or a join condition. The window's own columns must be in the query. DISTINCT aggregates have no `.over`. See `window-types.test.ts`.
 - **Dialects.** A table knows its dialect from its column types (`Pg.Column.*` or `Sqlite.Column.*`). Postgres-only syntax (`Search`, `Postgis`, typed functions, array operators, `selectDistinctOn`, lateral joins, row locks, `intersectAll`/`exceptAll`) is rejected in a query over SQLite tables, and SQLite-only syntax (`Sqlite.Json` and the extension modules: `Fts5`, `Rtree`, `Geopoly`, `SqliteVec`, `Sqlean`, `MathFunctions`...) in one over Postgres tables. Virtual tables are SQLite's. A misplaced expression in `where`, `set` or an index fails where it is written; in a selection or a clause, the query requires `TableNotInQuery<"(Postgres only)">` and can't be run. A table of only core columns is portable and accepts standard SQL alone; a query that joins it to a Postgres table accepts Postgres syntax. See `dialect-types.test.ts`.
 - **Views.** A view's columns are typed from its query, including nullability from left joins. A view whose selection reads a table that isn't in its query is rejected, and views can't be written to.
 

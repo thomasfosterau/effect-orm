@@ -97,3 +97,27 @@ export {
   trunc,
   upper,
 } from "./Functions.ts";
+// Window functions: each takes its window with `.over(...)`, as aggregates can.
+export {
+  cumeDist,
+  denseRank,
+  firstValue,
+  lag,
+  lastValue,
+  lead,
+  nthValue,
+  ntile,
+  percentRank,
+  rank,
+  rowNumber,
+} from "./Window.ts";
+export type {
+  Frame,
+  FrameBound,
+  FrameValueWindowFunction,
+  ValueWindowFunction,
+  WindowFunction,
+  WindowMarker,
+  WindowSpec,
+  Windowable,
+} from "./Expr.ts";
