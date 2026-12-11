@@ -1,12 +1,14 @@
 /**
  * Errors: constraint violations surface as typed `SqlError`s, encode and
  * decode failures as `EncodeError` / `DecodeError`, missing rows as
- * `NotFoundError`. A failed statement leaves the data as it was.
+ * `Cause.NoSuchElementError`. A failed statement leaves the data as it was.
  */
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { describe, expect } from "vite-plus/test";
-import { count, eq, sql } from "@thomasfosterau/effect-orm";
+import { count, DecodeError, EncodeError, eq, sql } from "@thomasfosterau/effect-orm";
 import { failure, type Harness } from "../harness.ts";
 import { fixture } from "../schema.ts";
 
@@ -91,13 +93,48 @@ export const errors = (h: Harness) => {
       }),
     );
 
-    seeded("one() on no rows is a NotFoundError carrying the SQL", (db, s) =>
+    seeded("one() on no rows is a NoSuchElementError naming the SQL", (db, s) =>
+      Effect.gen(function* () {
+        const none = db.select().from(s.users).where(eq(s.users.email, "nobody@x")).one();
+        const err = yield* failure(none);
+        expect(err._tag).toBe("NoSuchElementError");
+        expect(Cause.isNoSuchElementError(err)).toBe(true);
+        expect(err.message).toMatch(/LIMIT/);
+        // Handlers written for effect/sql's SqlSchema.findOne catch it too.
+        expect(yield* Effect.option(none.pipe(Effect.catchNoSuchElement))).toEqual(
+          Option.some(Option.none()),
+        );
+      }),
+    );
+
+    test("EncodeError survives a round trip through its schema", (db, s) =>
       Effect.gen(function* () {
         const err = yield* failure(
-          db.select().from(s.users).where(eq(s.users.email, "nobody@x")).one(),
+          db.insert(s.users).values({ name: "Ada", email: "a@x", age: 1.5 }),
         );
-        expect(err._tag).toBe("NotFoundError");
-        if (err._tag === "NotFoundError") expect(err.sql).toMatch(/LIMIT/);
+        if (err._tag !== "EncodeError") return expect.fail(`expected EncodeError, got ${err._tag}`);
+        const json = Schema.encodeSync(Schema.toCodecJson(EncodeError))(err);
+        const back = Schema.decodeUnknownSync(Schema.toCodecJson(EncodeError))(
+          JSON.parse(JSON.stringify(json)),
+        );
+        expect(back).toBeInstanceOf(EncodeError);
+        expect(back.sql).toBe(err.sql);
+        expect(back.message).toBe(err.message);
+      }));
+
+    seeded("DecodeError survives a round trip through its schema", (db, s) =>
+      Effect.gen(function* () {
+        const err = yield* failure(
+          db.select({ n: sql`${s.users.name}`.as(Schema.Number) }).from(s.users),
+        );
+        if (err._tag !== "DecodeError") return expect.fail(`expected DecodeError, got ${err._tag}`);
+        const json = Schema.encodeSync(Schema.toCodecJson(DecodeError))(err);
+        const back = Schema.decodeUnknownSync(Schema.toCodecJson(DecodeError))(
+          JSON.parse(JSON.stringify(json)),
+        );
+        expect(back).toBeInstanceOf(DecodeError);
+        expect(back.sql).toBe(err.sql);
+        expect(back.message).toBe(err.message);
       }),
     );
 

@@ -3,6 +3,7 @@
  * the test runner picks the file up. Every `@ts-expect-error` is an
  * assertion that a mistake is rejected at compile time.
  */
+import type * as Cause from "effect/Cause";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
@@ -20,7 +21,6 @@ import {
   eq,
   gt,
   isNull,
-  type NotFoundError,
   sql,
   sum,
   Table,
@@ -189,7 +189,7 @@ export const typeTests = () => {
     Option.Option<Table.Select<typeof users>>
   >();
   expectTypeOf<Failure<ReturnType<typeof allUsers.one>>>().toEqualTypeOf<
-    SqlError | EncodeError | DecodeError | NotFoundError
+    SqlError | EncodeError | DecodeError | Cause.NoSuchElementError
   >();
 
   // --- insert ----------------------------------------------------------------
