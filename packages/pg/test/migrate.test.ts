@@ -13,7 +13,7 @@ import {
   Table,
   View,
 } from "@thomasfosterau/effect-orm";
-import { Column, Function, Migrator, Trigger, Type } from "../src/index.ts";
+import { Catalog, Column, Function, Migrator, Trigger, Type } from "../src/index.ts";
 import {
   app,
   email,
@@ -219,7 +219,7 @@ END`,
           expect.stringMatching(/^CREATE VIEW "happy_people"/),
         ]);
         const db2 = yield* Client.make(redeclare({ people: people2, happyPeople: view2 }));
-        expect(yield* db2.select().from(view2)).toEqual([{ id: 1, name: "Ada", age: 36 }]);
+        expect(yield* db2.select().from(view2)).toEqual([{ id: 1, name: "Ada", age: 36n }]);
       }),
     ));
 
@@ -238,6 +238,31 @@ END`,
           `ALTER DOMAIN "email" ADD CONSTRAINT "email_check" CHECK (VALUE LIKE '%@%')`,
         ]);
         void email;
+      }),
+    ));
+
+  it("baselines a database another tool migrated, so the next plan is empty", () =>
+    run(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        // As another tool would have left it: the statements, but no state.
+        const first = yield* Migrator.plan(app);
+        for (const statement of first.statements) yield* sql.unsafe(statement);
+
+        const baselined = yield* Migrator.baseline(app);
+        expect(baselined.recorded).toBe(true);
+        expect((yield* Migrator.plan(app)).statements).toEqual([]);
+        expect((yield* Migrator.history(app)).map((h) => h.statements)).toEqual([[]]);
+
+        expect((yield* Migrator.baseline(app)).recorded).toBe(false);
+
+        const people2 = Table.make("people", {
+          ...peopleColumns(),
+          nickname: Column.text().nullable(),
+        });
+        const refused = yield* Effect.flip(Migrator.baseline(redeclare({ people: people2 })));
+        expect(refused._tag).toBe("BaselineError");
+        expect(refused.message).toContain("add column people.nickname");
       }),
     ));
 });
@@ -270,3 +295,27 @@ function redeclare(overrides: Record<string, object>) {
     ...overrides,
   } as typeof app.objects);
 }
+
+describe("Catalog.verify", () => {
+  it("finds no drift after apply, and reports changes made behind the migrator's back", () =>
+    run(
+      Effect.gen(function* () {
+        yield* Migrator.apply(app);
+        const clean = yield* Catalog.verify(app);
+        expect(clean.differences).toEqual([]);
+
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql.unsafe(`ALTER TABLE "people" ADD COLUMN "nickname" text`);
+        yield* sql.unsafe(`ALTER TABLE "people" ALTER COLUMN "name" DROP NOT NULL`);
+        yield* sql.unsafe(`DROP INDEX "notes_person_idx"`);
+        yield* sql.unsafe(`CREATE INDEX "people_age_idx" ON "people" ("age" DESC)`);
+        const drifted = yield* Catalog.verify(app);
+        expect(drifted.differences).toEqual([
+          "column people.name: declared text not null, but the database has text",
+          "column people.nickname: in the database (text), but not declared",
+          "index notes_person_idx: declared, but not in the database",
+          "index people_age_idx: in the database (on people age desc), but not declared",
+        ]);
+      }),
+    ));
+});

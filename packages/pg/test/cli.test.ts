@@ -1,0 +1,42 @@
+import { NodeServices } from "@effect/platform-node";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import { describe, expect, it } from "vite-plus/test";
+import { run } from "@thomasfosterau/effect-orm/Cli";
+
+const config = new URL("./fixtures/effect-orm.config.ts", import.meta.url).pathname;
+
+const cli = (...args: Array<string>) =>
+  run([...args, "--config", config]).pipe(Effect.provide(NodeServices.layer));
+
+describe("effect-orm command", () => {
+  it("generates, checks, applies and verifies through the config", () =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "effect-orm-cli-" });
+        // The config reads these once, when it is first imported.
+        process.env.EFFECT_ORM_TEST_OUT = `${dir}/migrations`;
+        process.env.EFFECT_ORM_TEST_DB = `${dir}/db`;
+
+        const unmigrated = yield* Effect.flip(cli("check"));
+        expect(unmigrated._tag).toBe("UserError");
+        expect(unmigrated.message).toContain("the declaration has changes without a migration");
+        const unknown = yield* Effect.flip(cli("check", "--database", "other"));
+        expect(unknown.message).toContain(`declares no database named "other"`);
+
+        yield* cli("generate");
+        expect(yield* fs.readDirectory(`${dir}/migrations`)).toHaveLength(1);
+        yield* cli("check");
+        yield* cli("generate", "--custom", "seed");
+        expect(yield* fs.readDirectory(`${dir}/migrations`)).toHaveLength(2);
+        yield* cli("check");
+
+        const unconnected = yield* Effect.flip(cli("verify"));
+        expect(unconnected.message).toContain("table users: declared, but not in the database");
+        yield* cli("apply");
+        yield* cli("verify");
+        yield* cli("plan");
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    ));
+});

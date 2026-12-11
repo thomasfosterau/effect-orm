@@ -23,6 +23,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
+import * as Client from "./Client.ts";
 import type * as Database from "./Database.ts";
 import { type Dialect, quoteQualified } from "./Dialect.ts";
 import * as Snapshot from "./Snapshot.ts";
@@ -129,9 +130,21 @@ export interface Plan {
   readonly changes: ReadonlyArray<Snapshot.Change>;
   /** Unchanged objects that are dropped and recreated because something they depend on changed. */
   readonly recreated: ReadonlyArray<string>;
+  /** Every statement, in order. A version step runs between its `expand` and `contract`. */
   readonly statements: ReadonlyArray<string>;
+  /** The version steps (`Database.add`) the database has yet to run, in order. */
+  readonly steps: ReadonlyArray<PlanStep>;
   /** True when the plan drops tables or columns. */
   readonly destructive: boolean;
+}
+
+export interface PlanStep {
+  /** The step's position in the version chain, from 1. */
+  readonly step: number;
+  /** The statements that run before the step: what the next version adds. */
+  readonly expand: ReadonlyArray<string>;
+  /** The statements that run after it: what the next version drops or changes. */
+  readonly contract: ReadonlyArray<string>;
 }
 
 /** Render a diff. Throws `UnsupportedChangeError`. */
@@ -254,12 +267,33 @@ export class ForeignKeyError extends Data.TaggedError("ForeignKeyError")<{
   readonly violations: ReadonlyArray<unknown>;
 }> {}
 
+/** `baseline` found migration state that differs from the declaration. Nothing was recorded. */
+export class BaselineError extends Data.TaggedError("BaselineError")<{
+  readonly database: string;
+  readonly changes: ReadonlyArray<Snapshot.Change>;
+}> {
+  override get message() {
+    return `"${this.database}" already has migration state, and it differs from the declaration: ${this.changes.map(Snapshot.describe).join(", ")}. Migrate it with apply instead.`;
+  }
+}
+
+/** The recorded state fits no version of the database's chain. Nothing was applied. */
+export class ChainStateError extends Data.TaggedError("ChainStateError")<{
+  readonly database: string;
+  readonly reason: string;
+}> {
+  override get message() {
+    return `"${this.database}": ${this.reason}`;
+  }
+}
+
 export type MigrationError =
   | SqlError
   | DestructiveMigrationError
   | StateError
   | ForeignKeyError
-  | UnsupportedChangeError;
+  | UnsupportedChangeError
+  | ChainStateError;
 
 // ---------------------------------------------------------------------------
 // Migrators
@@ -280,12 +314,38 @@ export interface Migrator {
   /** What `apply` would do, without changing anything (besides creating the state table). */
   readonly plan: (
     database: Database.AnyDatabase,
-  ) => Effect.Effect<Plan, SqlError | StateError | UnsupportedChangeError, SqlClient.SqlClient>;
-  /** Migrate the database to its declaration. Returns the plan that was applied. */
-  readonly apply: (
-    database: Database.AnyDatabase,
+  ) => Effect.Effect<
+    Plan,
+    SqlError | StateError | UnsupportedChangeError | ChainStateError,
+    SqlClient.SqlClient
+  >;
+  /**
+   * Migrate the database to its declaration, running the version steps it
+   * has not run yet. Returns the plan that was applied.
+   */
+  readonly apply: <D extends Database.AnyDatabase>(
+    database: D,
     options?: ApplyOptions,
-  ) => Effect.Effect<Plan, MigrationError, SqlClient.SqlClient>;
+  ) => Effect.Effect<
+    Plan,
+    MigrationError | Database.StepError<D>,
+    SqlClient.SqlClient | Database.StepContext<D>
+  >;
+  /**
+   * Record the declaration as the database's current state without running
+   * anything, to take over a database that another tool (drizzle-kit, hand
+   * written SQL) already brought up to date. The next `plan` is then empty.
+   * Does nothing when the recorded state already matches; fails with
+   * `BaselineError` when the database has other recorded state. It cannot
+   * tell whether the database really matches: check that first.
+   */
+  readonly baseline: (
+    database: Database.AnyDatabase,
+  ) => Effect.Effect<
+    { readonly recorded: boolean; readonly snapshot: Snapshot.Snapshot },
+    SqlError | StateError | BaselineError,
+    SqlClient.SqlClient
+  >;
   /** Migrations applied to a database, oldest first. */
   readonly history: (
     database: Database.AnyDatabase,
@@ -293,6 +353,9 @@ export interface Migrator {
 }
 
 export const stateTable = "_effect_orm_schema";
+
+/** Which version steps each database has run. */
+export const stepsTable = "_effect_orm_steps";
 
 export interface MigratorOptions {
   readonly renderer: Renderer;
@@ -330,27 +393,117 @@ export const make = (options: MigratorOptions): Migrator => {
       );
     });
 
+  const ensureStepsTable = (sql: SqlClient.SqlClient) =>
+    sql.unsafe(
+      `CREATE TABLE IF NOT EXISTS ${q(stepsTable)} (${q("database")} text NOT NULL, ${q("step")} integer NOT NULL, ${q("applied_at")} bigint NOT NULL, PRIMARY KEY (${q("database")}, ${q("step")}))`,
+    );
+
+  const recordedStep = (sql: SqlClient.SqlClient, database: string) =>
+    Effect.map(
+      sql.unsafe<{ step: number | string | null }>(
+        `SELECT MAX(${q("step")}) AS ${q("step")} FROM ${q(stepsTable)} WHERE ${q("database")} = ${d.placeholder(0)}`,
+        [database],
+      ).withoutTransform,
+      (rows) =>
+        rows[0]?.step === null || rows[0] === undefined ? undefined : Number(rows[0].step),
+    );
+
+  const recordStep = (sql: SqlClient.SqlClient, database: string, step: number) =>
+    sql.unsafe(
+      `INSERT INTO ${q(stepsTable)} (${q("database")}, ${q("step")}, ${q("applied_at")}) VALUES (${[0, 1, 2].map(d.placeholder).join(", ")})`,
+      [database, step, Date.now()],
+    );
+
+  const renderEffect = (from: Snapshot.Snapshot, to: Snapshot.Snapshot) =>
+    Effect.try({
+      try: () => {
+        const changes = Snapshot.diff(from, to);
+        return { changes, ...render(renderer, from, to, changes) };
+      },
+      catch: (e) =>
+        e instanceof UnsupportedChangeError ? e : new UnsupportedChangeError({ reason: String(e) }),
+    });
+
+  /** Where in its version chain the database is: how many steps it has run. */
+  const position = (
+    sql: SqlClient.SqlClient,
+    database: Database.AnyDatabase,
+    from: Snapshot.Snapshot,
+    versions: ReadonlyArray<Snapshot.Snapshot>,
+  ) =>
+    Effect.gen(function* () {
+      const steps = versions.length - 1;
+      const recorded = yield* recordedStep(sql, database.name);
+      if (recorded !== undefined) {
+        if (recorded > steps) {
+          return yield* new ChainStateError({
+            database: database.name,
+            reason: `the database has run ${recorded} version steps, but the declaration has ${steps}`,
+          });
+        }
+        return recorded;
+      }
+      if (from.objects.length === 0) return 0;
+      // Migrated before it had a chain: find the version it is at.
+      for (let i = steps; i >= 0; i--) {
+        if (Snapshot.diff(from, versions[i]!).length === 0) return i;
+      }
+      return yield* new ChainStateError({
+        database: database.name,
+        reason:
+          "its recorded schema matches no version of the declaration's chain, so which steps to run is unknown. Migrate it to the first version, or baseline it.",
+      });
+    });
+
   const makePlan = (sql: SqlClient.SqlClient, database: Database.AnyDatabase) =>
     Effect.gen(function* () {
       yield* ensureStateTable(sql);
       const from = yield* currentSnapshot(sql, database.name);
       const to = Snapshot.fromDatabase(database, d);
-      const changes = Snapshot.diff(from, to);
-      const rendered = yield* Effect.try({
-        try: () => render(renderer, from, to, changes),
-        catch: (e) =>
-          e instanceof UnsupportedChangeError
-            ? e
-            : new UnsupportedChangeError({ reason: String(e) }),
-      });
+      const chain = database.steps;
+      let at = 0;
+      if (chain.length > 0) {
+        yield* ensureStepsTable(sql);
+        const versions = [...chain.map((s) => Snapshot.fromDatabase(s.before, d)), to];
+        at = yield* position(sql, database, from, versions);
+        if (at < chain.length) {
+          const catchUp = yield* renderEffect(from, versions[at]!);
+          const changes = [...catchUp.changes];
+          const recreated = [...catchUp.recreated];
+          const statements = [...catchUp.statements];
+          const steps: Array<PlanStep> = [];
+          for (let i = at; i < chain.length; i++) {
+            const middle = Snapshot.expand(versions[i]!, versions[i + 1]!);
+            const expand = yield* renderEffect(versions[i]!, middle);
+            const contract = yield* renderEffect(middle, versions[i + 1]!);
+            changes.push(...expand.changes, ...contract.changes);
+            recreated.push(...expand.recreated, ...contract.recreated);
+            statements.push(...expand.statements, ...contract.statements);
+            steps.push({ step: i + 1, expand: expand.statements, contract: contract.statements });
+          }
+          const plan: Plan = {
+            database: database.name,
+            from,
+            to,
+            changes,
+            recreated,
+            statements,
+            steps,
+            destructive: changes.some(Snapshot.isDestructive),
+          };
+          return plan;
+        }
+      }
+      const rendered = yield* renderEffect(from, to);
       const plan: Plan = {
         database: database.name,
         from,
         to,
-        changes,
+        changes: rendered.changes,
         recreated: rendered.recreated,
         statements: rendered.statements,
-        destructive: changes.some(Snapshot.isDestructive),
+        steps: [],
+        destructive: rendered.changes.some(Snapshot.isDestructive),
       };
       return plan;
     });
@@ -360,21 +513,37 @@ export const make = (options: MigratorOptions): Migrator => {
       return yield* makePlan(yield* SqlClient.SqlClient, database);
     });
 
-  const apply: Migrator["apply"] = (database, applyOptions) =>
+  const apply = (database: Database.AnyDatabase, applyOptions?: ApplyOptions) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const migrate = sql.withTransaction(
         Effect.gen(function* () {
           if (options.begin) yield* options.begin(sql);
           const p = yield* makePlan(sql, database);
-          if (p.changes.length === 0) return p;
+          if (p.changes.length === 0 && p.steps.length === 0) return p;
           if (p.destructive && !applyOptions?.allowDestructive) {
             return yield* new DestructiveMigrationError({
               database: database.name,
               changes: p.changes.filter(Snapshot.isDestructive),
             });
           }
-          for (const statement of p.statements) yield* sql.unsafe(statement);
+          const inSteps = p.steps.reduce((n, s) => n + s.expand.length + s.contract.length, 0);
+          for (const statement of p.statements.slice(0, p.statements.length - inSteps)) {
+            yield* sql.unsafe(statement);
+          }
+          for (const planned of p.steps) {
+            const step = database.steps[planned.step - 1]!;
+            for (const statement of planned.expand) yield* sql.unsafe(statement);
+            const from = yield* Client.make(step.before);
+            const to = yield* Client.make(step.after);
+            yield* step.run(from, to).pipe(
+              Effect.withSpan("effect-orm.migrate.step", {
+                attributes: { "db.namespace": database.name, "effect_orm.step": planned.step },
+              }),
+            );
+            for (const statement of planned.contract) yield* sql.unsafe(statement);
+            yield* recordStep(sql, database.name, planned.step);
+          }
           if (options.check) yield* options.check(sql, database.name);
           yield* sql.unsafe(
             `INSERT INTO ${q(stateTable)} (${q("database")}, ${q("snapshot")}, ${q("statements")}, ${q("applied_at")}) VALUES (${[0, 1, 2, 3].map(d.placeholder).join(", ")})`,
@@ -386,6 +555,37 @@ export const make = (options: MigratorOptions): Migrator => {
       return yield* options.around ? options.around(sql, migrate) : migrate;
     }).pipe(
       Effect.withSpan("effect-orm.migrate", { attributes: { "db.namespace": database.name } }),
+    );
+
+  const baseline: Migrator["baseline"] = (database) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql.withTransaction(
+        Effect.gen(function* () {
+          if (options.begin) yield* options.begin(sql);
+          yield* ensureStateTable(sql);
+          const snapshot = Snapshot.fromDatabase(database, d);
+          const from = yield* currentSnapshot(sql, database.name);
+          if (from.objects.length > 0) {
+            const changes = Snapshot.diff(from, snapshot);
+            if (changes.length > 0) {
+              return yield* new BaselineError({ database: database.name, changes });
+            }
+            return { recorded: false, snapshot };
+          }
+          yield* sql.unsafe(
+            `INSERT INTO ${q(stateTable)} (${q("database")}, ${q("snapshot")}, ${q("statements")}, ${q("applied_at")}) VALUES (${[0, 1, 2, 3].map(d.placeholder).join(", ")})`,
+            [database.name, JSON.stringify(snapshot), "[]", Date.now()],
+          );
+          if (database.steps.length > 0) {
+            yield* ensureStepsTable(sql);
+            yield* recordStep(sql, database.name, database.steps.length);
+          }
+          return { recorded: true, snapshot };
+        }),
+      );
+    }).pipe(
+      Effect.withSpan("effect-orm.baseline", { attributes: { "db.namespace": database.name } }),
     );
 
   const history: Migrator["history"] = (database) =>
@@ -407,5 +607,11 @@ export const make = (options: MigratorOptions): Migrator => {
       }));
     });
 
-  return { plan, apply, history };
+  return {
+    plan,
+    // SAFETY: a step's errors and requirements are the database's `StepError` and `StepContext`.
+    apply: apply as Migrator["apply"],
+    baseline,
+    history,
+  };
 };

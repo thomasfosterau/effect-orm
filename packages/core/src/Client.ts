@@ -24,18 +24,50 @@
  * when the current `Client.request` already wrote a table they read; writes
  * go to the primary.
  *
+ * Writes through the builders invalidate their tables' `Reactivity` keys, and
+ * `.reactive()` on a select re-runs it when they do:
+ *
+ *     db.select().from(users).reactive()  // Stream of the rows, refreshed on writes
+ *
+ * The client uses the `Reactivity` service in the environment of
+ * `Client.make`. Without one (a `SqlClient` layer usually provides its own
+ * privately), it uses one per primary `SqlClient`, shared by every client
+ * built over it.
+ *
  * To share a client through your application, declare it as a service with
  * `Client.Service` (see below).
  */
 import * as Context from "effect/Context";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
+import * as Reactivity from "effect/reactivity/Reactivity";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
-import * as HttpRouter from "effect/http/HttpRouter";
-import { type Connection, ReadFromPrimary, request as requestScope } from "./Connection.ts";
+import {
+  type Batchable,
+  BatchStepId,
+  type Connection,
+  executeBatch,
+  isBatchable,
+  type QueryError,
+  ReadFromPrimary,
+  request as requestScope,
+} from "./Connection.ts";
+
+export { type Operation, type QuerySpan, SpanNameGenerator, spanName } from "./Connection.ts";
 import * as Database from "./Database.ts";
-import { type Dialect, postgres, sqlite } from "./Dialect.ts";
+import {
+  type Dialect,
+  postgres,
+  sqlite,
+  type TransactionOptions,
+  TransactionOptionsError,
+} from "./Dialect.ts";
+
+export type { Batchable } from "./Connection.ts";
+export { type TransactionOptions, TransactionOptionsError } from "./Dialect.ts";
 import {
   DeleteBuilder,
   InsertBuilder,
@@ -72,8 +104,61 @@ export interface DatabaseClient<D extends Database.AnyDatabase> extends Builders
   readonly sql: SqlClient.SqlClient;
   readonly replicas: ReadonlyArray<SqlClient.SqlClient>;
   readonly dialect: Dialect;
-  /** Run `effect` in a transaction on the primary. Nested calls become savepoints. */
-  transaction<A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E | SqlError, R>;
+  /**
+   * Run `effect` in a transaction on the primary. Nested calls become
+   * savepoints.
+   *
+   * `options` set the isolation level and access mode (Postgres) or the
+   * locking behavior (SQLite) in the transaction's `BEGIN`, with no extra
+   * round trip. Only the outermost transaction takes options: passing them
+   * to a nested one is a defect (`TransactionOptionsError`), as is an option
+   * the database does not support.
+   *
+   *     yield* db.transaction(transfer, { isolationLevel: "serializable" })
+   *
+   * To retry serialization failures and deadlocks, retry the outermost
+   * transaction. Each attempt re-runs the whole effect in a fresh one:
+   *
+   *     db.transaction(transfer, { isolationLevel: "serializable" }).pipe(
+   *       Effect.retry({
+   *         while: (e) =>
+   *           e._tag === "SqlError" &&
+   *           (e.reason._tag === "SerializationError" || e.reason._tag === "DeadlockError"),
+   *         times: 5,
+   *         schedule: Schedule.exponential("10 millis").pipe(Schedule.jittered),
+   *       }),
+   *     )
+   *
+   * Keep side effects that must not repeat out of a retried transaction, or
+   * run them with `db.sql.afterCommit`, which runs once the outermost
+   * transaction commits and never after a rollback.
+   */
+  transaction<A, E, R>(
+    effect: Effect.Effect<A, E, R>,
+    options?: TransactionOptions,
+  ): Effect.Effect<A, E | SqlError, R>;
+  /**
+   * Run queries of this database as one `sql.batch` on the primary and get
+   * their results in order. Postgres (`@effect/sql-pg`), libSQL and D1 send
+   * the batch in one round trip; on other drivers it runs one statement at a
+   * time in a transaction. Either way it is atomic: if one statement fails,
+   * none of them take effect. Inside a transaction it joins it.
+   *
+   *     const [, rows] = yield* db.batch([
+   *       db.insert(users).values({ name: "Ada" }),
+   *       db.select().from(users),
+   *     ])
+   *
+   * Takes selects (not `.first()` / `.one()`, use `.limit(1)`), inserts,
+   * updates, deletes and their `.returning(...)`.
+   */
+  batch<const Q extends ReadonlyArray<Batchable>>(
+    queries: Q,
+  ): Effect.Effect<
+    { -readonly [K in keyof Q]: Effect.Success<Q[K]> },
+    QueryError,
+    Effect.Services<Q[number]>
+  >;
 }
 
 type IsUnion<U, A = U> = U extends unknown ? ([A] extends [U] ? false : true) : never;
@@ -116,7 +201,10 @@ export interface ConnectOptions<E, R> {
   readonly primary?: Effect.Effect<SqlClient.SqlClient, E, R>;
   /** Read replicas. Reads are spread over them, round robin. */
   readonly replicas?: ReadonlyArray<Effect.Effect<SqlClient.SqlClient, E, R>>;
-  /** Defaults to the dialect matching the primary's driver. */
+  /**
+   * Defaults to the primary's SQL dialect, read from its statement compiler
+   * (not from its `driver` name).
+   */
   readonly dialect?: Dialect;
 }
 
@@ -141,14 +229,35 @@ type DatabaseOf<I> =
 type EffectsOf<O> =
   | (O extends { readonly primary: infer P } ? P : never)
   | (O extends { readonly replicas: ReadonlyArray<infer P> } ? P : never);
-type ErrorOf<I> = I extends Connect<any, infer O> ? Effect.Error<EffectsOf<O>> : never;
+type ErrorOf<I> =
+  | UnsupportedDialectError
+  | (I extends Connect<any, infer O> ? Effect.Error<EffectsOf<O>> : never);
 type RequirementsOf<I> =
   I extends Connect<any, infer O>
     ? | Effect.Services<EffectsOf<O>>
       | (O extends { readonly primary: unknown } ? never : SqlClient.SqlClient)
     : SqlClient.SqlClient;
 
-const dialectFor = (driver: string): Dialect => (/pg|postgres/i.test(driver) ? postgres : sqlite);
+/** The primary's SQL dialect is one effect-orm has no `Dialect` for yet. */
+export class UnsupportedDialectError extends Data.TaggedError("UnsupportedDialectError")<{
+  /** The client's `driver`, e.g. "mysql2". */
+  readonly driver: string;
+}> {
+  override get message() {
+    return `effect-orm does not support the SQL dialect of driver "${this.driver}" yet; pass \`dialect\` to Client.connect to choose one`;
+  }
+}
+
+/**
+ * The dialect of a client, from its statement compiler. `driver` names the
+ * package, not the dialect, so it is not used here.
+ */
+const dialectOf = (client: SqlClient.SqlClient): Effect.Effect<Dialect, UnsupportedDialectError> =>
+  client.onDialectOrElse({
+    pg: () => Effect.succeed(postgres),
+    sqlite: () => Effect.succeed(sqlite),
+    orElse: () => Effect.fail(new UnsupportedDialectError({ driver: client.driver })),
+  });
 
 // ---------------------------------------------------------------------------
 // Construction
@@ -162,6 +271,19 @@ const builders = (route: (table: Table.AnyTable) => Connection): Builders<any> =
     update: (table: Table.AnyTable) => new UpdateBuilder(route(table), table),
     deleteFrom: (table: Table.AnyTable) => new DeleteBuilder(route(table), table),
   }) as any;
+
+/** Fallback `Reactivity` services, one per primary, for clients built without one. */
+const fallbackReactivity = new WeakMap<SqlClient.SqlClient, Reactivity.Reactivity>();
+
+const reactivityFor = (primary: SqlClient.SqlClient): Effect.Effect<Reactivity.Reactivity> =>
+  Effect.flatMap(Effect.serviceOption(Reactivity.Reactivity), (found) => {
+    if (found._tag === "Some") return Effect.succeed(found.value);
+    const cached = fallbackReactivity.get(primary);
+    if (cached) return Effect.succeed(cached);
+    return Effect.tap(Reactivity.make, (r) =>
+      Effect.sync(() => fallbackReactivity.set(primary, r)),
+    );
+  });
 
 const databaseClient = (database: Database.AnyDatabase, conn: Connection): DatabaseClient<any> => {
   const names = new Set(
@@ -180,8 +302,56 @@ const databaseClient = (database: Database.AnyDatabase, conn: Connection): Datab
     sql: conn.primary,
     replicas: conn.replicas,
     dialect: conn.dialect,
-    transaction: conn.primary.withTransaction,
-  } as DatabaseClient<any>;
+    transaction: (effect: Effect.Effect<any, any, any>, options?: TransactionOptions) =>
+      transaction(conn, effect, options),
+    batch: (queries: ReadonlyArray<Batchable>) =>
+      Effect.suspend(() => {
+        const bad = queries.find((q) => !isBatchable(q));
+        if (bad !== undefined)
+          return Effect.die(
+            new Error(
+              "db.batch takes selects, inserts, updates, deletes and their returning(); not .first(), .one() or other effects",
+            ),
+          );
+        return executeBatch(
+          conn,
+          queries.map((q) => q[BatchStepId]()),
+        );
+      }),
+  } as any as DatabaseClient<any>;
+};
+
+const hasOptions = (options: TransactionOptions | undefined): options is TransactionOptions =>
+  options !== undefined && Object.values(options).some((v) => v !== undefined);
+
+const transaction = <A, E, R>(
+  conn: Connection,
+  effect: Effect.Effect<A, E, R>,
+  options: TransactionOptions | undefined,
+): Effect.Effect<A, E | SqlError, R> => {
+  if (!hasOptions(options)) return conn.primary.withTransaction(effect);
+  return Effect.gen(function* () {
+    const outer = yield* Effect.serviceOption(conn.primary.transactionService);
+    if (outer._tag === "Some")
+      return yield* Effect.die(
+        new TransactionOptionsError(
+          "Transaction options apply only to the outermost transaction, and this one is nested",
+        ),
+      );
+    let begin: string | undefined;
+    try {
+      begin = conn.dialect.beginTransaction(options);
+    } catch (error) {
+      return yield* Effect.die(error);
+    }
+    // Inside, transactions on other clients start with their own BEGIN.
+    const tx = conn.primary.withTransaction(
+      Effect.provideService(effect, SqlClient.BeginTransaction, undefined),
+    );
+    return yield* begin === undefined
+      ? tx
+      : Effect.provideService(tx, SqlClient.BeginTransaction, begin);
+  });
 };
 
 /** Build a client from database declarations and how to connect to them. */
@@ -190,7 +360,7 @@ export const make = <const I extends ReadonlyArray<Input>>(
 ): Effect.Effect<Client<DatabaseOf<I[number]>>, ErrorOf<I[number]>, RequirementsOf<I[number]>> =>
   Effect.gen(function* () {
     const clients: Record<string, DatabaseClient<any>> = {};
-    const owners = new Map<string, Array<DatabaseClient<any>>>();
+    const owners = new Map<string, Array<Connection>>();
     for (const input of inputs) {
       const { database, options } = Database.isDatabase(input)
         ? { database: input, options: {} as ConnectOptions<any, any> }
@@ -202,16 +372,19 @@ export const make = <const I extends ReadonlyArray<Input>>(
         );
       const primary = options.primary ? yield* options.primary : yield* SqlClient.SqlClient;
       const replicas = yield* Effect.all(options.replicas ?? []);
+      const dialect = options.dialect ?? (yield* dialectOf(primary));
       const conn: Connection = {
         primary,
         replicas,
-        dialect: options.dialect ?? dialectFor(primary.driver),
+        dialect,
+        database: database.name,
+        reactivity: yield* reactivityFor(primary),
       };
       const client = databaseClient(database, conn);
       clients[database.name] = client;
       for (const t of Object.values(database.tables) as ReadonlyArray<Table.AnyTable>) {
         const name = Table.qualifiedName(t);
-        owners.set(name, [...(owners.get(name) ?? []), client]);
+        owners.set(name, [...(owners.get(name) ?? []), conn]);
       }
     }
     const routed = builders((table) => {
@@ -224,17 +397,11 @@ export const make = <const I extends ReadonlyArray<Input>>(
             : `Table "${name}" is declared in more than one database; use client.<database name>`,
         );
       }
-      return connectionOf(found[0]!);
+      return found[0]!;
     });
     const single = inputs.length === 1 ? Object.values(clients)[0] : undefined;
     return { ...single, ...routed, ...clients, databases: clients } as any;
   }) as any;
-
-const connectionOf = (client: DatabaseClient<any>): Connection => ({
-  primary: client.sql,
-  replicas: client.replicas,
-  dialect: client.dialect,
-});
 
 // ---------------------------------------------------------------------------
 // Read your writes
@@ -248,9 +415,8 @@ const connectionOf = (client: DatabaseClient<any>): Connection => ({
  * joins it.
  *
  * Writes are tracked per table, from the builders (`insert`, `update`,
- * `deleteFrom`). Raw SQL through `db.sql` is not tracked, and neither are
- * tables a read only touches in a subquery. Use `.primary()` or
- * `Client.primary` for those.
+ * `deleteFrom`, and `db.batch`). Raw SQL through `db.sql` is not tracked:
+ * use `.primary()` or `Client.primary` for that.
  *
  * Outside a request, writes are not tracked and reads go to replicas.
  * In an HTTP server, add `Client.middleware` to make every request one.

@@ -18,6 +18,18 @@ import { isView } from "./View.ts";
 export type ObjectSnapshot = SchemaObject.ObjectSnapshot;
 export type ConstraintSnapshot = Constraint.ConstraintSnapshot;
 
+/**
+ * Snapshots are stored as JSON, which has no `bigint`. A `bigint` default (an
+ * int8 column's) is kept as a number when that is exact, and as its decimal
+ * string otherwise; both render as the same SQL default.
+ */
+const jsonSafe = (value: unknown): unknown =>
+  typeof value !== "bigint"
+    ? value
+    : Number.isSafeInteger(Number(value))
+      ? Number(value)
+      : value.toString();
+
 export interface ColumnSnapshot {
   readonly name: string;
   readonly type: string;
@@ -93,7 +105,11 @@ const columnSnapshot = (col: Table.AnyColumn, dialect: Dialect): ColumnSnapshot 
     autoIncrement: cfg.autoIncrement,
     unique: cfg.unique,
     ...(cfg.defaultValue
-      ? { default: { value: Schema.encodeUnknownSync(col.schema)(cfg.defaultValue.value) } }
+      ? {
+          default: {
+            value: jsonSafe(Schema.encodeUnknownSync(col.schema)(cfg.defaultValue.value)),
+          },
+        }
       : {}),
     ...(cfg.defaultSql !== undefined ? { defaultSql: cfg.defaultSql } : {}),
     ...(ref ? { references: referenceSnapshot(ref, cfg.referenceOptions) } : {}),
@@ -267,6 +283,49 @@ export const sortByDependency = (
   };
   objects.forEach(visit);
   return out;
+};
+
+/**
+ * The shape a database takes while a version step runs: everything of
+ * `after` added, nothing of `before` removed or changed yet. A new column
+ * that `after` makes `NOT NULL` without a default is nullable here, so the
+ * step can fill it. Constraints, column changes and other objects keep
+ * `before`'s form until the step is done.
+ */
+export const expand = (before: Snapshot, after: Snapshot): Snapshot => {
+  const old = new Map(before.objects.map((o) => [keyOf(o), o]));
+  const kept = new Set(after.objects.map(keyOf));
+  const relaxed = (c: ColumnSnapshot): ColumnSnapshot =>
+    c.notNull && !c.primaryKey ? { ...c, notNull: false } : c;
+  const fillable = (c: ColumnSnapshot) =>
+    c.default !== undefined ||
+    c.defaultSql !== undefined ||
+    c.generated !== undefined ||
+    c.autoIncrement;
+  const objects = after.objects.map((o): ObjectSnapshot => {
+    const prior = old.get(keyOf(o));
+    if (prior === undefined) return o;
+    if (!isTable(o) || !isTable(prior)) return prior;
+    const priorColumns = new Map(prior.definition.columns.map((c) => [c.name, c]));
+    const names = new Set(o.definition.columns.map((c) => c.name));
+    const table: TableSnapshot = {
+      ...o,
+      definition: {
+        ...prior.definition,
+        columns: [
+          ...o.definition.columns.map(
+            (c) => priorColumns.get(c.name) ?? (fillable(c) ? c : relaxed(c)),
+          ),
+          ...prior.definition.columns.filter((c) => !names.has(c.name)),
+        ],
+      },
+    };
+    return table;
+  });
+  return {
+    version: 2,
+    objects: sortByDependency([...objects, ...before.objects.filter((o) => !kept.has(keyOf(o)))]),
+  };
 };
 
 // ---------------------------------------------------------------------------

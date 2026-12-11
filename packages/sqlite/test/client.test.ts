@@ -2,8 +2,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Reactivity from "effect/reactivity/Reactivity";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
 import { describe, expect, it } from "vite-plus/test";
-import { Client, eq } from "@thomasfosterau/effect-orm";
+import { Client, Dialect, eq } from "@thomasfosterau/effect-orm";
 import { Migrator, SqliteClient } from "../src/index.ts";
 import { analytics, app, events, users } from "./schema.ts";
 
@@ -121,4 +122,58 @@ describe("Client", () => {
         expect(yield* db.select({ n: users.id }).from(users)).toEqual([{ n: 1 }]);
       }).pipe(Effect.provide(Layer.fresh(SqliteClient.layer({ filename: ":memory:" })))),
     ));
+});
+
+describe("Client dialect detection", () => {
+  // A client that never connects: Client.make only reads its compiler.
+  const fake = (dialect: Statement.Dialect, driver: string) =>
+    SqlClient.make({
+      acquirer: Effect.die("fake client: no connection"),
+      compiler: Statement.makeCompiler({
+        dialect,
+        placeholder: () => "?",
+        onIdentifier: (value) => `"${value}"`,
+        onRecordUpdate: () => ["", []],
+        onCustom: () => ["", []],
+      }),
+      driver,
+      spanAttributes: [],
+    }).pipe(Effect.provide(Reactivity.layer));
+
+  const dialectOf = (dialect: Statement.Dialect, driver: string) =>
+    Effect.runPromise(
+      Client.make(Client.connect(app, { primary: fake(dialect, driver) })).pipe(
+        Effect.map((db) => db.dialect.name),
+      ),
+    );
+
+  it("reads the dialect from the compiler, not the driver name", async () => {
+    expect(await dialectOf("pg", "acme-postgresql-lookalike")).toBe("postgres");
+    expect(await dialectOf("pg", "neon-serverless")).toBe("postgres");
+    expect(await dialectOf("sqlite", "pg-lite-but-sqlite")).toBe("sqlite");
+  });
+
+  it("fails clearly on a dialect effect-orm does not support", async () => {
+    for (const [dialect, driver] of [
+      ["mysql", "mysql2"],
+      ["mssql", "mssql"],
+      ["clickhouse", "clickhouse"],
+    ] as const) {
+      const error = await Effect.runPromise(
+        Client.make(Client.connect(app, { primary: fake(dialect, driver) })).pipe(Effect.flip),
+      );
+      expect(error).toBeInstanceOf(Client.UnsupportedDialectError);
+      expect(error).toMatchObject({ _tag: "UnsupportedDialectError", driver });
+      expect(error.message).toContain(driver);
+    }
+  });
+
+  it("uses an explicit dialect without detecting one", async () => {
+    const db = await Effect.runPromise(
+      Client.make(
+        Client.connect(app, { primary: fake("mysql", "mysql2"), dialect: Dialect.postgres }),
+      ),
+    );
+    expect(db.dialect.name).toBe("postgres");
+  });
 });

@@ -23,24 +23,45 @@
  *   `.where(...)` or an explicit `.all()`.
  * - Errors are precise: inserts without `returning` cannot fail with a
  *   `DecodeError`, `.one()` adds `NotFoundError`.
+ *
+ * Reactivity: inserts, updates and deletes invalidate the `Reactivity` key
+ * of their table (its SQL name), plus row keys (`{ users: [1] }`) when the
+ * statement pins primary key values. Inside a transaction that happens at
+ * the outermost commit, and not at all on rollback. A select's `.reactive()`
+ * stream re-runs the query whenever a table it reads is invalidated.
  */
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Effectable from "effect/Effectable";
-import type * as Option from "effect/Option";
+import * as Option from "effect/Option";
+import type * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import type { SqlError } from "effect/sql/SqlError";
+import type * as Statement from "effect/sql/Statement";
+import * as Stream from "effect/Stream";
 import {
   type Access,
   type Connection,
-  type DecodeError,
+  DecodeError,
   type EncodeError,
   executeDecoded,
   executeRaw,
+  type Operation,
+  type Target,
+  invalidate,
+  type Keys,
   NotFoundError,
+  type BatchStep,
+  BatchStepId,
+  decodeRows,
+  streamRaw,
+  streamsNatively,
+  toFragment,
   type QueryError,
   read,
   write,
+  ReadFromPrimary,
 } from "./Connection.ts";
 import { type Compiled, Compiler, type Dialect, quoteQualified } from "./Dialect.ts";
 import {
@@ -151,7 +172,11 @@ interface Plan {
 const planSelection = (
   selection: Selection,
   nullable: ReadonlySet<string>,
-  aliasFor?: (key: string) => string,
+  /**
+   * Column aliases by selection path (`[key]`, or `[key, column]` for a
+   * table). Without it, aliases are `c0`, `c1`...: short and collision free.
+   */
+  aliasFor?: (path: ReadonlyArray<string>) => string,
 ): Plan => {
   const fields: Array<{ alias: string; node: Node }> = [];
   const shapers: Array<(raw: Record<string, unknown>, out: Record<string, unknown>) => void> = [];
@@ -162,7 +187,7 @@ const planSelection = (
     if (Table.isTable(field)) {
       const m = Table.meta(field);
       const cols = Object.values(m.columns).map((c) => {
-        const alias = nextAlias();
+        const alias = aliasFor ? aliasFor([key, c.key]) : nextAlias();
         fields.push({ alias, node: c.selectNode ?? c.node });
         return { key: c.key, alias };
       });
@@ -179,7 +204,7 @@ const planSelection = (
       const s = Table.selectSchema(field);
       schemaFields[key] = isNullable ? Schema.NullOr(s) : s;
     } else {
-      const alias = aliasFor ? aliasFor(key) : nextAlias();
+      const alias = aliasFor ? aliasFor([key]) : nextAlias();
       fields.push({ alias, node: field.selectNode ?? field.node });
       shapers.push((raw, out) => {
         out[key] = raw[alias];
@@ -232,7 +257,7 @@ export interface SqlPreview {
 
 const preview = (compiled: Compiled): SqlPreview => ({
   sql: compiled.sql,
-  params: compiled.params.map((p) => p.value),
+  params: compiled.params,
 });
 
 // ---------------------------------------------------------------------------
@@ -242,30 +267,167 @@ const preview = (compiled: Compiled): SqlPreview => ({
 export class ReturningQuery<Row> extends Effectable.Class<ReadonlyArray<Row>, QueryError, never> {
   constructor(
     private readonly conn: Connection,
-    private readonly operation: string,
-    private readonly compile: (dialect: Dialect) => Compiled,
-    private readonly plan: Plan,
+    private readonly target: Target,
+    private readonly compileWith: (plan: Plan) => (dialect: Dialect) => Compiled,
+    private readonly makePlan: (aliasFor?: (path: ReadonlyArray<string>) => string) => Plan,
+    /** Static keys, or keys computed from the returned rows. */
+    private readonly keys: Keys | ((rows: ReadonlyArray<unknown>) => Keys),
     private readonly access: Access,
   ) {
     super();
   }
   asEffect(): Effect.Effect<ReadonlyArray<Row>, QueryError, never> {
-    return executeDecoded(
-      this.conn,
-      this.operation,
-      this.compile,
-      this.plan.prepare,
-      this.plan.schema,
-      this.access,
+    const plan = this.makePlan();
+    return Effect.tap(
+      executeDecoded(
+        this.conn,
+        this.target,
+        this.compileWith(plan),
+        plan.prepare,
+        plan.schema,
+        this.access,
+      ),
+      (rows) =>
+        invalidate(this.conn, typeof this.keys === "function" ? this.keys(rows) : this.keys),
     );
   }
   toSQL(dialect: Dialect = this.conn.dialect): SqlPreview {
-    return preview(this.compile(dialect));
+    return preview(this.compileWith(this.makePlan())(dialect));
+  }
+  /**
+   * The statement as an `effect/sql` fragment, to embed in an `SqlClient`'s
+   * `` sql`…` `` (as a subquery, a CTE, `INSERT ... SELECT`...). The driver
+   * numbers its placeholders along with the outer statement's. Effectful,
+   * because parameters are encoded with their columns' schemas.
+   */
+  toFragment(): Effect.Effect<Statement.Fragment, EncodeError> {
+    return toFragment(this.compileWith(this.makePlan(namedAliases))(this.conn.dialect));
+  }
+  /** @internal One statement of `db.batch`. */
+  [BatchStepId](): BatchStep<ReadonlyArray<Row>> {
+    const plan = this.makePlan();
+    return {
+      conn: this.conn,
+      compiled: this.compileWith(plan)(this.conn.dialect),
+      decode: decodeRows(plan.prepare, plan.schema),
+      keys: this.keys as BatchStep<unknown>["keys"],
+      writes: this.access._tag === "write" ? this.access.table : undefined,
+    };
   }
 }
 
-const returningPlan = (table: Table.AnyTable, selection?: Record<string, AnyExpr>) =>
-  planSelection(selection ?? Table.meta(table).columns, new Set());
+/**
+ * Aliases for a statement other code reads: the selection's keys, and
+ * `key.column` for a selected table.
+ */
+const namedAliases = (path: ReadonlyArray<string>) => path.join(".");
+
+const returningPlan =
+  (table: Table.AnyTable, selection?: Record<string, AnyExpr>) =>
+  (aliasFor?: (path: ReadonlyArray<string>) => string) =>
+    planSelection(selection ?? Table.meta(table).columns, new Set(), aliasFor);
+
+/**
+ * The keys a `RETURNING` write invalidates. When the write did not pin its
+ * rows' ids (an insert with a generated key, an update by another column)
+ * but returns whole rows, the returned primary keys name the rows, so
+ * row-level listeners (`["users:1"]`) hear about it too.
+ */
+const returningKeys =
+  (table: Table.AnyTable, keys: Keys, selection: Record<string, AnyExpr> | undefined) =>
+  (rows: ReadonlyArray<unknown>): Keys => {
+    const pk = Table.primaryKey(table);
+    if (!Array.isArray(keys) || selection !== undefined || !pk) return keys;
+    return writeKeys(
+      table,
+      rows.map((r) => (r as Record<string, unknown>)[pk.key]),
+    );
+  };
+
+// ---------------------------------------------------------------------------
+// Reactivity keys
+// ---------------------------------------------------------------------------
+
+/** @internal On a view: the tables it reads, which are what invalidate it. */
+export const SourceKeys: unique symbol = Symbol.for("effect-orm/SourceKeys");
+
+/** The table keys a source is invalidated by: its SQL name, or a view's sources. */
+const sourceKeys = (table: Table.AnyTable): ReadonlyArray<string> => {
+  const keys = (table as { readonly [SourceKeys]?: ReadonlyArray<string> })[SourceKeys];
+  if (keys) return keys;
+  // Table-valued functions (e.g. `Json.elements`) have no SQL name.
+  return Table.meta(table).sqlName === "" ? [] : [Table.qualifiedName(table)];
+};
+
+/** `pk = v` or `pk IN (v, ...)` with bound values, or a conjunction containing one. */
+const pinnedIds = (pk: Table.AnyColumn, node: Node): ReadonlyArray<unknown> | undefined => {
+  if (node._tag !== "Raw") return undefined;
+  const parts = node.parts;
+  const isPk = (p: string | Node | undefined) =>
+    typeof p === "object" && p._tag === "Column" && p.table === pk.table && p.name === pk.name;
+  if (parts.length === 3 && isPk(parts[0]) && parts[1] === " = ") {
+    const v = parts[2]!;
+    return typeof v === "object" && v._tag === "Param" ? [v.value] : undefined;
+  }
+  if (isPk(parts[0]) && parts[1] === " IN (" && parts[parts.length - 1] === ")") {
+    const values: Array<unknown> = [];
+    for (let i = 2; i < parts.length - 1; i += 2) {
+      const v = parts[i]!;
+      if (typeof v !== "object" || v._tag !== "Param") return undefined;
+      if (i + 1 < parts.length - 1 && parts[i + 1] !== ", ") return undefined;
+      values.push(v.value);
+    }
+    return values;
+  }
+  // `and(...)` renders as "(", p1, " AND ", p2, ..., ")".
+  if (parts[0] === "(" && parts[parts.length - 1] === ")" && parts[2] === " AND ") {
+    for (let i = 1; i < parts.length - 1; i += 2) {
+      const p = parts[i]!;
+      if (typeof p !== "object") return undefined;
+      const ids = pinnedIds(pk, p);
+      if (ids) return ids;
+    }
+  }
+  return undefined;
+};
+
+/** Keys a write invalidates: its table, and rows when `ids` names them. */
+const writeKeys = (table: Table.AnyTable, ids: ReadonlyArray<unknown> | undefined): Keys => {
+  const name = Table.qualifiedName(table);
+  return ids ? { [name]: ids } : [name];
+};
+
+const mutationKeys = (s: MutationState): Keys => {
+  const pk = Table.primaryKey(s.table);
+  let ids: ReadonlyArray<unknown> | undefined;
+  if (pk) {
+    for (const node of s.where) {
+      ids = pinnedIds(pk, node);
+      if (ids) break;
+    }
+  }
+  return writeKeys(s.table, ids);
+};
+
+const insertKeys = (s: InsertState): Keys => {
+  const pk = Table.primaryKey(s.table);
+  const ids = pk ? s.rows.map((r) => r[pk.key]) : [];
+  return writeKeys(
+    s.table,
+    pk && ids.every((id) => id !== undefined && id !== null) ? ids : undefined,
+  );
+};
+
+/** Options for `.reactive()` and `.reactiveMailbox()`. */
+export interface ReactiveOptions {
+  /**
+   * The `Reactivity` keys to listen to. Defaults to the SQL names of the
+   * tables the query reads (a view's are the tables it reads). Row keys look
+   * like `["users:1"]`, and only writes that pin that primary key value
+   * (`where(eq(users.id, 1))`, inserts that give the id) invalidate them.
+   */
+  readonly keys?: Keys;
+}
 
 // ---------------------------------------------------------------------------
 // SELECT
@@ -310,19 +472,20 @@ interface Lock {
   readonly wait: "" | " NOWAIT" | " SKIP LOCKED";
 }
 
-/**
- * SQL names of the tables a query reads, for read-your-writes routing:
- * every table and view it reads (subqueries included), plus the tables
- * behind the views it selects from or joins.
- */
-const readsOf = (s: SelectState): ReadonlyArray<string> => {
-  const acc = new Set(sourcesOf(s));
-  for (const t of [s.from, ...s.joins.map((j) => j.table)])
-    for (const name of Table.meta(t).reads ?? []) acc.add(name);
-  return [...acc];
+const writeOf = (table: Table.AnyTable) => write(Table.meta(table).sqlName);
+
+/** A select's span target: its table or view, unless it joins or reads a derived table. */
+const selectTarget = (s: SelectState): Target => {
+  const name = Table.meta(s.from).sqlName;
+  return s.joins.length === 0 && name !== ""
+    ? { operation: "SELECT", collection: name }
+    : { operation: "SELECT" };
 };
 
-const writeOf = (table: Table.AnyTable) => write(Table.meta(table).sqlName);
+const mutationTarget = (operation: Operation, table: Table.AnyTable): Target => ({
+  operation,
+  collection: Table.meta(table).sqlName,
+});
 
 const effectiveSelection = (s: SelectState): Selection => {
   if (s.selection) return s.selection;
@@ -332,7 +495,8 @@ const effectiveSelection = (s: SelectState): Selection => {
   return out;
 };
 
-const planSelect = (s: SelectState) => planSelection(effectiveSelection(s), leftJoined(s));
+const planSelect = (s: SelectState, aliasFor?: (path: ReadonlyArray<string>) => string) =>
+  planSelection(effectiveSelection(s), leftJoined(s), aliasFor);
 
 const renderLock = (c: Compiler, lock: Lock) => {
   if (c.dialect.name !== "postgres")
@@ -368,13 +532,45 @@ const compileSelect =
   };
 
 /** The SQL names of every table and view a query reads, through its subqueries too. */
-const sourcesOf = (s: SelectState): ReadonlyArray<string> => {
+const sourcesOf = (s: SelectState): ReadonlyArray<string> =>
+  readsOf(
+    s,
+    (t) => (Table.meta(t).sqlName === "" ? [] : [Table.qualifiedName(t)]),
+    subquerySources,
+  );
+
+/**
+ * The `Reactivity` keys of the tables a query reads, through its subqueries
+ * too: like `sourcesOf`, with each view replaced by the tables behind it.
+ */
+const keysOf = (s: SelectState): ReadonlyArray<string> => readsOf(s, sourceKeys, subqueryKeys);
+
+const subqueryKeys = (node: Node, acc: Set<string> = new Set()): Set<string> => {
+  switch (node._tag) {
+    case "Subquery":
+      for (const k of node.keys ?? node.sources) acc.add(k);
+      break;
+    case "Raw":
+      for (const p of node.parts) if (typeof p !== "string") subqueryKeys(p, acc);
+      break;
+    case "Variant":
+      for (const v of Object.values(node.variants)) subqueryKeys(v, acc);
+      break;
+  }
+  return acc;
+};
+
+const readsOf = (
+  s: SelectState,
+  names: (table: Table.AnyTable) => ReadonlyArray<string>,
+  walk: (node: Node, acc: Set<string>) => unknown,
+): ReadonlyArray<string> => {
   const acc = new Set<string>();
   const tables = [s.from, ...s.joins.map((j) => j.table)];
   for (const t of tables) {
-    const m = Table.meta(t);
-    if (m.sqlName !== "") acc.add(Table.qualifiedName(t));
-    if (m.source) subquerySources(m.source, acc);
+    for (const name of names(t)) acc.add(name);
+    const source = Table.meta(t).source;
+    if (source) walk(source, acc);
   }
   const nodes: Array<Node> = [
     ...s.where,
@@ -385,7 +581,7 @@ const sourcesOf = (s: SelectState): ReadonlyArray<string> => {
   ];
   for (const field of Object.values(effectiveSelection(s)))
     if (!Table.isTable(field)) nodes.push(field.selectNode ?? field.node);
-  for (const n of nodes) subquerySources(n, acc);
+  for (const n of nodes) walk(n, acc);
   return [...acc];
 };
 
@@ -393,6 +589,7 @@ const subqueryNode = (s: SelectState, plan: Plan): SubqueryNode => ({
   _tag: "Subquery",
   render: (c) => renderSelect(c, s, plan),
   sources: sourcesOf(s),
+  keys: keysOf(s),
 });
 
 const leftJoined = (s: SelectState) =>
@@ -404,7 +601,7 @@ const planFlat = (s: SelectState, what: string): Plan => {
   if (!selection || Object.values(selection).some(Table.isTable)) {
     throw new Error(`${what} needs a flat selection: select({ a: t.a, ... })`);
   }
-  return planSelection(selection, leftJoined(s), (key) => key);
+  return planSelection(selection, leftJoined(s), ([key]) => key!);
 };
 
 /** Subqueries in FROM / JOIN, and the connection of the query they came from. */
@@ -512,7 +709,7 @@ export class SelectQuery<
     ...terms: ReadonlyArray<
       OrderTerm<(keyof TM & string) | Outer> | Expr<unknown, (keyof TM & string) | Outer>
     >
-  ): SelectQuery<Sel, TM, Nullable, Joined, DB, Outer> {
+  ): this {
     const order = terms.map((t) =>
       isExpr(t)
         ? { node: t.node, direction: "ASC" as const }
@@ -521,23 +718,19 @@ export class SelectQuery<
     return this.with({ orderBy: [...this.state.orderBy, ...order] });
   }
 
-  groupBy(
-    ...exprs: ReadonlyArray<Expr<unknown, (keyof TM & string) | Outer>>
-  ): SelectQuery<Sel, TM, Nullable, Joined, DB, Outer> {
+  groupBy(...exprs: ReadonlyArray<Expr<unknown, (keyof TM & string) | Outer>>): this {
     return this.with({ groupBy: [...this.state.groupBy, ...exprs.map((e) => e.node)] });
   }
 
-  having(
-    predicate: Predicate<(keyof TM & string) | Outer>,
-  ): SelectQuery<Sel, TM, Nullable, Joined, DB, Outer> {
+  having(predicate: Predicate<(keyof TM & string) | Outer>): this {
     return this.with({ having: [...this.state.having, predicate.node] });
   }
 
-  limit(n: number): SelectQuery<Sel, TM, Nullable, Joined, DB, Outer> {
+  limit(n: number): this {
     return this.with({ limit: n });
   }
 
-  offset(n: number): SelectQuery<Sel, TM, Nullable, Joined, DB, Outer> {
+  offset(n: number): this {
     return this.with({ offset: n });
   }
 
@@ -640,16 +833,106 @@ export class SelectQuery<
     const plan = planSelect(this.state);
     return executeDecoded(
       this.state.conn,
-      "select",
+      selectTarget(this.state),
       compileSelect(this.state, plan),
       plan.prepare,
       plan.schema,
-      read(readsOf(this.state), this.state.primary || this.state.lock !== undefined),
+      read(keysOf(this.state), this.state.primary || this.state.lock !== undefined),
     ) as any;
+  }
+
+  /**
+   * The rows as a `Stream`, decoded one by one, for result sets too large to
+   * hold in memory.
+   *
+   *     yield* db.select().from(events).where(gt(events.at, since))
+   *       .stream()
+   *       .pipe(Stream.runForEach(publish))
+   *
+   * On Postgres it runs one statement through the driver's `Statement.stream`
+   * (`@effect/sql-pg` reads it with a cursor). The SQLite drivers of
+   * `effect/sql` cannot stream, so there it reads pages of `pageSize` rows
+   * (default 1000), each a separate statement seeking past the last row read
+   * by the ordering keys (keyset pagination). That needs a query over one
+   * table with a primary key, no `groupBy`, `having` or `distinct`, ordered
+   * (if at all) by non-null columns of that table; the primary key is added
+   * to the ordering to make it total. Other queries are read whole and then
+   * streamed. Pages are separate statements, so outside a transaction they
+   * can see writes made while the stream runs.
+   */
+  stream(
+    options: StreamOptions = {},
+  ): Stream.Stream<
+    RowOf<Sel, TM, Nullable, Joined>,
+    QueryError,
+    Requirements<Sel, keyof TM & string, Outer>
+  > {
+    return streamSelect(this.state, options) as any;
   }
 
   toSQL(dialect: Dialect = this.state.conn.dialect): SqlPreview {
     return preview(compileSelect(this.state, planSelect(this.state))(dialect));
+  }
+  /**
+   * The statement as an `effect/sql` fragment, to embed in an `SqlClient`'s
+   * `` sql`…` `` (as a subquery, a CTE, `INSERT ... SELECT`...). The driver
+   * numbers its placeholders along with the outer statement's. Effectful,
+   * because parameters are encoded with their columns' schemas.
+   */
+  toFragment(): Effect.Effect<
+    Statement.Fragment,
+    EncodeError,
+    Requirements<Sel, keyof TM & string>
+  > {
+    return toFragment(
+      compileSelect(this.state, planSelect(this.state, namedAliases))(this.state.conn.dialect),
+    );
+  }
+  /** @internal One statement of `db.batch`. */
+  [BatchStepId](): BatchStep<ReadonlyArray<RowOf<Sel, TM, Nullable, Joined>>> {
+    const plan = planSelect(this.state);
+    return {
+      conn: this.state.conn,
+      compiled: compileSelect(this.state, plan)(this.state.conn.dialect),
+      decode: decodeRows(plan.prepare, plan.schema) as any,
+    };
+  }
+
+  /**
+   * The rows now, then again each time a table the query reads is written
+   * through this client: by a builder `insert` / `update` / `deleteFrom`, or
+   * `Reactivity.invalidate` on the client's `Reactivity`. Writes inside a
+   * transaction re-run it once the transaction commits, and never if it
+   * rolls back. Re-runs read from the primary, so they see the write that
+   * triggered them even with lagging replicas.
+   */
+  reactive(
+    options?: ReactiveOptions,
+  ): Stream.Stream<
+    ReadonlyArray<RowOf<Sel, TM, Nullable, Joined>>,
+    QueryError,
+    Requirements<Sel, keyof TM & string, Outer>
+  > {
+    return this.state.conn.reactivity.stream(this.reactiveKeys(options), this.fromPrimary()) as any;
+  }
+
+  /** Like `.reactive()`, as a queue of results that lives as long as the scope. */
+  reactiveMailbox(
+    options?: ReactiveOptions,
+  ): Effect.Effect<
+    Queue.Dequeue<ReadonlyArray<RowOf<Sel, TM, Nullable, Joined>>, QueryError>,
+    never,
+    Requirements<Sel, keyof TM & string, Outer> | Scope.Scope
+  > {
+    return this.state.conn.reactivity.query(this.reactiveKeys(options), this.fromPrimary()) as any;
+  }
+
+  private reactiveKeys(options: ReactiveOptions | undefined): Keys {
+    return options?.keys ?? keysOf(this.state);
+  }
+
+  private fromPrimary() {
+    return Effect.provideService(this.asEffect(), ReadFromPrimary, true);
   }
 
   /** @internal What `View.make` needs: the SQL with inlined values, and the column schemas. */
@@ -659,18 +942,199 @@ export class SelectQuery<
       sql: (dialect) => compileSelect(this.state, plan, true)(dialect).sql,
       columns: plan.fieldSchemas,
       sources: sourcesOf(this.state),
-      tables: readsOf(this.state),
+      keys: keysOf(this.state),
     };
   }
 }
+
+// ---------------------------------------------------------------------------
+// Streaming
+// ---------------------------------------------------------------------------
+
+export interface StreamOptions {
+  /**
+   * Rows per page where the driver cannot stream (SQLite) and the query is
+   * read in pages. Default 1000. Ignored on Postgres.
+   */
+  readonly pageSize?: number | undefined;
+}
+
+const decodeRow = (plan: Plan, sql: string) => {
+  const decode = Schema.decodeUnknownEffect(plan.schema);
+  return (row: Record<string, unknown>) =>
+    decode(plan.prepare([row])[0]).pipe(
+      Effect.mapError((cause) => new DecodeError({ cause, sql })),
+    );
+};
+
+const streamSelect = (
+  s: SelectState,
+  options: StreamOptions,
+): Stream.Stream<unknown, QueryError> => {
+  const access = read(keysOf(s), s.primary || s.lock !== undefined);
+  if (streamsNatively(s.conn.dialect)) {
+    const plan = planSelect(s);
+    const compile = compileSelect(s, plan);
+    const decode = decodeRow(plan, compile(s.conn.dialect).sql);
+    return streamRaw(s.conn, selectTarget(s), compile, access).pipe(Stream.mapEffect(decode));
+  }
+  const pageSize = options.pageSize ?? 1000;
+  if (!Number.isInteger(pageSize) || pageSize < 1)
+    throw new Error(`stream({ pageSize }) must be a positive integer, got ${pageSize}`);
+  const keys = keysetKeys(s);
+  if (keys === undefined) {
+    // No total order to seek by: read the whole result, then stream it.
+    const plan = planSelect(s);
+    return Stream.fromIterableEffect(
+      executeDecoded(
+        s.conn,
+        selectTarget(s),
+        compileSelect(s, plan),
+        plan.prepare,
+        plan.schema,
+        access,
+      ),
+    );
+  }
+  return streamPages(s, keys, pageSize);
+};
+
+interface KeysetKey {
+  readonly node: Node;
+  readonly direction: "ASC" | "DESC";
+}
+
+/**
+ * The ordering keyset pagination seeks by: the query's ORDER BY, then the
+ * primary key columns it leaves out. `undefined` when that is not a total
+ * order the seek predicate can follow (joins, grouping, nullable keys...).
+ */
+const keysetKeys = (s: SelectState): ReadonlyArray<KeysetKey> | undefined => {
+  if (s.joins.length || s.groupBy.length || s.having.length || s.distinct) return undefined;
+  const m = Table.meta(s.from);
+  if (m.source) return undefined;
+  const pk = Table.primaryKeyColumns(s.from);
+  if (pk.length === 0) return undefined;
+  const columns = Object.values(m.columns);
+  const columnOf = (node: Node) =>
+    node._tag === "Column" && node.table === m.name
+      ? columns.find((c) => c.name === node.name)
+      : undefined;
+  const keys: Array<KeysetKey> = [];
+  const seen = new Set<string>();
+  for (const o of s.orderBy) {
+    const c = columnOf(o.node);
+    if (!c || !(c.config.notNull || c.config.primaryKey || pk.includes(c))) return undefined;
+    if (seen.has(c.name)) continue;
+    seen.add(c.name);
+    keys.push({ node: c.node, direction: o.direction });
+  }
+  for (const c of pk) if (!seen.has(c.name)) keys.push({ node: c.node, direction: "ASC" });
+  return keys;
+};
+
+/** Already encoded values, read back from the driver: bound as they are. */
+const AsIs = Schema.Unknown as unknown as AnyCodec;
+
+/** Rows after `values` in the keyset order: `(k0 > v0) OR (k0 = v0 AND k1 > v1) ...`. */
+const seekPredicate = (keys: ReadonlyArray<KeysetKey>, values: ReadonlyArray<unknown>): Node => {
+  const terms = keys.map((key, i) => {
+    const parts: Array<string | Node> = [];
+    for (let j = 0; j < i; j++) parts.push(keys[j]!.node, " = ", param(values[j], AsIs), " AND ");
+    parts.push(key.node, key.direction === "ASC" ? " > " : " < ", param(values[i], AsIs));
+    return raw("(", ...parts, ")");
+  });
+  return raw(...terms.flatMap((t, i) => (i === 0 ? [t] : [" OR ", t])));
+};
+
+interface PageState {
+  readonly after: ReadonlyArray<unknown> | undefined;
+  readonly remaining: number | undefined;
+}
+
+const streamPages = (
+  s: SelectState,
+  keys: ReadonlyArray<KeysetKey>,
+  pageSize: number,
+): Stream.Stream<unknown, QueryError> => {
+  const base = planSelect(s);
+  const keyAlias = (i: number) => `k${i}`;
+  // The selection, plus the ordering keys as they are stored, to seek from.
+  const plan: Plan = {
+    ...base,
+    fields: [...base.fields, ...keys.map((k, i) => ({ alias: keyAlias(i), node: k.node }))],
+  };
+  const orderBy = keys.map((k) => ({ node: k.node, direction: k.direction }));
+  const page = (state: PageState) => {
+    const limit = state.remaining === undefined ? pageSize : Math.min(pageSize, state.remaining);
+    const first = state.after === undefined;
+    const pageState: SelectState = {
+      ...s,
+      where: first ? s.where : [...s.where, seekPredicate(keys, state.after!)],
+      orderBy,
+      limit,
+      offset: first ? s.offset : undefined,
+    };
+    const compile = compileSelect(pageState, plan);
+    return Effect.flatMap(
+      executeRaw(
+        s.conn,
+        selectTarget(s),
+        compile,
+        read(keysOf(s), s.primary || s.lock !== undefined),
+      ),
+      ({ rows, sql }) =>
+        Effect.map(
+          Schema.decodeUnknownEffect(Schema.Array(plan.schema))(plan.prepare(rows)).pipe(
+            Effect.mapError((cause) => new DecodeError({ cause, sql })),
+          ),
+          (decoded) => {
+            const remaining =
+              state.remaining === undefined ? undefined : state.remaining - rows.length;
+            const last = rows[rows.length - 1];
+            const done = rows.length < limit || remaining === 0 || last === undefined;
+            const next: Option.Option<PageState> = done
+              ? Option.none()
+              : Option.some({ after: keys.map((_, i) => last[keyAlias(i)]), remaining });
+            return [decoded, next] as const;
+          },
+        ),
+    );
+  };
+  if (s.limit === 0) return Stream.empty;
+  return Stream.paginate<PageState, unknown, QueryError>(
+    { after: undefined, remaining: s.limit },
+    page,
+  );
+};
+
+/**
+ * Any select query, for helpers that work on queries generically. Clauses
+ * that keep the query's shape (`where`, `orderBy`, `groupBy`, `having`,
+ * `limit`, `offset`) return the same type, so a helper keeps its caller's
+ * row type:
+ *
+ *     const page = <Q extends Query.AnySelect>(query: Q, n: number, size: number): Q =>
+ *       query.limit(size).offset(n * size)
+ */
+export type AnySelect = SelectQuery<any, any, any, any, any>;
+
+/** The row type of a select query (or any query that returns rows). */
+export type Row<Q> = Q extends { asEffect(): Effect.Effect<ReadonlyArray<infer R>, any, any> }
+  ? R
+  : never;
+
+/** The table names a select query reads: what its `where` and `orderBy` accept. */
+export type Sources<Q> =
+  Q extends SelectQuery<any, infer TM, any, any, any> ? keyof TM & string : never;
 
 export interface ViewDefinition {
   readonly sql: (dialect: Dialect) => string;
   readonly columns: Record<string, AnyCodec>;
   /** SQL names of the tables (and views) the query reads. */
   readonly sources: ReadonlyArray<string>;
-  /** SQL names of the tables the query reads, views resolved to their tables. */
-  readonly tables: ReadonlyArray<string>;
+  /** The tables whose writes change the view's rows (through views it reads, too). */
+  readonly keys: ReadonlyArray<string>;
 }
 
 /** A source to select from: a table or a view, which belongs to one of the client's databases. */
@@ -849,29 +1313,46 @@ export class InsertQuery<T extends Table.AnyTable> extends Effectable.Class<
     selection: S,
   ): ReturningQuery<SelectionResult<S, never>>;
   returning(selection?: Record<string, AnyExpr>): ReturningQuery<any> {
-    const plan = returningPlan(this.state.table, selection);
     return new ReturningQuery(
       this.state.conn,
-      "insert",
-      compileInsert(this.state, plan),
-      plan,
+      mutationTarget("INSERT", this.state.table),
+      (plan) => compileInsert(this.state, plan),
+      returningPlan(this.state.table, selection),
+      returningKeys(this.state.table, insertKeys(this.state), selection),
       writeOf(this.state.table),
     );
   }
 
   asEffect(): Effect.Effect<void, SqlError | EncodeError, never> {
-    return Effect.asVoid(
-      executeRaw(
-        this.state.conn,
-        "insert",
-        compileInsert(this.state, undefined),
-        writeOf(this.state.table),
-      ),
-    );
+    return executeRaw(
+      this.state.conn,
+      mutationTarget("INSERT", this.state.table),
+      compileInsert(this.state, undefined),
+      writeOf(this.state.table),
+    ).pipe(Effect.andThen(invalidate(this.state.conn, insertKeys(this.state))));
   }
 
   toSQL(dialect: Dialect = this.state.conn.dialect): SqlPreview {
     return preview(compileInsert(this.state, undefined)(dialect));
+  }
+  /**
+   * The statement as an `effect/sql` fragment, to embed in an `SqlClient`'s
+   * `` sql`…` `` (as a subquery, a CTE, `INSERT ... SELECT`...). The driver
+   * numbers its placeholders along with the outer statement's. Effectful,
+   * because parameters are encoded with their columns' schemas.
+   */
+  toFragment(): Effect.Effect<Statement.Fragment, EncodeError> {
+    return toFragment(compileInsert(this.state, undefined)(this.state.conn.dialect));
+  }
+  /** @internal One statement of `db.batch`. */
+  [BatchStepId](): BatchStep<void> {
+    return {
+      conn: this.state.conn,
+      compiled: compileInsert(this.state, undefined)(this.state.conn.dialect),
+      decode: () => Effect.void,
+      keys: insertKeys(this.state),
+      writes: Table.meta(this.state.table).sqlName,
+    };
   }
 }
 
@@ -943,27 +1424,44 @@ export class UpdateQuery<T extends Table.AnyTable> extends Effectable.Class<
     selection: S,
   ): ReturningQuery<SelectionResult<S, never>>;
   returning(selection?: Record<string, AnyExpr>): ReturningQuery<any> {
-    const plan = returningPlan(this.state.table, selection);
     return new ReturningQuery(
       this.state.conn,
-      "update",
-      compileUpdate(this.state, plan),
-      plan,
+      mutationTarget("UPDATE", this.state.table),
+      (plan) => compileUpdate(this.state, plan),
+      returningPlan(this.state.table, selection),
+      returningKeys(this.state.table, mutationKeys(this.state), selection),
       writeOf(this.state.table),
     );
   }
   asEffect(): Effect.Effect<void, SqlError | EncodeError, never> {
-    return Effect.asVoid(
-      executeRaw(
-        this.state.conn,
-        "update",
-        compileUpdate(this.state, undefined),
-        writeOf(this.state.table),
-      ),
-    );
+    return executeRaw(
+      this.state.conn,
+      mutationTarget("UPDATE", this.state.table),
+      compileUpdate(this.state, undefined),
+      writeOf(this.state.table),
+    ).pipe(Effect.andThen(invalidate(this.state.conn, mutationKeys(this.state))));
   }
   toSQL(dialect: Dialect = this.state.conn.dialect): SqlPreview {
     return preview(compileUpdate(this.state, undefined)(dialect));
+  }
+  /**
+   * The statement as an `effect/sql` fragment, to embed in an `SqlClient`'s
+   * `` sql`…` `` (as a subquery, a CTE, `INSERT ... SELECT`...). The driver
+   * numbers its placeholders along with the outer statement's. Effectful,
+   * because parameters are encoded with their columns' schemas.
+   */
+  toFragment(): Effect.Effect<Statement.Fragment, EncodeError> {
+    return toFragment(compileUpdate(this.state, undefined)(this.state.conn.dialect));
+  }
+  /** @internal One statement of `db.batch`. */
+  [BatchStepId](): BatchStep<void> {
+    return {
+      conn: this.state.conn,
+      compiled: compileUpdate(this.state, undefined)(this.state.conn.dialect),
+      decode: () => Effect.void,
+      keys: mutationKeys(this.state),
+      writes: Table.meta(this.state.table).sqlName,
+    };
   }
 }
 
@@ -1028,27 +1526,44 @@ export class DeleteQuery<T extends Table.AnyTable> extends Effectable.Class<
     selection: S,
   ): ReturningQuery<SelectionResult<S, never>>;
   returning(selection?: Record<string, AnyExpr>): ReturningQuery<any> {
-    const plan = returningPlan(this.state.table, selection);
     return new ReturningQuery(
       this.state.conn,
-      "delete",
-      compileDelete(this.state, plan),
-      plan,
+      mutationTarget("DELETE", this.state.table),
+      (plan) => compileDelete(this.state, plan),
+      returningPlan(this.state.table, selection),
+      returningKeys(this.state.table, mutationKeys(this.state), selection),
       writeOf(this.state.table),
     );
   }
   asEffect(): Effect.Effect<void, SqlError | EncodeError, never> {
-    return Effect.asVoid(
-      executeRaw(
-        this.state.conn,
-        "delete",
-        compileDelete(this.state, undefined),
-        writeOf(this.state.table),
-      ),
-    );
+    return executeRaw(
+      this.state.conn,
+      mutationTarget("DELETE", this.state.table),
+      compileDelete(this.state, undefined),
+      writeOf(this.state.table),
+    ).pipe(Effect.andThen(invalidate(this.state.conn, mutationKeys(this.state))));
   }
   toSQL(dialect: Dialect = this.state.conn.dialect): SqlPreview {
     return preview(compileDelete(this.state, undefined)(dialect));
+  }
+  /**
+   * The statement as an `effect/sql` fragment, to embed in an `SqlClient`'s
+   * `` sql`…` `` (as a subquery, a CTE, `INSERT ... SELECT`...). The driver
+   * numbers its placeholders along with the outer statement's. Effectful,
+   * because parameters are encoded with their columns' schemas.
+   */
+  toFragment(): Effect.Effect<Statement.Fragment, EncodeError> {
+    return toFragment(compileDelete(this.state, undefined)(this.state.conn.dialect));
+  }
+  /** @internal One statement of `db.batch`. */
+  [BatchStepId](): BatchStep<void> {
+    return {
+      conn: this.state.conn,
+      compiled: compileDelete(this.state, undefined)(this.state.conn.dialect),
+      decode: () => Effect.void,
+      keys: mutationKeys(this.state),
+      writes: Table.meta(this.state.table).sqlName,
+    };
   }
 }
 

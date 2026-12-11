@@ -5,11 +5,16 @@
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { type AnyCodec, custom } from "@thomasfosterau/effect-orm/Column";
+import { orBigInt, SqlInt } from "@thomasfosterau/effect-orm/Expr";
 import * as Json from "@thomasfosterau/effect-orm/Json";
 
 export { custom };
 
-export const integer = () => custom("INTEGER", Schema.Int);
+/**
+ * Decoded as a `number`. Under `SqlClient.SafeIntegers` the driver returns
+ * a `bigint`; that decodes too (exact up to `Number.MAX_SAFE_INTEGER`).
+ */
+export const integer = () => custom("INTEGER", SqlInt);
 export const real = () => custom("REAL", Schema.Number);
 export const text = () => custom("TEXT", Schema.String);
 
@@ -18,10 +23,10 @@ export const literals = <const L extends ReadonlyArray<string>>(values: L) =>
   custom("TEXT", Schema.Literals(values));
 
 /** Stored as `0 | 1`, decoded as `boolean`. */
-export const boolean = () => custom("INTEGER", Schema.BooleanFromBit);
+export const boolean = () => custom("INTEGER", orBigInt(Schema.BooleanFromBit));
 
 /** Stored as epoch milliseconds, decoded as an Effect `DateTime.Utc`. */
-export const timestamp = () => custom("INTEGER", Schema.DateTimeUtcFromMillis);
+export const timestamp = () => custom("INTEGER", orBigInt(Schema.DateTimeUtcFromMillis));
 
 /** SQL default for `timestamp()` columns: the current time in epoch milliseconds. */
 export const nowMillis = "(CAST(unixepoch('subsec') * 1000 AS INTEGER))";

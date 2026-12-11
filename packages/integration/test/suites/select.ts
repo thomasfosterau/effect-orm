@@ -29,7 +29,7 @@ import {
   or,
   sql,
 } from "@thomasfosterau/effect-orm";
-import { type Predicate, SqlBoolean } from "@thomasfosterau/effect-orm/Expr";
+import { type Predicate, SqlBoolean, SqlInt } from "@thomasfosterau/effect-orm/Expr";
 import { failure, type Harness } from "../harness.ts";
 import { fixture } from "../schema.ts";
 
@@ -82,7 +82,7 @@ export const select = (h: Harness) => {
     seeded("a whole table can be nested in a selection", (db, s) =>
       Effect.gen(function* () {
         const row = yield* db
-          .select({ user: s.users, n: sql`1`.as(Schema.Number) })
+          .select({ user: s.users, n: sql`1`.as(SqlInt) })
           .from(s.users)
           .where(eq(s.users.id, 2))
           .one();
@@ -96,7 +96,7 @@ export const select = (h: Harness) => {
         const rows = yield* db
           .select({
             name: s.users.name,
-            len: sql`length(${s.users.name})`.as(Schema.Number),
+            len: sql`length(${s.users.name})`.as(SqlInt),
             greeting: sql`${"hi, "} || ${s.users.name}`.as(Schema.String),
           })
           .from(s.users)
@@ -431,7 +431,7 @@ export const select = (h: Harness) => {
       Effect.gen(function* () {
         const row = yield* db
           .select({
-            two: sql`${sql.raw("1 + 1")}`.mapWith(Schema.Number),
+            two: sql`${sql.raw("1 + 1")}`.mapWith(SqlInt),
             name: sql`${sql.identifier("users")}.${sql.identifier("name")}`.mapWith(Schema.String),
           })
           .from(s.users)
