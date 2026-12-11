@@ -9,6 +9,7 @@ import { locking } from "./locking.ts";
 import { json } from "./json.ts";
 import { migrations } from "./migrations.ts";
 import { select } from "./select.ts";
+import { streaming } from "./streaming.ts";
 import { subqueries } from "./subqueries.ts";
 import { transactions } from "./transactions.ts";
 import { tracing } from "./tracing.ts";
@@ -19,6 +20,7 @@ import { views } from "./views.ts";
 export const suites: ReadonlyArray<(h: Harness) => void> = [
   crud,
   select,
+  streaming,
   joins,
   subqueries,
   locking,

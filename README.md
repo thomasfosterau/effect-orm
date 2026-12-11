@@ -338,6 +338,17 @@ db.select({ name: users.name, views: top.views })
 
 The `sql` tag takes trusted fragments: `sql.raw(text)`, `sql.identifier(name)`, `sql.join(fragments, separator)` and `sql.empty()`; `.mapWith(schema)` is Drizzle's name for `.as(schema)`. On Postgres, `.for("update" | "no key update" | "share" | "key share", { noWait, skipLocked, of })` locks the rows a select reads, and always runs on the primary.
 
+## Streaming selects
+
+`.stream()` turns a select into a `Stream` of decoded rows, for results too large to hold in memory:
+
+```ts
+yield *
+  db.select().from(events).where(gt(events.at, since)).stream().pipe(Stream.runForEach(publish));
+```
+
+On Postgres it is one statement read through the driver's `Statement.stream` (`@effect/sql-pg` uses a cursor). The SQLite drivers of `effect/sql` can't stream, so there it reads pages of `pageSize` rows (`stream({ pageSize })`, default 1000) by keyset pagination: each page seeks past the last row by the query's order plus the primary key. That works for a single table with a primary key, ordered by none or only non-null columns of it, without `groupBy`, `having` or `distinct`. Other queries are read whole and then streamed. Pages are separate statements, so outside a transaction they can see writes made meanwhile.
+
 ## How it leans on Effect
 
 | Piece        | What does the work                                                                                                                                                                                                                                                                                                     |
