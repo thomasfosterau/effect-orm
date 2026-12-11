@@ -721,6 +721,23 @@ db.select({
 
 `sumDistinct` and `avgDistinct` join `countDistinct`. `greatest` and `least` ignore NULLs, as Postgres does, on SQLite too, where the scalar `max`/`min` would return NULL.
 
+## SQL functions
+
+Functions both dialects have are exported flat, like `eq` and `count`, and render each dialect's SQL where it differs. A result is nullable when an argument is.
+
+```ts
+db.select({
+  initial: upper(substr(users.name, 1, 1)),
+  handle: lower(replace(trim(users.name), " ", "-")),
+  short: left(posts.title, 20), // also right
+  at: position(users.email, "@"), // strpos on Postgres, instr on SQLite
+  label: concat(posts.title, " (", posts.status, ")"), // NULL if any part is
+  score: round(posts.rating, 1), // also abs, ceil, floor, trunc, sign, sqrt, power, mod, exp, ln, log10
+})
+  .from(posts)
+  .where(gt(now(), posts.publishAt)); // now() compares with either dialect's timestamp columns
+```
+
 ## Subqueries, raw SQL and row locks
 
 A query is also a subquery. A correlated one names the enclosing query's tables with `correlate`, and can't be run on its own:
