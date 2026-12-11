@@ -10,7 +10,7 @@
  */
 import type * as DateTime from "effect/DateTime";
 import type * as Effect from "effect/Effect";
-import type * as Option from "effect/Option";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
 import { describe, expectTypeOf, it } from "vite-plus/test";
@@ -48,6 +48,7 @@ import {
   sum,
   Repository,
   Table,
+  unionAll,
   View,
 } from "@thomasfosterau/effect-orm";
 import type { Expr, Predicate } from "@thomasfosterau/effect-orm/Expr";
@@ -374,8 +375,15 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
   expectTypeOf<Success<typeof fromTop>>().toEqualTypeOf<
     ReadonlyArray<{ readonly authorId: number; readonly views: number | null }>
   >();
-  // @ts-expect-error a correlated subquery cannot be a source
-  commented.as("c");
+  // A correlated subquery can only be joined laterally.
+  const lateral = commented.as("c");
+  // @ts-expect-error not a FROM source
+  db.select().from(lateral);
+  // @ts-expect-error needs a LATERAL join
+  db.select().from(s.posts).innerJoin(lateral, eq(lateral.id, s.posts.id));
+  db.select().from(s.posts).crossJoinLateral(lateral);
+  // @ts-expect-error posts must come before it
+  db.select().from(s.users).crossJoinLateral(lateral);
 
   // --- row locks -----------------------------------------------------------------
 
@@ -461,4 +469,71 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
   Repository.make(vdb, published);
   // @ts-expect-error a table from another database
   Repository.make(db, keyless);
+
+  // --- set operations ---------------------------------------------------------------
+
+  const names = db.select({ id: s.users.id, name: s.users.name }).from(s.users);
+  const titles = db.select({ name: s.posts.title, id: s.posts.id }).from(s.posts);
+  const both = names.union(titles).orderBy("name", ["id", "desc"]).limit(5);
+  expectTypeOf<Success<typeof both>>().toEqualTypeOf<
+    ReadonlyArray<{ readonly id: number; readonly name: string }>
+  >();
+  expectTypeOf<Requires<typeof both>>().toEqualTypeOf<never>();
+  expectTypeOf<Success<ReturnType<typeof unionAll<typeof names, [typeof titles]>>>>().toEqualTypeOf<
+    ReadonlyArray<{ readonly id: number; readonly name: string }>
+  >();
+  // @ts-expect-error different fields
+  names.union(db.select({ id: s.users.id }).from(s.users));
+  // @ts-expect-error a field of another type
+  names.union(db.select({ id: s.users.name, name: s.users.name }).from(s.users));
+  // @ts-expect-error a nullable field where the first query's is not
+  names.union(db.select({ id: s.users.age, name: s.users.name }).from(s.users));
+  // @ts-expect-error not an output field
+  names.union(titles).orderBy("title");
+
+  // --- DISTINCT ON --------------------------------------------------------------------
+
+  const latest = db
+    .selectDistinctOn([s.posts.authorId], { author: s.posts.authorId, title: s.posts.title })
+    .from(s.posts);
+  expectTypeOf<Requires<typeof latest>>().toEqualTypeOf<never>();
+  const offScope = db.selectDistinctOn([s.posts.authorId]).from(s.users);
+  expectTypeOf<Requires<typeof offScope>>().toEqualTypeOf<TableNotInQuery<"posts">>();
+
+  // --- upserts with WHERE -----------------------------------------------------------
+
+  db.insert(s.posts)
+    .values({ authorId: 1, title: "t" })
+    .onConflictDoUpdate({
+      target: s.posts.id,
+      set: { views: excluded(s.posts.views) },
+      setWhere: gt(excluded(s.posts.views), s.posts.views),
+    });
+  db.insert(s.posts)
+    .values({ authorId: 1, title: "t" })
+    .onConflictDoUpdate({
+      target: s.posts.id,
+      set: { views: 1 },
+      // @ts-expect-error users is not the inserted table
+      setWhere: eq(s.users.id, 1),
+    });
+
+  // --- tables and columns by name ------------------------------------------------------
+
+  // Every builder takes a table looked up by name; rows and values are untyped.
+  const byName = Option.getOrThrow(Database.table(s.app, "users"));
+  const emailColumn = Option.getOrThrow(Table.column(byName, "email"));
+  const foundByName = db
+    .select()
+    .from(byName)
+    .where(eq(emailColumn, "a@example.com" as unknown));
+  expectTypeOf<Requires<typeof foundByName>>().toEqualTypeOf<never>();
+  db.insert(byName).values({ email: "x" } as Record<string, unknown>);
+  db.update(byName)
+    .set({ email: "x" } as Record<string, unknown>)
+    .where(eq(emailColumn, "x"));
+  db.deleteFrom(byName).where(inArray(emailColumn, ["x"]));
+  const other = Database.make("other", { t: Table.make("t", {}) });
+  // @ts-expect-error a table of another database
+  db.select().from(Option.getOrThrow(Database.table(other, "t")));
 };

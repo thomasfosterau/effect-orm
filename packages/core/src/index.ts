@@ -54,4 +54,4 @@ export {
   sql,
   sum,
 } from "./Expr.ts";
-export { excluded } from "./Query.ts";
+export { except, exceptAll, excluded, intersect, intersectAll, union, unionAll } from "./Query.ts";

@@ -66,6 +66,7 @@ import {
 
 export type { Batchable } from "./Connection.ts";
 export { type TransactionOptions, TransactionOptionsError } from "./Dialect.ts";
+import type { AnyExpr, ExprTables } from "./Expr.ts";
 import {
   DeleteBuilder,
   InsertBuilder,
@@ -89,6 +90,20 @@ export interface Builders<Dbs extends Database.AnyDatabase> {
   select<const S extends Selection>(selection: S): SelectBuilder<S, Dbs>;
   selectDistinct(): SelectBuilder<undefined, Dbs>;
   selectDistinct<const S extends Selection>(selection: S): SelectBuilder<S, Dbs>;
+  /**
+   * `SELECT DISTINCT ON (...)` (Postgres): the first row of each group of
+   * rows equal on `on`, by the query's `orderBy`, which must start with `on`.
+   *
+   *     db.selectDistinctOn([versions.docId], { id: versions.docId, v: versions.version })
+   *       .from(versions).orderBy(versions.docId, desc(versions.version))
+   */
+  selectDistinctOn<const On extends ReadonlyArray<AnyExpr>>(
+    on: On,
+  ): SelectBuilder<undefined, Dbs, ExprTables<On[number]>>;
+  selectDistinctOn<const On extends ReadonlyArray<AnyExpr>, const S extends Selection>(
+    on: On,
+    selection: S,
+  ): SelectBuilder<S, Dbs, ExprTables<On[number]>>;
 
   insert<T extends Table.AnyTable>(table: T & Database.Writable<T, Dbs>): InsertBuilder<T>;
   update<T extends Table.AnyTable>(table: T & Database.Writable<T, Dbs>): UpdateBuilder<T>;
@@ -244,6 +259,14 @@ const builders = (route: (table: Table.AnyTable) => Connection): Builders<any> =
   ({
     select: (selection?: Selection) => new SelectBuilder(route, selection, false),
     selectDistinct: (selection?: Selection) => new SelectBuilder(route, selection, true),
+    selectDistinctOn: (on: ReadonlyArray<AnyExpr>, selection?: Selection) => {
+      if (on.length === 0) throw new Error("selectDistinctOn needs at least one expression");
+      return new SelectBuilder(
+        route,
+        selection,
+        on.map((e) => e.node),
+      );
+    },
     insert: (table: Table.AnyTable) => new InsertBuilder(route(table), table),
     update: (table: Table.AnyTable) => new UpdateBuilder(route(table), table),
     deleteFrom: (table: Table.AnyTable) => new DeleteBuilder(route(table), table),
