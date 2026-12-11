@@ -23,6 +23,7 @@
  */
 import { Compiler } from "./Dialect.ts";
 import type { Expr, Predicate } from "./Expr.ts";
+import type * as Requirement from "./Requirement.ts";
 import * as SchemaObject from "./SchemaObject.ts";
 import * as Table from "./Table.ts";
 
@@ -79,7 +80,17 @@ export interface IndexOptions<N extends string> {
     | (string & {});
   /** Storage parameters (Postgres): `WITH (fillfactor = 70)`, `{ m: 16 }` for HNSW... */
   readonly with?: Readonly<Record<string, string | number | boolean>>;
+  /**
+   * Objects the index needs, such as the extension that provides its method
+   * or operator class (`pg_trgm` for `gin_trgm_ops`). They are created
+   * first, and `Database.make` checks that the database declares them.
+   */
+  readonly requires?: ReadonlyArray<object>;
 }
+
+type RequiresOf<O> = O extends { readonly requires: ReadonlyArray<infer P> }
+  ? Requirement.ProvidedBy<P>
+  : never;
 
 export interface IndexDefinition {
   readonly table: string;
@@ -92,12 +103,15 @@ export interface IndexDefinition {
   readonly with?: Readonly<Record<string, string | number | boolean>>;
 }
 
-export const make = <T extends Table.AnyTable>(
+export const make = <
+  T extends Table.AnyTable,
+  const O extends IndexOptions<Table.Name<T>> = IndexOptions<Table.Name<T>>,
+>(
   name: string,
   table: T,
   on: ReadonlyArray<Expr<unknown, Table.Name<T>> | Key<Table.Name<T>>>,
-  options?: IndexOptions<Table.Name<T>>,
-): SchemaObject.SchemaObject =>
+  options?: O,
+): Requirement.With<SchemaObject.SchemaObject, RequiresOf<O>> =>
   SchemaObject.make({
     kind: "index",
     name,
@@ -125,7 +139,10 @@ export const make = <T extends Table.AnyTable>(
         return out;
       };
       return {
-        dependsOn: [ctx.relationKey(Table.qualifiedName(table))],
+        dependsOn: [
+          ctx.relationKey(Table.qualifiedName(table)),
+          ...(options?.requires ?? []).map(ctx.keyOf),
+        ],
         definition: {
           table: m.sqlName,
           ...(m.namespace !== undefined ? { namespace: m.namespace } : {}),
@@ -137,4 +154,4 @@ export const make = <T extends Table.AnyTable>(
         } satisfies IndexDefinition,
       };
     },
-  });
+  }) as Requirement.With<SchemaObject.SchemaObject, RequiresOf<O>>;

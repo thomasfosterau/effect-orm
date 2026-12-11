@@ -15,6 +15,7 @@
 import * as Schema from "effect/Schema";
 import type { Expr } from "./Expr.ts";
 import type { JsonInfo } from "./Json.ts";
+import type * as Requirement from "./Requirement.ts";
 
 /** A codec with no service requirements. */
 export type AnyCodec = Schema.Codec<any, any, never, never>;
@@ -159,8 +160,14 @@ export class ColumnBuilder<
    * Elements must be types the driver parses itself (numbers, text,
    * booleans, timestamps...), not enums or domains.
    */
-  array(): ColumnBuilder<Schema.$Array<S>, NotNull, HasDefault, PrimaryKey, Generated> {
-    return new ColumnBuilder(Schema.Array(this.schema), {
+  array(): ColumnBuilder<
+    Requirement.With<Schema.$Array<S>, Requirement.Of<S>>,
+    NotNull,
+    HasDefault,
+    PrimaryKey,
+    Generated
+  > {
+    return new ColumnBuilder(Schema.Array(this.schema) as any, {
       ...this.config,
       sqlType: `${this.config.sqlType}[]`,
       json: undefined,

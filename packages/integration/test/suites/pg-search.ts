@@ -125,7 +125,7 @@ export const postgresSearch = (h: Harness) => {
         name: Column.text(),
         embedding: Column.vector({ dimensions: 2, extension: pgvector }).nullable(),
       });
-      const extended = Database.make("extended", { trgm, items });
+      const extended = Database.make("extended", { trgm, pgvector, items });
 
       test(h, "trigram similarity and its operators", () =>
         Effect.gen(function* () {

@@ -16,6 +16,7 @@ import * as Schema from "effect/Schema";
 import type { AnyColumnBuilder, ColumnBuilder, ColumnConfig, ReferentialAction } from "./Column.ts";
 import type { AnyConstraint, Check, Constraint, KeyColumn } from "./Constraint.ts";
 import { type AnyCodec, type Expr, ExprTypeId, type ExprType, type Node, raw } from "./Expr.ts";
+import type * as Requirement from "./Requirement.ts";
 
 export const TableTypeId: unique symbol = Symbol.for("effect-orm/Table");
 export type TableTypeId = typeof TableTypeId;
@@ -77,6 +78,8 @@ export interface TableMeta<Name extends string, Cols, SqlName extends string = N
   readonly source?: Node | undefined;
   /** Table-level constraints, built on first use (see `Constraint`). */
   readonly constraints?: (() => ReadonlyArray<AnyConstraint>) | undefined;
+  /** Schema objects the table needs beyond its columns' (see `requires`). */
+  readonly dependsOn?: ReadonlyArray<object> | undefined;
 }
 
 export type Table<Name extends string, Cols, SqlName extends string = Name> = Cols & {
@@ -214,6 +217,38 @@ export const makeIn =
     ) => ReadonlyArray<Constraint<NoInfer<TName>>>,
   ): Table<TName, BindColumns<TName, B>> =>
     build(name, name, columns, constraints, namespace) as any;
+
+/**
+ * What a table needs from its database (e.g. `"postgis"`): what its
+ * columns' types need, plus anything added with `requires`. `Database.make`
+ * checks that the database provides all of it.
+ */
+export type Requirements<T extends AnyTable> =
+  | Requirement.Of<Columns<T>[keyof Columns<T>]["codec"]>
+  | Requirement.Of<T>;
+
+/**
+ * Declare that a table needs objects its column types don't show, such as
+ * an extension whose function a default, a check or a trigger calls. The
+ * table then depends on them (the migrator creates them first), and
+ * `Database.make` checks that the database declares them:
+ *
+ *     const uuidOssp = Extension.make("uuid-ossp")
+ *     const users = Table.requires(
+ *       Table.make("users", { id: Column.uuid().defaultSql("uuid_generate_v4()") }),
+ *       uuidOssp,
+ *     )
+ */
+export const requires = <T extends AnyTable, const P extends ReadonlyArray<object>>(
+  table: T,
+  ...objects: P
+): Requirement.With<T, Requirement.ProvidedBy<P[number]>> => {
+  const m = meta(table);
+  return {
+    ...table,
+    [TableTypeId]: { ...m, dependsOn: [...(m.dependsOn ?? []), ...objects] },
+  } as any;
+};
 
 /**
  * The table's identity in its database: `core.node` for a table in a

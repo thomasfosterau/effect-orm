@@ -25,6 +25,7 @@
 import type * as Effect from "effect/Effect";
 import type * as Client from "./Client.ts";
 import * as Option from "effect/Option";
+import type * as Requirement from "./Requirement.ts";
 import * as SchemaObject from "./SchemaObject.ts";
 import * as Table from "./Table.ts";
 import type { ViewTypeId } from "./View.ts";
@@ -105,9 +106,33 @@ export type Writable<T extends Table.AnyTable, Dbs extends AnyDatabase> = T exte
   ? `"${Table.SqlName<T>}" is a view, which cannot be written to.`
   : Routable<T, Dbs>;
 
+/** What the objects of `O` provide, e.g. the extensions declared among them. */
+export type Provided<O extends Objects> = Requirement.ProvidedBy<O[keyof O]>;
+
+type Needs<A> = A extends Table.AnyTable ? Table.Requirements<A> : Requirement.Of<A>;
+
+type Describe<A, K> = A extends Table.AnyTable ? `Table "${Table.SqlName<A>}"` : `"${K & string}"`;
+
+/** One message per object of `O` that needs something `O` does not provide. */
+export type Uncovered<O extends Objects> = {
+  [K in keyof O]: Exclude<Needs<O[K]>, Provided<O>> extends infer M extends string
+    ? [M] extends [never]
+      ? never
+      : `${Describe<O[K], K>} needs extension "${M}". Declare it in the database: Database.make(name, { ${M}: Extension.make("${M}"), ... }).`
+    : never;
+}[keyof O];
+
+/**
+ * Fails to type check unless every table and index of `O` has what it
+ * needs (see `Table.Requirements`) from the objects declared beside it.
+ */
+export type Covered<O extends Objects> = [Exclude<Needs<O[keyof O]>, Provided<O>>] extends [never]
+  ? unknown
+  : Uncovered<O>;
+
 export const make = <const Name extends string, const O extends Objects>(
   name: Name,
-  objects: O,
+  objects: O & Covered<O>,
 ): Database<Name, O> => {
   const seen = new Set<string>();
   const tables: Record<string, Table.AnyTable> = {};
@@ -164,13 +189,13 @@ export const add = <
   R2 = never,
 >(
   previous: Database<Name, O, E, R>,
-  objects: O2,
+  objects: O2 & Covered<O2>,
   step: (
     from: Client.Client<Database<Name, O>>,
     to: Client.Client<Database<Name, O2>>,
   ) => Effect.Effect<unknown, E2, R2>,
 ): Database<Name, O2, E | E2, R | R2> => {
-  const after = make(previous.name, objects);
+  const after = make<Name, O2>(previous.name, objects);
   const before = withSteps(previous.name, previous.objects, previous.tables, []);
   return withSteps<Name, O2, E | E2, R | R2>(previous.name, objects, after.tables, [
     ...previous.steps,
