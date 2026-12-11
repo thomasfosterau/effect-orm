@@ -5,7 +5,7 @@
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";
-import { Client, Database, eq, like, Table } from "@thomasfosterau/effect-orm";
+import { Client, Database, eq, like, min, Table } from "@thomasfosterau/effect-orm";
 import { Column, Migrator, Trigger } from "@thomasfosterau/effect-orm-sqlite";
 import type { BugId } from "../bugs.ts";
 import { type Env, failure, type Harness, rawQuery, test as registerTest } from "../harness.ts";
@@ -31,7 +31,12 @@ export const sqliteOnly = (h: Harness) => {
     event: { update: [users.name] },
     body: `UPDATE users SET edits = edits + 1 WHERE id = NEW.id`,
   });
+  const scores = Table.make("scores", {
+    id: Column.integer().autoIncrement(),
+    points: Column.bigint().default(0n),
+  });
   const app = Database.make("app", { users, posts, countEdits });
+  const scoring = Database.make("scoring", { scores });
 
   const test = <A, E>(
     name: string,
@@ -47,6 +52,16 @@ export const sqliteOnly = (h: Harness) => {
           return yield* f(yield* Client.make(app));
         }),
       bugs,
+    );
+  const scoresTest = <A, E>(
+    name: string,
+    f: (db: Client.Client<typeof scoring>) => Effect.Effect<A, E, Env>,
+  ) =>
+    registerTest(h, name, () =>
+      Effect.gen(function* () {
+        yield* Migrator.apply(scoring);
+        return yield* f(yield* Client.make(scoring));
+      }),
     );
 
   describe("sqlite storage and objects", () => {
@@ -64,10 +79,38 @@ export const sqliteOnly = (h: Harness) => {
         });
       }));
 
+    scoresTest("bigint columns decode to bigint, filter, and default", (db) =>
+      Effect.gen(function* () {
+        yield* db.insert(scores).values([{ points: 3_000_000_000n }, { points: -1n }, {}]);
+        const rows = yield* db.select({ points: scores.points }).from(scores).orderBy(scores.id);
+        expect(rows).toEqual([{ points: 3_000_000_000n }, { points: -1n }, { points: 0n }]);
+        const hit = yield* db
+          .select({ id: scores.id })
+          .from(scores)
+          .where(eq(scores.points, 3_000_000_000n));
+        expect(hit).toEqual([{ id: 1 }]);
+        const [lowest] = yield* db.select({ m: min(scores.points) }).from(scores);
+        expect(lowest).toEqual({ m: -1n });
+      }),
+    );
+
+    if (h.safeIntegers)
+      scoresTest("bigint columns are exact past 2^53 under SafeIntegers", (db) =>
+        Effect.gen(function* () {
+          const big = 9_007_199_254_740_993n; // 2^53 + 1
+          yield* db.insert(scores).values([{ points: big }, { points: -big }]);
+          const rows = yield* db
+            .select({ points: scores.points })
+            .from(scores)
+            .where(eq(scores.points, big));
+          expect(rows).toEqual([{ points: big }]);
+        }),
+      );
+
     test("foreign keys are enforced", (db) =>
       Effect.gen(function* () {
         const err = yield* failure(db.insert(posts).values({ authorId: 42, title: "orphan" }));
-        expect(err._tag).toBe("SqlError");
+        expect(err._tag).toBe("ForeignKeyViolation");
       }));
 
     test("triggers fire on the declared columns only", (db) =>
@@ -119,7 +162,7 @@ export const sqliteOnly = (h: Harness) => {
         ).toEqual({ edits: 1 });
         // The posts -> users foreign key still holds.
         const err = yield* failure(db2.deleteFrom(users2).where(eq(users2.id, 2)));
-        expect(err._tag).toBe("SqlError");
+        expect(err._tag).toBe("ForeignKeyViolation");
       }));
 
     test("a rebuild that would break a foreign key fails with ForeignKeyError and changes nothing", () =>

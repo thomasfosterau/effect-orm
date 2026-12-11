@@ -144,7 +144,7 @@ export const views = (h: Harness) => {
         yield* db.insert(s.users).values({ name: "Cy", email: "cy2@x" });
         // ...but a second "Cy" without a bio is not.
         const err = yield* failure(db.insert(s.users).values({ name: "Cy", email: "cy3@x" }));
-        expect(err._tag).toBe("SqlError");
+        expect(err._tag).toBe("UniqueViolation");
         // Rows outside the predicate never conflict.
         yield* db.insert(s.users).values({ name: "Cy", email: "cy4@x", bio: "b" });
       }));

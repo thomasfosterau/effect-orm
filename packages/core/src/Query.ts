@@ -43,6 +43,7 @@ import type { SqlError } from "effect/sql/SqlError";
 import type * as Statement from "effect/sql/Statement";
 import * as Stream from "effect/Stream";
 import {
+  type Access,
   type Connection,
   DecodeError,
   type EncodeError,
@@ -59,8 +60,12 @@ import {
   streamsNatively,
   toFragment,
   type QueryError,
+  type WriteError,
+  read,
+  write,
   ReadFromPrimary,
 } from "./Connection.ts";
+import { classify, type ConstraintViolation } from "./DatabaseError.ts";
 import { type Compiled, Compiler, type Dialect, quoteQualified } from "./Dialect.ts";
 import {
   type Aggregate,
@@ -262,21 +267,30 @@ const preview = (compiled: Compiled): SqlPreview => ({
 // Returning queries (shared by insert / update / delete)
 // ---------------------------------------------------------------------------
 
-export class ReturningQuery<Row> extends Effectable.Class<ReadonlyArray<Row>, QueryError, never> {
+export class ReturningQuery<Row> extends Effectable.Class<ReadonlyArray<Row>, WriteError, never> {
   constructor(
     private readonly conn: Connection,
+    private readonly table: Table.AnyTable,
     private readonly target: Target,
     private readonly compileWith: (plan: Plan) => (dialect: Dialect) => Compiled,
     private readonly makePlan: (aliasFor?: (path: ReadonlyArray<string>) => string) => Plan,
     /** Static keys, or keys computed from the returned rows. */
     private readonly keys: Keys | ((rows: ReadonlyArray<unknown>) => Keys),
+    private readonly access: Access,
   ) {
     super();
   }
-  asEffect(): Effect.Effect<ReadonlyArray<Row>, QueryError, never> {
+  asEffect(): Effect.Effect<ReadonlyArray<Row>, WriteError, never> {
     const plan = this.makePlan();
     return Effect.tap(
-      executeDecoded(this.conn, this.target, this.compileWith(plan), plan.prepare, plan.schema),
+      executeDecoded(
+        this.conn,
+        this.target,
+        this.compileWith(plan),
+        plan.prepare,
+        plan.schema,
+        this.access,
+      ).pipe(classify(this.conn.dialect, [this.table])),
       (rows) =>
         invalidate(this.conn, typeof this.keys === "function" ? this.keys(rows) : this.keys),
     );
@@ -301,6 +315,8 @@ export class ReturningQuery<Row> extends Effectable.Class<ReadonlyArray<Row>, Qu
       compiled: this.compileWith(plan)(this.conn.dialect),
       decode: decodeRows(plan.prepare, plan.schema),
       keys: this.keys as BatchStep<unknown>["keys"],
+      table: this.table,
+      writes: this.access._tag === "write" ? this.access.table : undefined,
     };
   }
 }
@@ -440,6 +456,8 @@ interface SelectState {
   readonly offset: number | undefined;
   /** `true` for DISTINCT, expressions for DISTINCT ON (Postgres). */
   readonly distinct: boolean | ReadonlyArray<Node>;
+  /** Set by `.primary()`: read from the primary even with replicas. */
+  readonly primary: boolean;
   readonly lock: Lock | undefined;
 }
 
@@ -460,6 +478,8 @@ interface Lock {
   readonly of: ReadonlyArray<string>;
   readonly wait: "" | " NOWAIT" | " SKIP LOCKED";
 }
+
+const writeOf = (table: Table.AnyTable) => write(Table.meta(table).sqlName);
 
 /** A select's span target: its table or view, unless it joins or reads a derived table. */
 const selectTarget = (s: SelectState): Target => {
@@ -844,6 +864,14 @@ export class SelectQuery<
   }
 
   /**
+   * Read from the primary, even with read replicas. Reads already go to the
+   * primary inside a transaction and once the request wrote a table they read.
+   */
+  primary(): this {
+    return this.with({ primary: true }) as this;
+  }
+
+  /**
    * Lock the rows read until the transaction ends (`FOR UPDATE`, ...).
    * Postgres only. A locking read always runs on the primary.
    *
@@ -940,7 +968,7 @@ export class SelectQuery<
       compileSelect(this.state, plan),
       plan.prepare,
       plan.schema,
-      this.state.lock ? "write" : "read",
+      read(keysOf(this.state), this.state.primary || this.state.lock !== undefined),
     ) as any;
   }
 
@@ -1074,7 +1102,7 @@ const streamSelect = (
   s: SelectState,
   options: StreamOptions,
 ): Stream.Stream<unknown, QueryError> => {
-  const access = s.lock ? "write" : "read";
+  const access = read(keysOf(s), s.primary || s.lock !== undefined);
   if (streamsNatively(s.conn.dialect)) {
     const plan = planSelect(s);
     const compile = compileSelect(s, plan);
@@ -1179,22 +1207,29 @@ const streamPages = (
       offset: first ? s.offset : undefined,
     };
     const compile = compileSelect(pageState, plan);
-    return Effect.flatMap(executeRaw(s.conn, selectTarget(s), compile, "read"), ({ rows, sql }) =>
-      Effect.map(
-        Schema.decodeUnknownEffect(Schema.Array(plan.schema))(plan.prepare(rows)).pipe(
-          Effect.mapError((cause) => new DecodeError({ cause, sql })),
-        ),
-        (decoded) => {
-          const remaining =
-            state.remaining === undefined ? undefined : state.remaining - rows.length;
-          const last = rows[rows.length - 1];
-          const done = rows.length < limit || remaining === 0 || last === undefined;
-          const next: Option.Option<PageState> = done
-            ? Option.none()
-            : Option.some({ after: keys.map((_, i) => last[keyAlias(i)]), remaining });
-          return [decoded, next] as const;
-        },
+    return Effect.flatMap(
+      executeRaw(
+        s.conn,
+        selectTarget(s),
+        compile,
+        read(keysOf(s), s.primary || s.lock !== undefined),
       ),
+      ({ rows, sql }) =>
+        Effect.map(
+          Schema.decodeUnknownEffect(Schema.Array(plan.schema))(plan.prepare(rows)).pipe(
+            Effect.mapError((cause) => new DecodeError({ cause, sql })),
+          ),
+          (decoded) => {
+            const remaining =
+              state.remaining === undefined ? undefined : state.remaining - rows.length;
+            const last = rows[rows.length - 1];
+            const done = rows.length < limit || remaining === 0 || last === undefined;
+            const next: Option.Option<PageState> = done
+              ? Option.none()
+              : Option.some({ after: keys.map((_, i) => last[keyAlias(i)]), remaining });
+            return [decoded, next] as const;
+          },
+        ),
     );
   };
   if (s.limit === 0) return Stream.empty;
@@ -1323,6 +1358,15 @@ const operandSources = (o: Operand): ReadonlyArray<string> =>
 
 const compoundSources = (s: CompoundState): ReadonlyArray<string> => [
   ...new Set([s.first, ...s.parts.map((p) => p.operand)].flatMap(operandSources)),
+];
+
+/** The tables a compound query reads, views resolved, for read-your-writes. */
+const compoundKeys = (s: CompoundState): ReadonlyArray<string> => [
+  ...new Set(
+    [s.first, ...s.parts.map((p) => p.operand)].flatMap((o) =>
+      o._tag === "Select" ? keysOf(o.state) : compoundKeys(o.state),
+    ),
+  ),
 ];
 
 const compoundNode = (s: CompoundState): SubqueryNode => ({
@@ -1490,7 +1534,7 @@ export class CompoundQuery<Row, Outer extends string>
       },
       plan.prepare,
       plan.schema,
-      "read",
+      read(compoundKeys(this.state)),
     ) as any;
   }
 
@@ -1578,6 +1622,7 @@ export class SelectBuilder<
       limit: undefined,
       offset: undefined,
       distinct: this.distinct,
+      primary: false,
       lock: undefined,
     });
   }
@@ -1685,7 +1730,7 @@ type ColumnOf<T extends Table.AnyTable> = ColumnsOf<T>[keyof ColumnsOf<T>];
 
 export class InsertQuery<T extends Table.AnyTable> extends Effectable.Class<
   void,
-  SqlError | EncodeError,
+  SqlError | EncodeError | ConstraintViolation,
   never
 > {
   constructor(private readonly state: InsertState) {
@@ -1743,19 +1788,25 @@ export class InsertQuery<T extends Table.AnyTable> extends Effectable.Class<
   returning(selection?: Record<string, AnyExpr>): ReturningQuery<any> {
     return new ReturningQuery(
       this.state.conn,
+      this.state.table,
       mutationTarget("INSERT", this.state.table),
       (plan) => compileInsert(this.state, plan),
       returningPlan(this.state.table, selection),
       returningKeys(this.state.table, insertKeys(this.state), selection),
+      writeOf(this.state.table),
     );
   }
 
-  asEffect(): Effect.Effect<void, SqlError | EncodeError, never> {
+  asEffect(): Effect.Effect<void, SqlError | EncodeError | ConstraintViolation, never> {
     return executeRaw(
       this.state.conn,
       mutationTarget("INSERT", this.state.table),
       compileInsert(this.state, undefined),
-    ).pipe(Effect.andThen(invalidate(this.state.conn, insertKeys(this.state))));
+      writeOf(this.state.table),
+    ).pipe(
+      classify(this.state.conn.dialect, [this.state.table]),
+      Effect.andThen(invalidate(this.state.conn, insertKeys(this.state))),
+    );
   }
 
   toSQL(dialect: Dialect = this.state.conn.dialect): SqlPreview {
@@ -1777,6 +1828,8 @@ export class InsertQuery<T extends Table.AnyTable> extends Effectable.Class<
       compiled: compileInsert(this.state, undefined)(this.state.conn.dialect),
       decode: () => Effect.void,
       keys: insertKeys(this.state),
+      table: this.state.table,
+      writes: Table.meta(this.state.table).sqlName,
     };
   }
 }
@@ -1835,7 +1888,7 @@ const compileUpdate =
 
 export class UpdateQuery<T extends Table.AnyTable> extends Effectable.Class<
   void,
-  SqlError | EncodeError,
+  SqlError | EncodeError | ConstraintViolation,
   never
 > {
   constructor(private readonly state: MutationState) {
@@ -1851,18 +1904,24 @@ export class UpdateQuery<T extends Table.AnyTable> extends Effectable.Class<
   returning(selection?: Record<string, AnyExpr>): ReturningQuery<any> {
     return new ReturningQuery(
       this.state.conn,
+      this.state.table,
       mutationTarget("UPDATE", this.state.table),
       (plan) => compileUpdate(this.state, plan),
       returningPlan(this.state.table, selection),
       returningKeys(this.state.table, mutationKeys(this.state), selection),
+      writeOf(this.state.table),
     );
   }
-  asEffect(): Effect.Effect<void, SqlError | EncodeError, never> {
+  asEffect(): Effect.Effect<void, SqlError | EncodeError | ConstraintViolation, never> {
     return executeRaw(
       this.state.conn,
       mutationTarget("UPDATE", this.state.table),
       compileUpdate(this.state, undefined),
-    ).pipe(Effect.andThen(invalidate(this.state.conn, mutationKeys(this.state))));
+      writeOf(this.state.table),
+    ).pipe(
+      classify(this.state.conn.dialect, [this.state.table]),
+      Effect.andThen(invalidate(this.state.conn, mutationKeys(this.state))),
+    );
   }
   toSQL(dialect: Dialect = this.state.conn.dialect): SqlPreview {
     return preview(compileUpdate(this.state, undefined)(dialect));
@@ -1883,6 +1942,8 @@ export class UpdateQuery<T extends Table.AnyTable> extends Effectable.Class<
       compiled: compileUpdate(this.state, undefined)(this.state.conn.dialect),
       decode: () => Effect.void,
       keys: mutationKeys(this.state),
+      table: this.state.table,
+      writes: Table.meta(this.state.table).sqlName,
     };
   }
 }
@@ -1934,7 +1995,7 @@ const compileDelete =
 
 export class DeleteQuery<T extends Table.AnyTable> extends Effectable.Class<
   void,
-  SqlError | EncodeError,
+  SqlError | EncodeError | ConstraintViolation,
   never
 > {
   constructor(private readonly state: MutationState) {
@@ -1950,18 +2011,24 @@ export class DeleteQuery<T extends Table.AnyTable> extends Effectable.Class<
   returning(selection?: Record<string, AnyExpr>): ReturningQuery<any> {
     return new ReturningQuery(
       this.state.conn,
+      this.state.table,
       mutationTarget("DELETE", this.state.table),
       (plan) => compileDelete(this.state, plan),
       returningPlan(this.state.table, selection),
       returningKeys(this.state.table, mutationKeys(this.state), selection),
+      writeOf(this.state.table),
     );
   }
-  asEffect(): Effect.Effect<void, SqlError | EncodeError, never> {
+  asEffect(): Effect.Effect<void, SqlError | EncodeError | ConstraintViolation, never> {
     return executeRaw(
       this.state.conn,
       mutationTarget("DELETE", this.state.table),
       compileDelete(this.state, undefined),
-    ).pipe(Effect.andThen(invalidate(this.state.conn, mutationKeys(this.state))));
+      writeOf(this.state.table),
+    ).pipe(
+      classify(this.state.conn.dialect, [this.state.table]),
+      Effect.andThen(invalidate(this.state.conn, mutationKeys(this.state))),
+    );
   }
   toSQL(dialect: Dialect = this.state.conn.dialect): SqlPreview {
     return preview(compileDelete(this.state, undefined)(dialect));
@@ -1982,6 +2049,8 @@ export class DeleteQuery<T extends Table.AnyTable> extends Effectable.Class<
       compiled: compileDelete(this.state, undefined)(this.state.conn.dialect),
       decode: () => Effect.void,
       keys: mutationKeys(this.state),
+      table: this.state.table,
+      writes: Table.meta(this.state.table).sqlName,
     };
   }
 }

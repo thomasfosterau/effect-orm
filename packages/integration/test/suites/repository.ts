@@ -11,9 +11,28 @@ import * as Reactivity from "effect/reactivity/Reactivity";
 import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+import * as Tracer from "effect/Tracer";
 import { describe, expect } from "vite-plus/test";
 import { Client, Database, Repository, Table } from "@thomasfosterau/effect-orm";
 import { type Env, type Harness, register, setup, test as registerTest } from "../harness.ts";
+
+/** Run `effect`, counting the SELECT statements it sends. */
+const countingSelects = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const base = yield* Effect.tracer;
+    let selects = 0;
+    const tracer = Tracer.make({
+      span(options) {
+        if (/^SELECT\b/.test(options.name)) selects++;
+        return base.span(options);
+      },
+      context: base.context,
+    });
+    const result = yield* Effect.withTracer(effect, tracer);
+    return { result, selects };
+  });
+
+const unbounded = { concurrency: "unbounded" } as const;
 
 export const repository = (h: Harness) => {
   const c = h.columns;
@@ -142,12 +161,12 @@ export const repository = (h: Harness) => {
         expect((yield* db.select().from(accounts))[0]!.deletedAt).toEqual(row!.deletedAt);
       }));
 
-    test("unique violations surface as SqlError", (db) =>
+    test("unique violations surface as UniqueViolation", (db) =>
       Effect.gen(function* () {
         const Accounts = Repository.make(db, accounts);
         yield* Accounts.insert({ name: "Ada", email: "a@x" });
         const error = yield* Effect.flip(Accounts.insert({ name: "Ada 2", email: "a@x" }));
-        expect(error._tag).toBe("SqlError");
+        expect(error._tag).toBe("UniqueViolation");
       }));
 
     describe("transactions", () => {
@@ -214,6 +233,79 @@ export const repository = (h: Harness) => {
           );
           const names = yield* db.select({ name: accounts.name }).from(accounts);
           expect(names).toEqual([{ name: "Outer" }]);
+        }));
+    });
+
+    describe("batched findById", () => {
+      test("concurrent findById calls share one query", (db) =>
+        Effect.gen(function* () {
+          const Accounts = Repository.make(db, accounts);
+          const ada = yield* Accounts.insert({ name: "Ada", email: "a@x" });
+          const bob = yield* Accounts.insert({ name: "Bob", email: "b@x" });
+          const { result, selects } = yield* countingSelects(
+            Effect.all([bob.id, ada.id, bob.id].map(Accounts.findById), unbounded),
+          );
+          expect(result).toEqual([bob, ada, bob]);
+          expect(selects).toBe(1);
+        }));
+
+      test("a missing id fails only its own caller", (db) =>
+        Effect.gen(function* () {
+          const Accounts = Repository.make(db, accounts);
+          const ada = yield* Accounts.insert({ name: "Ada", email: "a@x" });
+          const { result, selects } = yield* countingSelects(
+            Effect.all(
+              [
+                Accounts.findById(ada.id),
+                Effect.flip(Accounts.findById(99)),
+                Accounts.findByIdOption(98),
+              ],
+              unbounded,
+            ),
+          );
+          expect(result[0]).toEqual(ada);
+          expect(result[1]._tag).toBe("NoSuchElementError");
+          expect(result[2]).toEqual(Option.none());
+          expect(selects).toBe(1);
+        }));
+
+      test("soft-deleted rows stay hidden in a batch", (db) =>
+        Effect.gen(function* () {
+          const Accounts = Repository.make(db, accounts, { softDelete: accounts.deletedAt });
+          const ada = yield* Accounts.insert({ name: "Ada", email: "a@x" });
+          const bob = yield* Accounts.insert({ name: "Bob", email: "b@x" });
+          yield* Accounts.delete(bob.id);
+          const { result, selects } = yield* countingSelects(
+            Effect.all([ada.id, bob.id].map(Accounts.findByIdOption), unbounded),
+          );
+          expect(result).toEqual([Option.some(ada), Option.none()]);
+          expect(selects).toBe(1);
+        }));
+
+      test("batchSize splits large batches", (db) =>
+        Effect.gen(function* () {
+          const Accounts = Repository.make(db, accounts, { batchSize: 2 });
+          for (const i of [1, 2, 3, 4, 5])
+            yield* Accounts.insertVoid({ name: `u${i}`, email: `${i}@x` });
+          const { result, selects } = yield* countingSelects(
+            Effect.all([1, 2, 3, 4, 5].map(Accounts.findById), unbounded),
+          );
+          expect(result.map((r) => r.name)).toEqual(["u1", "u2", "u3", "u4", "u5"]);
+          expect(selects).toBe(3);
+        }));
+
+      test("inside a transaction, a batch sees the transaction's writes", (db) =>
+        Effect.gen(function* () {
+          const Accounts = Repository.make(db, accounts);
+          const names = yield* db.transaction(
+            Effect.gen(function* () {
+              yield* Accounts.insert({ name: "Ada", email: "a@x" });
+              yield* Accounts.insert({ name: "Bob", email: "b@x" });
+              const rows = yield* Effect.all([1, 2].map(Accounts.findById), unbounded);
+              return rows.map((r) => r.name);
+            }),
+          );
+          expect(names).toEqual(["Ada", "Bob"]);
         }));
     });
 

@@ -221,6 +221,20 @@ export const NumberFromBigInt = Schema.BigInt.pipe(
 );
 
 /**
+ * A 64-bit integer the driver returns as a number (PGlite int8, SQLite
+ * without `SqlClient.SafeIntegers`), decoded as a `bigint`.
+ */
+export const BigIntFromInt = Schema.Int.pipe(
+  Schema.decodeTo(
+    Schema.BigInt,
+    SchemaTransformation.transform({
+      decode: (n: number) => BigInt(n),
+      encode: (n: bigint) => Number(n),
+    }),
+  ),
+);
+
+/**
  * A numeric result, however the driver returns it: SQLite and PGlite as a
  * number, `@effect/sql-pg` int8 as a `bigint`, numeric (e.g. `avg`) and
  * node-postgres int8 as a string.

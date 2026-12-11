@@ -2,6 +2,7 @@ export * as Client from "./Client.ts";
 export * as Column from "./Column.ts";
 export * as Constraint from "./Constraint.ts";
 export * as Database from "./Database.ts";
+export * as DatabaseError from "./DatabaseError.ts";
 export * as Dialect from "./Dialect.ts";
 export * as Expr from "./Expr.ts";
 export * as Index from "./TableIndex.ts";
@@ -16,7 +17,7 @@ export * as SchemaObject from "./SchemaObject.ts";
 export * as Snapshot from "./Snapshot.ts";
 export * as Table from "./Table.ts";
 export * as View from "./View.ts";
-export { DecodeError, EncodeError, type QueryError } from "./Connection.ts";
+export { DecodeError, EncodeError, type QueryError, type WriteError } from "./Connection.ts";
 
 // Drizzle-style flat imports for the things you type all day.
 export {
