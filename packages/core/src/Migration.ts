@@ -254,6 +254,16 @@ export class ForeignKeyError extends Data.TaggedError("ForeignKeyError")<{
   readonly violations: ReadonlyArray<unknown>;
 }> {}
 
+/** `baseline` found migration state that differs from the declaration. Nothing was recorded. */
+export class BaselineError extends Data.TaggedError("BaselineError")<{
+  readonly database: string;
+  readonly changes: ReadonlyArray<Snapshot.Change>;
+}> {
+  override get message() {
+    return `"${this.database}" already has migration state, and it differs from the declaration: ${this.changes.map(Snapshot.describe).join(", ")}. Migrate it with apply instead.`;
+  }
+}
+
 export type MigrationError =
   | SqlError
   | DestructiveMigrationError
@@ -286,6 +296,21 @@ export interface Migrator {
     database: Database.AnyDatabase,
     options?: ApplyOptions,
   ) => Effect.Effect<Plan, MigrationError, SqlClient.SqlClient>;
+  /**
+   * Record the declaration as the database's current state without running
+   * anything, to take over a database that another tool (drizzle-kit, hand
+   * written SQL) already brought up to date. The next `plan` is then empty.
+   * Does nothing when the recorded state already matches; fails with
+   * `BaselineError` when the database has other recorded state. It cannot
+   * tell whether the database really matches: check that first.
+   */
+  readonly baseline: (
+    database: Database.AnyDatabase,
+  ) => Effect.Effect<
+    { readonly recorded: boolean; readonly snapshot: Snapshot.Snapshot },
+    SqlError | StateError | BaselineError,
+    SqlClient.SqlClient
+  >;
   /** Migrations applied to a database, oldest first. */
   readonly history: (
     database: Database.AnyDatabase,
@@ -388,6 +413,33 @@ export const make = (options: MigratorOptions): Migrator => {
       Effect.withSpan("effect-orm.migrate", { attributes: { "db.namespace": database.name } }),
     );
 
+  const baseline: Migrator["baseline"] = (database) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql.withTransaction(
+        Effect.gen(function* () {
+          if (options.begin) yield* options.begin(sql);
+          yield* ensureStateTable(sql);
+          const snapshot = Snapshot.fromDatabase(database, d);
+          const from = yield* currentSnapshot(sql, database.name);
+          if (from.objects.length > 0) {
+            const changes = Snapshot.diff(from, snapshot);
+            if (changes.length > 0) {
+              return yield* new BaselineError({ database: database.name, changes });
+            }
+            return { recorded: false, snapshot };
+          }
+          yield* sql.unsafe(
+            `INSERT INTO ${q(stateTable)} (${q("database")}, ${q("snapshot")}, ${q("statements")}, ${q("applied_at")}) VALUES (${[0, 1, 2, 3].map(d.placeholder).join(", ")})`,
+            [database.name, JSON.stringify(snapshot), "[]", Date.now()],
+          );
+          return { recorded: true, snapshot };
+        }),
+      );
+    }).pipe(
+      Effect.withSpan("effect-orm.baseline", { attributes: { "db.namespace": database.name } }),
+    );
+
   const history: Migrator["history"] = (database) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -407,5 +459,5 @@ export const make = (options: MigratorOptions): Migrator => {
       }));
     });
 
-  return { plan, apply, history };
+  return { plan, apply, baseline, history };
 };

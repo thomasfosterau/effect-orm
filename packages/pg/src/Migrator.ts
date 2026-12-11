@@ -11,13 +11,18 @@
  *   go away are dropped and recreated around the change;
  * - enum and domain types (`Type`), changed in place where Postgres allows;
  * - functions (`Function`), replaced in place when their signature stays;
- * - triggers (`Trigger`), views and indexes, and `SchemaObject.raw`.
+ * - triggers (`Trigger`), views and indexes, and `SchemaObject.raw`;
+ * - extensions (`Extension`), updated and moved in place.
  *
  * DDL is transactional in Postgres, so a failed migration changes nothing.
  * Concurrent migrators serialise on an advisory lock.
  */
 import * as Effect from "effect/Effect";
 import { Dialect, Migration, Snapshot } from "@thomasfosterau/effect-orm";
+import type * as MigrationFiles from "@thomasfosterau/effect-orm/MigrationFiles";
+import * as Catalog from "./Catalog.ts";
+import * as DrizzleKit from "./DrizzleKit.ts";
+import type { ExtensionDefinition } from "./Extension.ts";
 import type { FunctionDefinition } from "./Function.ts";
 import type { MaterializedViewDefinition } from "./MaterializedView.ts";
 import type { TriggerDefinition } from "./Trigger.ts";
@@ -283,6 +288,34 @@ const triggerKind: Migration.KindRenderer = {
   ],
 };
 
+const extensionKind: Migration.KindRenderer = {
+  create: (o) => {
+    const d = o.definition as ExtensionDefinition;
+    return [
+      `CREATE EXTENSION IF NOT EXISTS ${q(o.name)}${d.schema ? ` SCHEMA ${q(d.schema)}` : ""}${d.version ? ` VERSION ${lit(d.version)}` : ""}`,
+    ];
+  },
+  drop: (o) => [`DROP EXTENSION IF EXISTS ${q(o.name)}`],
+  // In place, so the columns, indexes and functions that use it stay.
+  replace: (before, after) => {
+    const b = before.definition as ExtensionDefinition;
+    const a = after.definition as ExtensionDefinition;
+    const t = `ALTER EXTENSION ${q(after.name)}`;
+    const out: Array<string> = [];
+    if (a.version !== b.version)
+      out.push(a.version ? `${t} UPDATE TO ${lit(a.version)}` : `${t} UPDATE`);
+    if (a.schema !== b.schema) {
+      if (!a.schema) {
+        return Migration.unsupported(
+          `Extension ${after.name}: name the schema to move it to instead of removing it`,
+        );
+      }
+      out.push(`${t} SET SCHEMA ${q(a.schema)}`);
+    }
+    return out;
+  },
+};
+
 export const renderer: Migration.Renderer = {
   dialect: pg,
   table: {
@@ -291,6 +324,7 @@ export const renderer: Migration.Renderer = {
     alter: alterTable,
   },
   kinds: {
+    extension: extensionKind,
     schema: {
       create: (o) => [`CREATE SCHEMA IF NOT EXISTS ${q(o.name)}`],
       // Not CASCADE: whatever is left in it, the migrator did not create.
@@ -325,7 +359,23 @@ const migrator = Migration.make({
     Effect.asVoid(sql.unsafe(`SELECT pg_advisory_xact_lock(hashtext('effect-orm/migrate'))`)),
 });
 
-export const { plan, apply, history } = migrator;
+export const { plan, apply, baseline, history } = migrator;
 export const stateTable = Migration.stateTable;
+
+/**
+ * Postgres for migration files and the `effect-orm` command: its renderer,
+ * this migrator, drizzle-kit's snapshots for `baseline`, and the catalogs
+ * for `verify`.
+ */
+export const dialect: MigrationFiles.Dialect = {
+  renderer,
+  migrator,
+  drizzleKit: (files, declared) => {
+    const state = DrizzleKit.reconstruct(files);
+    return { id: state.id, comparison: DrizzleKit.compare(declared, state) };
+  },
+  verify: (declared) => Catalog.verify(declared),
+};
 export type Plan = Migration.Plan;
-export const { DestructiveMigrationError, StateError, UnsupportedChangeError } = Migration;
+export const { BaselineError, DestructiveMigrationError, StateError, UnsupportedChangeError } =
+  Migration;
