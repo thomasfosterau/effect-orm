@@ -18,6 +18,9 @@ export { DecodeError, EncodeError, NotFoundError, type QueryError } from "./Conn
 // Drizzle-style flat imports for the things you type all day.
 export {
   and,
+  arrayContained,
+  arrayContains,
+  arrayOverlaps,
   asc,
   avg,
   between,

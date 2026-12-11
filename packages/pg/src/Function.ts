@@ -30,6 +30,8 @@ export interface FunctionOptions {
   readonly volatility?: "VOLATILE" | "STABLE" | "IMMUTABLE";
   /** Objects the function uses (types, tables...), so it is created after them. */
   readonly dependsOn?: ReadonlyArray<object>;
+  /** The Postgres schema the function lives in, if not the default one. */
+  readonly namespace?: string | undefined;
 }
 
 export interface FunctionDefinition {
@@ -42,6 +44,7 @@ export interface FunctionDefinition {
 
 export interface PgFunction extends SchemaObject.SchemaObject {
   readonly name: string;
+  readonly namespace?: string | undefined;
 }
 
 export const make = (name: string, options: FunctionOptions): PgFunction =>
@@ -49,6 +52,7 @@ export const make = (name: string, options: FunctionOptions): PgFunction =>
     {
       kind: "function",
       name,
+      namespace: options.namespace,
       snapshot: (ctx) => ({
         dependsOn: (options.dependsOn ?? []).map(ctx.keyOf),
         definition: {
@@ -60,12 +64,15 @@ export const make = (name: string, options: FunctionOptions): PgFunction =>
         } satisfies FunctionDefinition,
       }),
     },
-    { name },
+    { name, namespace: options.namespace },
   );
 
 /** A PL/pgSQL trigger function: `RETURNS trigger`, with `NEW`, `OLD`, `TG_OP`... in scope. */
 export const trigger = (
   name: string,
   body: string,
-  options?: { readonly dependsOn?: ReadonlyArray<object> },
+  options?: {
+    readonly dependsOn?: ReadonlyArray<object>;
+    readonly namespace?: string | undefined;
+  },
 ): PgFunction => make(name, { returns: "trigger", language: "plpgsql", body, ...options });
