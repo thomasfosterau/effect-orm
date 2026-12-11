@@ -123,7 +123,7 @@ const program = Effect.gen(function* () {
 ```
 
 - `execute(id)` fails with `Cause.NoSuchElementError` when there is no row; `executeOption(id)` returns an `Option`. `grouped(...).execute(key)` returns `[]` for a key with no rows.
-- Lookups are plain builder queries, so they route like any other read: to the table's database, to a replica outside transactions, and to the primary inside one or under `Client.readFromPrimary`. Lookups in different transactions, or with different `readFromPrimary` settings, are never batched together.
+- Lookups are plain builder queries, so they route like any other read: to the table's database, to a replica outside transactions, and to the primary inside one or under `Client.primary` or after the request wrote the table. Lookups in different transactions or requests, or with different `Client.primary` settings, are never batched together.
 - Repeated keys are fetched once. `batchSize` (default 1000) caps the keys in one query.
 - Make a resolver once and share it: each one batches only its own lookups. `.resolver` is the underlying `RequestResolver`, e.g. for `RequestResolver.withCache`.
 
