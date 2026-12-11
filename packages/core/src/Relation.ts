@@ -12,21 +12,20 @@
  *       title: Column.text(),
  *     })
  *
- *     Relation.one(posts.authorId)                       // a post's author: Select<users>
- *     Relation.many(posts.authorId)                      // a user's posts: ReadonlyArray<Select<posts>>
- *     Relation.through(postTags.postId, postTags.tagId)  // a post's tags, over a junction table
+ *     const authorOf = Relation.one(posts.authorId)                    // a post's author: Select<users>
+ *     const postsOf = Relation.many(posts.authorId)                    // a user's posts: ReadonlyArray<Select<posts>>
+ *     const tagsOf = Relation.through(postTags.postId, postTags.tagId) // a post's tags, over a junction table
  *
- * Load them onto rows you already have, batched: one query per relation
- * and level, however many rows (through `Resolver`, so inside a
- * transaction, under `Client.primary` and in a request they read where
- * other queries would):
+ * Fetch one row's related rows, or load them onto rows you already have.
+ * Either way it is batched: one query per relation and level, however many
+ * rows (through `Resolver`, so inside a transaction, under `Client.primary`
+ * and in a request they read where other queries would):
  *
- *     const ada = yield* Users.findById(1).pipe(
- *       Relation.load(db, {
- *         posts: Relation.many(posts.authorId).with({ comments: Relation.many(comments.postId) }),
- *       }),
+ *     const adasPosts = yield* Relation.fetch(db, postsOf, ada)        // ReadonlyArray<Select<posts>>
+ *     const ada2 = yield* Users.findById(1).pipe(
+ *       Relation.load(db, { posts: postsOf.with({ comments: Relation.many(comments.postId) }) }),
  *     )
- *     ada.posts[0].comments  // ReadonlyArray<Select<comments>>
+ *     ada2.posts[0].comments  // ReadonlyArray<Select<comments>>
  *
  * Or join on them:
  *
@@ -366,6 +365,20 @@ type Targets<S extends Spec, Dbs extends Database.AnyDatabase> = [Dbs] extends [
 
 const unbounded = { concurrency: "unbounded" } as const;
 
+/**
+ * Resolvers per relation and client, so concurrent loads of one relation
+ * (e.g. `fetch` for many rows at once) share a query. A relation defined
+ * once and reused keeps its resolvers; one built inline gets fresh ones.
+ */
+const resolvers = new WeakMap<AnyRelation, WeakMap<object, unknown>>();
+const cached = <A>(relation: AnyRelation, db: object, make: () => A): A => {
+  let byDb = resolvers.get(relation);
+  if (byDb === undefined) resolvers.set(relation, (byDb = new WeakMap()));
+  let found = byDb.get(db) as A | undefined;
+  if (found === undefined) byDb.set(db, (found = make()));
+  return found;
+};
+
 /** Load one relation onto `parents`, giving each parent's value, in order. */
 const loadOne = (
   db: Resolver.Queryable<any>,
@@ -378,7 +391,9 @@ const loadOne = (
   if (relation.junction !== undefined) {
     values = loadThrough(db, parents, relation);
   } else if (relation.cardinality === "many") {
-    const lookup = Resolver.grouped(db, relation.target as any, relation.targetKey as any, options);
+    const lookup = cached(relation, db, () =>
+      Resolver.grouped(db, relation.target as any, relation.targetKey as any, options),
+    );
     values = Effect.forEach(
       parents,
       (row) => {
@@ -390,7 +405,9 @@ const loadOne = (
       unbounded,
     );
   } else {
-    const lookup = Resolver.findBy(db, relation.target as any, relation.targetKey as any);
+    const lookup = cached(relation, db, () =>
+      Resolver.findBy(db, relation.target as any, relation.targetKey as any),
+    );
     values = Effect.forEach(
       parents,
       (row) => {
@@ -432,7 +449,9 @@ const loadThrough = (
   relation: AnyRelation,
 ): Effect.Effect<ReadonlyArray<unknown>, QueryError> => {
   const j = relation.junction!;
-  const links = Resolver.grouped(db, j.table as any, j.sourceKey as any);
+  const links = cached(relation, db, () =>
+    Resolver.grouped(db, j.table as any, j.sourceKey as any),
+  );
   return Effect.gen(function* () {
     const perParent = yield* Effect.forEach(
       parents,
@@ -520,3 +539,33 @@ export const load =
       if (Array.isArray(a)) return loadRows(db, a as ReadonlyArray<Row>, spec);
       return Effect.map(loadRows(db, [a as Row], spec), (rows) => rows[0]);
     });
+
+/**
+ * A relation's value for one parent row (or for each of several), without
+ * attaching it: a user's posts, a post's author.
+ *
+ *     const postsOf = Relation.many(posts.authorId)
+ *     const adasPosts = yield* Relation.fetch(db, postsOf, ada)   // ReadonlyArray<Post>
+ *     const author = yield* Relation.fetch(db, Relation.one(posts.authorId), post)  // User
+ *
+ * Concurrent fetches of the same relation value share one query, so define
+ * relations once and reuse them:
+ *
+ *     yield* Effect.forEach(users, (u) => Relation.fetch(db, postsOf, u), { concurrency: "unbounded" })
+ *     // SELECT ... FROM posts WHERE author_id IN (?, ?, ...)
+ */
+export const fetch: {
+  <Dbs extends Database.AnyDatabase, Rel extends AnyRelation>(
+    db: Resolver.Queryable<Dbs>,
+    relation: Rel & NoInfer<Targets<{ readonly r: Rel }, Dbs>>,
+    parent: Table.Select<Source<Rel>>,
+  ): Effect.Effect<Value<Rel>, QueryError>;
+  <Dbs extends Database.AnyDatabase, Rel extends AnyRelation>(
+    db: Resolver.Queryable<Dbs>,
+    relation: Rel & NoInfer<Targets<{ readonly r: Rel }, Dbs>>,
+    parents: ReadonlyArray<Table.Select<Source<Rel>>>,
+  ): Effect.Effect<ReadonlyArray<Value<Rel>>, QueryError>;
+} = (db: Resolver.Queryable<any>, relation: AnyRelation, parent: Row | ReadonlyArray<Row>): any =>
+  Array.isArray(parent)
+    ? loadOne(db, parent, relation)
+    : Effect.map(loadOne(db, [parent as Row], relation), (values) => values[0]);
