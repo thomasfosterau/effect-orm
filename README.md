@@ -403,7 +403,8 @@ It handles these kinds of object:
 | Functions, including trigger functions          | `Function.make` / `.trigger`         | –                              | yes                     |
 | Enum types                                      | `Type.enum`                          | –                              | yes                     |
 | Domains                                         | `Type.domain`                        | –                              | yes                     |
-| Extensions, and columns of their types          | `Extension.make` / `ext.type(...)`   | –                              | yes                     |
+| Extensions, and columns of their types          | `Extension.make` / `ext.type(...)`   | loaded per connection          | yes                     |
+| Virtual tables (FTS5, R*Tree, vec0...)          | `Fts5.table`, `VirtualTable.make`... | yes                            | –                       |
 | Anything else (policies, sequences, grants...)  | `SchemaObject.raw({ create, drop })` | yes                            | yes                     |
 
 How it works:
@@ -666,6 +667,22 @@ Database.make("app", Postgis.extension, places); // ok
 
 `Extensions` has a typed value for every extension that ships with Postgres (contrib such as `pgTrgm`, `citext`, `hstore`, `ltree`, `cube`, `earthdistance`, `uuidOssp`, `pgcrypto`, `btreeGist`, `postgresFdw`, `pgStatStatements`; the procedural languages such as `plperl` and `plpython3u`; and their transforms such as `jsonbPlpython3u`), plus the PostGIS family (`postgisTopology`, `postgisRaster`...), so you import them rather than spell their names. Extensions that Postgres has since removed (`adminpack`, `oldSnapshot`) or only recently added (`pgLogicalinspect`) note their versions. An extension with functions of its own has a module, with the extension as its `extension` and the functions on the module: `Postgis.extension` with `Postgis.point`, `Postgis.geometry`, `Postgis.dwithin`, `Postgis.distance`, `Postgis.makePoint` and `Postgis.asText`, and `Pgvector.extension` with `Pgvector.vector` and the vector distances. Column types from extensions are also on `Column`, and each requires its extension: `Column.vector({ dimensions })`, `Column.geometry(subtype, srid)`, `Column.geometryPoint(srid)`, `Column.citext()`, `Column.hstore()` (a record of strings), `Column.ltree()`, `Column.cube()`, `Column.seg()`, `Column.isn("isbn13")` and `Column.lo()`. `.with({ schema, version })` installs an extension elsewhere or at a version; columns depend on their extension by name, so the moved one covers them. An extension that needs another (`postgisTopology` needs `Postgis.extension`) requires it of the database too, and is created after it. For anything else, `Extension.make(name, { requires: [...] })`, and `ext.type(sqlType, schema)` for its column types.
 
+### SQLite extensions
+
+SQLite extensions are typed values too, declared in `Database.make` and type checked the same way. Built-in ones (FTS5, R*Tree, Geopoly, the math functions) load nothing; loadable ones (sqlite-vec, sqlean, spellfix1, SQLite's `ext/misc`) are loaded into the connection by `layer({ filename, extensions: [app] })` and by the migrator. Each brings its virtual tables and typed functions:
+
+```ts
+const postsSearch = Fts5.table("posts_search", { title: Column.text() }, { content: posts });
+const app = Database.make("app", Fts5.extension, posts, postsSearch);
+
+db.select({ id: postsSearch.rowid })
+  .from(postsSearch)
+  .where(Fts5.match(postsSearch, Fts5.terms(input)))
+  .orderBy(Fts5.rank(postsSearch));
+```
+
+See [docs/sqlite-extensions.md](docs/sqlite-extensions.md) for FTS5, R*Tree, Geopoly, math functions, sqlite-vec, spellfix1, sqlean and the rest.
+
 ## Conditional and null expressions
 
 ```ts
@@ -882,7 +899,7 @@ packages/core     @thomasfosterau/effect-orm: dialect-neutral, depends on effect
   src/Migration.ts    the migration engine: ordering, dependents, state table
   src/MigrationFiles.ts migration folders: generate, check, baseline, custom
   src/Cli.ts          the effect-orm command and defineConfig
-packages/sqlite   @thomasfosterau/effect-orm-sqlite: SQLite columns, triggers, migrator, driver (@effect/sql-sqlite-node)
+packages/sqlite   @thomasfosterau/effect-orm-sqlite: SQLite columns, triggers, extensions and virtual tables, migrator, driver (@effect/sql-sqlite-node)
 packages/pg       @thomasfosterau/effect-orm-pg: Postgres columns, enum/domain types, functions, triggers, roles and grants, migrator
                   (tests run on PGlite; use @effect/sql-pg or any Postgres SqlClient in production)
 packages/alchemy  @thomasfosterau/effect-orm-alchemy: the EffectOrm.Schema resource (migration files) and
