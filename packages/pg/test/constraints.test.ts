@@ -15,7 +15,7 @@ import {
   sql,
   Table,
 } from "@thomasfosterau/effect-orm";
-import { Column, Migrator } from "../src/index.ts";
+import { Catalog, Column, Migrator } from "../src/index.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
   Effect.runPromise(effect.pipe(Effect.provide(PgliteClient.layer())));
@@ -102,6 +102,36 @@ describe("Postgres constraints", () => {
         expect(Table.primaryKeyColumns(notes).map((c) => c.name)).toEqual(["id", "version"]);
         expect(Table.primaryKey(notes)).toBeUndefined();
         expect(Table.primaryKey(owners)?.name).toBe("id");
+      }),
+    ));
+
+  it("verifies them against the catalogs, and finds an action that differs", () =>
+    run(
+      Effect.gen(function* () {
+        yield* Migrator.apply(app);
+        expect(yield* Catalog.verify(app)).toEqual({
+          differences: [],
+          unchecked: ["checks (notes_words_check): expressions are not compared"],
+        });
+        const restrict = Table.make("revisions", revisionsColumns(), (t) => [
+          Constraint.foreignKey({
+            columns: [t.noteId, t.noteVersion],
+            foreignColumns: [notes.id, notes.version],
+            onDelete: "restrict",
+          }),
+        ]);
+        const plain = Table.make("notes", notesColumns(), (t) => [
+          Constraint.primaryKey({ columns: [t.id, t.version] }),
+          Constraint.unique("notes_owner_slug_key").on(t.ownerId, t.slug),
+        ]);
+        const changed = yield* Catalog.verify(
+          Database.make("app", { revisions: restrict, notes: plain, owners }),
+        );
+        expect(changed.differences).toEqual([
+          "unique notes(owner_id, slug): declared as is, but the database has nulls not distinct",
+          "foreign key revisions(note_id, note_version): declared notes(id, version) on delete restrict, but the database has notes(id, version) on delete cascade on update cascade",
+          "check notes_words_check on notes: in the database, but not declared",
+        ]);
       }),
     ));
 

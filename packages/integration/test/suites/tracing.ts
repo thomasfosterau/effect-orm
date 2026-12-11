@@ -49,7 +49,7 @@ const querySpan = (spans: ReadonlyArray<Recorded>, name: string) => {
 
 export const tracing = (h: Harness) => {
   const { seeded } = fixture(h);
-  const system = h.name === "sqlite" ? "sqlite" : "postgresql";
+  const system = h.dialect.name === "sqlite" ? "sqlite" : "postgresql";
 
   describe("tracing", () => {
     seeded("a select is one span named after its operation and table", (db, s) =>
