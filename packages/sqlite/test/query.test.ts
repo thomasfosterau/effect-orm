@@ -290,7 +290,9 @@ describe("update / delete", () => {
 describe("toSQL", () => {
   it("renders sqlite and postgres", () => {
     const fake = { driver: "sqlite" } as SqlClient.SqlClient;
-    const db = Effect.runSync(Client.make(Client.connect(app, { primary: Effect.succeed(fake) })));
+    const db = Effect.runSync(
+      Client.make(Client.connect(app, { primary: Effect.succeed(fake), dialect: Dialect.sqlite })),
+    );
     const q = db
       .select({ id: users.id })
       .from(users)

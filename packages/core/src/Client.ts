@@ -29,6 +29,7 @@
  *       static readonly layer = Layer.effect(Db, Client.make(app))
  *     }
  */
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
@@ -94,7 +95,10 @@ export interface ConnectOptions<E, R> {
   readonly primary?: Effect.Effect<SqlClient.SqlClient, E, R>;
   /** Read replicas. Reads are spread over them, round robin. */
   readonly replicas?: ReadonlyArray<Effect.Effect<SqlClient.SqlClient, E, R>>;
-  /** Defaults to the dialect matching the primary's driver. */
+  /**
+   * Defaults to the primary's SQL dialect, read from its statement compiler
+   * (not from its `driver` name).
+   */
   readonly dialect?: Dialect;
 }
 
@@ -119,14 +123,35 @@ type DatabaseOf<I> =
 type EffectsOf<O> =
   | (O extends { readonly primary: infer P } ? P : never)
   | (O extends { readonly replicas: ReadonlyArray<infer P> } ? P : never);
-type ErrorOf<I> = I extends Connect<any, infer O> ? Effect.Error<EffectsOf<O>> : never;
+type ErrorOf<I> =
+  | UnsupportedDialectError
+  | (I extends Connect<any, infer O> ? Effect.Error<EffectsOf<O>> : never);
 type RequirementsOf<I> =
   I extends Connect<any, infer O>
     ? | Effect.Services<EffectsOf<O>>
       | (O extends { readonly primary: unknown } ? never : SqlClient.SqlClient)
     : SqlClient.SqlClient;
 
-const dialectFor = (driver: string): Dialect => (/pg|postgres/i.test(driver) ? postgres : sqlite);
+/** The primary's SQL dialect is one effect-orm has no `Dialect` for yet. */
+export class UnsupportedDialectError extends Data.TaggedError("UnsupportedDialectError")<{
+  /** The client's `driver`, e.g. "mysql2". */
+  readonly driver: string;
+}> {
+  override get message() {
+    return `effect-orm does not support the SQL dialect of driver "${this.driver}" yet; pass \`dialect\` to Client.connect to choose one`;
+  }
+}
+
+/**
+ * The dialect of a client, from its statement compiler. `driver` names the
+ * package, not the dialect, so it is not used here.
+ */
+const dialectOf = (client: SqlClient.SqlClient): Effect.Effect<Dialect, UnsupportedDialectError> =>
+  client.onDialectOrElse({
+    pg: () => Effect.succeed(postgres),
+    sqlite: () => Effect.succeed(sqlite),
+    orElse: () => Effect.fail(new UnsupportedDialectError({ driver: client.driver })),
+  });
 
 // ---------------------------------------------------------------------------
 // Construction
@@ -176,11 +201,8 @@ export const make = <const I extends ReadonlyArray<Input>>(
       if (clients[database.name]) throw new Error(`Database "${database.name}" is connected twice`);
       const primary = options.primary ? yield* options.primary : yield* SqlClient.SqlClient;
       const replicas = yield* Effect.all(options.replicas ?? []);
-      const conn: Connection = {
-        primary,
-        replicas,
-        dialect: options.dialect ?? dialectFor(primary.driver),
-      };
+      const dialect = options.dialect ?? (yield* dialectOf(primary));
+      const conn: Connection = { primary, replicas, dialect };
       const client = databaseClient(database, conn);
       clients[database.name] = client;
       for (const t of Object.values(database.tables) as ReadonlyArray<Table.AnyTable>) {
