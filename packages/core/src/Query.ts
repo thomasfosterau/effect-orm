@@ -772,6 +772,25 @@ export type Derived<
 /** What `db.with` takes: an uncorrelated subquery source, `query.as(name)` or `Query.recursive`. */
 export type CteSource = Table.AnyTable & { readonly [LateralTypeId]: (_: never) => never };
 
+/** The first name among `Cs` that another of them has too. */
+type DuplicateCteName<Cs> = Cs extends readonly [
+  infer H extends Table.AnyTable,
+  ...infer R extends ReadonlyArray<Table.AnyTable>,
+]
+  ? Table.Name<H> extends Table.Name<R[number]>
+    ? Table.Name<H>
+    : DuplicateCteName<R>
+  : never;
+
+/** `Cs`, unless two of them have the same name: then those two fail with a message. */
+export type UniqueCtes<Cs extends ReadonlyArray<CteSource>> = [DuplicateCteName<Cs>] extends [never]
+  ? Cs
+  : {
+      readonly [K in keyof Cs]: Table.Name<Cs[K]> extends DuplicateCteName<Cs>
+        ? `Two CTEs are named "${DuplicateCteName<Cs>}"`
+        : Cs[K];
+    };
+
 /** The tables of the enclosing query a correlated subquery source reads. */
 type LateralDeps<T> = T extends { readonly [LateralTypeId]: (_: never) => infer D extends string }
   ? D
@@ -1427,6 +1446,9 @@ export type SetOperator =
 export type AnySetOperand = SelectQuery<any, any, any, any, any, any> | CompoundQuery<any, any>;
 
 type OperandRow<Q> = Q extends Subquery<infer R, any> ? R : never;
+/** The dialects of a select's tables (see `Table.Dialects`); a compound query's are not tracked. */
+type OperandDialects<Q> =
+  Q extends SelectQuery<any, infer TM, any, any, any, any> ? TablesDialects<TM> : never;
 type OperandOuter<Q> = Q extends Subquery<any, infer O> ? O : never;
 
 /** Fails to type check unless `Other` has the same fields as `Row`, each assignable to `Row`'s. */
@@ -1646,9 +1668,16 @@ const setOperations = (self: () => Operand): SetOperations<any, any, any> => ({
 export const recursive = <const A extends string, Q extends AnySetOperand, S extends AnySetOperand>(
   name: A,
   base: Q,
-  step: (self: Derived<A, OperandRow<Q>>) => S & SameShape<OperandRow<Q>, OperandRow<S>>,
+  step: (
+    self: Derived<A, OperandRow<Q>, never, OperandDialects<Q>>,
+  ) => S & SameShape<OperandRow<Q>, OperandRow<S>>,
   options?: { readonly distinct?: boolean },
-): Derived<A, OperandRow<Q>, OperandOuter<Q> | Exclude<OperandOuter<S>, A>> => {
+): Derived<
+  A,
+  OperandRow<Q>,
+  OperandOuter<Q> | Exclude<OperandOuter<S>, A>,
+  OperandDialects<Q> | OperandDialects<S>
+> => {
   const first = operandOf(base);
   const start = compoundStart(first, first.state.conn);
   // `self` is the CTE by name: its rows so far.

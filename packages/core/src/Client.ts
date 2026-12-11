@@ -72,6 +72,7 @@ export { type TransactionOptions, TransactionOptionsError } from "./Dialect.ts";
 import type { AnyExpr, ExprTables } from "./Expr.ts";
 import {
   type CteSource,
+  type UniqueCtes,
   DeleteBuilder,
   InsertBuilder,
   SelectBuilder,
@@ -121,7 +122,7 @@ export interface Builders<Dbs extends Database.AnyDatabase> {
    *     const recent = db.select({ id: posts.id }).from(posts).where(gt(posts.at, since)).as("recent")
    *     db.with(recent).select({ title: posts.title }).from(posts).innerJoin(recent, eq(recent.id, posts.id))
    */
-  with(...ctes: ReadonlyArray<CteSource>): WithBuilders<Dbs>;
+  with<const Cs extends ReadonlyArray<CteSource>>(...ctes: Cs & UniqueCtes<Cs>): WithBuilders<Dbs>;
 }
 
 /** The builders after `with(...)`: selects. */
