@@ -120,7 +120,11 @@ export const fromDatabase = (database: Database.AnyDatabase, dialect: Dialect): 
       const m = Table.meta(o);
       relations.set(
         Table.qualifiedName(o),
-        SchemaObject.key(isView(o) ? "view" : "table", m.sqlName, m.namespace),
+        SchemaObject.key(
+          SchemaObject.isSchemaObject(o) ? SchemaObject.get(o).kind : "table",
+          m.sqlName,
+          m.namespace,
+        ),
       );
     }
   }

@@ -25,6 +25,7 @@
  */
 import { SchemaObject, Table, View } from "@thomasfosterau/effect-orm";
 import * as Function from "./Function.ts";
+import * as MaterializedView from "./MaterializedView.ts";
 import * as Type from "./Type.ts";
 
 export interface PgSchema extends SchemaObject.SchemaObject {
@@ -33,6 +34,8 @@ export interface PgSchema extends SchemaObject.SchemaObject {
   readonly table: ReturnType<typeof Table.makeIn>;
   /** `View.make`, in this schema. */
   readonly view: ReturnType<typeof View.makeIn>;
+  /** `MaterializedView.make`, in this schema. */
+  readonly materializedView: MaterializedView.Make;
   /** `Type.enum`, in this schema. */
   readonly enum: <const Values extends ReadonlyArray<string>>(
     name: string,
@@ -68,6 +71,7 @@ export const make = (name: string): PgSchema => {
       name,
       table: Table.makeIn(name),
       view: View.makeIn(name),
+      materializedView: MaterializedView.makeIn(name),
       enum: (enumName, values) => Type.enum(enumName, values, { namespace: name }),
       domain: (domainName, baseType, schema, options) =>
         Type.domain(domainName, baseType, schema, { ...options, namespace: name }),

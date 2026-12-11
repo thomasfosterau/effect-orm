@@ -26,6 +26,7 @@ import type { SqlError } from "effect/sql/SqlError";
 import type * as Database from "./Database.ts";
 import { type Dialect, quoteQualified } from "./Dialect.ts";
 import * as Snapshot from "./Snapshot.ts";
+import type { IndexDefinition } from "./TableIndex.ts";
 
 // ---------------------------------------------------------------------------
 // Renderers
@@ -95,20 +96,19 @@ const defaultKinds = (dialect: Dialect): Record<string, KindRenderer> => {
     },
     index: {
       create: (o) => {
-        const d = o.definition as {
-          table: string;
-          namespace?: string;
-          on: Array<string>;
-          unique: boolean;
-          where?: string;
-        };
+        const d = o.definition as IndexDefinition;
+        const params = d.with
+          ? ` WITH (${Object.entries(d.with)
+              .map(([k, v]) => `${k} = ${typeof v === "string" ? dialect.literal(v) : String(v)}`)
+              .join(", ")})`
+          : "";
         // An index lives in its table's namespace: the name is not qualified here.
         return [
-          `CREATE ${d.unique ? "UNIQUE " : ""}INDEX ${q(o.name)} ON ${quoteQualified(dialect, d.namespace, d.table)} (${d.on.join(", ")})${d.where ? ` WHERE ${d.where}` : ""}`,
+          `CREATE ${d.unique ? "UNIQUE " : ""}INDEX ${q(o.name)} ON ${quoteQualified(dialect, d.namespace, d.table)}${d.using ? ` USING ${d.using}` : ""} (${d.on.join(", ")})${params}${d.where ? ` WHERE ${d.where}` : ""}`,
         ];
       },
       drop: (o) => [
-        `DROP INDEX IF EXISTS ${quoteQualified(dialect, (o.definition as { namespace?: string }).namespace, o.name)}`,
+        `DROP INDEX IF EXISTS ${quoteQualified(dialect, (o.definition as IndexDefinition).namespace, o.name)}`,
       ],
     },
     raw: {

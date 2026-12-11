@@ -19,6 +19,7 @@
 import * as Effect from "effect/Effect";
 import { Dialect, Migration, Snapshot } from "@thomasfosterau/effect-orm";
 import type { FunctionDefinition } from "./Function.ts";
+import type { MaterializedViewDefinition } from "./MaterializedView.ts";
 import type { TriggerDefinition } from "./Trigger.ts";
 import type { DomainDefinition, EnumDefinition } from "./Type.ts";
 
@@ -172,7 +173,10 @@ const alterTable: Migration.TableRenderer["alter"] = (before, table, changes, co
   const breaksViews = changes.some(
     (c) => c._tag === "DropColumn" || (c._tag === "AlterColumn" && c.before.type !== c.after.type),
   );
-  return { statements, invalidates: (d) => breaksViews && d.kind === "view" };
+  return {
+    statements,
+    invalidates: (d) => breaksViews && (d.kind === "view" || d.kind === "materializedView"),
+  };
 };
 
 // ---------------------------------------------------------------------------
@@ -273,6 +277,15 @@ export const renderer: Migration.Renderer = {
       create: (o) => [`CREATE SCHEMA IF NOT EXISTS ${q(o.name)}`],
       // Not CASCADE: whatever is left in it, the migrator did not create.
       drop: (o) => [`DROP SCHEMA IF EXISTS ${q(o.name)}`],
+    },
+    materializedView: {
+      create: (o) => {
+        const d = o.definition as MaterializedViewDefinition;
+        return [
+          `CREATE MATERIALIZED VIEW ${qn(o)} AS ${d.sql}${d.withNoData ? " WITH NO DATA" : ""}`,
+        ];
+      },
+      drop: (o) => [`DROP MATERIALIZED VIEW IF EXISTS ${qn(o)}`],
     },
     enum: enumKind,
     domain: domainKind,

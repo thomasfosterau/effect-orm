@@ -119,6 +119,26 @@ const blocks = core.view("blocks", (q) =>
 - Tables with the same name in different schemas can share a database. To join two of them in one query, alias one with `Table.alias`, because columns are qualified by table name.
 - SQLite has no schemas and refuses them.
 
+## Indexes
+
+`Index.make(name, table, keys, options)` takes columns or expressions as keys. `Index.key(expr)` adds an operator class and ordering, and the options add `unique`, `where`, `using` and `with`:
+
+```ts
+Index.make("posts_recent_idx", posts, [Index.key(posts.createdAt).desc().nullsLast()]);
+Index.make("nodes_title_trgm_idx", nodes, [Index.key(nodes.title).op("gin_trgm_ops")], {
+  using: "gin",
+});
+Index.make("nodes_embedding_idx", nodes, [Index.key(nodes.embedding).op("vector_cosine_ops")], {
+  using: "hnsw",
+  with: { m: 16, ef_construction: 64 },
+});
+Index.make("works_search_idx", works, [sql`to_tsvector('english', ${works.title})`], {
+  using: "gin",
+});
+```
+
+Expression keys are written in parentheses. `using`, `with` and operator classes are Postgres only. Materialized views (`MaterializedView.make`, typed like `View.make`) take indexes too, and are recreated with them when a table they read changes. `MaterializedView.refresh(view, { concurrently })` refreshes one.
+
 ## Constraints
 
 Columns take `.primaryKey()`, `.unique()` and `.references(() => col, { onDelete, onUpdate, name })`. Everything else goes in `Table.make`'s third argument, which returns the table's constraints:
@@ -164,7 +184,9 @@ It handles these kinds of object:
 | -------------------------------------------------- | ------------------------------------ | ------------------------------ | ----------------------- |
 | Tables                                             | `Table.make`                         | yes                            | yes                     |
 | Views, typed from a query                          | `View.make`                          | yes                            | yes                     |
-| Indexes, including unique and partial              | `Index.make`                         | yes                            | yes                     |
+| Materialized views, with `refresh`                 | `MaterializedView.make`              | –                              | yes                     |
+| Indexes: unique, partial, expressions, ordering    | `Index.make`, `Index.key`            | yes                            | yes                     |
+| Index methods, operator classes, `WITH`            | `Index.make(..., { using, with })`   | –                              | yes                     |
 | Triggers                                           | `Trigger.make`                       | statements in the trigger body | runs a trigger function |
 | Functions, including trigger functions             | `Function.make` / `.trigger`         | –                              | yes                     |
 | Enum types                                         | `Type.enum`                          | –                              | yes                     |
