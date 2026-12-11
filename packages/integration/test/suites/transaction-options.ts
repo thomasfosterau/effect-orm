@@ -165,7 +165,10 @@ export const transactionOptions = (h: Harness) => {
                 }),
               );
           yield* Effect.all([insertIfFew("a"), insertIfFew("b")], { concurrency: 2 });
-          expect(attempts).toBe(3);
+          // At least one retry. A retry that starts before the other
+          // transaction commits reads the old count and conflicts again, so
+          // under load there can be more.
+          expect(attempts).toBeGreaterThanOrEqual(3);
           expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 2 });
         }));
     }

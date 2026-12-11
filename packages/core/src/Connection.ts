@@ -256,8 +256,11 @@ export interface BatchStep<A> {
   readonly conn: Connection;
   readonly compiled: Compiled;
   readonly decode: (rows: RawRows, sql: string) => Effect.Effect<A, DecodeError>;
-  /** The `Reactivity` keys a write invalidates once the batch succeeds. */
-  readonly keys?: Keys | undefined;
+  /**
+   * The `Reactivity` keys a write invalidates once the batch succeeds, or a
+   * function of the statement's decoded result that gives them.
+   */
+  readonly keys?: Keys | ((result: unknown) => Keys) | undefined;
 }
 
 export const BatchStepId: unique symbol = Symbol.for("effect-orm/BatchStep") as any;
@@ -311,7 +314,10 @@ export const executeBatch = (
     const decoded = yield* Effect.forEach(steps, (step, i) =>
       step.decode(results[i] as RawRows, step.compiled.sql),
     );
-    for (const step of steps) if (step.keys) yield* invalidate(conn, step.keys);
+    for (const [i, step] of steps.entries()) {
+      if (!step.keys) continue;
+      yield* invalidate(conn, typeof step.keys === "function" ? step.keys(decoded[i]) : step.keys);
+    }
     return decoded;
   }).pipe(
     // OpenTelemetry names batches `BATCH`; the driver's child span records the SQL.
