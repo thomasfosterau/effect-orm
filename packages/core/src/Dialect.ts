@@ -80,6 +80,11 @@ export class Compiler {
         return this.dialect.placeholder(this.params.length - 1);
       case "Raw":
         return node.parts.map((p) => (typeof p === "string" ? p : this.node(p, qualify))).join("");
+      case "Variant": {
+        const v = node.variants[this.dialect.name];
+        if (!v) throw new Error(`This expression is not supported on ${this.dialect.name}`);
+        return this.node(v, qualify);
+      }
     }
   }
 

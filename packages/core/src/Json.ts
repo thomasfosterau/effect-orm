@@ -1,0 +1,948 @@
+/**
+ * Typed JSON: path access, updates, construction, aggregation and table-valued
+ * functions over JSON columns, typed by the column's Effect Schema.
+ *
+ * A JSON column is declared with a schema (`Pg.Column.jsonb(Profile)`,
+ * `Sqlite.Column.json(Profile)`). Every function here follows that schema:
+ *
+ *     const users = Table.make("users", { profile: Pg.Column.jsonb(Profile) })
+ *
+ *     Json.get(users.profile, "address", "city")   // JsonExpr<string>, ->
+ *     Json.value(users.profile, "age")             // Expr<number | null>, ->>
+ *     Json.set(users.profile, ["address", "city"], "Paris")
+ *     Json.agg(Json.object({ id: users.id, city: Json.get(users.profile, "address", "city") }))
+ *
+ * - Paths are checked against the schema's type and autocomplete.
+ * - Results decode with the sub-schema at that path, so transformations
+ *   inside JSON (e.g. `DateTimeUtcFromString`) apply.
+ * - A step that may be missing (optional key, array index, record key, a
+ *   union member without the key) makes the result nullable, as SQL does.
+ *
+ * The functions here are portable: they render to Postgres (`->`, `jsonb_set`,
+ * `jsonb_agg`, ...) or SQLite JSON1 (`->`, `json_set`, `json_group_array`, ...).
+ * Dialect-only operators live in the dialect packages: `Pg.Json` (containment,
+ * key existence, SQL/JSON path, `||`) and `Sqlite.Json` (`json_patch`).
+ *
+ * How JSON travels: a JSON result is selected as JSON text on every database
+ * (Postgres results are cast `::text`), then parsed and decoded with the
+ * sub-schema. That keeps decoding identical on every driver, and a JSON
+ * string scalar is never confused with JSON text.
+ */
+import * as Schema from "effect/Schema";
+import * as AST from "effect/SchemaAST";
+import {
+  type AnyCodec,
+  type AnyExpr,
+  type Expr,
+  type ExprTables,
+  type ExprType,
+  ExprTypeId,
+  isExpr,
+  type Node,
+  type OrderTerm,
+  param,
+  type Predicate,
+  raw,
+  SqlBoolean,
+  variant,
+} from "./Expr.ts";
+import { type ColumnBuilder, custom } from "./Column.ts";
+import { type Column as TableColumn, TableTypeId, type Table } from "./Table.ts";
+
+export const JsonTypeId: unique symbol = Symbol.for("effect-orm/Json");
+export type JsonTypeId = typeof JsonTypeId;
+
+/** Postgres has `json` and `jsonb`; SQLite stores JSON as text and counts as `json`. */
+export type Kind = "json" | "jsonb";
+
+/** Runtime facts about a JSON expression. */
+export interface JsonInfo {
+  readonly kind: Kind;
+  /** Decodes the (non-null) JSON document, from its parsed JSON form. */
+  readonly schema: AnyCodec;
+  /** The expression may be SQL `NULL`. */
+  readonly nullable: boolean;
+}
+
+/**
+ * The type-level mark of a JSON expression, carried on its `codec`. JSON
+ * columns (`Pg.Column.jsonb(schema)`, ...) and every `JsonExpr` have it, which
+ * is what lets the functions here accept them and nothing else.
+ */
+export interface JsonBrand<out K extends Kind, out T> {
+  readonly [JsonTypeId]: { readonly kind: K; readonly type: T };
+}
+
+/** Anything the functions here accept: a JSON column or a `JsonExpr`. */
+export type JsonInput<K extends Kind = Kind> = AnyExpr & { readonly codec: JsonBrand<K, unknown> };
+
+/** A JSON-typed expression, decoding to `T`. */
+export interface JsonExpr<
+  out T,
+  out Tables extends string = never,
+  out K extends Kind = Kind,
+> extends Expr<T, Tables> {
+  readonly codec: JsonBrand<K, NonNullable<T>>;
+  readonly json: JsonInfo;
+}
+
+/** A JSON aggregate (`jsonb_agg`, ...): never nullable through outer joins. */
+export interface JsonAggregate<
+  out T,
+  out Tables extends string = never,
+  out K extends Kind = Kind,
+> extends JsonExpr<T, Tables, K> {
+  readonly propagatesNull: false;
+}
+
+export type KindOf<J> = J extends { readonly codec: JsonBrand<infer K, any> } ? K : never;
+
+/** The codec of a JSON column: decodes to `S["Type"]`, marked as JSON of kind `K`. */
+export type JsonCodec<K extends Kind, S extends AnyCodec> = JsonCodecOf<K, S["Type"]>;
+export type JsonCodecOf<K extends Kind, T> = Schema.Codec<T, any, never, never> & JsonBrand<K, T>;
+
+/**
+ * A JSON column, for dialect packages: `codec` is how the driver stores it,
+ * `schema` the document schema the `Json` functions navigate.
+ */
+export const column = <K extends Kind, S extends AnyCodec>(
+  sqlType: string,
+  kind: K,
+  schema: S,
+  codec: AnyCodec,
+): ColumnBuilder<JsonCodec<K, S>> =>
+  custom(sqlType, codec as JsonCodec<K, S>, { json: { kind, schema } });
+
+// ---------------------------------------------------------------------------
+// Type-level paths
+// ---------------------------------------------------------------------------
+
+type Depth = [unknown, unknown, unknown, unknown, unknown, unknown];
+type Prev<D extends ReadonlyArray<unknown>> = D extends readonly [unknown, ...infer R] ? R : [];
+
+type IsTuple<T extends ReadonlyArray<unknown>> = number extends T["length"] ? false : true;
+
+/** Every path into `T`, as a tuple of keys and indexes (depth-limited). */
+export type Path<T, D extends ReadonlyArray<unknown> = Depth> = D extends readonly []
+  ? never
+  : PathOf<NonNullable<T>, D>;
+
+type PathOf<T, D extends ReadonlyArray<unknown>> =
+  T extends ReadonlyArray<infer E>
+    ? IsTuple<T> extends true
+      ? {
+          [I in keyof T & `${number}`]: I extends `${infer N extends number}`
+            ? [N] | [N, ...Path<T[I], Prev<D>>]
+            : never;
+        }[keyof T & `${number}`]
+      : [number] | [number, ...Path<E, Prev<D>>]
+    : T extends object
+      ? { [K in keyof T & string]-?: [K] | [K, ...Path<T[K], Prev<D>>] }[keyof T & string]
+      : never;
+
+/** The declared type at `P`, without the `null` that a missing step adds. */
+export type Get<T, P> = P extends readonly [infer K, ...infer R] ? Get<StepDeclared<T, K>, R> : T;
+
+type StepDeclared<T, K> = T extends null | undefined
+  ? never
+  : T extends ReadonlyArray<infer E>
+    ? K extends keyof T
+      ? T[K]
+      : E
+    : K extends keyof T
+      ? Exclude<T[K], undefined>
+      : never;
+
+/**
+ * The type of the value at `P`: `Get`, plus `null` when a step may be
+ * missing. Like SQL, a missing key or index yields `NULL`.
+ */
+export type At<T, P> = P extends readonly [infer K, ...infer R] ? At<Step<T, K>, R> : T;
+
+type Step<T, K> = T extends null | undefined
+  ? null
+  : T extends ReadonlyArray<infer E>
+    ? IsTuple<T> extends true
+      ? K extends keyof T
+        ? T[K]
+        : null
+      : E | null
+    : K extends keyof T
+      ? string extends keyof T
+        ? T[K] | null
+        : {} extends Pick<T, K>
+          ? Exclude<T[K], undefined> | null
+          : T[K]
+      : null;
+
+/** Paths that can be removed: the last step is an optional key, a record key or an array index. */
+export type RemovablePath<T, D extends ReadonlyArray<unknown> = Depth> = D extends readonly []
+  ? never
+  : RemovableOf<NonNullable<T>, D>;
+
+type RemovableOf<T, D extends ReadonlyArray<unknown>> =
+  T extends ReadonlyArray<infer E>
+    ? IsTuple<T> extends true
+      ? never
+      : [number] | [number, ...RemovablePath<E, Prev<D>>]
+    : T extends object
+      ? {
+          [K in keyof T & string]-?:
+            | (string extends keyof T ? [K] : {} extends Pick<T, K> ? [K] : never)
+            | [K, ...RemovablePath<T[K], Prev<D>>];
+        }[keyof T & string]
+      : never;
+
+/** Paths that lead to an array (not a tuple), for `append` and `arrayLength`. */
+export type ArrayPath<T> =
+  Path<T> extends infer P
+    ? P extends ReadonlyArray<unknown>
+      ? NonNullable<Get<NonNullable<T>, P>> extends ReadonlyArray<unknown>
+        ? P
+        : never
+      : never
+    : never;
+
+type ElementOf<T> = NonNullable<T> extends ReadonlyArray<infer E> ? E : never;
+type ValueOf<T> =
+  NonNullable<T> extends infer O ? (O extends ReadonlyArray<infer E> ? E : O[keyof O]) : never;
+
+// ---------------------------------------------------------------------------
+// Runtime: schema navigation
+// ---------------------------------------------------------------------------
+
+type Key = string | number;
+
+/** Follow suspensions and encodings to the node that describes the stored JSON structure. */
+const structural = (ast: AST.AST): AST.AST => {
+  let a: AST.AST = ast;
+  for (let i = 0; i < 32; i++) {
+    if (a._tag === "Suspend") a = a.thunk();
+    else if (a.encoding && a._tag !== "Objects" && a._tag !== "Arrays")
+      a = a.encoding[a.encoding.length - 1]!.to;
+    else return a;
+  }
+  return a;
+};
+
+interface Located {
+  readonly ast: AST.AST;
+  readonly nullable: boolean;
+}
+
+class PathError extends Error {}
+
+const stepAst = (ast: AST.AST, key: Key, path: ReadonlyArray<Key>): Located => {
+  const a = structural(ast);
+  const fail = () => {
+    throw new PathError(`JSON path ${JSON.stringify(path)}: cannot read ${JSON.stringify(key)}`);
+  };
+  switch (a._tag) {
+    case "Objects": {
+      if (typeof key !== "string") return fail();
+      const ps = a.propertySignatures.find((p) => p.name === key);
+      if (ps) return { ast: ps.type, nullable: AST.isOptional(ps.type) };
+      if (a.indexSignatures.length > 0) return { ast: a.indexSignatures[0]!.type, nullable: true };
+      return fail();
+    }
+    case "Arrays": {
+      if (typeof key !== "number") return fail();
+      if (key < a.elements.length)
+        return { ast: a.elements[key]!, nullable: AST.isOptional(a.elements[key]!) };
+      if (a.rest.length > 0) return { ast: a.rest[0]!, nullable: true };
+      return fail();
+    }
+    case "Union": {
+      const found: Array<AST.AST> = [];
+      let nullable = false;
+      for (const member of a.types) {
+        const m = structural(member);
+        if (m._tag === "Null" || m._tag === "Undefined") {
+          nullable = true;
+          continue;
+        }
+        try {
+          const r = stepAst(member, key, path);
+          found.push(r.ast);
+          nullable ||= r.nullable;
+        } catch (e) {
+          if (!(e instanceof PathError)) throw e;
+          nullable = true;
+        }
+      }
+      if (found.length === 0) return fail();
+      return { ast: found.length === 1 ? found[0]! : new AST.Union(found), nullable };
+    }
+    case "Unknown":
+    case "Any":
+      return { ast: a, nullable: true };
+    default:
+      return fail();
+  }
+};
+
+const locate = (info: JsonInfo, path: ReadonlyArray<Key>): Located => {
+  let ast: AST.AST = info.schema.ast;
+  let nullable = info.nullable;
+  for (const key of path) {
+    const r = stepAst(ast, key, path);
+    ast = r.ast;
+    nullable ||= r.nullable;
+  }
+  return { ast, nullable };
+};
+
+const schemaOf = (ast: AST.AST): AnyCodec => Schema.make(ast) as unknown as AnyCodec;
+
+/** The JSON facts of a JSON column or `JsonExpr`. */
+export const info = (e: AnyExpr): JsonInfo => {
+  const i = (e as any).json ?? (e as any).config?.json;
+  if (!i) throw new Error("Not a JSON expression: declare the column with a JSON column type");
+  return i;
+};
+
+// ---------------------------------------------------------------------------
+// Runtime: rendering helpers
+// ---------------------------------------------------------------------------
+
+const quoteString = (s: string) => `'${s.replace(/'/g, "''")}'`;
+const quoteId = (s: string) => `"${s.replace(/"/g, '""')}"`;
+
+/** `"a" -> 'k' -> 0` (each step a literal, so Postgres picks the right `->`). */
+const pgSteps = (base: Node, path: ReadonlyArray<Key>, last: "->" | "->>"): Node =>
+  raw(
+    "(",
+    base,
+    path
+      .map(
+        (k, i) =>
+          ` ${i === path.length - 1 ? last : "->"} ${typeof k === "number" ? String(k) : quoteString(k)}`,
+      )
+      .join(""),
+    ")",
+  );
+
+/** A Postgres `text[]` path literal, `'{"a","0"}'`. */
+const pgPathArray = (path: ReadonlyArray<Key>): string =>
+  `${quoteString(`{${path.map((k) => `"${String(k).replace(/[\\"]/g, (c) => `\\${c}`)}"`).join(",")}}`)}::text[]`;
+
+/** A SQLite JSON path, `'$.a[0]."b c"'`. */
+const sqlitePath = (path: ReadonlyArray<Key>, append = false): string => {
+  let out = "$";
+  for (const k of path) {
+    if (typeof k === "number") out += `[${k}]`;
+    else if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) out += `.${k}`;
+    else if (!k.includes('"')) out += `."${k}"`;
+    else throw new Error(`SQLite JSON paths cannot address the key ${JSON.stringify(k)}`);
+  }
+  return quoteString(append ? `${out}[#]` : out);
+};
+
+const fn = (kind: Kind, name: string) => `${kind}_${name}`;
+
+/** On Postgres, `json` values go through `jsonb` for functions that only exist for `jsonb`. */
+const asJsonb = (kind: Kind, node: Node): Node => (kind === "jsonb" ? node : raw(node, "::jsonb"));
+const fromJsonb = (kind: Kind, node: Node): Node =>
+  kind === "jsonb" ? node : raw("(", node, ")::json");
+
+/**
+ * A JSON parameter: `$1::jsonb` on Postgres, `json(?)` on SQLite (so it
+ * embeds as JSON, not as a string).
+ */
+const jsonParam = (kind: Kind, value: unknown, codec: AnyCodec): Node => {
+  const p = param(value, Schema.fromJsonString(codec));
+  return variant({ postgres: raw(p, `::${kind}`), sqlite: raw("json(", p, ")") });
+};
+
+/** A JSON input as an argument to a JSON-building function. */
+const jsonArg = (e: AnyExpr): Node =>
+  isJson(e) ? variant({ postgres: e.node, sqlite: raw("json(", e.node, ")") }) : e.node;
+
+const isJson = (e: AnyExpr): boolean =>
+  (e as any).json !== undefined || (e as any).config?.json !== undefined;
+
+const phantom = {} as Expr<any, any>[ExprTypeId];
+
+/** Decode JSON text with `schema` (`NULL` too, when nullable). */
+const jsonText = (schema: AnyCodec, nullable: boolean): AnyCodec =>
+  nullable
+    ? Schema.NullOr(Schema.fromJsonString(Schema.NullOr(schema)))
+    : Schema.fromJsonString(schema);
+
+/** Build a `JsonExpr` from its node and the schema of the document it yields. */
+export const make = <T, Tables extends string = never, K extends Kind = Kind>(
+  node: Node,
+  kind: K,
+  schema: AnyCodec,
+  nullable: boolean,
+  propagatesNull = true,
+): JsonExpr<T, Tables, K> => {
+  const json: JsonInfo = { kind, schema, nullable };
+  return {
+    [ExprTypeId]: phantom,
+    node,
+    schema: jsonText(schema, nullable),
+    propagatesNull,
+    selectNode: variant({ postgres: raw("(", node, ")::text"), sqlite: node }),
+    bind: (value) => jsonParam(kind, value, nullable ? Schema.NullOr(schema) : schema),
+    codec: schema as any,
+    json,
+  };
+};
+
+/** The schema of a value inside JSON built from `e`. */
+const elementSchema = (e: AnyExpr): AnyCodec => {
+  if (isJson(e)) {
+    const i = info(e);
+    return i.nullable ? Schema.NullOr(i.schema) : i.schema;
+  }
+  return e.schema;
+};
+
+// ---------------------------------------------------------------------------
+// Reading
+// ---------------------------------------------------------------------------
+
+/**
+ * The JSON value at a path (`->`): a `JsonExpr` that decodes with the
+ * sub-schema and can be read further, compared or aggregated.
+ *
+ *     Json.get(users.profile, "address", "city")   // JsonExpr<string, "users">
+ *     Json.get(users.profile, "tags", 0)           // JsonExpr<string | null, "users">
+ */
+export const get = <J extends JsonInput, const P extends Path<ExprType<J>>>(
+  json: J,
+  ...path: P
+): JsonExpr<At<ExprType<J>, P>, ExprTables<J>, KindOf<J>> => {
+  const i = info(json);
+  const at = locate(i, path);
+  const node = variant({
+    postgres: pgSteps(json.node, path, "->"),
+    sqlite: raw("(", json.node, ` -> ${sqlitePath(path)})`),
+  });
+  return make(node, i.kind as KindOf<J>, schemaOf(at.ast), at.nullable);
+};
+
+type Scalar = "string" | "number" | "boolean";
+
+/** The scalar kind a schema stores in JSON, or undefined when it is not one scalar. */
+const scalarOf = (ast: AST.AST): Scalar | undefined => {
+  const e = AST.toEncoded(ast);
+  const kinds = new Set<Scalar>();
+  const visit = (a: AST.AST): boolean => {
+    switch (a._tag) {
+      case "String":
+      case "TemplateLiteral":
+        kinds.add("string");
+        return true;
+      case "Number":
+        kinds.add("number");
+        return true;
+      case "Boolean":
+        kinds.add("boolean");
+        return true;
+      case "Literal":
+        if (typeof a.literal === "string") kinds.add("string");
+        else if (typeof a.literal === "number") kinds.add("number");
+        else if (typeof a.literal === "boolean") kinds.add("boolean");
+        else return false;
+        return true;
+      case "Enum":
+        for (const [, v] of a.enums) kinds.add(typeof v === "number" ? "number" : "string");
+        return true;
+      case "Null":
+        return true;
+      case "Union":
+        return a.types.every(visit);
+      case "Suspend":
+        return visit(a.thunk());
+      default:
+        return false;
+    }
+  };
+  return visit(e) && kinds.size === 1 ? [...kinds][0] : undefined;
+};
+
+/** Scalar types `value` can extract. */
+type ScalarValue = string | number | boolean | null;
+type ScalarPath<T> =
+  Path<T> extends infer P
+    ? P extends ReadonlyArray<unknown>
+      ? Get<NonNullable<T>, P> extends ScalarValue
+        ? P
+        : never
+      : never
+    : never;
+
+/**
+ * The scalar at a path as a SQL value (`->>`, cast on Postgres to the
+ * schema's type), for comparisons, ordering and arithmetic in SQL:
+ *
+ *     db.select().from(users).where(gt(Json.value(users.profile, "age"), 30))
+ *
+ * Only paths to a string, number or boolean are accepted. Values that the
+ * schema transforms from a scalar (e.g. a `DateTimeUtcFromString`) are
+ * accepted at runtime and compare as their stored form.
+ */
+export const value = <J extends JsonInput, const P extends ScalarPath<ExprType<J>>>(
+  json: J,
+  ...path: P
+): Expr<At<ExprType<J>, P>, ExprTables<J>> => {
+  const i = info(json);
+  const at = locate(i, path);
+  const scalar = scalarOf(at.ast);
+  if (!scalar)
+    throw new Error(
+      `Json.value: ${JSON.stringify(path)} is not a string, number or boolean; use Json.get`,
+    );
+  const text = pgSteps(json.node, path, "->>");
+  const pg =
+    scalar === "number"
+      ? raw("(", text, "::double precision)")
+      : scalar === "boolean"
+        ? raw("(", text, "::boolean)")
+        : text;
+  const node = variant({ postgres: pg, sqlite: raw("(", json.node, ` ->> ${sqlitePath(path)})`) });
+  const sub = schemaOf(at.ast);
+  // SQLite returns JSON booleans as 0 / 1.
+  const decode = scalar === "boolean" ? SqlBoolean : sub;
+  return {
+    [ExprTypeId]: phantom,
+    node,
+    schema: at.nullable ? Schema.NullOr(decode) : decode,
+    propagatesNull: true,
+    bind: (v) =>
+      variant({
+        postgres: param(v, sub),
+        sqlite: param(v, scalar === "boolean" ? Schema.BooleanFromBit : sub),
+      }),
+  };
+};
+
+export type TypeName = "object" | "array" | "string" | "number" | "boolean" | "null";
+
+/**
+ * The JSON type at a path (`jsonb_typeof` / `json_type`), normalised to
+ * `"object" | "array" | "string" | "number" | "boolean" | "null"`;
+ * SQL `NULL` when the path is missing.
+ */
+export const typeOf = <J extends JsonInput, const P extends Path<ExprType<J>> | []>(
+  json: J,
+  ...path: P
+): Expr<TypeName | null, ExprTables<J>> => {
+  const i = info(json);
+  locate(i, path);
+  const pgTarget = path.length ? pgSteps(json.node, path, "->") : json.node;
+  const node = variant({
+    postgres: raw(`${fn(i.kind, "typeof")}(`, pgTarget, ")"),
+    sqlite: raw(
+      "(CASE json_type(",
+      json.node,
+      `, ${sqlitePath(path)}) WHEN 'integer' THEN 'number' WHEN 'real' THEN 'number' WHEN 'text' THEN 'string' WHEN 'true' THEN 'boolean' WHEN 'false' THEN 'boolean' ELSE json_type(`,
+      json.node,
+      `, ${sqlitePath(path)}) END)`,
+    ),
+  });
+  return {
+    [ExprTypeId]: phantom,
+    node,
+    schema: Schema.NullOr(
+      Schema.Literals(["object", "array", "string", "number", "boolean", "null"]),
+    ),
+    propagatesNull: true,
+  };
+};
+
+/** The length of the array at a path (`jsonb_array_length` / `json_array_length`). */
+export const arrayLength = <J extends JsonInput, const P extends ArrayPath<ExprType<J>> | []>(
+  json: J,
+  ...path: P
+): Expr<number | null, ExprTables<J>> => {
+  const i = info(json);
+  locate(i, path);
+  const pgTarget = path.length ? pgSteps(json.node, path, "->") : json.node;
+  return {
+    [ExprTypeId]: phantom,
+    node: variant({
+      postgres: raw(`${fn(i.kind, "array_length")}(`, pgTarget, ")"),
+      sqlite: raw("json_array_length(", json.node, `, ${sqlitePath(path)})`),
+    }),
+    schema: Schema.NullOr(Schema.Number),
+    propagatesNull: true,
+  };
+};
+
+// ---------------------------------------------------------------------------
+// Updating (use in `update(...).set({ col: Json.set(col, ...) })`)
+// ---------------------------------------------------------------------------
+
+/**
+ * Replace the value at a path (`jsonb_set` / `json_set`). The value is typed
+ * and encoded with the sub-schema at the path.
+ *
+ *     db.update(users).set({ profile: Json.set(users.profile, ["address", "city"], "Paris") })
+ *
+ * Like the SQL functions, a missing parent leaves the document unchanged
+ * (Postgres) or is created (SQLite creates only the last key too).
+ */
+export const set = <J extends JsonInput, const P extends Path<ExprType<J>>>(
+  json: J,
+  path: P,
+  value: Get<NonNullable<ExprType<J>>, P>,
+): JsonExpr<ExprType<J>, ExprTables<J>, KindOf<J>> => {
+  const i = info(json);
+  const at = locate(i, path);
+  const v = jsonParam("jsonb", value, schemaOf(at.ast));
+  const node = variant({
+    postgres: fromJsonb(
+      i.kind,
+      raw("jsonb_set(", asJsonb(i.kind, json.node), `, ${pgPathArray(path)}, `, v, ", true)"),
+    ),
+    sqlite: raw("json_set(", json.node, `, ${sqlitePath(path)}, `, v, ")"),
+  });
+  return make(node, i.kind as KindOf<J>, i.schema, i.nullable);
+};
+
+/** Append to the array at a path (`jsonb_insert(..., true)` / `json_insert(..., '$[#]')`). */
+export const append = <J extends JsonInput, const P extends ArrayPath<ExprType<J>> | []>(
+  json: J,
+  path: P,
+  element: ElementOf<Get<NonNullable<ExprType<J>>, P>>,
+): JsonExpr<ExprType<J>, ExprTables<J>, KindOf<J>> => {
+  const i = info(json);
+  const at = locate(i, [...path, 0]);
+  const v = jsonParam("jsonb", element, schemaOf(at.ast));
+  const target = path.length ? pgSteps(json.node, path, "->") : json.node;
+  const node = variant({
+    postgres: fromJsonb(
+      i.kind,
+      // jsonb_insert with an index of -1 and insert_after appends, but not to an empty array.
+      path.length
+        ? raw(
+            "jsonb_set(",
+            asJsonb(i.kind, json.node),
+            `, ${pgPathArray(path)}, coalesce(`,
+            asJsonb(i.kind, target),
+            ", '[]'::jsonb) || jsonb_build_array(",
+            v,
+            "), false)",
+          )
+        : raw("(", asJsonb(i.kind, json.node), " || jsonb_build_array(", v, "))"),
+    ),
+    sqlite: raw("json_insert(", json.node, `, ${sqlitePath(path, true)}, `, v, ")"),
+  });
+  return make(node, i.kind as KindOf<J>, i.schema, i.nullable);
+};
+
+/**
+ * Remove the value at a path (`#-` / `json_remove`). Only optional keys,
+ * record keys and array elements can be removed, so the result still
+ * matches the schema.
+ */
+export const remove = <J extends JsonInput, const P extends RemovablePath<ExprType<J>>>(
+  json: J,
+  ...path: P
+): JsonExpr<ExprType<J>, ExprTables<J>, KindOf<J>> => {
+  const i = info(json);
+  locate(i, path);
+  const node = variant({
+    postgres: fromJsonb(i.kind, raw("(", asJsonb(i.kind, json.node), ` #- ${pgPathArray(path)})`)),
+    sqlite: raw("json_remove(", json.node, `, ${sqlitePath(path)})`),
+  });
+  return make(node, i.kind as KindOf<J>, i.schema, i.nullable);
+};
+
+// ---------------------------------------------------------------------------
+// Building
+// ---------------------------------------------------------------------------
+
+type FieldsType<F extends Record<string, AnyExpr>> = {
+  readonly [K in keyof F]: ExprType<F[K]>;
+};
+
+/**
+ * Build a JSON object from expressions (`jsonb_build_object` / `json_object`),
+ * typed and decoded field by field. JSON inputs nest as JSON.
+ *
+ *     Json.object({ id: users.id, name: users.name, city: Json.get(users.profile, "address", "city") })
+ *
+ * Scalar fields decode with their column's schema applied to the JSON value,
+ * which matches the driver's form for numbers, text and booleans. Types that
+ * the database renders differently in JSON (e.g. Postgres `timestamptz`) need
+ * a JSON column or an explicit conversion.
+ */
+export const object = <const F extends Record<string, AnyExpr>>(
+  fields: F,
+): JsonExpr<FieldsType<F>, ExprTables<F[keyof F]>, "jsonb"> => {
+  const parts: Array<string | Node> = [];
+  const schemas: Record<string, AnyCodec> = {};
+  Object.entries(fields).forEach(([k, e], idx) => {
+    if (idx > 0) parts.push(", ");
+    parts.push(`${quoteString(k)}, `, jsonArg(e));
+    schemas[k] = elementSchema(e);
+  });
+  const args = raw(...parts);
+  const node = variant({
+    postgres: raw("jsonb_build_object(", args, ")"),
+    sqlite: raw("json_object(", args, ")"),
+  });
+  return make(node, "jsonb", Schema.Struct(schemas) as unknown as AnyCodec, false);
+};
+
+/** Build a JSON array (tuple) from expressions (`jsonb_build_array` / `json_array`). */
+export const array = <const E extends ReadonlyArray<AnyExpr>>(
+  ...elements: E
+): JsonExpr<{ readonly [I in keyof E]: ExprType<E[I]> }, ExprTables<E[number]>, "jsonb"> => {
+  const parts: Array<string | Node> = [];
+  elements.forEach((e, idx) => {
+    if (idx > 0) parts.push(", ");
+    parts.push(jsonArg(e));
+  });
+  const args = raw(...parts);
+  const node = variant({
+    postgres: raw("jsonb_build_array(", args, ")"),
+    sqlite: raw("json_array(", args, ")"),
+  });
+  return make(
+    node,
+    "jsonb",
+    Schema.Tuple(elements.map(elementSchema)) as unknown as AnyCodec,
+    false,
+  );
+};
+
+/** A typed JSON literal, encoded with `schema`. */
+export const literal = <S extends AnyCodec>(
+  schema: S,
+  value: S["Type"],
+): JsonExpr<S["Type"], never, "jsonb"> =>
+  make(jsonParam("jsonb", value, schema), "jsonb", schema, false);
+
+// ---------------------------------------------------------------------------
+// Aggregates
+// ---------------------------------------------------------------------------
+
+export interface AggOptions<Tables extends string> {
+  readonly orderBy?: OrderTerm<Tables> | ReadonlyArray<OrderTerm<Tables>>;
+  /** Aggregate only rows matching the predicate (`FILTER (WHERE ...)`), e.g. skip outer-join gaps. */
+  readonly filter?: Predicate<Tables>;
+}
+
+const aggTail = (options: AggOptions<string> | undefined): { order: Node; filter: Node } => {
+  const terms = options?.orderBy
+    ? Array.isArray(options.orderBy)
+      ? options.orderBy
+      : [options.orderBy as OrderTerm<string>]
+    : [];
+  const order: Array<string | Node> = [];
+  terms.forEach((t, i) =>
+    order.push(i === 0 ? " ORDER BY " : ", ", t.expr.node, ` ${t.direction}`),
+  );
+  return {
+    order: raw(...order),
+    filter: options?.filter ? raw(" FILTER (WHERE ", options.filter.node, ")") : raw(),
+  };
+};
+
+/**
+ * Aggregate rows into a JSON array (`jsonb_agg` / `json_group_array`); an
+ * empty group gives `[]`, not `NULL`.
+ *
+ *     db.select({ author: users.name, posts: Json.agg(Json.object({ id: posts.id, title: posts.title })) })
+ *       .from(users).innerJoin(posts, eq(posts.authorId, users.id)).groupBy(users.id)
+ */
+export const agg = <E extends AnyExpr, Tables extends string = never>(
+  expr: E,
+  options?: AggOptions<Tables>,
+): JsonAggregate<ReadonlyArray<ExprType<E>>, ExprTables<E> | NoInfer<Tables>, "jsonb"> => {
+  const { order, filter } = aggTail(options);
+  const node = variant({
+    postgres: raw("coalesce(jsonb_agg(", expr.node, order, ")", filter, ", '[]'::jsonb)"),
+    sqlite: raw("json_group_array(", jsonArg(expr), order, ")", filter),
+  });
+  return make(
+    node,
+    "jsonb",
+    Schema.Array(elementSchema(expr)) as unknown as AnyCodec,
+    false,
+    false,
+  ) as any;
+};
+
+/** Aggregate key / value pairs into a JSON object (`jsonb_object_agg` / `json_group_object`). */
+export const objectAgg = <
+  K extends Expr<string, string>,
+  V extends AnyExpr,
+  Tables extends string = never,
+>(
+  key: K,
+  value: V,
+  options?: AggOptions<Tables>,
+): JsonAggregate<
+  { readonly [k: string]: ExprType<V> },
+  ExprTables<K> | ExprTables<V> | NoInfer<Tables>,
+  "jsonb"
+> => {
+  const { order, filter } = aggTail(options);
+  const node = variant({
+    postgres: raw(
+      "coalesce(jsonb_object_agg(",
+      key.node,
+      ", ",
+      value.node,
+      order,
+      ")",
+      filter,
+      ", '{}'::jsonb)",
+    ),
+    sqlite: raw("json_group_object(", key.node, ", ", jsonArg(value), order, ")", filter),
+  });
+  return make(
+    node,
+    "jsonb",
+    Schema.Record(Schema.String, elementSchema(value)) as unknown as AnyCodec,
+    false,
+    false,
+  ) as any;
+};
+
+// ---------------------------------------------------------------------------
+// Table-valued functions (FROM / JOIN)
+// ---------------------------------------------------------------------------
+
+export const SourceDepsTypeId: unique symbol = Symbol.for("effect-orm/Json/SourceDeps");
+export type SourceDepsTypeId = typeof SourceDepsTypeId;
+
+/**
+ * A table-valued function: joinable like a table under its alias, but it
+ * reads other tables of the query (`Deps`), which must already be joined.
+ */
+export type Source<A extends string, Cols, Deps extends string> = Table<A, Cols, never> & {
+  readonly [SourceDepsTypeId]: (_: never) => Deps;
+};
+
+const sourceTable = (alias: string, columns: Record<string, AnyExpr>, source: Node): any => {
+  const cols: Record<string, unknown> = {};
+  for (const [key, c] of Object.entries(columns))
+    cols[key] = {
+      ...c,
+      _tag: "Column",
+      key,
+      name: key,
+      table: alias,
+      codec: (c as any).json?.schema ?? c.schema,
+      config: { notNull: true, json: (c as any).json },
+    };
+  return {
+    ...cols,
+    [TableTypeId]: { name: alias, sqlName: "", columns: cols, source },
+    [SourceDepsTypeId]: undefined,
+  };
+};
+
+const columnOf = (table: string, name: string): Node => ({ _tag: "Column", table, name });
+
+/** The value of a `json_each` row on SQLite, as JSON text (`base -> fullkey`). */
+const sqliteEachValue = (base: Node, alias: string): Node =>
+  raw("(", base, " -> ", columnOf(alias, "fullkey"), ")");
+
+/**
+ * The elements of a JSON array, as a source to join (`jsonb_array_elements`
+ * / `json_each`). `value` is a `JsonExpr` of the element type, `index` its
+ * 0-based position.
+ *
+ *     const tag = Json.elements(posts.tags, "tag")
+ *     db.select({ id: posts.id, tag: Json.value(tag.value) }).from(posts).crossJoin(tag)
+ */
+export const elements = <
+  J extends JsonInput & { readonly codec: JsonBrand<Kind, ReadonlyArray<unknown>> },
+  const A extends string,
+>(
+  json: J,
+  alias: A,
+): Source<
+  A,
+  {
+    readonly value: TableColumn<A, JsonCodecOf<KindOf<J>, ElementOf<ExprType<J>>>, true, false>;
+    readonly index: TableColumn<A, Schema.Codec<number>, true, false>;
+  },
+  ExprTables<J>
+> => {
+  const i = info(json);
+  const el = locate({ ...i, nullable: false }, [0]);
+  const sub = schemaOf(el.ast);
+  const elNullable = structural(el.ast)._tag === "Null";
+  const value = make(
+    variant({ postgres: columnOf(alias, "value"), sqlite: sqliteEachValue(json.node, alias) }),
+    i.kind,
+    sub,
+    elNullable,
+  );
+  const index: AnyExpr = {
+    [ExprTypeId]: phantom,
+    node: variant({
+      postgres: raw("(", columnOf(alias, "ordinality"), " - 1)::integer"),
+      sqlite: columnOf(alias, "key"),
+    }),
+    schema: Schema.Number,
+    propagatesNull: true,
+  };
+  const source = variant({
+    postgres: raw(
+      `${fn(i.kind, "array_elements")}(`,
+      json.node,
+      `) WITH ORDINALITY AS ${quoteId(alias)}("value", "ordinality")`,
+    ),
+    sqlite: raw("json_each(", json.node, `) AS ${quoteId(alias)}`),
+  });
+  return sourceTable(alias, { value, index }, source);
+};
+
+/**
+ * The key / value pairs of a JSON object, as a source to join (`jsonb_each`
+ * / `json_each`). For a record type `value` has the record's value type; for
+ * a struct, the union of its property types.
+ */
+export const entries = <J extends JsonInput, const A extends string>(
+  json: J,
+  alias: A,
+): Source<
+  A,
+  {
+    readonly key: TableColumn<A, Schema.Codec<string>, true, false>;
+    readonly value: TableColumn<A, JsonCodecOf<KindOf<J>, ValueOf<ExprType<J>>>, true, false>;
+  },
+  ExprTables<J>
+> => {
+  const i = info(json);
+  const s = structural(i.schema.ast);
+  let valueAst: AST.AST;
+  if (s._tag === "Objects") {
+    const types = [
+      ...s.propertySignatures.map((p) => p.type),
+      ...s.indexSignatures.map((x) => x.type),
+    ];
+    valueAst = types.length === 1 ? types[0]! : new AST.Union(types);
+  } else valueAst = AST.unknown;
+  const value = make(
+    variant({ postgres: columnOf(alias, "value"), sqlite: sqliteEachValue(json.node, alias) }),
+    i.kind,
+    schemaOf(valueAst),
+    false,
+  );
+  const key: AnyExpr = {
+    [ExprTypeId]: phantom,
+    node: columnOf(alias, "key"),
+    schema: Schema.String,
+    propagatesNull: true,
+  };
+  const source = variant({
+    postgres: raw(`${fn(i.kind, "each")}(`, json.node, `) AS ${quoteId(alias)}("key", "value")`),
+    sqlite: raw("json_each(", json.node, `) AS ${quoteId(alias)}`),
+  });
+  return sourceTable(alias, { key, value }, source);
+};
+
+/** @internal */
+export const isJsonExpr = (u: unknown): u is JsonExpr<unknown, string> =>
+  isExpr(u) && (u as any).json !== undefined;

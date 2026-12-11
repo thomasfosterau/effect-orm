@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import { Dialect } from "@effect-orm/core";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import { type AnyCodec, custom } from "@effect-orm/core/Column";
+import * as Json from "@effect-orm/core/Json";
 import { NumberFromBigInt } from "@effect-orm/core/Expr";
 import type { DomainType, EnumType } from "./Type.ts";
 
@@ -37,23 +38,31 @@ export const literals = <const L extends ReadonlyArray<string>>(values: L) =>
 export const timestamp = () => custom("timestamptz", Schema.DateTimeUtcFromDate);
 
 /**
- * Any schema, stored as `jsonb`. Values are sent as JSON text, which every
- * driver can bind (Postgres casts it to `jsonb`), and read back from the
- * parsed value Postgres drivers return.
+ * Values are sent as JSON text, which every driver can bind (Postgres casts it
+ * to `json` / `jsonb`), and read back from the parsed value Postgres drivers
+ * return.
  */
-export const jsonb = <S extends AnyCodec>(schema: S) =>
-  custom(
-    "jsonb",
-    Schema.Unknown.pipe(
-      Schema.decodeTo(
-        schema,
-        SchemaTransformation.transform({
-          decode: (parsed: unknown) => parsed as S["Encoded"],
-          encode: (value: S["Encoded"]): unknown => JSON.stringify(value),
-        }),
-      ),
+const jsonCodec = <S extends AnyCodec>(schema: S): AnyCodec =>
+  Schema.Unknown.pipe(
+    Schema.decodeTo(
+      schema,
+      SchemaTransformation.transform({
+        decode: (parsed: unknown) => parsed as S["Encoded"],
+        encode: (value: S["Encoded"]): unknown => JSON.stringify(value),
+      }),
     ),
   );
+
+/**
+ * Any schema, stored as `jsonb`. The column works with the typed functions in
+ * `Json` (core) and `Pg.Json` (containment, key existence, SQL/JSON path).
+ */
+export const jsonb = <S extends AnyCodec>(schema: S) =>
+  Json.column("jsonb", "jsonb", schema, jsonCodec(schema));
+
+/** Any schema, stored as `json` (text, kept as written). Prefer `jsonb`. */
+export const json = <S extends AnyCodec>(schema: S) =>
+  Json.column("json", "json", schema, jsonCodec(schema));
 
 /** A column of a Postgres enum type. */
 export const enumOf = <const Values extends ReadonlyArray<string>>(type: EnumType<Values>) =>
