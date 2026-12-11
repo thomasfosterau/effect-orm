@@ -14,6 +14,7 @@ import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import * as Statement from "effect/sql/Statement";
@@ -141,3 +142,36 @@ export const executeDecoded = <A>(
       Effect.mapError((cause) => new DecodeError({ cause, sql })),
     ),
   );
+
+/**
+ * Whether this dialect's `effect/sql` drivers implement `Statement.stream`.
+ * In effect 4.2 the Postgres drivers do (`sql-pg` with a cursor, `sql-pglite`
+ * from one result); the SQLite ones (`sql-sqlite-node`, `sql-d1`,
+ * `sql-libsql`) die with "executeStream not implemented", so streams over
+ * them must be built from ordinary queries.
+ */
+export const streamsNatively = (dialect: Dialect): boolean => dialect.name === "postgres";
+
+/**
+ * Stream a compiled statement's raw rows with the driver's `Statement.stream`
+ * (on Postgres, a cursor). Only for dialects where `streamsNatively` holds.
+ * Transforms are off, as in `executeRaw`: rows keep the compiled aliases.
+ */
+export const streamRaw = (
+  conn: Connection,
+  operation: string,
+  compile: (dialect: Dialect) => Compiled,
+  access: Access = "read",
+): Stream.Stream<Record<string, unknown>, SqlError | EncodeError> =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const compiled = compile(conn.dialect);
+      yield* Effect.annotateCurrentSpan({
+        "db.query.text": compiled.sql,
+        "db.system.name": conn.dialect.name,
+      });
+      const fragment = yield* toFragment(compiled);
+      const sql = (yield* clientFor(conn, access)).withoutTransforms();
+      return sql<Record<string, unknown>>`${fragment}`.stream;
+    }),
+  ).pipe(Stream.withSpan(`effect-orm.${operation}`));
