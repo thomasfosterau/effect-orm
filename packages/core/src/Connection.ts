@@ -8,11 +8,15 @@
  * inside a transaction, or the effect asked for primary reads with
  * `Client.readFromPrimary`. Writes always go to the primary.
  *
+ * Writes invalidate the connection's `Reactivity` keys (see `invalidate`),
+ * so reactive selects (`.reactive()`) re-run when a table they read changes.
+ *
  * @internal
  */
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Reactivity from "effect/reactivity/Reactivity";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
@@ -22,7 +26,29 @@ export interface Connection {
   readonly primary: SqlClient.SqlClient;
   readonly replicas: ReadonlyArray<SqlClient.SqlClient>;
   readonly dialect: Dialect;
+  /** Where writes are announced and reactive selects listen. */
+  readonly reactivity: Reactivity.Reactivity;
 }
+
+/** `Reactivity` keys: table names, or table names with row ids (`{ users: [1] }`). */
+export type Keys = ReadonlyArray<unknown> | Readonly<Record<string, ReadonlyArray<unknown>>>;
+
+/**
+ * Announce a write to `keys`. Inside a transaction on this connection's
+ * primary, the invalidation waits for the outermost commit and is dropped on
+ * rollback (including a rolled-back savepoint); outside one it happens now,
+ * or at the end of an enclosing `Reactivity.withBatch`.
+ *
+ * `afterCommit` does the deferring rather than the `Reactivity` that
+ * `withTransaction` puts in the transaction's context, because that one wraps
+ * whichever `Reactivity` the caller had, which need not be this connection's.
+ */
+export const invalidate = (conn: Connection, keys: Keys): Effect.Effect<void> =>
+  Effect.flatMap(Effect.serviceOption(conn.primary.transactionService), (tx) =>
+    tx._tag === "Some"
+      ? conn.primary.afterCommit(Effect.sync(() => conn.reactivity.invalidateUnsafe(keys)))
+      : conn.reactivity.invalidate(keys),
+  );
 
 export type Access = "read" | "write";
 

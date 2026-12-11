@@ -18,7 +18,7 @@ import type * as Schema from "effect/Schema";
 import type { ColumnConfig } from "./Column.ts";
 import type { Connection } from "./Connection.ts";
 import type { AnyCodec } from "./Expr.ts";
-import { SelectBuilder, type SelectQuery, type Selection } from "./Query.ts";
+import { SelectBuilder, type SelectQuery, type Selection, SourceKeys } from "./Query.ts";
 import * as SchemaObject from "./SchemaObject.ts";
 import * as Table from "./Table.ts";
 
@@ -105,5 +105,6 @@ export const make = <
     ...table,
     [Table.TableTypeId]: Table.meta(table),
     [ViewTypeId]: ViewTypeId,
+    [SourceKeys]: definition.keys,
   } as any;
 };

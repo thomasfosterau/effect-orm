@@ -96,6 +96,23 @@ yield * db.databases.app.transaction(effect); // per-database operations
 - **Bound.** Queries carry their connection, so their type is `Effect<Rows, QueryError, never>`. Wrap the client in a `Context.Service` to share it.
 - **With a single database,** the client is also that database's client: `db.sql` is the raw `effect/sql` client, and `db.transaction(effect)` is `withTransaction`, so nested calls become savepoints.
 
+## Reactive queries
+
+Builder writes invalidate effect's `Reactivity` keys, and `.reactive()` on a select returns a `Stream` that re-runs the query when a table it reads changes:
+
+```ts
+const titles = db.select({ title: posts.title }).from(posts).reactive();
+// Stream<ReadonlyArray<{ title: string }>, QueryError>: the rows now, then after every write to posts
+
+yield * db.insert(posts).values({ authorId: 1, title: "Hello" }); // titles re-runs
+```
+
+- **Keys.** A write invalidates its table's SQL name (`"posts"`). When it pins primary key values (`where(eq(posts.id, 1))`, `inArray(posts.id, ids)`, or an insert that gives the ids), it invalidates `{ posts: [1] }`, which also fires row keys like `"posts:1"`. A select listens to the tables it reads, including the tables behind a view; pass `.reactive({ keys: ["posts:1"] })` to listen to one row (only writes that pin that id fire it).
+- **Transactions.** Writes inside `db.transaction` invalidate after the outermost commit, and not at all if it, or the savepoint they ran in, rolls back.
+- **Replicas.** Re-runs read from the primary, so they see the write that triggered them.
+- **Which `Reactivity`.** The one in `Client.make`'s environment, so `Reactivity.invalidate` and `sql.reactive` on the same service work with the builders. Without one, clients over the same primary `SqlClient` share a private one.
+- `.reactiveMailbox()` gives the results as a scoped `Queue` instead of a `Stream`.
+
 ## Migrations: tables, views, types, functions, triggers
 
 `Migrator.apply(database)` brings a database up to its declaration. Each dialect package has its own `Migrator`, and both share the engine in core (`Migration`).
@@ -206,6 +223,7 @@ db.select({ owner: users.id, pet: Json.value(pet.value, "name") })
 | Errors       | `SqlError` from `effect/sql`, with reasons like `UniqueViolation`, plus `EncodeError`, `DecodeError` and `NotFoundError` from `.one()`. Inserts without `returning` can't fail with `DecodeError`. |
 | Services     | A `Client` is a plain value built by an effect from the connections you give it (any `Effect<SqlClient>`, scoped or not). Wrap it in a `Context.Service` and `Layer.effect`.                       |
 | Replicas     | Whether a read may go to a replica comes from the fiber's context: the SqlClient's transaction service, and a `Context.Reference` set by `Client.readFromPrimary`.                                 |
+| Reactivity   | Writes invalidate `Reactivity` keys (through `afterCommit` inside a transaction), and `.reactive()` is `Reactivity.stream` over the query.                                                         |
 | Tracing      | Every query runs in an `effect-orm.<operation>` span carrying `db.query.text`, and migrations run in `effect-orm.migrate`.                                                                         |
 
 ## What the types catch
