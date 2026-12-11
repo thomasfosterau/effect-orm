@@ -18,6 +18,7 @@ import { hasProperty } from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Statement from "effect/sql/Statement";
+import type { Compiler } from "./Dialect.ts";
 
 export const ExprTypeId: unique symbol = Symbol.for("effect-orm/Expr");
 export type ExprTypeId = typeof ExprTypeId;
@@ -57,6 +58,23 @@ export interface VariantNode {
   readonly variants: Readonly<Record<string, Node>>;
 }
 
+/** An identifier, quoted by the dialect. */
+export interface IdentifierNode {
+  readonly _tag: "Identifier";
+  readonly name: string;
+}
+
+/**
+ * A nested SELECT, rendered without parentheses into the enclosing
+ * statement's compiler (so parameters are numbered in order). `sources` are
+ * the SQL names of the tables and views it reads, nested subqueries included.
+ */
+export interface SubqueryNode {
+  readonly _tag: "Subquery";
+  readonly render: (c: Compiler) => string;
+  readonly sources: ReadonlyArray<string>;
+}
+
 /**
  * An `effect/sql` fragment (e.g. from `` sql`…` `` of an `SqlClient`, or a
  * builder's `.toFragment()`), spliced into the statement as is: the driver
@@ -67,7 +85,14 @@ export interface FragmentNode {
   readonly fragment: Statement.Fragment;
 }
 
-export type Node = ColumnNode | ParamNode | RawNode | VariantNode | FragmentNode;
+export type Node =
+  | ColumnNode
+  | ParamNode
+  | RawNode
+  | VariantNode
+  | IdentifierNode
+  | SubqueryNode
+  | FragmentNode;
 
 /** One node per dialect name. Compiling for a dialect with no variant throws. */
 export const variant = (variants: Readonly<Record<string, Node>>): VariantNode => ({
@@ -86,7 +111,12 @@ export const param = (value: unknown, encoder: AnyCodec): ParamNode => ({
   encoder,
 });
 
-/** Every table (or alias) referenced by a node. */
+export const identifier = (name: string): IdentifierNode => ({ _tag: "Identifier", name });
+
+/**
+ * Every table (or alias) referenced by a node. A subquery is its own scope:
+ * the tables it reads are not referenced by the enclosing expression.
+ */
 export const tablesOf = (node: Node, acc: Set<string> = new Set()): Set<string> => {
   switch (node._tag) {
     case "Column":
@@ -97,6 +127,22 @@ export const tablesOf = (node: Node, acc: Set<string> = new Set()): Set<string> 
       break;
     case "Variant":
       for (const v of Object.values(node.variants)) tablesOf(v, acc);
+      break;
+  }
+  return acc;
+};
+
+/** The SQL names of the tables read by the subqueries inside a node. */
+export const subquerySources = (node: Node, acc: Set<string> = new Set()): Set<string> => {
+  switch (node._tag) {
+    case "Subquery":
+      for (const s of node.sources) acc.add(s);
+      break;
+    case "Raw":
+      for (const p of node.parts) if (typeof p !== "string") subquerySources(p, acc);
+      break;
+    case "Variant":
+      for (const v of Object.values(node.variants)) subquerySources(v, acc);
       break;
   }
   return acc;
@@ -195,10 +241,10 @@ const operand = (left: AnyExpr, right: unknown): Node =>
  */
 export interface Comparison {
   <T, L extends string>(left: Expr<T, L>, right: NoInfer<NonNullable<T>>): Expr<Truth<T>, L>;
-  <T, L extends string, R extends string>(
+  <T, L extends string, R extends string, U extends NoInfer<T> | null>(
     left: Expr<T, L>,
-    right: Expr<NoInfer<T>, R>,
-  ): Expr<Truth<T>, L | R>;
+    right: Expr<U, R>,
+  ): Expr<Truth<T | U>, L | R>;
 }
 
 const binary = (op: string): Comparison =>
@@ -212,10 +258,37 @@ export const gte = binary(">=");
 export const lt = binary("<");
 export const lte = binary("<=");
 
-export const like = <T extends string | null, L extends string>(
+/** A `LIKE` (or `ILIKE`) match against a pattern. */
+export type PatternMatch = <T extends string | null, L extends string>(
   left: Expr<T, L>,
   pattern: string,
-): Expr<Truth<T>, L> => make(raw(left.node, " LIKE ", param(pattern, Schema.String)), SqlBoolean);
+) => Expr<Truth<T>, L>;
+
+const pattern =
+  (render: (left: Node, pattern: Node) => Node): PatternMatch =>
+  (left, p) =>
+    make(render(left.node, param(p, Schema.String)), SqlBoolean);
+
+/** Case-sensitive on Postgres; SQLite's `LIKE` ignores ASCII case. */
+export const like: PatternMatch = pattern((l, p) => raw(l, " LIKE ", p));
+export const notLike: PatternMatch = pattern((l, p) => raw(l, " NOT LIKE ", p));
+
+/**
+ * Case-insensitive `LIKE`: `ILIKE` on Postgres, `lower(a) LIKE lower(b)` on
+ * SQLite (whose `lower` folds ASCII only).
+ */
+export const ilike: PatternMatch = pattern((l, p) =>
+  variant({
+    postgres: raw(l, " ILIKE ", p),
+    sqlite: raw("lower(", l, ") LIKE lower(", p, ")"),
+  }),
+);
+export const notIlike: PatternMatch = pattern((l, p) =>
+  variant({
+    postgres: raw(l, " NOT ILIKE ", p),
+    sqlite: raw("lower(", l, ") NOT LIKE lower(", p, ")"),
+  }),
+);
 
 /** Never NULL. */
 export const isNull = <L extends string>(e: Expr<unknown, L>): Expr<boolean, L> =>
@@ -225,19 +298,118 @@ export const isNull = <L extends string>(e: Expr<unknown, L>): Expr<boolean, L> 
 export const isNotNull = <L extends string>(e: Expr<unknown, L>): Expr<boolean, L> =>
   make(raw(e.node, " IS NOT NULL"), SqlBoolean);
 
-export const inArray = <T, L extends string>(
-  left: Expr<T, L>,
-  values: ReadonlyArray<NoInfer<NonNullable<T>>>,
-): Expr<Truth<T>, L> => {
-  if (values.length === 0) return make(raw("1 = 0"), SqlBoolean);
-  const parts: Array<string | Node> = [left.node, " IN ("];
-  values.forEach((v, i) => {
-    if (i > 0) parts.push(", ");
-    parts.push(bindTo(left, v));
-  });
-  parts.push(")");
-  return make(raw(...parts), SqlBoolean);
+// ---------------------------------------------------------------------------
+// Subqueries
+// ---------------------------------------------------------------------------
+
+export const SubqueryTypeId: unique symbol = Symbol.for("effect-orm/Subquery");
+export type SubqueryTypeId = typeof SubqueryTypeId;
+
+/**
+ * A SELECT usable inside another query (`exists`, `inArray`, `scalar`).
+ * `Row` is a result row; `Outer` the tables of the enclosing query it
+ * correlates with, which that query must have.
+ */
+export interface Subquery<out Row, out Outer extends string = never> {
+  readonly [SubqueryTypeId]: {
+    readonly Row: (_: never) => Row;
+    readonly Outer: (_: never) => Outer;
+    readonly node: SubqueryNode;
+    /** The schemas of the selected fields, in order. */
+    readonly columns: ReadonlyArray<AnyCodec>;
+  };
+}
+
+export type AnySubquery = Subquery<any, string>;
+
+export const isSubquery = (u: unknown): u is AnySubquery =>
+  typeof u === "object" && u !== null && SubqueryTypeId in u;
+
+export type SubqueryOuter<Q> = Q extends Subquery<any, infer O> ? O : never;
+
+type IsUnion<U, A = U> = U extends unknown ? ([A] extends [U] ? false : true) : never;
+
+/** The value of a subquery that selects exactly one field. */
+export type ColumnValue<Row> = IsUnion<keyof Row> extends false ? Row[keyof Row] : never;
+
+/** Fails to type check unless the subquery selects exactly one field. */
+export type SingleColumn<Row> =
+  IsUnion<keyof Row> extends false
+    ? unknown
+    : "This subquery must select exactly one field: select({ value: ... })";
+
+const subqueryInfo = (q: AnySubquery) => q[SubqueryTypeId];
+
+const singleColumn = (q: AnySubquery): AnyCodec => {
+  const { columns } = subqueryInfo(q);
+  if (columns.length !== 1) throw new Error("This subquery must select exactly one field");
+  return columns[0]!;
 };
+
+const parenthesized = (q: AnySubquery): Node => raw("(", subqueryInfo(q).node, ")");
+
+/** `EXISTS (subquery)`. Never NULL. */
+export const exists = <O extends string>(query: Subquery<unknown, O>): Expr<boolean, O> =>
+  make(raw("EXISTS ", parenthesized(query)), SqlBoolean);
+
+/** `NOT EXISTS (subquery)`. Never NULL. */
+export const notExists = <O extends string>(query: Subquery<unknown, O>): Expr<boolean, O> =>
+  make(raw("NOT EXISTS ", parenthesized(query)), SqlBoolean);
+
+/**
+ * A subquery that selects one field, as a value: the first row's value, or
+ * NULL when it returns no rows. More than one row is a database error.
+ *
+ *     select({ title: posts.title, comments: scalar(
+ *       db.select({ n: count() }).from(comments).correlate(posts)
+ *         .where(eq(comments.postId, posts.id))) })
+ */
+export const scalar = <Row, O extends string>(
+  query: Subquery<Row, O> & SingleColumn<Row>,
+): Expr<ColumnValue<Row> | null, O> => {
+  const schema = singleColumn(query);
+  return make(parenthesized(query), Schema.NullOr(schema));
+};
+
+/** `IN` / `NOT IN` over a list of values or a one-field subquery. */
+export interface Membership {
+  <T, L extends string>(
+    left: Expr<T, L>,
+    values: ReadonlyArray<NoInfer<NonNullable<T>>>,
+  ): Expr<Truth<T>, L>;
+  <T, L extends string, Row, O extends string>(
+    left: Expr<T, L>,
+    query: Subquery<Row, O> &
+      SingleColumn<Row> &
+      ([NonNullable<ColumnValue<Row>>] extends [NoInfer<NonNullable<T>>]
+        ? unknown
+        : "The subquery's field has a different type"),
+  ): Expr<boolean | null, L | O>;
+}
+
+const membership = (op: "IN" | "NOT IN", empty: string): Membership =>
+  ((left: AnyExpr, values: ReadonlyArray<unknown> | AnySubquery) => {
+    if (isSubquery(values)) {
+      singleColumn(values);
+      return make(raw(left.node, ` ${op} `, parenthesized(values)), SqlBoolean);
+    }
+    if (values.length === 0) return make(raw(empty), SqlBoolean);
+    const parts: Array<string | Node> = [left.node, ` ${op} (`];
+    values.forEach((v, i) => {
+      if (i > 0) parts.push(", ");
+      parts.push(bindTo(left, v));
+    });
+    parts.push(")");
+    return make(raw(...parts), SqlBoolean);
+  }) as Membership;
+
+/** An empty list matches nothing. */
+export const inArray: Membership = membership("IN", "1 = 0");
+/**
+ * An empty list matches every row. Over a subquery, beware SQL's `NOT IN`:
+ * one NULL among the subquery's values makes it NULL for every row.
+ */
+export const notInArray: Membership = membership("NOT IN", "1 = 1");
 
 export const between = <T, L extends string>(
   e: Expr<T, L>,
@@ -245,6 +417,13 @@ export const between = <T, L extends string>(
   high: NoInfer<NonNullable<T>>,
 ): Expr<Truth<T>, L> =>
   make(raw(e.node, " BETWEEN ", bindTo(e, low), " AND ", bindTo(e, high)), SqlBoolean);
+
+export const notBetween = <T, L extends string>(
+  e: Expr<T, L>,
+  low: NoInfer<NonNullable<T>>,
+  high: NoInfer<NonNullable<T>>,
+): Expr<Truth<T>, L> =>
+  make(raw(e.node, " NOT BETWEEN ", bindTo(e, low), " AND ", bindTo(e, high)), SqlBoolean);
 
 const junction =
   (op: "AND" | "OR") =>
@@ -344,47 +523,103 @@ export const desc = <L extends string>(expr: Expr<unknown, L>): OrderTerm<L> => 
 export interface SqlExpr<T, Tables extends string> extends Expr<T, Tables> {
   /** Attach a schema that decodes (and checks) the raw expression's result. */
   readonly as: <S extends AnyCodec>(schema: S) => Expr<S["Type"], Tables>;
+  /** The same as `as`, under Drizzle's name. */
+  readonly mapWith: <S extends AnyCodec>(schema: S) => Expr<S["Type"], Tables>;
 }
 
-type InterpolatedTables<Args extends ReadonlyArray<unknown>> = ExprTables<
-  Extract<Args[number], AnyExpr>
->;
+/** The tables an interpolated value references: an expression's, or a subquery's outer scope. */
+type ChunkTables<A> = A extends AnyExpr
+  ? ExprTables<A>
+  : A extends AnySubquery
+    ? SubqueryOuter<A>
+    : never;
+
+type InterpolatedTables<Args extends ReadonlyArray<unknown>> = ChunkTables<Args[number]>;
+
+const sqlExpr = <Tables extends string>(node: Node): SqlExpr<unknown, Tables> => ({
+  ...make(node, Schema.Unknown),
+  as: (schema) => make(node, schema),
+  mapWith: (schema) => make(node, schema),
+});
+
+/** An expression is inlined, a subquery parenthesized, anything else bound as a parameter. */
+const chunk = (a: unknown): Node =>
+  isExpr(a)
+    ? a.node
+    : isSubquery(a)
+      ? parenthesized(a)
+      : Statement.isFragment(a)
+        ? fragment(a)
+        : hasProperty(a, Statement.SegmentTypeId)
+          ? fragment(Statement.fragment([a as Statement.Segment]))
+          : param(a, Schema.Unknown);
 
 /**
  * Raw SQL with typed interpolation, in the spirit of Drizzle's `sql` tag.
  *
- * Interpolated expressions and `effect/sql` fragments (such as
- * `` sql`…` `` from an `SqlClient`, or `sql("name")`) are inlined, any other
- * value becomes a bound parameter. The tables referenced by interpolated expressions are tracked, so
- * a raw fragment still cannot sneak a foreign table into a query.
+ * Interpolated expressions are inlined, subqueries are inlined in
+ * parentheses, `effect/sql` fragments (such as `` sql`…` `` from an
+ * `SqlClient`, or its `sql("name")`) are spliced in for the driver to
+ * compile, and any other value becomes a bound parameter. The tables
+ * referenced by interpolated expressions are tracked, so a raw fragment
+ * still cannot sneak a foreign table into a query.
  *
  * The result type is `unknown` until a schema is attached with `.as(schema)`:
  *
  *     sql`length(${users.name})`.as(Schema.Number)  // Expr<number, "users">
+ *
+ * `sql.raw`, `sql.identifier`, `sql.join` and `sql.empty` build fragments
+ * to interpolate.
  */
-export const sql = <const Args extends ReadonlyArray<unknown>>(
-  strings: TemplateStringsArray,
-  ...args: Args
-): SqlExpr<unknown, InterpolatedTables<Args>> => {
-  const parts: Array<string | Node> = [];
-  strings.forEach((s, i) => {
-    parts.push(s);
-    if (i < args.length) {
-      const a = args[i];
-      parts.push(
-        isExpr(a)
-          ? a.node
-          : Statement.isFragment(a)
-            ? fragment(a)
-            : hasProperty(a, Statement.SegmentTypeId)
-              ? fragment(Statement.fragment([a as Statement.Segment]))
-              : param(a, Schema.Unknown),
-      );
-    }
-  });
-  const node = raw(...parts);
-  return {
-    ...make(node, Schema.Unknown),
-    as: (schema) => make(node, schema),
-  };
-};
+export const sql: {
+  <const Args extends ReadonlyArray<unknown>>(
+    strings: TemplateStringsArray,
+    ...args: Args
+  ): SqlExpr<unknown, InterpolatedTables<Args>>;
+  /**
+   * Trusted SQL text, spliced in as is. Never pass it user input: that is
+   * what interpolated parameters are for.
+   */
+  readonly raw: (text: string) => SqlExpr<unknown, never>;
+  /** A table, column or other name, quoted by the dialect. */
+  readonly identifier: (name: string) => SqlExpr<unknown, never>;
+  /**
+   * Fragments joined by `separator` (nothing by default, as in Drizzle).
+   * Expressions are inlined, other values bound as parameters; a string
+   * separator is SQL text, like `sql.raw`.
+   *
+   *     sql`(${sql.join(ids, sql`, `)})`
+   */
+  readonly join: <const Chunks extends ReadonlyArray<unknown>, Sep extends AnyExpr | string = "">(
+    chunks: Chunks,
+    separator?: Sep,
+  ) => SqlExpr<unknown, InterpolatedTables<Chunks> | ChunkTables<Sep>>;
+  /** No SQL at all, for optional fragments. */
+  readonly empty: () => SqlExpr<unknown, never>;
+} = Object.assign(
+  <const Args extends ReadonlyArray<unknown>>(
+    strings: TemplateStringsArray,
+    ...args: Args
+  ): SqlExpr<unknown, InterpolatedTables<Args>> => {
+    const parts: Array<string | Node> = [];
+    strings.forEach((s, i) => {
+      parts.push(s);
+      if (i < args.length) parts.push(chunk(args[i]));
+    });
+    return sqlExpr(raw(...parts));
+  },
+  {
+    raw: (text: string) => sqlExpr<never>(raw(text)),
+    identifier: (name: string) => sqlExpr<never>(identifier(name)),
+    join: (chunks: ReadonlyArray<unknown>, separator: AnyExpr | string = "") => {
+      const sep: string | Node = typeof separator === "string" ? separator : separator.node;
+      const parts: Array<string | Node> = [];
+      chunks.forEach((c, i) => {
+        if (i > 0) parts.push(sep);
+        parts.push(chunk(c));
+      });
+      return sqlExpr(raw(...parts));
+    },
+    empty: () => sqlExpr<never>(raw()),
+  },
+) as any;

@@ -154,6 +154,10 @@ export class Compiler {
         return marker(this.slots.length - 1);
       case "Raw":
         return node.parts.map((p) => (typeof p === "string" ? p : this.node(p, qualify))).join("");
+      case "Identifier":
+        return this.quote(node.name);
+      case "Subquery":
+        return node.render(this);
       case "Variant": {
         const v = node.variants[this.dialect.name];
         if (!v) throw new Error(`This expression is not supported on ${this.dialect.name}`);
