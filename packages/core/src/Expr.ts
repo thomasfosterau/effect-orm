@@ -45,7 +45,23 @@ export interface RawNode {
   readonly parts: ReadonlyArray<string | Node>;
 }
 
-export type Node = ColumnNode | ParamNode | RawNode;
+/**
+ * A node that renders differently per dialect, keyed by `Dialect.name`. Used
+ * by portable functions whose SQL differs between databases (e.g. JSON path
+ * access: `->` chains on Postgres, `-> '$.a.b'` on SQLite).
+ */
+export interface VariantNode {
+  readonly _tag: "Variant";
+  readonly variants: Readonly<Record<string, Node>>;
+}
+
+export type Node = ColumnNode | ParamNode | RawNode | VariantNode;
+
+/** One node per dialect name. Compiling for a dialect with no variant throws. */
+export const variant = (variants: Readonly<Record<string, Node>>): VariantNode => ({
+  _tag: "Variant",
+  variants,
+});
 
 export const raw = (...parts: ReadonlyArray<string | Node>): RawNode => ({ _tag: "Raw", parts });
 export const param = (value: unknown, encoder: AnyCodec): ParamNode => ({
@@ -62,6 +78,9 @@ export const tablesOf = (node: Node, acc: Set<string> = new Set()): Set<string> 
       break;
     case "Raw":
       for (const p of node.parts) if (typeof p !== "string") tablesOf(p, acc);
+      break;
+    case "Variant":
+      for (const v of Object.values(node.variants)) tablesOf(v, acc);
       break;
   }
   return acc;
@@ -85,6 +104,17 @@ export interface Expr<out T, out Tables extends string = never> {
    * Aggregates such as `count` set this to `false`.
    */
   readonly propagatesNull: boolean;
+  /**
+   * How to render the expression in a select list, when that differs from
+   * `node` (e.g. Postgres `jsonb` results are selected as `::text`, so every
+   * driver returns JSON text for `schema` to parse).
+   */
+  readonly selectNode?: Node | undefined;
+  /**
+   * How to bind a plain value compared with this expression. Defaults to a
+   * parameter encoded with `schema` (e.g. `jsonb` expressions add a cast).
+   */
+  readonly bind?: ((value: unknown) => Node) | undefined;
 }
 
 export type AnyExpr = Expr<any, string>;
@@ -117,7 +147,9 @@ export const isExpr = (u: unknown): u is AnyExpr =>
  * as `boolean`, and both return NULL when an operand is NULL (three-valued
  * logic), so the decoder accepts all of these.
  */
-const SqlBoolean: AnyCodec = Schema.NullOr(Schema.Union([Schema.Boolean, Schema.BooleanFromBit]));
+export const SqlBoolean: AnyCodec = Schema.NullOr(
+  Schema.Union([Schema.Boolean, Schema.BooleanFromBit]),
+);
 
 /**
  * A condition, for `where`, `having`, join conditions... It may be NULL
@@ -131,8 +163,12 @@ export type Truth<T> = null extends T ? boolean | null : boolean;
 /** A value that can stand on the right hand side of a comparison with `Expr<T>`. */
 export type Operand<T, Tables extends string> = Expr<T, Tables> | NonNullable<T>;
 
+/** A plain value bound against `e`: a parameter, cast if `e` asks for it. */
+export const bindTo = (e: AnyExpr, value: unknown): Node =>
+  e.bind ? e.bind(value) : param(value, e.schema);
+
 const operand = (left: AnyExpr, right: unknown): Node =>
-  isExpr(right) ? right.node : param(right, left.schema);
+  isExpr(right) ? right.node : bindTo(left, right);
 
 /**
  * Comparison operators. Two signatures, so that a plain value on the right
@@ -181,7 +217,7 @@ export const inArray = <T, L extends string>(
   const parts: Array<string | Node> = [left.node, " IN ("];
   values.forEach((v, i) => {
     if (i > 0) parts.push(", ");
-    parts.push(param(v, left.schema));
+    parts.push(bindTo(left, v));
   });
   parts.push(")");
   return make(raw(...parts), SqlBoolean);
@@ -192,7 +228,7 @@ export const between = <T, L extends string>(
   low: NoInfer<NonNullable<T>>,
   high: NoInfer<NonNullable<T>>,
 ): Expr<Truth<T>, L> =>
-  make(raw(e.node, " BETWEEN ", param(low, e.schema), " AND ", param(high, e.schema)), SqlBoolean);
+  make(raw(e.node, " BETWEEN ", bindTo(e, low), " AND ", bindTo(e, high)), SqlBoolean);
 
 const junction =
   (op: "AND" | "OR") =>
