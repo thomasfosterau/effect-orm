@@ -31,6 +31,4 @@ export * as Tin from "./Tin.ts";
 export * as Tinql from "./Tinql.ts";
 export * as Trigger from "./Trigger.ts";
 export * as Type from "./Type.ts";
-export * as VersionChain from "./VersionChain.ts";
-export * as VersionTree from "./VersionTree.ts";
 export * as Wal2json from "./Wal2json.ts";

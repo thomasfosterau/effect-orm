@@ -34,3 +34,5 @@ catalog:
   "@effect/sql-libsql": ^4.2.0
   "@effect/sql-pg": ^4.2.0
   alchemy: 2.0.0-beta.88
+  # The kernel whose VersionTree model effect-orm-domain stores.
+  "@thomasfosterau/effect-domain": ^0.1.0

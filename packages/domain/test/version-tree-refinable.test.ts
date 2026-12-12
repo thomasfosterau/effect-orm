@@ -3,7 +3,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { describe, expect, it } from "vite-plus/test";
 import { Client, Database, eq } from "@thomasfosterau/effect-orm";
-import { Column, Migrator, VersionChain, VersionTree } from "../src/index.ts";
+import { Column, Migrator } from "@thomasfosterau/effect-orm-pg";
+import { VersionChain, VersionTree } from "../src/index.ts";
 
 // `entity` is a leaf with a leaf below it; a refinable `entity` lets a node
 // move from one to the other by updating its identity row's `type`.

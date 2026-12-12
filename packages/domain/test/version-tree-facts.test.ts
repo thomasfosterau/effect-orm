@@ -5,7 +5,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { describe, expect, expectTypeOf, it } from "vite-plus/test";
 import { Client, Database, sql, Table } from "@thomasfosterau/effect-orm";
-import { Column, Migrator, VersionChain, VersionTree } from "../src/index.ts";
+import { Column, Migrator } from "@thomasfosterau/effect-orm-pg";
+import { VersionChain, VersionTree } from "../src/index.ts";
 
 // A fact-scoped level between a branch root and its leaves: each of its
 // columns lives in a fact table keyed `(id, version)`.
