@@ -494,6 +494,8 @@ const mutationKeys = (s: MutationState): Keys => {
 };
 
 const insertKeys = (s: InsertState): Keys => {
+  // Rows from a query: which keys they have is unknown, so the whole table changes.
+  if (s.select) return writeKeys(s.table, undefined);
   const pk = Table.primaryKey(s.table);
   const ids = pk ? s.rows.map((r) => r[pk.key]) : [];
   return writeKeys(
@@ -516,6 +518,9 @@ export interface ReactiveOptions {
 // ---------------------------------------------------------------------------
 // SELECT
 // ---------------------------------------------------------------------------
+
+/** @internal How `insert(...).select(query)` reads a select query. */
+export const InsertSourceId: unique symbol = Symbol.for("effect-orm/Query/InsertSource");
 
 interface SelectState {
   readonly conn: Connection;
@@ -1140,6 +1145,11 @@ export class SelectQuery<
       fields: embedFields(plan),
       sources: sourcesOf(this.state),
     };
+  }
+
+  /** @internal What `insert(...).select(query)` inserts. */
+  [InsertSourceId](): { readonly state: SelectState } {
+    return { state: this.state };
   }
 
   /** @internal What `exists`, `inArray` and `scalar` render. */
@@ -1979,8 +1989,51 @@ interface InsertState {
   readonly conn: Connection;
   readonly table: Table.AnyTable;
   readonly rows: ReadonlyArray<Record<string, unknown>>;
+  /** `INSERT ... SELECT`: the query whose rows are inserted, instead of `rows`. */
+  readonly select?: SelectState | undefined;
   readonly onConflict: OnConflict | undefined;
 }
+
+/**
+ * The query of `insert(table).select(query)`, its fields keyed by the
+ * table's columns: an explicit flat selection, or a lone table's columns.
+ * Fields are rendered with `node`, not `selectNode` (a `jsonb` value goes
+ * into a `jsonb` column as is, not as text).
+ */
+const insertSelection = (s: SelectState): Record<string, AnyExpr> => {
+  const selection: Selection =
+    s.selection ??
+    (s.joins.length === 0 ? (Table.meta(s.from).columns as unknown as Selection) : {});
+  if (Object.keys(selection).length === 0 || Object.values(selection).some(Table.isTable))
+    throw new Error("insert(...).select(query) needs a flat selection: select({ a: t.a, ... })");
+  return Object.fromEntries(
+    Object.entries(selection).map(([k, e]) => [k, { ...(e as AnyExpr), selectNode: undefined }]),
+  );
+};
+
+const renderInsertSelect = (c: Compiler, s: InsertState, select: SelectState): string => {
+  const m = Table.meta(s.table);
+  const selection = insertSelection(select);
+  const columns = Object.keys(selection).map((key) => {
+    const col = m.columns[key];
+    if (!col) throw new Error(`${key} is not a column of ${m.sqlName}`);
+    return col;
+  });
+  for (const col of Object.values(m.columns))
+    if (col.config.defaultFn && !(col.key in selection))
+      throw new Error(
+        `insert(${m.sqlName}).select(...) can't run ${col.key}'s defaultFn in the database: select a value for it`,
+      );
+  // SQLite parses `SELECT ... FROM t ON CONFLICT` as a join unless the
+  // SELECT has a WHERE: add `WHERE true`, as its docs advise.
+  const where =
+    s.onConflict && c.dialect.name === "sqlite" && select.where.length === 0
+      ? [raw("true")]
+      : select.where;
+  const state: SelectState = { ...select, selection, where };
+  const plan = planSelection(selection, outerJoined(state));
+  return `INSERT INTO ${quoteQualified(c.dialect, m.namespace, m.sqlName)} (${columns.map((col) => c.quote(col.name)).join(", ")}) ${renderSelect(c, state, plan)}`;
+};
 
 /**
  * Render `SET a = ?, b = expr` for update and upsert. Upserts qualify the
@@ -2009,41 +2062,7 @@ const compileInsert =
   (s: InsertState, returning: Plan | undefined) =>
   (dialect: Dialect): Compiled => {
     const c = new Compiler(dialect);
-    const m = Table.meta(s.table);
-    // Apply application-side defaults first, then pick every column some row provides.
-    const rows = s.rows.map((row) => {
-      const out: Record<string, unknown> = { ...row };
-      for (const col of Object.values(m.columns)) {
-        if (out[col.key] === undefined && col.config.defaultFn)
-          out[col.key] = col.config.defaultFn();
-      }
-      return out;
-    });
-    const columns = Object.values(m.columns).filter((col) =>
-      rows.some((r) => r[col.key] !== undefined),
-    );
-    // A row that omits a column another row provides gets that column's default.
-    // SQLite has no `DEFAULT` keyword inside VALUES, so defaults are inlined there
-    // (an omitted INTEGER PRIMARY KEY given NULL is still assigned a rowid).
-    const fill = (col: Table.AnyColumn): string => {
-      if (dialect.defaultInValues) return "DEFAULT";
-      if (col.config.defaultValue) return c.node(param(col.config.defaultValue.value, col.schema));
-      if (col.config.defaultSql) return col.config.defaultSql;
-      return "NULL";
-    };
-    const values = rows.map(
-      (row) =>
-        `(${columns
-          .map((col) => {
-            const v = row[col.key];
-            return v === undefined ? fill(col) : c.node(isExpr(v) ? v.node : param(v, col.schema));
-          })
-          .join(", ")})`,
-    );
-    let sql =
-      columns.length === 0
-        ? `INSERT INTO ${quoteQualified(dialect, m.namespace, m.sqlName)} DEFAULT VALUES`
-        : `INSERT INTO ${quoteQualified(dialect, m.namespace, m.sqlName)} (${columns.map((col) => c.quote(col.name)).join(", ")}) VALUES ${values.join(", ")}`;
+    let sql = s.select ? renderInsertSelect(c, s, s.select) : insertValues(c, s);
     if (s.onConflict) {
       const oc = s.onConflict;
       let target = oc.target.length ? ` (${oc.target.map((t) => c.quote(t)).join(", ")})` : "";
@@ -2057,10 +2076,51 @@ const compileInsert =
     return c.done(sql);
   };
 
+/** `INSERT INTO t (...) VALUES (...), ...` (or `DEFAULT VALUES`). */
+const insertValues = (c: Compiler, s: InsertState): string => {
+  const dialect = c.dialect;
+  const m = Table.meta(s.table);
+  // Apply application-side defaults first, then pick every column some row provides.
+  const rows = s.rows.map((row) => {
+    const out: Record<string, unknown> = { ...row };
+    for (const col of Object.values(m.columns)) {
+      if (out[col.key] === undefined && col.config.defaultFn) out[col.key] = col.config.defaultFn();
+    }
+    return out;
+  });
+  const columns = Object.values(m.columns).filter((col) =>
+    rows.some((r) => r[col.key] !== undefined),
+  );
+  // A row that omits a column another row provides gets that column's default.
+  // SQLite has no `DEFAULT` keyword inside VALUES, so defaults are inlined there
+  // (an omitted INTEGER PRIMARY KEY given NULL is still assigned a rowid).
+  const fill = (col: Table.AnyColumn): string => {
+    if (dialect.defaultInValues) return "DEFAULT";
+    if (col.config.defaultValue) return c.node(param(col.config.defaultValue.value, col.schema));
+    if (col.config.defaultSql) return col.config.defaultSql;
+    return "NULL";
+  };
+  const values = rows.map(
+    (row) =>
+      `(${columns
+        .map((col) => {
+          const v = row[col.key];
+          return v === undefined ? fill(col) : c.node(isExpr(v) ? v.node : param(v, col.schema));
+        })
+        .join(", ")})`,
+  );
+  return columns.length === 0
+    ? `INSERT INTO ${quoteQualified(dialect, m.namespace, m.sqlName)} DEFAULT VALUES`
+    : `INSERT INTO ${quoteQualified(dialect, m.namespace, m.sqlName)} (${columns.map((col) => c.quote(col.name)).join(", ")}) VALUES ${values.join(", ")}`;
+};
+
 type ColumnOf<T extends Table.AnyTable> = ColumnsOf<T>[keyof ColumnsOf<T>];
 
 const insertSources = (s: InsertState) =>
   writeSources(s.table, [
+    ...(s.select
+      ? [subqueryNode(s.select, planSelection(insertSelection(s.select), new Set()))]
+      : []),
     ...s.rows.flatMap(valueNodes),
     ...(s.onConflict?._tag === "Update" ? valueNodes(s.onConflict.set) : []),
     ...(s.onConflict?._tag === "Update" && s.onConflict.setWhere ? [s.onConflict.setWhere] : []),
@@ -2206,7 +2266,40 @@ export class InsertBuilder<T extends Table.AnyTable> {
       onConflict: undefined,
     });
   }
+  /**
+   * `INSERT INTO t (...) SELECT ...`: insert the rows of a select, whose
+   * fields are named and typed like the table's columns (required ones
+   * included). A select of a lone table's whole rows works too.
+   *
+   *     db.insert(archive).select(
+   *       db.select({ id: posts.id, title: posts.title }).from(posts).where(lt(posts.at, cutoff)),
+   *     )
+   */
+  select<R extends Table.Insert<T>>(query: InsertSource<R> & ExactInsert<R, T>): InsertQuery<T> {
+    return new InsertQuery({
+      conn: this.conn,
+      table: this.table,
+      rows: [],
+      select: query[InsertSourceId]().state,
+      onConflict: undefined,
+    });
+  }
 }
+
+/**
+ * A select query `insert(table).select(...)` accepts: uncorrelated, with
+ * every table it reads in FROM, and its rows of type `R`.
+ */
+export interface InsertSource<out R> extends Subquery<R, never> {
+  readonly [InsertSourceId]: () => { readonly state: SelectState };
+}
+
+/** Rejects fields that are not columns of the table. */
+type ExactInsert<R, T extends Table.AnyTable> = [Exclude<keyof R, keyof Table.Insert<T>>] extends [
+  never,
+]
+  ? unknown
+  : { readonly "Not a column of the table": Exclude<keyof R, keyof Table.Insert<T>> };
 
 /** In `onConflictDoUpdate`, the value that was proposed for insertion. */
 export const excluded = <T, N extends string>(
@@ -2223,30 +2316,42 @@ interface MutationState {
   readonly set: Record<string, unknown>;
   /** `undefined` means "every row", which must be asked for explicitly. */
   readonly where: ReadonlyArray<Node>;
+  /** `UPDATE ... FROM` / `DELETE ... USING`: the other tables the statement reads. */
+  readonly from?: ReadonlyArray<Table.AnyTable> | undefined;
 }
 
-const mutationSources = (s: MutationState) =>
-  writeSources(s.table, [...s.where, ...valueNodes(s.set)]);
+const mutationSources = (s: MutationState) => [
+  ...new Set([
+    ...writeSources(s.table, [...s.where, ...valueNodes(s.set)]),
+    ...(s.from ?? []).map(Table.qualifiedName),
+  ]),
+];
+
+/** `FROM a, b` (or `USING a, b`) of an update (or delete), or "". */
+const renderMutationFrom = (c: Compiler, keyword: string, s: MutationState): string =>
+  s.from?.length ? ` ${keyword} ${s.from.map((t) => renderTable(c, t)).join(", ")}` : "";
 
 const compileUpdate =
   (s: MutationState, returning: Plan | undefined) =>
   (dialect: Dialect): Compiled => {
     const c = new Compiler(dialect);
-    let sql = `UPDATE ${quoteTable(c, s.table)} SET ${renderSet(c, s.table, s.set)}`;
-    if (s.where.length) sql += ` WHERE ${andAll(c, s.where, false)}`;
+    // With other tables in scope, column references are qualified.
+    const qualify = (s.from?.length ?? 0) > 0;
+    let sql = `UPDATE ${quoteTable(c, s.table)} SET ${renderSet(c, s.table, s.set, qualify)}`;
+    sql += renderMutationFrom(c, "FROM", s);
+    if (s.where.length) sql += ` WHERE ${andAll(c, s.where, qualify)}`;
     if (returning) sql += ` RETURNING ${renderFields(c, returning, false)}`;
     return c.done(sql);
   };
 
-export class UpdateQuery<T extends Table.AnyTable> extends Effectable.Class<
-  void,
-  SqlError | EncodeError | ConstraintViolation,
-  never
-> {
+export class UpdateQuery<
+  T extends Table.AnyTable,
+  S extends string = never,
+> extends Effectable.Class<void, SqlError | EncodeError | ConstraintViolation, never> {
   constructor(private readonly state: MutationState) {
     super();
   }
-  where(predicate: Predicate<Table.Scope<T>>): UpdateQuery<T> {
+  where(predicate: Predicate<Table.Scope<T> | S>): UpdateQuery<T, S> {
     return new UpdateQuery({ ...this.state, where: [...this.state.where, predicate.node] });
   }
   returning(): ReturningQuery<Table.Select<T>>;
@@ -2311,34 +2416,74 @@ export class UpdateQuery<T extends Table.AnyTable> extends Effectable.Class<
   }
 }
 
+/**
+ * What `update(table).set(...)` accepts after `.from(...)`: values, or
+ * expressions over the updated table and the `from` tables (`S`).
+ */
+export type UpdateWith<T extends Table.AnyTable, S extends string> = {
+  readonly [K in keyof Table.Update<T>]?:
+    | Table.Update<T>[K]
+    | Expr<Exclude<Table.Update<T>[K], AnyExpr | undefined>, Table.Scope<T> | S>;
+};
+
+/** A table `.from(...)` / `.using(...)` adds: not one already in the statement. */
+type NewSource<F extends Table.AnyTable, T extends Table.AnyTable, S extends string> =
+  Table.Name<F> extends Table.Name<T> | S
+    ? { readonly "This table is already in the statement: use Table.alias": Table.Name<F> }
+    : unknown;
+
 /** Not runnable yet: choose rows with `.where(...)`, or `.all()`. */
-export class UpdateSet<T extends Table.AnyTable> {
+export class UpdateSet<T extends Table.AnyTable, S extends string = never> {
   constructor(
     private readonly conn: Connection,
     private readonly table: T,
-    private readonly values: Table.Update<T>,
+    private readonly values: UpdateWith<T, S>,
+    private readonly from: ReadonlyArray<Table.AnyTable> = [],
   ) {}
-  where(predicate: Predicate<Table.Scope<T>>): UpdateQuery<T> {
+  where(predicate: Predicate<Table.Scope<T> | S>): UpdateQuery<T, S> {
     return new UpdateQuery({
       conn: this.conn,
       table: this.table,
       set: this.values,
       where: [predicate.node],
+      from: this.from,
     });
   }
-  /** Update every row in the table. */
-  all(): UpdateQuery<T> {
-    return new UpdateQuery({ conn: this.conn, table: this.table, set: this.values, where: [] });
+  /** Update every row in the table (once per row of the `from` tables, if any). */
+  all(): UpdateQuery<T, S> {
+    return new UpdateQuery({
+      conn: this.conn,
+      table: this.table,
+      set: this.values,
+      where: [],
+      from: this.from,
+    });
   }
 }
 
-export class UpdateBuilder<T extends Table.AnyTable> {
+export class UpdateBuilder<T extends Table.AnyTable, S extends string = never> {
   constructor(
     private readonly conn: Connection,
     private readonly table: T,
+    private readonly from_: ReadonlyArray<Table.AnyTable> = [],
   ) {}
-  set(values: Table.Update<T>): UpdateSet<T> {
-    return new UpdateSet(this.conn, this.table, values);
+  /**
+   * `UPDATE t SET ... FROM other WHERE ...`: read another table (or a
+   * subquery `.as(name)`), joined by `.where(...)`. `set` and `where` may
+   * use its columns. Postgres, and SQLite since 3.33.
+   *
+   *     db.update(posts)
+   *       .from(users)
+   *       .set({ authorName: users.name })
+   *       .where(eq(posts.authorId, users.id))
+   */
+  from<F extends Table.AnyTable>(
+    table: F & NewSource<F, T, S>,
+  ): UpdateBuilder<T, S | Table.Scope<F>> {
+    return new UpdateBuilder(this.conn, this.table, [...this.from_, table]);
+  }
+  set(values: UpdateWith<T, S>): UpdateSet<T, S> {
+    return new UpdateSet(this.conn, this.table, values, this.from_);
   }
 }
 
@@ -2350,21 +2495,23 @@ const compileDelete =
   (s: MutationState, returning: Plan | undefined) =>
   (dialect: Dialect): Compiled => {
     const c = new Compiler(dialect);
+    if (s.from?.length) postgresOnly(c, "DELETE ... USING statements");
+    const qualify = (s.from?.length ?? 0) > 0;
     let sql = `DELETE FROM ${quoteTable(c, s.table)}`;
-    if (s.where.length) sql += ` WHERE ${andAll(c, s.where, false)}`;
+    sql += renderMutationFrom(c, "USING", s);
+    if (s.where.length) sql += ` WHERE ${andAll(c, s.where, qualify)}`;
     if (returning) sql += ` RETURNING ${renderFields(c, returning, false)}`;
     return c.done(sql);
   };
 
-export class DeleteQuery<T extends Table.AnyTable> extends Effectable.Class<
-  void,
-  SqlError | EncodeError | ConstraintViolation,
-  never
-> {
+export class DeleteQuery<
+  T extends Table.AnyTable,
+  S extends string = never,
+> extends Effectable.Class<void, SqlError | EncodeError | ConstraintViolation, never> {
   constructor(private readonly state: MutationState) {
     super();
   }
-  where(predicate: Predicate<Table.Scope<T>>): DeleteQuery<T> {
+  where(predicate: Predicate<Table.Scope<T> | S>): DeleteQuery<T, S> {
     return new DeleteQuery({ ...this.state, where: [...this.state.where, predicate.node] });
   }
   returning(): ReturningQuery<Table.Select<T>>;
@@ -2429,23 +2576,50 @@ export class DeleteQuery<T extends Table.AnyTable> extends Effectable.Class<
   }
 }
 
+/** `.using(...)` is Postgres syntax: no SQLite table may be in the statement. */
+type PostgresUsing<F extends Table.AnyTable, T extends Table.AnyTable> = "postgres" extends
+  | Table.Dialects<T>
+  | Table.Dialects<F>
+  ? "sqlite" extends Table.Dialects<T> | Table.Dialects<F>
+    ? { readonly "DELETE ... USING is Postgres only": never }
+    : unknown
+  : { readonly "DELETE ... USING is Postgres only": never };
+
 /** Not runnable yet: choose rows with `.where(...)`, or `.all()`. */
-export class DeleteBuilder<T extends Table.AnyTable> {
+export class DeleteBuilder<T extends Table.AnyTable, S extends string = never> {
   constructor(
     private readonly conn: Connection,
     private readonly table: T,
+    private readonly using_: ReadonlyArray<Table.AnyTable> = [],
   ) {}
-  where(predicate: Predicate<Table.Scope<T>>): DeleteQuery<T> {
+  /**
+   * `DELETE FROM t USING other WHERE ...` (Postgres): delete the rows that
+   * match rows of another table, joined by `.where(...)`. On SQLite, use
+   * `.where(exists(...))` or `inArray` with a subquery.
+   */
+  using<F extends Table.AnyTable>(
+    table: F & NewSource<F, T, S> & PostgresUsing<F, T>,
+  ): DeleteBuilder<T, S | Table.Scope<F>> {
+    return new DeleteBuilder(this.conn, this.table, [...this.using_, table]);
+  }
+  where(predicate: Predicate<Table.Scope<T> | S>): DeleteQuery<T, S> {
     return new DeleteQuery({
       conn: this.conn,
       table: this.table,
       set: {},
       where: [predicate.node],
+      from: this.using_,
     });
   }
-  /** Delete every row in the table. */
-  all(): DeleteQuery<T> {
-    return new DeleteQuery({ conn: this.conn, table: this.table, set: {}, where: [] });
+  /** Delete every row in the table (that matches a row of the `using` tables, if any). */
+  all(): DeleteQuery<T, S> {
+    return new DeleteQuery({
+      conn: this.conn,
+      table: this.table,
+      set: {},
+      where: [],
+      from: this.using_,
+    });
   }
 }
 

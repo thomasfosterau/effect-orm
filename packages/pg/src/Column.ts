@@ -168,8 +168,15 @@ export function date(options?: { readonly mode?: "string" | "datetime" }): Colum
     : custom("date", DateString);
 }
 
+/**
+ * A `Date` from the driver, or ISO 8601 text: Postgres renders timestamps
+ * as text inside JSON (`Json.object`, `Relation.json`) and node-postgres
+ * returns text when its type parsers are off.
+ */
+const Timestamptz = Schema.Union([Schema.DateTimeUtcFromDate, Schema.DateTimeUtcFromString]);
+
 /** `timestamptz`, decoded as an Effect `DateTime.Utc`. */
-export const timestamp = () => custom("timestamptz", Schema.DateTimeUtcFromDate);
+export const timestamp = () => custom("timestamptz", Timestamptz);
 
 /**
  * Values are sent as JSON text, which every driver can bind (Postgres casts it
