@@ -948,6 +948,22 @@ db.select({ label: Expr.sql`${sql`upper(${"x"})`} || ${users.name}`.as(Schema.St
 
 `.toFragment()` is effectful because parameters are encoded with their columns' schemas. Its columns are named by selection key (`key.column` for a selected table). `toSQL()` stays as a preview.
 
+### `Model` and `SqlModel`
+
+A table gives the fields of an `effect/schema` `Model`, so code built on `Model.Class` and `SqlModel.makeRepository` / `makeDataLoaders` can share the table's columns:
+
+```ts
+import { Model } from "effect/schema";
+import { SqlModel } from "effect/sql";
+
+class User extends Model.Class<User>("User")(Table.modelFields(users)) {}
+// User.insert: defaulted, nullable and auto-increment columns optional; User.json: DateTime as ISO text, ...
+const repo =
+  yield * SqlModel.makeRepository(User, { tableName: "users", spanPrefix: "User", idColumn: "id" });
+```
+
+`Table.jsonSchema(users)` is the row encoded to JSON on its own (beside `selectSchema`, `insertSchema` and `updateSchema`). `SqlModel` reads and writes columns by field name, so columns `.named()` differently from their keys need the `SqlClient`'s name transforms (`transformQueryNames` / `transformResultNames`).
+
 ### Constraint violations
 
 Inserts, updates, deletes (and their `.returning()`, and `db.batch`) turn the database's constraint failures into typed errors: `UniqueViolation` (primary keys included), `ForeignKeyViolation`, `NotNullViolation`, `CheckViolation` and `ExclusionViolation` (Postgres). Each carries `constraint`, `table`, `schema`, `columns`, Postgres's `detail` and the original `SqlError` as `cause`. Selects keep `SqlError | EncodeError | DecodeError`.

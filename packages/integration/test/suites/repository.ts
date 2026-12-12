@@ -8,11 +8,14 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Reactivity from "effect/reactivity/Reactivity";
+import * as Schema from "effect/Schema";
+import * as Model from "effect/schema/Model";
 import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlModel from "effect/sql/SqlModel";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
-import { describe, expect } from "vite-plus/test";
+import { describe, expect, expectTypeOf } from "vite-plus/test";
 import { Client, Database, Repository, Table } from "@thomasfosterau/effect-orm";
 import { type Env, type Harness, register, setup, test as registerTest } from "../harness.ts";
 
@@ -426,5 +429,73 @@ export const repository = (h: Harness) => {
         expect(accountRows.map((r) => r.name)).toEqual(["Ada"]);
       }),
     );
+  });
+
+  describe("effect/schema Model bridge", () => {
+    // SqlModel reads and writes columns by field name, so here every column
+    // is named as its key (or the SqlClient would need name transforms).
+    const members = Table.make("members", {
+      id: c.integer().autoIncrement(),
+      name: c.text(),
+      email: c.text().unique(),
+      plan: c.literals(["free", "pro"]).default("free"),
+      leftAt: c.timestamp().nullable(),
+    });
+    const club = Database.make("club", members);
+    class Account extends Model.Class<Account>("Account")(Table.modelFields(members)) {}
+
+    registerTest(h, "Table.modelFields: a Model for SqlModel.makeRepository", () =>
+      Effect.gen(function* () {
+        const db = yield* setup(h, club);
+        const repo = yield* SqlModel.makeRepository(Account, {
+          tableName: "members",
+          spanPrefix: "Account",
+          idColumn: "id",
+        });
+        // Defaulted and nullable columns are optional on insert.
+        expectTypeOf<(typeof Account)["insert"]["Type"]>().toEqualTypeOf<{
+          readonly name: string;
+          readonly email: string;
+          readonly id?: number;
+          readonly plan?: "free" | "pro";
+          readonly leftAt?: DateTime.Utc | null;
+        }>();
+        const ada = yield* repo.insert(Account.insert.make({ name: "Ada", email: "a@x" }));
+        expect(ada).toBeInstanceOf(Account);
+        expect([ada.name, ada.plan, ada.leftAt]).toEqual(["Ada", "free", null]);
+        const renamed = yield* repo.update(
+          Account.update.make({
+            id: ada.id,
+            name: "Ada L.",
+            email: ada.email,
+            plan: ada.plan,
+            leftAt: null,
+          }),
+        );
+        expect(renamed.name).toBe("Ada L.");
+        // The same rows, through effect-orm.
+        const Members = Repository.make(db, members);
+        expect((yield* Members.findById(ada.id)).name).toBe("Ada L.");
+        expect((yield* repo.findById(ada.id)).email).toBe("a@x");
+      }),
+    );
+
+    test("Table.jsonSchema and the json variants encode to JSON", () =>
+      Effect.gen(function* () {
+        const row: Table.Select<typeof members> = {
+          id: 1,
+          name: "Ada",
+          email: "a@x",
+          plan: "pro",
+          leftAt: DateTime.makeUnsafe("2026-12-01T00:00:00Z"),
+        };
+        const json = yield* Schema.encodeEffect(Table.jsonSchema(members))(row);
+        expect(json).toEqual({ ...row, leftAt: "2026-12-01T00:00:00.000Z" });
+        expect(yield* Schema.decodeUnknownEffect(Account.json)(json)).toEqual(row);
+        // jsonCreate: what an HTTP API takes to create one.
+        expect(
+          yield* Schema.decodeUnknownEffect(Account.jsonCreate)({ name: "Bob", email: "b@x" }),
+        ).toEqual({ name: "Bob", email: "b@x" });
+      }));
   });
 };
