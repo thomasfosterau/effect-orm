@@ -366,7 +366,7 @@ The prototype chose the SQL builder over `findMany({ with })`. This phase is pla
 
 1. **Decide whether to build it** (S). Done in #78: relations are read off foreign keys (option A), class tables (option C) may come later as an optional way to declare tables. The options considered were Drizzle RQB v2 parity (`defineRelations`, object `where`, `with`, `through`, `extras`, nested `limit`/`orderBy`), or a smaller Effect-native take (typed `include` helpers built on lateral joins + JSON aggregation, decoded by nested Schemas), or `SqlResolver`-based loaders (one query per relation level, batched).
 2. **Relations declaration** (M). Done: `Relation.one/many/through` over foreign keys, `Relation.on` for joins, `Relation.load` (batched loaders, nested with `.with`). Loads check at the type level that targets are in the client's databases.
-3. **Query layer** (L). Next: `Relation.json`, nested results in one query (needs `Json.object` to decode Postgres timestamps). One query per call using lateral joins and `json_agg` (Postgres) / `json_group_array` (SQLite), decoded through Schemas; filters reuse the builder's expressions rather than a second filter language where possible.
+3. **Query layer** (L). Done: `Relation.json`, nested results in one query (correlated subqueries building JSON; inner tables aliased, so self-references nest). Possible later: lateral joins instead of correlated subqueries. One query per call using lateral joins and `json_agg` (Postgres) / `json_group_array` (SQLite), decoded through Schemas; filters reuse the builder's expressions rather than a second filter language where possible.
 
 ### Phase 9: Polish and long tail
 

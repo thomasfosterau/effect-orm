@@ -291,7 +291,13 @@ const Bool = Schema.Union([Schema.Boolean, orBigInt(Schema.BooleanFromBit)]);
 /** A boolean: `boolean` on Postgres, 0/1 on SQLite. */
 export const boolean = () => custom("boolean", Bool);
 
-const Instant = Schema.Union([Schema.DateTimeUtcFromDate, orBigInt(Schema.DateTimeUtcFromMillis)]);
+// Inside JSON (`Json.object`, `Relation.json`) Postgres renders a timestamp
+// as ISO 8601 text, so that decodes too.
+const Instant = Schema.Union([
+  Schema.DateTimeUtcFromDate,
+  orBigInt(Schema.DateTimeUtcFromMillis),
+  Schema.DateTimeUtcFromString,
+]);
 
 /**
  * A point in time, decoded as a `DateTime.Utc`: `timestamp with time zone`

@@ -186,7 +186,17 @@ const program = Effect.gen(function* () {
 - `fetch` takes one parent row or an array of them. Concurrent fetches of the same relation value share one query, so `Effect.forEach(users, (u) => Relation.fetch(db, postsOf, u), { concurrency: "unbounded" })` is one `SELECT ... WHERE author_id IN (...)`.
 - `load` takes an effect of a row, an array of rows or an `Option` (from `findByIdOption`). The rows must be whole rows of the relation's source table; anything else, a column that isn't a foreign key, or a target table the client doesn't route to, is a type error.
 - `.references(() => users.id)` now carries the referenced column in its type, which is how `one`/`many` know both tables. A self-reference needs its usual annotation (`(): AnyColumn => emps.id`), which hides the table, so pass it: `Relation.one(emps.managerId, { to: emps })`, `Relation.many(emps.managerId, { from: emps })`.
-- Not yet: nested JSON in a single query (`Relation.json`), and named relations on tables. See issue #78.
+- `Relation.json(relation)` gives a relation's value as an expression instead: nested results in the same query, however deep, as a correlated subquery that builds JSON (`jsonb_agg` / `json_group_array`) and decodes with the related tables' column schemas.
+
+  ```ts
+  const users_ =
+    yield *
+    db
+      .select({ ...Table.getColumns(users), posts: Relation.json(postsOf.with({ tags: tagsOf })) })
+      .from(users); // one query: { id, name, posts: ReadonlyArray<Post & { tags: ReadonlyArray<Tag> }> }
+  ```
+
+  Values pass through JSON on the way, so a column JSON can't hold (a SQLite blob) fails, and a Postgres `bigint` past 2^53 loses precision; use `load` for those.
 
 ## Postgres schemas
 
