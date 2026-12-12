@@ -6,7 +6,7 @@ import { isn } from "@electric-sql/pglite/contrib/isn";
 import { lo } from "@electric-sql/pglite/contrib/lo";
 import { ltree } from "@electric-sql/pglite/contrib/ltree";
 import { seg } from "@electric-sql/pglite/contrib/seg";
-import { PgliteClient } from "@effect/sql-pglite";
+import * as TestPglite from "./pglite.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -18,7 +18,7 @@ const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
   Effect.runPromise(
     effect.pipe(
       Effect.provide(
-        PgliteClient.layer({
+        TestPglite.layer({
           extensions: { citext, cube, earthdistance, hstore, isn, lo, ltree, seg },
         }),
       ),

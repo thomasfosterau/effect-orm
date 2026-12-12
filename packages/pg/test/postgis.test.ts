@@ -1,5 +1,5 @@
 import { postgis } from "@electric-sql/pglite-postgis";
-import { PgliteClient } from "@effect/sql-pglite";
+import * as TestPglite from "./pglite.ts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect, it } from "vite-plus/test";
@@ -16,7 +16,7 @@ const places = Table.make("places", {
 const app = Database.make("app", Postgis.extension, places);
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(PgliteClient.layer({ extensions: { postgis } }))));
+  Effect.runPromise(effect.pipe(Effect.provide(TestPglite.layer({ extensions: { postgis } }))));
 
 // Loading PostGIS into PGlite takes several seconds.
 describe("PostGIS", () => {

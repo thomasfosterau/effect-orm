@@ -21,5 +21,12 @@ export default defineConfig({
     // running in parallel on a CI runner, a test's first instance can take
     // more than vitest's default 5 s to start.
     testTimeout: 15_000,
+    // `vp test --coverage` (CI runs it in the "Tests" job).
+    coverage: {
+      provider: "v8",
+      include: ["packages/*/src/**/*.ts"],
+      reporter: ["text-summary", "html", "lcov", "json-summary"],
+      reportsDirectory: "coverage",
+    },
   },
 });
