@@ -4,7 +4,8 @@
  * `Client.ts`) carry one per database, so queries built from a client need
  * nothing from the environment.
  *
- * Reads go to a replica (round robin) unless there are none, the query asked
+ * Reads go to a replica (round robin, skipping one that recently failed to
+ * connect, and retried elsewhere when one does) unless there are none, the query asked
  * for the primary (`.primary()`, `Client.primary`), it runs inside a
  * transaction, or the current request (`Client.request`) already wrote one
  * of the tables it reads. Writes always go to the primary.
@@ -41,7 +42,33 @@ export interface Connection {
   readonly database?: string | undefined;
   /** Where writes are announced and reactive selects listen. */
   readonly reactivity: Reactivity.Reactivity;
+  /** Which replica reads next, and which are resting after a connection failure. */
+  readonly replicaState?: ReplicaState | undefined;
 }
+
+/**
+ * The round-robin cursor over a connection's replicas, and until when (in
+ * epoch milliseconds) each replica sits out after failing to connect.
+ */
+export interface ReplicaState {
+  cursor: number;
+  readonly downUntil: Array<number>;
+}
+
+export const makeReplicaState = (replicas: number): ReplicaState => ({
+  cursor: 0,
+  downUntil: Array.from({ length: replicas }, () => 0),
+});
+
+/**
+ * How long a replica that failed to connect is left out of the rotation.
+ * Its read, meanwhile, is retried on the next replica, or on the primary
+ * when none is left. Defaults to 10 seconds.
+ */
+export const ReplicaRetryAfter = Context.Reference<Duration.Duration>(
+  "effect-orm/ReplicaRetryAfter",
+  { defaultValue: () => Duration.seconds(10) },
+);
 
 /** `Reactivity` keys: table names, or table names with row ids (`{ users: [1] }`). */
 export type Keys = ReadonlyArray<unknown> | Readonly<Record<string, ReadonlyArray<unknown>>>;
@@ -127,28 +154,97 @@ export const recordWrite = (conn: Connection, table: string): Effect.Effect<void
       : Effect.void,
   );
 
-const cursors = new WeakMap<Connection, number>();
+/** Connections built without replica state (by hand, in tests) get one here. */
+const fallbackStates = new WeakMap<Connection, ReplicaState>();
+const replicaStateOf = (conn: Connection): ReplicaState => {
+  if (conn.replicaState) return conn.replicaState;
+  let state = fallbackStates.get(conn);
+  if (state === undefined)
+    fallbackStates.set(conn, (state = makeReplicaState(conn.replicas.length)));
+  return state;
+};
+
+/** Where a read runs: the primary, or the replica at `index`. */
+type Target_ = { readonly _tag: "primary" } | { readonly _tag: "replica"; readonly index: number };
+
+const primaryTarget: Target_ = { _tag: "primary" };
+
+/** Should this read go to the primary? Writes always do, and count towards read-your-writes. */
+const routesToPrimary = (conn: Connection, access: Access): Effect.Effect<boolean> =>
+  Effect.gen(function* () {
+    if (access._tag === "write") {
+      yield* recordWrite(conn, access.table);
+      return true;
+    }
+    if (conn.replicas.length === 0 || access.primary || (yield* ReadFromPrimary)) return true;
+    // Inside a transaction, read what the transaction wrote.
+    const tx = yield* Effect.serviceOption(conn.primary.transactionService);
+    if (tx._tag === "Some") return true;
+    // Read your writes: this request wrote one of the tables.
+    const written = (yield* RequestWrites)?.get(conn.primary);
+    return written !== undefined && access.tables.some((t) => written.has(t));
+  });
+
+/** The next replica in the rotation that is not resting, skipping `tried`. */
+const nextReplica = (conn: Connection, now: number, tried: ReadonlySet<number>): Target_ => {
+  const state = replicaStateOf(conn);
+  const n = conn.replicas.length;
+  for (let step = 0; step < n; step++) {
+    const index = (state.cursor + step) % n;
+    if (tried.has(index) || state.downUntil[index]! > now) continue;
+    state.cursor = index + 1;
+    return { _tag: "replica", index };
+  }
+  return primaryTarget;
+};
+
+const clientOf = (conn: Connection, target: Target_): SqlClient.SqlClient =>
+  target._tag === "primary" ? conn.primary : conn.replicas[target.index]!;
 
 /** The client a statement should run on. */
 export const clientFor = (conn: Connection, access: Access): Effect.Effect<SqlClient.SqlClient> =>
   Effect.gen(function* () {
-    if (access._tag === "write") {
-      yield* recordWrite(conn, access.table);
-      return conn.primary;
-    }
-    const writes = yield* RequestWrites;
-    if (conn.replicas.length === 0 || access.primary || (yield* ReadFromPrimary)) {
-      return conn.primary;
-    }
-    // Inside a transaction, read what the transaction wrote.
-    const tx = yield* Effect.serviceOption(conn.primary.transactionService);
-    if (tx._tag === "Some") return conn.primary;
-    // Read your writes: this request wrote one of the tables.
-    const written = writes?.get(conn.primary);
-    if (written && access.tables.some((t) => written.has(t))) return conn.primary;
-    const i = cursors.get(conn) ?? 0;
-    cursors.set(conn, i + 1);
-    return conn.replicas[i % conn.replicas.length]!;
+    if (yield* routesToPrimary(conn, access)) return conn.primary;
+    return clientOf(conn, nextReplica(conn, yield* Clock.currentTimeMillis, new Set()));
+  });
+
+const isConnectionError = (error: unknown): boolean =>
+  typeof error === "object" &&
+  error !== null &&
+  (error as { readonly _tag?: unknown })._tag === "SqlError" &&
+  (error as { readonly reason?: { readonly _tag?: unknown } }).reason?._tag === "ConnectionError";
+
+/**
+ * Run `use` on the client a statement should run on. A read on a replica
+ * that fails to connect rests that replica (`ReplicaRetryAfter`) and runs
+ * again on the next one, or on the primary when none is left.
+ */
+export const withClient = <A, E, R>(
+  conn: Connection,
+  access: Access,
+  use: (sql: SqlClient.SqlClient) => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  Effect.gen(function* () {
+    if (yield* routesToPrimary(conn, access)) return yield* use(conn.primary);
+    const tried = new Set<number>();
+    const attempt = (target: Target_): Effect.Effect<A, E, R> =>
+      target._tag === "primary"
+        ? use(conn.primary)
+        : use(clientOf(conn, target)).pipe(
+            Effect.catchIf(isConnectionError, (error) =>
+              Effect.gen(function* () {
+                const now = yield* Clock.currentTimeMillis;
+                const rest = Duration.toMillis(yield* ReplicaRetryAfter);
+                replicaStateOf(conn).downUntil[target.index] = now + rest;
+                tried.add(target.index);
+                yield* Effect.logWarning(
+                  `effect-orm: replica ${target.index} of "${conn.database ?? "database"}" failed to connect; retrying the read elsewhere`,
+                ).pipe(Effect.annotateLogs({ cause: String(error) }));
+                return yield* attempt(nextReplica(conn, now, tried));
+              }),
+            ),
+          );
+    return yield* attempt(nextReplica(conn, yield* Clock.currentTimeMillis, tried));
   });
 
 // ---------------------------------------------------------------------------
@@ -355,8 +451,11 @@ export const executeRaw: (
       const start = yield* Clock.currentTimeNanos;
       return yield* Effect.gen(function* () {
         const fragment = yield* toFragment(compiled);
-        const sql = yield* clientFor(conn, access);
-        const rows = yield* sql<Record<string, unknown>>`${fragment}`.withoutTransform;
+        const rows = yield* withClient(
+          conn,
+          access,
+          (sql) => sql<Record<string, unknown>>`${fragment}`.withoutTransform,
+        );
         return { rows, sql: compiled.sql };
       }).pipe(Effect.onExit((exit) => report(conn, target, compiled.sql, access, start, exit)));
     },

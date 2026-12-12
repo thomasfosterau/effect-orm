@@ -39,9 +39,24 @@
  */
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import type { QueryError } from "./Connection.ts";
 import type * as Database from "./Database.ts";
-import { eq, type Expr, inArray, type OrderTerm } from "./Expr.ts";
+import {
+  type AnyCodec,
+  type AnyExpr,
+  eq,
+  type Expr,
+  inArray,
+  make as makeExpr,
+  type Node,
+  type OrderTerm,
+  raw,
+  scalar,
+  variant,
+} from "./Expr.ts";
+import * as Json from "./Json.ts";
+import * as Query from "./Query.ts";
 import * as Resolver from "./Resolver.ts";
 import * as Table from "./Table.ts";
 
@@ -569,3 +584,122 @@ export const fetch: {
   Array.isArray(parent)
     ? loadOne(db, parent, relation)
     : Effect.map(loadOne(db, [parent as Row], relation), (values) => values[0]);
+
+// ---------------------------------------------------------------------------
+// Nested JSON in one query
+// ---------------------------------------------------------------------------
+
+/** Point column references at another table name (an alias). */
+const retarget = (node: Node, from: string, to: string): Node => {
+  switch (node._tag) {
+    case "Column":
+      return node.table === from ? { ...node, table: to } : node;
+    case "Raw":
+      return raw(...node.parts.map((p) => (typeof p === "string" ? p : retarget(p, from, to))));
+    case "Variant":
+      return variant(
+        Object.fromEntries(
+          Object.entries(node.variants).map(([k, v]) => [k, retarget(v, from, to)]),
+        ),
+      );
+    default:
+      return node;
+  }
+};
+
+const retargetExpr = <E extends AnyExpr>(expr: E, from: string, to: string): E => ({
+  ...expr,
+  node: retarget(expr.node, from, to),
+  selectNode: expr.selectNode && retarget(expr.selectNode, from, to),
+});
+
+const isOrderTerm = (u: unknown): u is OrderTerm<any> =>
+  typeof u === "object" && u !== null && (u as OrderTerm<any>)._tag === "OrderTerm";
+
+/** The column of `aliased` declared under `column`'s key. */
+const aliasedColumn = (aliased: Table.AnyTable, column: Table.AnyColumn): AnyExpr =>
+  (Table.getColumns(aliased) as Record<string, AnyExpr>)[column.key]!;
+
+/**
+ * `relation`'s value for each row of `outer` (the table, or alias, the
+ * enclosing query reads the source rows from), as a correlated subquery.
+ */
+const jsonOf = (relation: AnyRelation, outer: string, depth: number): AnyExpr => {
+  const name = `_r${depth}`;
+  const target = Table.alias(relation.target, name);
+  const targetName = Table.meta(relation.target).name;
+  const fields: Record<string, AnyExpr> = { ...(Table.getColumns(target) as any) };
+  for (const [key, nested] of Object.entries(relation.nested)) {
+    fields[key] = jsonOf(nested, name, depth + 1);
+  }
+  const object = Json.object(fields);
+  const sourceName = Table.meta(relation.source).name;
+  const parentKey = retargetExpr(relation.sourceKey as AnyExpr, sourceName, outer);
+
+  // The subquery yields the JSON value itself (not the `::text` a JSON
+  // field is selected as), so it nests in the enclosing JSON as JSON.
+  const value = (json: AnyExpr) => makeExpr(json.node, json.schema);
+  let query: any;
+  if (relation.junction === undefined) {
+    const selection =
+      relation.cardinality === "many"
+        ? Json.agg(object, { orderBy: orderOf(relation, targetName, name) as any })
+        : object;
+    query = Query.unbound
+      .select({ value: value(selection) })
+      .from(target)
+      .where(eq(aliasedColumn(target, relation.targetKey) as any, parentKey as any));
+  } else {
+    const j = relation.junction;
+    const junctionName = `_j${depth}`;
+    const junction: any = Table.alias(j.table, junctionName);
+    query = Query.unbound
+      .select({
+        value: value(Json.agg(object, { orderBy: orderOf(relation, targetName, name) as any })),
+      })
+      .from(target)
+      .innerJoin(
+        junction,
+        eq(
+          aliasedColumn(junction, j.targetKey) as any,
+          aliasedColumn(target, relation.targetKey) as any,
+        ),
+      )
+      .where(eq(aliasedColumn(junction, j.sourceKey) as any, parentKey as any));
+  }
+  const node = scalar(query).node;
+  const document = object.json.schema;
+  return relation.cardinality === "many"
+    ? Json.make(node, "jsonb", Schema.Array(document) as unknown as AnyCodec, false, false)
+    : Json.make(node, "jsonb", document, relation.cardinality === "optional", false);
+};
+
+const orderOf = (relation: AnyRelation, from: string, to: string) =>
+  relation.orderBy.map((term) =>
+    isOrderTerm(term)
+      ? { ...term, expr: retargetExpr(term.expr as AnyExpr, from, to) }
+      : retargetExpr(term as AnyExpr, from, to),
+  );
+
+/**
+ * A relation's value as an expression: nested results in the same query,
+ * as a correlated subquery that builds JSON (`jsonb_agg` /
+ * `json_group_array`), decoded with the related table's column schemas.
+ * Nested relations (`.with(...)`) nest in the JSON.
+ *
+ *     db.select({
+ *       ...Table.getColumns(users),
+ *       posts: Relation.json(postsOf.with({ comments: Relation.many(comments.postId) })),
+ *     }).from(users)
+ *     // SELECT ..., (SELECT coalesce(jsonb_agg(jsonb_build_object(...) ORDER BY ...), '[]'::jsonb)
+ *     //   FROM "posts" AS "_r1" WHERE "_r1"."author_id" = "users"."id")::text FROM "users"
+ *
+ * One query however deep, against `load`'s one query per relation and
+ * level. The rows' values go through JSON on the way, so a column the
+ * database cannot put in JSON (a SQLite blob) fails, and a Postgres
+ * `bigint` larger than 2^53 loses precision.
+ */
+export const json = <R extends AnyRelation>(
+  relation: R,
+): Json.JsonExpr<Value<R>, Table.Name<Source<R>>, "jsonb"> =>
+  jsonOf(relation, Table.meta(relation.source).name, 1) as any;

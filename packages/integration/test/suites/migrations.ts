@@ -6,8 +6,12 @@
  * Each test declares successive versions of a database and applies them in
  * turn, like a deploy would.
  */
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
+import * as EffectMigrator from "effect/sql/Migrator";
+import * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect } from "vite-plus/test";
 import {
   Client,
@@ -16,6 +20,7 @@ import {
   eq,
   gte,
   Index,
+  Migration,
   SchemaObject,
   sql,
   Table,
@@ -563,5 +568,78 @@ export const migrations = (h: Harness) => {
         const rows = yield* rawQuery<{ n: unknown }>(`SELECT n FROM ten`);
         expect(Schema.decodeUnknownSync(Schema.Number)(Number(rows[0]!.n))).toBe(10);
       }));
+
+    test("an effect/sql Migrator loader as a version step, recorded in its table", () =>
+      Effect.gen(function* () {
+        const ran: Array<string> = [];
+        const migration = (name: string) =>
+          Effect.gen(function* () {
+            ran.push(name);
+            const sql = yield* SqlClient.SqlClient;
+            yield* sql.unsafe(`UPDATE books SET pages = 0 WHERE pages IS NULL`);
+          });
+        yield* m.apply(v1);
+        yield* seedV1;
+        // Pretend effect/sql's migrator already ran migration 1.
+        yield* EffectMigrator.make({})({
+          loader: EffectMigrator.fromRecord({ "1_first": migration("first") }),
+        });
+        expect(ran).toEqual(["first"]);
+        // The next version adds a column, so the database is at v1 and runs the step.
+        const books2 = Table.make("books", {
+          id: c.integer().autoIncrement(),
+          authorId: c
+            .integer()
+            .named("author_id")
+            .references(() => authors1.id),
+          title: c.text(),
+          pages: c.integer().nullable(),
+          isbn: c.text().nullable(),
+        });
+        const v2 = Database.add(
+          v1,
+          { authors: authors1, books: books2 },
+          Migration.fromEffectMigrator({
+            loader: EffectMigrator.fromRecord({
+              "1_first": migration("first again"),
+              "2_second": migration("second"),
+            }),
+          }),
+        );
+        yield* m.apply(v2);
+        expect(ran).toEqual(["first", "second"]);
+        const recorded = yield* rawQuery<{ migration_id: unknown }>(
+          `SELECT migration_id FROM effect_sql_migrations ORDER BY migration_id`,
+        );
+        expect(recorded.map((r) => Number(r.migration_id))).toEqual([1, 2]);
+        const pages = yield* rawQuery<{ pages: unknown }>(`SELECT pages FROM books ORDER BY id`);
+        expect(pages.map((r) => Number(r.pages))).toEqual([387, 0]);
+      }));
+
+    if (h.name === "postgres") {
+      test('lock: "fail" gives a LockedError while another migration holds the lock', () =>
+        Effect.gen(function* () {
+          const other = yield* h.connect;
+          const holding = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          const holder = yield* Effect.forkChild(
+            other.withTransaction(
+              Effect.gen(function* () {
+                yield* other.unsafe(`SELECT pg_advisory_xact_lock(hashtext('effect-orm/migrate'))`);
+                yield* Deferred.succeed(holding, undefined);
+                yield* Deferred.await(release);
+              }),
+            ),
+          );
+          yield* Deferred.await(holding);
+          const error = yield* failure(m.apply(v1, { lock: "fail" }));
+          expect(error._tag).toBe("LockedError");
+          expect(yield* relations).toEqual([]);
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(holder);
+          yield* m.apply(v1, { lock: "fail" });
+          expect(yield* relations).toEqual(["authors", "books"]);
+        }));
+    }
   });
 };

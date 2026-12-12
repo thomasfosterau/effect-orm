@@ -3,6 +3,7 @@
  * rows (one query per relation and level), nesting, many-to-many over a
  * junction table, self-references, and join conditions.
  */
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Tracer from "effect/Tracer";
@@ -17,6 +18,7 @@ import {
   Repository,
   Table,
 } from "@thomasfosterau/effect-orm";
+import type { TableNotInQuery } from "@thomasfosterau/effect-orm/Query";
 import type { AnyColumn } from "@thomasfosterau/effect-orm/Table";
 import { type Env, type Harness, setup, test as registerTest } from "../harness.ts";
 
@@ -54,6 +56,8 @@ export const relations = (h: Harness) => {
       .nullable()
       .references(() => users.id),
     title: c.text(),
+    draft: c.boolean().default(false),
+    publishedAt: c.timestamp().named("published_at").nullable(),
   });
   const comments = Table.make("comments", {
     id: c.integer().autoIncrement(),
@@ -94,6 +98,7 @@ export const relations = (h: Harness) => {
   const app = Database.make("app", { users, posts, comments, tags, postTags, emps });
   type Db = Client.Client<typeof app>;
 
+  const published = DateTime.makeUnsafe("2026-12-01T10:20:30.123Z");
   const seed = (db: Db) =>
     Effect.gen(function* () {
       const [ada, bob, cy] = yield* db
@@ -103,7 +108,7 @@ export const relations = (h: Harness) => {
       const [effect, drizzle, hello] = yield* db
         .insert(posts)
         .values([
-          { authorId: ada!.id, title: "Effect" },
+          { authorId: ada!.id, title: "Effect", publishedAt: published },
           { authorId: ada!.id, title: "Drizzle", reviewerId: bob!.id },
           { authorId: bob!.id, title: "Hello" },
         ])
@@ -338,6 +343,122 @@ export const relations = (h: Harness) => {
       }),
     );
 
+    seeded("json: nested relations in one query, decoded with the columns' schemas", (db) =>
+      Effect.gen(function* () {
+        const postsOf = Relation.many(posts.authorId, { orderBy: [asc(posts.id)] }).with({
+          comments: Relation.many(comments.postId, { orderBy: [desc(comments.id)] }).with({
+            author: Relation.one(comments.authorId),
+          }),
+          tags: Relation.through(postTags.postId, postTags.tagId, { orderBy: [asc(tags.label)] }),
+          reviewer: Relation.one(posts.reviewerId),
+        });
+        const { result, selects } = yield* countingSelects(
+          db
+            .select({ id: users.id, name: users.name, posts: Relation.json(postsOf) })
+            .from(users)
+            .orderBy(asc(users.id)),
+        );
+        expect(selects).toBe(1);
+        const ada = result[0]!;
+        expectTypeOf(ada.posts[0]!.comments[0]!.author.name).toEqualTypeOf<string>();
+        expectTypeOf(ada.posts[0]!.reviewer).toEqualTypeOf<Table.Select<typeof users> | null>();
+        expectTypeOf(ada.posts[0]!.publishedAt).toEqualTypeOf<DateTime.Utc | null>();
+        expect(
+          ada.posts.map((p) => [
+            p.title,
+            p.draft,
+            p.publishedAt && DateTime.formatIso(p.publishedAt),
+            p.reviewer?.name ?? null,
+            p.tags.map((t) => t.label),
+            p.comments.map((c) => `${c.author.name}: ${c.body}`),
+          ]),
+        ).toEqual([
+          [
+            "Effect",
+            false,
+            "2026-12-01T10:20:30.123Z",
+            null,
+            ["orm", "ts"],
+            ["Cy: +1", "Bob: Nice"],
+          ],
+          ["Drizzle", false, null, "Bob", ["orm", "sql", "ts"], []],
+        ]);
+        expect(result[1]!.posts.map((p) => p.comments.map((c) => c.author.name))).toEqual([
+          ["Ada"],
+        ]);
+        expect(result[2]!.posts).toEqual([]);
+      }),
+    );
+
+    seeded("json: one and optional, beside a whole row", (db) =>
+      Effect.gen(function* () {
+        const rows = yield* db
+          .select({
+            ...Table.getColumns(posts),
+            author: Relation.json(Relation.one(posts.authorId)),
+            reviewer: Relation.json(Relation.one(posts.reviewerId)),
+          })
+          .from(posts)
+          .orderBy(asc(posts.id));
+        expectTypeOf(rows[0]!.author).toEqualTypeOf<Table.Select<typeof users>>();
+        expectTypeOf(rows[0]!.reviewer).toEqualTypeOf<Table.Select<typeof users> | null>();
+        expect(rows.map((p) => [p.title, p.author.name, p.reviewer?.name ?? null])).toEqual([
+          ["Effect", "Ada", null],
+          ["Drizzle", "Ada", "Bob"],
+          ["Hello", "Bob", null],
+        ]);
+      }),
+    );
+
+    seeded("json: self-references read the inner table under an alias", (db) =>
+      Effect.gen(function* () {
+        const [boss] = yield* db.insert(emps).values({ name: "Boss" }).returning();
+        yield* db.insert(emps).values([
+          { name: "Ben", managerId: boss!.id },
+          { name: "Ann", managerId: boss!.id },
+        ]);
+        const reports = Relation.many(emps.managerId, { from: emps, orderBy: [asc(emps.name)] });
+        const rows = yield* db
+          .select({
+            name: emps.name,
+            manager: Relation.json(Relation.one(emps.managerId, { to: emps })),
+            reports: Relation.json(reports.with({ reports })),
+          })
+          .from(emps)
+          .orderBy(asc(emps.id));
+        expect(
+          rows.map((e) => [
+            e.name,
+            e.manager?.name ?? null,
+            e.reports.map((r) => [r.name, r.reports.length]),
+          ]),
+        ).toEqual([
+          [
+            "Boss",
+            null,
+            [
+              ["Ann", 0],
+              ["Ben", 0],
+            ],
+          ],
+          ["Ben", "Boss", []],
+          ["Ann", "Boss", []],
+        ]);
+      }),
+    );
+
+    seeded("json: under a filter on the outer rows", (db) =>
+      Effect.gen(function* () {
+        const rows = yield* db
+          .select({ name: users.name, posts: Relation.json(Relation.many(posts.authorId)) })
+          .from(users)
+          .where(eq(users.name, "Bob"));
+        expect(rows.map((u) => [u.name, u.posts.map((p) => p.title)])).toEqual([
+          ["Bob", ["Hello"]],
+        ]);
+      }),
+    );
+
     seeded("on: a foreign key's join condition", (db) =>
       Effect.gen(function* () {
         const rows = yield* db
@@ -362,6 +483,11 @@ export const relations = (h: Harness) => {
     const _typeErrors = (db: Db) => {
       // @ts-expect-error not a foreign key
       Relation.one(posts.title);
+      // A user's posts read users: a query without them can't run.
+      const noUsers = db
+        .select({ posts: Relation.json(Relation.many(posts.authorId)) })
+        .from(posts);
+      expectTypeOf<Effect.Services<typeof noUsers>>().toEqualTypeOf<TableNotInQuery<"users">>();
       // @ts-expect-error a post is not a user
       Relation.fetch(db, Relation.many(posts.authorId), { id: 1, title: "x" });
       // @ts-expect-error not a foreign key

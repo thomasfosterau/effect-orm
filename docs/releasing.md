@@ -16,25 +16,47 @@ Five packages are published to npm, always at the same version:
 
 `pnpm run build` compiles each package's `src` to `lib` (JavaScript, declarations and maps) with `tsc -b tsconfig.build.json`. In the workspace, `exports` point at `src/*.ts`, so tests and type checks need no build; `publishConfig.exports` points the published package at `lib`. Each package ships `lib` and `src`, so declaration maps resolve to the source.
 
+## Changesets
+
+Versions and changelogs come from [Changesets](https://github.com/changesets/changesets). The five packages are one **fixed** group (`.changeset/config.json`): every release bumps all of them to the same version, even a package with no changes of its own.
+
+A PR that changes a published package adds a changeset:
+
+```sh
+pnpm changeset   # pick the packages and the bump (patch, minor, major), describe the change
+```
+
+That writes `.changeset/<name>.md`; commit it with the PR. A PR with no user-facing change needs none.
+
 ## Release
 
-Run the **Release** workflow from `main` with a version (`0.1.0`, `0.2.0-rc.1`) and a dist-tag (`latest`, or `next` for a prerelease). It checks and tests, sets the version in every package without committing it, builds, packs (pnpm replaces `workspace:` and `catalog:` with real versions) and publishes each tarball with `npm publish`. It runs in the `npm` GitHub environment.
+The **Release** workflow (`.github/workflows/release.yml`) runs on every push to `trunk`:
 
-Publishing uses [npm trusted publishing](https://docs.npmjs.com/trusted-publishers): npm exchanges the job's GitHub OIDC token for a short-lived publish token, so no npm token is stored in GitHub. Each package's trusted publisher names this repository, `release.yml` and the `npm` environment.
+1. While changesets are pending, it opens or updates a **Version Packages** PR. That PR applies them: one new version for all five packages, and their `CHANGELOG.md`s.
+2. Merging that PR runs the workflow again. With nothing pending, it runs `pnpm run release` (`scripts/release.sh`): it builds, packs each package (pnpm replaces `workspace:` and `catalog:` with real versions and applies `publishConfig`), publishes each tarball with `npm publish`, skipping a version already on npm, and pushes a git tag and GitHub release per package.
+
+A prerelease version (`0.2.0-rc.1`, from `pnpm changeset pre enter rc`) is published under the `next` dist-tag, anything else under `latest`.
+
+Publishing uses [npm trusted publishing](https://docs.npmjs.com/trusted-publishers): npm exchanges the job's GitHub OIDC token for a short-lived publish token, so no npm token is stored in GitHub. Each package's trusted publisher names this repository, `release.yml` and the `npm` environment. The job runs in the `npm` environment.
+
+The Version Packages PR is opened with the workflow's `GITHUB_TOKEN`, and GitHub does not run other workflows on such PRs, so CI does not run on it. It only changes versions and changelogs; CI has already run on everything it releases.
 
 ## First release
 
-npm can only add a trusted publisher to a package that already exists, so the first version of each package is published by hand, logged in as the owner:
+npm can only add a trusted publisher to a package that already exists, so the first version is published by hand:
 
-```sh
-pnpm install
-pnpm run build
-pnpm -r --filter ./packages/core --filter ./packages/pg --filter ./packages/sqlite --filter ./packages/alchemy --filter ./packages/planetscale \
-  exec npm version 0.1.0 --no-git-tag-version
-pnpm -r --filter ./packages/core --filter ./packages/pg --filter ./packages/sqlite --filter ./packages/alchemy --filter ./packages/planetscale \
-  pack --pack-destination /tmp/effect-orm-packs
-for tarball in /tmp/effect-orm-packs/*.tgz; do npm publish "$tarball" --access public; done
-git checkout -- packages/*/package.json
-```
+1. Merge a PR that includes `.changeset/first-release.md` (a minor bump: `0.1.0`). The workflow opens the **Version Packages** PR; its publish step can't run yet.
+2. Check out the Version Packages branch, log in to npm as the owner, and publish from it:
 
-Then add the trusted publishers, and from then on release only through the workflow.
+   ```sh
+   git fetch origin && git checkout changeset-release/trunk
+   pnpm install --frozen-lockfile
+   npm login
+   pnpm run release   # builds, publishes all five at 0.1.0, and tags them locally
+   git push --tags
+   ```
+
+3. On npmjs.com, add the trusted publisher to each of the five packages (repository `thomasfosterau/effect-orm`, workflow `release.yml`, environment `npm`).
+4. Merge the Version Packages PR. The workflow sees `0.1.0` already on npm and skips it.
+
+From then on, release only through the workflow.
