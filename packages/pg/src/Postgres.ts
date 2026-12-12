@@ -12,6 +12,7 @@ import type * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import {
+  type Aggregate,
   aggregate,
   type AggregateOrder,
   aggregateOrder,
@@ -33,9 +34,12 @@ import {
   SqlBoolean,
   SqlInt,
   SqlNumber,
+  variant,
   type Windowable,
 } from "@thomasfosterau/effect-orm/Expr";
 import type { Arg, Nullable } from "@thomasfosterau/effect-orm/Functions";
+import { Table } from "@thomasfosterau/effect-orm";
+import { type Derived, type GroupingSet, GroupingSetId } from "@thomasfosterau/effect-orm/Query";
 
 /** A result: Postgres only. `NoInfer`, as in core's functions. */
 type Result<T, L extends string> = NoInfer<Expr<T, L | PostgresOnly>>;
@@ -503,3 +507,177 @@ export const any: Quantifier = quantifier("ANY");
  * it holds for every value (and so over no values).
  */
 export const all: Quantifier = quantifier("ALL");
+
+const quoteId = (name: string): string => `"${name.replaceAll('"', '""')}"`;
+
+const seriesNumber = (n: number, type: string): Node =>
+  raw("CAST(", param(n, Schema.Number), ` AS ${type})`);
+
+/**
+ * `generate_series(start, stop, step)` as a source named `alias`: the
+ * numbers from `start` to `stop` (inclusive) by `step` (default 1), in a
+ * `value` column. Integers unless an argument has a fraction.
+ *
+ *     const days = Postgres.generateSeries("n", 1, 7)
+ *     db.select({ n: days.value }).from(days)
+ */
+export const generateSeries = <const A extends string>(
+  alias: A,
+  start: number,
+  stop: number,
+  step?: number,
+): Derived<A, { readonly value: number }, never, "postgres"> => {
+  // One type for every argument: generate_series has no mixed versions.
+  const type = [start, stop, step ?? 1].every(Number.isSafeInteger) ? "bigint" : "numeric";
+  return Table.unsafeMakeDerived(
+    alias,
+    { value: SqlNumber },
+    {
+      sqlName: "",
+      source: variant({
+        postgres: raw(
+          "generate_series(",
+          seriesNumber(start, type),
+          ", ",
+          seriesNumber(stop, type),
+          ...(step === undefined ? [] : [", ", seriesNumber(step, type)]),
+          `) AS ${quoteId(alias)}("value")`,
+        ),
+      }),
+    },
+  ) as never;
+};
+
+/** What `unnest` takes for a column: a column builder (its codec and SQL type). */
+export interface UnnestColumn<out T> {
+  readonly schema: Schema.Codec<T, any, never, never>;
+  readonly config: { readonly sqlType: string; readonly notNull: boolean };
+  readonly _NotNull: boolean;
+}
+
+/** A column builder's value: NULL-able unless it is NOT NULL. */
+type UnnestColumnValue<C> = C extends {
+  readonly schema: Schema.Codec<infer T, any, never, never>;
+  readonly _NotNull: infer NN;
+}
+  ? NN extends true
+    ? T
+    : T | null
+  : never;
+
+type UnnestRow<C extends Record<string, UnnestColumn<any>>, O extends string> = {
+  readonly [K in keyof C]: UnnestColumnValue<C[K]>;
+} & { readonly [K in O]: number };
+
+/**
+ * `unnest(a, b, ...)` as a source named `alias`: arrays given in the query
+ * as columns, side by side (a shorter one is padded with NULLs, which the
+ * types don't show: give arrays of one length). `{ ordinality: "n" }` adds
+ * `WITH ORDINALITY`, each row's position from 1. One parameter per array,
+ * however long, so it suits large lists better than `VALUES`.
+ *
+ *     const picks = Postgres.unnest("picks", { id: Column.integer(), label: Column.text() },
+ *       { id: [1, 3], label: ["first", "third"] })
+ */
+export const unnest = <
+  const A extends string,
+  const C extends Record<string, UnnestColumn<any>>,
+  const O extends string = never,
+>(
+  alias: A,
+  columns: C,
+  arrays: {
+    readonly [K in keyof C]: ReadonlyArray<UnnestColumnValue<C[K]>>;
+  },
+  options?: { readonly ordinality?: O },
+): Derived<A, UnnestRow<C, O>, never, "postgres"> => {
+  const keys = Object.keys(columns);
+  if (keys.length === 0) throw new Error(`unnest("${alias}") needs a column`);
+  const codec = (k: string): AnyCodec => {
+    const col = columns[k]!;
+    return col.config.notNull ? col.schema : Schema.NullOr(col.schema);
+  };
+  const args = keys.flatMap((k, i) => {
+    const col = columns[k]!;
+    const array = (arrays as Record<string, ReadonlyArray<unknown>>)[k]!;
+    return [
+      ...(i ? [", "] : []),
+      "CAST(",
+      param(array, Schema.Array(codec(k))),
+      ` AS ${col.config.sqlType}[])`,
+    ];
+  });
+  const ordinality = options?.ordinality;
+  const names = [...keys, ...(ordinality ? [ordinality] : [])].map(quoteId).join(", ");
+  const fields: Record<string, AnyCodec> = Object.fromEntries(keys.map((k) => [k, codec(k)]));
+  if (ordinality) fields[ordinality] = SqlInt;
+  return Table.unsafeMakeDerived(alias, fields, {
+    sqlName: "",
+    source: variant({
+      postgres: raw(
+        "unnest(",
+        ...args,
+        `)${ordinality ? " WITH ORDINALITY" : ""} AS ${quoteId(alias)}(${names})`,
+      ),
+    }),
+  }) as never;
+};
+
+type Tables<Es extends ReadonlyArray<Expr<unknown, string>>> = Exclude<
+  Es[number] extends Expr<unknown, infer L> ? L : never,
+  PostgresOnly
+>;
+
+const list = (es: ReadonlyArray<Expr<unknown, string>>): Array<Node | string> =>
+  es.flatMap((e, i) => (i ? [", ", e.node] : [e.node]));
+
+const groupingSet = (node: Node): any => ({
+  ...make(node, Schema.Unknown),
+  [GroupingSetId]: true,
+});
+
+/**
+ * `ROLLUP (a, b)` in `groupBy`: the groups by (a, b), then subtotals by (a),
+ * then a grand total. The columns of the tables it names become nullable
+ * in the result (subtotal rows hold NULL for them); tell those rows apart
+ * with `grouping(...)`.
+ */
+export const rollup = <
+  const Es extends readonly [Expr<unknown, string>, ...Array<Expr<unknown, string>>],
+>(
+  ...es: Es
+): GroupingSet<Tables<Es>> => groupingSet(raw("ROLLUP (", ...list(es), ")"));
+
+/** `CUBE (a, b)` in `groupBy`: the groups by every subset of the columns. */
+export const cube = <
+  const Es extends readonly [Expr<unknown, string>, ...Array<Expr<unknown, string>>],
+>(
+  ...es: Es
+): GroupingSet<Tables<Es>> => groupingSet(raw("CUBE (", ...list(es), ")"));
+
+/**
+ * `GROUPING SETS ((a, b), (a), ())` in `groupBy`: the groups by each set
+ * given; `[]` is the grand total.
+ */
+export const groupingSets = <const Ss extends ReadonlyArray<ReadonlyArray<Expr<unknown, string>>>>(
+  ...sets: Ss
+): GroupingSet<Tables<Ss[number]>> =>
+  groupingSet(
+    raw(
+      "GROUPING SETS (",
+      ...sets.flatMap((set, i) => [...(i ? [", "] : []), "(", ...list(set), ")"]),
+      ")",
+    ),
+  );
+
+/**
+ * `GROUPING(a, b)`: a bit mask of the arguments the row is not grouped by
+ * (the last argument is bit 0), so 0 on the most detailed rows. Selected or
+ * in `having` of a query grouped with `rollup`, `cube` or `groupingSets`.
+ */
+export const grouping = <
+  const Es extends readonly [Expr<unknown, string>, ...Array<Expr<unknown, string>>],
+>(
+  ...es: Es
+): NoInfer<Aggregate<number, Tables<Es> | PostgresOnly>> =>
+  make(raw("GROUPING(", ...list(es), ")"), SqlInt, false) as never;

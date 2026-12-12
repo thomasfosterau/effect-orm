@@ -845,7 +845,7 @@ db.select({
   .groupBy(posts.authorId);
 ```
 
-An ordered or DISTINCT aggregate can't also be a window function, so it has no `.over`. `Pg.Postgres` adds `arrayAgg` (ordered too), `boolAnd` and `boolOr`; the statistics `stddev`, `variance` (and their `Pop`/`Samp` forms), `corr`, `covarPop`, `covarSamp`, `regrSlope` and `regrIntercept`; and the ordered-set aggregates `percentileCont(0.5, x)` (a median), `percentileDisc` and `mode`; and the hypothetical-set aggregates `hypotheticalRank(value, x)` (the rank `value` would have among the sorted `x`), `hypotheticalDenseRank`, `hypotheticalPercentRank` and `hypotheticalCumeDist`.
+An ordered or DISTINCT aggregate can't also be a window function, so it has no `.over`. `Pg.Postgres` adds `arrayAgg` (ordered too), `boolAnd` and `boolOr`; the statistics `stddev`, `variance` (and their `Pop`/`Samp` forms), `corr`, `covarPop`, `covarSamp`, `regrSlope` and `regrIntercept`; and the ordered-set aggregates `percentileCont(0.5, x)` (a median), `percentileDisc` and `mode`; and the hypothetical-set aggregates `hypotheticalRank(value, x)` (the rank `value` would have among the sorted `x`), `hypotheticalDenseRank`, `hypotheticalPercentRank` and `hypotheticalCumeDist`. Grouping sets go in `groupBy`: `Postgres.rollup(a, b)`, `Postgres.cube(a, b)` and `Postgres.groupingSets([a, b], [a], [])`. Their subtotal rows hold NULL for the columns they don't group by, so the columns of the tables they name become nullable in the result, and `Postgres.grouping(a, b)` tells the rows apart (0 on the most detailed ones).
 
 `greatest` and `least` ignore NULLs, as Postgres does, on SQLite too, where the scalar `max`/`min` would return NULL.
 
@@ -954,6 +954,26 @@ const moved = db
   .returning({ title: posts.title, views: posts.views })
   .as("moved");
 db.insert(archive).select(db.select().from(moved));
+```
+
+Besides tables and subqueries, a query can read rows given in it. `Query.values(alias, columns, rows)` is a `VALUES` list, its columns typed by column builders, on both dialects. On Postgres, `Postgres.generateSeries(alias, start, stop, step?)` counts in a `value` column, and `Postgres.unnest(alias, columns, arrays, { ordinality })` turns arrays into columns side by side, with one parameter per array however long it is:
+
+```ts
+const wanted = Query.values("wanted", { id: Column.integer(), label: Column.text() }, [
+  { id: 1, label: "first" },
+  { id: 3, label: "third" },
+]);
+db.select({ title: posts.title, label: wanted.label })
+  .from(posts)
+  .innerJoin(wanted, eq(wanted.id, posts.id));
+
+const days = Postgres.generateSeries("day", 1, 7);
+const picks = Postgres.unnest(
+  "picks",
+  { id: Pg.Column.integer() },
+  { id: ids },
+  { ordinality: "n" },
+);
 ```
 
 Window functions compute over the rows around each one without grouping them: `rowNumber`, `rank`, `denseRank`, `percentRank`, `cumeDist`, `ntile`, `lag`, `lead`, `firstValue`, `lastValue` and `nthValue`, plus `count`, `sum`, `avg`, `min` and `max`, each with `.over({ partitionBy, orderBy, frame })`. Every part of the window is optional. A window function goes in the selection or `orderBy`; filtering on one takes a subquery. A window is a plain object, so one spec can be shared by several functions, as SQL's `WINDOW w AS (...)` clause does.

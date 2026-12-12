@@ -159,4 +159,31 @@ export const aggregateTypeTests = () => {
     const onSqlite = ldb.select({ r: Pg.Postgres.hypotheticalDenseRank(1, notes.id) }).from(notes);
     expectTypeOf<Run<typeof onSqlite>>().toEqualTypeOf<TableNotInQuery<"(Postgres only)">>();
   });
+
+  check("grouping sets make the grouped tables nullable (Postgres)", () => {
+    const { rollup, cube, groupingSets, grouping } = Pg.Postgres;
+    const q = db
+      .select({ author: authors.name, title: posts.title, n: count(), g: grouping(authors.name) })
+      .from(authors)
+      .innerJoin(posts, eq(posts.authorId, authors.id))
+      .groupBy(rollup(authors.name), posts.title);
+    type R = Rows<typeof q>[number];
+    expectTypeOf<R>().toEqualTypeOf<{
+      readonly author: string | null;
+      readonly title: string;
+      readonly n: number;
+      readonly g: number;
+    }>();
+    // A plain GROUP BY changes nothing.
+    const plain = db.select({ author: authors.name }).from(authors).groupBy(authors.name);
+    expectTypeOf<Rows<typeof plain>[number]>().toEqualTypeOf<{ readonly author: string }>();
+    db.select({ n: count() }).from(posts).groupBy(cube(posts.title, posts.views));
+    db.select({ n: count() })
+      .from(posts)
+      .groupBy(groupingSets([posts.title], []));
+    // @ts-expect-error ROLLUP is Postgres only
+    ldb.select({ n: count() }).from(notes).groupBy(rollup(notes.body));
+    // @ts-expect-error authors is not in this query
+    db.select({ n: count() }).from(posts).groupBy(rollup(authors.name));
+  });
 };

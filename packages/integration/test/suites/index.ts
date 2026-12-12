@@ -30,6 +30,7 @@ import { views } from "./views.ts";
 import { windows } from "./windows.ts";
 import { writesFrom } from "./writesFrom.ts";
 import { conflicts } from "./conflicts.ts";
+import { sources } from "./sources.ts";
 
 /** Every shared suite. Each one is a function of the harness it runs against. */
 export const suites: ReadonlyArray<(h: Harness) => void> = [
@@ -40,6 +41,7 @@ export const suites: ReadonlyArray<(h: Harness) => void> = [
   streaming,
   joins,
   subqueries,
+  sources,
   combining,
   ctes,
   locking,

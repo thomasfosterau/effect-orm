@@ -6,7 +6,7 @@
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { describe, expect, expectTypeOf } from "vite-plus/test";
-import { eq, gt, isNotNull, lower, sql, upper } from "@thomasfosterau/effect-orm";
+import { count, eq, gt, isNotNull, lower, sql, upper } from "@thomasfosterau/effect-orm";
 import * as Schema from "effect/Schema";
 import * as Pg from "@thomasfosterau/effect-orm-pg";
 import * as Sqlite from "@thomasfosterau/effect-orm-sqlite";
@@ -196,6 +196,50 @@ export const dialectFunctions = (h: Harness) => {
             .where(eq(posts.views, Postgres.any(picks)))
             .orderBy(posts.title);
           expect(picked.map((r) => r.title)).toEqual(["Drizzle", "SQL"]);
+        }),
+      );
+
+      seeded("ROLLUP, CUBE, GROUPING SETS and GROUPING()", (db, s) =>
+        Effect.gen(function* () {
+          const posts = Pg.Table.of(s.posts);
+          const rows = yield* db
+            .select({
+              author: posts.authorId,
+              status: posts.status,
+              n: count(),
+              g: Postgres.grouping(posts.authorId, posts.status),
+            })
+            .from(posts)
+            .groupBy(Postgres.rollup(posts.authorId, posts.status));
+          expectTypeOf(rows).toEqualTypeOf<
+            ReadonlyArray<{
+              readonly author: number | null;
+              readonly status: "draft" | "published" | "archived" | null;
+              readonly n: number;
+              readonly g: number;
+            }>
+          >();
+          // 4 (author, status) groups, 3 author subtotals, 1 grand total.
+          expect(rows).toHaveLength(8);
+          expect(rows).toContainEqual({ author: null, status: null, n: 5, g: 3 });
+          expect(rows).toContainEqual({ author: 1, status: null, n: 3, g: 1 });
+          expect(rows).toContainEqual({ author: 1, status: "published", n: 2, g: 0 });
+          const sets = yield* db
+            .select({ status: posts.status, n: count() })
+            .from(posts)
+            .groupBy(Postgres.groupingSets([posts.status], []))
+            .orderBy(posts.status);
+          expect(sets).toEqual([
+            { status: "draft", n: 2 },
+            { status: "published", n: 3 },
+            { status: null, n: 5 },
+          ]);
+          const cubed = yield* db
+            .select({ author: posts.authorId, status: posts.status, n: count() })
+            .from(posts)
+            .groupBy(Postgres.cube(posts.authorId, posts.status));
+          // 4 groups, 3 author totals, 2 status totals, 1 grand total.
+          expect(cubed).toHaveLength(10);
         }),
       );
 
