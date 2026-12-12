@@ -535,6 +535,13 @@ const Db = yield * Cloudflare.D1.Database("Db", { migrations: d1Schema });
 
 `EffectOrm.Schema` diffs the declaration against the `snapshot.json` stored with the newest migration under `out` (default `./migrations`) and, when they differ, writes the next one as `{out}/{YYYYMMDDHHMMSS}_{database}/migration.sql`. That is drizzle-kit's v1 layout, so every Alchemy database resource with a `migrations` prop (`Neon.Branch`, `Cloudflare.D1.Database`, `Fly.Postgres`, ...) applies it in the same deploy and tracks it in `__alchemy_migrations`. The SQL comes from the same renderers as `Migrator.apply`, so views, indexes, triggers and types are rebuilt around table changes the same way. Drops of tables or columns are refused unless `allowDestructive: true`. Removing the resource keeps the files.
 
+The stack module is often imported by Workers too, to declare their bindings. To keep the schema out of their startup, pass `database` as a module path (relative to the working directory, like `Drizzle.Schema`'s `schema`) or a thunk. It is loaded only when the plan resolves the resource's props, and the stored props are still the snapshot:
+
+```ts
+EffectOrm.Schema("app-schema", { database: { module: "src/db.ts", export: "app" } }); // export: the module's only Database by default
+EffectOrm.Schema("app-schema", { database: () => import("./src/db.ts").then((m) => m.app) });
+```
+
 ### Taking over from drizzle-kit
 
 A database drizzle-kit (1.0) has been migrating keeps its folder. Point `EffectOrm.Schema` at it with `baseline: true`, declare the same schema, and the next deploy takes it over:
