@@ -55,6 +55,8 @@ export const integer = () => custom("INTEGER", SqlInt);
 export const bigint = () => custom("INTEGER", Schema.Union([Schema.BigInt, BigIntFromInt]));
 export const real = () => custom("REAL", Schema.Number);
 export const text = () => custom("TEXT", Schema.String);
+/** `BLOB`: bytes, as a `Uint8Array`. */
+export const blob = () => custom("BLOB", Schema.Uint8Array);
 
 /** A text column restricted to a set of literals, e.g. `literals(["draft", "published"])`. */
 export const literals = <const L extends ReadonlyArray<string>>(values: L) =>

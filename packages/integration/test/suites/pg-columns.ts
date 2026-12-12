@@ -4,10 +4,11 @@
  */
 import * as BigDecimal from "effect/BigDecimal";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";
 import { Database, eq, sql, Table } from "@thomasfosterau/effect-orm";
-import { Column, Migrator, Pgvector } from "@thomasfosterau/effect-orm-pg";
+import { Column, Interval, Migrator, Pgvector } from "@thomasfosterau/effect-orm-pg";
 import * as Schema from "effect/Schema";
 import { failure, type Harness, rawQuery, setup, test } from "../harness.ts";
 
@@ -154,5 +155,120 @@ export const postgresColumns = (h: Harness) => {
         }),
       );
     }
+  });
+
+  const kinds = Table.make("kinds", {
+    id: Column.integer().primaryKey(),
+    span: Column.interval(),
+    wait: Column.interval({ mode: "duration" }).nullable(),
+    at: Column.time(),
+    atTz: Column.timetz().nullable(),
+    local: Column.localTimestamp().nullable(),
+    code: Column.char({ length: 3 }).nullable(),
+    host: Column.inet().nullable(),
+    net: Column.cidr().nullable(),
+    mac: Column.macaddr().nullable(),
+    mac8: Column.macaddr8().nullable(),
+    cost: Column.money().nullable(),
+    flags: Column.bit({ length: 4 }).nullable(),
+    bits: Column.varbit({ length: 8 }).nullable(),
+    doc: Column.xml().nullable(),
+    spot: Column.point().nullable(),
+    edge: Column.line().nullable(),
+    seg: Column.lseg().nullable(),
+    area: Column.box().nullable(),
+    route: Column.path().nullable(),
+    shape: Column.polygon().nullable(),
+    ring: Column.circle().nullable(),
+  });
+  const kindsApp = Database.make("pgkinds", { kinds });
+
+  describe("more postgres column types", () => {
+    test(h, "interval, time, network, money, bit, xml and geometric values round-trip", () =>
+      Effect.gen(function* () {
+        const db = yield* setup(h, kindsApp);
+        const span = Interval.make({ years: 1, months: 2, days: -3, hours: 4, seconds: 5.5 });
+        yield* db.insert(kinds).values({
+          id: 1,
+          span,
+          wait: Duration.minutes(90),
+          at: "10:30:00",
+          atTz: "10:30:00+02",
+          local: "2024-02-29 10:30:00.123",
+          code: "ab",
+          host: "192.168.0.1/24",
+          net: "10.0.0.0/8",
+          mac: "08:00:2b:01:02:03",
+          mac8: "08:00:2b:01:02:03:04:05",
+          cost: BigDecimal.fromStringUnsafe("1234.56"),
+          flags: "1010",
+          bits: "101",
+          doc: "<a>b</a>",
+          spot: { x: 1.5, y: -2 },
+          edge: { a: 1, b: -1, c: 0 },
+          seg: { start: { x: 0, y: 0 }, end: { x: 1, y: 1 } },
+          area: { high: { x: 2, y: 2 }, low: { x: 0, y: 0 } },
+          route: {
+            points: [
+              { x: 0, y: 0 },
+              { x: 1, y: 2 },
+            ],
+            closed: false,
+          },
+          shape: {
+            points: [
+              { x: 0, y: 0 },
+              { x: 1, y: 0 },
+              { x: 0, y: 1 },
+            ],
+          },
+          ring: { center: { x: 1, y: 1 }, radius: 2 },
+        });
+        yield* db.insert(kinds).values({ id: 2, span: Interval.make({}), at: "00:00:00" });
+        const [row, empty] = yield* db.select().from(kinds).orderBy(kinds.id);
+        expect(row!.span).toEqual(span);
+        expect(row!.wait && Duration.toMinutes(row!.wait)).toBe(90);
+        expect(row!.at).toBe("10:30:00");
+        expect(row!.atTz).toBe("10:30:00+02");
+        expect(row!.local).toBe("2024-02-29 10:30:00.123");
+        // Read as text, which drops the padding.
+        expect(row!.code).toBe("ab");
+        expect(row!.host).toBe("192.168.0.1/24");
+        expect(row!.net).toBe("10.0.0.0/8");
+        expect(row!.mac).toBe("08:00:2b:01:02:03");
+        expect(row!.mac8).toBe("08:00:2b:01:02:03:04:05");
+        expect(row!.cost && BigDecimal.format(row!.cost)).toBe("1234.56");
+        expect(row!.flags).toBe("1010");
+        expect(row!.bits).toBe("101");
+        expect(row!.doc).toBe("<a>b</a>");
+        expect(row!.spot).toEqual({ x: 1.5, y: -2 });
+        expect(row!.edge).toEqual({ a: 1, b: -1, c: 0 });
+        expect(row!.seg).toEqual({ start: { x: 0, y: 0 }, end: { x: 1, y: 1 } });
+        expect(row!.area).toEqual({ high: { x: 2, y: 2 }, low: { x: 0, y: 0 } });
+        expect(row!.route).toEqual({
+          points: [
+            { x: 0, y: 0 },
+            { x: 1, y: 2 },
+          ],
+          closed: false,
+        });
+        expect(row!.shape).toEqual({
+          points: [
+            { x: 0, y: 0 },
+            { x: 1, y: 0 },
+            { x: 0, y: 1 },
+          ],
+        });
+        expect(row!.ring).toEqual({ center: { x: 1, y: 1 }, radius: 2 });
+        expect(empty!.span).toEqual({ months: 0, days: 0, microseconds: 0 });
+        // Filters bind the encoded values.
+        const found = yield* db.select({ id: kinds.id }).from(kinds).where(eq(kinds.span, span));
+        expect(found).toEqual([{ id: 1 }]);
+        // An interval with months has no fixed Duration.
+        yield* rawQuery(`UPDATE kinds SET wait = '1 mon' WHERE id = 1`);
+        const bad = yield* failure(db.select({ wait: kinds.wait }).from(kinds));
+        expect(String(bad)).toContain("no fixed Duration");
+      }),
+    );
   });
 };

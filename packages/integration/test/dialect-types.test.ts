@@ -4,6 +4,8 @@
  * check in a query over SQLite tables, and the other way round.
  */
 import type * as Effect from "effect/Effect";
+import type * as BigDecimal from "effect/BigDecimal";
+import type * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
 import { describe, expectTypeOf, it } from "vite-plus/test";
 import {
@@ -208,5 +210,24 @@ export const dialectTypeTests = () => {
     Postgres.range("daterange", 1, 2);
     // @ts-expect-error not a bounds spec
     Range.make(1, 2, "[[");
+  });
+
+  check("More Postgres column types decode to typed values", () => {
+    const kinds = Table.make("kinds", {
+      span: Pg.Column.interval(),
+      wait: Pg.Column.interval({ mode: "duration" }),
+      cost: Pg.Column.money(),
+      spot: Pg.Column.point(),
+      ring: Pg.Column.circle().nullable(),
+      host: Pg.Column.inet(),
+    });
+    type Row = Table.Select<typeof kinds>;
+    expectTypeOf<Row["span"]>().toEqualTypeOf<Pg.Interval.Interval>();
+    expectTypeOf<Row["wait"]>().toEqualTypeOf<Duration.Duration>();
+    expectTypeOf<Row["cost"]>().toEqualTypeOf<BigDecimal.BigDecimal>();
+    expectTypeOf<Row["spot"]>().toEqualTypeOf<Pg.Geometric.Point>();
+    expectTypeOf<Row["ring"]>().toEqualTypeOf<Pg.Geometric.Circle | null>();
+    expectTypeOf<Row["host"]>().toEqualTypeOf<string>();
+    expectTypeOf<Table.Dialects<typeof kinds>>().toEqualTypeOf<"postgres">();
   });
 };

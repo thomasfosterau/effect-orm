@@ -34,6 +34,7 @@ export const sqliteOnly = (h: Harness) => {
   const scores = Table.make("scores", {
     id: Column.integer().autoIncrement(),
     points: Column.bigint().default(0n),
+    badge: Column.blob().nullable(),
   });
   const renames = Table.make("renames", {
     id: Column.integer().autoIncrement(),
@@ -91,6 +92,15 @@ export const sqliteOnly = (h: Harness) => {
     );
 
   describe("sqlite storage and objects", () => {
+    scoresTest("blob columns store bytes as Uint8Array", (db) =>
+      Effect.gen(function* () {
+        yield* db.insert(scores).values({ badge: new Uint8Array([0, 1, 254, 255]) });
+        const row = yield* db.select({ badge: scores.badge }).from(scores).one();
+        expect(row.badge).toEqual(new Uint8Array([0, 1, 254, 255]));
+        expect(row.badge?.constructor).toBe(Uint8Array);
+      }),
+    );
+
     test("booleans are stored as 0/1 and timestamps as epoch milliseconds", (db) =>
       Effect.gen(function* () {
         const at = DateTime.makeUnsafe("2024-01-02T03:04:05.006Z");

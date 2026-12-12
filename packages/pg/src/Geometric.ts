@@ -1,0 +1,152 @@
+/**
+ * Postgres's built-in geometric types, as plain objects: `point`, `line`,
+ * `lseg`, `box`, `path`, `polygon` and `circle`. (For GIS, see `Postgis`.)
+ *
+ *     Column.point() // { x: 1, y: 2 }
+ */
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as SchemaIssue from "effect/SchemaIssue";
+import * as SchemaTransformation from "effect/SchemaTransformation";
+
+export interface Point {
+  readonly x: number;
+  readonly y: number;
+}
+/** The infinite line `a·x + b·y + c = 0`. */
+export interface Line {
+  readonly a: number;
+  readonly b: number;
+  readonly c: number;
+}
+/** A line segment between two points. */
+export interface Lseg {
+  readonly start: Point;
+  readonly end: Point;
+}
+/** A box, by two opposite corners (Postgres stores the upper right first). */
+export interface Box {
+  readonly high: Point;
+  readonly low: Point;
+}
+/** A path: open (a polyline) or closed (a loop). */
+export interface Path {
+  readonly points: ReadonlyArray<Point>;
+  readonly closed: boolean;
+}
+/** A closed polygon. */
+export interface Polygon {
+  readonly points: ReadonlyArray<Point>;
+}
+export interface Circle {
+  readonly center: Point;
+  readonly radius: number;
+}
+
+const numbers = (text: string): Array<number> =>
+  (text.match(/[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?Infinity|NaN/g) ?? []).map(Number);
+
+const points = (ns: ReadonlyArray<number>): Array<Point> => {
+  const out: Array<Point> = [];
+  for (let i = 0; i + 1 < ns.length; i += 2) out.push({ x: ns[i]!, y: ns[i + 1]! });
+  return out;
+};
+
+const pt = (p: Point) => `(${p.x},${p.y})`;
+
+const PointStruct = Schema.Struct({ x: Schema.Number, y: Schema.Number });
+
+const textCodec = <T>(
+  name: string,
+  type: Schema.Codec<T, T, never, never>,
+  parse: (text: string) => T | undefined,
+  format: (value: T) => string,
+): Schema.Codec<T, string> =>
+  Schema.String.pipe(
+    Schema.decodeTo(
+      type,
+      SchemaTransformation.transformEffect({
+        decode: (text: string) => {
+          const v = parse(text);
+          return v === undefined
+            ? Effect.fail(new SchemaIssue.InvalidValue({ message: `Expected a ${name}` }, text))
+            : Effect.succeed(v);
+        },
+        encode: (v: T) => Effect.succeed(format(v)),
+      }),
+    ),
+  );
+
+/** @internal */
+export const PointFromText = textCodec<Point>(
+  "point",
+  PointStruct,
+  (t) => {
+    const [p] = points(numbers(t));
+    return p;
+  },
+  pt,
+);
+
+/** @internal */
+export const LineFromText = textCodec<Line>(
+  "line",
+  Schema.Struct({ a: Schema.Number, b: Schema.Number, c: Schema.Number }),
+  (t) => {
+    const [a, b, c] = numbers(t);
+    return c === undefined ? undefined : { a: a!, b: b!, c };
+  },
+  (l) => `{${l.a},${l.b},${l.c}}`,
+);
+
+/** @internal */
+export const LsegFromText = textCodec<Lseg>(
+  "lseg",
+  Schema.Struct({ start: PointStruct, end: PointStruct }),
+  (t) => {
+    const [start, end] = points(numbers(t));
+    return end && { start: start!, end };
+  },
+  (l) => `[${pt(l.start)},${pt(l.end)}]`,
+);
+
+/** @internal */
+export const BoxFromText = textCodec<Box>(
+  "box",
+  Schema.Struct({ high: PointStruct, low: PointStruct }),
+  (t) => {
+    const [high, low] = points(numbers(t));
+    return low && { high: high!, low };
+  },
+  (b) => `${pt(b.high)},${pt(b.low)}`,
+);
+
+/** @internal */
+export const PathFromText = textCodec<Path>(
+  "path",
+  Schema.Struct({ points: Schema.Array(PointStruct), closed: Schema.Boolean }),
+  (t) => ({ points: points(numbers(t)), closed: t.trim().startsWith("(") }),
+  (p) => {
+    const inner = p.points.map(pt).join(",");
+    return p.closed ? `(${inner})` : `[${inner}]`;
+  },
+);
+
+/** @internal */
+export const PolygonFromText = textCodec<Polygon>(
+  "polygon",
+  Schema.Struct({ points: Schema.Array(PointStruct) }),
+  (t) => ({ points: points(numbers(t)) }),
+  (p) => `(${p.points.map(pt).join(",")})`,
+);
+
+/** @internal */
+export const CircleFromText = textCodec<Circle>(
+  "circle",
+  Schema.Struct({ center: PointStruct, radius: Schema.Number }),
+  (t) => {
+    const [x, y, radius] = numbers(t);
+    return radius === undefined ? undefined : { center: { x: x!, y: y! }, radius };
+  },
+  (c) => `<${pt(c.center)},${c.radius}>`,
+);

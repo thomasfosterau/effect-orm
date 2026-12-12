@@ -675,6 +675,15 @@ db.select({ owner: users.id, pet: Json.value(pet.value, "name") })
 
 ## Search (Postgres)
 
+Postgres's other built-in types have columns too, each decoded to a typed value. They are read as text, so every driver returns the same thing:
+
+- `Column.interval()` decodes to an `Interval` (`{ months, days, microseconds }`, built with `Interval.make({ days: 7 })`). `{ mode: "duration" }` decodes to an Effect `Duration`.
+- `time`, `timetz`, `localTimestamp` (`timestamp` without a time zone), `char`, `inet`, `cidr`, `macaddr`, `macaddr8`, `bit`, `varbit` and `xml` decode to text.
+- `money` decodes to a `BigDecimal`.
+- `point`, `line`, `lseg`, `box`, `path`, `polygon` and `circle` decode to plain objects (`Geometric.Point` is `{ x, y }`).
+
+On SQLite, `Column.blob()` stores bytes as a `Uint8Array`.
+
 `Pg.Search` types full-text, trigram and vector search, with `Column.tsvector()`, `Column.regconfig()` and `Column.vector({ dimensions })`:
 
 ```ts
