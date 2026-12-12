@@ -15,61 +15,62 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: voidzero-dev/setup-vp@v1.22.1
         with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm vp check
-      - run: pnpm run build
+          cache: true
+          run-install: |
+            - args: ["--frozen-lockfile"]
+      - run: vp check
+      - run: vp run build
       # A 200-table, 150-view schema must stay within budget.json's instantiations and types.
       - run: node packages/integration/bench/types/run.ts
 
-  postgis:
-    # PostGIS on a real server through @effect/sql-pg. The test images above
-    # carry pgvector, not PostGIS, so this runs the PostGIS suite on its own.
-    name: Tests (PostGIS, Postgres 17)
+  test:
+    # Everything that needs no database server: unit tests, SQLite and PGlite.
+    # The Postgres version doesn't matter here, so this runs once, with
+    # coverage, instead of once per server version.
+    name: Tests (SQLite, PGlite) and coverage
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgis/postgis:17-3.5
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: effect_orm
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-    env:
-      POSTGRES_URL: postgres://postgres:postgres@localhost:5432/effect_orm
-      REQUIRE_POSTGIS: "1"
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: voidzero-dev/setup-vp@v1.22.1
         with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm vp test run packages/integration/test/postgres.test.ts -t postgis
+          cache: true
+          run-install: |
+            - args: ["--frozen-lockfile"]
+      - run: vp test --coverage
+      - name: Coverage summary
+        if: ${{ !cancelled() }}
+        run: node scripts/coverage-summary.ts >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: coverage
+          path: coverage/
+          retention-days: 14
 
-  test:
-    # SQLite and PGlite always run; the real-Postgres suite runs against the
-    # service container below through POSTGRES_URL.
-    name: Tests (SQLite, PGlite, Postgres ${{ matrix.postgres }})
+  postgres:
+    # Only the suites that talk to a real server (POSTGRES_URL): the shared
+    # integration suites plus roles and grants. Each entry is one server.
+    name: Tests (Postgres ${{ matrix.name }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        postgres: ["14", "17"]
+        include:
+          - name: "14"
+            image: pgvector/pgvector:pg14
+          - name: "17"
+            image: pgvector/pgvector:pg17
+          # The pgvector images carry no PostGIS, so the PostGIS suite runs
+          # on its own image, and must not skip there.
+          - name: "17, PostGIS"
+            image: postgis/postgis:17-3.5
+            filter: -t postgis
+            require-postgis: "1"
     services:
       postgres:
-        image: pgvector/pgvector:pg${{ matrix.postgres }}
+        image: ${{ matrix.image }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -83,12 +84,16 @@ jobs:
           --health-retries 10
     env:
       POSTGRES_URL: postgres://postgres:postgres@localhost:5432/effect_orm
+      REQUIRE_POSTGIS: ${{ matrix.require-postgis }}
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: voidzero-dev/setup-vp@v1.22.1
         with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm vp test
+          cache: true
+          run-install: |
+            - args: ["--frozen-lockfile"]
+      - run: >-
+          vp test run
+          packages/integration/test/postgres.test.ts
+          packages/planetscale/test/roles-postgres.test.ts
+          ${{ matrix.filter }}

@@ -1,0 +1,32 @@
+/**
+ * Fresh PGlite databases for tests, cloned from a booted template.
+ *
+ * Booting PGlite's WASM Postgres takes over a second; cloning a booted,
+ * untouched instance takes a fraction of that. Each test file boots one
+ * template per set of extensions, and every `layer()` gets its own clone,
+ * so tests stay as isolated as with `PgliteClient.layer()`.
+ */
+import { PgliteClient } from "@effect/sql-pglite";
+import { PGlite, type Extensions } from "@electric-sql/pglite";
+import * as Effect from "effect/Effect";
+
+const templates = new Map<string, Promise<PGlite>>();
+
+const template = (extensions: Extensions) => {
+  const key = Object.keys(extensions).sort().join(",");
+  let instance = templates.get(key);
+  if (instance === undefined) {
+    instance = PGlite.create({ extensions });
+    templates.set(key, instance);
+  }
+  return instance;
+};
+
+/** Like `PgliteClient.layer({ extensions })`, from a clone of a template. */
+export const layer = (options: { readonly extensions?: Extensions } = {}) =>
+  PgliteClient.layerFrom(
+    Effect.acquireRelease(
+      Effect.promise(async () => (await template(options.extensions ?? {})).clone()),
+      (instance) => Effect.promise(() => instance.close()),
+    ).pipe(Effect.flatMap((liveClient) => PgliteClient.fromClient({ liveClient }))),
+  );

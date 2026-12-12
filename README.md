@@ -48,13 +48,14 @@ const program = Effect.gen(function* () {
 });
 ```
 
-The repo is a pnpm workspace that uses [Vite+](https://viteplus.dev):
+The repo is a pnpm workspace that uses [Vite+](https://viteplus.dev). Install the `vp` CLI once (`curl -fsSL https://vite.plus | bash`); it runs the Node.js version in `.node-version` and the pnpm version in `packageManager`, so you don't need either installed yourself:
 
 ```sh
-vp install   # or pnpm install
+vp install   # pnpm install, with the pinned pnpm
 vp check     # format, lint and type check, including the type tests
 vp test      # unit and integration tests against in-memory SQLite and PGlite (in-process Postgres)
 POSTGRES_URL=postgres://postgres:postgres@localhost:5432/postgres vp test   # ...and a real Postgres server
+vp test --coverage   # ...with a coverage report in coverage/ (open coverage/index.html)
 vp run --filter @thomasfosterau/effect-orm-sqlite example   # or: vpx packages/sqlite/examples/basic.ts
 node packages/integration/bench/types/run.ts   # type-check a 200-table, 150-view schema against bench/types/budget.json
 ```

@@ -1,6 +1,6 @@
 {
   "name": "@thomasfosterau/effect-orm-pg",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Postgres column types, schema objects and migrator for @thomasfosterau/effect-orm",
   "license": "MIT",
   "repository": {

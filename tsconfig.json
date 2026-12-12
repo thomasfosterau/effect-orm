@@ -20,6 +20,7 @@
     "packages/*/test",
     "packages/*/examples",
     "packages/*/bench/*/*.ts",
+    "scripts/*.ts",
     "vite.config.ts"
   ]
 }

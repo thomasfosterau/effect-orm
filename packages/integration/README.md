@@ -4,19 +4,24 @@ Integration tests that run one suite against every database the ORM supports,
 the way Drizzle runs `pg-common.ts` against each Postgres driver and Prisma
 runs its functional tests over a provider matrix.
 
-| Harness    | Database                                 | Driver                    | Isolation          |
-| ---------- | ---------------------------------------- | ------------------------- | ------------------ |
-| `sqlite`   | `node:sqlite`, in memory                 | `@effect/sql-sqlite-node` | a database a test  |
-| `pglite`   | PGlite (Postgres in WASM)                | `@effect/sql-pglite`      | an instance a test |
-| `postgres` | a real Postgres server at `POSTGRES_URL` | `@effect/sql-pg`          | a schema a test    |
+| Harness    | Database                                 | Driver                    | Isolation         |
+| ---------- | ---------------------------------------- | ------------------------- | ----------------- |
+| `sqlite`   | `node:sqlite`, in memory                 | `@effect/sql-sqlite-node` | a database a test |
+| `pglite`   | PGlite (Postgres in WASM)                | `@effect/sql-pglite`      | a schema a test   |
+| `postgres` | a real Postgres server at `POSTGRES_URL` | `@effect/sql-pg`          | a schema a test   |
 
-The `postgres` harness is skipped when `POSTGRES_URL` is unset. CI runs it
-against Postgres 14 and 17 service containers.
+PGlite instances take over a second to boot, so the `pglite` harness keeps a
+few per test file and gives each test a fresh schema on a free one (a test
+that opens several databases, such as replicas, gets an instance for each).
+
+The `postgres` harness is skipped when `POSTGRES_URL` is unset. CI runs
+SQLite, PGlite and the unit tests once (with coverage), and only the
+real-server files against Postgres 14, 17 and PostGIS service containers.
 
 ```sh
-pnpm vp test                                    # SQLite and PGlite
-POSTGRES_URL=postgres://postgres:postgres@localhost:5432/postgres pnpm vp test
-pnpm vp test packages/integration -t "joins"    # one area
+vp test                                # SQLite and PGlite
+POSTGRES_URL=postgres://postgres:postgres@localhost:5432/postgres vp test
+vp test packages/integration -t "joins"    # one area
 ```
 
 ## Layout

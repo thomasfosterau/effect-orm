@@ -1,0 +1,58 @@
+/**
+ * Print coverage/coverage-summary.json (from `vp test --coverage`) as a
+ * Markdown table, overall and per package, for the GitHub job summary.
+ *
+ *     node scripts/coverage-summary.ts >> "$GITHUB_STEP_SUMMARY"
+ */
+import { readFileSync } from "node:fs";
+import { relative } from "node:path";
+
+interface Metric {
+  readonly total: number;
+  readonly covered: number;
+}
+type Metrics = Record<"lines" | "statements" | "functions" | "branches", Metric>;
+
+const keys = ["lines", "statements", "functions", "branches"] as const;
+const summary: Record<string, Metrics> = JSON.parse(
+  readFileSync("coverage/coverage-summary.json", "utf8"),
+);
+
+const packages = new Map<string, Metrics>();
+for (const [file, metrics] of Object.entries(summary)) {
+  if (file === "total") continue;
+  const name = relative(process.cwd(), file).split("/")[1] ?? file;
+  const sum = packages.get(name) ?? {
+    lines: { total: 0, covered: 0 },
+    statements: { total: 0, covered: 0 },
+    functions: { total: 0, covered: 0 },
+    branches: { total: 0, covered: 0 },
+  };
+  for (const key of keys) {
+    sum[key] = {
+      total: sum[key].total + metrics[key].total,
+      covered: sum[key].covered + metrics[key].covered,
+    };
+  }
+  packages.set(name, sum);
+}
+
+const pct = ({ total, covered }: Metric) =>
+  total === 0 ? "n/a" : `${((covered / total) * 100).toFixed(1)}%`;
+const row = (name: string, metrics: Metrics) =>
+  `| ${name} | ${keys.map((key) => pct(metrics[key])).join(" | ")} |`;
+
+console.log(
+  [
+    "### Coverage",
+    "",
+    "| Package | Lines | Statements | Functions | Branches |",
+    "| --- | --: | --: | --: | --: |",
+    ...[...packages.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([name, metrics]) => row(name, metrics)),
+    row("**All**", summary.total!),
+    "",
+    "The full HTML report is in this run's `coverage` artifact.",
+  ].join("\n"),
+);
