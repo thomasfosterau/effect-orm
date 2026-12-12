@@ -26,7 +26,7 @@ export const postgresPostgis = (h: Harness) => {
           `SELECT 1 FROM pg_available_extensions WHERE name = 'postgis'`,
         );
         // The PostGIS CI job sets REQUIRE_POSTGIS, so it can't skip silently.
-        if (available.length === 0 && process.env.REQUIRE_POSTGIS === undefined) {
+        if (available.length === 0 && !process.env.REQUIRE_POSTGIS) {
           yield* Effect.logWarning("PostGIS is not installed on this server; skipping");
           return;
         }

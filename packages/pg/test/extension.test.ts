@@ -1,6 +1,6 @@
 import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
 import { citext } from "@electric-sql/pglite/contrib/citext";
-import { PgliteClient } from "@effect/sql-pglite";
+import * as TestPglite from "./pglite.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -10,7 +10,7 @@ import { Catalog, Column, Extension, Migrator, PgSchema } from "../src/index.ts"
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
   Effect.runPromise(
-    effect.pipe(Effect.provide(PgliteClient.layer({ extensions: { citext, pg_trgm } }))),
+    effect.pipe(Effect.provide(TestPglite.layer({ extensions: { citext, pg_trgm } }))),
   );
 
 const installed = Effect.flatMap(SqlClient.SqlClient, (sql) =>
