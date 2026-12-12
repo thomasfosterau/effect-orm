@@ -4,6 +4,7 @@
  */
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
+import type * as SchemaAST from "effect/SchemaAST";
 import * as Core from "@thomasfosterau/effect-orm/Column";
 import {
   type AnyCodec,
@@ -96,3 +97,29 @@ export const bitVector = (dimensions: number): ReturnType<typeof SqliteVec.bit> 
   SqliteVec.bit(dimensions);
 /** A Geopoly polygon, stored as JSON text (`Geopoly.polygon`). Requires `Geopoly.extension`. */
 export const polygon = (): ReturnType<typeof Geopoly.polygon> => Geopoly.polygon();
+
+// ---------------------------------------------------------------------------
+// Columns from Effect Schemas
+// ---------------------------------------------------------------------------
+
+const isJson = (ast: SchemaAST.AST): boolean =>
+  ast._tag === "Objects" ||
+  ast._tag === "Arrays" ||
+  (ast._tag === "Union" && ast.types.every((t) => t._tag === "Objects" || t._tag === "Arrays"));
+
+/**
+ * What SQLite stores beyond the portable columns: a `Uint8Array` as a
+ * `BLOB`, and arrays, structs and classes as JSON text (encoded with
+ * `Schema.toCodecJson`). A `Date` has no column: override it.
+ */
+export const schemaRule: Core.SchemaRule = (field, ast) => {
+  const ids = Core.schemaIds(ast);
+  if (ast._tag === "Declaration" && ids.includes("effect/schema/Uint8Array"))
+    return custom("BLOB", Core.composeStorage(Schema.Uint8Array as AnyCodec, field));
+  if (isJson(ast)) return json(Schema.toCodecJson(field) as AnyCodec);
+  return undefined;
+};
+
+/** `Column.fromSchema`, for SQLite: also stores bytes and JSON documents (see `schemaRule`). */
+export const fromSchema: <S extends AnyCodec>(field: S) => Core.FromSchema<S, "sqlite"> = (field) =>
+  Core.fromSchemaWith(field, schemaRule, "sqlite") as any;

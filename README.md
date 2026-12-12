@@ -728,6 +728,35 @@ db.select().from(pgEvents).for("update"); // ok
 
 Typed JSON stays in the dialect packages (`Pg.Column.jsonb`, `Sqlite.Column.json`), because the two store and compare JSON differently.
 
+## Tables from Effect Schemas
+
+`Table.fromSchema` makes a table of a `Schema.Struct` or `Schema.Class`, so a domain type you already have can be a table. Each field becomes a column whose SQL type comes from what the field encodes to, and the field stays the column's codec, so rows decode to the schema's types:
+
+```ts
+class User extends Schema.Class<User>("User")({
+  id: Schema.Int, // integer
+  email: Schema.String.check(Schema.isMaxLength(320)), // varchar(320)
+  bio: Schema.NullOr(Schema.String), // text, nullable
+  admin: Schema.Boolean, // boolean (0/1 on SQLite)
+  joinedAt: Schema.DateTimeUtc, // timestamp with time zone
+}) {}
+
+const users = Table.fromSchema(
+  "users",
+  User,
+  {
+    id: (c) => c.primaryKey().autoIncrement(), // refine the inferred column
+    joinedAt: Column.timestamp().defaultSql("CURRENT_TIMESTAMP"), // or replace it
+  },
+  (t) => [Constraint.unique().on(t.email)],
+);
+
+Table.Select<typeof users>; // the class's fields
+Table.Insert<typeof users>; // id, bio and joinedAt optional
+```
+
+Overrides are typed: one must keep the field's type (`Column.integer()` for a string field is a type error), and a field with no portable column (an array, a `Date`, an optional key) is a type error until it has one. `Pg.Table.fromSchema` also stores UUID strings (`isUUID`) as `uuid`, `Date`s as `timestamptz`, `Uint8Array`s as `bytea`, and arrays, structs and classes as `jsonb`; `Sqlite.Table.fromSchema` stores bytes as `BLOB` and documents as JSON text. `Column.fromSchema(field)` (and the dialect versions) make one column. Foreign keys go in the overrides (`(c) => c.references(() => users.id)`), so relations stay typed.
+
 ## Conditional and null expressions
 
 ```ts
