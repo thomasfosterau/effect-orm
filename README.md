@@ -717,6 +717,34 @@ db.select({ id: postsSearch.rowid })
 
 See [docs/sqlite-extensions.md](docs/sqlite-extensions.md) for FTS5, R*Tree, Geopoly, math functions, sqlite-vec, spellfix1, sqlean and the rest.
 
+## Versioned content trees (Postgres)
+
+`Pg.VersionTree` derives the tables and views for append-only versioned content arranged in a hierarchy of levels, and `Pg.VersionChain` writes and reads them:
+
+```ts
+const tree = VersionTree.define({
+  work: { columns: { title: Column.text() } },
+  book: {
+    parent: "work",
+    leaf: { pages: Column.integer().nullable() },
+    keyed: { name: "locale", columns: { blurb: Column.text().nullable() } },
+  },
+  film: { parent: "work", leaf: { minutes: Column.integer().nullable() } },
+});
+const tables = VersionTree.tables(tree, { schema: catalogue, root: { pointers: ["live"] } });
+const views = VersionTree.views(tree, tables, { schema: catalogue, pointers: { live: ["book"] } });
+const app = Database.make("app", catalogue, VersionTree.group(tables, views));
+
+class Db extends Client.Service<Db>()("app/Db", [app]) {}
+const chain = VersionChain.make({ tree, tables, client: Db });
+
+const { id } = yield * chain.book.create({ state: { title: "Dune", pages: 412 }, actor: "ada" });
+yield * chain.book.update({ id, patch: { pages: 896 }, actor: "ada", expectedVersion: 0n });
+yield * chain.book.setPointer({ pointer: "live", id, version: Option.some(1n), actor: "ada" });
+```
+
+Each level is a stable identity table plus a version table, joined up an `(id, version)` foreign-key chain to the root's `node` and `node_version`; a keyed leaf adds a table per key (a locale's translations), and each named pointer an append-only log. The views (`book_view`, `book_locale_view`, `book_live_view`, and a branch view per marker that asks for one) read the head version and fail closed: a node whose head is missing a level's row yields no row, never an older one. Every chain write appends a version in a savepoint, so a failed write leaves the caller's transaction usable, and two writers racing for one version get one `VersionConflict`. A level with several parents, fact-scoped levels and refining a node to a lower leaf are not supported yet.
+
 ## Portable tables
 
 `Column` from the core package has the SQL-standard types every dialect supports: `integer`, `bigint`, `real`, `text`, `varchar(n)`, `literals`, `boolean`, `timestamp`, `date` and `numeric(p, s)`. A table built only from them runs unchanged on SQLite and Postgres (booleans are bound as 0/1 and timestamps as epoch milliseconds on SQLite), and its queries accept standard SQL only.
