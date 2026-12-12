@@ -40,6 +40,7 @@ import {
 } from "@thomasfosterau/effect-orm/Expr";
 import type { Arg, Nullable } from "@thomasfosterau/effect-orm/Functions";
 import { Table } from "@thomasfosterau/effect-orm";
+import * as Range from "./Range.ts";
 import {
   type Derived,
   type GroupingSet,
@@ -1029,3 +1030,207 @@ export const arrayToString = <A extends ReadonlyArray<unknown> | null, L extends
     ]),
     NullableText,
   );
+
+// ---------------------------------------------------------------------------
+// Ranges and multiranges
+// ---------------------------------------------------------------------------
+
+/** A range-valued expression, selected as text (which every driver returns alike). */
+const rangeValued = <T>(node: Node, schema: AnyCodec): any => ({
+  ...make<T>(node, schema),
+  selectNode: raw("CAST(", node, " AS text)"),
+});
+
+/** A range or multirange value. */
+type AnyRange = Range.Range<any> | Range.Multirange<any>;
+
+/** The element type of a range or multirange type (NULL aside). */
+type RangeElement<R> =
+  R extends ReadonlyArray<infer X> ? RangeElement<X> : R extends Range.Bounded<infer T> ? T : never;
+
+/** A range or multirange over `E`: an expression, or a value. */
+type RangeArg<E> =
+  | Expr<Range.Range<E> | Range.Multirange<E> | null, string>
+  | Range.Range<E>
+  | Range.Multirange<E>;
+
+/** An element of `E`, or a range or multirange over it. */
+type ElementOrRange<E> = Arg<E> | RangeArg<E>;
+
+const rangeInfo = (e: Expr<unknown, string>, fn: string): Range.RangeInfo => {
+  const info = Range.infoOf(e.schema);
+  if (!info) throw new Error(`Postgres.${fn} needs a range or multirange column or expression`);
+  return info;
+};
+
+/** A range or multirange value, cast to its type; an expression as is. */
+const rangeOperand = (info: Range.RangeInfo, x: unknown): Node => {
+  if (isExpr(x)) return x.node;
+  if (Array.isArray(x)) {
+    const type = info.base.replace("range", "multirange");
+    return raw("CAST(", param(x, Range.multirangeCodec(info.base)), ` AS ${type})`);
+  }
+  return raw("CAST(", param(x, Range.rangeCodec(info.base)), ` AS ${info.base})`);
+};
+
+/** An element, a range or a multirange, cast to its type; an expression as is. */
+const elementOrRange = (info: Range.RangeInfo, x: unknown): Node => {
+  if (isExpr(x) || Array.isArray(x) || Range.isRange(x)) return rangeOperand(info, x);
+  return raw("CAST(", param(x, Range.elementCodec(info.base)), ` AS ${info.element})`);
+};
+
+const rangeTest =
+  (op: string, name: string) =>
+  <R extends AnyRange | null, L extends string, const X extends RangeArg<NoInfer<RangeElement<R>>>>(
+    a: Expr<R, L>,
+    b: X,
+  ): Result<Nullable<R | ArgType<X>, boolean>, L | ArgTables<X>> =>
+    make(
+      raw("(", a.node, ` ${op} `, rangeOperand(rangeInfo(a, name), b), ")"),
+      Schema.NullOr(SqlBoolean),
+    );
+
+/**
+ * `range @> x`: the range (or multirange) contains the element, range or
+ * multirange `x`.
+ *
+ *     where(Postgres.rangeContains(bookings.during, now))
+ */
+export const rangeContains = <
+  R extends AnyRange | null,
+  L extends string,
+  const X extends ElementOrRange<NoInfer<RangeElement<R>>>,
+>(
+  range: Expr<R, L>,
+  x: X,
+): Result<Nullable<R | ArgType<X>, boolean>, L | ArgTables<X>> =>
+  make(
+    raw("(", range.node, " @> ", elementOrRange(rangeInfo(range, "rangeContains"), x), ")"),
+    Schema.NullOr(SqlBoolean),
+  );
+
+/** `x <@ range`: the element, range or multirange `x` is inside the range. */
+export const rangeContainedBy = <
+  R extends AnyRange | null,
+  L extends string,
+  const X extends ElementOrRange<NoInfer<RangeElement<R>>>,
+>(
+  x: X,
+  range: Expr<R, L>,
+): Result<Nullable<R | ArgType<X>, boolean>, L | ArgTables<X>> =>
+  make(
+    raw("(", elementOrRange(rangeInfo(range, "rangeContainedBy"), x), " <@ ", range.node, ")"),
+    Schema.NullOr(SqlBoolean),
+  );
+
+/** `a && b`: the ranges share a point. */
+export const rangeOverlaps = rangeTest("&&", "rangeOverlaps");
+/** `a -|- b`: the ranges touch without overlapping. */
+export const rangeAdjacent = rangeTest("-|-", "rangeAdjacent");
+/** `a << b`: `a` is wholly before `b`. */
+export const rangeBefore = rangeTest("<<", "rangeBefore");
+/** `a >> b`: `a` is wholly after `b`. */
+export const rangeAfter = rangeTest(">>", "rangeAfter");
+/** `a &< b`: `a` does not extend past `b`'s upper end. */
+export const rangeNotAfter = rangeTest("&<", "rangeNotAfter");
+/** `a &> b`: `a` does not extend before `b`'s lower end. */
+export const rangeNotBefore = rangeTest("&>", "rangeNotBefore");
+
+const rangeSet =
+  (op: string, name: string) =>
+  <R extends AnyRange | null, L extends string, const X extends RangeArg<NoInfer<RangeElement<R>>>>(
+    a: Expr<R, L>,
+    b: X,
+  ): Result<Nullable<R | ArgType<X>, Exclude<R, null>>, L | ArgTables<X>> =>
+    rangeValued(
+      raw("(", a.node, ` ${op} `, rangeOperand(rangeInfo(a, name), b), ")"),
+      Schema.NullOr(a.schema),
+    );
+
+/** `a + b`: the union of the ranges (an error if they don't touch; multiranges always). */
+export const rangeUnion = rangeSet("+", "rangeUnion");
+/** `a * b`: the intersection of the ranges. */
+export const rangeIntersection = rangeSet("*", "rangeIntersection");
+/** `a - b`: `a` without `b` (an error if that splits a range; multiranges never). */
+export const rangeDifference = rangeSet("-", "rangeDifference");
+
+const bound =
+  (fn: string) =>
+  <R extends AnyRange | null, L extends string>(
+    range: Expr<R, L>,
+  ): Result<RangeElement<R> | null, L> => {
+    const info = rangeInfo(range, fn);
+    return make(
+      raw(`CAST(${fn}(`, range.node, ") AS text)"),
+      Schema.NullOr(Range.elementCodec(info.base)),
+    );
+  };
+
+/** `lower(range)`: the lower bound, NULL when unbounded or empty. */
+export const rangeLower = bound("lower");
+/** `upper(range)`: the upper bound, NULL when unbounded or empty. */
+export const rangeUpper = bound("upper");
+
+const rangeFlag =
+  (fn: string) =>
+  <R extends AnyRange | null, L extends string>(
+    range: Expr<R, L>,
+  ): Result<Nullable<R, boolean>, L> =>
+    make(call(fn, [range.node]), Schema.NullOr(SqlBoolean));
+
+/** `isempty(range)`. */
+export const rangeIsEmpty = rangeFlag("isempty");
+/** `lower_inc(range)`: the lower bound is inclusive. */
+export const rangeLowerInc = rangeFlag("lower_inc");
+/** `upper_inc(range)`: the upper bound is inclusive. */
+export const rangeUpperInc = rangeFlag("upper_inc");
+/** `lower_inf(range)`: no lower bound. */
+export const rangeLowerInf = rangeFlag("lower_inf");
+/** `upper_inf(range)`: no upper bound. */
+export const rangeUpperInf = rangeFlag("upper_inf");
+
+/** `range_merge(...)`: the smallest range holding both ranges, or every range of a multirange. */
+export const rangeMerge = <
+  R extends AnyRange | null,
+  L extends string,
+  const X extends RangeArg<NoInfer<RangeElement<R>>> = never,
+>(
+  a: Expr<R, L>,
+  b?: X,
+): Result<Nullable<R | ArgType<X>, Range.Range<RangeElement<R>>>, L | ArgTables<X>> => {
+  const info = rangeInfo(a, "rangeMerge");
+  return rangeValued(
+    call("range_merge", b === undefined ? [a.node] : [a.node, rangeOperand(info, b)]),
+    Schema.NullOr(Range.rangeCodec(info.base)),
+  );
+};
+
+/**
+ * A range from its bounds: `int4range(lower, upper, '[)')`. A `null` bound
+ * is unbounded.
+ *
+ *     Postgres.range("daterange", bookings.from, bookings.until, "[]")
+ */
+export const range = <
+  const T extends Range.RangeType,
+  const Lo extends Arg<Range.ElementOf<T>> | null,
+  const Hi extends Arg<Range.ElementOf<T>> | null,
+>(
+  type: T,
+  lower: Lo,
+  upper: Hi,
+  bounds: Range.Bounds = "[)",
+): Result<Range.Range<Range.ElementOf<T>>, ArgTables<Lo> | ArgTables<Hi>> => {
+  const element = Range.elementCodec(type);
+  const info = Range.infoOf(Range.rangeCodec(type))!;
+  const bound = (x: unknown): Node =>
+    x === null
+      ? raw(`CAST(NULL AS ${info.element})`)
+      : isExpr(x)
+        ? x.node
+        : raw("CAST(", param(x, element), ` AS ${info.element})`);
+  return rangeValued(
+    call(type, [bound(lower), bound(upper), param(bounds, Schema.String)]),
+    Range.rangeCodec(type),
+  );
+};

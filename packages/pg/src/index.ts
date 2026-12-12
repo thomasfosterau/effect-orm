@@ -19,6 +19,7 @@ export * as Pgvectorscale from "./Pgvectorscale.ts";
 export * as Plpgsql from "./Plpgsql.ts";
 export * as Postgis from "./Postgis.ts";
 export * as Postgres from "./Postgres.ts";
+export * as Range from "./Range.ts";
 export * as Roaringbitmap from "./Roaringbitmap.ts";
 export * as Role from "./Role.ts";
 export * as Search from "./Search.ts";

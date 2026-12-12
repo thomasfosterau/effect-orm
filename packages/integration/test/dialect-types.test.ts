@@ -178,4 +178,35 @@ export const dialectTypeTests = () => {
     // @ts-expect-error arrays are Postgres only
     lite.select().from(liteDocs).where(one);
   });
+
+  check("Postgres ranges: typed by the element", () => {
+    const { Postgres, Range } = Pg;
+    const spans = Table.make("spans", {
+      seats: Pg.Column.int4range(),
+      during: Pg.Column.tstzrange().nullable(),
+      slots: Pg.Column.int4multirange(),
+    });
+    expectTypeOf(Postgres.rangeLower(spans.seats)).toEqualTypeOf<
+      Expr<number | null, "spans" | PostgresOnly>
+    >();
+    expectTypeOf(Postgres.rangeContains(spans.seats, 3)).toEqualTypeOf<
+      Expr<boolean, "spans" | PostgresOnly>
+    >();
+    expectTypeOf(Postgres.rangeIsEmpty(spans.during)).toEqualTypeOf<
+      Expr<boolean | null, "spans" | PostgresOnly>
+    >();
+    Postgres.rangeOverlaps(spans.seats, Range.make(1, 2));
+    Postgres.rangeContains(spans.slots, Range.make(1, 2));
+    Postgres.rangeOverlaps(spans.seats, spans.slots);
+    // @ts-expect-error the element is a number, not text
+    Postgres.rangeContains(spans.seats, "3");
+    // @ts-expect-error a range of instants, not numbers
+    Postgres.rangeOverlaps(spans.seats, spans.during);
+    // @ts-expect-error not a range
+    Postgres.rangeLower(pgDocs.title);
+    // @ts-expect-error a daterange's bounds are dates (text), not numbers
+    Postgres.range("daterange", 1, 2);
+    // @ts-expect-error not a bounds spec
+    Range.make(1, 2, "[[");
+  });
 };
