@@ -12,8 +12,13 @@ import type * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import {
+  aggregate,
+  type AggregateOrder,
+  aggregateOrder,
   type AnyCodec,
   type Expr,
+  type FilterableAggregate,
+  filterableAggregate,
   isExpr,
   make,
   type Node,
@@ -22,6 +27,7 @@ import {
   SqlBoolean,
   SqlInt,
   SqlNumber,
+  type Windowable,
 } from "@thomasfosterau/effect-orm/Expr";
 import type { Arg, Nullable } from "@thomasfosterau/effect-orm/Functions";
 
@@ -301,3 +307,41 @@ export const random = (): Result<number, never> => make(raw("random()"), SqlNumb
 /** `pg_typeof(x)`: the type of a value, as its name. */
 export const pgTypeof = <T, L extends string>(x: Expr<T, L>): Result<string, L> =>
   make(raw("pg_typeof(", x.node, ")::text"), Schema.String);
+
+// ---------------------------------------------------------------------------
+// Aggregates
+// ---------------------------------------------------------------------------
+
+/**
+ * `array_agg(e)`: the group's values (NULLs included) as an array, or NULL
+ * over no rows. With `{ orderBy }` the array is in that order, and can't
+ * also be windowed. Elements must be types the driver parses itself, as for
+ * array columns.
+ */
+export function arrayAgg<T, L extends string, O extends string = never>(
+  e: Expr<T, L>,
+  options: AggregateOrder<O>,
+): NoInfer<FilterableAggregate<ReadonlyArray<T> | null, L | O | PostgresOnly>>;
+export function arrayAgg<T, L extends string>(
+  e: Expr<T, L>,
+): Windowable<ReadonlyArray<T> | null, L | PostgresOnly>;
+export function arrayAgg(
+  e: Expr<unknown, string>,
+  options?: AggregateOrder<string>,
+): Windowable<unknown, string> | FilterableAggregate<unknown, string> {
+  const call = raw("array_agg(", e.node, ...aggregateOrder(options), ")");
+  const schema = Schema.NullOr(Schema.Array(e.schema));
+  return options ? filterableAggregate(call, schema) : aggregate(call, schema);
+}
+
+/** `bool_and(p)`: whether `p` holds on every row (NULLs skipped), or NULL over none. */
+export const boolAnd = <L extends string>(
+  p: Expr<boolean | null, L>,
+): Windowable<boolean | null, L | PostgresOnly> =>
+  aggregate(raw("bool_and(", p.node, ")"), Schema.NullOr(SqlBoolean));
+
+/** `bool_or(p)`: whether `p` holds on some row (NULLs skipped), or NULL over none. */
+export const boolOr = <L extends string>(
+  p: Expr<boolean | null, L>,
+): Windowable<boolean | null, L | PostgresOnly> =>
+  aggregate(raw("bool_or(", p.node, ")"), Schema.NullOr(SqlBoolean));

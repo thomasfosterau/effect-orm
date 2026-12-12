@@ -65,6 +65,7 @@ export {
   or,
   scalar,
   sql,
+  stringAgg,
   sum,
   sumDistinct,
 } from "./Expr.ts";
@@ -112,6 +113,8 @@ export {
   rowNumber,
 } from "./Window.ts";
 export type {
+  AggregateOrder,
+  FilterableAggregate,
   Frame,
   FrameBound,
   FrameValueWindowFunction,

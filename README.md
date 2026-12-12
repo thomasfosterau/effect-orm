@@ -745,7 +745,21 @@ db.select({
   .orderBy(asc(users.age, { nulls: "last" }));
 ```
 
-`sumDistinct` and `avgDistinct` join `countDistinct`. `greatest` and `least` ignore NULLs, as Postgres does, on SQLite too, where the scalar `max`/`min` would return NULL.
+`sumDistinct` and `avgDistinct` join `countDistinct`. Any aggregate takes `.filter(predicate)` (`FILTER (WHERE ...)`), and `stringAgg` joins a group's strings, in the order given (`string_agg` on both dialects):
+
+```ts
+db.select({
+  author: posts.authorId,
+  published: count().filter(eq(posts.status, "published")),
+  titles: stringAgg(posts.title, ", ", { orderBy: [asc(posts.title)] }), // string | null
+})
+  .from(posts)
+  .groupBy(posts.authorId);
+```
+
+An ordered or DISTINCT aggregate can't also be a window function, so it has no `.over`. `Pg.Postgres` adds `arrayAgg` (ordered too), `boolAnd` and `boolOr`.
+
+`greatest` and `least` ignore NULLs, as Postgres does, on SQLite too, where the scalar `max`/`min` would return NULL.
 
 ## SQL functions
 
@@ -773,7 +787,7 @@ db.select({ day: Postgres.dateTrunc("day", events.at), n: count() })
   .groupBy(Postgres.dateTrunc("day", events.at));
 // also initcap, lpad/rpad, repeat, reverse, splitPart, regexpReplace, concatWs, md5,
 // matches (~, ~*), ilike, startsWith, extract, toChar, toTimestamp, clockTimestamp,
-// genRandomUuid, random, pgTypeof
+// genRandomUuid, random, pgTypeof; aggregates arrayAgg, boolAnd, boolOr
 
 const { Sqlite: Lite } = Sqlite;
 db.select({ month: Lite.strftime("%Y-%m", events.at), next: Lite.date(events.at, "+1 day") }).from(
