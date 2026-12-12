@@ -375,6 +375,60 @@ export const numeric = (precision?: number, scale?: number) =>
 // what each driver returns (SQLite's 0/1 booleans, bigint integers) still
 // decodes.
 
+/**
+ * What a schema's annotations may say of its column, for `fromSchema`:
+ *
+ *     Schema.String.annotate({ sqlColumn: { name: "display_name", type: "citext" } })
+ *
+ * `name` is the column's SQL name (`.named(...)`); `type` its SQL type, the
+ * field still its codec. Neither changes a type, so keys, defaults and
+ * references stay in `fromSchema`'s overrides.
+ */
+export interface ColumnAnnotation {
+  readonly name?: string | undefined;
+  readonly type?: string | undefined;
+}
+
+/**
+ * What a struct's or class's annotations may say of its table, for
+ * `Table.fromSchema` and `Table.fromModel`: `naming` names the columns of
+ * fields with no `sqlColumn.name` (and no `.named(...)` override).
+ *
+ *     class User extends Schema.Class<User>("User")({ ... }, { sqlTable: { naming: "snake_case" } }) {}
+ */
+export interface TableAnnotation {
+  readonly naming?: "snake_case" | ((key: string) => string) | undefined;
+}
+
+declare module "effect/Schema" {
+  namespace Annotations {
+    interface Annotations {
+      readonly sqlColumn?: ColumnAnnotation | undefined;
+      readonly sqlTable?: TableAnnotation | undefined;
+    }
+  }
+}
+
+/**
+ * An annotation of a schema, wherever on it: its own annotations, then its
+ * checks' (an `.annotate(...)` after `.check(...)` lands on the last check).
+ */
+export const annotation = <A>(ast: SchemaAST.AST, key: string): A | undefined => {
+  let found: A | undefined;
+  for (const annotations of [ast.annotations, ...(ast.checks ?? []).map((c) => c.annotations)]) {
+    const value = annotations?.[key] as A | undefined;
+    if (value !== undefined) found = value;
+  }
+  return found;
+};
+
+/** `snake_case` for a camelCase key: `createdAt` -> `created_at`, `userID` -> `user_id`. */
+export const snakeCase = (key: string): string =>
+  key
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .replace(/([A-Z])([A-Z][a-z])/g, "$1_$2")
+    .toLowerCase();
+
 /** Where a column inferred from a schema is stored: any dialect, or one. */
 export type Target = "portable" | Dialect.Name;
 
@@ -515,6 +569,17 @@ const describe = (ast: SchemaAST.AST): string => {
   return ids[0] ?? ast._tag;
 };
 
+const withAnnotation = (
+  builder: AnyColumnBuilder,
+  annotated: ColumnAnnotation,
+): AnyColumnBuilder => {
+  const typed =
+    annotated.type === undefined
+      ? builder
+      : new ColumnBuilder(builder.schema, { ...builder.config, sqlType: annotated.type });
+  return annotated.name === undefined ? typed : typed.named(annotated.name);
+};
+
 /**
  * A column from an Effect Schema field, its SQL type picked from what the
  * field encodes to:
@@ -532,7 +597,8 @@ const describe = (ast: SchemaAST.AST): string => {
  * The column decodes to the field's type, so `Schema.DateTimeUtcFromString`
  * is a `text` column read as a `DateTime.Utc`. `Pg.Column.fromSchema` and
  * `Sqlite.Column.fromSchema` store more (JSON documents, bytes); anything
- * else throws, and the type is `Unsupported`.
+ * else throws, and the type is `Unsupported`. A `sqlColumn` annotation on
+ * the field sets the column's name or SQL type (see `ColumnAnnotation`).
  *
  *     Column.fromSchema(Schema.String.check(Schema.isMaxLength(80))) // varchar(80)
  */
@@ -565,7 +631,12 @@ export const fromSchemaWith = (
     ast = SchemaAST.toEncoded(inner.ast);
     nullable = true;
   }
-  const column = rule?.(inner, ast) ?? portable(inner, ast);
+  const annotated = {
+    ...annotation<ColumnAnnotation>(inner.ast, "sqlColumn"),
+    ...(inner === field ? {} : annotation<ColumnAnnotation>(field.ast, "sqlColumn")),
+  };
+  const inferred = rule?.(inner, ast) ?? portable(inner, ast);
+  const column = inferred === undefined ? undefined : withAnnotation(inferred, annotated);
   if (column === undefined)
     throw new Error(
       `Column.fromSchema${where}: no ${target === "portable" ? "portable " : `${target} `}column for ${describe(ast)}; give the field an override`,

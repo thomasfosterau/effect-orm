@@ -232,3 +232,14 @@ describe("README fromModel example", () => {
     }>();
   });
 });
+
+describe("sqlColumn and sqlTable annotations", () => {
+  it("are typed on every schema", () => {
+    Schema.String.annotate({ sqlColumn: { name: "display_name", type: "citext" } });
+    Schema.Struct({ a: Schema.String }).annotate({ sqlTable: { naming: "snake_case" } });
+    // @ts-expect-error a misspelt key
+    Schema.String.annotate({ sqlColumn: { nme: "display_name" } });
+    // @ts-expect-error only snake_case, or a function
+    Schema.Struct({ a: Schema.String }).annotate({ sqlTable: { naming: "kebab" } });
+  });
+});
