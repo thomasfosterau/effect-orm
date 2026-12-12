@@ -1,5 +1,25 @@
 # @thomasfosterau/effect-orm-pg
 
+## 0.3.0
+
+### Minor Changes
+
+- cd84ca3: Collations: `.collate(name)` on columns (both dialects, changed in place on Postgres), a flat `collate(expr, name)` for `COLLATE` in expressions, and `Pg.Collation.make` / `Collation.copy` (and `PgSchema.collation`) for `CREATE COLLATION`.
+- 08d8278: More column types. Postgres: `interval` (as an `Interval`, or a `Duration` with `{ mode: "duration" }`), `time`, `timetz`, `localTimestamp`, `char`, `inet`, `cidr`, `macaddr`, `macaddr8`, `money` (`BigDecimal`), `bit`, `varbit`, `xml`, and the geometric types `point`, `line`, `lseg`, `box`, `path`, `polygon` and `circle` (new `Interval` and `Geometric` modules). SQLite: `blob` (`Uint8Array`).
+- 4f57152: Postgres arrays as values: `Postgres.array(...)` (`ARRAY[...]`), `Postgres.at` (subscripts) and `Postgres.slice`, and `arrayLength`, `cardinality`, `arrayPosition`, `arrayAppend`, `arrayPrepend`, `arrayCat`, `arrayRemove` and `arrayToString`, typed by the array's element type.
+- 1b9a679: Postgres range and multirange types: `Column.int4range()`, `int8range`, `numrange`, `daterange`, `tsrange`, `tstzrange` and their multiranges decode to typed `Range<T>` values (`Range.make`, `Range.empty`), and `Postgres.rangeContains`, `rangeContainedBy`, `rangeOverlaps`, `rangeAdjacent`, `rangeBefore`, `rangeAfter`, `rangeUnion`, `rangeIntersection`, `rangeDifference`, `rangeLower`, `rangeUpper`, `rangeIsEmpty` (and the other bound flags), `rangeMerge` and `range(...)` are typed by the element type.
+- aa83ff8: `MigrationFiles.applyFolder(out)` runs a migration folder against a fresh database, for test databases. effect-orm-pg's new `Testing` module runs a test in a transaction that always rolls back (`rolledBack`, retrying connect failures), checks a failing write inside a savepoint (`attempt`), and tells a connect failure from a test's own error (`isRetryableConnectFailure`).
+- 92e7802: Row-level security: `Table.rowLevelSecurity(table, { force })` and `Policy.make(name, table, { as, for, to, using, withCheck })`, with conditions typed to the table's own columns, migrated in place (`ALTER POLICY`, `ENABLE`/`FORCE ROW LEVEL SECURITY`). `Postgres.currentSetting`, `setConfig`, `currentUser` and `sessionUser`.
+- 389a9c5: Postgres sequences and identity columns: `Pg.Sequence.make` (and `PgSchema.sequence`), migrated in place; `Sequence.nextvalDefault(seq)` for column defaults, and `defaultSql(sql, { dependsOn })` for any default that needs a schema object; `Postgres.nextval`, `currval`, `setval` and `lastval`; `.identity({ always, start, increment, ... })` for `GENERATED ALWAYS | BY DEFAULT AS IDENTITY`, which the migrator adds, drops and alters in place (it used to refuse identity changes). Drizzle Kit comparisons now tell `ALWAYS` from `BY DEFAULT`.
+- 0ee5dfd: `VersionTree` takes fact-scoped levels (`kind: "fact-scoped"`): each of the level's columns lives in a `${level}_${column}` fact table keyed `(id, version)`, the views LEFT JOIN them, and `VersionChain` writes a fact only at the versions that hold a value and reads its absence as `NULL`. A level's `refinable` hook puts `ON UPDATE CASCADE` on the `(id, type)` foreign keys of it and every level below it, so a node's `type` can move to a leaf further down its path.
+
+### Patch Changes
+
+- Updated dependencies [cd84ca3]
+- Updated dependencies [aa83ff8]
+- Updated dependencies [389a9c5]
+  - @thomasfosterau/effect-orm@0.3.0
+
 ## 0.2.0
 
 ### Minor Changes
