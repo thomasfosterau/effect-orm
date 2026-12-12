@@ -1,0 +1,168 @@
+import { PgliteClient } from "@effect/sql-pglite";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import { describe, expect, it } from "vite-plus/test";
+import { Client, Database } from "@thomasfosterau/effect-orm";
+import { Column, Migrator, PgSchema, VersionChain, VersionTree } from "../src/index.ts";
+
+const catalogue = PgSchema.make("catalogue");
+const tree = VersionTree.define({
+  work: { columns: { title: Column.text() } },
+  book: {
+    parent: "work",
+    leaf: { pages: Column.integer().nullable() },
+    keyed: { name: "locale", columns: { blurb: Column.text().nullable() } },
+  },
+  film: { parent: "work", leaf: { minutes: Column.integer().nullable() } },
+});
+const tables = VersionTree.tables(tree, {
+  schema: catalogue,
+  root: {
+    identityColumns: { slug: Column.text().nullable() },
+    versionColumns: { proposedBy: Column.text().nullable().named("proposed_by") },
+    pointers: ["live"],
+  },
+});
+const views = VersionTree.views(tree, tables, { schema: catalogue, pointers: { live: ["book"] } });
+const app = Database.make("app", catalogue, VersionTree.group(tables, views));
+
+class Db extends Client.Service<Db>()("test/Db", [app]) {}
+const chain = VersionChain.make({ tree, tables, client: Db });
+
+const run = <A, E>(effect: Effect.Effect<A, E, Db>) =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      yield* Migrator.apply(app);
+      return yield* effect;
+    }).pipe(Effect.provide(Db.layerFromEnv.pipe(Layer.provideMerge(PgliteClient.layer())))),
+  );
+
+describe("VersionChain", () => {
+  it("creates, appends, reads back and keeps its history", () =>
+    run(
+      Effect.gen(function* () {
+        const { id, version } = yield* chain.book.create({
+          state: { title: "Dune", pages: 412 },
+          keyed: { fr: { blurb: "Épice" } },
+          identity: { slug: "dune" },
+          actor: "ada",
+        });
+        expect(version).toBe(0n);
+        const next = yield* chain.book.update({
+          id,
+          patch: { pages: 896 },
+          keyed: { en: { blurb: "Spice" }, fr: null },
+          actor: "ada",
+          root: { proposedBy: "bea" },
+          expectedVersion: 0n,
+        });
+        expect(next.version).toBe(1n);
+
+        const head = yield* chain.book.load(id);
+        expect(
+          Option.map(head, ({ version, action, state, keyed }) => ({
+            version,
+            action,
+            state,
+            keyed,
+          })),
+        ).toEqual(
+          Option.some({
+            version: 1n,
+            action: "update",
+            state: { title: "Dune", pages: 896 },
+            keyed: { en: { blurb: "Spice" } },
+          }),
+        );
+        const v0 = yield* chain.book.getVersion(id, 0n);
+        expect(v0.state).toEqual({ title: "Dune", pages: 412 });
+        expect(v0.keyed).toEqual({ fr: { blurb: "Épice" } });
+        expect(DateTime.isDateTime(v0.timestamp)).toBe(true);
+
+        const stale = yield* Effect.flip(
+          chain.book.update({ id, patch: { pages: 1 }, actor: undefined, expectedVersion: 0n }),
+        );
+        expect(stale).toEqual(
+          new VersionChain.StaleVersion({ type: "book", id, expected: 0n, current: 1n }),
+        );
+
+        const deleted = yield* chain.book.delete(id, { actor: "ada" });
+        expect(deleted).toEqual({ id, version: 2n, alreadyDeleted: false });
+        expect(yield* chain.book.delete(id, { actor: "ada" })).toEqual({
+          id,
+          version: 2n,
+          alreadyDeleted: true,
+        });
+        expect(yield* Effect.flip(chain.book.update({ id, patch: {}, actor: undefined }))).toEqual(
+          new VersionChain.NodeNotFound({ type: "book", id }),
+        );
+        const restored = yield* chain.book.restoreVersion(id, 0n, { actor: "ada" });
+        expect(restored.version).toBe(3n);
+        expect((yield* chain.book.getVersion(id, 3n)).state).toEqual({ title: "Dune", pages: 412 });
+
+        const history = yield* chain.book.history(id);
+        expect(history.map(({ version, action }) => [version, action])).toEqual([
+          [0n, "create"],
+          [1n, "update"],
+          [2n, "delete"],
+          [3n, "update"],
+        ]);
+        expect(yield* chain.book.history(id, 2)).toHaveLength(2);
+
+        // Another leaf's chain sees none of it.
+        expect(yield* chain.film.head(id)).toEqual(Option.none());
+        expect(yield* Effect.flip(chain.film.history(id))).toEqual(
+          new VersionChain.NodeNotFound({ type: "film", id }),
+        );
+        expect(yield* chain.book.head("not-a-uuid")).toEqual(Option.none());
+      }),
+    ));
+
+  it("refuses a taken id, keeps the caller's transaction usable, and moves pointers", () =>
+    run(
+      Effect.gen(function* () {
+        const db = yield* Db;
+        const id = "6d4a8a5c-0b0e-4f5a-9b67-1f6f0f0c1d2e";
+        yield* db.transaction(
+          Effect.gen(function* () {
+            yield* chain.film.create({
+              id,
+              state: { title: "Alien", minutes: 117 },
+              actor: undefined,
+            });
+            const again = yield* Effect.flip(
+              chain.book.create({ id, state: { title: "Alien" }, actor: undefined }),
+            );
+            expect(again).toEqual(new VersionChain.NodeAlreadyExists({ type: "book", id }));
+            // The failed create rolled back to its savepoint: the transaction goes on.
+            yield* chain.film.update({ id, patch: { minutes: 116 }, actor: undefined });
+          }),
+        );
+        expect(Option.map(yield* chain.film.head(id), (e) => e.version)).toEqual(Option.some(1n));
+
+        const book = yield* chain.book.create({ state: { title: "Dune" }, actor: undefined });
+        yield* chain.book.setPointer({
+          pointer: "live",
+          id: book.id,
+          version: Option.some(0n),
+          actor: "ada",
+        });
+        const live = yield* db
+          .select({ id: views.pointers.live.leaves.book.id })
+          .from(views.pointers.live.leaves.book);
+        expect(live).toEqual([{ id: book.id }]);
+        expect(
+          yield* Effect.flip(
+            chain.book.setPointer({
+              pointer: "live",
+              id: book.id,
+              version: Option.some(5n),
+              actor: undefined,
+            }),
+          ),
+        ).toEqual(new VersionChain.VersionNotFound({ type: "book", id: book.id, version: 5n }));
+      }),
+    ));
+});
