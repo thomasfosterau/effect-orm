@@ -757,6 +757,41 @@ Table.Insert<typeof users>; // id, bio and joinedAt optional
 
 Overrides are typed: one must keep the field's type (`Column.integer()` for a string field is a type error), and a field with no portable column (an array, a `Date`, an optional key) is a type error until it has one. `Pg.Table.fromSchema` also stores UUID strings (`isUUID`) as `uuid`, `Date`s as `timestamptz`, `Uint8Array`s as `bytea`, and arrays, structs and classes as `jsonb`; `Sqlite.Table.fromSchema` stores bytes as `BLOB` and documents as JSON text. `Column.fromSchema(field)` (and the dialect versions) make one column. Foreign keys go in the overrides (`(c) => c.references(() => users.id)`), so relations stay typed.
 
+Annotations name and type columns without changing any types. A field's `sqlColumn` sets its SQL name or type, and a struct's or class's `sqlTable.naming` names the other columns. `.named(...)` in an override still wins:
+
+```ts
+class Profile extends Schema.Class<Profile>("Profile")(
+  {
+    profileId: Schema.Int, // profile_id
+    displayName: Schema.String.annotate({ sqlColumn: { name: "shown_as" } }),
+    homePage: Schema.String.annotate({ sqlColumn: { type: "varchar(2048)" } }),
+  },
+  { sqlTable: { naming: "snake_case" } }, // or (key) => ...
+) {}
+```
+
+Keys, defaults and foreign keys stay in the overrides, where the types see them. With snake_case names, `SqlModel` (which uses the field names) needs the client's name transforms.
+
+### From `Model.Class`
+
+`Table.fromModel` does the same for an `effect/schema` `Model.Class`, over its `select` fields, and reads what the variants say about them. A `Model.GeneratedByDb` field needs an override saying how the database fills it, and is then optional on insert. A field whose `insert` variant has a constructor default (`Model.DateTimeInsert`, `Model.UuidV4Insert`) gets that default as the column's `defaultFn`. The same class keeps working with `SqlModel.makeRepository`:
+
+```ts
+class Article extends Model.Class<Article>("Article")({
+  id: Model.GeneratedByDb(Schema.Int),
+  title: Schema.String,
+  createdAt: Model.DateTimeInsert, // text, filled on insert
+}) {}
+
+const articles = Table.fromModel("articles", Article, {
+  id: (c) => c.primaryKey().autoIncrement(), // required: the database generates it
+});
+
+db.insert(articles).values({ title: "Hello" }); // id and createdAt filled
+```
+
+`Pg.Table.fromModel` and `Sqlite.Table.fromModel` store what their `fromSchema` stores. `Model.FieldOption` fields (an `Option` stored as `NULL`) aren't supported yet.
+
 ## Conditional and null expressions
 
 ```ts

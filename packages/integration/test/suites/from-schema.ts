@@ -6,11 +6,13 @@
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Model from "effect/schema/Model";
+import * as SqlModel from "effect/sql/SqlModel";
 import { describe, expect } from "vite-plus/test";
 import { Client, Column, Database, eq, Relation, Table } from "@thomasfosterau/effect-orm";
 import * as Pg from "@thomasfosterau/effect-orm-pg";
 import * as Sqlite from "@thomasfosterau/effect-orm-sqlite";
-import { type Env, type Harness, test as registerTest } from "../harness.ts";
+import { type Env, type Harness, rawQuery, test as registerTest } from "../harness.ts";
 
 class Member extends Schema.Class<Member>("Member")({
   id: Schema.Int,
@@ -124,6 +126,98 @@ export const fromSchema = (h: Harness) => {
           .pipe(Relation.load(db, { notes: notesOf }));
         expect(loaded?.notes.map((n) => n.body)).toEqual(["a", "b"]);
       }));
+  });
+
+  describe("tables from models", () => {
+    class Article extends Model.Class<Article>("Article")({
+      id: Model.GeneratedByDb(Schema.Int),
+      ref: Model.UuidV4Insert(Schema.String.pipe(Schema.brand("ArticleRef"))),
+      title: Schema.String,
+      secret: Model.Sensitive(Schema.String),
+      createdAt: Model.DateTimeInsert,
+    }) {}
+    const articles = Table.fromModel("articles", Article, {
+      id: (c) => c.primaryKey().autoIncrement(),
+    });
+    const modelApp = Database.make("app", { articles });
+
+    registerTest(h, "fills app defaults and leaves the database's to it", () =>
+      Effect.gen(function* () {
+        yield* h.migrator.apply(modelApp);
+        const db = yield* Client.make(modelApp);
+        const before = yield* DateTime.now;
+        yield* db.insert(articles).values({ title: "Hello", secret: "s" });
+        const [row] = yield* db.select().from(articles);
+        expect(row?.id).toBe(1);
+        expect(row?.ref).toMatch(/^[0-9a-f-]{36}$/);
+        expect(DateTime.isGreaterThanOrEqualTo(row!.createdAt, DateTime.removeTime(before))).toBe(
+          true,
+        );
+        expect(Table.getColumns(articles).createdAt.config.sqlType).toBe("text");
+      }),
+    );
+
+    // SqlModel decodes with the model's own schemas, so a driver's bigint
+    // integers (SafeIntegers) fail there; the table's columns decode them.
+    if (!h.safeIntegers)
+      registerTest(h, "the same class works with SqlModel.makeRepository", () =>
+        Effect.gen(function* () {
+          yield* h.migrator.apply(modelApp);
+          const db = yield* Client.make(modelApp);
+          const repo = yield* SqlModel.makeRepository(Article, {
+            tableName: "articles",
+            spanPrefix: "Article",
+            idColumn: "ref",
+          });
+          const inserted = yield* repo.insert(
+            Article.insert.make({ title: "Via SqlModel", secret: "s" }),
+          );
+          expect(inserted.id).toBe(1);
+          const [row] = yield* db
+            .select({ title: articles.title, ref: articles.ref })
+            .from(articles);
+          expect(row).toEqual({ title: "Via SqlModel", ref: inserted.ref });
+        }),
+      );
+  });
+
+  describe("tables from schemas: annotations", () => {
+    class Profile extends Schema.Class<Profile>("Profile")(
+      {
+        profileId: Schema.Int,
+        displayName: Schema.String.annotate({ sqlColumn: { name: "shown_as" } }),
+        homePage: Schema.NullOr(Schema.String.annotate({ sqlColumn: { type: "varchar(2048)" } })),
+        lastSeenAt: Schema.DateTimeUtc,
+      },
+      { sqlTable: { naming: "snake_case" } },
+    ) {}
+    const profiles = Table.fromSchema("profiles", Profile, {
+      profileId: (c) => c.primaryKey(),
+      lastSeenAt: (c) => c.named("seen"),
+    });
+    const annotatedApp = Database.make("app", { profiles });
+
+    registerTest(h, "names and types columns from annotations", () =>
+      Effect.gen(function* () {
+        const columns = Object.values(Table.getColumns(profiles)).map((c) => [
+          c.name,
+          c.config.sqlType,
+        ]);
+        expect(columns).toEqual([
+          ["profile_id", "integer"],
+          ["shown_as", "text"],
+          ["home_page", "varchar(2048)"],
+          ["seen", "timestamp with time zone"],
+        ]);
+        yield* h.migrator.apply(annotatedApp);
+        const db = yield* Client.make(annotatedApp);
+        const row = { profileId: 1, displayName: "Ada", homePage: null, lastSeenAt: at };
+        yield* db.insert(profiles).values(row);
+        expect(yield* db.select().from(profiles)).toEqual([row]);
+        const raw = yield* rawQuery("SELECT profile_id, shown_as, home_page, seen FROM profiles");
+        expect(raw).toHaveLength(1);
+      }),
+    );
   });
 
   if (h.dialect.name === "postgres")

@@ -43,6 +43,9 @@ export const fromSchema: Table.FromSchemaFn<"postgres"> = Table.fromSchemaWith(
   schemaRule,
 );
 
+/** `Table.fromModel`, for a table of Postgres, with `fromSchema`'s columns. */
+export const fromModel: Table.FromModelFn<"postgres"> = Table.fromModelWith("postgres", schemaRule);
+
 /**
  * Declare a table built elsewhere (e.g. from core columns) to be of Postgres,
  * so its queries accept Postgres's own syntax. The same table at run time.
