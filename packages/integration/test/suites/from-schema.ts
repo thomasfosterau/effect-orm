@@ -6,6 +6,8 @@
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Model from "effect/schema/Model";
+import * as SqlModel from "effect/sql/SqlModel";
 import { describe, expect } from "vite-plus/test";
 import { Client, Column, Database, eq, Relation, Table } from "@thomasfosterau/effect-orm";
 import * as Pg from "@thomasfosterau/effect-orm-pg";
@@ -124,6 +126,59 @@ export const fromSchema = (h: Harness) => {
           .pipe(Relation.load(db, { notes: notesOf }));
         expect(loaded?.notes.map((n) => n.body)).toEqual(["a", "b"]);
       }));
+  });
+
+  describe("tables from models", () => {
+    class Article extends Model.Class<Article>("Article")({
+      id: Model.GeneratedByDb(Schema.Int),
+      ref: Model.UuidV4Insert(Schema.String.pipe(Schema.brand("ArticleRef"))),
+      title: Schema.String,
+      secret: Model.Sensitive(Schema.String),
+      createdAt: Model.DateTimeInsert,
+    }) {}
+    const articles = Table.fromModel("articles", Article, {
+      id: (c) => c.primaryKey().autoIncrement(),
+    });
+    const modelApp = Database.make("app", { articles });
+
+    registerTest(h, "fills app defaults and leaves the database's to it", () =>
+      Effect.gen(function* () {
+        yield* h.migrator.apply(modelApp);
+        const db = yield* Client.make(modelApp);
+        const before = yield* DateTime.now;
+        yield* db.insert(articles).values({ title: "Hello", secret: "s" });
+        const [row] = yield* db.select().from(articles);
+        expect(row?.id).toBe(1);
+        expect(row?.ref).toMatch(/^[0-9a-f-]{36}$/);
+        expect(DateTime.isGreaterThanOrEqualTo(row!.createdAt, DateTime.removeTime(before))).toBe(
+          true,
+        );
+        expect(Table.getColumns(articles).createdAt.config.sqlType).toBe("text");
+      }),
+    );
+
+    // SqlModel decodes with the model's own schemas, so a driver's bigint
+    // integers (SafeIntegers) fail there; the table's columns decode them.
+    if (!h.safeIntegers)
+      registerTest(h, "the same class works with SqlModel.makeRepository", () =>
+        Effect.gen(function* () {
+          yield* h.migrator.apply(modelApp);
+          const db = yield* Client.make(modelApp);
+          const repo = yield* SqlModel.makeRepository(Article, {
+            tableName: "articles",
+            spanPrefix: "Article",
+            idColumn: "ref",
+          });
+          const inserted = yield* repo.insert(
+            Article.insert.make({ title: "Via SqlModel", secret: "s" }),
+          );
+          expect(inserted.id).toBe(1);
+          const [row] = yield* db
+            .select({ title: articles.title, ref: articles.ref })
+            .from(articles);
+          expect(row).toEqual({ title: "Via SqlModel", ref: inserted.ref });
+        }),
+      );
   });
 
   if (h.dialect.name === "postgres")

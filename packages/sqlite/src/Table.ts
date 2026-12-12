@@ -38,6 +38,9 @@ export const makeIn =
  */
 export const fromSchema: Table.FromSchemaFn<"sqlite"> = Table.fromSchemaWith("sqlite", schemaRule);
 
+/** `Table.fromModel`, for a table of SQLite, with `fromSchema`'s columns. */
+export const fromModel: Table.FromModelFn<"sqlite"> = Table.fromModelWith("sqlite", schemaRule);
+
 /**
  * Declare a table built elsewhere (e.g. from core columns) to be of SQLite,
  * so its queries accept SQLite's own syntax. The same table at run time.

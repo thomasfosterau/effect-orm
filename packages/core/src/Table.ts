@@ -11,8 +11,10 @@
  *     Table.Select<typeof users> // { readonly id: number; readonly name: string; readonly bio: string | null }
  *     Table.selectSchema(users)  // the same row, as an Effect Schema
  */
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as VariantSchema from "effect/schema/VariantSchema";
 import {
   type AnyColumnBuilder,
   type ColumnBuilder,
@@ -317,31 +319,90 @@ type FieldColumn<S, D extends Target> = S extends AnyCodec
   : Unsupported<D, S extends Schema.Top ? S["Encoded"] : unknown>;
 
 /**
+ * What a model says of its fields beyond their types (see `fromModel`):
+ * `app`, the keys the application fills on insert (a constructor default,
+ * like `Model.DateTimeInsert`); `db`, the keys the database generates
+ * (`Model.GeneratedByDb`). Plain schemas have neither.
+ */
+export interface FieldDefaults {
+  readonly app: PropertyKey;
+  readonly db: PropertyKey;
+}
+
+/** A plain schema's: no defaults. */
+export interface NoDefaults extends FieldDefaults {
+  readonly app: never;
+  readonly db: never;
+}
+
+type WithDefault<B> =
+  B extends ColumnBuilder<infer S, infer NN, any, infer PK, infer G, infer R>
+    ? ColumnBuilder<S, NN, true, PK, G, R>
+    : B;
+
+/** The column `fromSchema` makes of field `K`, before overrides. */
+type FieldKeyColumn<
+  F,
+  K extends keyof F,
+  D extends Target,
+  M extends FieldDefaults,
+> = K extends M["app"] ? WithDefault<FieldColumn<F[K], D>> : FieldColumn<F[K], D>;
+
+/** A column the database fills: one with a default, or a generated one. */
+export type GeneratedBuilder<S> = FieldBuilder<S> &
+  ({ readonly _HasDefault: true } | { readonly _Generated: true });
+
+type KeyBuilder<F, K extends keyof F, M extends FieldDefaults> = K extends M["db"]
+  ? GeneratedBuilder<F[K]>
+  : FieldBuilder<F[K]>;
+
+/**
  * How `fromSchema` makes one field's column instead: a builder of the same
  * type (`Column.timestamp()`), or a function of the column it would make
- * (`(c) => c.primaryKey()`).
+ * (`(c) => c.primaryKey()`). For a field the database generates
+ * (`Model.GeneratedByDb`), the column must say how: a default, an
+ * auto-increment or a generated column.
  */
-export type FieldOverride<S, D extends Target = "portable"> =
-  | FieldBuilder<S>
-  | ((column: FieldColumn<S, D>) => FieldBuilder<S>);
+export type FieldOverride<
+  F,
+  K extends keyof F,
+  D extends Target = "portable",
+  M extends FieldDefaults = NoDefaults,
+> = KeyBuilder<F, K, M> | ((column: FieldKeyColumn<F, K, D, M>) => KeyBuilder<F, K, M>);
 
 /** The fields `fromSchema` can't make a column of in `D`: each needs an override. */
 export type UnsupportedFields<F extends Schema.Struct.Fields, D extends Target> = {
   [K in keyof F]: FieldColumn<F[K], D> extends Unsupported<any, any> ? K : never;
 }[keyof F];
 
+/** The fields that need an override: unsupported ones, and those the database generates. */
+export type OverriddenFields<
+  F extends Schema.Struct.Fields,
+  D extends Target,
+  M extends FieldDefaults = NoDefaults,
+> = UnsupportedFields<F, D> | Extract<M["db"], keyof F>;
+
 /** Overrides for some fields, by key. */
-export type FieldOverrides<F extends Schema.Struct.Fields, D extends Target = "portable"> = {
-  readonly [K in keyof F]?: FieldOverride<F[K], D>;
+export type FieldOverrides<
+  F extends Schema.Struct.Fields,
+  D extends Target = "portable",
+  M extends FieldDefaults = NoDefaults,
+> = {
+  readonly [K in keyof F]?: FieldOverride<F, K, D, M>;
 };
 
 /** The column builders `fromSchema` makes of `F` with overrides `O`. */
-export type FieldBuilders<F extends Schema.Struct.Fields, O, D extends Target> = {
+export type FieldBuilders<
+  F extends Schema.Struct.Fields,
+  O,
+  D extends Target,
+  M extends FieldDefaults = NoDefaults,
+> = {
   readonly [K in keyof F]: K extends keyof O
     ? Exclude<O[K], undefined> extends (column: any) => infer R
       ? R
       : Exclude<O[K], undefined>
-    : FieldColumn<F[K], D>;
+    : FieldKeyColumn<F, K, D, M>;
 };
 
 type SchemaTable<TName extends string, B, D extends Target> = D extends Dialect.Name
@@ -369,15 +430,55 @@ type ConstraintBuilders<F extends Schema.Struct.Fields, D extends Target> = {
 
 type DialectAllowed<D extends Target> = D extends Dialect.Name ? Dialect.Allowed<D> : never;
 
-/** Overrides `fromSchema` must have: one for each field it can't make a column of. */
-export type RequiredOverrides<F extends Schema.Struct.Fields, D extends Target> = {
-  readonly [K in UnsupportedFields<F, D>]-?: FieldOverride<F[K], D>;
+/** Overrides `fromSchema` must have (see `OverriddenFields`). */
+export type RequiredOverrides<
+  F extends Schema.Struct.Fields,
+  D extends Target,
+  M extends FieldDefaults = NoDefaults,
+> = {
+  readonly [K in OverriddenFields<F, D, M>]-?: FieldOverride<F, K, D, M>;
 };
 
-/** What `fromSchema` says of a schema with unsupported fields and no overrides. */
+/** What `fromSchema` says of a schema with fields that need overrides and none given. */
 export interface NeedsOverrides<Keys> {
   readonly "fromSchema: these fields need an override": Keys;
 }
+
+/**
+ * The arguments after the schema. A conditional rest keeps the override
+ * callbacks' parameters typed: an intersection in the parameter's own type
+ * loses them.
+ */
+export type OverrideArgs<
+  TName extends string,
+  F extends Schema.Struct.Fields,
+  O,
+  D extends Target,
+  M extends FieldDefaults = NoDefaults,
+> = [OverriddenFields<F, D, M>] extends [never]
+  ? [overrides: O, constraints?: SchemaConstraints<TName, ConstraintBuilders<F, D>, D>]
+  : [
+      overrides: O & RequiredOverrides<F, D, M>,
+      constraints?: SchemaConstraints<TName, ConstraintBuilders<F, D>, D>,
+    ];
+
+/** With no overrides: nothing, or a type error naming the fields that need one. */
+export type NoOverrideArgs<
+  F extends Schema.Struct.Fields,
+  D extends Target,
+  M extends FieldDefaults = NoDefaults,
+> = [OverriddenFields<F, D, M>] extends [never]
+  ? []
+  : [overrides: NeedsOverrides<OverriddenFields<F, D, M>>];
+
+/** A table from a schema. */
+export type FromSchemaTable<
+  TName extends string,
+  F extends Schema.Struct.Fields,
+  O,
+  D extends Target,
+  M extends FieldDefaults = NoDefaults,
+> = SchemaTable<TName, FieldBuilders<F, O, D, M>, D>;
 
 /** `fromSchema`'s signature, for a target (portable, or a dialect). */
 export interface FromSchemaFn<D extends Target> {
@@ -388,46 +489,48 @@ export interface FromSchemaFn<D extends Target> {
   >(
     name: TName,
     schema: { readonly fields: F },
-    // A conditional rest keeps the override callbacks' parameters typed: an
-    // intersection in the parameter's own type loses them.
-    ...args: [UnsupportedFields<F, D>] extends [never]
-      ? [overrides: O, constraints?: SchemaConstraints<TName, ConstraintBuilders<F, D>, D>]
-      : [
-          overrides: O & RequiredOverrides<F, D>,
-          constraints?: SchemaConstraints<TName, ConstraintBuilders<F, D>, D>,
-        ]
-  ): SchemaTable<TName, FieldBuilders<F, O, D>, D>;
+    ...args: OverrideArgs<TName, F, O, D>
+  ): FromSchemaTable<TName, F, O, D>;
   <const TName extends string, const F extends Schema.Struct.Fields>(
     name: TName,
     schema: { readonly fields: F },
-    ...needs: [UnsupportedFields<F, D>] extends [never]
-      ? []
-      : [overrides: NeedsOverrides<UnsupportedFields<F, D>>]
-  ): SchemaTable<TName, FieldBuilders<F, {}, D>, D>;
+    ...needs: NoOverrideArgs<F, D>
+  ): FromSchemaTable<TName, F, {}, D>;
 }
+
+const fromFields = (
+  name: string,
+  fields: Schema.Struct.Fields,
+  args: ReadonlyArray<unknown>,
+  rule: SchemaRule | undefined,
+  target: Target,
+  adjust?: (key: string, column: AnyColumnBuilder, overridden: boolean) => AnyColumnBuilder,
+) => {
+  const [overrides, constraints] = args as [
+    Record<string, unknown> | undefined,
+    ((table: any) => ReadonlyArray<AnyConstraint>) | undefined,
+  ];
+  const builders: Record<string, AnyColumnBuilder> = {};
+  for (const [key, field] of Object.entries(fields)) {
+    const override = overrides?.[key];
+    if (override !== undefined && typeof override !== "function") {
+      builders[key] = override as AnyColumnBuilder;
+      continue;
+    }
+    const inferred = columnFromSchemaWith(field as AnyCodec, rule, target, key);
+    const column = adjust ? adjust(key, inferred, override !== undefined) : inferred;
+    builders[key] =
+      typeof override === "function"
+        ? (override as (c: AnyColumnBuilder) => AnyColumnBuilder)(column)
+        : column;
+  }
+  return build(name, name, builders, constraints) as any;
+};
 
 /** `fromSchema` for a target, trying `rule` first: for dialect packages. */
 export const fromSchemaWith = <D extends Target>(target: D, rule?: SchemaRule): FromSchemaFn<D> =>
-  ((name: string, schema: { readonly fields: Schema.Struct.Fields }, ...args: Array<any>) => {
-    const [overrides, constraints] = args as [
-      Record<string, unknown> | undefined,
-      ((table: any) => ReadonlyArray<AnyConstraint>) | undefined,
-    ];
-    const builders: Record<string, AnyColumnBuilder> = {};
-    for (const [key, field] of Object.entries(schema.fields)) {
-      const override = overrides?.[key];
-      if (override !== undefined && typeof override !== "function") {
-        builders[key] = override as AnyColumnBuilder;
-        continue;
-      }
-      const column = columnFromSchemaWith(field as AnyCodec, rule, target, key);
-      builders[key] =
-        typeof override === "function"
-          ? (override as (c: AnyColumnBuilder) => AnyColumnBuilder)(column)
-          : column;
-    }
-    return build(name, name, builders, constraints) as any;
-  }) as FromSchemaFn<D>;
+  ((name: string, schema: { readonly fields: Schema.Struct.Fields }, ...args: Array<unknown>) =>
+    fromFields(name, schema.fields, args, rule, target)) as FromSchemaFn<D>;
 
 /**
  * A table from an Effect Schema: a `Schema.Struct`, a `Schema.Class` or
@@ -451,6 +554,112 @@ export const fromSchemaWith = <D extends Target>(target: D, rule?: SchemaRule): 
  * `Sqlite.Table.fromSchema` store more. Constraints come last, as in `make`.
  */
 export const fromSchema: FromSchemaFn<"portable"> = fromSchemaWith("portable");
+
+// ---------------------------------------------------------------------------
+// Tables from Models
+// ---------------------------------------------------------------------------
+
+type HasAppDefault<C> = "insert" extends keyof C
+  ? C["insert"] extends { readonly "~type.constructor.default": "with-default" }
+    ? true
+    : false
+  : false;
+
+/**
+ * What a `Model`'s variants say of its fields (see `FieldDefaults`): a field
+ * whose `insert` variant has a constructor default is filled by the
+ * application; one with a `select` but no `insert` variant
+ * (`Model.GeneratedByDb`) by the database.
+ */
+export interface ModelDefaults<V> extends FieldDefaults {
+  readonly app: {
+    [K in keyof V]: V[K] extends VariantSchema.Field<infer C>
+      ? HasAppDefault<C> extends true
+        ? K
+        : never
+      : never;
+  }[keyof V];
+  readonly db: {
+    [K in keyof V]: V[K] extends VariantSchema.Field<infer C>
+      ? "select" extends keyof C
+        ? "insert" extends keyof C
+          ? never
+          : K
+        : never
+      : never;
+  }[keyof V];
+}
+
+/** A `Model.Class`: its `select` fields, and its variants. */
+export interface AnyModel<F extends Schema.Struct.Fields = Schema.Struct.Fields, V = unknown> {
+  readonly fields: F;
+  readonly [VariantSchema.TypeId]: V;
+}
+
+/** `fromModel`'s signature, for a target (portable, or a dialect). */
+export interface FromModelFn<D extends Target> {
+  <
+    const TName extends string,
+    const F extends Schema.Struct.Fields,
+    V,
+    const O extends FieldOverrides<F, D, ModelDefaults<V>>,
+  >(
+    name: TName,
+    model: AnyModel<F, V>,
+    ...args: OverrideArgs<TName, F, O, D, ModelDefaults<V>>
+  ): FromSchemaTable<TName, F, O, D, ModelDefaults<V>>;
+  <const TName extends string, const F extends Schema.Struct.Fields, V>(
+    name: TName,
+    model: AnyModel<F, V>,
+    ...needs: NoOverrideArgs<F, D, ModelDefaults<V>>
+  ): FromSchemaTable<TName, F, {}, D, ModelDefaults<V>>;
+}
+
+/** `fromModel` for a target, trying `rule` first: for dialect packages. */
+export const fromModelWith = <D extends Target>(target: D, rule?: SchemaRule): FromModelFn<D> =>
+  ((name: string, model: AnyModel, ...args: Array<unknown>) => {
+    const variants = model[VariantSchema.TypeId] as Record<string, unknown>;
+    return fromFields(name, model.fields, args, rule, target, (key, column, overridden) => {
+      const variant = variants[key];
+      if (!VariantSchema.isField(variant)) return column;
+      const insert = (variant.schemas as Record<string, Schema.Top | undefined>)["insert"];
+      if (insert === undefined) {
+        if (!overridden)
+          throw new Error(
+            `Table.fromModel: field ${JSON.stringify(key)} is generated by the database; override it with how (e.g. (c) => c.primaryKey().autoIncrement(), or .defaultSql(...))`,
+          );
+        return column;
+      }
+      const made = insert.ast.context?.constructorDefault as Effect.Effect<unknown> | undefined;
+      return made === undefined ? column : column.defaultFn(() => Effect.runSync(made));
+    });
+  }) as FromModelFn<D>;
+
+/**
+ * A table from an `effect/schema` `Model.Class`: `fromSchema` over its
+ * `select` fields, reading what its variants say of them:
+ *
+ *     class Post extends Model.Class<Post>("Post")({
+ *       id: Model.GeneratedByDb(Schema.Int),
+ *       title: Schema.String,
+ *       createdAt: Model.DateTimeInsertFromDate,
+ *     }) {}
+ *
+ *     const posts = Table.fromModel("posts", Post, {
+ *       id: (c) => c.primaryKey().autoIncrement(),
+ *     })
+ *
+ * - A field the database generates (`Model.GeneratedByDb`: no `insert`
+ *   variant) needs an override saying how, a default or an auto-increment,
+ *   and is then optional on insert.
+ * - A field whose `insert` variant has a constructor default
+ *   (`Model.DateTimeInsert`, `Model.UuidV4Insert`...) gets it as the
+ *   column's `defaultFn`, so it is optional on insert too.
+ * - Fields with no `select` variant have no column.
+ *
+ * The same class then works with `SqlModel.makeRepository`.
+ */
+export const fromModel: FromModelFn<"portable"> = fromModelWith("portable");
 
 /**
  * What a table needs from its database (e.g. `"postgis"`): what its
