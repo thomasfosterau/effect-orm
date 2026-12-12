@@ -979,7 +979,7 @@ const ranked = db
 db.select({ title: ranked.title }).from(ranked).where(eq(ranked.r, 1)); // top post per author
 ```
 
-Besides `innerJoin` and `leftJoin`, `rightJoin` keeps every row of the table it joins and makes the tables before it nullable, and `fullJoin` keeps unmatched rows of both sides. Postgres needs an equality condition for a full join. `crossJoin` takes no condition.
+Besides `innerJoin` and `leftJoin`, `rightJoin` keeps every row of the table it joins and makes the tables before it nullable, and `fullJoin` keeps unmatched rows of both sides. Postgres needs an equality condition for a full join. `crossJoin` takes no condition. In place of a predicate, a join takes `using("authorId", ...)` (`USING ("author_id")`: keys the joined table and a table before it both have, under the same SQL name) or `natural()` (`NATURAL ... JOIN`: every column name both sides share, so a column added later changes the join).
 
 Selects combine with `union`, `unionAll`, `intersect` and `except` (methods or functions, left to right, fields matched by name), and the result is a query and a subquery in turn. A correlated subquery in a join needs a lateral join (Postgres):
 

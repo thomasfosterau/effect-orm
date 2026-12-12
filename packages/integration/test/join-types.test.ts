@@ -5,7 +5,17 @@
  */
 import type * as Effect from "effect/Effect";
 import { describe, expectTypeOf, it } from "vite-plus/test";
-import { type Client, Column, count, Database, eq, max, Table } from "@thomasfosterau/effect-orm";
+import {
+  type Client,
+  Column,
+  count,
+  Database,
+  eq,
+  max,
+  natural,
+  Table,
+  using,
+} from "@thomasfosterau/effect-orm";
 
 const users = Table.make("users", {
   id: Column.integer().autoIncrement(),
@@ -95,5 +105,24 @@ export const joinTypeTests = () => {
       .from(users)
       // @ts-expect-error tags is not in this query
       .rightJoin(posts, eq(tags.postId, posts.id));
+  });
+
+  check("using(...) takes keys both sides have; natural() takes nothing", () => {
+    const q = db
+      .select({ name: users.name, title: posts.title })
+      .from(users)
+      .leftJoin(posts, using("id"));
+    expectTypeOf<Row<typeof q>>().toEqualTypeOf<{
+      readonly name: string;
+      readonly title: string | null;
+    }>();
+    db.select().from(users).innerJoin(posts, using("id")).fullJoin(tags, natural());
+    // @ts-expect-error tags has no authorId
+    db.select().from(posts).innerJoin(tags, using("authorId"));
+    // The tables before it are checked when the SQL is compiled, not here
+    // (checking them in the type costs every query; see joins.ts).
+    db.select().from(users).innerJoin(tags, using("postId"));
+    // @ts-expect-error using needs a key
+    db.select().from(users).innerJoin(posts, using());
   });
 };

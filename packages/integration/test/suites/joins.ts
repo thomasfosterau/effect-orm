@@ -4,7 +4,18 @@
  */
 import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";
-import { and, asc, count, desc, eq, gt, isNull, Table } from "@thomasfosterau/effect-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gt,
+  isNull,
+  natural,
+  Table,
+  using,
+} from "@thomasfosterau/effect-orm";
 import type { Harness } from "../harness.ts";
 import { fixture } from "../schema.ts";
 
@@ -260,6 +271,50 @@ export const joins = (h: Harness) => {
           { commentId: 2, postId: 1, userId: 3 },
           { commentId: 3, postId: 3, userId: 1 },
         ]);
+      }),
+    );
+
+    seeded("JOIN ... USING and NATURAL JOIN", (db, s) =>
+      Effect.gen(function* () {
+        // posts.author_id and comments.author_id: each post with the
+        // comments its author wrote.
+        const q = db
+          .select({ title: s.posts.title, body: s.comments.body })
+          .from(s.posts)
+          .innerJoin(s.comments, using("authorId"))
+          .orderBy(asc(s.posts.title));
+        expect(q.toSQL().sql).toContain(`INNER JOIN "comments" USING ("author_id")`);
+        expect(yield* q).toEqual([
+          { title: "Drizzle", body: "Welcome" },
+          { title: "Effect", body: "Welcome" },
+          { title: "Hello world", body: "Nice" },
+          { title: "Prisma", body: "+1" },
+          { title: "SQL", body: "Welcome" },
+        ]);
+        // NATURAL: every shared name (here, only authorId).
+        const mine = db
+          .select({ authorId: s.posts.authorId, title: s.posts.title })
+          .from(s.posts)
+          .as("mine");
+        const said = db
+          .select({ authorId: s.comments.authorId, body: s.comments.body })
+          .from(s.comments)
+          .where(eq(s.comments.body, "Nice"))
+          .as("said");
+        const n = db.select({ title: mine.title, body: said.body }).from(mine);
+        const natural_ = n.leftJoin(said, natural()).orderBy(asc(mine.title));
+        expect(natural_.toSQL().sql).toContain(`NATURAL LEFT JOIN (`);
+        const rows = yield* natural_;
+        expect(rows.find((r) => r.title === "Hello world")).toEqual({
+          title: "Hello world",
+          body: "Nice",
+        });
+        expect(rows.filter((r) => r.body === null)).toHaveLength(4);
+        // A key the tables before don't have: checked when compiled (the
+        // type checks only the joined table's keys).
+        expect(() =>
+          db.select().from(s.posts).innerJoin(s.comments, using("postId")).toSQL(),
+        ).toThrow(`no table before comments has a column postId`);
       }),
     );
   });

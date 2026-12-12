@@ -163,6 +163,58 @@ type JoinScope<TM extends TablesMap, T extends Table.AnyTable> = InScope<
   TM & { readonly [K in Table.Name<T>]: T }
 >;
 
+export interface JoinUsing<K extends string> {
+  readonly _tag: "JoinUsing";
+  readonly keys: ReadonlyArray<K>;
+}
+
+export interface NaturalJoin {
+  readonly _tag: "NaturalJoin";
+}
+
+/**
+ * `JOIN t USING (a, b)`, in place of a join's `on`: equal values of the
+ * columns with these keys, which the joined table and a table before it both
+ * have, under the same SQL name. `innerJoin(posts, using("authorId"))`. The
+ * type checks the joined table's keys; the tables before it are checked when
+ * the SQL is compiled.
+ */
+export const using = <const K extends string>(
+  ...keys: readonly [K, ...Array<K>]
+): JoinUsing<K> => ({ _tag: "JoinUsing", keys });
+
+/**
+ * `NATURAL JOIN`, in place of a join's `on`: equal values of every column
+ * name the two sides share. Beware: a column added to either table later
+ * changes the join.
+ */
+export const natural = (): NaturalJoin => ({ _tag: "NaturalJoin" });
+
+const joinCondition = (
+  condition: AnyExpr | JoinUsing<string> | NaturalJoin,
+): { on: Node | undefined; using?: ReadonlyArray<string>; natural?: boolean } =>
+  "_tag" in condition && condition._tag === "JoinUsing"
+    ? { on: undefined, using: condition.keys }
+    : "_tag" in condition && condition._tag === "NaturalJoin"
+      ? { on: undefined, natural: true }
+      : { on: (condition as AnyExpr).node };
+
+/** The SQL names of join `i`'s USING columns, checked against the tables before it. */
+const usingNames = (s: SelectState, i: number): ReadonlyArray<string> => {
+  const join = s.joins[i]!;
+  const joined = Table.meta(join.table);
+  const before = [s.from, ...s.joins.slice(0, i).map((j) => j.table)].map(Table.meta);
+  return join.using!.map((key) => {
+    const col = joined.columns[key];
+    if (!col) throw new Error(`using("${key}"): ${joined.name} has no such column`);
+    if (!before.some((m) => m.columns[key]?.name === col.name))
+      throw new Error(
+        `using("${key}"): no table before ${joined.name} has a column ${key} named "${col.name}"`,
+      );
+    return col.name;
+  });
+};
+
 /**
  * A requirement that can never be provided: a selected column belongs to a
  * table that is not in the query. Join the table to make it go away.
@@ -582,6 +634,10 @@ interface SelectState {
     readonly lateral: boolean;
     readonly table: Table.AnyTable;
     readonly on: Node | undefined;
+    /** `USING (...)`: the columns' keys, instead of `on`. */
+    readonly using?: ReadonlyArray<string> | undefined;
+    /** `NATURAL`: every column name both sides have. */
+    readonly natural?: boolean | undefined;
   }>;
   readonly where: ReadonlyArray<Node>;
   readonly groupBy: ReadonlyArray<Node>;
@@ -717,10 +773,17 @@ const selectAccess = (s: SelectState) =>
 
 const renderSelect = (c: Compiler, s: SelectState, plan: Plan): string => {
   let sql = `${renderWith(c, s)}SELECT ${renderDistinct(c, s.distinct)}${renderFields(c, plan, true)} FROM ${renderTable(c, s.from)}`;
-  for (const j of s.joins) {
+  s.joins.forEach((j, i) => {
     if (j.lateral) postgresOnly(c, "LATERAL joins");
-    sql += ` ${j.kind} JOIN ${j.lateral ? "LATERAL " : ""}${renderTable(c, j.table)}${j.on ? ` ON ${c.node(j.on)}` : ""}`;
-  }
+    const condition = j.using
+      ? ` USING (${usingNames(s, i)
+          .map((n) => c.quote(n))
+          .join(", ")})`
+      : j.on
+        ? ` ON ${c.node(j.on)}`
+        : "";
+    sql += ` ${j.natural ? "NATURAL " : ""}${j.kind} JOIN ${j.lateral ? "LATERAL " : ""}${renderTable(c, j.table)}${condition}`;
+  });
   if (s.where.length) sql += ` WHERE ${andAll(c, s.where)}`;
   if (s.groupBy.length) sql += ` GROUP BY ${s.groupBy.map((n) => c.node(n)).join(", ")}`;
   if (s.having.length) sql += ` HAVING ${andAll(c, s.having)}`;
@@ -1011,10 +1074,13 @@ export class SelectQuery<
 
   innerJoin<T extends Table.AnyTable>(
     table: T & JoinTarget<T, InScope<TM>, DB>,
-    on: Predicate<JoinScope<TM, T> | Outer>,
+    on:
+      | Predicate<JoinScope<TM, T> | Outer>
+      | JoinUsing<keyof Table.Columns<T> & string>
+      | NaturalJoin,
   ): SelectQuery<Sel, TM & { readonly [K in Table.Name<T>]: T }, Nullable, true, DB, Outer> {
     return this.with({
-      joins: [...this.state.joins, { kind: "INNER", lateral: false, table, on: on.node }],
+      joins: [...this.state.joins, { kind: "INNER", lateral: false, table, ...joinCondition(on) }],
     });
   }
 
@@ -1033,7 +1099,10 @@ export class SelectQuery<
   /** The joined table's columns become nullable in the result. */
   leftJoin<T extends Table.AnyTable>(
     table: T & JoinTarget<T, InScope<TM>, DB>,
-    on: Predicate<JoinScope<TM, T> | Outer>,
+    on:
+      | Predicate<JoinScope<TM, T> | Outer>
+      | JoinUsing<keyof Table.Columns<T> & string>
+      | NaturalJoin,
   ): SelectQuery<
     Sel,
     TM & { readonly [K in Table.Name<T>]: T },
@@ -1043,7 +1112,7 @@ export class SelectQuery<
     Outer
   > {
     return this.with({
-      joins: [...this.state.joins, { kind: "LEFT", lateral: false, table, on: on.node }],
+      joins: [...this.state.joins, { kind: "LEFT", lateral: false, table, ...joinCondition(on) }],
     });
   }
 
@@ -1053,7 +1122,10 @@ export class SelectQuery<
    */
   rightJoin<T extends Table.AnyTable>(
     table: T & JoinTarget<T, InScope<TM>, DB>,
-    on: Predicate<JoinScope<TM, T> | Outer>,
+    on:
+      | Predicate<JoinScope<TM, T> | Outer>
+      | JoinUsing<keyof Table.Columns<T> & string>
+      | NaturalJoin,
   ): SelectQuery<
     Sel,
     TM & { readonly [K in Table.Name<T>]: T },
@@ -1063,7 +1135,7 @@ export class SelectQuery<
     Outer
   > {
     return this.with({
-      joins: [...this.state.joins, { kind: "RIGHT", lateral: false, table, on: on.node }],
+      joins: [...this.state.joins, { kind: "RIGHT", lateral: false, table, ...joinCondition(on) }],
     });
   }
 
@@ -1073,7 +1145,10 @@ export class SelectQuery<
    */
   fullJoin<T extends Table.AnyTable>(
     table: T & JoinTarget<T, InScope<TM>, DB>,
-    on: Predicate<JoinScope<TM, T> | Outer>,
+    on:
+      | Predicate<JoinScope<TM, T> | Outer>
+      | JoinUsing<keyof Table.Columns<T> & string>
+      | NaturalJoin,
   ): SelectQuery<
     Sel,
     TM & { readonly [K in Table.Name<T>]: T },
@@ -1083,7 +1158,7 @@ export class SelectQuery<
     Outer
   > {
     return this.with({
-      joins: [...this.state.joins, { kind: "FULL", lateral: false, table, on: on.node }],
+      joins: [...this.state.joins, { kind: "FULL", lateral: false, table, ...joinCondition(on) }],
     });
   }
 
