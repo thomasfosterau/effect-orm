@@ -26,6 +26,7 @@ export * as Roaringbitmap from "./Roaringbitmap.ts";
 export * as Role from "./Role.ts";
 export * as Search from "./Search.ts";
 export * as Table from "./Table.ts";
+export * as Testing from "./Testing.ts";
 export * as Timescaledb from "./Timescaledb.ts";
 export * as Tin from "./Tin.ts";
 export * as Tinql from "./Tinql.ts";

@@ -23,7 +23,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import type * as SqlClient from "effect/sql/SqlClient";
+import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import type * as Database from "./Database.ts";
 import * as Migration from "./Migration.ts";
@@ -572,4 +572,53 @@ export const check = Effect.fn("effect-orm.check")(function* (options: GenerateO
   if (problems.length > 0) {
     return yield* new MigrationCheckError({ database: options.database, problems });
   }
+});
+
+/** A migration in a folder failed to apply. The failed migration was rolled back. */
+export class ApplyFolderError extends Data.TaggedError("ApplyFolderError")<{
+  readonly migration: string;
+  readonly cause: unknown;
+}> {
+  override get message() {
+    return `Migration ${this.migration} failed: ${this.cause instanceof Error ? this.cause.message : String(this.cause)}`;
+  }
+}
+
+/** The statements of each migration under `out`, oldest first. */
+export const readFolder = Effect.fn("effect-orm.readFolder")(function* (out: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const migrations: Array<{ readonly dir: string; readonly statements: ReadonlyArray<string> }> =
+    [];
+  for (const dir of yield* listMigrations(out)) {
+    const file = path.join(out, dir, "migration.sql");
+    if (!(yield* fs.exists(file))) continue;
+    const statements = (yield* fs.readFileString(file))
+      .split(statementBreakpoint)
+      .map((statement) => statement.trim())
+      .filter((statement) => statement.length > 0);
+    migrations.push({ dir, statements });
+  }
+  return migrations;
+});
+
+/**
+ * Run every migration under `out` against an empty database, oldest first,
+ * each in its own transaction. Records nothing, so it is for databases made
+ * for the run, such as a test database; deploys apply the folder with their
+ * own tool (Alchemy, drizzle-kit's `migrate`). Returns how many ran.
+ */
+export const applyFolder = Effect.fn("effect-orm.applyFolder")(function* (out: string) {
+  const sql = yield* SqlClient.SqlClient;
+  const migrations = yield* readFolder(out);
+  for (const migration of migrations) {
+    yield* sql
+      .withTransaction(
+        Effect.forEach(migration.statements, (statement) => sql.unsafe(statement), {
+          discard: true,
+        }),
+      )
+      .pipe(Effect.mapError((cause) => new ApplyFolderError({ migration: migration.dir, cause })));
+  }
+  return migrations.length;
 });

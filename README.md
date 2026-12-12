@@ -589,6 +589,10 @@ const db = yield * Postgres(app, hyperdrive.connectionString, { client: { prepar
 
 Two caveats of the file-based path. The migration history is Alchemy's table, not `_effect_orm_schema`, so pick one way to migrate each database. And on SQLite the files run without the migrator's `PRAGMA foreign_keys = OFF` wrapper, so a table rebuild of a table that other tables reference can fail; additive changes are fine.
 
+### Integration tests on Postgres
+
+`MigrationFiles.applyFolder(out)` runs every migration in a folder against a fresh database, so a test database is built by the same SQL a deploy runs, custom migrations included. It records nothing: use it only for databases made for the run. `@thomasfosterau/effect-orm-pg/Testing` runs a test in a transaction that always rolls back (`Testing.rolledBack(db)(effect)`, retrying only a failure to connect), and `Testing.attempt(db)(write)` checks a write that should fail inside a savepoint, without aborting the test's transaction. Give the test client a pool of one connection, so every query runs inside the test's transaction.
+
 ## PlanetScale
 
 `@thomasfosterau/effect-orm-planetscale` goes deeper into [PlanetScale Postgres](https://planetscale.com/docs/postgres) than a connection string: the roles you declare become the privileges of the credentials PlanetScale issues, branches are created and migrated from the declaration, reads reach replicas through the `Client`, and statements carry query tags for Insights. (Vitess/MySQL databases need a MySQL dialect effect-orm does not have yet.)
@@ -1309,7 +1313,7 @@ packages/core     @thomasfosterau/effect-orm: dialect-neutral, depends on effect
   src/Repository.ts   Repository.make: CRUD by primary key, transaction-aware
   src/Snapshot.ts     snapshots and diffs
   src/Migration.ts    the migration engine: ordering, dependents, state table
-  src/MigrationFiles.ts migration folders: generate, check, baseline, custom
+  src/MigrationFiles.ts migration folders: generate, check, baseline, custom, applyFolder
   src/Cli.ts          the effect-orm command and defineConfig
 packages/sqlite   @thomasfosterau/effect-orm-sqlite: SQLite columns, triggers, extensions and virtual tables, migrator, driver (@effect/sql-sqlite-node)
 packages/pg       @thomasfosterau/effect-orm-pg: Postgres columns, enum/domain types, functions, triggers, roles and grants, migrator
