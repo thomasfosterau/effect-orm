@@ -888,6 +888,11 @@ type NoNestedWindow<L extends string> = [Extract<L, WindowMarker>] extends [neve
   ? unknown
   : { readonly "A window function can't be used in a window's PARTITION BY or ORDER BY": never };
 
+/** Nor can an aggregate's FILTER or ORDER BY. */
+type NoWindowInAggregate<L extends string> = [Extract<L, WindowMarker>] extends [never]
+  ? unknown
+  : { readonly "A window function can't be used in an aggregate": never };
+
 /**
  * Applies a window: `.over({ partitionBy, orderBy, frame })`. The result is
  * `NoInfer`, so that inside `select({...})` the window's tables are inferred
@@ -916,9 +921,29 @@ export interface FrameValueOver<T, Tables extends string> {
   ): NoInfer<Expr<T | null, Tables | L | WindowMarker>>;
 }
 
-/** An aggregate that can also be a window function: `sum(x).over({ ... })`. */
+/**
+ * An aggregate that can also be a window function: `sum(x).over({ ... })`.
+ * `.filter(where)` aggregates only the rows matching `where`
+ * (`FILTER (WHERE ...)`), and can be windowed in turn.
+ */
 export interface Windowable<out T, out Tables extends string = never> extends Aggregate<T, Tables> {
   readonly over: Over<T, Tables>;
+  readonly filter: <P extends string = never>(
+    where: Predicate<P> & NoWindowInAggregate<P>,
+  ) => NoInfer<Windowable<T, Tables | P>>;
+}
+
+/**
+ * An aggregate that takes `.filter(where)` but no window: a DISTINCT or an
+ * ordered aggregate.
+ */
+export interface FilterableAggregate<out T, out Tables extends string = never> extends Aggregate<
+  T,
+  Tables
+> {
+  readonly filter: <P extends string = never>(
+    where: Predicate<P> & NoWindowInAggregate<P>,
+  ) => NoInfer<FilterableAggregate<T, Tables | P>>;
 }
 
 const frameBound = (b: FrameBound): string => {
@@ -997,20 +1022,55 @@ export const windowFunction = <T, Tables extends string>(
   }),
 });
 
-const aggregate = <T, Tables extends string>(
-  node: Node,
-  schema: AnyCodec,
-): Windowable<T, Tables> => ({
-  ...(make<T, Tables>(node, schema, false) as Aggregate<T, Tables>),
-  over: ((spec?: WindowSpec<string>) =>
-    make(overNode(node, spec), schema, false)) as unknown as Over<T, Tables>,
-});
+/** `call FILTER (WHERE a AND b ...)`, or `call` when there are no filters. */
+const filtered = (call: Node, filters: ReadonlyArray<Node>): Node =>
+  filters.length === 0
+    ? call
+    : raw(
+        call,
+        " FILTER (WHERE ",
+        ...filters.flatMap((f, i) => (i === 0 ? [f] : [" AND ", f])),
+        ")",
+      );
 
-/** A DISTINCT aggregate: neither dialect has it as a window function. */
-const distinctAggregate = <T, Tables extends string>(
-  node: Node,
+/**
+ * @internal An aggregate over `call`, decoded with `schema`: windowable,
+ * and filterable (filters AND together).
+ */
+export const aggregate = <T, Tables extends string>(
+  call: Node,
   schema: AnyCodec,
-): Aggregate<T, Tables> => make<T, Tables>(node, schema, false) as Aggregate<T, Tables>;
+  filters: ReadonlyArray<Node> = [],
+): Windowable<T, Tables> => {
+  const node = filtered(call, filters);
+  return {
+    ...(make<T, Tables>(node, schema, false) as Aggregate<T, Tables>),
+    over: ((spec?: WindowSpec<string>) =>
+      make(overNode(node, spec), schema, false)) as unknown as Over<T, Tables>,
+    filter: ((where: AnyExpr) =>
+      aggregate(call, schema, [...filters, where.node])) as unknown as Windowable<
+      T,
+      Tables
+    >["filter"],
+  };
+};
+
+/**
+ * @internal An aggregate that can't be a window function (DISTINCT, or
+ * with its own ORDER BY), but can be filtered.
+ */
+export const filterableAggregate = <T, Tables extends string>(
+  call: Node,
+  schema: AnyCodec,
+  filters: ReadonlyArray<Node> = [],
+): FilterableAggregate<T, Tables> => ({
+  ...(make<T, Tables>(filtered(call, filters), schema, false) as Aggregate<T, Tables>),
+  filter: ((where: AnyExpr) =>
+    filterableAggregate(call, schema, [...filters, where.node])) as unknown as FilterableAggregate<
+    T,
+    Tables
+  >["filter"],
+});
 
 export function count(): Windowable<number>;
 export function count<L extends string>(e: Expr<unknown, L>): Windowable<number, L>;
@@ -1018,8 +1078,10 @@ export function count(e?: AnyExpr): Windowable<number, string> {
   return aggregate(e ? raw("count(", e.node, ")") : raw("count(*)"), SqlNumber);
 }
 
-export const countDistinct = <L extends string>(e: Expr<unknown, L>): Aggregate<number, L> =>
-  distinctAggregate(raw("count(DISTINCT ", e.node, ")"), SqlNumber);
+export const countDistinct = <L extends string>(
+  e: Expr<unknown, L>,
+): FilterableAggregate<number, L> =>
+  filterableAggregate(raw("count(DISTINCT ", e.node, ")"), SqlNumber);
 
 /** `sum`, `avg`, `min`, `max` are `null` over an empty set. */
 export const sum = <L extends string>(e: Expr<number | null, L>): Windowable<number | null, L> =>
@@ -1032,12 +1094,59 @@ export const max = <T, L extends string>(e: Expr<T, L>): Windowable<T | null, L>
   aggregate(raw("max(", e.node, ")"), Schema.NullOr(e.schema));
 export const sumDistinct = <L extends string>(
   e: Expr<number | null, L>,
-): Aggregate<number | null, L> =>
-  distinctAggregate(raw("sum(DISTINCT ", e.node, ")"), Schema.NullOr(SqlNumber));
+): FilterableAggregate<number | null, L> =>
+  filterableAggregate(raw("sum(DISTINCT ", e.node, ")"), Schema.NullOr(SqlNumber));
 export const avgDistinct = <L extends string>(
   e: Expr<number | null, L>,
-): Aggregate<number | null, L> =>
-  distinctAggregate(raw("avg(DISTINCT ", e.node, ")"), Schema.NullOr(SqlNumber));
+): FilterableAggregate<number | null, L> =>
+  filterableAggregate(raw("avg(DISTINCT ", e.node, ")"), Schema.NullOr(SqlNumber));
+
+/** Options of an ordered aggregate: the order it reads its rows in. */
+export interface AggregateOrder<L extends string> {
+  readonly orderBy: ReadonlyArray<OrderTerm<L> | Expr<unknown, L>>;
+}
+
+/** @internal ` ORDER BY ...` inside an aggregate call. */
+export const aggregateOrder = (options: AggregateOrder<string> | undefined): Array<string | Node> =>
+  options?.orderBy.length
+    ? [
+        " ORDER BY ",
+        ...options.orderBy.flatMap((o, i) => (i === 0 ? [orderNode(o)] : [", ", orderNode(o)])),
+      ]
+    : [];
+
+/**
+ * `string_agg(e, separator)`: the group's non-null strings joined by
+ * `separator`, or NULL when there are none. With `{ orderBy }` the strings
+ * are joined in that order; such an aggregate can't also be windowed.
+ *
+ *     stringAgg(tags.name, ", ", { orderBy: [asc(tags.name)] })
+ */
+export function stringAgg<L extends string, O extends string = never>(
+  e: Expr<string | null, L>,
+  separator: string,
+  options: AggregateOrder<O> & NoWindowInAggregate<O>,
+): NoInfer<FilterableAggregate<string | null, L | O>>;
+export function stringAgg<L extends string>(
+  e: Expr<string | null, L>,
+  separator: string,
+): Windowable<string | null, L>;
+export function stringAgg(
+  e: AnyExpr,
+  separator: string,
+  options?: AggregateOrder<string>,
+): Windowable<string | null, string> | FilterableAggregate<string | null, string> {
+  const call = raw(
+    "string_agg(",
+    e.node,
+    ", ",
+    param(separator, Schema.String),
+    ...aggregateOrder(options),
+    ")",
+  );
+  const schema = Schema.NullOr(Schema.String);
+  return options ? filterableAggregate(call, schema) : aggregate(call, schema);
+}
 
 // ---------------------------------------------------------------------------
 // Ordering
