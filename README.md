@@ -1005,6 +1005,16 @@ db.select({ month: Lite.strftime("%Y-%m", events.at), next: Lite.date(events.at,
 // typeOf, unicode, randomblob, changes, totalChanges, lastInsertRowid, version
 ```
 
+## Nested selections and counts
+
+A selection nests: `select({ id: users.id, author: { name: users.name, post: { title: posts.title } } })` returns rows shaped the same way. A nested object is always an object; after an outer join its fields are nullable as they would be at the top level.
+
+`db.count(posts, eq(posts.authorId, 1))` counts rows. `countOf(table, where?)` is the same count as an expression (a scalar subquery), whose condition may read the query around it:
+
+```ts
+db.select({ name: users.name, posts: countOf(posts, eq(posts.authorId, users.id)) }).from(users);
+```
+
 ## Subqueries, raw SQL and row locks
 
 A query is also a subquery. A correlated one names the enclosing query's tables with `correlate`, and can't be run on its own:

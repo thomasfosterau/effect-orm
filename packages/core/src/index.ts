@@ -71,6 +71,7 @@ export {
   sumDistinct,
 } from "./Expr.ts";
 export {
+  countOf,
   except,
   exceptAll,
   excluded,

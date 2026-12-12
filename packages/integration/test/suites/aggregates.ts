@@ -8,6 +8,7 @@ import {
   avg,
   count,
   countDistinct,
+  countOf,
   desc,
   eq,
   gt,
@@ -40,6 +41,32 @@ export const aggregates = (h: Harness) => {
           .from(s.posts)
           .one();
         expect(authors).toEqual({ n: 3 });
+      }),
+    );
+
+    seeded("db.count, and countOf as a correlated expression", (db, s) =>
+      Effect.gen(function* () {
+        expect(yield* db.count(s.users)).toBe(4);
+        expect(yield* db.count(s.posts, eq(s.posts.authorId, 1))).toBe(3);
+        expect(yield* db.count(s.posts, gt(s.posts.id, 1000))).toBe(0);
+        const perUser = yield* db
+          .select({
+            name: s.users.name,
+            posts: countOf(s.posts, eq(s.posts.authorId, s.users.id)),
+          })
+          .from(s.users)
+          .orderBy(asc(s.users.id));
+        expect(perUser).toEqual([
+          { name: "Ada", posts: 3 },
+          { name: "Bob", posts: 1 },
+          { name: "Cy", posts: 1 },
+          { name: "Dee", posts: 0 },
+        ]);
+        const busy = yield* db
+          .select({ name: s.users.name })
+          .from(s.users)
+          .where(gt(countOf(s.posts, eq(s.posts.authorId, s.users.id)), 1));
+        expect(busy).toEqual([{ name: "Ada" }]);
       }),
     );
 

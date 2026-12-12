@@ -83,6 +83,27 @@ export const joins = (h: Harness) => {
       }),
     );
 
+    seeded("nested selections come back as nested objects", (db, s) =>
+      Effect.gen(function* () {
+        const rows = yield* db
+          .select({
+            id: s.users.id,
+            author: { name: s.users.name, post: { title: s.posts.title } },
+          })
+          .from(s.users)
+          .leftJoin(s.posts, eq(s.posts.authorId, s.users.id))
+          .where(eq(s.users.name, "Dee"))
+          .orderBy(s.users.id);
+        expect(rows).toEqual([{ id: 4, author: { name: "Dee", post: { title: null } } }]);
+        const one = yield* db
+          .select({ author: { name: s.users.name }, title: s.posts.title })
+          .from(s.posts)
+          .innerJoin(s.users, eq(s.posts.authorId, s.users.id))
+          .where(eq(s.posts.title, "Prisma"));
+        expect(one).toEqual([{ author: { name: "Cy" }, title: "Prisma" }]);
+      }),
+    );
+
     seeded("a left-joined table selected whole is null when unmatched", (db, s) =>
       Effect.gen(function* () {
         const rows = yield* db
