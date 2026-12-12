@@ -45,18 +45,20 @@ The Version Packages PR is opened with the workflow's `GITHUB_TOKEN`, and GitHub
 
 npm can only add a trusted publisher to a package that already exists, so the first version is published by hand:
 
-1. Merge a PR that includes `.changeset/first-release.md` (a minor bump: `0.1.0`). The workflow opens the **Version Packages** PR; its publish step can't run yet.
-2. Check out the Version Packages branch, log in to npm as the owner, and publish from it:
+1. In the repository's Settings, Actions, General, Workflow permissions, tick **Allow GitHub Actions to create and approve pull requests**. Without it, changesets/action pushes `changeset-release/trunk` but fails to open the PR.
+2. Merge a PR that includes `.changeset/first-release.md` (a minor bump: `0.1.0`). The workflow opens the **Version Packages** PR; its publish step can't run yet. Merge nothing else into `trunk` until step 5.
+3. Check out the Version Packages branch, log in to npm as the owner, and publish from it:
 
    ```sh
    git fetch origin && git checkout changeset-release/trunk
    pnpm install --frozen-lockfile
    npm login
-   pnpm run release   # builds, publishes all five at 0.1.0, and tags them locally
-   git push --tags
+   pnpm run release   # builds and publishes all five at 0.1.0 (npm asks for 2FA per package)
    ```
 
-3. On npmjs.com, add the trusted publisher to each of the five packages (repository `thomasfosterau/effect-orm`, workflow `release.yml`, environment `npm`).
-4. Merge the Version Packages PR. The workflow sees `0.1.0` already on npm and skips it.
+   Don't push the tags `pnpm run release` creates locally: the workflow creates them on `trunk` in step 5, along with the GitHub releases, and a squash merge would leave hand-pushed tags on a commit outside `trunk`.
+
+4. On npmjs.com, add the trusted publisher to each of the five packages (package Settings, Trusted Publisher, GitHub Actions: owner `thomasfosterau`, repository `effect-orm`, workflow `release.yml`, environment `npm`).
+5. Merge the Version Packages PR. The workflow sees `0.1.0` already on npm, skips publishing, and tags the release.
 
 From then on, release only through the workflow.
