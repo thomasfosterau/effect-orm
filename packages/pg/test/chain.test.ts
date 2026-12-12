@@ -1,4 +1,4 @@
-import { PgliteClient } from "@effect/sql-pglite";
+import * as TestPglite from "./pglite.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -7,7 +7,7 @@ import { Client, Constraint, Database, gte, sql, Table } from "@thomasfosterau/e
 import { Column, Migrator } from "../src/index.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(PgliteClient.layer())));
+  Effect.runPromise(effect.pipe(Effect.provide(TestPglite.layer())));
 
 const users1 = Table.make("users", {
   id: Column.integer().autoIncrement().primaryKey(),

@@ -12,6 +12,7 @@
     "@effect/sql-pg": "catalog:",
     "@effect/sql-pglite": "catalog:",
     "@effect/sql-sqlite-node": "catalog:",
+    "@electric-sql/pglite": "catalog:",
     "@thomasfosterau/effect-orm": "workspace:*",
     "@thomasfosterau/effect-orm-pg": "workspace:*",
     "@thomasfosterau/effect-orm-sqlite": "workspace:*",

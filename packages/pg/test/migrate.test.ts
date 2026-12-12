@@ -1,4 +1,4 @@
-import { PgliteClient } from "@effect/sql-pglite";
+import * as TestPglite from "./pglite.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -26,7 +26,7 @@ import {
 } from "./schema.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(PgliteClient.layer())));
+  Effect.runPromise(effect.pipe(Effect.provide(TestPglite.layer())));
 
 const objects = Effect.flatMap(
   SqlClient.SqlClient,

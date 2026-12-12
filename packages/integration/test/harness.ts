@@ -8,13 +8,15 @@
  * and which dialect it speaks.
  *
  * - `sqlite`   `node:sqlite` in memory, through `@effect/sql-sqlite-node`
- * - `pglite`   PGlite (Postgres compiled to WASM), one instance per test
+ * - `pglite`   PGlite (Postgres compiled to WASM), instances shared by a
+ *              test file's tests, one schema per test (like `postgres`)
  * - `postgres` a real Postgres server at `POSTGRES_URL`, one schema per
  *              test (`search_path`), dropped afterwards. Skipped when
  *              `POSTGRES_URL` is not set.
  */
 import { PgClient } from "@effect/sql-pg";
 import { PgliteClient } from "@effect/sql-pglite";
+import { PGlite } from "@electric-sql/pglite";
 import { SqliteClient } from "@effect/sql-sqlite-node";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -131,18 +133,57 @@ const pgColumns: Columns = {
   nowSql: Pg.Column.nowSql,
 };
 
+let schemaCounter = 0;
+
+/**
+ * PGlite instances shared by a test file's tests. Booting PGlite's WASM
+ * Postgres takes over a second, and the suite has hundreds of tests, so a
+ * fresh instance per test made this file most of CI's time. A test borrows a
+ * free instance and isolates by schema, exactly as on the real server; a
+ * test that opens several databases at once (replicas, per-database
+ * clients) borrows one instance for each, so they stay separate.
+ */
+const idlePglite: Array<PGlite> = [];
+
+const borrowPglite = Effect.acquireRelease(
+  Effect.promise(async () => idlePglite.pop() ?? (await PGlite.create())),
+  (instance) => Effect.sync(() => idlePglite.push(instance)),
+);
+
 export const pglite: Harness = {
   name: "pglite",
   dialect: Dialect.postgres,
   columns: pgColumns,
   migrator: Pg.Migrator,
   available: true,
-  connect: PgliteClient.make(),
+  connect: Effect.gen(function* () {
+    const liveClient = yield* borrowPglite;
+    const schema = `t_${schemaCounter++}`;
+    // A PGlite instance is one session: undo what the last test left behind
+    // (an open transaction, SET ROLE, settings) before handing it on.
+    const reset = Effect.tryPromise(() =>
+      liveClient.exec(
+        `${liveClient.isInTransaction() ? "ROLLBACK; " : ""}RESET ALL; RESET ROLE; RESET SESSION AUTHORIZATION;`,
+      ),
+    );
+    yield* reset;
+    yield* Effect.acquireRelease(
+      Effect.tryPromise(() =>
+        liveClient.exec(`CREATE SCHEMA "${schema}"; SET search_path TO "${schema}", public;`),
+      ),
+      () =>
+        reset.pipe(
+          Effect.andThen(
+            Effect.tryPromise(() => liveClient.exec(`DROP SCHEMA "${schema}" CASCADE;`)),
+          ),
+          Effect.ignore,
+        ),
+    );
+    return yield* PgliteClient.make({ liveClient });
+  }),
 };
 
 export const postgresUrl = process.env.POSTGRES_URL;
-
-let schemaCounter = 0;
 
 export const postgres: Harness = {
   name: "postgres",
