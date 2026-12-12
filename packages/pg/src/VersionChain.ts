@@ -18,7 +18,9 @@
  * one success and one `VersionConflict`.
  *
  * State is keyed by field across the leaf's whole path: a patch sets a field
- * with a value, clears it with `null`, and carries it forward when absent.
+ * with a value, clears it with `null`, and carries it forward when absent. A
+ * fact-scoped level's field is written as a row of its fact table only when
+ * it holds a value, so `null` there writes no row.
  */
 import type * as Client from "@thomasfosterau/effect-orm/Client";
 import type { WriteError } from "@thomasfosterau/effect-orm/Connection";
@@ -108,11 +110,21 @@ type Level<T extends AnyTables, L, P extends "stable" | "version"> = Member<
 type Select<Tb> = Tb extends Table.AnyTable ? Table.Select<Tb> : {};
 type Insert<Tb> = Tb extends Table.AnyTable ? Table.Insert<Tb> : {};
 
+type Facts<T extends AnyTables, L> = L extends keyof T["facts"] ? T["facts"][L] : {};
+type FactValue<Tb, F> = F extends keyof Select<Tb> ? Select<Tb>[F] : never;
+/** A fact-scoped level's facts: each nullable, `NULL` where a version has no row. */
+type FactState<T extends AnyTables, L> = {
+  readonly [F in keyof Facts<T, L> & string]: FactValue<Facts<T, L>[F], F> | null;
+};
+type FactCreate<T extends AnyTables, L> = {
+  readonly [F in keyof Facts<T, L> & string]?: FactValue<Facts<T, L>[F], F> | null | undefined;
+};
+
 type PathState<T extends AnyTables, P> = P extends readonly [infer L, ...infer Rest]
-  ? Omit<Select<Level<T, L, "version">>, "id" | "version"> & PathState<T, Rest>
+  ? Omit<Select<Level<T, L, "version">>, "id" | "version"> & FactState<T, L> & PathState<T, Rest>
   : {};
 type PathCreate<T extends AnyTables, P> = P extends readonly [infer L, ...infer Rest]
-  ? Omit<Insert<Level<T, L, "version">>, "id" | "version"> & PathCreate<T, Rest>
+  ? Omit<Insert<Level<T, L, "version">>, "id" | "version"> & FactCreate<T, L> & PathCreate<T, Rest>
   : {};
 type PathStable<T extends AnyTables, P> = P extends readonly [infer L, ...infer Rest]
   ? Omit<Insert<Level<T, L, "stable">>, "id" | "type"> & PathStable<T, Rest>
@@ -392,6 +404,7 @@ export const make = <S, T extends AnyTables, I>(config: {
       ...levelTables(name),
       keys: keysOf(levelTables(name).version, ["id", "version"]),
       stableKeys: keysOf(levelTables(name).stable, ["id", "type"]),
+      facts: Object.entries(tables.facts[name] ?? {}),
     }));
     const keyedSpec = tree.level(leaf).keyed;
     const keyed = keyedSpec
@@ -412,7 +425,10 @@ export const make = <S, T extends AnyTables, I>(config: {
         })()
       : undefined;
     const state = Object.fromEntries(
-      levels.flatMap((level) => level.keys.map((key) => [key, columnOf(level.version, key)])),
+      levels.flatMap((level) => [
+        ...level.keys.map((key) => [key, columnOf(level.version, key)] as const),
+        ...level.facts.map(([key, fact]) => [key, columnOf(fact, key)] as const),
+      ]),
     );
 
     const entries = Effect.fnUntraced(function* (id: string, newestFirst: boolean, limit: number) {
@@ -471,6 +487,12 @@ export const make = <S, T extends AnyTables, I>(config: {
             eq(columnOf(level.version, "version"), root.version),
           ),
         );
+        for (const [, fact] of level.facts) {
+          query = query.leftJoin(
+            fact,
+            and(eq(columnOf(fact, "id"), root.id), eq(columnOf(fact, "version"), root.version)),
+          );
+        }
       }
       const at =
         version === "head"
@@ -524,6 +546,12 @@ export const make = <S, T extends AnyTables, I>(config: {
           Object.entries(content.state).filter(([key]) => level.keys.includes(key)),
         );
         yield* db.insert(level.version).values({ ...values, id, version });
+        for (const [key, fact] of level.facts) {
+          const value = content.state[key];
+          if (value !== null && value !== undefined) {
+            yield* db.insert(fact).values({ id, version, [key]: value });
+          }
+        }
       }
       if (keyed !== undefined) {
         for (const [key, values] of Object.entries(content.keyed)) {
