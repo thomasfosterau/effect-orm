@@ -114,6 +114,8 @@ describe("Table.fromSchema", () => {
       (t) => [Constraint.primaryKey({ columns: [t.id] })],
     );
     const author = Relation.one(posts.authorId);
+    // a foreign key is required on insert, like any NOT NULL column
+    expectTypeOf<Table.Insert<typeof posts>["authorId"]>().toEqualTypeOf<number>();
     expectTypeOf(author).toExtend<
       Relation.Relation<any, typeof users, Table.Select<typeof users>, "one">
     >();

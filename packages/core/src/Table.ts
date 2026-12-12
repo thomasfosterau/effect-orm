@@ -514,7 +514,11 @@ export const alias = <T extends AnyTable, const A extends string>(
 // ---------------------------------------------------------------------------
 
 type IsOptionalOnInsert<C> =
-  C extends Column<any, any, infer NN, infer HD, any> ? (NN extends true ? HD : true) : never;
+  C extends Column<any, any, infer NN, infer HD, any, any, any, any>
+    ? NN extends true
+      ? HD
+      : true
+    : never;
 
 /** Generated columns: the database computes them, so they are never written. */
 type GeneratedKeys<Cols> = {
