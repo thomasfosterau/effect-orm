@@ -14,16 +14,21 @@
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import type * as SchemaAST from "effect/SchemaAST";
 import * as Model from "effect/schema/Model";
 import * as VariantSchema from "effect/schema/VariantSchema";
 import {
+  annotation,
   type AnyColumnBuilder,
+  type ColumnAnnotation,
   type ColumnBuilder,
   type ColumnConfig,
   type FromSchema as ColumnFromSchema,
   fromSchemaWith as columnFromSchemaWith,
   type ReferentialAction,
   type SchemaRule,
+  snakeCase,
+  type TableAnnotation,
   type Target,
   type Unsupported,
 } from "./Column.ts";
@@ -501,7 +506,7 @@ export interface FromSchemaFn<D extends Target> {
 
 const fromFields = (
   name: string,
-  fields: Schema.Struct.Fields,
+  schema: { readonly fields: Schema.Struct.Fields; readonly ast?: SchemaAST.AST },
   args: ReadonlyArray<unknown>,
   rule: SchemaRule | undefined,
   target: Target,
@@ -511,27 +516,46 @@ const fromFields = (
     Record<string, unknown> | undefined,
     ((table: any) => ReadonlyArray<AnyConstraint>) | undefined,
   ];
+  const naming = schema.ast && annotation<TableAnnotation>(schema.ast, "sqlTable")?.naming;
+  const nameOf = naming === "snake_case" ? snakeCase : naming;
+  const named = (key: string, builder: AnyColumnBuilder) =>
+    nameOf === undefined || builder.config.name !== undefined
+      ? builder
+      : builder.named(nameOf(key));
   const builders: Record<string, AnyColumnBuilder> = {};
-  for (const [key, field] of Object.entries(fields)) {
+  for (const [key, field] of Object.entries(schema.fields)) {
     const override = overrides?.[key];
     if (override !== undefined && typeof override !== "function") {
-      builders[key] = override as AnyColumnBuilder;
+      // a replacement keeps the field's name annotation, unless it names itself
+      const replacement = override as AnyColumnBuilder;
+      const fieldName = annotation<ColumnAnnotation>((field as AnyCodec).ast, "sqlColumn")?.name;
+      builders[key] = named(
+        key,
+        fieldName === undefined || replacement.config.name !== undefined
+          ? replacement
+          : replacement.named(fieldName),
+      );
       continue;
     }
     const inferred = columnFromSchemaWith(field as AnyCodec, rule, target, key);
     const column = adjust ? adjust(key, inferred, override !== undefined) : inferred;
-    builders[key] =
+    builders[key] = named(
+      key,
       typeof override === "function"
         ? (override as (c: AnyColumnBuilder) => AnyColumnBuilder)(column)
-        : column;
+        : column,
+    );
   }
   return build(name, name, builders, constraints) as any;
 };
 
 /** `fromSchema` for a target, trying `rule` first: for dialect packages. */
 export const fromSchemaWith = <D extends Target>(target: D, rule?: SchemaRule): FromSchemaFn<D> =>
-  ((name: string, schema: { readonly fields: Schema.Struct.Fields }, ...args: Array<unknown>) =>
-    fromFields(name, schema.fields, args, rule, target)) as FromSchemaFn<D>;
+  ((
+    name: string,
+    schema: { readonly fields: Schema.Struct.Fields; readonly ast?: SchemaAST.AST },
+    ...args: Array<unknown>
+  ) => fromFields(name, schema, args, rule, target)) as FromSchemaFn<D>;
 
 /**
  * A table from an Effect Schema: a `Schema.Struct`, a `Schema.Class` or
@@ -594,6 +618,7 @@ export interface ModelDefaults<V> extends FieldDefaults {
 /** A `Model.Class`: its `select` fields, and its variants. */
 export interface AnyModel<F extends Schema.Struct.Fields = Schema.Struct.Fields, V = unknown> {
   readonly fields: F;
+  readonly ast?: SchemaAST.AST;
   readonly [VariantSchema.TypeId]: V;
 }
 
@@ -620,7 +645,7 @@ export interface FromModelFn<D extends Target> {
 export const fromModelWith = <D extends Target>(target: D, rule?: SchemaRule): FromModelFn<D> =>
   ((name: string, model: AnyModel, ...args: Array<unknown>) => {
     const variants = model[VariantSchema.TypeId] as Record<string, unknown>;
-    return fromFields(name, model.fields, args, rule, target, (key, column, overridden) => {
+    return fromFields(name, model, args, rule, target, (key, column, overridden) => {
       const variant = variants[key];
       if (!VariantSchema.isField(variant)) return column;
       const insert = (variant.schemas as Record<string, Schema.Top | undefined>)["insert"];

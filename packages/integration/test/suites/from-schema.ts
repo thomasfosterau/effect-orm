@@ -12,7 +12,7 @@ import { describe, expect } from "vite-plus/test";
 import { Client, Column, Database, eq, Relation, Table } from "@thomasfosterau/effect-orm";
 import * as Pg from "@thomasfosterau/effect-orm-pg";
 import * as Sqlite from "@thomasfosterau/effect-orm-sqlite";
-import { type Env, type Harness, test as registerTest } from "../harness.ts";
+import { type Env, type Harness, rawQuery, test as registerTest } from "../harness.ts";
 
 class Member extends Schema.Class<Member>("Member")({
   id: Schema.Int,
@@ -179,6 +179,45 @@ export const fromSchema = (h: Harness) => {
           expect(row).toEqual({ title: "Via SqlModel", ref: inserted.ref });
         }),
       );
+  });
+
+  describe("tables from schemas: annotations", () => {
+    class Profile extends Schema.Class<Profile>("Profile")(
+      {
+        profileId: Schema.Int,
+        displayName: Schema.String.annotate({ sqlColumn: { name: "shown_as" } }),
+        homePage: Schema.NullOr(Schema.String.annotate({ sqlColumn: { type: "varchar(2048)" } })),
+        lastSeenAt: Schema.DateTimeUtc,
+      },
+      { sqlTable: { naming: "snake_case" } },
+    ) {}
+    const profiles = Table.fromSchema("profiles", Profile, {
+      profileId: (c) => c.primaryKey(),
+      lastSeenAt: (c) => c.named("seen"),
+    });
+    const annotatedApp = Database.make("app", { profiles });
+
+    registerTest(h, "names and types columns from annotations", () =>
+      Effect.gen(function* () {
+        const columns = Object.values(Table.getColumns(profiles)).map((c) => [
+          c.name,
+          c.config.sqlType,
+        ]);
+        expect(columns).toEqual([
+          ["profile_id", "integer"],
+          ["shown_as", "text"],
+          ["home_page", "varchar(2048)"],
+          ["seen", "timestamp with time zone"],
+        ]);
+        yield* h.migrator.apply(annotatedApp);
+        const db = yield* Client.make(annotatedApp);
+        const row = { profileId: 1, displayName: "Ada", homePage: null, lastSeenAt: at };
+        yield* db.insert(profiles).values(row);
+        expect(yield* db.select().from(profiles)).toEqual([row]);
+        const raw = yield* rawQuery("SELECT profile_id, shown_as, home_page, seen FROM profiles");
+        expect(raw).toHaveLength(1);
+      }),
+    );
   });
 
   if (h.dialect.name === "postgres")
