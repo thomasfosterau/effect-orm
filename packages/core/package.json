@@ -1,6 +1,6 @@
 {
   "name": "@thomasfosterau/effect-orm",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Effect-native, Drizzle-style SQL builder on effect/sql: declared databases, typed queries, relations, repositories and a declarative migrator",
   "license": "MIT",
   "repository": {

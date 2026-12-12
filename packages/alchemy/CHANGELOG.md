@@ -1,5 +1,21 @@
 # @thomasfosterau/effect-orm-alchemy
 
+## 0.2.0
+
+### Minor Changes
+
+- 5e0f10a: `EffectOrm.Schema` takes the declared database lazily too: `database: { module, export }` (a module path relative to the working directory, like `Drizzle.Schema`) or `database: () => import(...)`. It is loaded only when the plan resolves the resource's props, so a stack module that Workers import for their bindings no longer builds the schema at Worker startup. Also exports `loadDatabase` and `schemaProps`.
+
+### Patch Changes
+
+- Updated dependencies [57a3c6a]
+- Updated dependencies [f957d22]
+- Updated dependencies [927a50b]
+- Updated dependencies [4de5cdc]
+  - @thomasfosterau/effect-orm@0.2.0
+  - @thomasfosterau/effect-orm-pg@0.2.0
+  - @thomasfosterau/effect-orm-sqlite@0.2.0
+
 ## 0.1.0
 
 ### Minor Changes
