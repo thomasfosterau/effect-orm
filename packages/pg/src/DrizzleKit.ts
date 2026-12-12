@@ -456,10 +456,10 @@ const columnFact = (
   type: string,
   notNull: boolean,
   def: string | undefined,
-  identity: boolean,
+  identity: false | "byDefault" | "always",
   generated?: string,
 ) =>
-  `${normalizeType(type)}${notNull ? " not null" : ""}${def === undefined ? "" : ` default ${normalizeDefault(def)}`}${identity ? " identity" : ""}${generated ? ` generated ${generated}` : ""}`;
+  `${normalizeType(type)}${notNull ? " not null" : ""}${def === undefined ? "" : ` default ${normalizeDefault(def)}`}${identity === "always" ? " identity always" : identity ? " identity" : ""}${generated ? ` generated ${generated}` : ""}`;
 
 const cols = (names: ReadonlyArray<unknown>) => `(${names.join(", ")})`;
 
@@ -533,7 +533,11 @@ const declaredFacts = (snapshot: Snapshot.Snapshot, unchecked: Array<string>): F
               c.type,
               c.notNull || c.primaryKey,
               c.generated ? undefined : def,
-              c.autoIncrement,
+              c.identity
+                ? c.identity.always
+                  ? "always"
+                  : "byDefault"
+                : c.autoIncrement && "byDefault",
               c.generated?.mode,
             ),
           );
@@ -650,12 +654,12 @@ const stateFacts = (state: State, unchecked: Array<string>): Facts => {
   }
   for (const c of of("columns")) {
     const table = tableOf(c);
-    const where = `column ${table}.${String(c.name)}`;
     const type = `${c.typeSchema === null || c.typeSchema === undefined ? "" : `${qualified(c.typeSchema, "")}`}${String(c.type)}${"[]".repeat(Number(c.dimensions ?? 0))}`;
-    const identity = isRecord(c.identity);
-    if (identity && (c.identity as { type?: string }).type === "always") {
-      unchecked.push(`${where}: GENERATED ALWAYS AS IDENTITY (declarations use BY DEFAULT)`);
-    }
+    const identity = !isRecord(c.identity)
+      ? false
+      : (c.identity as { type?: string }).type === "always"
+        ? "always"
+        : "byDefault";
     const generated = isRecord(c.generated) ? (c.generated as { type?: string }) : undefined;
     if (generated) f.generated.add(`${table}.${String(c.name)}`);
     const def = typeof c.default === "string" && !generated ? c.default : undefined;

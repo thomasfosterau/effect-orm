@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema";
 import * as Constraint from "./Constraint.ts";
 import type * as Database from "./Database.ts";
 import { Compiler, type Dialect, qualifiedName } from "./Dialect.ts";
+import type { SequenceOptions } from "./Column.ts";
 import * as SchemaObject from "./SchemaObject.ts";
 import * as Table from "./Table.ts";
 import { isView } from "./View.ts";
@@ -36,6 +37,11 @@ export interface ColumnSnapshot {
   readonly notNull: boolean;
   readonly primaryKey: boolean;
   readonly autoIncrement: boolean;
+  /**
+   * A Postgres identity column declared with `identity(...)`: its kind and
+   * its sequence's options, as strings. Left out otherwise.
+   */
+  readonly identity?: IdentitySnapshot;
   readonly unique: boolean;
   /** A constant default, already encoded for the database. */
   readonly default?: { readonly value: unknown };
@@ -54,6 +60,30 @@ export interface ColumnSnapshot {
     readonly onUpdate?: Constraint.ReferentialAction;
   };
 }
+
+export interface SequenceOptionsSnapshot {
+  readonly increment?: string;
+  readonly minValue?: string;
+  readonly maxValue?: string;
+  readonly start?: string;
+  readonly cache?: string;
+  readonly cycle?: boolean;
+}
+
+export interface IdentitySnapshot extends SequenceOptionsSnapshot {
+  readonly always: boolean;
+}
+
+/** Sequence options as plain JSON: numbers as strings, unset ones left out. */
+export const sequenceOptions = (o: SequenceOptions): SequenceOptionsSnapshot => {
+  const out: Record<string, unknown> = {};
+  for (const k of ["increment", "minValue", "maxValue", "start", "cache"] as const) {
+    const v = o[k];
+    if (v !== undefined) out[k] = String(v);
+  }
+  if (o.cycle !== undefined) out.cycle = o.cycle;
+  return out as SequenceOptionsSnapshot;
+};
 
 export interface TableDefinition {
   readonly columns: ReadonlyArray<ColumnSnapshot>;
@@ -105,6 +135,9 @@ const columnSnapshot = (col: Table.AnyColumn, dialect: Dialect): ColumnSnapshot 
     notNull: cfg.notNull,
     primaryKey: cfg.primaryKey,
     autoIncrement: cfg.autoIncrement,
+    ...(cfg.identity
+      ? { identity: { always: cfg.identity.always === true, ...sequenceOptions(cfg.identity) } }
+      : {}),
     unique: cfg.unique,
     ...(cfg.defaultValue
       ? {
@@ -308,6 +341,7 @@ export const expand = (before: Snapshot, after: Snapshot): Snapshot => {
     c.default !== undefined ||
     c.defaultSql !== undefined ||
     c.generated !== undefined ||
+    c.identity !== undefined ||
     c.autoIncrement;
   const objects = after.objects.map((o): ObjectSnapshot => {
     const prior = old.get(keyOf(o));

@@ -825,15 +825,20 @@ const mapColumns = (
 ): Record<string, Schema.Top> => {
   const out: Record<string, Schema.Top> = {};
   for (const [k, c] of Object.entries(meta(table).columns)) {
-    if (writableOnly && c.config.generated) continue;
+    if (writableOnly && writtenByDatabase(c)) continue;
     out[k] = f(c);
   }
   return out;
 };
 
+/** Generated columns and `GENERATED ALWAYS` identity columns: never written. */
+const writtenByDatabase = (c: AnyColumn) =>
+  c.config.generated !== undefined || c.config.identity?.always === true;
+
 const isOptionalOnInsert = (c: AnyColumn) =>
   !c.config.notNull ||
   c.config.autoIncrement ||
+  c.config.identity !== undefined ||
   c.config.defaultValue !== undefined ||
   c.config.defaultSql !== undefined ||
   c.config.defaultFn !== undefined;
@@ -921,7 +926,7 @@ export const modelFields = <T extends AnyTable>(table: T): ModelFields<T> => {
   const out: Record<string, unknown> = {};
   for (const [k, c] of Object.entries(meta(table).columns)) {
     const json = jsonOf(c.schema);
-    out[k] = c.config.generated
+    out[k] = writtenByDatabase(c)
       ? Model.Field({ select: c.schema, json })
       : Model.Field({
           select: c.schema,
