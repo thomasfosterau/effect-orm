@@ -1,6 +1,6 @@
 /**
- * Type-level tests for `Query.values`, `Postgres.generateSeries` and
- * `Postgres.unnest`, checked by `vp check` (the runtime body is empty).
+ * Type-level tests for `Query.values`, `Postgres.generateSeries`,
+ * `Postgres.unnest`, `Postgres.rowsFrom` and `Postgres.tableSample`, checked by `vp check` (the runtime body is empty).
  */
 import type * as Effect from "effect/Effect";
 import { describe, expectTypeOf, it } from "vite-plus/test";
@@ -76,5 +76,39 @@ export const sourceTypeTests = () => {
       .select()
       .from(notes)
       .crossJoin(Pg.Postgres.generateSeries("n", 1, 3));
+  });
+
+  check("Postgres.rowsFrom: every column nullable, plus ordinality", () => {
+    const z = Pg.Postgres.rowsFrom(
+      "z",
+      [
+        Pg.Postgres.generateSeries("s", 1, 3),
+        Pg.Postgres.unnest("u", { title: Pg.Column.text() }, { title: ["a"] }),
+      ],
+      { ordinality: "n" },
+    );
+    const q = db.select().from(z);
+    expectTypeOf<Rows<typeof q>>().toEqualTypeOf<
+      ReadonlyArray<{
+        readonly value: number | null;
+        readonly title: string | null;
+        readonly n: number;
+      }>
+    >();
+    expectTypeOf<Run<typeof q>>().toEqualTypeOf<never>();
+    // @ts-expect-error at least one source
+    Pg.Postgres.rowsFrom("z", []);
+  });
+
+  check("Postgres.tableSample: a Postgres table, typed like the table", () => {
+    const some = Pg.Postgres.tableSample(posts, "bernoulli", 10, { repeatable: 1 });
+    const q = db.select({ title: some.title }).from(some).where(eq(some.id, 1));
+    expectTypeOf<Rows<typeof q>>().toEqualTypeOf<ReadonlyArray<{ readonly title: string }>>();
+    // @ts-expect-error not a sampling method
+    Pg.Postgres.tableSample(posts, "random", 10);
+    // @ts-expect-error TABLESAMPLE is Postgres only
+    Pg.Postgres.tableSample(notes, "system", 10);
+    // @ts-expect-error not on a portable table either
+    Pg.Postgres.tableSample(plain, "system", 10);
   });
 };
