@@ -2054,8 +2054,45 @@ export class SelectBuilder<
 type ColumnsOf<T extends Table.AnyTable> = Table.Columns<T>;
 type ReturningSelection<T extends Table.AnyTable> = Record<string, Expr<any, Table.Scope<T>>>;
 
+/**
+ * SQLite's conflict resolution for one statement (`INSERT OR REPLACE`,
+ * `UPDATE OR IGNORE`...): what to do when a row breaks a UNIQUE, NOT NULL,
+ * CHECK or PRIMARY KEY constraint.
+ */
+export type SqliteConflictAction = "abort" | "fail" | "ignore" | "replace" | "rollback";
+
+type SqliteOnlyWrite<T extends Table.AnyTable, What extends string> =
+  "sqlite" extends Table.Dialects<T>
+    ? "postgres" extends Table.Dialects<T>
+      ? { readonly [K in `${What} is SQLite only`]: never }
+      : unknown
+    : { readonly [K in `${What} is SQLite only`]: never };
+
+/** `ON CONFLICT ON CONSTRAINT name` (Postgres): a constraint, by name, as an upsert's target. */
+export interface ConstraintTarget {
+  readonly constraint: string;
+}
+
+/** What an upsert's `target` takes: columns, or (Postgres) a constraint's name. */
+type UpsertTarget<T extends Table.AnyTable> =
+  | ColumnOf<T>
+  | ReadonlyArray<ColumnOf<T>>
+  | ("postgres" extends Table.Dialects<T>
+      ? "sqlite" extends Table.Dialects<T>
+        ? never
+        : ConstraintTarget
+      : never);
+
+const sqliteOr = (c: Compiler, or: SqliteConflictAction | undefined, what: string) => {
+  if (or === undefined) return "";
+  if (c.dialect.name !== "sqlite") throw new Error(`${what} is not supported on ${c.dialect.name}`);
+  return ` OR ${or.toUpperCase()}`;
+};
+
 interface ConflictTarget {
   readonly target: ReadonlyArray<string>;
+  /** `ON CONFLICT ON CONSTRAINT name` (Postgres), instead of `target`. */
+  readonly constraint?: string | undefined;
   /** The predicate of a partial unique index the target matches. */
   readonly targetWhere: Node | undefined;
 }
@@ -2075,7 +2112,12 @@ interface InsertState {
   /** `INSERT ... SELECT`: the query whose rows are inserted, instead of `rows`. */
   readonly select?: SelectState | undefined;
   readonly onConflict: OnConflict | undefined;
+  /** `INSERT OR ...` (SQLite). */
+  readonly or?: SqliteConflictAction | undefined;
 }
+
+const insertInto = (c: Compiler, s: InsertState) =>
+  `INSERT${sqliteOr(c, s.or, "INSERT OR ...")} INTO ${quoteTable(c, s.table)}`;
 
 /**
  * The query of `insert(table).select(query)`, its fields keyed by the
@@ -2117,7 +2159,7 @@ const renderInsertSelect = (c: Compiler, s: InsertState, select: SelectState): s
   const plan = planSelection(selection, outerJoined(state));
   // The query's WITH goes before INSERT: Postgres allows a data-modifying
   // CTE only at the top level.
-  return `${renderWith(c, state)}INSERT INTO ${quoteQualified(c.dialect, m.namespace, m.sqlName)} (${columns.map((col) => c.quote(col.name)).join(", ")}) ${renderSelect(c, state, plan)}`;
+  return `${renderWith(c, state)}${insertInto(c, s)} (${columns.map((col) => c.quote(col.name)).join(", ")}) ${renderSelect(c, state, plan)}`;
 };
 
 /**
@@ -2149,6 +2191,10 @@ const renderInsert = (c: Compiler, s: InsertState, returning: Plan | undefined):
   if (s.onConflict) {
     const oc = s.onConflict;
     let target = oc.target.length ? ` (${oc.target.map((t) => c.quote(t)).join(", ")})` : "";
+    if (oc.constraint !== undefined) {
+      postgresOnly(c, "ON CONFLICT ON CONSTRAINT targets");
+      target = ` ON CONSTRAINT ${c.quote(oc.constraint)}`;
+    }
     if (oc.targetWhere) target += ` WHERE ${c.node(oc.targetWhere, false)}`;
     sql +=
       oc._tag === "Nothing"
@@ -2200,8 +2246,8 @@ const insertValues = (c: Compiler, s: InsertState): string => {
         .join(", ")})`,
   );
   return columns.length === 0
-    ? `INSERT INTO ${quoteQualified(dialect, m.namespace, m.sqlName)} DEFAULT VALUES`
-    : `INSERT INTO ${quoteQualified(dialect, m.namespace, m.sqlName)} (${columns.map((col) => c.quote(col.name)).join(", ")}) VALUES ${values.join(", ")}`;
+    ? `${insertInto(c, s)} DEFAULT VALUES`
+    : `${insertInto(c, s)} (${columns.map((col) => c.quote(col.name)).join(", ")}) VALUES ${values.join(", ")}`;
 };
 
 type ColumnOf<T extends Table.AnyTable> = ColumnsOf<T>[keyof ColumnsOf<T>];
@@ -2226,18 +2272,30 @@ export class InsertQuery<T extends Table.AnyTable> extends Effectable.Class<
   }
 
   /**
+   * `INSERT OR REPLACE`, `INSERT OR IGNORE`... (SQLite): how a row that breaks
+   * a constraint is handled. `"replace"` deletes the rows it conflicts with
+   * first (SQLite's `REPLACE INTO`); `"ignore"` skips it.
+   */
+  or(
+    this: InsertQuery<T> & SqliteOnlyWrite<T, "INSERT OR ...">,
+    action: SqliteConflictAction,
+  ): InsertQuery<T> {
+    return new InsertQuery({ ...this.state, or: action });
+  }
+
+  /**
    * `ON CONFLICT DO NOTHING`. `where` is the predicate of the partial unique
    * index `target` names (Drizzle's `where`; `targetWhere` in `onConflictDoUpdate`).
    */
   onConflictDoNothing(options?: {
-    readonly target?: ColumnOf<T> | ReadonlyArray<ColumnOf<T>>;
+    readonly target?: UpsertTarget<T>;
     readonly where?: Predicate<Table.Scope<T>>;
   }): InsertQuery<T> {
     return new InsertQuery({
       ...this.state,
       onConflict: {
         _tag: "Nothing",
-        target: targetNames(options?.target),
+        ...conflictTarget(options?.target),
         targetWhere: options?.where?.node,
       },
     });
@@ -2245,6 +2303,8 @@ export class InsertQuery<T extends Table.AnyTable> extends Effectable.Class<
 
   /**
    * Upsert. Use `excluded(column)` to refer to the row that failed to insert.
+   * `target` is the columns of a unique index or, on Postgres, a constraint
+   * by name: `{ constraint: "users_email_key" }`.
    *
    * - `targetWhere`: the predicate of the partial unique index `target` names.
    * - `setWhere`: update only the conflicting rows it holds for, e.g. only
@@ -2252,7 +2312,7 @@ export class InsertQuery<T extends Table.AnyTable> extends Effectable.Class<
    *   The others are left as they are (and are not returned).
    */
   onConflictDoUpdate(options: {
-    readonly target: ColumnOf<T> | ReadonlyArray<ColumnOf<T>>;
+    readonly target: UpsertTarget<T>;
     readonly targetWhere?: Predicate<Table.Scope<T>>;
     readonly set: Table.Update<T>;
     readonly setWhere?: Predicate<Table.Scope<T>>;
@@ -2261,7 +2321,7 @@ export class InsertQuery<T extends Table.AnyTable> extends Effectable.Class<
       ...this.state,
       onConflict: {
         _tag: "Update",
-        target: targetNames(options.target),
+        ...conflictTarget(options.target),
         targetWhere: options.targetWhere?.node,
         set: options.set,
         setWhere: options.setWhere?.node,
@@ -2333,14 +2393,16 @@ export class InsertQuery<T extends Table.AnyTable> extends Effectable.Class<
   }
 }
 
-const targetNames = (
-  target: Table.AnyColumn | ReadonlyArray<Table.AnyColumn> | undefined,
-): ReadonlyArray<string> =>
+const conflictTarget = (
+  target: Table.AnyColumn | ReadonlyArray<Table.AnyColumn> | ConstraintTarget | undefined,
+): Pick<ConflictTarget, "target" | "constraint"> =>
   target === undefined
-    ? []
+    ? { target: [] }
     : Array.isArray(target)
-      ? target.map((t) => t.name)
-      : [(target as Table.AnyColumn).name];
+      ? { target: target.map((t) => t.name) }
+      : "constraint" in target && typeof target.constraint === "string"
+        ? { target: [], constraint: target.constraint }
+        : { target: [(target as Table.AnyColumn).name] };
 
 export class InsertBuilder<T extends Table.AnyTable> {
   constructor(
@@ -2408,6 +2470,8 @@ interface MutationState {
   readonly where: ReadonlyArray<Node>;
   /** `UPDATE ... FROM` / `DELETE ... USING`: the other tables the statement reads. */
   readonly from?: ReadonlyArray<Table.AnyTable> | undefined;
+  /** `UPDATE OR ...` (SQLite). */
+  readonly or?: SqliteConflictAction | undefined;
 }
 
 const mutationSources = (s: MutationState) => [
@@ -2425,7 +2489,7 @@ const renderMutationFrom = (c: Compiler, keyword: string, s: MutationState): str
 const renderUpdate = (c: Compiler, s: MutationState, returning: Plan | undefined): string => {
   // With other tables in scope, column references are qualified.
   const qualify = (s.from?.length ?? 0) > 0;
-  let sql = `UPDATE ${quoteTable(c, s.table)} SET ${renderSet(c, s.table, s.set, qualify)}`;
+  let sql = `UPDATE${sqliteOr(c, s.or, "UPDATE OR ...")} ${quoteTable(c, s.table)} SET ${renderSet(c, s.table, s.set, qualify)}`;
   sql += renderMutationFrom(c, "FROM", s);
   if (s.where.length) sql += ` WHERE ${andAll(c, s.where, qualify)}`;
   if (returning) sql += ` RETURNING ${renderFields(c, returning, false)}`;
@@ -2448,6 +2512,13 @@ export class UpdateQuery<
   }
   where(predicate: Predicate<Table.Scope<T> | S>): UpdateQuery<T, S> {
     return new UpdateQuery({ ...this.state, where: [...this.state.where, predicate.node] });
+  }
+  /** `UPDATE OR IGNORE`, `UPDATE OR REPLACE`... (SQLite): how a row that breaks a constraint is handled. */
+  or(
+    this: UpdateQuery<T, S> & SqliteOnlyWrite<T, "UPDATE OR ...">,
+    action: SqliteConflictAction,
+  ): UpdateQuery<T, S> {
+    return new UpdateQuery({ ...this.state, or: action });
   }
   returning(): ReturningQuery<Table.Select<T>, Table.Dialects<T>>;
   returning<const S extends ReturningSelection<T>>(
