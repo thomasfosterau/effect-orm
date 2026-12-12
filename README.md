@@ -826,7 +826,7 @@ db.select()
   .where(inArray(files.folderId, db.select({ id: subtree.id }).from(subtree)));
 ```
 
-Window functions compute over the rows around each one without grouping them: `rowNumber`, `rank`, `denseRank`, `percentRank`, `cumeDist`, `ntile`, `lag`, `lead`, `firstValue`, `lastValue` and `nthValue`, plus `count`, `sum`, `avg`, `min` and `max`, each with `.over({ partitionBy, orderBy, frame })`. Every part of the window is optional. A window function goes in the selection or `orderBy`; filtering on one takes a subquery.
+Window functions compute over the rows around each one without grouping them: `rowNumber`, `rank`, `denseRank`, `percentRank`, `cumeDist`, `ntile`, `lag`, `lead`, `firstValue`, `lastValue` and `nthValue`, plus `count`, `sum`, `avg`, `min` and `max`, each with `.over({ partitionBy, orderBy, frame })`. Every part of the window is optional. A window function goes in the selection or `orderBy`; filtering on one takes a subquery. A window is a plain object, so one spec can be shared by several functions, as SQL's `WINDOW w AS (...)` clause does.
 
 ```ts
 const byAuthor = { partitionBy: [posts.authorId], orderBy: [desc(posts.views)] };
@@ -841,7 +841,7 @@ const ranked = db
     }),
     moving: avg(posts.views).over({
       orderBy: [posts.id],
-      frame: { rows: [{ preceding: 1 }, { following: 1 }] }, // also range, groups
+      frame: { rows: [{ preceding: 1 }, { following: 1 }] }, // also range, groups; exclude: "currentRow" | "group" | "ties"
     }),
   })
   .from(posts)

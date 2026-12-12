@@ -221,6 +221,49 @@ export const windows = (h: Harness) => {
       }),
     );
 
+    seeded("frames may exclude the current row, its peers or ties", (db, s) =>
+      Effect.gen(function* () {
+        // Partition by author; views desc. Ada: 100, 30, 10. Bob: 0. Cy: 50.
+        const whole = { rows: ["unboundedPreceding", "unboundedFollowing"] } as const;
+        const byAuthor = { partitionBy: [s.posts.authorId], orderBy: [s.posts.id] };
+        const rows = yield* db
+          .select({
+            others: sum(s.posts.views).over({
+              ...byAuthor,
+              frame: { ...whole, exclude: "currentRow" },
+            }),
+            all: sum(s.posts.views).over({ ...byAuthor, frame: { ...whole, exclude: "noOthers" } }),
+          })
+          .from(s.posts)
+          .orderBy(s.posts.id);
+        // by id: Effect 100 (Ada), Drizzle 10 (Ada), Hello 0 (Bob), Prisma 50 (Cy), SQL 30 (Ada)
+        expect(rows.map((r) => r.others)).toEqual([40, 130, null, null, 110]);
+        expect(rows.map((r) => r.all)).toEqual([140, 140, 0, 50, 140]);
+        // Peers: rows with the same status. GROUP leaves out the whole peer
+        // group, TIES only the others in it.
+        const byStatus = {
+          orderBy: [s.posts.status],
+          frame: { range: ["unboundedPreceding", "unboundedFollowing"] },
+        } as const;
+        const peers = yield* db
+          .select({
+            group: count(s.posts.id).over({
+              ...byStatus,
+              frame: { ...byStatus.frame, exclude: "group" },
+            }),
+            ties: count(s.posts.id).over({
+              ...byStatus,
+              frame: { ...byStatus.frame, exclude: "ties" },
+            }),
+          })
+          .from(s.posts)
+          .orderBy(s.posts.id);
+        // published: Effect, Hello, SQL (3); draft: Drizzle, Prisma (2)
+        expect(peers.map((r) => r.group)).toEqual([2, 3, 2, 3, 2]);
+        expect(peers.map((r) => r.ties)).toEqual([3, 4, 3, 4, 3]);
+      }),
+    );
+
     seeded("frame offsets are checked", (_db, s) =>
       Effect.sync(() => {
         expect(() => sum(s.posts.views).over({ frame: { rows: [{ preceding: -1 }] } })).toThrow(
