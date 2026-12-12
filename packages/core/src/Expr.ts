@@ -871,10 +871,18 @@ export type FrameBound =
  *     { rows: ["unboundedPreceding", "currentRow"] }   // running total
  *     { rows: [{ preceding: 2 }, { following: 2 }] }   // moving window of 5
  */
-export type Frame =
+export type Frame = (
   | { readonly rows: readonly [start: FrameBound, end?: FrameBound] }
   | { readonly range: readonly [start: FrameBound, end?: FrameBound] }
-  | { readonly groups: readonly [start: FrameBound, end?: FrameBound] };
+  | { readonly groups: readonly [start: FrameBound, end?: FrameBound] }
+) & {
+  /**
+   * Rows of the frame to leave out (`EXCLUDE ...`): the current row, its
+   * peer group (it and the rows that sort equal to it), or its peers but
+   * not itself (`ties`). None by default.
+   */
+  readonly exclude?: "currentRow" | "group" | "ties" | "noOthers" | undefined;
+};
 
 /** `OVER (PARTITION BY ... ORDER BY ... frame)`. Every part is optional. */
 export interface WindowSpec<L extends string = never> {
@@ -966,7 +974,11 @@ const frameSql = (frame: Frame): string => {
       : "range" in frame
         ? (["RANGE", frame.range] as const)
         : (["GROUPS", frame.groups] as const);
-  return `${unit} BETWEEN ${frameBound(start)} AND ${frameBound(end ?? "currentRow")}`;
+  const exclude =
+    frame.exclude === undefined
+      ? ""
+      : ` EXCLUDE ${{ currentRow: "CURRENT ROW", group: "GROUP", ties: "TIES", noOthers: "NO OTHERS" }[frame.exclude]}`;
+  return `${unit} BETWEEN ${frameBound(start)} AND ${frameBound(end ?? "currentRow")}${exclude}`;
 };
 
 const orderNode = (o: OrderTerm<string> | AnyExpr): Node =>

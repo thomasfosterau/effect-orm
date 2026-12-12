@@ -123,6 +123,52 @@ export const dialectFunctions = (h: Harness) => {
   if (h.dialect.name === "postgres") {
     const { Postgres } = Pg;
     describe("Postgres aggregates", () => {
+      seeded("statistics and ordered-set aggregates", (db, s) =>
+        Effect.gen(function* () {
+          const posts = Pg.Table.of(s.posts);
+          // views by id: 100, 10, 0, 50, 30
+          const row = yield* db
+            .select({
+              varPop: Postgres.varPop(posts.views),
+              variance: Postgres.variance(posts.views),
+              stddevPop: Postgres.stddevPop(posts.views),
+              covarPop: Postgres.covarPop(posts.views, posts.id),
+              covarSamp: Postgres.covarSamp(posts.views, posts.id),
+              slope: Postgres.regrSlope(posts.views, posts.id),
+              median: Postgres.percentileCont(0.5, posts.views),
+              quartile: Postgres.percentileCont(0.25, posts.views),
+              top: Postgres.percentileCont(0.25, posts.views, { direction: "desc" }),
+              disc: Postgres.percentileDisc(0.5, posts.title),
+              mode: Postgres.mode(posts.status),
+              draftMedian: Postgres.percentileCont(0.5, posts.views).filter(
+                eq(posts.status, "draft"),
+              ),
+            })
+            .from(posts)
+            .one();
+          expect(row).toMatchObject({
+            varPop: 1256,
+            variance: 1570,
+            covarPop: -20,
+            covarSamp: -25,
+            slope: -10,
+            median: 30,
+            quartile: 10,
+            top: 50,
+            disc: "Hello world",
+            mode: "published",
+            draftMedian: 30,
+          });
+          expect(row.stddevPop).toBeCloseTo(Math.sqrt(1256));
+          const perPost = yield* db
+            .select({ sd: Postgres.stddevPop(posts.views).over({ partitionBy: [posts.authorId] }) })
+            .from(posts)
+            .where(eq(posts.authorId, 2));
+          expect(perPost).toEqual([{ sd: 0 }]);
+          expect(() => Postgres.percentileCont(1.5, posts.views)).toThrow("fraction from 0 to 1");
+        }),
+      );
+
       seeded("arrayAgg, boolAnd, boolOr", (db, s) =>
         Effect.gen(function* () {
           const posts = Pg.Table.of(s.posts);
