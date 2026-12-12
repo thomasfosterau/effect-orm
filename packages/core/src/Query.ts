@@ -371,7 +371,7 @@ export type EmbedId = typeof EmbedId;
  * writes (so the function is created after them).
  */
 export interface Embedded {
-  readonly kind: "select" | "insert" | "update" | "delete";
+  readonly kind: "select" | "insert" | "update" | "delete" | "merge";
   readonly sql: (dialect: Dialect) => string;
   readonly fields: ReadonlyArray<readonly [key: string, codec: AnyCodec]>;
   readonly sources: ReadonlyArray<string>;
@@ -3076,6 +3076,339 @@ export class DeleteBuilder<T extends Table.AnyTable, S extends string = never> {
       set: {},
       where: [],
       from: this.using_,
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// MERGE (Postgres 15+)
+// ---------------------------------------------------------------------------
+
+/**
+ * The marker of `Postgres.mergeAction()`: an expression only a MERGE's
+ * `returning` may use.
+ */
+export type MergeAction = "(merge_action)";
+
+/** MERGE is Postgres syntax: no SQLite or portable table may be in it. */
+type PostgresMerge<F extends Table.AnyTable, T extends Table.AnyTable> = "postgres" extends
+  | Table.Dialects<T>
+  | Table.Dialects<F>
+  ? "sqlite" extends Table.Dialects<T> | Table.Dialects<F>
+    ? { readonly "MERGE is Postgres only": never }
+    : unknown
+  : { readonly "MERGE is Postgres only": never };
+
+/** The target of `mergeInto`: a Postgres table. */
+export type MergeTarget<T extends Table.AnyTable> =
+  "postgres" extends Table.Dialects<T>
+    ? "sqlite" extends Table.Dialects<T>
+      ? { readonly "MERGE is Postgres only": never }
+      : unknown
+    : { readonly "MERGE is Postgres only": never };
+
+/**
+ * What `whenNotMatched().insert(...)` accepts: values, or expressions over
+ * the source (`S`). The target has no row to read.
+ */
+export type MergeInsert<T extends Table.AnyTable, S extends string> = {
+  readonly [K in keyof Table.Insert<T>]:
+    | Table.Insert<T>[K]
+    | Expr<Exclude<Table.Insert<T>[K], AnyExpr | undefined>, S>;
+};
+
+type MergeAct =
+  | { readonly _tag: "Update"; readonly set: Record<string, unknown> }
+  | { readonly _tag: "Insert"; readonly values: Record<string, unknown> }
+  | { readonly _tag: "Delete" }
+  | { readonly _tag: "Nothing" };
+
+interface MergeClause {
+  readonly when: "MATCHED" | "NOT MATCHED" | "NOT MATCHED BY SOURCE";
+  readonly and: Node | undefined;
+  readonly act: MergeAct;
+}
+
+interface MergeState {
+  readonly conn: Connection;
+  readonly table: Table.AnyTable;
+  readonly source: Table.AnyTable;
+  readonly on: Node;
+  readonly clauses: ReadonlyArray<MergeClause>;
+}
+
+/** `INSERT (a, b) VALUES (x, y)`, with application-side defaults applied. */
+const renderMergeInsert = (c: Compiler, table: Table.AnyTable, values: Record<string, unknown>) => {
+  const m = Table.meta(table);
+  const row: Record<string, unknown> = { ...values };
+  for (const col of Object.values(m.columns)) {
+    if (row[col.key] === undefined && col.config.defaultFn) row[col.key] = col.config.defaultFn();
+  }
+  const columns = Object.values(m.columns).filter((col) => row[col.key] !== undefined);
+  if (columns.length === 0) return "INSERT DEFAULT VALUES";
+  const exprs = columns.map((col) => {
+    const v = row[col.key];
+    return c.node(isExpr(v) ? v.node : bindTo(col, v), true);
+  });
+  return `INSERT (${columns.map((col) => c.quote(col.name)).join(", ")}) VALUES (${exprs.join(", ")})`;
+};
+
+const renderMergeAct = (c: Compiler, table: Table.AnyTable, act: MergeAct): string => {
+  switch (act._tag) {
+    case "Update":
+      return `UPDATE SET ${renderSet(c, table, act.set, true)}`;
+    case "Insert":
+      return renderMergeInsert(c, table, act.values);
+    case "Delete":
+      return "DELETE";
+    case "Nothing":
+      return "DO NOTHING";
+  }
+};
+
+/** The statement's SQL, rendered with `c` (a statement's own, or an outer one's for a CTE). */
+const renderMerge = (c: Compiler, s: MergeState, returning: Plan | undefined): string => {
+  postgresOnly(c, "MERGE statements");
+  let sql = `MERGE INTO ${renderTable(c, s.table)} USING ${renderTable(c, s.source)} ON ${c.node(s.on, true)}`;
+  for (const clause of s.clauses) {
+    sql += ` WHEN ${clause.when}`;
+    if (clause.and) sql += ` AND ${c.node(clause.and, true)}`;
+    sql += ` THEN ${renderMergeAct(c, s.table, clause.act)}`;
+  }
+  if (returning) sql += ` RETURNING ${renderFields(c, returning, true)}`;
+  return sql;
+};
+
+const compileMerge =
+  (s: MergeState, returning: Plan | undefined) =>
+  (dialect: Dialect): Compiled => {
+    const c = new Compiler(dialect);
+    return c.done(renderMerge(c, s, returning));
+  };
+
+const mergeSources = (s: MergeState) => [
+  ...new Set([
+    ...writeSources(s.table, [
+      s.on,
+      ...s.clauses.flatMap((cl) => [
+        ...(cl.and ? [cl.and] : []),
+        ...(cl.act._tag === "Update"
+          ? valueNodes(cl.act.set)
+          : cl.act._tag === "Insert"
+            ? valueNodes(cl.act.values)
+            : []),
+      ]),
+    ]),
+    ...(Table.meta(s.source).sqlName === "" ? [] : [Table.qualifiedName(s.source)]),
+  ]),
+];
+
+/** A MERGE changes rows it can't name ahead of time: the whole table. */
+const mergeKeys = (s: MergeState): Keys => writeKeys(s.table, undefined);
+
+const addClause = (s: MergeState, clause: MergeClause) =>
+  new MergeQuery<any, any>({ ...s, clauses: [...s.clauses, clause] });
+
+/** Not runnable yet: add a `WHEN` clause. */
+export class MergeUsing<T extends Table.AnyTable, S extends string> {
+  constructor(protected readonly state: MergeState) {}
+  /**
+   * `WHEN MATCHED [AND condition] THEN ...`: for a target row the source
+   * matches. `condition` may read both.
+   */
+  whenMatched(condition?: Predicate<Table.Scope<T> | S>): MergeMatched<T, S> {
+    return new MergeMatched(this.state, "MATCHED", condition?.node);
+  }
+  /**
+   * `WHEN NOT MATCHED [AND condition] THEN ...`: for a source row that
+   * matches no target row. `condition` may read only the source.
+   */
+  whenNotMatched(condition?: Predicate<S>): MergeNotMatched<T, S> {
+    return new MergeNotMatched(this.state, condition?.node);
+  }
+  /**
+   * `WHEN NOT MATCHED BY SOURCE [AND condition] THEN ...` (Postgres 17+):
+   * for a target row no source row matches. `condition` may read only the
+   * target.
+   */
+  whenNotMatchedBySource(condition?: Predicate<Table.Scope<T>>): MergeMatched<T, S, never> {
+    return new MergeMatched(this.state, "NOT MATCHED BY SOURCE", condition?.node);
+  }
+}
+
+/**
+ * What to do with a target row: `update`, `delete` or `doNothing`. `V` is
+ * what `update` may read besides the target: the source, unless the row
+ * matched none.
+ */
+export class MergeMatched<T extends Table.AnyTable, S extends string, V extends string = S> {
+  constructor(
+    private readonly state: MergeState,
+    private readonly when: "MATCHED" | "NOT MATCHED BY SOURCE",
+    private readonly and: Node | undefined,
+  ) {}
+  /** `THEN UPDATE SET ...`: values, or expressions over the target and the source. */
+  update(values: UpdateWith<T, V>): MergeQuery<T, S> {
+    return addClause(this.state, {
+      when: this.when,
+      and: this.and,
+      act: { _tag: "Update", set: values },
+    });
+  }
+  /** `THEN DELETE`. */
+  delete(): MergeQuery<T, S> {
+    return addClause(this.state, { when: this.when, and: this.and, act: { _tag: "Delete" } });
+  }
+  /** `THEN DO NOTHING`. */
+  doNothing(): MergeQuery<T, S> {
+    return addClause(this.state, { when: this.when, and: this.and, act: { _tag: "Nothing" } });
+  }
+}
+
+/** What to do with an unmatched source row: `insert` or `doNothing`. */
+export class MergeNotMatched<T extends Table.AnyTable, S extends string> {
+  constructor(
+    private readonly state: MergeState,
+    private readonly and: Node | undefined,
+  ) {}
+  /**
+   * `THEN INSERT (...) VALUES (...)`: values, or expressions over the
+   * source. With no columns given, `INSERT DEFAULT VALUES`.
+   */
+  insert(values: MergeInsert<T, S>): MergeQuery<T, S> {
+    return addClause(this.state, {
+      when: "NOT MATCHED",
+      and: this.and,
+      act: { _tag: "Insert", values },
+    });
+  }
+  /** `THEN DO NOTHING`. */
+  doNothing(): MergeQuery<T, S> {
+    return addClause(this.state, { when: "NOT MATCHED", and: this.and, act: { _tag: "Nothing" } });
+  }
+}
+
+/** A selection `returning` accepts: the target's columns, and `Postgres.mergeAction()`. */
+type MergeReturning<T extends Table.AnyTable> = Record<
+  string,
+  Expr<any, Table.Scope<T> | MergeAction>
+>;
+
+/**
+ * `MERGE INTO target USING source ON ... WHEN ...` (Postgres 15+): insert,
+ * update or delete target rows by how they match the source's. Clauses are
+ * tried in order; the first whose condition holds acts.
+ */
+export class MergeQuery<T extends Table.AnyTable, S extends string> extends Effectable.Class<
+  void,
+  SqlError | EncodeError | ConstraintViolation,
+  never
+> {
+  constructor(private readonly state: MergeState) {
+    super();
+  }
+  /** Another `WHEN MATCHED` clause, tried after the ones before it. */
+  whenMatched(condition?: Predicate<Table.Scope<T> | S>): MergeMatched<T, S> {
+    return new MergeMatched(this.state, "MATCHED", condition?.node);
+  }
+  /** Another `WHEN NOT MATCHED` clause, tried after the ones before it. */
+  whenNotMatched(condition?: Predicate<S>): MergeNotMatched<T, S> {
+    return new MergeNotMatched(this.state, condition?.node);
+  }
+  /** Another `WHEN NOT MATCHED BY SOURCE` clause (Postgres 17+). */
+  whenNotMatchedBySource(condition?: Predicate<Table.Scope<T>>): MergeMatched<T, S, never> {
+    return new MergeMatched(this.state, "NOT MATCHED BY SOURCE", condition?.node);
+  }
+  /**
+   * `RETURNING ...` (Postgres 17+): the target's rows as each action left
+   * them (a deleted row as it was). `Postgres.mergeAction()` says which
+   * action ran.
+   */
+  returning(): ReturningQuery<Table.Select<T>, Table.Dialects<T>>;
+  returning<const R extends MergeReturning<T>>(
+    selection: R,
+  ): ReturningQuery<SelectionResult<R, never>, Table.Dialects<T>>;
+  returning(selection?: Record<string, AnyExpr>): ReturningQuery<any, any> {
+    return new ReturningQuery(
+      this.state.conn,
+      this.state.table,
+      mutationTarget("MERGE", this.state.table),
+      (plan) => (c) => renderMerge(c, this.state, plan),
+      returningPlan(this.state.table, selection),
+      mergeKeys(this.state),
+      writeOf(this.state.table),
+      mergeSources(this.state),
+    );
+  }
+  /** @internal */
+  [EmbedId](): Embedded {
+    return {
+      kind: "merge",
+      sql: (dialect) => inlineSql(compileMerge(this.state, undefined)(dialect), dialect),
+      fields: [],
+      sources: mergeSources(this.state),
+    };
+  }
+  asEffect(): Effect.Effect<void, SqlError | EncodeError | ConstraintViolation, never> {
+    return executeRaw(
+      this.state.conn,
+      mutationTarget("MERGE", this.state.table),
+      compileMerge(this.state, undefined),
+      writeOf(this.state.table),
+    ).pipe(
+      classify(this.state.conn.dialect, [this.state.table]),
+      Effect.andThen(invalidate(this.state.conn, mergeKeys(this.state))),
+    );
+  }
+  toSQL(dialect: Dialect = this.state.conn.dialect): SqlPreview {
+    return preview(compileMerge(this.state, undefined)(dialect));
+  }
+  /**
+   * The statement as an `effect/sql` fragment, to embed in an `SqlClient`'s
+   * `` sql`…` ``. Effectful, because parameters are encoded with their
+   * columns' schemas.
+   */
+  toFragment(): Effect.Effect<Statement.Fragment, EncodeError> {
+    return toFragment(compileMerge(this.state, undefined)(this.state.conn.dialect));
+  }
+  /** @internal One statement of `db.batch`. */
+  [BatchStepId](): BatchStep<void> {
+    return {
+      conn: this.state.conn,
+      compiled: compileMerge(this.state, undefined)(this.state.conn.dialect),
+      decode: () => Effect.void,
+      keys: mergeKeys(this.state),
+      table: this.state.table,
+      writes: Table.meta(this.state.table).sqlName,
+    };
+  }
+}
+
+/** Not runnable yet: name the source with `.using(source, on)`. */
+export class MergeBuilder<T extends Table.AnyTable> {
+  constructor(
+    private readonly conn: Connection,
+    private readonly table: T,
+  ) {}
+  /**
+   * `USING source ON condition`: the rows to match against the target's. A
+   * table, or a subquery `.as(name)`.
+   *
+   *     db.mergeInto(stock)
+   *       .using(deliveries, eq(stock.item, deliveries.item))
+   *       .whenMatched().update({ qty: add(stock.qty, deliveries.qty) })
+   *       .whenNotMatched().insert({ item: deliveries.item, qty: deliveries.qty })
+   */
+  using<F extends Table.AnyTable>(
+    source: F & NewSource<F, T, never> & PostgresMerge<F, T>,
+    on: Predicate<Table.Scope<T> | Table.Scope<F>>,
+  ): MergeUsing<T, Table.Scope<F>> {
+    return new MergeUsing({
+      conn: this.conn,
+      table: this.table,
+      source,
+      on: on.node,
+      clauses: [],
     });
   }
 }

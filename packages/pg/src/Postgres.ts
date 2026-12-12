@@ -39,7 +39,12 @@ import {
 } from "@thomasfosterau/effect-orm/Expr";
 import type { Arg, Nullable } from "@thomasfosterau/effect-orm/Functions";
 import { Table } from "@thomasfosterau/effect-orm";
-import { type Derived, type GroupingSet, GroupingSetId } from "@thomasfosterau/effect-orm/Query";
+import {
+  type Derived,
+  type GroupingSet,
+  GroupingSetId,
+  type MergeAction,
+} from "@thomasfosterau/effect-orm/Query";
 
 /** A result: Postgres only. `NoInfer`, as in core's functions. */
 type Result<T, L extends string> = NoInfer<Expr<T, L | PostgresOnly>>;
@@ -681,3 +686,21 @@ export const grouping = <
   ...es: Es
 ): NoInfer<Aggregate<number, Tables<Es> | PostgresOnly>> =>
   make(raw("GROUPING(", ...list(es), ")"), SqlInt, false) as never;
+
+// ---------------------------------------------------------------------------
+// MERGE
+// ---------------------------------------------------------------------------
+
+const MergeActions = Schema.Literals(["INSERT", "UPDATE", "DELETE"]);
+
+/**
+ * `merge_action()` (Postgres 17+): in a MERGE's `returning`, which action
+ * made the row. Only a MERGE's `returning` accepts it.
+ *
+ *     db.mergeInto(stock).using(...).whenMatched().delete().returning({
+ *       id: stock.id,
+ *       action: Postgres.mergeAction(),
+ *     })
+ */
+export const mergeAction = (): Expr<"INSERT" | "UPDATE" | "DELETE", MergeAction | PostgresOnly> =>
+  make(raw("merge_action()"), MergeActions, false);
