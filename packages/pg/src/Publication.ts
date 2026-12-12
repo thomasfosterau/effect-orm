@@ -1,0 +1,153 @@
+/**
+ * Publications (`CREATE PUBLICATION`), for logical replication: the tables
+ * whose changes a subscriber (another Postgres, or a change-data-capture
+ * tool) receives.
+ *
+ *     const orders = Publication.make("orders_pub", {
+ *       tables: [
+ *         Publication.table(orderLines),
+ *         Publication.table(customers, { columns: [customers.id, customers.name] }),
+ *         Publication.table(orderTotals, { where: (t) => gt(t.total, 0) }),
+ *       ],
+ *       publish: ["insert", "update", "delete"],
+ *     })
+ *     const everything = Publication.make("all_pub", { tables: "all" })
+ *
+ * Column lists and row filters are typed to their table, and need Postgres
+ * 15+. Publishing changes needs `wal_level = logical`. The migrator
+ * changes the tables and what is published in place (`ALTER PUBLICATION
+ * ... SET`).
+ */
+import { Dialect, SchemaObject, Table } from "@thomasfosterau/effect-orm";
+import type { Migration, Snapshot } from "@thomasfosterau/effect-orm";
+import { Compiler } from "@thomasfosterau/effect-orm/Dialect";
+import type { Expr } from "@thomasfosterau/effect-orm/Expr";
+
+export type Action = "insert" | "update" | "delete" | "truncate";
+
+/** A table a publication publishes, with its columns and row filter. */
+export interface PublishedTable {
+  readonly table: Table.AnyTable;
+  readonly sql: (compiler: Compiler) => string;
+}
+
+/** Publish a table: all of it, or `columns` of it, or the rows `where` allows. */
+export const table = <T extends Table.AnyTable>(
+  t: T,
+  options: {
+    readonly columns?: ReadonlyArray<Table.Columns<T>[keyof Table.Columns<T>]> | undefined;
+    readonly where?:
+      | Expr<boolean | null, Table.Scope<T>>
+      | ((table: T) => Expr<boolean | null, Table.Scope<T>>)
+      | undefined;
+  } = {},
+): PublishedTable => ({
+  table: t,
+  sql: (c) => {
+    const m = Table.meta(t);
+    const where = typeof options.where === "function" ? options.where(t) : options.where;
+    const columns = options.columns as ReadonlyArray<{ readonly name: string }> | undefined;
+    return `${Dialect.quoteQualified(Dialect.postgres, m.namespace, m.sqlName)}${
+      columns && columns.length > 0
+        ? ` (${columns.map((col) => Dialect.postgres.quote(col.name)).join(", ")})`
+        : ""
+    }${where ? ` WHERE (${c.node(where.node)})` : ""}`;
+  },
+});
+
+export interface Options {
+  /** The tables, or `"all"` for every table in the database (`FOR ALL TABLES`). */
+  readonly tables: ReadonlyArray<PublishedTable | Table.AnyTable> | "all";
+  /** What to publish. Defaults to every action. */
+  readonly publish?: ReadonlyArray<Action> | undefined;
+  /** Publish a partitioned table's changes as its own, not its partitions'. */
+  readonly viaRoot?: boolean | undefined;
+}
+
+export interface PublicationDefinition {
+  /** Each table as SQL, or `"ALL TABLES"`. */
+  readonly tables: ReadonlyArray<string> | "ALL TABLES";
+  readonly publish?: ReadonlyArray<Action>;
+  readonly viaRoot?: true;
+}
+
+export interface Publication extends SchemaObject.SchemaObject {
+  readonly name: string;
+}
+
+export const make = (name: string, options: Options): Publication =>
+  SchemaObject.make(
+    {
+      kind: "publication",
+      name,
+      snapshot: (ctx) => {
+        const c = new Compiler(Dialect.postgres, true);
+        const tables =
+          options.tables === "all"
+            ? ("all" as const)
+            : options.tables.map((t) => (Table.isTable(t) ? table(t) : t));
+        return {
+          dependsOn: tables === "all" ? [] : tables.map((t) => ctx.keyOf(t.table)),
+          definition: {
+            tables: tables === "all" ? "ALL TABLES" : tables.map((t) => t.sql(c)),
+            ...(options.publish !== undefined ? { publish: [...options.publish] } : {}),
+            ...(options.viaRoot ? { viaRoot: true } : {}),
+          } satisfies PublicationDefinition,
+        };
+      },
+    },
+    { name },
+  );
+
+const q = Dialect.postgres.quote;
+
+const withClause = (d: PublicationDefinition, reset: boolean): string => {
+  const params = [
+    ...(d.publish !== undefined || reset
+      ? [
+          `publish = ${Dialect.postgres.literal((d.publish ?? ["insert", "update", "delete", "truncate"]).join(", "))}`,
+        ]
+      : []),
+    ...(d.viaRoot || reset ? [`publish_via_partition_root = ${d.viaRoot === true}`] : []),
+  ];
+  return params.length > 0 ? ` WITH (${params.join(", ")})` : "";
+};
+
+const target = (d: PublicationDefinition) =>
+  d.tables === "ALL TABLES"
+    ? "FOR ALL TABLES"
+    : d.tables.length > 0
+      ? `FOR TABLE ${d.tables.join(", ")}`
+      : "";
+
+/** The migrator's renderer for `publication` objects. */
+export const kinds: Record<string, Migration.KindRenderer> = {
+  publication: {
+    create: (o: Snapshot.ObjectSnapshot) => {
+      const d = o.definition as PublicationDefinition;
+      const t = target(d);
+      return [`CREATE PUBLICATION ${q(o.name)}${t ? ` ${t}` : ""}${withClause(d, false)}`];
+    },
+    drop: (o: Snapshot.ObjectSnapshot) => [`DROP PUBLICATION IF EXISTS ${q(o.name)}`],
+    replace: (before, after) => {
+      const b = before.definition as PublicationDefinition;
+      const a = after.definition as PublicationDefinition;
+      // FOR ALL TABLES can't be changed in place, nor every table removed.
+      if (a.tables === "ALL TABLES" || b.tables === "ALL TABLES") {
+        if (a.tables !== b.tables) return undefined;
+      } else if (a.tables.length === 0 && b.tables.length > 0) return undefined;
+      const out: Array<string> = [];
+      if (JSON.stringify(a.tables) !== JSON.stringify(b.tables)) {
+        out.push(
+          `ALTER PUBLICATION ${q(after.name)} SET TABLE ${(a.tables as ReadonlyArray<string>).join(", ")}`,
+        );
+      }
+      if (JSON.stringify([a.publish, a.viaRoot]) !== JSON.stringify([b.publish, b.viaRoot])) {
+        out.push(
+          `ALTER PUBLICATION ${q(after.name)} SET${withClause(a, true).replace(" WITH", "")}`,
+        );
+      }
+      return out;
+    },
+  },
+};

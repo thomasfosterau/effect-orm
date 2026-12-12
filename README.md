@@ -331,6 +331,22 @@ db.transaction(
 );
 ```
 
+## Statistics, publications and event triggers (Postgres)
+
+`Statistics.make(name, table, keys, { kinds, target })` declares extended statistics over a table's columns or expressions, so the planner estimates filters on several columns well. `Publication.make(name, { tables, publish })` declares a publication for logical replication: `tables` is `"all"` or a list, where `Publication.table(t, { columns, where })` narrows a table to some columns and rows (typed to that table, Postgres 15+). `EventTrigger.make(name, { on, execute, tags, enabled })` runs a function returning `event_trigger` on DDL.
+
+```ts
+const cityZip = Statistics.make("addresses_city_zip", addresses, [addresses.city, addresses.zip], {
+  kinds: ["ndistinct", "dependencies"],
+});
+const orders = Publication.make("orders_pub", {
+  tables: [Publication.table(orderLines, { where: (t) => gt(t.quantity, 0) })],
+  publish: ["insert", "update"],
+});
+```
+
+The migrator changes a statistics target, a publication's tables and actions, and whether an event trigger is enabled in place, and recreates them for anything else.
+
 ## Collations
 
 `.collate(name)` sets a column's collation, and `collate(expr, name)` (both dialects) compares or sorts one expression by another: `asc(collate(users.name, "C"))` on Postgres, `"NOCASE"` or `"BINARY"` on SQLite. On Postgres, `Collation.make(name, { provider: "icu", locale, deterministic })` (or `Collation.copy(name, "C")`) declares a collation; columns and expressions that use the object make the migrator create it first. The migrator changes a column's collation in place.
