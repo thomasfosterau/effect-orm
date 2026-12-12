@@ -33,7 +33,10 @@ import * as Role from "./Role.ts";
 import * as Timescaledb from "./Timescaledb.ts";
 import type { PartitionBy, PartitionOf, RowLevelSecurity } from "./Table.ts";
 import * as Policy from "./Policy.ts";
+import * as Aggregate from "./Aggregate.ts";
+import * as Cast from "./Cast.ts";
 import * as Collation from "./Collation.ts";
+import * as Operator from "./Operator.ts";
 import * as EventTrigger from "./EventTrigger.ts";
 import * as Publication from "./Publication.ts";
 import * as Statistics from "./Statistics.ts";
@@ -687,6 +690,9 @@ export const renderer: Migration.Renderer = {
     ...Statistics.kinds,
     ...Publication.kinds,
     ...EventTrigger.kinds,
+    ...Aggregate.kinds,
+    ...Operator.kinds,
+    ...Cast.kinds,
     ...PgCron.kinds,
     ...Timescaledb.kinds,
     ...PgPartman.kinds,

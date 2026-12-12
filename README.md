@@ -561,6 +561,8 @@ const bump = Function.procedure("bump_views", { args: { post: Column.integer() }
 yield * Function.call(bump, { post: 2 });
 ```
 
+`Aggregate.make(name, { args, state, step, final, initial })` declares an aggregate, called like a built-in one (with `.filter` and `.over`). `Operator.make(symbol, { left, right, returns, function })` declares an operator, called as `op(left, right)` with typed operands. `Cast.make(source, target, { function, context })` declares a cast, used through `cast(expr, Column...)`.
+
 SQLite triggers take the same kind of typed body: statements from `Query.unbound` over typed `NEW` / `OLD`, a typed `when`, and `Trigger.raise("abort", message, { when })`.
 
 ## Migrations: tables, views, types, functions, triggers

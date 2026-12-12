@@ -1,0 +1,160 @@
+/**
+ * User-defined aggregates (`CREATE AGGREGATE`), callable in queries like
+ * the built-in ones: with `.filter(...)` and `.over(...)`.
+ *
+ *     const add = Function.make("int_add", {
+ *       args: { state: Column.bigint(), v: Column.integer() },
+ *       returns: Column.bigint(),
+ *       volatility: "immutable",
+ *     }, ({ state, v }) => Function.sql(sql`${state} + ${v}`.as(Schema.BigInt)))
+ *
+ *     const total = Aggregate.make("total", {
+ *       args: { v: Column.integer() },
+ *       state: Column.bigint(),
+ *       step: add,
+ *       initial: "0",
+ *     })
+ *
+ *     db.select({ n: total({ v: posts.views }) }).from(posts)   // bigint
+ *
+ * Arguments are passed in the order they are declared (Postgres takes no
+ * named arguments for an aggregate). The result is the state's type, or
+ * `returns` with a `final` function. A changed aggregate is recreated.
+ */
+import * as Schema from "effect/Schema";
+import { Dialect, Expr, SchemaObject } from "@thomasfosterau/effect-orm";
+import type { Migration, Snapshot } from "@thomasfosterau/effect-orm";
+import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
+import type { AnyCodec } from "@thomasfosterau/effect-orm/Column";
+import type { AnyBuilder, Args, CallArgs, PgFunction, TypeOf } from "./Function.ts";
+
+export interface Options<A extends Args, S extends AnyBuilder, R extends AnyBuilder | undefined> {
+  readonly args: A;
+  /** The state's type (`STYPE`). */
+  readonly state: S;
+  /** The state transition function (`SFUNC`): `(state, ...args) => state`. */
+  readonly step: PgFunction;
+  /** The final function (`FINALFUNC`): `(state) => result`. */
+  readonly final?: PgFunction | undefined;
+  /** The result's type when there is a `final` function. */
+  readonly returns?: R;
+  /** The initial state, as its text (`INITCOND`). Left out, it starts NULL. */
+  readonly initial?: string | undefined;
+  /** Combines two partial states (`COMBINEFUNC`), for parallel aggregation. */
+  readonly combine?: PgFunction | undefined;
+  readonly parallel?: "safe" | "restricted" | "unsafe" | undefined;
+  readonly namespace?: string | undefined;
+}
+
+export interface AggregateDefinition {
+  /** The argument types, for `DROP AGGREGATE name(...)`. */
+  readonly args: string;
+  readonly stype: string;
+  readonly sfunc: string;
+  readonly finalfunc?: string;
+  readonly initcond?: string;
+  readonly combinefunc?: string;
+  readonly parallel?: "SAFE" | "RESTRICTED";
+}
+
+type CallTables<C> = {
+  [K in keyof C]: C[K] extends Expr.Expr<any, infer L> ? L : never;
+}[keyof C];
+
+/** An aggregate: a schema object, and callable in queries. */
+export type Aggregate<A extends Args, T> = SchemaObject.SchemaObject & {
+  readonly name: string;
+  readonly namespace?: string | undefined;
+  readonly args: A;
+} & (<const C extends CallArgs<A>>(
+    args: C,
+  ) => Expr.Windowable<T | null, CallTables<C> | PostgresOnly>);
+
+const fnName = (f: PgFunction) => Dialect.quoteQualified(Dialect.postgres, f.namespace, f.name);
+
+const codecOf = (b: AnyBuilder): AnyCodec =>
+  b.config.notNull ? b.schema : (Schema.NullOr(b.schema) as unknown as AnyCodec);
+
+export const make = <
+  const A extends Args,
+  S extends AnyBuilder,
+  R extends AnyBuilder | undefined = undefined,
+>(
+  name: string,
+  options: Options<A, S, R>,
+): Aggregate<A, R extends AnyBuilder ? TypeOf<R> : TypeOf<S>> => {
+  const keys = Object.keys(options.args);
+  const result = options.returns ?? options.state;
+  const call = (given: Readonly<Record<string, unknown>>) => {
+    const parts: Array<string | Expr.Node> = [];
+    if (options.namespace !== undefined) parts.push(Expr.identifier(options.namespace), ".");
+    parts.push(Expr.identifier(name), "(");
+    keys.forEach((k, i) => {
+      if (i) parts.push(", ");
+      const v = given[k];
+      parts.push(Expr.isExpr(v) ? v.node : Expr.param(v, codecOf(options.args[k]!)));
+    });
+    parts.push(")");
+    return Expr.aggregate(Expr.raw(...parts), Schema.NullOr(result.schema) as unknown as AnyCodec);
+  };
+  const fn = (given: Readonly<Record<string, unknown>>) => call(given);
+  Object.defineProperty(fn, "name", { value: name });
+  return Object.assign(fn, {
+    namespace: options.namespace,
+    args: options.args,
+    [SchemaObject.TypeId]: {
+      kind: "aggregate",
+      name,
+      namespace: options.namespace,
+      snapshot: (ctx: SchemaObject.SnapshotContext) => ({
+        dependsOn: [
+          ...[options.step, options.final, options.combine].flatMap((f) =>
+            f ? [ctx.keyOf(f)] : [],
+          ),
+          ...[
+            ...Object.values(options.args),
+            options.state,
+            ...(options.returns ? [options.returns] : []),
+          ]
+            .flatMap((b) => b.config.dependsOn)
+            .map(ctx.keyOf),
+        ],
+        definition: {
+          args: keys.map((k) => options.args[k]!.config.sqlType).join(", "),
+          stype: options.state.config.sqlType,
+          sfunc: fnName(options.step),
+          ...(options.final ? { finalfunc: fnName(options.final) } : {}),
+          ...(options.initial !== undefined ? { initcond: options.initial } : {}),
+          ...(options.combine ? { combinefunc: fnName(options.combine) } : {}),
+          ...(options.parallel && options.parallel !== "unsafe"
+            ? { parallel: options.parallel.toUpperCase() as "SAFE" | "RESTRICTED" }
+            : {}),
+        } satisfies AggregateDefinition,
+      }),
+    } satisfies SchemaObject.Definition,
+  }) as never;
+};
+
+const qn = (o: Snapshot.ObjectSnapshot) =>
+  Dialect.quoteQualified(Dialect.postgres, o.namespace, o.name);
+
+/** The migrator's renderer for `aggregate` objects. */
+export const kinds: Record<string, Migration.KindRenderer> = {
+  aggregate: {
+    create: (o) => {
+      const d = o.definition as AggregateDefinition;
+      const options = [
+        `SFUNC = ${d.sfunc}`,
+        `STYPE = ${d.stype}`,
+        ...(d.finalfunc ? [`FINALFUNC = ${d.finalfunc}`] : []),
+        ...(d.combinefunc ? [`COMBINEFUNC = ${d.combinefunc}`] : []),
+        ...(d.initcond !== undefined ? [`INITCOND = ${Dialect.postgres.literal(d.initcond)}`] : []),
+        ...(d.parallel ? [`PARALLEL = ${d.parallel}`] : []),
+      ];
+      return [`CREATE AGGREGATE ${qn(o)}(${d.args}) (${options.join(", ")})`];
+    },
+    drop: (o) => [
+      `DROP AGGREGATE IF EXISTS ${qn(o)}(${(o.definition as AggregateDefinition).args || "*"})`,
+    ],
+  },
+};

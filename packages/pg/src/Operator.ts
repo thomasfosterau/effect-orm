@@ -1,0 +1,177 @@
+/**
+ * User-defined operators (`CREATE OPERATOR`), callable in queries.
+ *
+ *     const near = Function.make("near", {
+ *       args: { a: Column.integer(), b: Column.integer() },
+ *       returns: Column.boolean(),
+ *       volatility: "immutable",
+ *     }, ({ a, b }) => Function.sql(sql`abs(${a} - ${b}) <= 1`.as(Schema.Boolean)))
+ *
+ *     const nearOp = Operator.make("~~~", {
+ *       left: Column.integer(),
+ *       right: Column.integer(),
+ *       returns: Column.boolean(),
+ *       function: near,
+ *       commutator: "~~~",
+ *     })
+ *
+ *     db.select().from(posts).where(nearOp(posts.views, 10))   // posts.views ~~~ 10
+ *
+ * `left` is left out for a prefix operator. An operator in a schema is
+ * written `OPERATOR(schema.~~~)`. A changed operator is recreated.
+ */
+import * as Schema from "effect/Schema";
+import { Dialect, Expr, SchemaObject } from "@thomasfosterau/effect-orm";
+import type { Migration, Snapshot } from "@thomasfosterau/effect-orm";
+import type { AnyCodec } from "@thomasfosterau/effect-orm/Column";
+import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
+import type { AnyBuilder, PgFunction, TypeOf } from "./Function.ts";
+
+export interface Options<
+  L extends AnyBuilder | undefined,
+  R extends AnyBuilder,
+  Ret extends AnyBuilder,
+> {
+  /** The left operand's type; left out for a prefix operator. */
+  readonly left?: L;
+  readonly right: R;
+  /** The function's return type. */
+  readonly returns: Ret;
+  /** The function implementing it, taking (left, right) or (right). */
+  readonly function: PgFunction;
+  readonly commutator?: string | undefined;
+  readonly negator?: string | undefined;
+  /** Selectivity estimators, e.g. `eqsel` / `eqjoinsel`. */
+  readonly restrict?: string | undefined;
+  readonly join?: string | undefined;
+  readonly hashes?: boolean | undefined;
+  readonly merges?: boolean | undefined;
+  readonly namespace?: string | undefined;
+}
+
+export interface OperatorDefinition {
+  readonly symbol: string;
+  readonly left?: string;
+  readonly right: string;
+  readonly function: string;
+  readonly commutator?: string;
+  readonly negator?: string;
+  readonly restrict?: string;
+  readonly join?: string;
+  readonly hashes?: true;
+  readonly merges?: true;
+}
+
+type Operand<T> = T | Expr.Expr<T, string>;
+type TablesOf<X> = X extends Expr.Expr<any, infer L> ? L : never;
+
+/** An operator: a schema object, and callable in queries. */
+export type Operator<
+  L extends AnyBuilder | undefined,
+  R extends AnyBuilder,
+  T,
+> = SchemaObject.SchemaObject & {
+  readonly symbol: string;
+} & (L extends AnyBuilder
+    ? <const X extends Operand<TypeOf<L>>, const Y extends Operand<TypeOf<R>>>(
+        left: X,
+        right: Y,
+      ) => Expr.Expr<T, TablesOf<X> | TablesOf<Y> | PostgresOnly>
+    : <const Y extends Operand<TypeOf<R>>>(right: Y) => Expr.Expr<T, TablesOf<Y> | PostgresOnly>);
+
+const symbolPattern = /^[+\-*/<>=~!@#%^&|`?]+$/;
+
+const codecOf = (b: AnyBuilder): AnyCodec =>
+  b.config.notNull ? b.schema : (Schema.NullOr(b.schema) as unknown as AnyCodec);
+
+export const make = <
+  L extends AnyBuilder | undefined = undefined,
+  R extends AnyBuilder = AnyBuilder,
+  Ret extends AnyBuilder = AnyBuilder,
+>(
+  symbol: string,
+  options: Options<L, R, Ret>,
+): Operator<L, R, TypeOf<Ret>> => {
+  if (!symbolPattern.test(symbol)) throw new Error(`Operator ${symbol}: not an operator name`);
+  const op =
+    options.namespace === undefined
+      ? symbol
+      : `OPERATOR(${Dialect.postgres.quote(options.namespace)}.${symbol})`;
+  const operand = (v: unknown, b: AnyBuilder) =>
+    Expr.isExpr(v) ? v.node : Expr.param(v, codecOf(b));
+  const result = Schema.NullOr(options.returns.schema) as unknown as AnyCodec;
+  const fn = (...values: ReadonlyArray<unknown>) =>
+    options.left === undefined
+      ? Expr.make(Expr.raw("(", op, " ", operand(values[0], options.right), ")"), result)
+      : Expr.make(
+          Expr.raw(
+            "(",
+            operand(values[0], options.left),
+            ` ${op} `,
+            operand(values[1], options.right),
+            ")",
+          ),
+          result,
+        );
+  const types = `${options.left?.config.sqlType ?? "NONE"}, ${options.right.config.sqlType}`;
+  return Object.assign(fn, {
+    symbol,
+    [SchemaObject.TypeId]: {
+      kind: "operator",
+      // Operators are told apart by their operand types.
+      name: `${symbol}(${types})`,
+      namespace: options.namespace,
+      snapshot: (ctx: SchemaObject.SnapshotContext) => ({
+        dependsOn: [ctx.keyOf(options.function)],
+        definition: {
+          symbol,
+          ...(options.left ? { left: options.left.config.sqlType } : {}),
+          right: options.right.config.sqlType,
+          function: Dialect.quoteQualified(
+            Dialect.postgres,
+            options.function.namespace,
+            options.function.name,
+          ),
+          ...(options.commutator ? { commutator: options.commutator } : {}),
+          ...(options.negator ? { negator: options.negator } : {}),
+          ...(options.restrict ? { restrict: options.restrict } : {}),
+          ...(options.join ? { join: options.join } : {}),
+          ...(options.hashes ? { hashes: true } : {}),
+          ...(options.merges ? { merges: true } : {}),
+        } satisfies OperatorDefinition,
+      }),
+    } satisfies SchemaObject.Definition,
+  }) as never;
+};
+
+const name = (o: Snapshot.ObjectSnapshot) => {
+  const d = o.definition as OperatorDefinition;
+  return o.namespace === undefined
+    ? d.symbol
+    : `${Dialect.postgres.quote(o.namespace)}.${d.symbol}`;
+};
+
+/** The migrator's renderer for `operator` objects. */
+export const kinds: Record<string, Migration.KindRenderer> = {
+  operator: {
+    create: (o) => {
+      const d = o.definition as OperatorDefinition;
+      const options = [
+        `FUNCTION = ${d.function}`,
+        ...(d.left ? [`LEFTARG = ${d.left}`] : []),
+        `RIGHTARG = ${d.right}`,
+        ...(d.commutator ? [`COMMUTATOR = ${d.commutator}`] : []),
+        ...(d.negator ? [`NEGATOR = ${d.negator}`] : []),
+        ...(d.restrict ? [`RESTRICT = ${d.restrict}`] : []),
+        ...(d.join ? [`JOIN = ${d.join}`] : []),
+        ...(d.hashes ? ["HASHES"] : []),
+        ...(d.merges ? ["MERGES"] : []),
+      ];
+      return [`CREATE OPERATOR ${name(o)} (${options.join(", ")})`];
+    },
+    drop: (o) => {
+      const d = o.definition as OperatorDefinition;
+      return [`DROP OPERATOR IF EXISTS ${name(o)} (${d.left ?? "NONE"}, ${d.right})`];
+    },
+  },
+};
