@@ -44,6 +44,11 @@ export interface Comparison {
 export interface SnapshotFile {
   readonly folder: string;
   readonly snapshot: unknown;
+  /**
+   * The folder's `migration.sql`, when it has one: what a custom migration
+   * (`drizzle-kit generate --custom`) ran, which its snapshot does not record.
+   */
+  readonly sql?: string | undefined;
 }
 
 /** drizzle-kit's migration history could not be read. */
@@ -471,9 +476,15 @@ export const baseline = Effect.fn("effect-orm.baseline")(function* (options: Bas
       reason: `The ${options.dialect.renderer.dialect.name} dialect cannot read drizzle-kit snapshots`,
     });
   }
-  const files = stored
-    .filter((s) => s.writer === "drizzle-kit")
-    .map((s) => ({ folder: s.dir, snapshot: s.json }));
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const files: Array<SnapshotFile> = [];
+  for (const s of stored) {
+    if (s.writer !== "drizzle-kit") continue;
+    const migration = path.join(options.out, s.dir, "migration.sql");
+    const sql = (yield* fs.exists(migration)) ? yield* fs.readFileString(migration) : undefined;
+    files.push({ folder: s.dir, snapshot: s.json, ...(sql !== undefined ? { sql } : {}) });
+  }
   const { id, comparison } = yield* Effect.try({
     try: () => read(files, options.snapshot),
     catch: (e) => (e instanceof DrizzleKitError ? e : new DrizzleKitError({ reason: String(e) })),
