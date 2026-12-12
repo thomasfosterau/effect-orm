@@ -33,6 +33,7 @@ import * as Role from "./Role.ts";
 import * as Timescaledb from "./Timescaledb.ts";
 import type { PartitionBy, RowLevelSecurity } from "./Table.ts";
 import * as Policy from "./Policy.ts";
+import * as Collation from "./Collation.ts";
 import type { TriggerDefinition } from "./Trigger.ts";
 import type { DomainDefinition, EnumDefinition } from "./Type.ts";
 import * as Sequence from "./Sequence.ts";
@@ -99,8 +100,12 @@ const alterIdentity = (
   return out;
 };
 
+/** A column's ` COLLATE`; `"default"` when it goes back to the default. */
+const collateClause = (col: Snapshot.ColumnSnapshot) =>
+  col.collation ? ` COLLATE ${col.collation}` : ` COLLATE "default"`;
+
 export const columnDefinition = (col: Snapshot.ColumnSnapshot): string => {
-  let line = `${q(col.name)} ${col.type}`;
+  let line = `${q(col.name)} ${col.type}${col.collation ? ` COLLATE ${col.collation}` : ""}`;
   if (col.generated) {
     line += ` GENERATED ALWAYS AS (${col.generated.expression}) ${col.generated.mode.toUpperCase()}`;
   }
@@ -173,7 +178,11 @@ const alterColumn = (
   }
   if (before.type !== after.type) {
     if (defaultOf(before) !== undefined) out.push(`${t} ALTER COLUMN ${c} DROP DEFAULT`);
-    out.push(`${t} ALTER COLUMN ${c} TYPE ${after.type} USING ${c}::${after.type}`);
+    out.push(
+      `${t} ALTER COLUMN ${c} TYPE ${after.type}${after.collation ? ` COLLATE ${after.collation}` : ""} USING ${c}::${after.type}`,
+    );
+  } else if (before.collation !== after.collation) {
+    out.push(`${t} ALTER COLUMN ${c} TYPE ${after.type}${collateClause(after)}`);
   }
   // An identity column must be NOT NULL: the identity goes before NOT NULL
   // is dropped, and comes after it is set.
@@ -454,6 +463,7 @@ export const renderer: Migration.Renderer = {
     trigger: triggerKind,
     ...Role.kinds,
     ...Policy.kinds,
+    ...Collation.kinds,
     ...PgCron.kinds,
     ...Timescaledb.kinds,
     ...PgPartman.kinds,

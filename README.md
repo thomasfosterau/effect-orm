@@ -278,6 +278,10 @@ const app = Database.make("app", {
 
 Policies are `permissive` unless `as: "restrictive"`, and apply to `for: "all"` commands unless narrowed. `{ force: true }` holds the table's owner to them too. The migrator alters a policy's roles and conditions in place, and recreates it when its command or kind changes.
 
+## Collations
+
+`.collate(name)` sets a column's collation, and `collate(expr, name)` (both dialects) compares or sorts one expression by another: `asc(collate(users.name, "C"))` on Postgres, `"NOCASE"` or `"BINARY"` on SQLite. On Postgres, `Collation.make(name, { provider: "icu", locale, deterministic })` (or `Collation.copy(name, "C")`) declares a collation; columns and expressions that use the object make the migrator create it first. The migrator changes a column's collation in place.
+
 ## Array columns
 
 `.array()` makes a Postgres array of any column type; call it again for more dimensions. `arrayContains` (`@>`), `arrayContained` (`<@`) and `arrayOverlaps` (`&&`) compare an array column with another array. SQLite has no arrays and refuses them. `Postgres.array(a, b)` builds one (`ARRAY[a, b]`), `Postgres.at(tags, 1)` reads an element (from 1; NULL past the end) and `Postgres.slice(tags, 2, 3)` a slice. `arrayLength`, `cardinality`, `arrayPosition`, `arrayAppend`, `arrayPrepend`, `arrayCat`, `arrayRemove` and `arrayToString` are typed by the array's element type.

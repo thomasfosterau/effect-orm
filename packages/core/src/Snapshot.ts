@@ -42,6 +42,8 @@ export interface ColumnSnapshot {
    * its sequence's options, as strings. Left out otherwise.
    */
   readonly identity?: IdentitySnapshot;
+  /** The column's collation, as SQL. Left out for the default. */
+  readonly collation?: string;
   readonly unique: boolean;
   /** A constant default, already encoded for the database. */
   readonly default?: { readonly value: unknown };
@@ -138,6 +140,7 @@ const columnSnapshot = (col: Table.AnyColumn, dialect: Dialect): ColumnSnapshot 
     ...(cfg.identity
       ? { identity: { always: cfg.identity.always === true, ...sequenceOptions(cfg.identity) } }
       : {}),
+    ...(cfg.collation !== undefined ? { collation: cfg.collation } : {}),
     unique: cfg.unique,
     ...(cfg.defaultValue
       ? {

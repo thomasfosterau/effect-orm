@@ -11,6 +11,7 @@ import { postgresJson } from "./suites/json-dialects.ts";
 import { postgresFunctions } from "./suites/pg-functions.ts";
 import { postgresColumns } from "./suites/pg-columns.ts";
 import { postgresArrays } from "./suites/pg-arrays.ts";
+import { postgresCollations } from "./suites/pg-collations.ts";
 import { postgresPolicies } from "./suites/pg-policies.ts";
 import { postgresRanges } from "./suites/pg-ranges.ts";
 import { postgresSequences } from "./suites/pg-sequences.ts";
@@ -27,6 +28,7 @@ describe.skipIf(!h.available)(h.name, () => {
   postgresArrays(h);
   postgresRanges(h);
   postgresPolicies(h);
+  postgresCollations(h);
   postgresSequences(h);
   postgresFunctions(h);
   postgresJson(h);
