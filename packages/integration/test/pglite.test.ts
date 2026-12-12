@@ -12,6 +12,7 @@ import { postgresCollations } from "./suites/pg-collations.ts";
 import { postgresConstraints } from "./suites/pg-constraints.ts";
 import { postgresTableOptions } from "./suites/pg-table-options.ts";
 import { postgresComments } from "./suites/pg-comments.ts";
+import { postgresIndexes } from "./suites/pg-indexes.ts";
 import { postgresPolicies } from "./suites/pg-policies.ts";
 import { postgresSession } from "./suites/pg-session.ts";
 import { postgresRanges } from "./suites/pg-ranges.ts";
@@ -31,6 +32,7 @@ describe(h.name, () => {
   postgresConstraints(h);
   postgresTableOptions(h);
   postgresComments(h);
+  postgresIndexes(h);
   postgresSequences(h);
   postgresFunctions(h);
   postgresJson(h);

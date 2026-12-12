@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect, it } from "vite-plus/test";
-import { Client, comment, Constraint, Database } from "@thomasfosterau/effect-orm";
+import { Client, comment, Constraint, Database, Index } from "@thomasfosterau/effect-orm";
 import { Column, layer, Migrator, Table } from "../src/index.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
@@ -86,6 +86,22 @@ describe("SQLite comments", () => {
         expect(plan.statements.join("\n")).not.toContain("COMMENT");
         const plan2 = yield* Migrator.apply(Database.make("x", { notes: notes("b") }));
         expect(plan2.statements).toEqual([]);
+      }),
+    ));
+});
+
+describe("SQLite index keys", () => {
+  it("take a collation", () =>
+    run(
+      Effect.gen(function* () {
+        const users = Table.make("users", { email: Column.text() });
+        const byEmail = Index.make("users_email_idx", users, [
+          Index.key(users.email).collate("NOCASE"),
+        ]);
+        const plan = yield* Migrator.apply(Database.make("x", { users, byEmail }));
+        expect(plan.statements).toContain(
+          `CREATE INDEX "users_email_idx" ON "users" ("email" COLLATE "NOCASE")`,
+        );
       }),
     ));
 });
