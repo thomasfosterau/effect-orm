@@ -378,6 +378,11 @@ const noteVersions = Table.make(
 - Unnamed constraints get Postgres's names: `<table>_pkey`, `<table>_<columns>_key`, `<table>_<columns>_fkey`. A check needs a name.
 - `Table.primaryKeyColumns(table)` gives the key's columns, composite or not.
 - `nullsNotDistinct` needs Postgres 15 or later; SQLite refuses it.
+- `Constraint.exclude(name?, "gist").on([t.room, "="], [t.during, "&&"]).where(cond)` is a Postgres exclusion constraint: no two rows match on every element.
+- `.deferrable({ initiallyDeferred })` defers a foreign key (both dialects), or a primary key, unique or exclusion constraint (Postgres), to the end of the statement or the commit.
+- `.notValid()` (Postgres, checks and foreign keys) adds the constraint without checking existing rows; drop it later and the migrator runs `VALIDATE CONSTRAINT` instead of recreating it.
+- `.onConflict("replace" | "ignore" | ...)` (SQLite, primary keys and unique constraints) sets what a write that breaks it does.
+- Each of these is a type error on a table of the other dialect, or a portable one.
 
 ## Reactive queries
 

@@ -227,7 +227,7 @@ interface Parsed {
 
 /** A constraint as the database names it, with its columns. */
 interface Known {
-  readonly type: "primaryKey" | "unique" | "foreignKey" | "check";
+  readonly type: "primaryKey" | "unique" | "foreignKey" | "check" | "exclude";
   readonly name: string;
   readonly columns: ReadonlyArray<string>;
 }

@@ -114,6 +114,46 @@ describe("SQLite constraints", () => {
       }),
     ));
 
+  it("ON CONFLICT REPLACE on a unique constraint, and deferred foreign keys", () =>
+    run(
+      Effect.gen(function* () {
+        const owners = Table.make("owners", { id: Column.integer().primaryKey() });
+        const pets = Table.make(
+          "pets",
+          {
+            id: Column.integer().primaryKey(),
+            name: Column.text(),
+            ownerId: Column.integer().named("owner_id"),
+          },
+          (t) => [
+            Constraint.unique("pets_name_key").on(t.name).onConflict("replace"),
+            Constraint.foreignKey({ columns: [t.ownerId], foreignColumns: [owners.id] }).deferrable(
+              {
+                initiallyDeferred: true,
+              },
+            ),
+          ],
+        );
+        const app = Database.make("pets", { owners, pets });
+        const plan = yield* Migrator.apply(app);
+        expect(plan.statements.join("\n")).toContain(
+          `CONSTRAINT "pets_name_key" UNIQUE ("name") ON CONFLICT REPLACE`,
+        );
+        expect(plan.statements.join("\n")).toContain("DEFERRABLE INITIALLY DEFERRED");
+        const db = yield* Client.make(app);
+        // The pet before its owner: checked at commit.
+        yield* db.transaction(
+          Effect.gen(function* () {
+            yield* db.insert(pets).values({ id: 1, name: "Rex", ownerId: 7 });
+            yield* db.insert(owners).values({ id: 7 });
+          }),
+        );
+        // A second Rex replaces the first.
+        yield* db.insert(pets).values({ id: 2, name: "Rex", ownerId: 7 });
+        expect(yield* db.select({ id: pets.id }).from(pets)).toEqual([{ id: 2 }]);
+      }),
+    ));
+
   it("refuses NULLS NOT DISTINCT", () =>
     run(
       Effect.gen(function* () {

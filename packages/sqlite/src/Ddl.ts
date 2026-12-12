@@ -51,10 +51,26 @@ export const constraintDefinition = (table: string, c: Snapshot.ConstraintSnapsh
       case "check":
         return `CHECK (${c.expression})`;
       case "foreignKey":
-        return `FOREIGN KEY (${columnList(c.columns)}) REFERENCES ${quote(c.references.table)}(${columnList(c.references.columns)})${actions(c)}`;
+        return `FOREIGN KEY (${columnList(c.columns)}) REFERENCES ${quote(c.references.table)}(${columnList(c.references.columns)})${actions(c)}${c.deferrable ? ` DEFERRABLE INITIALLY ${c.deferrable === "deferred" ? "DEFERRED" : "IMMEDIATE"}` : ""}`;
+      case "exclude":
+        return Migration.unsupported(`SQLite has no exclusion constraints (${table}.${c.name})`);
     }
   })();
-  return `CONSTRAINT ${quote(c.name)} ${body}`;
+  if (c.deferrable !== undefined && c.type !== "foreignKey") {
+    return Migration.unsupported(`SQLite only defers foreign keys (${table}.${c.name})`);
+  }
+  if (c.notValid) {
+    return Migration.unsupported(`SQLite has no NOT VALID constraints (${table}.${c.name})`);
+  }
+  const conflict =
+    c.onConflict === undefined
+      ? ""
+      : c.type === "primaryKey" || c.type === "unique"
+        ? ` ON CONFLICT ${c.onConflict.toUpperCase()}`
+        : Migration.unsupported(
+            `ON CONFLICT is for primary keys and unique constraints (${table}.${c.name})`,
+          );
+  return `CONSTRAINT ${quote(c.name)} ${body}${conflict}`;
 };
 
 export const createTable = (table: Snapshot.TableSnapshot, name: string = table.name): string =>

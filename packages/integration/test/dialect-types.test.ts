@@ -11,6 +11,7 @@ import { describe, expectTypeOf, it } from "vite-plus/test";
 import {
   arrayContains,
   type Client,
+  Constraint,
   Database,
   eq,
   Index,
@@ -264,5 +265,25 @@ export const dialectTypeTests = () => {
     Pg.Policy.make("count", owned, { using: (t) => t.id });
     // @ts-expect-error not a command
     Pg.Policy.make("odd", owned, { for: "truncate" });
+  });
+
+  check("Constraint options follow the table's dialect", () => {
+    Table.make("pg_slots", { a: Pg.Column.integer(), r: Pg.Column.int4range() }, (t) => [
+      Constraint.exclude().on([t.r, "&&"]),
+      Constraint.unique().on(t.a).deferrable(),
+      Constraint.check("pg_slots_a", eq(t.a, 1)).notValid(),
+    ]);
+    Table.make("lite_pets", { a: Sqlite.Column.integer(), b: Sqlite.Column.integer() }, (t) => [
+      Constraint.unique().on(t.a).onConflict("replace"),
+      Constraint.foreignKey({ columns: [t.b], foreignColumns: [liteDocs.id] }).deferrable(),
+    ]);
+    // @ts-expect-error exclusion constraints are Postgres only
+    Table.make("lite_x", { r: Sqlite.Column.integer() }, (t) => [
+      Constraint.exclude().on([t.r, "="]),
+    ]);
+    // @ts-expect-error ON CONFLICT on a constraint is SQLite only
+    Table.make("pg_x", { a: Pg.Column.integer() }, (t) => [
+      Constraint.unique().on(t.a).onConflict("ignore"),
+    ]);
   });
 };
