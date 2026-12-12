@@ -78,6 +78,8 @@ export interface ColumnConfig {
   readonly notNull: boolean;
   readonly primaryKey: boolean;
   readonly autoIncrement: boolean;
+  /** The column's collation as SQL (`collate(...)`). */
+  readonly collation?: string | undefined;
   /** Set for Postgres identity columns (`identity(...)`). */
   readonly identity?: IdentityOptions | undefined;
   readonly unique: boolean;
@@ -179,6 +181,24 @@ export class ColumnBuilder<
     return this.with({ identity: options });
   }
 
+  /**
+   * `COLLATE`: how the column's text compares and sorts. A string names a
+   * built-in collation (`"C"`, `"und-x-icu"` on Postgres; `"NOCASE"`,
+   * `"RTRIM"` on SQLite); a declared `Pg.Collation` is created first.
+   *
+   *     email: Column.text().collate("NOCASE")
+   */
+  collate(
+    collation: string | CollationRef,
+  ): ColumnBuilder<S, NotNull, HasDefault, PrimaryKey, Generated, Ref> {
+    return this.with({
+      collation: collationSql(collation),
+      ...(typeof collation === "string"
+        ? {}
+        : { dependsOn: [...this.config.dependsOn, collation] }),
+    });
+  }
+
   unique(): ColumnBuilder<S, NotNull, HasDefault, PrimaryKey, Generated, Ref> {
     return this.with({ unique: true });
   }
@@ -273,6 +293,18 @@ export class ColumnBuilder<
     });
   }
 }
+
+/**
+ * A declared collation (`Pg.Collation.make`): its name as SQL, quoted and
+ * qualified. A plain string names a built-in one instead.
+ */
+export interface CollationRef {
+  readonly collation: string;
+}
+
+/** A collation's name as SQL: a string is quoted, a declared one is already. */
+export const collationSql = (c: string | CollationRef): string =>
+  typeof c === "string" ? `"${c.replaceAll('"', '""')}"` : c.collation;
 
 /** A SQL default with the schema objects it needs (see `defaultSql`). */
 export interface SqlDefault {

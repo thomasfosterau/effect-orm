@@ -28,6 +28,7 @@ export const columnDefinition = (col: Snapshot.ColumnSnapshot): string => {
   if (col.unique) line += " UNIQUE";
   if (col.default) line += ` DEFAULT ${literal(col.default.value)}`;
   if (col.defaultSql !== undefined) line += ` DEFAULT ${col.defaultSql}`;
+  if (col.collation) line += ` COLLATE ${col.collation}`;
   if (col.references) {
     if (col.references.name !== undefined) line += ` CONSTRAINT ${quote(col.references.name)}`;
     line += ` REFERENCES ${quote(col.references.table)}(${quote(col.references.column)})${actions(col.references)}`;

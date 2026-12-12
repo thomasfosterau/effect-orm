@@ -5,7 +5,18 @@
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";
-import { Client, Database, eq, like, min, ne, Query, Table } from "@thomasfosterau/effect-orm";
+import {
+  asc,
+  Client,
+  collate,
+  Database,
+  eq,
+  like,
+  min,
+  ne,
+  Query,
+  Table,
+} from "@thomasfosterau/effect-orm";
 import { Column, Migrator, Trigger } from "@thomasfosterau/effect-orm-sqlite";
 import type { BugId } from "../bugs.ts";
 import { type Env, failure, type Harness, rawQuery, test as registerTest } from "../harness.ts";
@@ -35,6 +46,7 @@ export const sqliteOnly = (h: Harness) => {
     id: Column.integer().autoIncrement(),
     points: Column.bigint().default(0n),
     badge: Column.blob().nullable(),
+    nick: Column.text().collate("NOCASE").nullable(),
   });
   const renames = Table.make("renames", {
     id: Column.integer().autoIncrement(),
@@ -98,6 +110,29 @@ export const sqliteOnly = (h: Harness) => {
         const row = yield* db.select({ badge: scores.badge }).from(scores).one();
         expect(row.badge).toEqual(new Uint8Array([0, 1, 254, 255]));
         expect(row.badge?.constructor).toBe(Uint8Array);
+      }),
+    );
+
+    scoresTest("collations: NOCASE columns and COLLATE in expressions", (db) =>
+      Effect.gen(function* () {
+        yield* db.insert(scores).values([{ nick: "ada" }, { nick: "Bob" }, { nick: "ADA2" }]);
+        // The column compares without case.
+        const found = yield* db
+          .select({ nick: scores.nick })
+          .from(scores)
+          .where(eq(scores.nick, "ADA"));
+        expect(found).toEqual([{ nick: "ada" }]);
+        // BINARY sorts uppercase first; the column's NOCASE does not.
+        const binary = yield* db
+          .select({ nick: scores.nick })
+          .from(scores)
+          .orderBy(asc(collate(scores.nick, "BINARY")));
+        expect(binary.map((r) => r.nick)).toEqual(["ADA2", "Bob", "ada"]);
+        const nocase = yield* db
+          .select({ nick: scores.nick })
+          .from(scores)
+          .orderBy(asc(scores.nick));
+        expect(nocase.map((r) => r.nick)).toEqual(["ada", "ADA2", "Bob"]);
       }),
     );
 

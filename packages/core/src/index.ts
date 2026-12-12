@@ -85,6 +85,7 @@ export {
 export {
   abs,
   ceil,
+  collate,
   concat,
   exp,
   floor,

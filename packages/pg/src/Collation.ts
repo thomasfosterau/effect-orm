@@ -1,0 +1,115 @@
+/**
+ * Postgres collations: `CREATE COLLATION`, declared with the schema.
+ *
+ *     const caseless = Collation.make("caseless", {
+ *       provider: "icu",
+ *       locale: "und-u-ks-level2",
+ *       deterministic: false,
+ *     })
+ *
+ *     const users = Table.make("users", { email: Column.text().collate(caseless) })
+ *     db.select().from(users).orderBy(asc(collate(users.email, "C")))
+ *
+ * A column or expression that uses a declared collation names it by the
+ * object, so the migrator creates it first. Built-in collations (`"C"`,
+ * `"POSIX"`, `"und-x-icu"`...) are named by string. A collation is not
+ * changed in place: changing one needs a hand-written migration, since the
+ * columns and indexes that use it would have to be rebuilt.
+ */
+import { Dialect, Migration, SchemaObject, type Snapshot } from "@thomasfosterau/effect-orm";
+import type { CollationRef } from "@thomasfosterau/effect-orm/Column";
+
+export interface Options {
+  /** `icu` or `libc` (Postgres's default); `builtin` on Postgres 17+. */
+  readonly provider?: "icu" | "libc" | "builtin" | undefined;
+  /** The locale, for both `LC_COLLATE` and `LC_CTYPE`. */
+  readonly locale?: string | undefined;
+  readonly lcCollate?: string | undefined;
+  readonly lcCtype?: string | undefined;
+  /**
+   * `false` for a nondeterministic collation (ICU only), where strings that
+   * compare equal need not be identical: case- or accent-insensitive ones.
+   */
+  readonly deterministic?: boolean | undefined;
+  /** ICU tailoring rules (Postgres 16+). */
+  readonly rules?: string | undefined;
+  /** The Postgres schema the collation lives in, if not the default one. */
+  readonly namespace?: string | undefined;
+}
+
+export interface Collation extends SchemaObject.SchemaObject, CollationRef {
+  readonly name: string;
+  readonly namespace?: string | undefined;
+}
+
+export interface CollationDefinition {
+  readonly provider?: string;
+  readonly locale?: string;
+  readonly lcCollate?: string;
+  readonly lcCtype?: string;
+  readonly deterministic?: boolean;
+  readonly rules?: string;
+  /** `CREATE COLLATION ... FROM existing`. */
+  readonly from?: string;
+}
+
+const declare = (name: string, namespace: string | undefined, definition: CollationDefinition) =>
+  SchemaObject.make(
+    {
+      kind: "collation",
+      name,
+      namespace,
+      snapshot: () => ({ dependsOn: [], definition }),
+    },
+    {
+      name,
+      namespace,
+      collation: Dialect.quoteQualified(Dialect.postgres, namespace, name),
+    },
+  ) as Collation;
+
+export const make = (name: string, options: Options): Collation => {
+  const { namespace, ...rest } = options;
+  const definition: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(rest)) if (v !== undefined) definition[k] = v;
+  return declare(name, namespace, definition);
+};
+
+/** `CREATE COLLATION name FROM existing`: a copy of another collation under a new name. */
+export const copy = (
+  name: string,
+  from: string | CollationRef,
+  options?: { readonly namespace?: string | undefined },
+): Collation =>
+  declare(name, options?.namespace, {
+    from: typeof from === "string" ? Dialect.postgres.quote(from) : from.collation,
+  });
+
+const lit = Dialect.postgres.literal;
+
+/** The migrator's renderer for `collation` objects. */
+export const kinds: Record<string, Migration.KindRenderer> = {
+  collation: {
+    create: (o: Snapshot.ObjectSnapshot) => {
+      const d = o.definition as CollationDefinition;
+      const name = Dialect.quoteQualified(Dialect.postgres, o.namespace, o.name);
+      if (d.from !== undefined) return [`CREATE COLLATION ${name} FROM ${d.from}`];
+      const options = [
+        d.provider !== undefined ? `provider = ${d.provider}` : undefined,
+        d.locale !== undefined ? `locale = ${lit(d.locale)}` : undefined,
+        d.lcCollate !== undefined ? `lc_collate = ${lit(d.lcCollate)}` : undefined,
+        d.lcCtype !== undefined ? `lc_ctype = ${lit(d.lcCtype)}` : undefined,
+        d.deterministic !== undefined ? `deterministic = ${d.deterministic}` : undefined,
+        d.rules !== undefined ? `rules = ${lit(d.rules)}` : undefined,
+      ].filter((x) => x !== undefined);
+      return [`CREATE COLLATION ${name} (${options.join(", ")})`];
+    },
+    drop: (o: Snapshot.ObjectSnapshot) => [
+      `DROP COLLATION IF EXISTS ${Dialect.quoteQualified(Dialect.postgres, o.namespace, o.name)}`,
+    ],
+    replace: (_before, after) =>
+      Migration.unsupported(
+        `Collation ${after.name}: changing a collation needs a hand-written migration (the columns and indexes that use it must be rebuilt)`,
+      ),
+  },
+};

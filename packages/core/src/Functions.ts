@@ -25,6 +25,7 @@ import {
   SqlNumber,
   variant,
 } from "./Expr.ts";
+import { type CollationRef, collationSql } from "./Column.ts";
 
 /** An argument after the first: an expression, or a plain value. */
 export type Arg<T> = Expr<T | null, string> | T;
@@ -64,6 +65,18 @@ const call = (name: string, args: ReadonlyArray<Node>): Node => {
 // ---------------------------------------------------------------------------
 
 type Str = string | null;
+
+/**
+ * `expr COLLATE collation`: compare or sort a string by another collation.
+ * A string names a built-in one (`"C"` on Postgres, `"NOCASE"` on SQLite);
+ * a declared `Pg.Collation` gives its own name.
+ *
+ *     db.select().from(users).orderBy(asc(collate(users.name, "C")))
+ */
+export const collate = <T extends Str, L extends string>(
+  s: Expr<T, L>,
+  collation: string | CollationRef,
+): Result<T, L> => make(raw("(", s.node, ` COLLATE ${collationSql(collation)})`), s.schema);
 
 const text1 =
   (name: string) =>
