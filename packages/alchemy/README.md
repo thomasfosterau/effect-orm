@@ -16,6 +16,13 @@ const branch = yield * Neon.Branch("app-branch", { project, migrations: schema }
 
 `EffectOrm.Schema` writes drizzle-kit's v1 migration layout (`{out}/{timestamp}_{database}/migration.sql`), so any Alchemy database resource with a `migrations` prop (`Neon.Branch`, `Cloudflare.D1.Database`, `Fly.Postgres`, ...) applies it. `baseline: true` takes over a folder drizzle-kit has been migrating.
 
+To keep the stack module free of the schema (Workers that import it for their bindings then never build it), pass the database as a module path or a thunk; it is loaded only at plan/deploy time:
+
+```ts
+EffectOrm.Schema("app-schema", { database: { module: "src/db.ts", export: "app" } });
+EffectOrm.Schema("app-schema", { database: () => import("./src/db.ts").then((m) => m.app) });
+```
+
 At runtime, the bindings build a `Client` over Alchemy's deferred drivers. Import them from their subpaths, so their optional peer drivers stay out of other module graphs:
 
 ```ts

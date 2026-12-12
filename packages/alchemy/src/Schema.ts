@@ -1,18 +1,120 @@
-import { type Database, Dialect as Dialects, Snapshot } from "@thomasfosterau/effect-orm";
+import { Database, Dialect as Dialects, Snapshot } from "@thomasfosterau/effect-orm";
 import { isResolved } from "alchemy/Diff";
+import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Data from "effect/Data";
 import * as Generate from "./Generate.ts";
 import type { Providers } from "./Providers.ts";
 
 export type Dialect = Generate.Dialect;
 
+/**
+ * Where to find a declared database without importing it: read only at
+ * plan/deploy time, so the module that declares the stack (and is often
+ * imported by Workers for their bindings) doesn't build the schema.
+ *
+ * - `{ module, export }`: a module path relative to the current working
+ *   directory, like `Drizzle.Schema`'s `schema`. `export` names the export
+ *   holding the database; without it the module's only `Database` export
+ *   (or its default export) is used.
+ * - a function returning the database or a promise of it, such as
+ *   `() => import("./schema.ts").then((m) => m.app)`.
+ */
+export type DatabaseSource =
+  | {
+      readonly module: string;
+      readonly export?: string | undefined;
+    }
+  | (() => Database.AnyDatabase | PromiseLike<Database.AnyDatabase>);
+
+/** A deferred {@link DatabaseSource} that could not be loaded. */
+export class DatabaseSourceError extends Data.TaggedError("DatabaseSourceError")<{
+  readonly source: string;
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
+
+const describeSource = (source: DatabaseSource) =>
+  typeof source === "function"
+    ? "database thunk"
+    : `${source.module}${source.export !== undefined ? `#${source.export}` : ""}`;
+
+const pickExport = (
+  source: { readonly module: string; readonly export?: string | undefined },
+  module: Record<string, unknown>,
+): Database.AnyDatabase => {
+  const fail = (message: string): never => {
+    throw new DatabaseSourceError({ source: describeSource(source), message });
+  };
+  if (source.export !== undefined) {
+    const value = module[source.export];
+    return Database.isDatabase(value)
+      ? value
+      : fail(`export "${source.export}" of ${source.module} is not a Database`);
+  }
+  const databases = Object.entries(module).filter(
+    ([name, value]) => name !== "default" && Database.isDatabase(value),
+  );
+  if (databases.length === 1) return databases[0]![1] as Database.AnyDatabase;
+  if (Database.isDatabase(module.default)) return module.default;
+  return fail(
+    databases.length === 0
+      ? `${source.module} exports no Database`
+      : `${source.module} exports ${databases.length} databases (${databases.map(([n]) => n).join(", ")}): name one with \`export\``,
+  );
+};
+
+/**
+ * Load a declared database from a {@link DatabaseSource}. Module paths are
+ * resolved against the current working directory.
+ */
+export const loadDatabase = (
+  source: DatabaseSource,
+): Effect.Effect<Database.AnyDatabase, DatabaseSourceError> =>
+  Effect.tryPromise({
+    try: async () => {
+      if (typeof source === "function") {
+        const database = await source();
+        if (!Database.isDatabase(database)) {
+          throw new DatabaseSourceError({
+            source: describeSource(source),
+            message: "the database thunk did not return a Database",
+          });
+        }
+        return database;
+      }
+      // Imported here, not at module scope, so the stack module stays
+      // loadable where `node:` builtins are not (a Worker importing it for
+      // bindings).
+      const [nodePath, nodeUrl] = await Promise.all([import("node:path"), import("node:url")]);
+      const url = nodeUrl.pathToFileURL(nodePath.resolve(process.cwd(), source.module)).href;
+      return pickExport(source, (await import(url)) as Record<string, unknown>);
+    },
+    catch: (cause) =>
+      cause instanceof DatabaseSourceError
+        ? cause
+        : new DatabaseSourceError({
+            source: describeSource(source),
+            message: `could not load the database: ${String(cause)}`,
+            cause,
+          }),
+  });
+
+const isDatabaseSource = (
+  database: Database.AnyDatabase | DatabaseSource,
+): database is DatabaseSource => !Database.isDatabase(database);
+
 export interface SchemaOptions {
-  /** The declared database, from `Database.make`. */
-  readonly database: Database.AnyDatabase;
+  /**
+   * The declared database, from `Database.make`, or a
+   * {@link DatabaseSource} that loads it only at plan/deploy time (never
+   * when the stack module is imported, as Workers do for their bindings).
+   */
+  readonly database: Database.AnyDatabase | DatabaseSource;
   /**
    * SQL dialect to write migrations for: `postgres` for Neon, PlanetScale
    * Postgres, Supabase, Fly Postgres...; `sqlite` for Cloudflare D1, Turso
@@ -115,32 +217,72 @@ export const SchemaResource = Resource<Schema>("EffectOrm.Schema");
  * const db = yield* Cloudflare.D1.Database("Db", { migrations: d1Schema });
  * ```
  *
+ * To keep the stack module free of the schema (Workers that import it for
+ * their bindings then never build it), pass a {@link DatabaseSource}:
+ *
+ * ```typescript
+ * const schema = yield* EffectOrm.Schema("app-schema", {
+ *   database: { module: "src/db.ts", export: "app" },
+ *   // or: database: () => import("./src/db.ts").then((m) => m.app),
+ * });
+ * ```
+ *
+ * The stored props are still the snapshot, so plans and diffs are the same.
+ *
  * Drops of tables or columns are refused unless `allowDestructive` is set,
  * and changes the dialect cannot express fail before anything is written.
  * Removing the resource leaves the migrations folder alone: migration files
  * are meant to be checked in.
  */
-export const Schema = (id: string, options: SchemaOptions) => {
-  if (options.database.steps.length > 0) {
-    throw new Generate.VersionStepsError({
-      database: options.database.name,
-      steps: options.database.steps.length,
-    });
-  }
+export const Schema = (id: string, options: SchemaOptions) =>
+  SchemaResource(id, schemaProps(options));
+
+/**
+ * The props {@link Schema} declares its resource with: plain values for a
+ * `Database`, plan-time Outputs for a {@link DatabaseSource}.
+ */
+export const schemaProps = (options: SchemaOptions) => {
   const dialect = options.dialect ?? "postgres";
-  return SchemaResource(id, {
-    database: options.database.name,
+  const declare = (database: Database.AnyDatabase) => {
+    if (database.steps.length > 0) {
+      throw new Generate.VersionStepsError({
+        database: database.name,
+        steps: database.steps.length,
+      });
+    }
+    return {
+      database: database.name,
+      snapshot: Snapshot.fromDatabase(
+        database,
+        dialect === "postgres" ? Dialects.postgres : Dialects.sqlite,
+      ),
+    };
+  };
+  let declared:
+    | { database: Output.Output<string>; snapshot: Output.Output<Snapshot.Snapshot> }
+    | { database: string; snapshot: Snapshot.Snapshot };
+  if (isDatabaseSource(options.database)) {
+    // Loaded once, when the plan first resolves either prop. Outputs from
+    // `Output.fromEffect` never run inside a deployed Worker.
+    const loaded = Effect.runSync(
+      Effect.cached(loadDatabase(options.database).pipe(Effect.map(declare), Effect.orDie)),
+    );
+    declared = {
+      database: Output.fromEffect(loaded.pipe(Effect.map((d) => d.database))),
+      snapshot: Output.fromEffect(loaded.pipe(Effect.map((d) => d.snapshot))),
+    };
+  } else {
+    declared = declare(options.database);
+  }
+  return {
+    ...declared,
     dialect,
-    snapshot: Snapshot.fromDatabase(
-      options.database,
-      dialect === "postgres" ? Dialects.postgres : Dialects.sqlite,
-    ),
     ...(options.out !== undefined ? { out: options.out } : {}),
     ...(options.allowDestructive !== undefined
       ? { allowDestructive: options.allowDestructive }
       : {}),
     ...(options.baseline !== undefined ? { baseline: options.baseline } : {}),
-  });
+  };
 };
 
 export const SchemaProvider = () =>
