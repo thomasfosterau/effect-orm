@@ -151,4 +151,62 @@ export const dialectTypeTests = () => {
     // @ts-expect-error a Postgres-only expression on a SQLite table
     Index.make("lite_docs_title", liteDocs, [Pg.Search.toTsvector("english", liteDocs.title)]);
   });
+
+  check("Postgres arrays: element types, and Postgres only", () => {
+    const { Postgres } = Pg;
+    const q = pg
+      .select({
+        first: Postgres.at(pgDocs.tags, 1),
+        n: Postgres.cardinality(pgDocs.tags),
+        built: Postgres.array(pgDocs.title, pgDocs.title),
+      })
+      .from(pgDocs);
+    expectTypeOf<Run<typeof q>>().toEqualTypeOf<never>();
+    pg.select()
+      .from(pgDocs)
+      .where(eq(Postgres.arrayPosition(pgDocs.tags, "a"), 1));
+    // @ts-expect-error the element is text, not a number
+    Postgres.arrayPosition(pgDocs.tags, 1);
+    // @ts-expect-error not an array
+    Postgres.at(pgDocs.title, 1);
+    // @ts-expect-error appending a number to text[]
+    Postgres.arrayAppend(pgDocs.tags, 1);
+    // @ts-expect-error concatenating arrays of other types
+    Postgres.arrayCat(pgDocs.tags, Postgres.array(pgDocs.id));
+    const arr = Postgres.array(liteDocs.title);
+    const one = eq(Postgres.cardinality(arr), 1);
+    // @ts-expect-error arrays are Postgres only
+    lite.select().from(liteDocs).where(one);
+  });
+
+  check("Postgres ranges: typed by the element", () => {
+    const { Postgres, Range } = Pg;
+    const spans = Table.make("spans", {
+      seats: Pg.Column.int4range(),
+      during: Pg.Column.tstzrange().nullable(),
+      slots: Pg.Column.int4multirange(),
+    });
+    expectTypeOf(Postgres.rangeLower(spans.seats)).toEqualTypeOf<
+      Expr<number | null, "spans" | PostgresOnly>
+    >();
+    expectTypeOf(Postgres.rangeContains(spans.seats, 3)).toEqualTypeOf<
+      Expr<boolean, "spans" | PostgresOnly>
+    >();
+    expectTypeOf(Postgres.rangeIsEmpty(spans.during)).toEqualTypeOf<
+      Expr<boolean | null, "spans" | PostgresOnly>
+    >();
+    Postgres.rangeOverlaps(spans.seats, Range.make(1, 2));
+    Postgres.rangeContains(spans.slots, Range.make(1, 2));
+    Postgres.rangeOverlaps(spans.seats, spans.slots);
+    // @ts-expect-error the element is a number, not text
+    Postgres.rangeContains(spans.seats, "3");
+    // @ts-expect-error a range of instants, not numbers
+    Postgres.rangeOverlaps(spans.seats, spans.during);
+    // @ts-expect-error not a range
+    Postgres.rangeLower(pgDocs.title);
+    // @ts-expect-error a daterange's bounds are dates (text), not numbers
+    Postgres.range("daterange", 1, 2);
+    // @ts-expect-error not a bounds spec
+    Range.make(1, 2, "[[");
+  });
 };

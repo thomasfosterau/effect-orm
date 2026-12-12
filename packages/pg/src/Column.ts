@@ -24,6 +24,7 @@ import type * as Extension from "./Extension.ts";
 import * as Extensions from "./Extensions.ts";
 import * as Pgvector from "./Pgvector.ts";
 import * as Postgis from "./Postgis.ts";
+import * as Range from "./Range.ts";
 import * as Roaringbitmap from "./Roaringbitmap.ts";
 
 export * from "@thomasfosterau/effect-orm/Column";
@@ -177,6 +178,41 @@ const Timestamptz = Schema.Union([Schema.DateTimeUtcFromDate, Schema.DateTimeUtc
 
 /** `timestamptz`, decoded as an Effect `DateTime.Utc`. */
 export const timestamp = () => custom("timestamptz", Timestamptz);
+
+// ---------------------------------------------------------------------------
+// Ranges and multiranges
+// ---------------------------------------------------------------------------
+
+// Read as text: drivers disagree (PGlite returns text, @effect/sql-pg its own objects).
+const range = <R extends Range.RangeType>(type: R) =>
+  custom(type, Range.rangeCodec(type), { readAs: "text" });
+const multirange = <R extends Range.RangeType>(type: R) =>
+  custom(type.replace("range", "multirange"), Range.multirangeCodec(type), { readAs: "text" });
+
+/** `int4range`: a range of integers, as a `Range<number>` (see `Range`). */
+export const int4range = () => range("int4range");
+/** `int8range`: a range of bigints, as a `Range<bigint>`. */
+export const int8range = () => range("int8range");
+/** `numrange`: a range of numerics, as a `Range<BigDecimal>`. */
+export const numrange = () => range("numrange");
+/** `daterange`: a range of dates, as a `Range<string>` of `YYYY-MM-DD`. */
+export const daterange = () => range("daterange");
+/** `tsrange`: a range of timestamps without time zone, as a `Range<string>`. */
+export const tsrange = () => range("tsrange");
+/** `tstzrange`: a range of instants, as a `Range<DateTime.Utc>`. */
+export const tstzrange = () => range("tstzrange");
+/** `int4multirange` (Postgres 14+): ranges of integers, as a `Multirange<number>`. */
+export const int4multirange = () => multirange("int4range");
+/** `int8multirange` (Postgres 14+). */
+export const int8multirange = () => multirange("int8range");
+/** `nummultirange` (Postgres 14+). */
+export const nummultirange = () => multirange("numrange");
+/** `datemultirange` (Postgres 14+). */
+export const datemultirange = () => multirange("daterange");
+/** `tsmultirange` (Postgres 14+). */
+export const tsmultirange = () => multirange("tsrange");
+/** `tstzmultirange` (Postgres 14+). */
+export const tstzmultirange = () => multirange("tstzrange");
 
 /**
  * Values are sent as JSON text, which every driver can bind (Postgres casts it

@@ -239,7 +239,17 @@ When the expression changes, the migrator drops the column and adds it back, rec
 
 ## Array columns
 
-`.array()` makes a Postgres array of any column type; call it again for more dimensions. `arrayContains` (`@>`), `arrayContained` (`<@`) and `arrayOverlaps` (`&&`) compare an array column with another array. SQLite has no arrays and refuses them.
+`.array()` makes a Postgres array of any column type; call it again for more dimensions. `arrayContains` (`@>`), `arrayContained` (`<@`) and `arrayOverlaps` (`&&`) compare an array column with another array. SQLite has no arrays and refuses them. `Postgres.array(a, b)` builds one (`ARRAY[a, b]`), `Postgres.at(tags, 1)` reads an element (from 1; NULL past the end) and `Postgres.slice(tags, 2, 3)` a slice. `arrayLength`, `cardinality`, `arrayPosition`, `arrayAppend`, `arrayPrepend`, `arrayCat`, `arrayRemove` and `arrayToString` are typed by the array's element type.
+
+Range columns (`int4range`, `int8range`, `numrange`, `daterange`, `tsrange`, `tstzrange`, and their multiranges from Postgres 14) decode to `Range<T>` values: `"empty"` or `{ lower, upper, bounds: "[)" }`, where `null` is an unbounded side, and multiranges to arrays of them. `Range.make(lower, upper, bounds?)` builds one. The range operators and functions are in `Postgres`, typed by the element type: `rangeContains` (`@>`, an element, range or multirange), `rangeContainedBy`, `rangeOverlaps`, `rangeAdjacent`, `rangeBefore`, `rangeAfter`, `rangeUnion`, `rangeIntersection`, `rangeDifference`, `rangeLower`, `rangeUpper`, `rangeIsEmpty`, `rangeMerge`, and `range("int4range", lower, upper, bounds)` to build one in SQL.
+
+```ts
+const during = Pg.Column.tstzrange();
+db.select().from(bookings).where(Postgres.rangeContains(bookings.during, DateTime.nowUnsafe()));
+db.update(rooms)
+  .set({ seats: Range.make(1, 10, "[]") })
+  .where(eq(rooms.id, id));
+```
 
 ```ts
 const plants = Table.make("plants", {

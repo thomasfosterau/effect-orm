@@ -40,6 +40,7 @@ import {
 } from "@thomasfosterau/effect-orm/Expr";
 import type { Arg, Nullable } from "@thomasfosterau/effect-orm/Functions";
 import { Table } from "@thomasfosterau/effect-orm";
+import * as Range from "./Range.ts";
 import {
   type Derived,
   type GroupingSet,
@@ -853,4 +854,383 @@ export const tableSample = <T extends Table.AnyTable>(
     ...table,
     [Table.TableTypeId]: { ...m, source: variant({ postgres: node }) },
   } as T;
+};
+
+// ---------------------------------------------------------------------------
+// Arrays
+// ---------------------------------------------------------------------------
+
+/** An array's element type, its NULL aside. */
+type Element<A> = A extends ReadonlyArray<infer E> ? E : never;
+
+/** The element codec of an array codec (through `NullOr`), or `Unknown`. */
+const elementCodec = (schema: AnyCodec): AnyCodec => {
+  const s = schema as { readonly value?: AnyCodec; readonly members?: ReadonlyArray<AnyCodec> };
+  if (s.value && schema.ast._tag === "Arrays") return s.value;
+  if (s.members) {
+    for (const m of s.members) {
+      const e = elementCodec(m);
+      if (e !== Schema.Unknown) return e;
+    }
+  }
+  return Schema.Unknown;
+};
+
+/**
+ * `ARRAY[a, b, ...]`: an array of the expressions' values (of one type).
+ *
+ *     Postgres.array(posts.title, posts.slug)
+ */
+export const array = <
+  const Es extends readonly [Expr<unknown, string>, ...Array<Expr<unknown, string>>],
+>(
+  ...es: Es
+): Result<ReadonlyArray<Es[number] extends Expr<infer T, any> ? T : never>, Tables<Es>> =>
+  make(raw("ARRAY[", ...list(es), "]"), Schema.Array(es[0].schema), false);
+
+/**
+ * `array[index]`: the element at `index`, counting from 1 as Postgres does.
+ * NULL past either end.
+ */
+export const at = <
+  A extends ReadonlyArray<unknown> | null,
+  L extends string,
+  const I extends Arg<number>,
+>(
+  array: Expr<A, L>,
+  index: I,
+): Result<Element<A> | null, L | ArgTables<I>> =>
+  make(
+    raw("(", array.node, ")[", arg(index, SqlInt), "]"),
+    Schema.NullOr(elementCodec(array.schema)),
+  );
+
+/**
+ * `array[from:to]`: the elements from `from` to `to` (inclusive, from 1);
+ * either end may be left open with `undefined`.
+ */
+export const slice = <
+  A extends ReadonlyArray<unknown> | null,
+  L extends string,
+  const F extends Arg<number> = never,
+  const T extends Arg<number> = never,
+>(
+  array: Expr<A, L>,
+  from?: F,
+  to?: T,
+): Result<A, L | ArgTables<F> | ArgTables<T>> =>
+  make(
+    raw(
+      "(",
+      array.node,
+      ")[",
+      ...(from === undefined ? [] : [arg(from, SqlInt)]),
+      ":",
+      ...(to === undefined ? [] : [arg(to, SqlInt)]),
+      "]",
+    ),
+    array.schema,
+  );
+
+const NullableInt: AnyCodec = Schema.NullOr(SqlInt);
+
+/**
+ * `array_length(array, dimension)`: its length along `dimension` (1 by
+ * default). NULL for an empty array, as Postgres has it.
+ */
+export const arrayLength = <A extends ReadonlyArray<unknown> | null, L extends string>(
+  array: Expr<A, L>,
+  dimension = 1,
+): Result<number | null, L> =>
+  make(call("array_length", [array.node, param(dimension, SqlInt)]), NullableInt);
+
+/** `cardinality(array)`: how many elements it has in all, 0 when empty. */
+export const cardinality = <A extends ReadonlyArray<unknown> | null, L extends string>(
+  array: Expr<A, L>,
+): Result<Nullable<A, number>, L> => make(call("cardinality", [array.node]), NullableInt);
+
+/** `array_position(array, value)`: the first index of `value` (from 1), or NULL. */
+export const arrayPosition = <
+  A extends ReadonlyArray<unknown> | null,
+  L extends string,
+  const V extends Arg<NoInfer<Element<A>>>,
+>(
+  array: Expr<A, L>,
+  value: V,
+): Result<number | null, L | ArgTables<V>> =>
+  make(call("array_position", [array.node, arg(value, elementCodec(array.schema))]), NullableInt);
+
+/** `array_append(array, value)`: `array` with `value` added at the end. */
+export const arrayAppend = <
+  A extends ReadonlyArray<unknown> | null,
+  L extends string,
+  const V extends Arg<NoInfer<Element<A>>>,
+>(
+  array: Expr<A, L>,
+  value: V,
+): Result<ReadonlyArray<Element<A>>, L | ArgTables<V>> =>
+  make(
+    call("array_append", [array.node, arg(value, elementCodec(array.schema))]),
+    Schema.Array(elementCodec(array.schema)),
+    false,
+  );
+
+/** `array_prepend(value, array)`: `array` with `value` added at the start. */
+export const arrayPrepend = <
+  A extends ReadonlyArray<unknown> | null,
+  L extends string,
+  const V extends Arg<NoInfer<Element<A>>>,
+>(
+  value: V,
+  array: Expr<A, L>,
+): Result<ReadonlyArray<Element<A>>, L | ArgTables<V>> =>
+  make(
+    call("array_prepend", [arg(value, elementCodec(array.schema)), array.node]),
+    Schema.Array(elementCodec(array.schema)),
+    false,
+  );
+
+/** `array_cat(a, b)`: `a`'s elements, then `b`'s. */
+export const arrayCat = <
+  A extends ReadonlyArray<unknown> | null,
+  L extends string,
+  B extends ReadonlyArray<NoInfer<Element<A>>> | null,
+  L2 extends string,
+>(
+  a: Expr<A, L>,
+  b: Expr<B, L2>,
+): Result<Nullable<A & B, ReadonlyArray<Element<A>>>, L | L2> =>
+  make(call("array_cat", [a.node, b.node]), Schema.NullOr(Schema.Array(elementCodec(a.schema))));
+
+/** `array_remove(array, value)`: `array` without the elements equal to `value`. */
+export const arrayRemove = <
+  A extends ReadonlyArray<unknown> | null,
+  L extends string,
+  const V extends Arg<NoInfer<Element<A>>>,
+>(
+  array: Expr<A, L>,
+  value: V,
+): Result<A, L | ArgTables<V>> =>
+  make(call("array_remove", [array.node, arg(value, elementCodec(array.schema))]), array.schema);
+
+/**
+ * `array_to_string(array, separator, nullString)`: the elements joined
+ * with `separator`; NULL elements are left out unless `nullString` is given.
+ */
+export const arrayToString = <A extends ReadonlyArray<unknown> | null, L extends string>(
+  array: Expr<A, L>,
+  separator: string,
+  nullString?: string,
+): Result<Nullable<A, string>, L> =>
+  make(
+    call("array_to_string", [
+      array.node,
+      param(separator, Schema.String),
+      ...(nullString === undefined ? [] : [param(nullString, Schema.String)]),
+    ]),
+    NullableText,
+  );
+
+// ---------------------------------------------------------------------------
+// Ranges and multiranges
+// ---------------------------------------------------------------------------
+
+/** A range-valued expression, selected as text (which every driver returns alike). */
+const rangeValued = <T>(node: Node, schema: AnyCodec): any => ({
+  ...make<T>(node, schema),
+  selectNode: raw("CAST(", node, " AS text)"),
+});
+
+/** A range or multirange value. */
+type AnyRange = Range.Range<any> | Range.Multirange<any>;
+
+/** The element type of a range or multirange type (NULL aside). */
+type RangeElement<R> =
+  R extends ReadonlyArray<infer X> ? RangeElement<X> : R extends Range.Bounded<infer T> ? T : never;
+
+/** A range or multirange over `E`: an expression, or a value. */
+type RangeArg<E> =
+  | Expr<Range.Range<E> | Range.Multirange<E> | null, string>
+  | Range.Range<E>
+  | Range.Multirange<E>;
+
+/** An element of `E`, or a range or multirange over it. */
+type ElementOrRange<E> = Arg<E> | RangeArg<E>;
+
+const rangeInfo = (e: Expr<unknown, string>, fn: string): Range.RangeInfo => {
+  const info = Range.infoOf(e.schema);
+  if (!info) throw new Error(`Postgres.${fn} needs a range or multirange column or expression`);
+  return info;
+};
+
+/** A range or multirange value, cast to its type; an expression as is. */
+const rangeOperand = (info: Range.RangeInfo, x: unknown): Node => {
+  if (isExpr(x)) return x.node;
+  if (Array.isArray(x)) {
+    const type = info.base.replace("range", "multirange");
+    return raw("CAST(", param(x, Range.multirangeCodec(info.base)), ` AS ${type})`);
+  }
+  return raw("CAST(", param(x, Range.rangeCodec(info.base)), ` AS ${info.base})`);
+};
+
+/** An element, a range or a multirange, cast to its type; an expression as is. */
+const elementOrRange = (info: Range.RangeInfo, x: unknown): Node => {
+  if (isExpr(x) || Array.isArray(x) || Range.isRange(x)) return rangeOperand(info, x);
+  return raw("CAST(", param(x, Range.elementCodec(info.base)), ` AS ${info.element})`);
+};
+
+const rangeTest =
+  (op: string, name: string) =>
+  <R extends AnyRange | null, L extends string, const X extends RangeArg<NoInfer<RangeElement<R>>>>(
+    a: Expr<R, L>,
+    b: X,
+  ): Result<Nullable<R | ArgType<X>, boolean>, L | ArgTables<X>> =>
+    make(
+      raw("(", a.node, ` ${op} `, rangeOperand(rangeInfo(a, name), b), ")"),
+      Schema.NullOr(SqlBoolean),
+    );
+
+/**
+ * `range @> x`: the range (or multirange) contains the element, range or
+ * multirange `x`.
+ *
+ *     where(Postgres.rangeContains(bookings.during, now))
+ */
+export const rangeContains = <
+  R extends AnyRange | null,
+  L extends string,
+  const X extends ElementOrRange<NoInfer<RangeElement<R>>>,
+>(
+  range: Expr<R, L>,
+  x: X,
+): Result<Nullable<R | ArgType<X>, boolean>, L | ArgTables<X>> =>
+  make(
+    raw("(", range.node, " @> ", elementOrRange(rangeInfo(range, "rangeContains"), x), ")"),
+    Schema.NullOr(SqlBoolean),
+  );
+
+/** `x <@ range`: the element, range or multirange `x` is inside the range. */
+export const rangeContainedBy = <
+  R extends AnyRange | null,
+  L extends string,
+  const X extends ElementOrRange<NoInfer<RangeElement<R>>>,
+>(
+  x: X,
+  range: Expr<R, L>,
+): Result<Nullable<R | ArgType<X>, boolean>, L | ArgTables<X>> =>
+  make(
+    raw("(", elementOrRange(rangeInfo(range, "rangeContainedBy"), x), " <@ ", range.node, ")"),
+    Schema.NullOr(SqlBoolean),
+  );
+
+/** `a && b`: the ranges share a point. */
+export const rangeOverlaps = rangeTest("&&", "rangeOverlaps");
+/** `a -|- b`: the ranges touch without overlapping. */
+export const rangeAdjacent = rangeTest("-|-", "rangeAdjacent");
+/** `a << b`: `a` is wholly before `b`. */
+export const rangeBefore = rangeTest("<<", "rangeBefore");
+/** `a >> b`: `a` is wholly after `b`. */
+export const rangeAfter = rangeTest(">>", "rangeAfter");
+/** `a &< b`: `a` does not extend past `b`'s upper end. */
+export const rangeNotAfter = rangeTest("&<", "rangeNotAfter");
+/** `a &> b`: `a` does not extend before `b`'s lower end. */
+export const rangeNotBefore = rangeTest("&>", "rangeNotBefore");
+
+const rangeSet =
+  (op: string, name: string) =>
+  <R extends AnyRange | null, L extends string, const X extends RangeArg<NoInfer<RangeElement<R>>>>(
+    a: Expr<R, L>,
+    b: X,
+  ): Result<Nullable<R | ArgType<X>, Exclude<R, null>>, L | ArgTables<X>> =>
+    rangeValued(
+      raw("(", a.node, ` ${op} `, rangeOperand(rangeInfo(a, name), b), ")"),
+      Schema.NullOr(a.schema),
+    );
+
+/** `a + b`: the union of the ranges (an error if they don't touch; multiranges always). */
+export const rangeUnion = rangeSet("+", "rangeUnion");
+/** `a * b`: the intersection of the ranges. */
+export const rangeIntersection = rangeSet("*", "rangeIntersection");
+/** `a - b`: `a` without `b` (an error if that splits a range; multiranges never). */
+export const rangeDifference = rangeSet("-", "rangeDifference");
+
+const bound =
+  (fn: string) =>
+  <R extends AnyRange | null, L extends string>(
+    range: Expr<R, L>,
+  ): Result<RangeElement<R> | null, L> => {
+    const info = rangeInfo(range, fn);
+    return make(
+      raw(`CAST(${fn}(`, range.node, ") AS text)"),
+      Schema.NullOr(Range.elementCodec(info.base)),
+    );
+  };
+
+/** `lower(range)`: the lower bound, NULL when unbounded or empty. */
+export const rangeLower = bound("lower");
+/** `upper(range)`: the upper bound, NULL when unbounded or empty. */
+export const rangeUpper = bound("upper");
+
+const rangeFlag =
+  (fn: string) =>
+  <R extends AnyRange | null, L extends string>(
+    range: Expr<R, L>,
+  ): Result<Nullable<R, boolean>, L> =>
+    make(call(fn, [range.node]), Schema.NullOr(SqlBoolean));
+
+/** `isempty(range)`. */
+export const rangeIsEmpty = rangeFlag("isempty");
+/** `lower_inc(range)`: the lower bound is inclusive. */
+export const rangeLowerInc = rangeFlag("lower_inc");
+/** `upper_inc(range)`: the upper bound is inclusive. */
+export const rangeUpperInc = rangeFlag("upper_inc");
+/** `lower_inf(range)`: no lower bound. */
+export const rangeLowerInf = rangeFlag("lower_inf");
+/** `upper_inf(range)`: no upper bound. */
+export const rangeUpperInf = rangeFlag("upper_inf");
+
+/** `range_merge(...)`: the smallest range holding both ranges, or every range of a multirange. */
+export const rangeMerge = <
+  R extends AnyRange | null,
+  L extends string,
+  const X extends RangeArg<NoInfer<RangeElement<R>>> = never,
+>(
+  a: Expr<R, L>,
+  b?: X,
+): Result<Nullable<R | ArgType<X>, Range.Range<RangeElement<R>>>, L | ArgTables<X>> => {
+  const info = rangeInfo(a, "rangeMerge");
+  return rangeValued(
+    call("range_merge", b === undefined ? [a.node] : [a.node, rangeOperand(info, b)]),
+    Schema.NullOr(Range.rangeCodec(info.base)),
+  );
+};
+
+/**
+ * A range from its bounds: `int4range(lower, upper, '[)')`. A `null` bound
+ * is unbounded.
+ *
+ *     Postgres.range("daterange", bookings.from, bookings.until, "[]")
+ */
+export const range = <
+  const T extends Range.RangeType,
+  const Lo extends Arg<Range.ElementOf<T>> | null,
+  const Hi extends Arg<Range.ElementOf<T>> | null,
+>(
+  type: T,
+  lower: Lo,
+  upper: Hi,
+  bounds: Range.Bounds = "[)",
+): Result<Range.Range<Range.ElementOf<T>>, ArgTables<Lo> | ArgTables<Hi>> => {
+  const element = Range.elementCodec(type);
+  const info = Range.infoOf(Range.rangeCodec(type))!;
+  const bound = (x: unknown): Node =>
+    x === null
+      ? raw(`CAST(NULL AS ${info.element})`)
+      : isExpr(x)
+        ? x.node
+        : raw("CAST(", param(x, element), ` AS ${info.element})`);
+  return rangeValued(
+    call(type, [bound(lower), bound(upper), param(bounds, Schema.String)]),
+    Range.rangeCodec(type),
+  );
 };
