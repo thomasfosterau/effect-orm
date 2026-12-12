@@ -1,6 +1,6 @@
 /**
- * Type-level tests for CASE, COALESCE, NULLIF, CAST, IS DISTINCT FROM and
- * GREATEST / LEAST, checked by `vp check` (the runtime body is empty).
+ * Type-level tests for CASE, COALESCE, NULLIF, CAST, IS DISTINCT FROM,
+ * GREATEST / LEAST, row values and ANY / ALL, checked by `vp check` (the runtime body is empty).
  */
 import type * as Effect from "effect/Effect";
 import { describe, expectTypeOf, it } from "vite-plus/test";
@@ -14,14 +14,18 @@ import {
   Database,
   eq,
   greatest,
+  gt,
   gte,
+  inArray,
   isDistinctFrom,
   least,
   nullif,
+  row,
   Table,
 } from "@thomasfosterau/effect-orm";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
-import { Column } from "@thomasfosterau/effect-orm-pg";
+import { Column, Postgres } from "@thomasfosterau/effect-orm-pg";
+import * as Sqlite from "@thomasfosterau/effect-orm-sqlite";
 
 const users = Table.make("users", {
   id: Column.integer().autoIncrement(),
@@ -37,6 +41,14 @@ const posts = Table.make("posts", {
 });
 const app = Database.make("app", { users, posts });
 declare const db: Client.Client<typeof app>;
+const notes = Sqlite.Table.make("notes", {
+  id: Sqlite.Column.integer(),
+  n: Sqlite.Column.integer(),
+});
+const lite = Database.make("lite", notes);
+declare const ldb: Client.Client<typeof lite>;
+type Requires<E> = E extends Effect.Effect<any, any, infer R> ? R : never;
+type Run<Q> = Q extends { asEffect(): infer E } ? Requires<E> : never;
 
 type Success<E> = E extends Effect.Effect<infer A, any, any> ? A : never;
 
@@ -99,5 +111,54 @@ export const expressionTypeTests = () => {
     expectTypeOf<Success<ReturnType<typeof q.asEffect>>>().toEqualTypeOf<
       ReadonlyArray<{ readonly about: string; readonly views: number | null }>
     >();
+  });
+
+  check("row values compare with rows and tuples of their types", () => {
+    const key = row(posts.authorId, posts.views);
+    expectTypeOf(key).toEqualTypeOf<Expr<readonly [number, number], "posts">>();
+    expectTypeOf(row(users.id, users.age)).toEqualTypeOf<
+      Expr<readonly [number, number | null] | null, "users">
+    >();
+    expectTypeOf(gt(key, [1, 2])).toEqualTypeOf<Expr<boolean, "posts">>();
+    eq(key, row(users.id, users.id));
+    inArray(row(users.id, users.status), [
+      [1, "a"],
+      [2, "b"],
+    ]);
+    // @ts-expect-error the tuple's second value is a number
+    gt(key, [1, "2"]);
+    // @ts-expect-error a row of two values
+    gt(key, [1]);
+    // @ts-expect-error "c" is not a status
+    inArray(row(users.id, users.status), [[1, "c"]]);
+    // @ts-expect-error a row has two or more values
+    row(users.id);
+    // Row values are portable.
+    const lq = ldb
+      .select()
+      .from(notes)
+      .where(gt(row(notes.id, notes.n), [1, 2]));
+    expectTypeOf<Run<typeof lq>>().toEqualTypeOf<never>();
+  });
+
+  check("ANY and ALL take a one-field subquery or an array (Postgres)", () => {
+    const ids = db.select({ id: users.id }).from(users);
+    expectTypeOf(eq(posts.authorId, Postgres.any(ids))).toEqualTypeOf<
+      Expr<boolean, "posts" | "(Postgres only)">
+    >();
+    gt(posts.views, Postgres.all(db.select({ age: users.age }).from(users)));
+    // @ts-expect-error the subquery's field is text
+    eq(posts.authorId, Postgres.any(db.select({ name: users.name }).from(users)));
+    // @ts-expect-error one field only
+    Postgres.any(db.select({ id: users.id, name: users.name }).from(users));
+    const arr = {} as Expr<ReadonlyArray<string>, "users">;
+    eq(users.name, Postgres.any(arr));
+    // @ts-expect-error an array of text, compared with a number
+    eq(users.id, Postgres.any(arr));
+    ldb
+      .select()
+      .from(notes)
+      // @ts-expect-error ANY is Postgres only
+      .where(eq(notes.id, Postgres.any(ldb.select({ id: notes.n }).from(notes))));
   });
 };

@@ -809,6 +809,30 @@ db.select({
   .orderBy(asc(users.age, { nulls: "last" }));
 ```
 
+`row(a, b, ...)` is a row value, compared left to right with another row or a tuple of values, on both dialects. On Postgres, `Postgres.any(...)` and `Postgres.all(...)` put `ANY (...)` / `ALL (...)` over a one-field subquery or an array on the right of a comparison:
+
+```ts
+// Keyset pagination: the page after the last row seen.
+db.select()
+  .from(posts)
+  .where(gt(row(posts.publishedAt, posts.id), [lastAt, lastId]));
+db.select()
+  .from(pairs)
+  .where(
+    inArray(row(pairs.a, pairs.b), [
+      [1, "x"],
+      [2, "y"],
+    ]),
+  );
+
+db.select()
+  .from(posts)
+  .where(eq(posts.authorId, Postgres.any(admins))); // = ANY (SELECT ...)
+db.select()
+  .from(posts)
+  .where(gt(posts.views, Postgres.all(thresholds))); // > ALL (...)
+```
+
 `sumDistinct` and `avgDistinct` join `countDistinct`. Any aggregate takes `.filter(predicate)` (`FILTER (WHERE ...)`), and `stringAgg` joins a group's strings, in the order given (`string_agg` on both dialects):
 
 ```ts

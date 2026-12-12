@@ -19,8 +19,14 @@ import {
   type Expr,
   type FilterableAggregate,
   filterableAggregate,
+  type ColumnValue,
   isExpr,
+  isSubquery,
   make,
+  parenthesized,
+  type SingleColumn,
+  singleColumn,
+  type Subquery,
   type Node,
   param,
   raw,
@@ -464,3 +470,36 @@ export const hypotheticalDenseRank = hypothetical("dense_rank", SqlInt);
 export const hypotheticalPercentRank = hypothetical("percent_rank", SqlNumber);
 /** `cume_dist(value) WITHIN GROUP (ORDER BY e)`: the fraction of rows, `value` included, at or before it. */
 export const hypotheticalCumeDist = hypothetical("cume_dist", SqlNumber);
+
+/** What `any` and `all` quantify over: a one-field subquery, or an array expression. */
+export interface Quantifier {
+  <Row, O extends string>(
+    query: Subquery<Row, O> & SingleColumn<Row>,
+  ): NoInfer<Expr<ColumnValue<Row>, O | PostgresOnly>>;
+  <T, L extends string>(
+    array: Expr<ReadonlyArray<T> | null, L>,
+  ): NoInfer<Expr<T, L | PostgresOnly>>;
+}
+
+const quantifier =
+  (word: "ANY" | "ALL"): Quantifier =>
+  (source: unknown): any => {
+    if (isSubquery(source)) {
+      const schema = singleColumn(source);
+      return make(raw(`${word} `, parenthesized(source)), schema);
+    }
+    const e = source as Expr<unknown, string>;
+    return make(raw(`${word} (`, e.node, ")"), Schema.Unknown);
+  };
+
+/**
+ * `= ANY (subquery | array)`: as the right side of a comparison, true when
+ * it holds for some value: `eq(posts.authorId, Postgres.any(admins))`,
+ * `gt(t.score, Postgres.any(t.thresholds))`. False over no values.
+ */
+export const any: Quantifier = quantifier("ANY");
+/**
+ * `> ALL (subquery | array)`: as the right side of a comparison, true when
+ * it holds for every value (and so over no values).
+ */
+export const all: Quantifier = quantifier("ALL");

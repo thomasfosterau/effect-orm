@@ -63,6 +63,7 @@ export {
   notLike,
   nullif,
   or,
+  row,
   scalar,
   sql,
   stringAgg,
