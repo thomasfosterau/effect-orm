@@ -3,7 +3,19 @@
  */
 import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";
-import { avg, count, countDistinct, desc, eq, gt, max, min, sum } from "@thomasfosterau/effect-orm";
+import {
+  asc,
+  avg,
+  count,
+  countDistinct,
+  desc,
+  eq,
+  gt,
+  max,
+  min,
+  stringAgg,
+  sum,
+} from "@thomasfosterau/effect-orm";
 import * as DateTime from "effect/DateTime";
 import type { Harness } from "../harness.ts";
 import { fixture } from "../schema.ts";
@@ -165,6 +177,59 @@ export const aggregates = (h: Harness) => {
           .orderBy(desc(s.posts.authorId))
           .limit(1);
         expect(rows).toEqual([{ author: 3, n: 1 }]);
+      }),
+    );
+
+    seeded("FILTER (WHERE ...): per aggregate, chained, distinct and windowed", (db, s) =>
+      Effect.gen(function* () {
+        const published = eq(s.posts.status, "published");
+        const row = yield* db
+          .select({
+            all: count(),
+            published: count().filter(published),
+            bigViews: sum(s.posts.views).filter(gt(s.posts.views, 20)),
+            authors: countDistinct(s.posts.authorId).filter(published),
+            both: count().filter(published).filter(gt(s.posts.views, 10)),
+          })
+          .from(s.posts)
+          .one();
+        expect(row).toEqual({ all: 5, published: 3, bigViews: 180, authors: 2, both: 2 });
+        const perPost = yield* db
+          .select({
+            n: count()
+              .filter(published)
+              .over({ partitionBy: [s.posts.authorId] }),
+          })
+          .from(s.posts)
+          .orderBy(s.posts.id);
+        expect(perPost.map((r) => r.n)).toEqual([2, 2, 1, 0, 2]);
+      }),
+    );
+
+    seeded("stringAgg: ordered, filtered, and NULL over no rows", (db, s) =>
+      Effect.gen(function* () {
+        const rows = yield* db
+          .select({
+            author: s.posts.authorId,
+            titles: stringAgg(s.posts.title, ", ", { orderBy: [asc(s.posts.title)] }),
+            published: stringAgg(s.posts.title, "|", { orderBy: [desc(s.posts.views)] }).filter(
+              eq(s.posts.status, "published"),
+            ),
+          })
+          .from(s.posts)
+          .groupBy(s.posts.authorId)
+          .orderBy(s.posts.authorId);
+        expect(rows).toEqual([
+          { author: 1, titles: "Drizzle, Effect, SQL", published: "Effect|SQL" },
+          { author: 2, titles: "Hello world", published: "Hello world" },
+          { author: 3, titles: "Prisma", published: null },
+        ]);
+        // Unordered, it can be a window function too.
+        const own = yield* db
+          .select({ t: stringAgg(s.posts.title, ",").over({ partitionBy: [s.posts.id] }) })
+          .from(s.posts)
+          .orderBy(s.posts.id);
+        expect(own.map((r) => r.t)).toEqual(["Effect", "Drizzle", "Hello world", "Prisma", "SQL"]);
       }),
     );
 

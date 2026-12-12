@@ -6,7 +6,7 @@
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";
-import { eq, lower, upper } from "@thomasfosterau/effect-orm";
+import { eq, gt, lower, upper } from "@thomasfosterau/effect-orm";
 import * as Pg from "@thomasfosterau/effect-orm-pg";
 import * as Sqlite from "@thomasfosterau/effect-orm-sqlite";
 import type { Harness } from "../harness.ts";
@@ -117,6 +117,52 @@ export const dialectFunctions = (h: Harness) => {
           expect(row?.n).toBeGreaterThanOrEqual(0);
           expect(row?.n).toBeLessThan(1);
         }));
+    });
+  }
+
+  if (h.dialect.name === "postgres") {
+    const { Postgres } = Pg;
+    describe("Postgres aggregates", () => {
+      seeded("arrayAgg, boolAnd, boolOr", (db, s) =>
+        Effect.gen(function* () {
+          const posts = Pg.Table.of(s.posts);
+          const rows = yield* db
+            .select({
+              author: posts.authorId,
+              views: Postgres.arrayAgg(posts.views, { orderBy: [posts.id] }),
+              titles: Postgres.arrayAgg(posts.title, { orderBy: [posts.title] }).filter(
+                eq(posts.status, "published"),
+              ),
+              allViewed: Postgres.boolAnd(gt(posts.views, 5)),
+              anyPublished: Postgres.boolOr(eq(posts.status, "published")),
+            })
+            .from(posts)
+            .groupBy(posts.authorId)
+            .orderBy(posts.authorId);
+          expect(rows).toEqual([
+            {
+              author: 1,
+              views: [100, 10, 30],
+              titles: ["Effect", "SQL"],
+              allViewed: true,
+              anyPublished: true,
+            },
+            {
+              author: 2,
+              views: [0],
+              titles: ["Hello world"],
+              allViewed: false,
+              anyPublished: true,
+            },
+            { author: 3, views: [50], titles: null, allViewed: true, anyPublished: false },
+          ]);
+          const windowed = yield* db
+            .select({ ids: Postgres.arrayAgg(posts.id).over({ partitionBy: [posts.id] }) })
+            .from(posts)
+            .orderBy(posts.id);
+          expect(windowed.map((r) => r.ids)).toEqual([[1], [2], [3], [4], [5]]);
+        }),
+      );
     });
   }
 
