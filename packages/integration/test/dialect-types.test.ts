@@ -249,4 +249,20 @@ export const dialectTypeTests = () => {
     const mixed = Table.make("t", { id: Sqlite.Column.integer().identity() });
     expectTypeOf<Table.Dialects<typeof mixed>>().toEqualTypeOf<"sqlite" | "postgres">();
   });
+
+  check("Policy conditions are over the policy's own table", () => {
+    const owned = Pg.Table.rowLevelSecurity(
+      Table.make("owned", { id: Pg.Column.integer(), owner: Pg.Column.text() }),
+    );
+    Pg.Policy.make("mine", owned, {
+      using: (t) => eq(t.owner, Pg.Postgres.currentUser()),
+      withCheck: eq(owned.owner, Pg.Postgres.currentSetting("app.user")),
+    });
+    // @ts-expect-error another table's column
+    Pg.Policy.make("theirs", owned, { using: () => eq(pgDocs.title, "x") });
+    // @ts-expect-error not a boolean condition
+    Pg.Policy.make("count", owned, { using: (t) => t.id });
+    // @ts-expect-error not a command
+    Pg.Policy.make("odd", owned, { for: "truncate" });
+  });
 };

@@ -254,6 +254,30 @@ db.select({ next: Postgres.nextval(orderNo) }).from(Postgres.generateSeries("one
 
 `Sequence.nextvalDefault` makes the table depend on the sequence, so the migrator creates it first. The migrator alters sequences and identities in place (`ALTER SEQUENCE`, `SET GENERATED`, `ADD`/`DROP IDENTITY`). `Postgres.currval`, `setval` and `lastval` read and move a sequence in queries.
 
+## Row-level security (Postgres)
+
+`Table.rowLevelSecurity(table)` turns on row-level security, and `Policy.make` declares a policy whose `using` and `withCheck` conditions are typed to that table's columns (another table's column is a type error):
+
+```ts
+const notes = Table.rowLevelSecurity(
+  Table.make("notes", { id: Column.integer(), owner: Column.text() }),
+);
+const author = Role.make("author");
+const me = Postgres.currentSetting("app.user");
+
+const app = Database.make("app", {
+  notes,
+  author,
+  own: Policy.make("own_notes", notes, {
+    to: [author],
+    using: (t) => eq(t.owner, me),
+    withCheck: (t) => eq(t.owner, me),
+  }),
+});
+```
+
+Policies are `permissive` unless `as: "restrictive"`, and apply to `for: "all"` commands unless narrowed. `{ force: true }` holds the table's owner to them too. The migrator alters a policy's roles and conditions in place, and recreates it when its command or kind changes.
+
 ## Array columns
 
 `.array()` makes a Postgres array of any column type; call it again for more dimensions. `arrayContains` (`@>`), `arrayContained` (`<@`) and `arrayOverlaps` (`&&`) compare an array column with another array. SQLite has no arrays and refuses them. `Postgres.array(a, b)` builds one (`ARRAY[a, b]`), `Postgres.at(tags, 1)` reads an element (from 1; NULL past the end) and `Postgres.slice(tags, 2, 3)` a slice. `arrayLength`, `cardinality`, `arrayPosition`, `arrayAppend`, `arrayPrepend`, `arrayCat`, `arrayRemove` and `arrayToString` are typed by the array's element type.
