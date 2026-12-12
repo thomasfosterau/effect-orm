@@ -28,6 +28,31 @@ export interface State {
    * live database does; drizzle-kit does not track extensions.
    */
   readonly extensions?: boolean;
+  /**
+   * Custom migrations (`drizzle-kit generate --custom`) in the history: their
+   * hand-written SQL ran, but their snapshot is a copy of the one before, so
+   * what they set up is in the database and in no snapshot.
+   */
+  readonly custom?: ReadonlyArray<CustomMigration>;
+}
+
+/** A custom drizzle-kit migration, and what its SQL creates or changes. */
+export interface CustomMigration {
+  readonly folder: string;
+  readonly touches: Touches;
+}
+
+/** Names a migration's SQL creates or changes, spelled as the comparison spells them. */
+export interface Touches {
+  readonly tables: ReadonlySet<string>;
+  /** `table.column`. */
+  readonly columns: ReadonlySet<string>;
+  /** Tables it adds constraints to. */
+  readonly constraintTables: ReadonlySet<string>;
+  readonly indexes: ReadonlySet<string>;
+  readonly views: ReadonlySet<string>;
+  readonly enums: ReadonlySet<string>;
+  readonly schemas: ReadonlySet<string>;
 }
 
 export type SnapshotFile = MigrationFiles.SnapshotFile;
@@ -129,7 +154,20 @@ class Entities {
  * parent, two unmerged heads, or two migrations that collide.
  */
 export const reconstruct = (files: ReadonlyArray<SnapshotFile>): State => {
-  const snapshots = [...files].sort((a, b) => (a.folder < b.folder ? -1 : 1)).map(parse);
+  const sorted = [...files].sort((a, b) => (a.folder < b.folder ? -1 : 1));
+  const custom: Array<CustomMigration> = [];
+  const kept: Array<SnapshotFile> = [];
+  for (const file of sorted) {
+    const previous = kept.at(-1);
+    if (isCustom(file, previous)) {
+      custom.push({ folder: file.folder, touches: touchedBy(file.sql!) });
+      // A verbatim copy, id included, would read as a second head: it adds
+      // nothing to replay.
+      if (previous && sameJson(file.snapshot, previous.snapshot)) continue;
+    }
+    kept.push(file);
+  }
+  const snapshots = kept.map(parse);
   if (snapshots.length === 0) return fail("There are no drizzle-kit snapshots to read");
   const byId = new Map(snapshots.map((s) => [s.id, s]));
   const lookup = (id: string, from: string) =>
@@ -183,7 +221,112 @@ export const reconstruct = (files: ReadonlyArray<SnapshotFile>): State => {
     }
     for (const d of step.deltas!) state.apply(d, `Migration ${step.folder}`);
   }
-  return { id: head.id, rows: state.list() };
+  return { id: head.id, rows: state.list(), ...(custom.length > 0 ? { custom } : {}) };
+};
+
+const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** A snapshot's entities, without the ids that chain it to the others. */
+const contentOf = (snapshot: unknown) => {
+  if (!isRecord(snapshot)) return snapshot;
+  const { id: _id, prevIds: _prevIds, prevId: _prevId, ...rest } = snapshot;
+  return rest;
+};
+
+/** SQL with its comments (drizzle-kit's `--> statement-breakpoint` included) removed. */
+const stripComments = (sql: string) =>
+  sql.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/--[^\n]*/g, " ");
+
+/**
+ * Whether a folder is a custom migration: it runs SQL, but its snapshot
+ * records no change (no deltas, or the same entities as the folder before).
+ */
+const isCustom = (file: SnapshotFile, previous: SnapshotFile | undefined) => {
+  if (file.sql === undefined || stripComments(file.sql).trim() === "") return false;
+  const s = file.snapshot;
+  if (isRecord(s) && Array.isArray(s.deltas)) return s.deltas.length === 0;
+  return previous !== undefined && sameJson(contentOf(s), contentOf(previous.snapshot));
+};
+
+const identifier = String.raw`(?:"(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_$]*)`;
+const qualifiedName = String.raw`${identifier}(?:\s*\.\s*${identifier})?`;
+
+/** An identifier as Postgres folds it: unquoted ones are lower-cased. */
+const unquote = (id: string) =>
+  id.startsWith('"') ? id.slice(1, -1).replace(/""/g, '"') : id.toLowerCase();
+
+/** `[schema, name]` of a possibly qualified name. */
+const splitName = (name: string): [string | undefined, string] => {
+  const parts = name.match(new RegExp(identifier, "g"))!.map(unquote);
+  return parts.length > 1 ? [parts[0], parts[1]!] : [undefined, parts[0]!];
+};
+const nameOf = (name: string) => qualified(...splitName(name));
+
+const notColumns = new Set(["constraint", "primary", "unique", "check", "foreign", "exclude"]);
+
+/**
+ * What a migration's SQL creates or changes: tables, columns, constraints,
+ * indexes, views, enums and schemas. Read with patterns, not a parser, so
+ * unusual SQL may be missed; what is missed is still reported as a
+ * difference.
+ */
+export const touchedBy = (sql: string): Touches => {
+  const t = {
+    tables: new Set<string>(),
+    columns: new Set<string>(),
+    constraintTables: new Set<string>(),
+    indexes: new Set<string>(),
+    views: new Set<string>(),
+    enums: new Set<string>(),
+    schemas: new Set<string>(),
+  };
+  const statements = stripComments(sql)
+    .split(";")
+    .map((s) => s.replace(/\s+/g, " ").trim());
+  const re = (pattern: string) => new RegExp(`^${pattern}`, "i");
+  for (const s of statements) {
+    let m: RegExpExecArray | null;
+    if (
+      (m = re(
+        String.raw`CREATE (?:UNIQUE )?INDEX (?:CONCURRENTLY )?(?:IF NOT EXISTS )?(${identifier}) ON (?:ONLY )?(${qualifiedName})`,
+      ).exec(s))
+    ) {
+      t.indexes.add(qualified(splitName(m[2]!)[0], unquote(m[1]!)));
+    } else if (
+      (m = re(
+        String.raw`CREATE (?:(?:UNLOGGED|TEMP|TEMPORARY) )?TABLE (?:IF NOT EXISTS )?(${qualifiedName})`,
+      ).exec(s))
+    ) {
+      t.tables.add(nameOf(m[1]!));
+    } else if (
+      (m = re(
+        String.raw`CREATE (?:OR REPLACE )?(?:MATERIALIZED )?VIEW (?:IF NOT EXISTS )?(${qualifiedName})`,
+      ).exec(s))
+    ) {
+      t.views.add(nameOf(m[1]!));
+    } else if ((m = re(String.raw`(?:CREATE|ALTER) TYPE (${qualifiedName})`).exec(s))) {
+      t.enums.add(nameOf(m[1]!));
+    } else if ((m = re(String.raw`CREATE SCHEMA (?:IF NOT EXISTS )?(${identifier})`).exec(s))) {
+      t.schemas.add(unquote(m[1]!));
+    } else if (
+      (m = re(String.raw`ALTER TABLE (?:IF EXISTS )?(?:ONLY )?(${qualifiedName}) (.*)$`).exec(s))
+    ) {
+      const table = nameOf(m[1]!);
+      const actions = m[2]!;
+      if (/\bADD (?:CONSTRAINT|PRIMARY|UNIQUE|CHECK|FOREIGN|EXCLUDE)\b/i.test(actions)) {
+        t.constraintTables.add(table);
+      }
+      const columns = new RegExp(
+        String.raw`\b(?:ADD (?:COLUMN )?(?:IF NOT EXISTS )?|ALTER (?:COLUMN )?)(${identifier})`,
+        "gi",
+      );
+      for (const c of actions.matchAll(columns)) {
+        const column = unquote(c[1]!);
+        if (!notColumns.has(column)) t.columns.add(`${table}.${column}`);
+      }
+    }
+  }
+  return t;
 };
 
 // ---------------------------------------------------------------------------
@@ -678,5 +821,45 @@ export const compare = (declared: Snapshot.Snapshot, state: State): Comparison =
     unchecked.push(`generated columns (${generated.join(", ")}): expressions are not compared`);
   if (d.views.size > 0)
     unchecked.push(`views (${[...d.views.keys()].join(", ")}): bodies are not compared`);
-  return { differences, unchecked };
+  if (!state.custom || state.custom.length === 0) return { differences, unchecked };
+  // What a custom migration set up is in the database but in no snapshot:
+  // a declaration that has it differs from the replayed state only there.
+  const customOf = (subject: string) =>
+    state.custom!.find(({ touches: t }) => {
+      const [kind, ...rest] = subject.split(" ");
+      const name = rest.join(" ");
+      switch (kind) {
+        case "table":
+          return t.tables.has(name);
+        case "column": {
+          const table = name.slice(0, name.lastIndexOf("."));
+          return t.columns.has(name) || t.tables.has(table);
+        }
+        case "index":
+          return t.indexes.has(name);
+        case "enum":
+          return t.enums.has(name);
+        case "view":
+          return t.views.has(name);
+        case "schema":
+          return t.schemas.has(name);
+        default: {
+          const table = d.constraintTables.get(subject) ?? s.constraintTables.get(subject);
+          return table !== undefined && (t.constraintTables.has(table) || t.tables.has(table));
+        }
+      }
+    });
+  const kept: Array<string> = [];
+  for (const difference of differences) {
+    const m = /^(.*?): declared\b/.exec(difference);
+    const custom = m ? customOf(m[1]!) : undefined;
+    if (custom) {
+      unchecked.push(
+        `${difference}; drizzle-kit custom migration ${custom.folder} sets it up without recording it in a snapshot, so check it there`,
+      );
+    } else {
+      kept.push(difference);
+    }
+  }
+  return { differences: kept, unchecked };
 };
