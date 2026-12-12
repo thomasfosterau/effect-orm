@@ -3,6 +3,16 @@ packages:
 
 catalogMode: prefer
 
+# Dependency build scripts pnpm may run. workerd's postinstall only fetches a
+# binary that the alchemy tests don't use, so it stays off.
+allowBuilds:
+  workerd: false
+
+# Vite+ manages Node.js (.node-version) and pnpm (packageManager), so pnpm
+# doesn't download its own copies.
+runtimeOnFail: ignore
+pmOnFail: ignore
+
 catalog:
   "@effect/sql-pglite": ^4.2.0
   "@electric-sql/pglite": ^0.5.17
@@ -13,7 +23,7 @@ catalog:
   sqlite-vec: 0.1.9
   typescript: ^5.9.3
   "@changesets/cli": ^2.31.1
-  vite-plus: ^1.8.0
+  vite-plus: ^1.10.0
   "@alchemy.run/cloudflare": 2.0.0-beta.88
   "@alchemy.run/sql": 2.0.0-beta.88
   "@cloudflare/workers-types": ^5.20261117.1

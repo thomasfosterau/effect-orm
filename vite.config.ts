@@ -6,6 +6,14 @@ export default defineConfig({
       typeAware: true,
       typeCheck: true,
     },
+    overrides: [
+      {
+        // Type tests touch a property with `void x.prop` so that a
+        // `@ts-expect-error` above it has an expression to check.
+        files: ["packages/*/test/**/*.ts"],
+        rules: { "typescript/no-meaningless-void-operator": "off" },
+      },
+    ],
   },
   test: {
     include: ["packages/*/test/**/*.test.ts"],
