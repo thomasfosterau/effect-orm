@@ -438,3 +438,29 @@ export const mode = <T, L extends string>(
   options?: WithinGroup,
 ): FilterableAggregate<T | null, L | PostgresOnly> =>
   filterableAggregate(raw("mode()", withinGroup(e, options)), Schema.NullOr(e.schema));
+
+const hypothetical =
+  (name: string, schema: AnyCodec) =>
+  <T, L extends string, L2 extends string = never>(
+    value: NoInfer<T> | Expr<NoInfer<T> | null, L2>,
+    e: Expr<T, L>,
+    options?: WithinGroup,
+  ): NoInfer<FilterableAggregate<number, L | L2 | PostgresOnly>> =>
+    filterableAggregate(
+      raw(`${name}(`, arg(value, e.schema), ")", withinGroup(e, options)),
+      schema,
+    );
+
+/**
+ * `rank(value) WITHIN GROUP (ORDER BY e)`: the rank `value` would have
+ * among the group's sorted values, with gaps (1 when it would sort first,
+ * and over no rows). A hypothetical-set aggregate: it takes `.filter(...)`
+ * but no window.
+ */
+export const hypotheticalRank = hypothetical("rank", SqlInt);
+/** `dense_rank(value) WITHIN GROUP (ORDER BY e)`: like `hypotheticalRank`, without gaps. */
+export const hypotheticalDenseRank = hypothetical("dense_rank", SqlInt);
+/** `percent_rank(value) WITHIN GROUP (ORDER BY e)`: `(rank - 1) / rows`, from 0 to 1. */
+export const hypotheticalPercentRank = hypothetical("percent_rank", SqlNumber);
+/** `cume_dist(value) WITHIN GROUP (ORDER BY e)`: the fraction of rows, `value` included, at or before it. */
+export const hypotheticalCumeDist = hypothetical("cume_dist", SqlNumber);

@@ -143,4 +143,20 @@ export const aggregateTypeTests = () => {
     const onSqlite = ldb.select({ m: Pg.Postgres.mode(notes.body) }).from(notes);
     expectTypeOf<Run<typeof onSqlite>>().toEqualTypeOf<TableNotInQuery<"(Postgres only)">>();
   });
+
+  check("Postgres hypothetical-set aggregates", () => {
+    const r = Pg.Postgres.hypotheticalRank(40, posts.views);
+    expectTypeOf<Col<typeof r>>().toEqualTypeOf<{
+      type: number;
+      tables: "posts" | "(Postgres only)";
+    }>();
+    const byTitle = Pg.Postgres.hypotheticalCumeDist("M", posts.title).filter(gt(posts.views, 1));
+    expectTypeOf<Col<typeof byTitle>["type"]>().toEqualTypeOf<number>();
+    // @ts-expect-error the value has the sorted expression's type
+    Pg.Postgres.hypotheticalRank("40", posts.views);
+    // @ts-expect-error a hypothetical-set aggregate can't be a window function
+    void r.over;
+    const onSqlite = ldb.select({ r: Pg.Postgres.hypotheticalDenseRank(1, notes.id) }).from(notes);
+    expectTypeOf<Run<typeof onSqlite>>().toEqualTypeOf<TableNotInQuery<"(Postgres only)">>();
+  });
 };

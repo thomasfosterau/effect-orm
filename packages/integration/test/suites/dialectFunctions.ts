@@ -5,7 +5,7 @@
  */
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { describe, expect } from "vite-plus/test";
+import { describe, expect, expectTypeOf } from "vite-plus/test";
 import { eq, gt, lower, upper } from "@thomasfosterau/effect-orm";
 import * as Pg from "@thomasfosterau/effect-orm-pg";
 import * as Sqlite from "@thomasfosterau/effect-orm-sqlite";
@@ -166,6 +166,35 @@ export const dialectFunctions = (h: Harness) => {
             .where(eq(posts.authorId, 2));
           expect(perPost).toEqual([{ sd: 0 }]);
           expect(() => Postgres.percentileCont(1.5, posts.views)).toThrow("fraction from 0 to 1");
+        }),
+      );
+
+      seeded("hypothetical-set aggregates", (db, s) =>
+        Effect.gen(function* () {
+          const posts = Pg.Table.of(s.posts);
+          // views sorted: 0, 10, 30, 50, 100
+          const row = yield* db
+            .select({
+              rank: Postgres.hypotheticalRank(40, posts.views),
+              tie: Postgres.hypotheticalRank(30, posts.views),
+              dense: Postgres.hypotheticalDenseRank(30, posts.views),
+              desc: Postgres.hypotheticalRank(40, posts.views, { direction: "desc" }),
+              percent: Postgres.hypotheticalPercentRank(40, posts.views),
+              cume: Postgres.hypotheticalCumeDist(40, posts.views),
+              drafts: Postgres.hypotheticalRank(40, posts.views).filter(eq(posts.status, "draft")),
+            })
+            .from(posts)
+            .one();
+          expectTypeOf(row.rank).toEqualTypeOf<number>();
+          expect(row).toEqual({
+            rank: 4,
+            tie: 3,
+            dense: 3,
+            desc: 3,
+            percent: 0.6,
+            cume: 4 / 6,
+            drafts: 2,
+          });
         }),
       );
 

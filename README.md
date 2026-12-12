@@ -821,7 +821,7 @@ db.select({
   .groupBy(posts.authorId);
 ```
 
-An ordered or DISTINCT aggregate can't also be a window function, so it has no `.over`. `Pg.Postgres` adds `arrayAgg` (ordered too), `boolAnd` and `boolOr`; the statistics `stddev`, `variance` (and their `Pop`/`Samp` forms), `corr`, `covarPop`, `covarSamp`, `regrSlope` and `regrIntercept`; and the ordered-set aggregates `percentileCont(0.5, x)` (a median), `percentileDisc` and `mode`.
+An ordered or DISTINCT aggregate can't also be a window function, so it has no `.over`. `Pg.Postgres` adds `arrayAgg` (ordered too), `boolAnd` and `boolOr`; the statistics `stddev`, `variance` (and their `Pop`/`Samp` forms), `corr`, `covarPop`, `covarSamp`, `regrSlope` and `regrIntercept`; and the ordered-set aggregates `percentileCont(0.5, x)` (a median), `percentileDisc` and `mode`; and the hypothetical-set aggregates `hypotheticalRank(value, x)` (the rank `value` would have among the sorted `x`), `hypotheticalDenseRank`, `hypotheticalPercentRank` and `hypotheticalCumeDist`.
 
 `greatest` and `least` ignore NULLs, as Postgres does, on SQLite too, where the scalar `max`/`min` would return NULL.
 
