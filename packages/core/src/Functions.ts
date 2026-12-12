@@ -277,10 +277,14 @@ export const mod = math2((a, b) =>
 // Time
 // ---------------------------------------------------------------------------
 
-/** What `now()` decodes: a `Date` (Postgres drivers), or milliseconds (SQLite). */
+/**
+ * What `now()` decodes: a `Date` (Postgres drivers), milliseconds (SQLite),
+ * or ISO 8601 text (Postgres, inside JSON).
+ */
 const Instant: AnyCodec = Schema.Union([
   Schema.DateTimeUtcFromDate,
   orBigInt(Schema.DateTimeUtcFromMillis),
+  Schema.DateTimeUtcFromString,
 ]);
 
 /**

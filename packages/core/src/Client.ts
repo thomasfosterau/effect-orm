@@ -52,12 +52,19 @@ import {
   type Connection,
   executeBatch,
   isBatchable,
+  makeReplicaState,
   type QueryError,
   ReadFromPrimary,
   request as requestScope,
 } from "./Connection.ts";
 
-export { type Operation, type QuerySpan, SpanNameGenerator, spanName } from "./Connection.ts";
+export {
+  type Operation,
+  type QuerySpan,
+  ReplicaRetryAfter,
+  SpanNameGenerator,
+  spanName,
+} from "./Connection.ts";
 import * as Database from "./Database.ts";
 import {
   type Dialect,
@@ -235,7 +242,10 @@ const reservedNames = new Set([
 export interface ConnectOptions<E, R> {
   /** Defaults to the `SqlClient` in the environment. */
   readonly primary?: Effect.Effect<SqlClient.SqlClient, E, R>;
-  /** Read replicas. Reads are spread over them, round robin. */
+  /**
+   * Read replicas. Reads are spread over them, round robin; one that fails
+   * to connect sits out for `ReplicaRetryAfter`, its read retried elsewhere.
+   */
   readonly replicas?: ReadonlyArray<Effect.Effect<SqlClient.SqlClient, E, R>>;
   /**
    * Defaults to the primary's SQL dialect, read from its statement compiler
@@ -428,6 +438,7 @@ export const make = <const I extends ReadonlyArray<Input>>(
         dialect,
         database: database.name,
         reactivity: yield* reactivityFor(primary),
+        replicaState: makeReplicaState(replicas.length),
       };
       const client = databaseClient(database, conn);
       clients[database.name] = client;
@@ -502,7 +513,10 @@ export const primary = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<
 export interface DatabaseConfig<E = never, R = never> {
   /** A layer that provides the primary's `SqlClient`, e.g. `PgClient.layer(...)`. */
   readonly primary: Layer.Layer<SqlClient.SqlClient, E, R>;
-  /** Read replicas. Reads are spread over them, round robin. */
+  /**
+   * Read replicas. Reads are spread over them, round robin; one that fails
+   * to connect sits out for `ReplicaRetryAfter`, its read retried elsewhere.
+   */
   readonly replicas?: ReadonlyArray<Layer.Layer<SqlClient.SqlClient, E, R>>;
   /** Defaults to the dialect matching the primary's driver. */
   readonly dialect?: Dialect;

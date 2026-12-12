@@ -1,6 +1,6 @@
 # effect-orm (prototype)
 
-A Drizzle-style ORM for **Effect 4** (`effect@4.1.x`). You define tables (and views, indexes, types, functions, triggers), group them into declared databases, and get typed SQL builders, a client that routes over several databases and their read replicas, and migrations. Every query is an `Effect`, rows go through Effect Schemas, and errors are typed.
+A Drizzle-style ORM for **Effect 4** (`effect@4.2.x`). You define tables (and views, indexes, types, functions, triggers), group them into declared databases, and get typed SQL builders, a client that routes over several databases and their read replicas, and migrations. Every query is an `Effect`, rows go through Effect Schemas, and errors are typed.
 
 ```ts
 import { Client, Database, Table, count, desc, eq, gt } from "@thomasfosterau/effect-orm";
@@ -107,7 +107,7 @@ const program = Effect.gen(function* () {
 
 - **Routing by table.** Each query runs on the database that declares its `FROM` (or `INSERT`/`UPDATE`/`DELETE`) table. Joins have to stay inside that database. A table that no database declares is a type error. So is a table declared in two databases (say, per-tenant copies); address those through `db.<name>`.
 - **One client with `effect/sql`.** `Db.layer` also provides `SqlClient.SqlClient`: the first (default) database's primary, the very client the builders use. So `sql.withTransaction(...)` from the environment covers builder queries on that database, and `db.app.sql` is the same client. A transaction on any other `SqlClient`, such as another database's or one you built yourself, does not cover builder queries: use `db.<name>.transaction`. (With `Client.make` and an explicit `primary`, the environment's `SqlClient` is a different client, so the same caveat applies.)
-- **Read replicas.** Reads go to the replicas, round robin. Writes, including `RETURNING` queries, go to the primary, and so does every read inside a transaction on that database, and every read under `.primary()` or `Client.primary(effect)` (`Db.primary`).
+- **Read replicas.** Reads go to the replicas, round robin. A replica that fails to connect sits out for `Client.ReplicaRetryAfter` (10 seconds by default), and the read that hit it runs again on the next replica, or on the primary when none is left. Writes, including `RETURNING` queries, go to the primary, and so does every read inside a transaction on that database, and every read under `.primary()` or `Client.primary(effect)` (`Db.primary`).
 - **Read your writes.** Inside a request, once you write a table, later reads of that table go to the primary, so a request always sees its own writes while other tables keep reading from replicas. Add `Client.middleware` (`Db.middleware`) to an `HttpRouter` app to make every HTTP request one, or wrap any effect in `Client.request(effect)` (`Db.request`). Forked fibers share their request. Tracking is per table and covers the builders' writes; raw SQL through `db.sql` is not tracked. Outside a request, writes are not tracked.
 - **Bound.** Queries carry their connection, so their type is `Effect<Rows, QueryError, never>`.
 - **With a single database,** the client is also that database's client: `db.sql` is the raw `effect/sql` client, and `db.transaction(effect)` is `withTransaction`, so nested calls become savepoints. `db.transaction(effect, { isolationLevel: "serializable" })` sets the isolation level and access mode (Postgres) or locking behavior (SQLite) in its `BEGIN`; retry serialization failures by retrying the outermost transaction (see its doc comment). `db.batch([...queries])` runs builder queries as one atomic `sql.batch`, in one round trip on Postgres, libSQL and D1.
@@ -186,7 +186,17 @@ const program = Effect.gen(function* () {
 - `fetch` takes one parent row or an array of them. Concurrent fetches of the same relation value share one query, so `Effect.forEach(users, (u) => Relation.fetch(db, postsOf, u), { concurrency: "unbounded" })` is one `SELECT ... WHERE author_id IN (...)`.
 - `load` takes an effect of a row, an array of rows or an `Option` (from `findByIdOption`). The rows must be whole rows of the relation's source table; anything else, a column that isn't a foreign key, or a target table the client doesn't route to, is a type error.
 - `.references(() => users.id)` now carries the referenced column in its type, which is how `one`/`many` know both tables. A self-reference needs its usual annotation (`(): AnyColumn => emps.id`), which hides the table, so pass it: `Relation.one(emps.managerId, { to: emps })`, `Relation.many(emps.managerId, { from: emps })`.
-- Not yet: nested JSON in a single query (`Relation.json`), and named relations on tables. See issue #78.
+- `Relation.json(relation)` gives a relation's value as an expression instead: nested results in the same query, however deep, as a correlated subquery that builds JSON (`jsonb_agg` / `json_group_array`) and decodes with the related tables' column schemas.
+
+  ```ts
+  const users_ =
+    yield *
+    db
+      .select({ ...Table.getColumns(users), posts: Relation.json(postsOf.with({ tags: tagsOf })) })
+      .from(users); // one query: { id, name, posts: ReadonlyArray<Post & { tags: ReadonlyArray<Tag> }> }
+  ```
+
+  Values pass through JSON on the way, so a column JSON can't hold (a SQLite blob) fails, and a Postgres `bigint` past 2^53 loses precision; use `load` for those.
 
 ## Postgres schemas
 
@@ -457,6 +467,22 @@ const app = Database.add(v1, { users: usersV2 }, (from, to) =>
 A step's failure rolls the whole migration back, with the step's own typed error: `apply`'s error and requirement types include every step's. Steps run are recorded in `_effect_orm_steps`, so a step never runs twice. A new database replays the chain from its first version, and a database migrated before it had a chain starts at the version its recorded schema matches. `plan.steps` shows each step's expand and contract statements. Chain as many versions as you need, `Database.add(Database.add(v1, v2Objects, step1), v3Objects, step2)`, and keep editing the latest declaration as usual: only a change that moves data needs a step.
 
 Migration folders (`effect-orm generate`, `EffectOrm.Schema`) hold SQL, so they can't run a step and refuse a database that has one. Write the data change as a custom migration there instead.
+
+Coming from `effect/sql`'s `Migrator`? `Migration.fromEffectMigrator({ loader })` is a step that runs its migrations (`Migrator.fromRecord`, `fromGlob`, ...) through `effect/sql`'s own migrator, inside the migration's transaction. They are recorded in its table (`effect_sql_migrations`), so the ones it already ran are skipped:
+
+```ts
+import { Migrator } from "effect/sql";
+
+const v2 = Database.add(
+  v1,
+  Database.make("app", users, posts),
+  Migration.fromEffectMigrator({
+    loader: Migrator.fromGlob(import.meta.glob("./migrations/*.ts")),
+  }),
+);
+```
+
+On Postgres, concurrent migrators take turns on an advisory lock: the second waits, then plans against what the first left. `apply(app, { lock: "fail" })` fails with `Migration.LockedError` at once instead, like the `Locked` kind of `effect/sql`'s `MigrationError`.
 
 ## The `effect-orm` command
 
@@ -974,6 +1000,22 @@ db.select({ label: Expr.sql`${sql`upper(${"x"})`} || ${users.name}`.as(Schema.St
 ```
 
 `.toFragment()` is effectful because parameters are encoded with their columns' schemas. Its columns are named by selection key (`key.column` for a selected table). `toSQL()` stays as a preview.
+
+### `Model` and `SqlModel`
+
+A table gives the fields of an `effect/schema` `Model`, so code built on `Model.Class` and `SqlModel.makeRepository` / `makeDataLoaders` can share the table's columns:
+
+```ts
+import { Model } from "effect/schema";
+import { SqlModel } from "effect/sql";
+
+class User extends Model.Class<User>("User")(Table.modelFields(users)) {}
+// User.insert: defaulted, nullable and auto-increment columns optional; User.json: DateTime as ISO text, ...
+const repo =
+  yield * SqlModel.makeRepository(User, { tableName: "users", spanPrefix: "User", idColumn: "id" });
+```
+
+`Table.jsonSchema(users)` is the row encoded to JSON on its own (beside `selectSchema`, `insertSchema` and `updateSchema`). `SqlModel` reads and writes columns by field name, so columns `.named()` differently from their keys need the `SqlClient`'s name transforms (`transformQueryNames` / `transformResultNames`).
 
 ### Constraint violations
 

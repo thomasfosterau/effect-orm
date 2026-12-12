@@ -671,9 +671,9 @@ type FieldsType<F extends Record<string, AnyExpr>> = {
  *     Json.object({ id: users.id, name: users.name, city: Json.get(users.profile, "address", "city") })
  *
  * Scalar fields decode with their column's schema applied to the JSON value,
- * which matches the driver's form for numbers, text and booleans. Types that
- * the database renders differently in JSON (e.g. Postgres `timestamptz`) need
- * a JSON column or an explicit conversion.
+ * which matches the driver's form for numbers, text, booleans and
+ * timestamps (which also decode from the ISO text Postgres puts in JSON).
+ * Columns JSON cannot hold (a SQLite blob) need an explicit conversion.
  */
 export const object = <const F extends Record<string, AnyExpr>>(
   fields: F,
