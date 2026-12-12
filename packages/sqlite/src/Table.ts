@@ -46,3 +46,56 @@ export const fromModel: Table.FromModelFn<"sqlite"> = Table.fromModelWith("sqlit
  * so its queries accept SQLite's own syntax. The same table at run time.
  */
 export const of = <T extends Table.AnyTable>(table: T): Of<T> => table as Of<T>;
+
+/**
+ * `unknown` for a table that may become one of SQLite (a portable table, or
+ * one already of SQLite), `never` for a table of another dialect.
+ */
+export type Sqliteable<T extends Table.AnyTable> = [Exclude<Table.Dialects<T>, "sqlite">] extends [
+  never,
+]
+  ? unknown
+  : never;
+
+const withOption = <T extends Table.AnyTable>(table: T, key: string, on: boolean): Of<T> => {
+  const m = Table.meta(table);
+  const options = { ...m.options };
+  if (on) options[key] = true;
+  else delete options[key];
+  return { ...table, [Table.TableTypeId]: { ...m, options } } as Of<T>;
+};
+
+/**
+ * Declare a table `STRICT`: SQLite refuses a value of the wrong type for a
+ * column instead of storing it as it is. A strict table's columns take one
+ * of SQLite's own types, so each column's type is written as the type its
+ * affinity gives (`INTEGER`, `REAL`, `TEXT`, `BLOB`, or `ANY` for numeric
+ * columns such as booleans and decimals). Making a table strict, or not, on
+ * a table that exists rebuilds it.
+ *
+ *     const scores = Table.strict(Table.make("scores", { ... }))
+ */
+export const strict = <T extends Table.AnyTable>(
+  table: T & Sqliteable<T>,
+  strict: boolean = true,
+): Of<T> => withOption(table, "strict", strict);
+
+/**
+ * Declare a table `WITHOUT ROWID`: rows are stored in the primary key's
+ * order, with no hidden rowid. Smaller and faster for tables with a
+ * non-integer or composite primary key; it needs a primary key, and
+ * `AUTOINCREMENT` is unavailable. Changing it on a table that exists
+ * rebuilds it.
+ */
+export const withoutRowid = <T extends Table.AnyTable>(
+  table: T & Sqliteable<T>,
+  withoutRowid: boolean = true,
+): Of<T> => withOption(table, "withoutRowid", withoutRowid);
+
+/** Whether a table is `STRICT` (see `strict`). */
+export const isStrict = (table: Table.AnyTable): boolean =>
+  Table.meta(table).options?.["strict"] === true;
+
+/** Whether a table is `WITHOUT ROWID` (see `withoutRowid`). */
+export const isWithoutRowid = (table: Table.AnyTable): boolean =>
+  Table.meta(table).options?.["withoutRowid"] === true;

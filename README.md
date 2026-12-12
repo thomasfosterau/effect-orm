@@ -254,6 +254,29 @@ db.select({ next: Postgres.nextval(orderNo) }).from(Postgres.generateSeries("one
 
 `Sequence.nextvalDefault` makes the table depend on the sequence, so the migrator creates it first. The migrator alters sequences and identities in place (`ALTER SEQUENCE`, `SET GENERATED`, `ADD`/`DROP IDENTITY`). `Postgres.currval`, `setval` and `lastval` read and move a sequence in queries.
 
+## Table options
+
+Each dialect's `Table` module sets the options of that dialect's `CREATE TABLE`. An option makes the table one of its dialect, and passing a table of the other dialect is a type error. The migrator creates the table with the option and changes it on a table that exists.
+
+```ts
+// Postgres
+const cache = Pg.Table.storage(Pg.Table.unlogged(Pg.Table.make("cache", { ... })), {
+  fillfactor: 70,
+  autovacuum_enabled: false,
+});
+const capitals = Pg.Table.inherits(Pg.Table.make("capitals", { ... }), [cities]);
+
+// SQLite
+const tags = Sqlite.Table.withoutRowid(Sqlite.Table.strict(Sqlite.Table.make("tags", { ... })));
+```
+
+- `unlogged(table)` (Postgres) skips the write-ahead log. Changed in place with `SET LOGGED` / `SET UNLOGGED`.
+- `storage(table, { fillfactor, autovacuum_*, toast.* ... })` (Postgres) sets the `WITH (...)` storage parameters, changed with `SET (...)` / `RESET (...)`.
+- `tablespace(table, name)` (Postgres) puts the table in a tablespace you created, moved with `SET TABLESPACE`.
+- `inherits(table, parents)` (Postgres) declares table inheritance. Declare the parents' columns on the child too. The parents are created first, and the migrator changes the list with `INHERIT` / `NO INHERIT`.
+- `partitionBy(table, method, keys)` (Postgres) declares a partitioned table, and `partitionOf(table, parent, bound)` one of its partitions: `{ from, to }` (with `Table.minValue` / `maxValue`), `{ in }`, `{ modulus, remainder }` or `"default"`. A partition declares the parent's columns with no keys or constraints; the migrator makes column changes on the parent only, and detaches and attaches a partition whose bound changes.
+- `strict(table)` and `withoutRowid(table)` (SQLite). A strict table's column types are written as the type their affinity gives (`INTEGER`, `REAL`, `TEXT`, `BLOB`, or `ANY`). Changing either rebuilds the table.
+
 ## Row-level security (Postgres)
 
 `Table.rowLevelSecurity(table)` turns on row-level security, and `Policy.make` declares a policy whose `using` and `withCheck` conditions are typed to that table's columns (another table's column is a type error):

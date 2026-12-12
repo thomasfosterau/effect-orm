@@ -25,7 +25,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type { SqlError } from "effect/sql/SqlError";
 import { type Database, Dialect, Migration, type Snapshot } from "@thomasfosterau/effect-orm";
-import { columnDefinition, createTable, quote } from "./Ddl.ts";
+import { columnDefinition, createTable, isStrict, quote } from "./Ddl.ts";
 import * as Extension from "./Extension.ts";
 import type { TriggerDefinition } from "./Trigger.ts";
 import type { VirtualTableDefinition } from "./VirtualTable.ts";
@@ -46,7 +46,7 @@ const canAddInPlace = (col: Snapshot.ColumnSnapshot) =>
   (!col.notNull || col.default !== undefined);
 
 const alterTable = (
-  _before: Snapshot.TableSnapshot,
+  before: Snapshot.TableSnapshot,
   table: Snapshot.TableSnapshot,
   changes: ReadonlyArray<Snapshot.ColumnChange>,
   constraints: ReadonlyArray<Snapshot.ConstraintChange>,
@@ -54,12 +54,14 @@ const alterTable = (
   // SQLite cannot add or drop a constraint in place.
   const rebuild =
     constraints.length > 0 ||
+    JSON.stringify(before.definition.options ?? {}) !==
+      JSON.stringify(table.definition.options ?? {}) ||
     changes.some((c) => c._tag !== "AddColumn" || !canAddInPlace(c.column));
   if (!rebuild) {
     return {
       statements: changes.map((c) =>
         c._tag === "AddColumn"
-          ? `ALTER TABLE ${quote(table.name)} ADD COLUMN ${columnDefinition(c.column)}`
+          ? `ALTER TABLE ${quote(table.name)} ADD COLUMN ${columnDefinition(c.column, isStrict(table))}`
           : "",
       ),
       invalidates: () => false,

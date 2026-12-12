@@ -31,7 +31,7 @@ import * as PgPartman from "./PgPartman.ts";
 import * as PgSqueeze from "./PgSqueeze.ts";
 import * as Role from "./Role.ts";
 import * as Timescaledb from "./Timescaledb.ts";
-import type { PartitionBy, RowLevelSecurity } from "./Table.ts";
+import type { PartitionBy, PartitionOf, RowLevelSecurity } from "./Table.ts";
 import * as Policy from "./Policy.ts";
 import * as Collation from "./Collation.ts";
 import type { TriggerDefinition } from "./Trigger.ts";
@@ -162,11 +162,97 @@ const partitionClause = (table: Snapshot.TableSnapshot): string => {
   return p ? ` PARTITION BY ${p.method} (${p.keys.join(", ")})` : "";
 };
 
-export const createTable = (table: Snapshot.TableSnapshot): string =>
-  `CREATE TABLE ${qn(table)} (\n  ${[
+/** The table options the Postgres `Table` helpers store (`unlogged`, `storage`, ...). */
+interface TableOptions {
+  readonly unlogged?: boolean;
+  readonly storage?: Readonly<Record<string, string>>;
+  readonly tablespace?: string;
+  readonly inherits?: ReadonlyArray<ReadonlyArray<string>>;
+  readonly partitionOf?: PartitionOf;
+}
+
+const tableOptions = (table: Snapshot.TableSnapshot): TableOptions =>
+  (table.definition.options as TableOptions | undefined) ?? {};
+
+const qualified = (name: ReadonlyArray<string>): string => name.map(q).join(".");
+
+const storageList = (storage: Readonly<Record<string, string>>): string =>
+  Object.entries(storage)
+    .map(([k, v]) => `${k} = ${v}`)
+    .join(", ");
+
+export const createTable = (table: Snapshot.TableSnapshot): string => {
+  const o = tableOptions(table);
+  for (const k of ["strict", "withoutRowid"]) {
+    if (k in o) {
+      return Migration.unsupported(`Table ${table.name}: Postgres has no ${k} (a SQLite option)`);
+    }
+  }
+  const inherits = o.inherits?.length ? ` INHERITS (${o.inherits.map(qualified).join(", ")})` : "";
+  const storage = o.storage && Object.keys(o.storage).length > 0;
+  const tail = `${partitionClause(table)}${storage ? ` WITH (${storageList(o.storage!)})` : ""}${
+    o.tablespace ? ` TABLESPACE ${q(o.tablespace)}` : ""
+  }`;
+  if (o.partitionOf) {
+    const keyed = table.definition.columns.filter((c) => c.primaryKey || c.unique || c.references);
+    if (keyed.length > 0 || (table.definition.constraints ?? []).length > 0 || o.inherits?.length) {
+      return Migration.unsupported(
+        `Table ${table.name}: a partition takes its keys and constraints from its parent; declare them there`,
+      );
+    }
+    return `CREATE ${o.unlogged ? "UNLOGGED " : ""}TABLE ${qn(table)} PARTITION OF ${qualified(o.partitionOf.parent)} ${o.partitionOf.bound}${tail}`;
+  }
+  return `CREATE ${o.unlogged ? "UNLOGGED " : ""}TABLE ${qn(table)} (\n  ${[
     ...table.definition.columns.map(columnDefinition),
     ...(table.definition.constraints ?? []).map(constraintDefinition),
-  ].join(",\n  ")}\n)${partitionClause(table)}`;
+  ].join(",\n  ")}\n)${inherits}${tail}`;
+};
+
+/**
+ * `DETACH PARTITION` (first) and `ATTACH PARTITION` (last) when a table's
+ * partition changes.
+ */
+const alterPartition = (
+  table: Snapshot.TableSnapshot,
+  before: PartitionOf | undefined,
+  after: PartitionOf | undefined,
+): { readonly detach: ReadonlyArray<string>; readonly attach: ReadonlyArray<string> } =>
+  JSON.stringify(before) === JSON.stringify(after)
+    ? { detach: [], attach: [] }
+    : {
+        detach: before
+          ? [`ALTER TABLE ${qualified(before.parent)} DETACH PARTITION ${qn(table)}`]
+          : [],
+        attach: after
+          ? [`ALTER TABLE ${qualified(after.parent)} ATTACH PARTITION ${qn(table)} ${after.bound}`]
+          : [],
+      };
+
+/** `SET LOGGED`, storage parameters, `SET TABLESPACE` and `INHERIT` changes. */
+const alterOptions = (
+  t: string,
+  before: TableOptions,
+  after: TableOptions,
+): ReadonlyArray<string> => {
+  const out: Array<string> = [];
+  if ((before.unlogged ?? false) !== (after.unlogged ?? false)) {
+    out.push(`${t} SET ${after.unlogged ? "UNLOGGED" : "LOGGED"}`);
+  }
+  const sb = before.storage ?? {};
+  const sa = after.storage ?? {};
+  const set = Object.fromEntries(Object.entries(sa).filter(([k, v]) => sb[k] !== v));
+  const reset = Object.keys(sb).filter((k) => !(k in sa));
+  if (Object.keys(set).length > 0) out.push(`${t} SET (${storageList(set)})`);
+  if (reset.length > 0) out.push(`${t} RESET (${reset.join(", ")})`);
+  if (before.tablespace !== after.tablespace) {
+    out.push(`${t} SET TABLESPACE ${q(after.tablespace ?? "pg_default")}`);
+  }
+  const pb = (before.inherits ?? []).map(qualified);
+  const pa = (after.inherits ?? []).map(qualified);
+  for (const p of pb) if (!pa.includes(p)) out.push(`${t} NO INHERIT ${p}`);
+  for (const p of pa) if (!pb.includes(p)) out.push(`${t} INHERIT ${p}`);
+  return out;
+};
 
 const alterColumn = (
   snapshot: Snapshot.TableSnapshot,
@@ -247,8 +333,20 @@ const alterRls = (
   ...(before && !after ? [`${t} DISABLE ROW LEVEL SECURITY`] : []),
 ];
 
-const alterTable: Migration.TableRenderer["alter"] = (before, table, changes, constraints) => {
+const alterTable: Migration.TableRenderer["alter"] = (
+  before,
+  table,
+  columnChanges,
+  constraintChanges,
+) => {
   const t = `ALTER TABLE ${qn(table)}`;
+  const partitionBefore = tableOptions(before).partitionOf;
+  const partitionAfter = tableOptions(table).partitionOf;
+  const partition = alterPartition(table, partitionBefore, partitionAfter);
+  // A partition's columns and constraints are its parent's: changed there.
+  const stays = partitionBefore !== undefined && partitionAfter !== undefined;
+  const changes = stays ? [] : columnChanges;
+  const constraints = stays ? [] : constraintChanges;
   if (partitionClause(before) !== partitionClause(table)) {
     return Migration.unsupported(
       `Table ${table.name}: partitioning a table, or changing how, needs a hand-written migration (create the new table and copy the rows)`,
@@ -275,6 +373,7 @@ const alterTable: Migration.TableRenderer["alter"] = (before, table, changes, co
   );
   const validates = (c: Snapshot.ConstraintSnapshot) => validated.has(c.name);
   const statements = [
+    ...partition.detach,
     ...(pkChanged && pkBefore ? [`${t} DROP CONSTRAINT IF EXISTS ${q(pkBefore.name)}`] : []),
     ...others.flatMap((c) =>
       c._tag === "DropConstraint" && !validates(c.constraint)
@@ -302,6 +401,8 @@ const alterTable: Migration.TableRenderer["alter"] = (before, table, changes, co
           : [addConstraint(t, c.constraint)],
     ),
     ...alterRls(t, rlsOf(before), rlsOf(table)),
+    ...alterOptions(t, tableOptions(before), tableOptions(table)),
+    ...partition.attach,
   ];
   // Postgres refuses to change the type of, or drop, a column a view reads.
   const breaksViews = changes.some(

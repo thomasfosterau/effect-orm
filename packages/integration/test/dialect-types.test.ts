@@ -11,6 +11,7 @@ import { describe, expectTypeOf, it } from "vite-plus/test";
 import {
   arrayContains,
   type Client,
+  Column,
   Constraint,
   Database,
   eq,
@@ -285,5 +286,22 @@ export const dialectTypeTests = () => {
     Table.make("pg_x", { a: Pg.Column.integer() }, (t) => [
       Constraint.unique().on(t.a).onConflict("ignore"),
     ]);
+  });
+
+  check("Table options make the table their dialect's", () => {
+    const plain = Table.make("plain", { id: Column.integer() });
+    const cache = Pg.Table.storage(Pg.Table.unlogged(plain), { fillfactor: 70 });
+    expectTypeOf<Table.Dialects<typeof cache>>().toEqualTypeOf<"postgres">();
+    const strict = Sqlite.Table.withoutRowid(Sqlite.Table.strict(plain));
+    expectTypeOf<Table.Dialects<typeof strict>>().toEqualTypeOf<"sqlite">();
+    Pg.Table.inherits(Pg.Table.make("child", { id: Pg.Column.integer() }), [plain, cache]);
+    // @ts-expect-error a SQLite table is not unlogged
+    Pg.Table.unlogged(liteDocs);
+    // @ts-expect-error nor inherits
+    Pg.Table.inherits(plain, [strict]);
+    // @ts-expect-error a Postgres table is not STRICT
+    Sqlite.Table.strict(pgDocs);
+    // @ts-expect-error not a storage parameter
+    Pg.Table.storage(plain, { fillfactr: 70 });
   });
 };

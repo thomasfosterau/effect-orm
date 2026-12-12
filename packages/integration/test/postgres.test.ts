@@ -13,6 +13,7 @@ import { postgresColumns } from "./suites/pg-columns.ts";
 import { postgresArrays } from "./suites/pg-arrays.ts";
 import { postgresCollations } from "./suites/pg-collations.ts";
 import { postgresConstraints } from "./suites/pg-constraints.ts";
+import { postgresTableOptions } from "./suites/pg-table-options.ts";
 import { postgresPolicies } from "./suites/pg-policies.ts";
 import { postgresSession } from "./suites/pg-session.ts";
 import { postgresRanges } from "./suites/pg-ranges.ts";
@@ -33,6 +34,7 @@ describe.skipIf(!h.available)(h.name, () => {
   postgresCollations(h);
   postgresSession(h);
   postgresConstraints(h);
+  postgresTableOptions(h);
   postgresSequences(h);
   postgresFunctions(h);
   postgresJson(h);

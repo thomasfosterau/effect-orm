@@ -14,11 +14,26 @@ const actions = (fk: {
 }): string =>
   `${fk.onDelete ? ` ON DELETE ${fk.onDelete.toUpperCase()}` : ""}${fk.onUpdate ? ` ON UPDATE ${fk.onUpdate.toUpperCase()}` : ""}`;
 
-export const columnDefinition = (col: Snapshot.ColumnSnapshot): string => {
+/**
+ * The type a `STRICT` table's column takes for a declared type: the one its
+ * affinity gives (SQLite's rules, in order), or `ANY` for numeric affinity.
+ */
+export const strictType = (type: string): string => {
+  const t = type.toUpperCase();
+  if (t === "INT" || t === "INTEGER" || t === "REAL" || t === "TEXT" || t === "BLOB" || t === "ANY")
+    return t;
+  if (t.includes("INT")) return "INTEGER";
+  if (t.includes("CHAR") || t.includes("CLOB") || t.includes("TEXT")) return "TEXT";
+  if (t === "" || t.includes("BLOB")) return "BLOB";
+  if (t.includes("REAL") || t.includes("FLOA") || t.includes("DOUB")) return "REAL";
+  return "ANY";
+};
+
+export const columnDefinition = (col: Snapshot.ColumnSnapshot, strict: boolean = false): string => {
   if (col.type.endsWith("[]")) {
     return Migration.unsupported(`SQLite has no array columns (${col.name} ${col.type})`);
   }
-  let line = `${quote(col.name)} ${col.type}`;
+  let line = `${quote(col.name)} ${strict ? strictType(col.type) : col.type}`;
   if (col.generated) {
     line += ` GENERATED ALWAYS AS (${col.generated.expression}) ${col.generated.mode.toUpperCase()}`;
   }
@@ -73,8 +88,38 @@ export const constraintDefinition = (table: string, c: Snapshot.ConstraintSnapsh
   return `CONSTRAINT ${quote(c.name)} ${body}${conflict}`;
 };
 
-export const createTable = (table: Snapshot.TableSnapshot, name: string = table.name): string =>
-  `CREATE TABLE ${quote(name)} (\n  ${[
-    ...table.definition.columns.map(columnDefinition),
+/** Table options of Postgres, which SQLite has no form of. */
+const postgresOptions = [
+  "partitionBy",
+  "rowLevelSecurity",
+  "unlogged",
+  "storage",
+  "tablespace",
+  "inherits",
+  "partitionOf",
+];
+
+/** Whether a table is `STRICT` (see `Table.strict`). */
+export const isStrict = (table: Snapshot.TableSnapshot): boolean =>
+  (table.definition.options as { readonly strict?: boolean } | undefined)?.strict === true;
+
+export const createTable = (table: Snapshot.TableSnapshot, name: string = table.name): string => {
+  const options = (table.definition.options ?? {}) as {
+    readonly strict?: boolean;
+    readonly withoutRowid?: boolean;
+  };
+  for (const k of postgresOptions) {
+    if (k in options) {
+      return Migration.unsupported(`Table ${table.name}: SQLite has no ${k} (a Postgres option)`);
+    }
+  }
+  const strict = options.strict === true;
+  const suffix = [
+    ...(options.withoutRowid ? ["WITHOUT ROWID"] : []),
+    ...(strict ? ["STRICT"] : []),
+  ].join(", ");
+  return `CREATE TABLE ${quote(name)} (\n  ${[
+    ...table.definition.columns.map((c) => columnDefinition(c, strict)),
     ...(table.definition.constraints ?? []).map((c) => constraintDefinition(table.name, c)),
-  ].join(",\n  ")}\n)`;
+  ].join(",\n  ")}\n)${suffix ? ` ${suffix}` : ""}`;
+};
