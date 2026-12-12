@@ -345,3 +345,96 @@ export const boolOr = <L extends string>(
   p: Expr<boolean | null, L>,
 ): Windowable<boolean | null, L | PostgresOnly> =>
   aggregate(raw("bool_or(", p.node, ")"), Schema.NullOr(SqlBoolean));
+
+type Num = number | null;
+
+const stat =
+  (name: string) =>
+  <L extends string>(e: Expr<Num, L>): Windowable<number | null, L | PostgresOnly> =>
+    aggregate(raw(`${name}(`, e.node, ")"), NullableNumber);
+
+/** `stddev(e)` (the sample standard deviation), or NULL over fewer than two rows. */
+export const stddev = stat("stddev");
+/** `stddev_pop(e)`: the population standard deviation. */
+export const stddevPop = stat("stddev_pop");
+/** `stddev_samp(e)`: the sample standard deviation (as `stddev`). */
+export const stddevSamp = stat("stddev_samp");
+/** `variance(e)` (the sample variance), or NULL over fewer than two rows. */
+export const variance = stat("variance");
+/** `var_pop(e)`: the population variance. */
+export const varPop = stat("var_pop");
+/** `var_samp(e)`: the sample variance (as `variance`). */
+export const varSamp = stat("var_samp");
+
+const stat2 =
+  (name: string) =>
+  <L1 extends string, L2 extends string>(
+    y: Expr<Num, L1>,
+    x: Expr<Num, L2>,
+  ): Windowable<number | null, L1 | L2 | PostgresOnly> =>
+    aggregate(raw(`${name}(`, y.node, ", ", x.node, ")"), NullableNumber);
+
+/** `corr(y, x)`: the correlation coefficient. */
+export const corr = stat2("corr");
+/** `covar_pop(y, x)`: the population covariance. */
+export const covarPop = stat2("covar_pop");
+/** `covar_samp(y, x)`: the sample covariance. */
+export const covarSamp = stat2("covar_samp");
+/** `regr_slope(y, x)`: the slope of the least-squares line. */
+export const regrSlope = stat2("regr_slope");
+/** `regr_intercept(y, x)`: the y-intercept of the least-squares line. */
+export const regrIntercept = stat2("regr_intercept");
+
+/** The sort of an ordered-set aggregate's `WITHIN GROUP (ORDER BY e ...)`. */
+export interface WithinGroup {
+  readonly direction?: "asc" | "desc";
+}
+
+const withinGroup = (e: Expr<unknown, string>, options: WithinGroup | undefined): Node =>
+  raw(" WITHIN GROUP (ORDER BY ", e.node, options?.direction === "desc" ? " DESC)" : ")");
+
+const fraction = (f: number): string => {
+  if (!(f >= 0 && f <= 1)) throw new Error(`A percentile is a fraction from 0 to 1, not ${f}`);
+  return String(f);
+};
+
+/**
+ * `percentile_cont(f) WITHIN GROUP (ORDER BY e)`: the value at fraction `f`
+ * (0 to 1) of the sorted values, interpolated: `percentileCont(0.5, x)` is
+ * the median. NULL over no rows. An ordered-set aggregate: it takes
+ * `.filter(...)` but no window.
+ */
+export const percentileCont = <L extends string>(
+  f: number,
+  e: Expr<Num, L>,
+  options?: WithinGroup,
+): FilterableAggregate<number | null, L | PostgresOnly> =>
+  filterableAggregate(
+    raw(`percentile_cont(${fraction(f)})`, withinGroup(e, options)),
+    NullableNumber,
+  );
+
+/**
+ * `percentile_disc(f) WITHIN GROUP (ORDER BY e)`: the first value at or
+ * past fraction `f` of the sorted values, one of the inputs (of any sortable
+ * type), or NULL over no rows.
+ */
+export const percentileDisc = <T, L extends string>(
+  f: number,
+  e: Expr<T, L>,
+  options?: WithinGroup,
+): FilterableAggregate<T | null, L | PostgresOnly> =>
+  filterableAggregate(
+    raw(`percentile_disc(${fraction(f)})`, withinGroup(e, options)),
+    Schema.NullOr(e.schema),
+  );
+
+/**
+ * `mode() WITHIN GROUP (ORDER BY e)`: the most frequent value (the first
+ * in the sort order among ties), or NULL over no rows.
+ */
+export const mode = <T, L extends string>(
+  e: Expr<T, L>,
+  options?: WithinGroup,
+): FilterableAggregate<T | null, L | PostgresOnly> =>
+  filterableAggregate(raw("mode()", withinGroup(e, options)), Schema.NullOr(e.schema));

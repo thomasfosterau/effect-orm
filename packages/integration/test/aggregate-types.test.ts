@@ -125,4 +125,22 @@ export const aggregateTypeTests = () => {
     const onSqlite = ldb.select({ ids: Pg.Postgres.arrayAgg(notes.id) }).from(notes);
     expectTypeOf<Run<typeof onSqlite>>().toEqualTypeOf<TableNotInQuery<"(Postgres only)">>();
   });
+
+  check("Postgres statistics and ordered-set aggregates", () => {
+    const sd = Pg.Postgres.stddev(posts.views);
+    expectTypeOf<Col<typeof sd>["type"]>().toEqualTypeOf<number | null>();
+    void sd.over;
+    // @ts-expect-error statistics are over numbers
+    Pg.Postgres.variance(posts.title);
+    const median = Pg.Postgres.percentileCont(0.5, posts.views);
+    expectTypeOf<Col<typeof median>["type"]>().toEqualTypeOf<number | null>();
+    // @ts-expect-error an ordered-set aggregate can't be a window function
+    void median.over;
+    const common = Pg.Postgres.mode(posts.title);
+    expectTypeOf<Col<typeof common>["type"]>().toEqualTypeOf<string | null>();
+    const disc = Pg.Postgres.percentileDisc(0.9, posts.title).filter(gt(posts.views, 1));
+    expectTypeOf<Col<typeof disc>["type"]>().toEqualTypeOf<string | null>();
+    const onSqlite = ldb.select({ m: Pg.Postgres.mode(notes.body) }).from(notes);
+    expectTypeOf<Run<typeof onSqlite>>().toEqualTypeOf<TableNotInQuery<"(Postgres only)">>();
+  });
 };
