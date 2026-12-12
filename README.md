@@ -1067,6 +1067,27 @@ db.insert(notes).values(rows).or("ignore"); // INSERT OR IGNORE INTO "notes" ...
 db.update(notes).set({ slug }).where(eq(notes.id, id)).or("replace");
 ```
 
+## MERGE
+
+`db.mergeInto(table).using(source, on)` (Postgres 15+) inserts, updates or deletes rows of a Postgres table by how they match a source's rows. The source is a table or a subquery `.as(name)`. The `WHEN` clauses are tried in order, and the first whose condition holds acts. Each clause sees only what SQL lets it read: `whenMatched` may read the target and the source, `whenNotMatched` only the source, and `whenNotMatchedBySource` (Postgres 17+) only the target. A MERGE isn't runnable until it has a clause. `returning` (Postgres 17+) returns the target's rows, and `Postgres.mergeAction()` says which action made each one. Only a MERGE's `returning` accepts it.
+
+```ts
+const rows =
+  yield *
+  db
+    .mergeInto(stock)
+    .using(deliveries, eq(stock.item, deliveries.item))
+    .whenMatched(eq(deliveries.discontinued, true))
+    .delete()
+    .whenMatched()
+    .update({ qty: deliveries.qty })
+    .whenNotMatched()
+    .insert({ item: deliveries.item, qty: deliveries.qty })
+    .whenNotMatchedBySource()
+    .update({ qty: 0 })
+    .returning({ item: stock.item, action: Postgres.mergeAction() });
+```
+
 ## Streaming selects
 
 `.stream()` turns a select into a `Stream` of decoded rows, for results too large to hold in memory:
@@ -1188,7 +1209,7 @@ All of these are asserted in `packages/sqlite/test/types.test.ts`, either with `
 - **No accidental full-table writes.** `update().set()` and `deleteFrom()` aren't runnable until you call `.where(...)` or `.all()`.
 - **Databases.** A client only accepts tables its databases declare, a query can't join across databases, and a table declared in two databases must be addressed through `db.<name>`.
 - **CTEs.** A CTE's columns are typed under its name and usable only where it is in FROM; `db.with` takes only uncorrelated subqueries with distinct names; `Query.recursive`'s `self` has the base's columns and its step must select the same fields with the same types. A CTE keeps its tables' dialect; a data-modifying CTE is typed by its `returning` and only Postgres tables have one. See `cte-types.test.ts`.
-- **Writes from other tables.** `insert(...).select(query)` checks the query's fields against the table's columns: names, types, nullability and required columns. The query must be runnable on its own. After `update(...).from(...)`, `set` and `where` accept the other table's columns, and before it they don't. `deleteFrom(...).using(...)` is rejected unless the tables are Postgres tables. See `write-types.test.ts`.
+- **Writes from other tables.** `insert(...).select(query)` checks the query's fields against the table's columns: names, types, nullability and required columns. The query must be runnable on its own. After `update(...).from(...)`, `set` and `where` accept the other table's columns, and before it they don't. `deleteFrom(...).using(...)` is rejected unless the tables are Postgres tables. So is `mergeInto`, whose `WHEN` clauses each accept only the tables SQL lets them read. See `write-types.test.ts`.
 - **Window functions.** A window function's result is typed (`lag` and `lead` are nullable unless given a default of the same type) and it can't be used in `where`, `groupBy`, `having` or a join condition. The window's own columns must be in the query. DISTINCT aggregates have no `.over`. See `window-types.test.ts`.
 - **Dialects.** A table knows its dialect from its column types (`Pg.Column.*` or `Sqlite.Column.*`). Postgres-only syntax (`Search`, `Postgis`, typed functions, array operators, `selectDistinctOn`, lateral joins, row locks, `intersectAll`/`exceptAll`) is rejected in a query over SQLite tables, and SQLite-only syntax (`Sqlite.Json` and the extension modules: `Fts5`, `Rtree`, `Geopoly`, `SqliteVec`, `Sqlean`, `MathFunctions`...) in one over Postgres tables. Virtual tables are SQLite's. A misplaced expression in `where`, `set` or an index fails where it is written; in a selection or a clause, the query requires `TableNotInQuery<"(Postgres only)">` and can't be run. A table of only core columns is portable and accepts standard SQL alone; a query that joins it to a Postgres table accepts Postgres syntax. See `dialect-types.test.ts`.
 - **Views.** A view's columns are typed from its query, including nullability from left joins. A view whose selection reads a table that isn't in its query is rejected, and views can't be written to.

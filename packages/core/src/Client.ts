@@ -81,6 +81,8 @@ import {
   type CteSource,
   type UniqueCtes,
   DeleteBuilder,
+  MergeBuilder,
+  type MergeTarget,
   InsertBuilder,
   SelectBuilder,
   type Selection,
@@ -120,6 +122,18 @@ export interface Builders<Dbs extends Database.AnyDatabase> {
   insert<T extends Table.AnyTable>(table: T & Database.Writable<T, Dbs>): InsertBuilder<T>;
   update<T extends Table.AnyTable>(table: T & Database.Writable<T, Dbs>): UpdateBuilder<T>;
   deleteFrom<T extends Table.AnyTable>(table: T & Database.Writable<T, Dbs>): DeleteBuilder<T>;
+  /**
+   * `MERGE INTO table USING source ON ... WHEN ...` (Postgres 15+): insert,
+   * update or delete rows of a Postgres table by how they match a source's.
+   *
+   *     db.mergeInto(stock)
+   *       .using(deliveries, eq(stock.item, deliveries.item))
+   *       .whenMatched().update({ qty: add(stock.qty, deliveries.qty) })
+   *       .whenNotMatched().insert({ item: deliveries.item, qty: deliveries.qty })
+   */
+  mergeInto<T extends Table.AnyTable>(
+    table: T & Database.Writable<T, Dbs> & MergeTarget<T>,
+  ): MergeBuilder<T>;
 
   /**
    * Common table expressions: the select names each subquery
@@ -227,6 +241,7 @@ const reservedNames = new Set([
   "insert",
   "update",
   "deleteFrom",
+  "mergeInto",
   "databases",
   "database",
   "sql",
@@ -329,6 +344,7 @@ const builders = (
     insert: (table: Table.AnyTable) => new InsertBuilder(route(table), table),
     update: (table: Table.AnyTable) => new UpdateBuilder(route(table), table),
     deleteFrom: (table: Table.AnyTable) => new DeleteBuilder(route(table), table),
+    mergeInto: (table: Table.AnyTable) => new MergeBuilder(route(table), table),
   }) as any;
 
 /** Fallback `Reactivity` services, one per primary, for clients built without one. */

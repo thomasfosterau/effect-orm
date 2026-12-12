@@ -2,10 +2,13 @@
  * Type-level tests for writes that read other tables, checked by
  * `vp check` (the runtime body is empty): `insert(...).select(query)`,
  * `update(...).from(...)` and `deleteFrom(...).using(...)`; and the dialects'
- * conflict clauses (`INSERT OR ...`, `ON CONFLICT ON CONSTRAINT`).
+ * conflict clauses (`INSERT OR ...`, `ON CONFLICT ON CONSTRAINT`); and
+ * Postgres `MERGE`.
  */
-import { describe, it } from "vite-plus/test";
-import { and, type Client, Column, Database, eq, Table } from "@thomasfosterau/effect-orm";
+import * as Effect from "effect/Effect";
+import { describe, expectTypeOf, it } from "vite-plus/test";
+import type { MergeAction, TableNotInQuery } from "@thomasfosterau/effect-orm/Query";
+import { and, type Client, Column, Database, eq, gt, Table } from "@thomasfosterau/effect-orm";
 import * as Pg from "@thomasfosterau/effect-orm-pg";
 import * as Sqlite from "@thomasfosterau/effect-orm-sqlite";
 
@@ -29,12 +32,20 @@ const pgPosts = Pg.Table.make("pg_posts", {
   id: Pg.Column.integer(),
   authorId: Pg.Column.integer().named("author_id"),
 });
+const stock = Pg.Table.make("stock", {
+  item: Pg.Column.text(),
+  qty: Pg.Column.integer(),
+  note: Pg.Column.text().nullable(),
+});
 const notes = Sqlite.Table.make("notes", {
   id: Sqlite.Column.integer(),
   userId: Sqlite.Column.integer(),
 });
-const app = Database.make("app", users, archive, posts, pgUsers, pgPosts, notes);
+const app = Database.make("app", users, archive, posts, pgUsers, pgPosts, stock, notes);
 declare const db: Client.Client<typeof app>;
+
+/** What running a query needs: never when it is runnable. */
+type Requires<Q> = Q extends { asEffect(): Effect.Effect<any, any, infer R> } ? R : never;
 
 /** Type assertions only: the bodies are type-checked but never run. */
 const check = (_name: string, _body: () => void): void => {};
@@ -127,5 +138,66 @@ export const writeTypeTests = () => {
       .values({ name: "a" })
       // @ts-expect-error not on portable tables either
       .onConflictDoUpdate({ target: { constraint: "users_pkey" }, set: { name: "b" } });
+  });
+
+  check("MERGE: Postgres only, with each clause's scope", () => {
+    const q = db
+      .mergeInto(stock)
+      .using(pgUsers, eq(stock.item, pgUsers.name))
+      .whenMatched(gt(stock.qty, pgUsers.id))
+      .delete()
+      .whenMatched()
+      .update({ qty: pgUsers.id, note: null })
+      .whenNotMatched(gt(pgUsers.id, 0))
+      .insert({ item: pgUsers.name, qty: pgUsers.id })
+      .whenNotMatchedBySource(gt(stock.qty, 0))
+      .update({ qty: 0 })
+      .whenNotMatchedBySource()
+      .doNothing();
+    q.returning({ item: stock.item, action: Pg.Postgres.mergeAction() }).pipe(
+      Effect.map((rows) => {
+        const action: "INSERT" | "UPDATE" | "DELETE" = rows[0]!.action;
+        const item: string = rows[0]!.item;
+        return [action, item];
+      }),
+    );
+    // A subquery source.
+    const src = db.select({ name: pgUsers.name, n: pgUsers.id }).from(pgUsers).as("src");
+    db.mergeInto(stock)
+      .using(src, eq(stock.item, src.name))
+      .whenNotMatched()
+      .insert({ item: src.name, qty: src.n });
+
+    // @ts-expect-error MERGE is Postgres only
+    db.mergeInto(users);
+    // @ts-expect-error MERGE is Postgres only (SQLite)
+    db.mergeInto(notes);
+    // @ts-expect-error a SQLite source in a MERGE
+    db.mergeInto(stock).using(notes, eq(stock.qty, notes.id));
+    // @ts-expect-error ON may read only the target and the source
+    db.mergeInto(stock).using(pgUsers, eq(stock.qty, pgPosts.id));
+    // Not runnable before a WHEN clause.
+    // @ts-expect-error no WHEN clause yet
+    db.mergeInto(stock).using(pgUsers, eq(stock.item, pgUsers.name)).asEffect();
+    const using = db.mergeInto(stock).using(pgUsers, eq(stock.item, pgUsers.name));
+    // @ts-expect-error a NOT MATCHED condition can't read the target
+    using.whenNotMatched(gt(stock.qty, 0));
+    // @ts-expect-error a NOT MATCHED insert can't read the target
+    using.whenNotMatched().insert({ item: stock.item, qty: 1 });
+    // @ts-expect-error a required column is missing
+    using.whenNotMatched().insert({ item: pgUsers.name });
+    // @ts-expect-error a number is not text
+    using.whenMatched().update({ item: pgUsers.id });
+    // @ts-expect-error a NOT MATCHED BY SOURCE condition can't read the source
+    using.whenNotMatchedBySource(gt(pgUsers.id, 0));
+    // @ts-expect-error a NOT MATCHED BY SOURCE update can't read the source
+    using.whenNotMatchedBySource().update({ qty: pgUsers.id });
+    // @ts-expect-error a NOT MATCHED row can't be updated
+    using.whenNotMatched().update({ qty: 1 });
+    // mergeAction() only in a MERGE's returning: a select with it can't run.
+    const selected = db.select({ a: Pg.Postgres.mergeAction() }).from(stock);
+    expectTypeOf<Requires<typeof selected>>().toEqualTypeOf<TableNotInQuery<MergeAction>>();
+    // @ts-expect-error nor in other writes' returning
+    db.update(stock).set({ qty: 1 }).all().returning({ a: Pg.Postgres.mergeAction() });
   });
 };
