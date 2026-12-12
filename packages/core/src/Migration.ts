@@ -22,6 +22,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as EffectMigrator from "effect/sql/Migrator";
 import type { SqlError } from "effect/sql/SqlError";
 import * as Client from "./Client.ts";
 import type * as Database from "./Database.ts";
@@ -287,13 +288,27 @@ export class ChainStateError extends Data.TaggedError("ChainStateError")<{
   }
 }
 
+/**
+ * Another migrator holds the migration lock, and `apply` was told not to
+ * wait for it (`{ lock: "fail" }`). Nothing was applied. Like the `Locked`
+ * kind of `effect/sql`'s `MigrationError`.
+ */
+export class LockedError extends Data.TaggedError("LockedError")<{
+  readonly database: string;
+}> {
+  override get message() {
+    return `"${this.database}": another migration is running`;
+  }
+}
+
 export type MigrationError =
   | SqlError
   | DestructiveMigrationError
   | StateError
   | ForeignKeyError
   | UnsupportedChangeError
-  | ChainStateError;
+  | ChainStateError
+  | LockedError;
 
 // ---------------------------------------------------------------------------
 // Migrators
@@ -302,6 +317,12 @@ export type MigrationError =
 export interface ApplyOptions {
   /** Allow plans that drop tables or columns. */
   readonly allowDestructive?: boolean;
+  /**
+   * When another migrator is running: `"wait"` for it (the default), then
+   * plan against what it left, or `"fail"` with a `LockedError` at once.
+   * Only dialects with a migration lock (Postgres) can tell.
+   */
+  readonly lock?: "wait" | "fail";
 }
 
 export interface HistoryEntry {
@@ -368,6 +389,11 @@ export interface MigratorOptions {
   ) => Effect.Effect<A, E | SqlError, R>;
   /** Runs first inside the transaction, e.g. to take a lock so migrations do not race. */
   readonly begin?: (sql: SqlClient.SqlClient) => Effect.Effect<void, SqlError>;
+  /**
+   * Runs instead of `begin` under `{ lock: "fail" }`: take the lock if it is
+   * free, and say whether it was.
+   */
+  readonly tryBegin?: (sql: SqlClient.SqlClient) => Effect.Effect<boolean, SqlError>;
   /** Runs inside the transaction after the statements, before the state is recorded. */
   readonly check?: (
     sql: SqlClient.SqlClient,
@@ -518,7 +544,11 @@ export const make = (options: MigratorOptions): Migrator => {
       const sql = yield* SqlClient.SqlClient;
       const migrate = sql.withTransaction(
         Effect.gen(function* () {
-          if (options.begin) yield* options.begin(sql);
+          if (applyOptions?.lock === "fail" && options.tryBegin) {
+            if (!(yield* options.tryBegin(sql))) {
+              return yield* new LockedError({ database: database.name });
+            }
+          } else if (options.begin) yield* options.begin(sql);
           const p = yield* makePlan(sql, database);
           if (p.changes.length === 0 && p.steps.length === 0) return p;
           if (p.destructive && !applyOptions?.allowDestructive) {
@@ -615,3 +645,30 @@ export const make = (options: MigratorOptions): Migrator => {
     history,
   };
 };
+
+// ---------------------------------------------------------------------------
+// effect/sql's Migrator
+// ---------------------------------------------------------------------------
+
+/**
+ * A version step (`Database.add`) that runs `effect/sql` migrations: a
+ * `Migrator` loader (`fromRecord`, `fromGlob`, ...), through `effect/sql`'s
+ * own migrator, so they are recorded in its table (`effect_sql_migrations`
+ * unless `table` says otherwise) and the ones it already ran are skipped.
+ * For a project moving from `effect/sql`'s migrator: its migrations keep
+ * running, in the same transaction as the rest of the migration.
+ *
+ *     const v2 = Database.add(v1, Database.make("app", users, posts),
+ *       Migration.fromEffectMigrator({ loader: Migrator.fromRecord({ "1_backfill": backfill }) }))
+ */
+export const fromEffectMigrator =
+  <R = never>(options: EffectMigrator.MigratorOptions<R>) =>
+  (
+    _from: unknown,
+    _to: unknown,
+  ): Effect.Effect<
+    ReadonlyArray<readonly [id: number, name: string]>,
+    EffectMigrator.MigrationError | SqlError,
+    SqlClient.SqlClient | R
+  > =>
+    EffectMigrator.make({})(options);

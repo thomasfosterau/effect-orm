@@ -4,6 +4,7 @@
  * dialect detection, and the `Client.Service` layers.
  */
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as HttpRouter from "effect/http/HttpRouter";
@@ -12,6 +13,7 @@ import * as Layer from "effect/Layer";
 import * as Reactivity from "effect/reactivity/Reactivity";
 import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlError from "effect/sql/SqlError";
 import { describe, expect } from "vite-plus/test";
 import { Client, count, Database, eq, Table, View } from "@thomasfosterau/effect-orm";
 import type { BugId } from "../bugs.ts";
@@ -160,6 +162,88 @@ export const client = (h: Harness) => {
           "replica 1",
           "replica 2",
         ]);
+      }),
+    );
+
+    test(
+      "a replica that fails to connect sits out; its reads go to the next replica, then the primary",
+      Effect.gen(function* () {
+        const primary = yield* open(s.app);
+        const good = yield* open(s.app);
+        yield* primary.unsafe(`INSERT INTO users (name, email) VALUES ('primary', 'p@x')`);
+        yield* good.unsafe(`INSERT INTO users (name, email) VALUES ('replica', 'r@x')`);
+        let attempts = 0;
+        // A replica whose every statement fails to connect.
+        const down = new Proxy(good, {
+          apply: () => {
+            attempts++;
+            const error = new SqlError.SqlError({
+              reason: new SqlError.ConnectionError({ cause: new Error("down"), message: "down" }),
+            });
+            return { withoutTransform: Effect.fail(error) };
+          },
+        });
+        const name = (db: Client.Client<typeof s.app>) =>
+          db.select({ name: s.users.name }).from(s.users).one();
+
+        const db = yield* Client.make(
+          Client.connect(s.app, {
+            primary: Effect.succeed(primary),
+            replicas: [Effect.succeed(down), Effect.succeed(good)],
+          }),
+        );
+        const seen: Array<string> = [];
+        for (let i = 0; i < 4; i++) seen.push((yield* name(db)).name);
+        expect(seen).toEqual(["replica", "replica", "replica", "replica"]);
+        // Tried once, then left out of the rotation while it rests.
+        expect(attempts).toBe(1);
+
+        // With no rest, it is tried again on its turn.
+        const flaky = yield* Client.make(
+          Client.connect(s.app, {
+            primary: Effect.succeed(primary),
+            replicas: [Effect.succeed(down), Effect.succeed(good)],
+          }),
+        );
+        attempts = 0;
+        for (let i = 0; i < 3; i++) {
+          const row = yield* name(flaky).pipe(
+            Effect.provideService(Client.ReplicaRetryAfter, Duration.zero),
+          );
+          expect(row.name).toBe("replica");
+        }
+        expect(attempts).toBe(3);
+
+        // Every replica down: the primary serves the read.
+        const allDown = yield* Client.make(
+          Client.connect(s.app, {
+            primary: Effect.succeed(primary),
+            replicas: [Effect.succeed(down), Effect.succeed(down)],
+          }),
+        );
+        expect((yield* name(allDown)).name).toBe("primary");
+
+        // Other errors are not retried elsewhere.
+        const broken = new Proxy(good, {
+          apply: () => ({
+            withoutTransform: Effect.fail(
+              new SqlError.SqlError({
+                reason: new SqlError.SqlSyntaxError({
+                  cause: new Error("syntax"),
+                  message: "syntax",
+                }),
+              }),
+            ),
+          }),
+        });
+        const strict = yield* Client.make(
+          Client.connect(s.app, {
+            primary: Effect.succeed(primary),
+            replicas: [Effect.succeed(broken)],
+          }),
+        );
+        const failed = yield* name(strict).pipe(Effect.flip);
+        expect(failed._tag).toBe("SqlError");
       }),
     );
 

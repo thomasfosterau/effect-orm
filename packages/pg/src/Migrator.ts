@@ -405,6 +405,13 @@ const migrator = Migration.make({
 )`,
   begin: (sql) =>
     Effect.asVoid(sql.unsafe(`SELECT pg_advisory_xact_lock(hashtext('effect-orm/migrate'))`)),
+  tryBegin: (sql) =>
+    Effect.map(
+      sql.unsafe<{ locked: boolean }>(
+        `SELECT pg_try_advisory_xact_lock(hashtext('effect-orm/migrate')) AS locked`,
+      ).withoutTransform,
+      (rows) => rows[0]?.locked === true,
+    ),
 });
 
 export const { plan, apply, baseline, history } = migrator;

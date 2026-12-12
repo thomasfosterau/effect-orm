@@ -13,6 +13,8 @@
  */
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Model from "effect/schema/Model";
+import type * as VariantSchema from "effect/schema/VariantSchema";
 import {
   type AnyColumnBuilder,
   type ColumnBuilder,
@@ -615,6 +617,79 @@ export const updateSchema = <T extends AnyTable>(
   table: T,
 ): Schema.Struct<UpdateFields<Columns<T>>> =>
   Schema.Struct(mapColumns(table, (c) => Schema.optionalKey(c.schema), true)) as any;
+
+/** A column's value as JSON: its decoded type, encoded the way `Schema.toCodecJson` does. */
+type JsonOf<S extends Schema.Top> = Schema.toCodecJson<Schema.toType<S>>;
+
+const jsonOf = (schema: Schema.Top): Schema.Top => Schema.toCodecJson(Schema.toType(schema));
+
+type JsonFields<Cols> = {
+  readonly [K in keyof Cols]: Cols[K] extends { readonly schema: infer S extends AnyCodec }
+    ? JsonOf<S>
+    : never;
+};
+
+/**
+ * The decoded row as JSON, e.g. for an HTTP response: the same type as
+ * `selectSchema`, but encoded to JSON (`DateTime` to ISO text, `bigint` to
+ * a string, ...) instead of to the driver's row.
+ */
+export const jsonSchema = <T extends AnyTable>(table: T): Schema.Struct<JsonFields<Columns<T>>> =>
+  Schema.Struct(mapColumns(table, (c) => jsonOf(c.schema))) as any;
+
+type ModelField<C> = C extends { readonly schema: infer S extends AnyCodec }
+  ? C extends { readonly _Generated: true }
+    ? VariantSchema.Field<{ readonly select: S; readonly json: JsonOf<S> }>
+    : VariantSchema.Field<{
+        readonly select: S;
+        readonly insert: IsOptionalOnInsert<C> extends true ? Schema.optionalKey<S> : S;
+        readonly update: S;
+        readonly json: JsonOf<S>;
+        readonly jsonCreate: IsOptionalOnInsert<C> extends true
+          ? Schema.optionalKey<JsonOf<S>>
+          : JsonOf<S>;
+        readonly jsonUpdate: JsonOf<S>;
+      }>
+  : never;
+
+/** The fields of an `effect/schema` `Model` for a table's rows (see `modelFields`). */
+export type ModelFields<T extends AnyTable> = {
+  readonly [K in keyof Columns<T>]: ModelField<Columns<T>[K]>;
+};
+
+/**
+ * A table's columns as the fields of an `effect/schema` `Model`, for code
+ * built on `Model.Class` and `SqlModel` (`makeRepository`,
+ * `makeDataLoaders`):
+ *
+ *     class User extends Model.Class<User>("User")(Table.modelFields(users)) {}
+ *     const repo = yield* SqlModel.makeRepository(User, { tableName: "users", spanPrefix: "User", idColumn: "id" })
+ *
+ * Each column gives every variant: `select` and `update` decode the driver's
+ * row like `selectSchema`; `insert` leaves out nothing but makes defaulted,
+ * nullable and auto-increment columns optional, like `insertSchema`; `json`,
+ * `jsonCreate` and `jsonUpdate` are the same values encoded to JSON, like
+ * `jsonSchema`. Generated (computed) columns are only in `select` and `json`.
+ * Spread the fields to add or override some: `{ ...Table.modelFields(users),
+ * password: Model.Sensitive(Schema.String) }`.
+ */
+export const modelFields = <T extends AnyTable>(table: T): ModelFields<T> => {
+  const out: Record<string, unknown> = {};
+  for (const [k, c] of Object.entries(meta(table).columns)) {
+    const json = jsonOf(c.schema);
+    out[k] = c.config.generated
+      ? Model.Field({ select: c.schema, json })
+      : Model.Field({
+          select: c.schema,
+          insert: isOptionalOnInsert(c) ? Schema.optionalKey(c.schema) : c.schema,
+          update: c.schema,
+          json,
+          jsonCreate: isOptionalOnInsert(c) ? Schema.optionalKey(json) : json,
+          jsonUpdate: json,
+        });
+  }
+  return out as ModelFields<T>;
+};
 
 /** @internal */
 export const columnIsOptionalOnInsert = isOptionalOnInsert;

@@ -7,9 +7,12 @@
   "type": "module",
   "scripts": {
     "build": "tsc -b tsconfig.build.json",
-    "ready": "vp check && vp test"
+    "ready": "vp check && vp test",
+    "changeset": "changeset",
+    "release": "bash scripts/release.sh"
   },
   "devDependencies": {
+    "@changesets/cli": "catalog:",
     "@types/node": "catalog:",
     "typescript": "catalog:",
     "vite-plus": "catalog:"
