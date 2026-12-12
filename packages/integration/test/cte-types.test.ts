@@ -228,4 +228,41 @@ export const cteTypeTests = () => {
     // @ts-expect-error ILIKE is Postgres only
     ldb.with(lnotes).select().from(lnotes).where(Pg.Postgres.ilike(lnotes.body, "a%"));
   });
+
+  check("AS [NOT] MATERIALIZED is an option of query.as", () => {
+    const once = db.select({ id: files.id }).from(files).as("once", { materialized: true });
+    expectTypeOf<Col<typeof once.id>>().toEqualTypeOf<{ type: number; tables: "once" }>();
+    db.select({ id: files.id }).from(files).as("inlined", { materialized: false });
+    // @ts-expect-error materialized is a boolean
+    db.select({ id: files.id }).from(files).as("bad", { materialized: "yes" });
+  });
+
+  check("a data-modifying CTE is typed like its RETURNING rows (Postgres)", () => {
+    const gone = db
+      .deleteFrom(files)
+      .where(gt(files.size, 100))
+      .returning({ id: files.id, size: files.size })
+      .as("gone");
+    expectTypeOf<Col<typeof gone.id>>().toEqualTypeOf<{ type: number; tables: "gone" }>();
+    expectTypeOf<Col<typeof gone.size>>().toEqualTypeOf<{
+      type: number | null;
+      tables: "gone";
+    }>();
+    // @ts-expect-error not a returned column
+    void gone.folderId;
+    const q = db.select({ id: gone.id }).from(gone);
+    expectTypeOf<Rows<typeof q>>().toEqualTypeOf<ReadonlyArray<{ readonly id: number }>>();
+    expectTypeOf<Run<typeof q>>().toEqualTypeOf<never>();
+    // Whole RETURNING rows, from an update.
+    const renamed = db.update(folders).set({ name: "x" }).all().returning().as("renamed");
+    expectTypeOf<Col<typeof renamed.parentId>>().toEqualTypeOf<{
+      type: number | null;
+      tables: "renamed";
+    }>();
+    // SQLite has no data-modifying CTEs, and neither has a portable table.
+    // @ts-expect-error Data-modifying CTEs are Postgres only
+    ldb.deleteFrom(notes).all().returning({ id: notes.id }).as("lgone");
+    // @ts-expect-error Data-modifying CTEs are Postgres only
+    db.deleteFrom(plain).all().returning().as("pgone");
+  });
 };

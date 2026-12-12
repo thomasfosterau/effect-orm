@@ -334,12 +334,20 @@ const valueNodes = (values: Record<string, unknown>): Array<Node> =>
 // Returning queries (shared by insert / update / delete)
 // ---------------------------------------------------------------------------
 
-export class ReturningQuery<Row> extends Effectable.Class<ReadonlyArray<Row>, WriteError, never> {
+/**
+ * The rows a write returns. `D` is the dialects of the written table, which a
+ * data-modifying CTE made from it (`.as(name)`) carries.
+ */
+export class ReturningQuery<Row, D extends string = never> extends Effectable.Class<
+  ReadonlyArray<Row>,
+  WriteError,
+  never
+> {
   constructor(
     private readonly conn: Connection,
     private readonly table: Table.AnyTable,
     private readonly target: Target,
-    private readonly compileWith: (plan: Plan) => (dialect: Dialect) => Compiled,
+    private readonly renderWith: (plan: Plan) => (c: Compiler) => string,
     private readonly makePlan: (aliasFor?: (path: ReadonlyArray<string>) => string) => Plan,
     /** Static keys, or keys computed from the returned rows. */
     private readonly keys: Keys | ((rows: ReadonlyArray<unknown>) => Keys),
@@ -349,12 +357,53 @@ export class ReturningQuery<Row> extends Effectable.Class<ReadonlyArray<Row>, Wr
   ) {
     super();
   }
+  private compileWith_(plan: Plan) {
+    return (dialect: Dialect): Compiled => {
+      const c = new Compiler(dialect);
+      return c.done(this.renderWith(plan)(c));
+    };
+  }
+
+  /**
+   * A data-modifying common table expression (Postgres): the statement runs
+   * once, in a `WITH` before the query that reads its returned rows, typed
+   * like the rows `returning` gives. A select from it runs on the primary.
+   *
+   *     const moved = db.deleteFrom(posts).where(lt(posts.at, cutoff)).returning().as("moved")
+   *     db.insert(archive).select(db.select().from(moved))
+   */
+  as<const A extends string>(
+    this: "postgres" extends D
+      ? ReturningQuery<Row, D>
+      : { readonly "Data-modifying CTEs are Postgres only": never },
+    alias: A,
+  ): Derived<A, Row, never, D> {
+    const self = this as ReturningQuery<Row, D>;
+    const plan = self.makePlan(([key]) => key!);
+    const body: SubqueryNode = {
+      _tag: "Subquery",
+      render: (c) => {
+        postgresOnly(c, "Data-modifying CTEs");
+        return self.renderWith(plan)(c);
+      },
+      sources: self.sources,
+    };
+    const table = Table.unsafeMakeDerived(alias, plan.fieldSchemas, {
+      sqlName: "",
+      // Only valid in WITH: a query that reads it hoists it there.
+      source: identifier(alias),
+      cte: { body, recursive: false, writes: Table.qualifiedName(self.table) },
+    });
+    derivedConnections.set(table, self.conn);
+    return table as any;
+  }
+
   /** @internal */
   [EmbedId](): Embedded {
     const plan = this.makePlan(namedAliases);
     return {
       kind: this.target.operation.toLowerCase() as Embedded["kind"],
-      sql: (dialect) => inlineSql(this.compileWith(plan)(dialect), dialect),
+      sql: (dialect) => inlineSql(this.compileWith_(plan)(dialect), dialect),
       fields: embedFields(plan),
       sources: this.sources,
     };
@@ -365,7 +414,7 @@ export class ReturningQuery<Row> extends Effectable.Class<ReadonlyArray<Row>, Wr
       executeDecoded(
         this.conn,
         this.target,
-        this.compileWith(plan),
+        this.compileWith_(plan),
         plan.prepare,
         plan.schema,
         this.access,
@@ -375,7 +424,7 @@ export class ReturningQuery<Row> extends Effectable.Class<ReadonlyArray<Row>, Wr
     );
   }
   toSQL(dialect: Dialect = this.conn.dialect): SqlPreview {
-    return preview(this.compileWith(this.makePlan())(dialect));
+    return preview(this.compileWith_(this.makePlan())(dialect));
   }
   /**
    * The statement as an `effect/sql` fragment, to embed in an `SqlClient`'s
@@ -384,14 +433,14 @@ export class ReturningQuery<Row> extends Effectable.Class<ReadonlyArray<Row>, Wr
    * because parameters are encoded with their columns' schemas.
    */
   toFragment(): Effect.Effect<Statement.Fragment, EncodeError> {
-    return toFragment(this.compileWith(this.makePlan(namedAliases))(this.conn.dialect));
+    return toFragment(this.compileWith_(this.makePlan(namedAliases))(this.conn.dialect));
   }
   /** @internal One statement of `db.batch`. */
   [BatchStepId](): BatchStep<ReadonlyArray<Row>> {
     const plan = this.makePlan();
     return {
       conn: this.conn,
-      compiled: this.compileWith(plan)(this.conn.dialect),
+      compiled: this.compileWith_(plan)(this.conn.dialect),
       decode: decodeRows(plan.prepare, plan.schema),
       keys: this.keys as BatchStep<unknown>["keys"],
       table: this.table,
@@ -494,8 +543,9 @@ const mutationKeys = (s: MutationState): Keys => {
 };
 
 const insertKeys = (s: InsertState): Keys => {
-  // Rows from a query: which keys they have is unknown, so the whole table changes.
-  if (s.select) return writeKeys(s.table, undefined);
+  // Rows from a query: which keys they have is unknown, so the whole table
+  // changes, and so do the tables its data-modifying CTEs write.
+  if (s.select) return [...new Set([Table.qualifiedName(s.table), ...cteWrites(s.select)])];
   const pk = Table.primaryKey(s.table);
   const ids = pk ? s.rows.map((r) => r[pk.key]) : [];
   return writeKeys(
@@ -622,8 +672,11 @@ const renderLock = (c: Compiler, lock: Lock) => {
  */
 const renderWith = (c: Compiler, s: SelectState): string => {
   const ctes = [...s.ctes];
-  for (const t of [s.from, ...s.joins.map((j) => j.table)])
-    if (Table.meta(t).cte?.recursive && !c.ctes.has(t) && !ctes.includes(t)) ctes.push(t);
+  // Recursive and data-modifying CTEs are only valid in WITH: hoist them there.
+  for (const t of [s.from, ...s.joins.map((j) => j.table)]) {
+    const cte = Table.meta(t).cte;
+    if ((cte?.recursive || cte?.writes) && !c.ctes.has(t) && !ctes.includes(t)) ctes.push(t);
+  }
   const fresh = ctes.filter((t) => !c.ctes.has(t));
   if (fresh.length === 0) return "";
   const recursive = fresh.some((t) => Table.meta(t).cte?.recursive);
@@ -632,12 +685,32 @@ const renderWith = (c: Compiler, s: SelectState): string => {
     if (!m.cte) throw new Error(`"${m.name}" is not a subquery: db.with takes query.as(name)`);
     // A recursive body names itself; a plain one may name the CTEs before it.
     if (m.cte.recursive) c.ctes.add(t);
-    const sql = `${c.quote(m.name)} AS (${c.node(m.cte.body)})`;
+    const materialized =
+      m.cte.materialized === undefined
+        ? ""
+        : m.cte.materialized
+          ? "MATERIALIZED "
+          : "NOT MATERIALIZED ";
+    const sql = `${c.quote(m.name)} AS ${materialized}(${c.node(m.cte.body)})`;
     c.ctes.add(t);
     return sql;
   });
   return `WITH ${recursive ? "RECURSIVE " : ""}${parts.join(", ")} `;
 };
+
+/** The tables the data-modifying CTEs of a select write. */
+const cteWrites = (s: SelectState): ReadonlyArray<string> => [
+  ...new Set(
+    [...s.ctes, s.from, ...s.joins.map((j) => j.table)].flatMap((t) => {
+      const w = Table.meta(t).cte?.writes;
+      return w ? [w] : [];
+    }),
+  ),
+];
+
+/** How a select runs: on the primary when asked, when it locks, or when a CTE of it writes. */
+const selectAccess = (s: SelectState) =>
+  read(keysOf(s), s.primary || s.lock !== undefined || cteWrites(s).length > 0);
 
 const renderSelect = (c: Compiler, s: SelectState, plan: Plan): string => {
   let sql = `${renderWith(c, s)}SELECT ${renderDistinct(c, s.distinct)}${renderFields(c, plan, true)} FROM ${renderTable(c, s.from)}`;
@@ -788,6 +861,16 @@ export type Derived<
   /** The dialects of the subquery's tables (see `Table.Dialects`). */
   readonly [Table.DialectTypeId]: (_: never) => D;
 };
+
+/** Options of `query.as(name, options)` that apply when it is a CTE (`db.with`). */
+export interface CteOptions {
+  /**
+   * `AS MATERIALIZED` (true: compute it once) or `AS NOT MATERIALIZED`
+   * (false: let the planner inline it). Both dialects; unset leaves it to
+   * the planner.
+   */
+  readonly materialized?: boolean | undefined;
+}
 
 /** What `db.with` takes: an uncorrelated subquery source, `query.as(name)` or `Query.recursive`. */
 export type CteSource = Table.AnyTable & { readonly [LateralTypeId]: (_: never) => never };
@@ -1118,6 +1201,7 @@ export class SelectQuery<
    */
   as<const A extends string>(
     alias: A,
+    options?: CteOptions,
   ): Derived<
     A,
     RowOf<Sel, TM, Nullable, Joined>,
@@ -1130,7 +1214,7 @@ export class SelectQuery<
     const table = Table.unsafeMakeDerived(alias, plan.fieldSchemas, {
       sqlName: "",
       source,
-      cte: { body, recursive: false },
+      cte: { body, recursive: false, materialized: options?.materialized },
     });
     derivedConnections.set(table, this.state.conn);
     return table as any;
@@ -1200,13 +1284,17 @@ export class SelectQuery<
     Requirements<Sel, InScope<TM>, Outer>
   > {
     const plan = planSelect(this.state);
-    return executeDecoded(
+    const writes = cteWrites(this.state);
+    const run = executeDecoded(
       this.state.conn,
       selectTarget(this.state),
       compileSelect(this.state, plan),
       plan.prepare,
       plan.schema,
-      read(keysOf(this.state), this.state.primary || this.state.lock !== undefined),
+      selectAccess(this.state),
+    );
+    return (
+      writes.length ? Effect.tap(run, () => invalidate(this.state.conn, writes)) : run
     ) as any;
   }
 
@@ -1336,7 +1424,7 @@ const streamSelect = (
   s: SelectState,
   options: StreamOptions,
 ): Stream.Stream<unknown, QueryError> => {
-  const access = read(keysOf(s), s.primary || s.lock !== undefined);
+  const access = selectAccess(s);
   if (streamsNatively(s.conn.dialect)) {
     const plan = planSelect(s);
     const compile = compileSelect(s, plan);
@@ -1442,12 +1530,7 @@ const streamPages = (
     };
     const compile = compileSelect(pageState, plan);
     return Effect.flatMap(
-      executeRaw(
-        s.conn,
-        selectTarget(s),
-        compile,
-        read(keysOf(s), s.primary || s.lock !== undefined),
-      ),
+      executeRaw(s.conn, selectTarget(s), compile, selectAccess(s)),
       ({ rows, sql }) =>
         Effect.map(
           Schema.decodeUnknownEffect(Schema.Array(plan.schema))(plan.prepare(rows)).pipe(
@@ -1819,13 +1902,13 @@ export class CompoundQuery<Row, Outer extends string, A extends string = AnyMark
   }
 
   /** The combined rows as a source for FROM or a join, under `alias`. */
-  as<const A extends string>(alias: A): Derived<A, Row, Outer> {
+  as<const A extends string>(alias: A, options?: CteOptions): Derived<A, Row, Outer> {
     const body = compoundNode(this.state);
     const source = raw("(", body, ") AS ", identifier(alias));
     const table = Table.unsafeMakeDerived(alias, this.state.plan.fieldSchemas, {
       sqlName: "",
       source,
-      cte: { body, recursive: false },
+      cte: { body, recursive: false, materialized: options?.materialized },
     });
     derivedConnections.set(table, this.state.conn);
     return table as any;
@@ -2032,7 +2115,9 @@ const renderInsertSelect = (c: Compiler, s: InsertState, select: SelectState): s
       : select.where;
   const state: SelectState = { ...select, selection, where };
   const plan = planSelection(selection, outerJoined(state));
-  return `INSERT INTO ${quoteQualified(c.dialect, m.namespace, m.sqlName)} (${columns.map((col) => c.quote(col.name)).join(", ")}) ${renderSelect(c, state, plan)}`;
+  // The query's WITH goes before INSERT: Postgres allows a data-modifying
+  // CTE only at the top level.
+  return `${renderWith(c, state)}INSERT INTO ${quoteQualified(c.dialect, m.namespace, m.sqlName)} (${columns.map((col) => c.quote(col.name)).join(", ")}) ${renderSelect(c, state, plan)}`;
 };
 
 /**
@@ -2058,22 +2143,27 @@ const renderSet = (
   return parts.join(", ");
 };
 
+/** The statement's SQL, rendered with `c` (a statement's own, or an outer one's for a CTE). */
+const renderInsert = (c: Compiler, s: InsertState, returning: Plan | undefined): string => {
+  let sql = s.select ? renderInsertSelect(c, s, s.select) : insertValues(c, s);
+  if (s.onConflict) {
+    const oc = s.onConflict;
+    let target = oc.target.length ? ` (${oc.target.map((t) => c.quote(t)).join(", ")})` : "";
+    if (oc.targetWhere) target += ` WHERE ${c.node(oc.targetWhere, false)}`;
+    sql +=
+      oc._tag === "Nothing"
+        ? ` ON CONFLICT${target} DO NOTHING`
+        : ` ON CONFLICT${target} DO UPDATE SET ${renderSet(c, s.table, oc.set, true)}${oc.setWhere ? ` WHERE ${c.node(oc.setWhere)}` : ""}`;
+  }
+  if (returning) sql += ` RETURNING ${renderFields(c, returning, false)}`;
+  return sql;
+};
+
 const compileInsert =
   (s: InsertState, returning: Plan | undefined) =>
   (dialect: Dialect): Compiled => {
     const c = new Compiler(dialect);
-    let sql = s.select ? renderInsertSelect(c, s, s.select) : insertValues(c, s);
-    if (s.onConflict) {
-      const oc = s.onConflict;
-      let target = oc.target.length ? ` (${oc.target.map((t) => c.quote(t)).join(", ")})` : "";
-      if (oc.targetWhere) target += ` WHERE ${c.node(oc.targetWhere, false)}`;
-      sql +=
-        oc._tag === "Nothing"
-          ? ` ON CONFLICT${target} DO NOTHING`
-          : ` ON CONFLICT${target} DO UPDATE SET ${renderSet(c, s.table, oc.set, true)}${oc.setWhere ? ` WHERE ${c.node(oc.setWhere)}` : ""}`;
-    }
-    if (returning) sql += ` RETURNING ${renderFields(c, returning, false)}`;
-    return c.done(sql);
+    return c.done(renderInsert(c, s, returning));
   };
 
 /** `INSERT INTO t (...) VALUES (...), ...` (or `DEFAULT VALUES`). */
@@ -2179,16 +2269,16 @@ export class InsertQuery<T extends Table.AnyTable> extends Effectable.Class<
     });
   }
 
-  returning(): ReturningQuery<Table.Select<T>>;
+  returning(): ReturningQuery<Table.Select<T>, Table.Dialects<T>>;
   returning<const S extends ReturningSelection<T>>(
     selection: S,
-  ): ReturningQuery<SelectionResult<S, never>>;
-  returning(selection?: Record<string, AnyExpr>): ReturningQuery<any> {
+  ): ReturningQuery<SelectionResult<S, never>, Table.Dialects<T>>;
+  returning(selection?: Record<string, AnyExpr>): ReturningQuery<any, any> {
     return new ReturningQuery(
       this.state.conn,
       this.state.table,
       mutationTarget("INSERT", this.state.table),
-      (plan) => compileInsert(this.state, plan),
+      (plan) => (c) => renderInsert(c, this.state, plan),
       returningPlan(this.state.table, selection),
       returningKeys(this.state.table, insertKeys(this.state), selection),
       writeOf(this.state.table),
@@ -2331,17 +2421,22 @@ const mutationSources = (s: MutationState) => [
 const renderMutationFrom = (c: Compiler, keyword: string, s: MutationState): string =>
   s.from?.length ? ` ${keyword} ${s.from.map((t) => renderTable(c, t)).join(", ")}` : "";
 
+/** The statement's SQL, rendered with `c` (a statement's own, or an outer one's for a CTE). */
+const renderUpdate = (c: Compiler, s: MutationState, returning: Plan | undefined): string => {
+  // With other tables in scope, column references are qualified.
+  const qualify = (s.from?.length ?? 0) > 0;
+  let sql = `UPDATE ${quoteTable(c, s.table)} SET ${renderSet(c, s.table, s.set, qualify)}`;
+  sql += renderMutationFrom(c, "FROM", s);
+  if (s.where.length) sql += ` WHERE ${andAll(c, s.where, qualify)}`;
+  if (returning) sql += ` RETURNING ${renderFields(c, returning, false)}`;
+  return sql;
+};
+
 const compileUpdate =
   (s: MutationState, returning: Plan | undefined) =>
   (dialect: Dialect): Compiled => {
     const c = new Compiler(dialect);
-    // With other tables in scope, column references are qualified.
-    const qualify = (s.from?.length ?? 0) > 0;
-    let sql = `UPDATE ${quoteTable(c, s.table)} SET ${renderSet(c, s.table, s.set, qualify)}`;
-    sql += renderMutationFrom(c, "FROM", s);
-    if (s.where.length) sql += ` WHERE ${andAll(c, s.where, qualify)}`;
-    if (returning) sql += ` RETURNING ${renderFields(c, returning, false)}`;
-    return c.done(sql);
+    return c.done(renderUpdate(c, s, returning));
   };
 
 export class UpdateQuery<
@@ -2354,16 +2449,16 @@ export class UpdateQuery<
   where(predicate: Predicate<Table.Scope<T> | S>): UpdateQuery<T, S> {
     return new UpdateQuery({ ...this.state, where: [...this.state.where, predicate.node] });
   }
-  returning(): ReturningQuery<Table.Select<T>>;
+  returning(): ReturningQuery<Table.Select<T>, Table.Dialects<T>>;
   returning<const S extends ReturningSelection<T>>(
     selection: S,
-  ): ReturningQuery<SelectionResult<S, never>>;
-  returning(selection?: Record<string, AnyExpr>): ReturningQuery<any> {
+  ): ReturningQuery<SelectionResult<S, never>, Table.Dialects<T>>;
+  returning(selection?: Record<string, AnyExpr>): ReturningQuery<any, any> {
     return new ReturningQuery(
       this.state.conn,
       this.state.table,
       mutationTarget("UPDATE", this.state.table),
-      (plan) => compileUpdate(this.state, plan),
+      (plan) => (c) => renderUpdate(c, this.state, plan),
       returningPlan(this.state.table, selection),
       returningKeys(this.state.table, mutationKeys(this.state), selection),
       writeOf(this.state.table),
@@ -2491,17 +2586,22 @@ export class UpdateBuilder<T extends Table.AnyTable, S extends string = never> {
 // DELETE
 // ---------------------------------------------------------------------------
 
+/** The statement's SQL, rendered with `c` (a statement's own, or an outer one's for a CTE). */
+const renderDelete = (c: Compiler, s: MutationState, returning: Plan | undefined): string => {
+  if (s.from?.length) postgresOnly(c, "DELETE ... USING statements");
+  const qualify = (s.from?.length ?? 0) > 0;
+  let sql = `DELETE FROM ${quoteTable(c, s.table)}`;
+  sql += renderMutationFrom(c, "USING", s);
+  if (s.where.length) sql += ` WHERE ${andAll(c, s.where, qualify)}`;
+  if (returning) sql += ` RETURNING ${renderFields(c, returning, false)}`;
+  return sql;
+};
+
 const compileDelete =
   (s: MutationState, returning: Plan | undefined) =>
   (dialect: Dialect): Compiled => {
     const c = new Compiler(dialect);
-    if (s.from?.length) postgresOnly(c, "DELETE ... USING statements");
-    const qualify = (s.from?.length ?? 0) > 0;
-    let sql = `DELETE FROM ${quoteTable(c, s.table)}`;
-    sql += renderMutationFrom(c, "USING", s);
-    if (s.where.length) sql += ` WHERE ${andAll(c, s.where, qualify)}`;
-    if (returning) sql += ` RETURNING ${renderFields(c, returning, false)}`;
-    return c.done(sql);
+    return c.done(renderDelete(c, s, returning));
   };
 
 export class DeleteQuery<
@@ -2514,16 +2614,16 @@ export class DeleteQuery<
   where(predicate: Predicate<Table.Scope<T> | S>): DeleteQuery<T, S> {
     return new DeleteQuery({ ...this.state, where: [...this.state.where, predicate.node] });
   }
-  returning(): ReturningQuery<Table.Select<T>>;
+  returning(): ReturningQuery<Table.Select<T>, Table.Dialects<T>>;
   returning<const S extends ReturningSelection<T>>(
     selection: S,
-  ): ReturningQuery<SelectionResult<S, never>>;
-  returning(selection?: Record<string, AnyExpr>): ReturningQuery<any> {
+  ): ReturningQuery<SelectionResult<S, never>, Table.Dialects<T>>;
+  returning(selection?: Record<string, AnyExpr>): ReturningQuery<any, any> {
     return new ReturningQuery(
       this.state.conn,
       this.state.table,
       mutationTarget("DELETE", this.state.table),
-      (plan) => compileDelete(this.state, plan),
+      (plan) => (c) => renderDelete(c, this.state, plan),
       returningPlan(this.state.table, selection),
       returningKeys(this.state.table, mutationKeys(this.state), selection),
       writeOf(this.state.table),
