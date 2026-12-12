@@ -15,14 +15,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: voidzero-dev/setup-vp@v1.22.1
         with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm vp check
-      - run: pnpm run build
+          cache: true
+          run-install: |
+            - args: ["--frozen-lockfile"]
+      - run: vp check
+      - run: vp run build
       # A 200-table, 150-view schema must stay within budget.json's instantiations and types.
       - run: node packages/integration/bench/types/run.ts
 
@@ -50,13 +49,12 @@ jobs:
       REQUIRE_POSTGIS: "1"
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: voidzero-dev/setup-vp@v1.22.1
         with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm vp test run packages/integration/test/postgres.test.ts -t postgis
+          cache: true
+          run-install: |
+            - args: ["--frozen-lockfile"]
+      - run: vp test run packages/integration/test/postgres.test.ts -t postgis
 
   test:
     # SQLite and PGlite always run; the real-Postgres suite runs against the
@@ -85,10 +83,9 @@ jobs:
       POSTGRES_URL: postgres://postgres:postgres@localhost:5432/effect_orm
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: voidzero-dev/setup-vp@v1.22.1
         with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm vp test
+          cache: true
+          run-install: |
+            - args: ["--frozen-lockfile"]
+      - run: vp test

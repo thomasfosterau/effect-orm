@@ -14,9 +14,9 @@ The `postgres` harness is skipped when `POSTGRES_URL` is unset. CI runs it
 against Postgres 14 and 17 service containers.
 
 ```sh
-pnpm vp test                                    # SQLite and PGlite
-POSTGRES_URL=postgres://postgres:postgres@localhost:5432/postgres pnpm vp test
-pnpm vp test packages/integration -t "joins"    # one area
+vp test                                # SQLite and PGlite
+POSTGRES_URL=postgres://postgres:postgres@localhost:5432/postgres vp test
+vp test packages/integration -t "joins"    # one area
 ```
 
 ## Layout

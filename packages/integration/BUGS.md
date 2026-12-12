@@ -9,7 +9,7 @@ tests that hit it (`["B8"]` as the last argument of `test` / `seeded`, or
 `// @ts-expect-error known bug B8` in type tests). Marked tests run as
 **expected failures** on those databases only, so CI stays green while the bug
 is open and goes red with an "unexpected pass" once it is fixed. Then delete the
-entry and the markers. `KNOWN_BUGS=show pnpm vp test -t "known bug"` runs the
+entry and the markers. `KNOWN_BUGS=show vp test -t "known bug"` runs the
 marked tests as ordinary tests to show how they fail.
 
 | Id  | Area      | Databases           | Summary                                                                                      | Fix                                                                                |
