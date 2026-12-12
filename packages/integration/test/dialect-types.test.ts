@@ -174,10 +174,8 @@ export const dialectTypeTests = () => {
     // @ts-expect-error concatenating arrays of other types
     Postgres.arrayCat(pgDocs.tags, Postgres.array(pgDocs.id));
     const arr = Postgres.array(liteDocs.title);
+    const one = eq(Postgres.cardinality(arr), 1);
     // @ts-expect-error arrays are Postgres only
-    lite
-      .select()
-      .from(liteDocs)
-      .where(eq(Postgres.cardinality(arr), 1));
+    lite.select().from(liteDocs).where(one);
   });
 };
