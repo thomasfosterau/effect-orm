@@ -254,7 +254,28 @@ const alterOptions = (
   return out;
 };
 
+/** `COMMENT ON COLUMN`, or clearing it. */
+const columnComment = (
+  table: Snapshot.TableSnapshot,
+  column: string,
+  text: string | undefined,
+): string =>
+  `COMMENT ON COLUMN ${qn(table)}.${q(column)} IS ${text === undefined ? "NULL" : pg.literal(text)}`;
+
 const alterColumn = (
+  snapshot: Snapshot.TableSnapshot,
+  before: Snapshot.ColumnSnapshot,
+  after: Snapshot.ColumnSnapshot,
+): ReadonlyArray<string> => {
+  const comment =
+    before.comment === after.comment ? [] : [columnComment(snapshot, after.name, after.comment)];
+  const { comment: _b, ...b } = before;
+  const { comment: _a, ...a } = after;
+  if (JSON.stringify(a) === JSON.stringify(b)) return comment;
+  return [...alterColumnDefinition(snapshot, before, after), ...comment];
+};
+
+const alterColumnDefinition = (
   snapshot: Snapshot.TableSnapshot,
   before: Snapshot.ColumnSnapshot,
   after: Snapshot.ColumnSnapshot,
@@ -383,7 +404,12 @@ const alterTable: Migration.TableRenderer["alter"] = (
     ...changes.flatMap((change): ReadonlyArray<string> => {
       switch (change._tag) {
         case "AddColumn":
-          return [`${t} ADD COLUMN ${columnDefinition({ ...change.column, primaryKey: false })}`];
+          return [
+            `${t} ADD COLUMN ${columnDefinition({ ...change.column, primaryKey: false })}`,
+            ...(change.column.comment !== undefined
+              ? [columnComment(table, change.column.name, change.column.comment)]
+              : []),
+          ];
         case "DropColumn":
           return [`${t} DROP COLUMN ${q(change.column.name)}`];
         case "AlterColumn":
@@ -556,10 +582,38 @@ const extensionKind: Migration.KindRenderer = {
   },
 };
 
+/**
+ * `COMMENT ON` an object: its target is what its kind's `DROP` names
+ * (`TABLE t`, `FUNCTION f(int)`, `POLICY p ON t`...).
+ */
+const commentOn = (o: Snapshot.ObjectSnapshot, text: string | undefined): ReadonlyArray<string> => {
+  const drop = Snapshot.isTable(o)
+    ? renderer.table.drop(o)
+    : (renderer.kinds[o.kind] ?? Migration.defaultKinds(pg)[o.kind])?.drop(o);
+  const target =
+    drop?.length === 1
+      ? /^DROP ((?:MATERIALIZED )?[A-Z]+) (?:IF EXISTS )?(.+?)(?: CASCADE| RESTRICT)?$/.exec(
+          drop[0]!,
+        )
+      : null;
+  if (!target)
+    return Migration.unsupported(`Postgres has no comments on ${o.kind} objects (${o.name})`);
+  return [
+    `COMMENT ON ${target[1]} ${target[2]} IS ${text === undefined ? "NULL" : pg.literal(text)}`,
+  ];
+};
+
 export const renderer: Migration.Renderer = {
   dialect: pg,
+  comment: (o, text) => commentOn(o, text),
   table: {
-    create: (t) => [createTable(t), ...alterRls(`ALTER TABLE ${qn(t)}`, undefined, rlsOf(t))],
+    create: (t) => [
+      createTable(t),
+      ...alterRls(`ALTER TABLE ${qn(t)}`, undefined, rlsOf(t)),
+      ...t.definition.columns.flatMap((c) =>
+        c.comment === undefined ? [] : [columnComment(t, c.name, c.comment)],
+      ),
+    ],
     drop: (t) => [`DROP TABLE ${qn(t)}`],
     alter: alterTable,
   },

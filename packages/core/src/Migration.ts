@@ -69,6 +69,11 @@ export interface Renderer {
   readonly table: TableRenderer;
   /** Renderers for other kinds. `view`, `index` and `raw` have defaults. */
   readonly kinds: Record<string, KindRenderer>;
+  /**
+   * `COMMENT ON` an object, or clearing it for `undefined`. Left out by a
+   * dialect that keeps no comments: they are then left out too.
+   */
+  readonly comment?: (o: ObjectSnapshot, text: string | undefined) => ReadonlyArray<string>;
 }
 
 /** A change the dialect cannot make. Nothing was applied. */
@@ -88,7 +93,8 @@ export const unsupported = (reason: string): never => {
 export const quoteName = (dialect: Dialect, object: ObjectSnapshot): string =>
   quoteQualified(dialect, object.namespace, object.name);
 
-const defaultKinds = (dialect: Dialect): Record<string, KindRenderer> => {
+/** The kinds every dialect renders the same way: `view`, `index` and `raw`. */
+export const defaultKinds = (dialect: Dialect): Record<string, KindRenderer> => {
   const q = dialect.quote;
   const qn = (o: ObjectSnapshot) => quoteName(dialect, o);
   return {
@@ -161,8 +167,15 @@ export const render = (
     if (!k) return unsupported(`${renderer.dialect.name} has no ${o.kind} objects (${o.name})`);
     return k;
   };
-  const create = (o: ObjectSnapshot) =>
-    Snapshot.isTable(o) ? renderer.table.create(o) : kind(o).create(o);
+  const commentOn = (o: ObjectSnapshot, text: string | undefined) =>
+    renderer.comment?.(o, text) ?? [];
+  const create = (o: ObjectSnapshot) => [
+    ...(Snapshot.isTable(o) ? renderer.table.create(o) : kind(o).create(o)),
+    ...(o.comment !== undefined ? commentOn(o, o.comment) : []),
+  ];
+  const commentChange = (before: ObjectSnapshot, after: ObjectSnapshot) =>
+    before.comment === after.comment ? [] : commentOn(after, after.comment);
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
   const drop = (o: ObjectSnapshot) =>
     Snapshot.isTable(o) ? renderer.table.drop(o) : kind(o).drop(o);
 
@@ -208,7 +221,16 @@ export const render = (
         dropFirst.add(key(c.object));
         break;
       case "Replace": {
-        const statements = kind(c.after).replace?.(c.before, c.after);
+        if (
+          same(c.before.definition, c.after.definition) &&
+          same(c.before.dependsOn, c.after.dependsOn)
+        ) {
+          // Only the comment changed.
+          inPlace.set(key(c.after), commentChange(c.before, c.after));
+          break;
+        }
+        const replaced = kind(c.after).replace?.(c.before, c.after);
+        const statements = replaced && [...replaced, ...commentChange(c.before, c.after)];
         if (statements) inPlace.set(key(c.after), statements);
         else {
           dropFirst.add(key(c.before));
@@ -218,7 +240,7 @@ export const render = (
       }
       case "AlterTable": {
         const r = renderer.table.alter(c.before, c.after, c.columns, c.constraints);
-        alters.set(key(c.after), r.statements);
+        alters.set(key(c.after), [...r.statements, ...commentChange(c.before, c.after)]);
         invalidate(key(c.after), r.invalidates);
         break;
       }

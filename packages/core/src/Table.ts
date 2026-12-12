@@ -126,6 +126,8 @@ export interface TableMeta<Name extends string, Cols, SqlName extends string = N
    * JSON) for the dialect's migrator: Postgres's `partitionBy`, say.
    */
   readonly options?: Readonly<Record<string, unknown>> | undefined;
+  /** The table's comment (see `comment`). */
+  readonly comment?: string | undefined;
 }
 
 export type Table<Name extends string, Cols, SqlName extends string = Name> = Cols & {

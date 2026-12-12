@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect, it } from "vite-plus/test";
-import { Client, Constraint, Database } from "@thomasfosterau/effect-orm";
+import { Client, comment, Constraint, Database } from "@thomasfosterau/effect-orm";
 import { Column, layer, Migrator, Table } from "../src/index.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
@@ -72,6 +72,20 @@ describe("SQLite table options", () => {
         const error = yield* Migrator.apply(Database.make("x", { t })).pipe(Effect.flip);
         expect(error._tag).toBe("UnsupportedChangeError");
         expect(error.message).toContain("unlogged");
+      }),
+    ));
+});
+
+describe("SQLite comments", () => {
+  it("are left out, and changing one changes nothing", () =>
+    run(
+      Effect.gen(function* () {
+        const notes = (text: string) =>
+          comment(Table.make("notes", { body: Column.text().comment(text) }), text);
+        const plan = yield* Migrator.apply(Database.make("x", { notes: notes("a") }));
+        expect(plan.statements.join("\n")).not.toContain("COMMENT");
+        const plan2 = yield* Migrator.apply(Database.make("x", { notes: notes("b") }));
+        expect(plan2.statements).toEqual([]);
       }),
     ));
 });
