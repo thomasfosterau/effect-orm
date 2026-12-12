@@ -1,7 +1,8 @@
 /**
  * Type-level tests for writes that read other tables, checked by
  * `vp check` (the runtime body is empty): `insert(...).select(query)`,
- * `update(...).from(...)` and `deleteFrom(...).using(...)`.
+ * `update(...).from(...)` and `deleteFrom(...).using(...)`; and the dialects'
+ * conflict clauses (`INSERT OR ...`, `ON CONFLICT ON CONSTRAINT`).
  */
 import { describe, it } from "vite-plus/test";
 import { and, type Client, Column, Database, eq, Table } from "@thomasfosterau/effect-orm";
@@ -95,5 +96,36 @@ export const writeTypeTests = () => {
     db.deleteFrom(notes).using(users);
     // @ts-expect-error not on portable tables either
     db.deleteFrom(posts).using(users);
+  });
+
+  check("INSERT OR ... and UPDATE OR ... are SQLite only", () => {
+    db.insert(notes).values({ id: 1, userId: 1 }).or("replace");
+    db.insert(notes).values({ id: 1, userId: 1 }).or("ignore").returning();
+    db.update(notes).set({ userId: 2 }).where(eq(notes.id, 1)).or("ignore");
+    // @ts-expect-error not an action
+    db.insert(notes).values({ id: 1, userId: 1 }).or("skip");
+    // @ts-expect-error INSERT OR ... is SQLite only
+    db.insert(pgUsers).values({ id: 1, name: "a" }).or("ignore");
+    // @ts-expect-error INSERT OR ... is SQLite only (not portable either)
+    db.insert(users).values({ name: "a" }).or("ignore");
+    // @ts-expect-error UPDATE OR ... is SQLite only
+    db.update(pgUsers).set({ name: "a" }).all().or("ignore");
+  });
+
+  check("ON CONFLICT ON CONSTRAINT is Postgres only", () => {
+    db.insert(pgUsers)
+      .values({ id: 1, name: "a" })
+      .onConflictDoNothing({ target: { constraint: "pg_users_pkey" } });
+    db.insert(pgUsers)
+      .values({ id: 1, name: "a" })
+      .onConflictDoUpdate({ target: { constraint: "pg_users_pkey" }, set: { name: "b" } });
+    db.insert(notes)
+      .values({ id: 1, userId: 1 })
+      // @ts-expect-error a constraint target is Postgres only
+      .onConflictDoNothing({ target: { constraint: "notes_pkey" } });
+    db.insert(users)
+      .values({ name: "a" })
+      // @ts-expect-error not on portable tables either
+      .onConflictDoUpdate({ target: { constraint: "users_pkey" }, set: { name: "b" } });
   });
 };

@@ -1005,6 +1005,22 @@ db.deleteFrom(comments)
 
 A column with a `defaultFn` must be selected in `insert(...).select(...)`, because the database can't run the function.
 
+## Conflict clauses
+
+`onConflictDoNothing` and `onConflictDoUpdate` work on both dialects. On Postgres, their `target` may name a constraint instead of columns: `{ constraint: "users_email_key" }` renders `ON CONFLICT ON CONSTRAINT`. On SQLite, `.or(action)` sets an insert's or update's conflict resolution: `INSERT OR REPLACE` (SQLite's `REPLACE INTO`), `INSERT OR IGNORE`, and `abort`, `fail` and `rollback`. Each of these is a type error on a table of the other dialect, or on a portable table.
+
+```ts
+db.insert(users)
+  .values({ name: "Ada", email })
+  .onConflictDoUpdate({
+    target: { constraint: "users_email_key" },
+    set: { name: excluded(users.name) },
+  });
+
+db.insert(notes).values(rows).or("ignore"); // INSERT OR IGNORE INTO "notes" ...
+db.update(notes).set({ slug }).where(eq(notes.id, id)).or("replace");
+```
+
 ## Streaming selects
 
 `.stream()` turns a select into a `Stream` of decoded rows, for results too large to hold in memory:

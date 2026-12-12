@@ -29,11 +29,13 @@ import { types } from "./types.ts";
 import { views } from "./views.ts";
 import { windows } from "./windows.ts";
 import { writesFrom } from "./writesFrom.ts";
+import { conflicts } from "./conflicts.ts";
 
 /** Every shared suite. Each one is a function of the harness it runs against. */
 export const suites: ReadonlyArray<(h: Harness) => void> = [
   crud,
   writesFrom,
+  conflicts,
   select,
   streaming,
   joins,
