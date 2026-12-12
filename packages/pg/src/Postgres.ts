@@ -12,6 +12,7 @@ import type * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import {
+  type Aggregate,
   aggregate,
   type AggregateOrder,
   aggregateOrder,
@@ -38,7 +39,7 @@ import {
 } from "@thomasfosterau/effect-orm/Expr";
 import type { Arg, Nullable } from "@thomasfosterau/effect-orm/Functions";
 import { Table } from "@thomasfosterau/effect-orm";
-import type { Derived } from "@thomasfosterau/effect-orm/Query";
+import { type Derived, type GroupingSet, GroupingSetId } from "@thomasfosterau/effect-orm/Query";
 
 /** A result: Postgres only. `NoInfer`, as in core's functions. */
 type Result<T, L extends string> = NoInfer<Expr<T, L | PostgresOnly>>;
@@ -621,3 +622,62 @@ export const unnest = <
     }),
   }) as never;
 };
+
+type Tables<Es extends ReadonlyArray<Expr<unknown, string>>> = Exclude<
+  Es[number] extends Expr<unknown, infer L> ? L : never,
+  PostgresOnly
+>;
+
+const list = (es: ReadonlyArray<Expr<unknown, string>>): Array<Node | string> =>
+  es.flatMap((e, i) => (i ? [", ", e.node] : [e.node]));
+
+const groupingSet = (node: Node): any => ({
+  ...make(node, Schema.Unknown),
+  [GroupingSetId]: true,
+});
+
+/**
+ * `ROLLUP (a, b)` in `groupBy`: the groups by (a, b), then subtotals by (a),
+ * then a grand total. The columns of the tables it names become nullable
+ * in the result (subtotal rows hold NULL for them); tell those rows apart
+ * with `grouping(...)`.
+ */
+export const rollup = <
+  const Es extends readonly [Expr<unknown, string>, ...Array<Expr<unknown, string>>],
+>(
+  ...es: Es
+): GroupingSet<Tables<Es>> => groupingSet(raw("ROLLUP (", ...list(es), ")"));
+
+/** `CUBE (a, b)` in `groupBy`: the groups by every subset of the columns. */
+export const cube = <
+  const Es extends readonly [Expr<unknown, string>, ...Array<Expr<unknown, string>>],
+>(
+  ...es: Es
+): GroupingSet<Tables<Es>> => groupingSet(raw("CUBE (", ...list(es), ")"));
+
+/**
+ * `GROUPING SETS ((a, b), (a), ())` in `groupBy`: the groups by each set
+ * given; `[]` is the grand total.
+ */
+export const groupingSets = <const Ss extends ReadonlyArray<ReadonlyArray<Expr<unknown, string>>>>(
+  ...sets: Ss
+): GroupingSet<Tables<Ss[number]>> =>
+  groupingSet(
+    raw(
+      "GROUPING SETS (",
+      ...sets.flatMap((set, i) => [...(i ? [", "] : []), "(", ...list(set), ")"]),
+      ")",
+    ),
+  );
+
+/**
+ * `GROUPING(a, b)`: a bit mask of the arguments the row is not grouped by
+ * (the last argument is bit 0), so 0 on the most detailed rows. Selected or
+ * in `having` of a query grouped with `rollup`, `cube` or `groupingSets`.
+ */
+export const grouping = <
+  const Es extends readonly [Expr<unknown, string>, ...Array<Expr<unknown, string>>],
+>(
+  ...es: Es
+): NoInfer<Aggregate<number, Tables<Es> | PostgresOnly>> =>
+  make(raw("GROUPING(", ...list(es), ")"), SqlInt, false) as never;

@@ -164,6 +164,20 @@ type JoinScope<TM extends TablesMap, T extends Table.AnyTable> = InScope<
   TM & { readonly [K in Table.Name<T>]: T }
 >;
 
+/**
+ * The tables a grouping set (`ROLLUP`, `CUBE`, `GROUPING SETS`) groups by,
+ * whose columns its subtotal rows hold NULL for.
+ */
+type GroupingSetTables<E> = E extends { readonly [GroupingSetId]: infer L } ? L & string : never;
+
+export const GroupingSetId: unique symbol = Symbol.for("effect-orm/Query/GroupingSet");
+export type GroupingSetId = typeof GroupingSetId;
+
+/** A `GROUP BY` item that groups by several sets of columns: `rollup`, `cube` or `groupingSets`. */
+export type GroupingSet<L extends string> = Expr<unknown, L | DialectTypes.PostgresOnly> & {
+  readonly [GroupingSetId]: L;
+};
+
 export interface JoinUsing<K extends string> {
   readonly _tag: "JoinUsing";
   readonly keys: ReadonlyArray<K>;
@@ -642,6 +656,8 @@ interface SelectState {
   }>;
   readonly where: ReadonlyArray<Node>;
   readonly groupBy: ReadonlyArray<Node>;
+  /** The tables a grouping set groups by: NULL in its subtotal rows. */
+  readonly groupingNullable?: ReadonlyArray<string> | undefined;
   readonly having: ReadonlyArray<Node>;
   readonly orderBy: ReadonlyArray<{
     readonly node: Node;
@@ -882,6 +898,7 @@ const outerJoined = (s: SelectState): Set<string> => {
     if (j.kind === "LEFT" || j.kind === "FULL") nullable.add(name);
     before.push(name);
   }
+  for (const t of s.groupingNullable ?? []) nullable.add(t);
   return nullable;
 };
 
@@ -1221,8 +1238,26 @@ export class SelectQuery<
     return this.with({ orderBy: [...this.state.orderBy, ...order] });
   }
 
-  groupBy(...exprs: ReadonlyArray<Expr<unknown, InScope<TM> | Outer>>): this {
-    return this.with({ groupBy: [...this.state.groupBy, ...exprs.map((e) => e.node)] });
+  /**
+   * `GROUP BY`. A grouping set (Postgres's `rollup`, `cube`, `groupingSets`)
+   * makes its tables' columns nullable in the result: its subtotal rows hold
+   * NULL for the columns they don't group by.
+   */
+  groupBy<const Es extends ReadonlyArray<Expr<unknown, InScope<TM> | Outer>>>(
+    ...exprs: Es
+  ): SelectQuery<Sel, TM, Nullable | GroupingSetTables<Es[number]>, Joined, DB, Outer> {
+    const sets = exprs.filter((e) => GroupingSetId in e);
+    return this.with({
+      groupBy: [...this.state.groupBy, ...exprs.map((e) => e.node)],
+      ...(sets.length
+        ? {
+            groupingNullable: [
+              ...(this.state.groupingNullable ?? []),
+              ...sets.flatMap((e) => [...tablesOf(e.node)]),
+            ],
+          }
+        : {}),
+    });
   }
 
   having(predicate: Predicate<InScope<TM> | Outer>): this {
