@@ -878,6 +878,29 @@ The `sql` tag takes trusted fragments: `sql.raw(text)`, `sql.identifier(name)`, 
 
 For code that only knows names at run time, such as an auth library's adapter, `Database.table(app, "users")` and `Table.column(users, "email")` look tables and columns up by key or SQL name (as `Option`s). Every builder accepts them; rows and values are untyped.
 
+## Writes that read other tables
+
+`insert(table).select(query)` inserts a query's rows. Its fields must be the table's columns, with assignable types, and include the required ones. `update(table).from(other)` lets `set` and `where` read another table or subquery. `deleteFrom(table).using(other)` does the same for a delete, on Postgres only; on SQLite, use `.where(exists(...))`.
+
+```ts
+db.insert(archive).select(
+  db.select({ id: posts.id, title: posts.title }).from(posts).where(lt(posts.publishAt, cutoff)),
+);
+
+const totals = db
+  .select({ authorId: posts.authorId, n: count() })
+  .from(posts)
+  .groupBy(posts.authorId)
+  .as("totals");
+db.update(users).from(totals).set({ postCount: totals.n }).where(eq(users.id, totals.authorId));
+
+db.deleteFrom(comments)
+  .using(users)
+  .where(and(eq(comments.authorId, users.id), eq(users.banned, true)));
+```
+
+A column with a `defaultFn` must be selected in `insert(...).select(...)`, because the database can't run the function.
+
 ## Streaming selects
 
 `.stream()` turns a select into a `Stream` of decoded rows, for results too large to hold in memory:
@@ -983,6 +1006,7 @@ All of these are asserted in `packages/sqlite/test/types.test.ts`, either with `
 - **No accidental full-table writes.** `update().set()` and `deleteFrom()` aren't runnable until you call `.where(...)` or `.all()`.
 - **Databases.** A client only accepts tables its databases declare, a query can't join across databases, and a table declared in two databases must be addressed through `db.<name>`.
 - **CTEs.** A CTE's columns are typed under its name and usable only where it is in FROM; `db.with` takes only uncorrelated subqueries with distinct names; `Query.recursive`'s `self` has the base's columns and its step must select the same fields with the same types. A CTE keeps its tables' dialect. See `cte-types.test.ts`.
+- **Writes from other tables.** `insert(...).select(query)` checks the query's fields against the table's columns: names, types, nullability and required columns. The query must be runnable on its own. After `update(...).from(...)`, `set` and `where` accept the other table's columns, and before it they don't. `deleteFrom(...).using(...)` is rejected unless the tables are Postgres tables. See `write-types.test.ts`.
 - **Window functions.** A window function's result is typed (`lag` and `lead` are nullable unless given a default of the same type) and it can't be used in `where`, `groupBy`, `having` or a join condition. The window's own columns must be in the query. DISTINCT aggregates have no `.over`. See `window-types.test.ts`.
 - **Dialects.** A table knows its dialect from its column types (`Pg.Column.*` or `Sqlite.Column.*`). Postgres-only syntax (`Search`, `Postgis`, typed functions, array operators, `selectDistinctOn`, lateral joins, row locks, `intersectAll`/`exceptAll`) is rejected in a query over SQLite tables, and SQLite-only syntax (`Sqlite.Json` and the extension modules: `Fts5`, `Rtree`, `Geopoly`, `SqliteVec`, `Sqlean`, `MathFunctions`...) in one over Postgres tables. Virtual tables are SQLite's. A misplaced expression in `where`, `set` or an index fails where it is written; in a selection or a clause, the query requires `TableNotInQuery<"(Postgres only)">` and can't be run. A table of only core columns is portable and accepts standard SQL alone; a query that joins it to a Postgres table accepts Postgres syntax. See `dialect-types.test.ts`.
 - **Views.** A view's columns are typed from its query, including nullability from left joins. A view whose selection reads a table that isn't in its query is rejected, and views can't be written to.
