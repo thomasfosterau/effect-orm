@@ -17,6 +17,7 @@ import { postgresTableOptions } from "./suites/pg-table-options.ts";
 import { postgresComments } from "./suites/pg-comments.ts";
 import { postgresIndexes } from "./suites/pg-indexes.ts";
 import { postgresMoreObjects } from "./suites/pg-more-objects.ts";
+import { postgresRoutines } from "./suites/pg-routines.ts";
 import { postgresPolicies } from "./suites/pg-policies.ts";
 import { postgresSession } from "./suites/pg-session.ts";
 import { postgresRanges } from "./suites/pg-ranges.ts";
@@ -41,6 +42,7 @@ describe.skipIf(!h.available)(h.name, () => {
   postgresComments(h);
   postgresIndexes(h);
   postgresMoreObjects(h);
+  postgresRoutines(h);
   postgresSequences(h);
   postgresFunctions(h);
   postgresJson(h);

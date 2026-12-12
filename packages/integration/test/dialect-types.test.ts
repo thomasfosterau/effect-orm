@@ -16,6 +16,7 @@ import {
   Database,
   eq,
   Index,
+  sql,
   Table,
   unionAll,
 } from "@thomasfosterau/effect-orm";
@@ -286,6 +287,30 @@ export const dialectTypeTests = () => {
     Table.make("pg_x", { a: Pg.Column.integer() }, (t) => [
       Constraint.unique().on(t.a).onConflict("ignore"),
     ]);
+  });
+
+  check("Set-returning functions are typed sources", () => {
+    const titled = Pg.Function.table(
+      "titled",
+      {
+        args: { min: Pg.Column.integer() },
+        returns: { id: Pg.Column.integer(), title: Pg.Column.text().nullable() },
+      },
+      () => Pg.Function.sql(sql`SELECT 1, NULL`),
+    );
+    const t = titled("t", { min: 1 });
+    const q = pg.select({ id: t.id, title: t.title }).from(t);
+    expectTypeOf<Effect.Success<ReturnType<typeof q.asEffect>>>().toEqualTypeOf<
+      ReadonlyArray<{ readonly id: number; readonly title: string | null }>
+    >();
+    // @ts-expect-error a wrong argument type
+    titled("t", { min: "one" });
+    const archive = Pg.Function.procedure("archive", { args: { days: Pg.Column.integer() } }, () =>
+      Pg.Function.sql(sql`SELECT 1`),
+    );
+    Pg.Function.call(archive, { days: 1 });
+    // @ts-expect-error a missing argument
+    Pg.Function.call(archive);
   });
 
   check("Table options make the table their dialect's", () => {

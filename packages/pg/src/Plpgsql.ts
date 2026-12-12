@@ -326,6 +326,16 @@ function return_(value?: unknown): Statement<unknown> {
   });
 }
 
+/**
+ * `RETURN QUERY`: add a query's rows to a set-returning function's result
+ * (see `Function.table`). The function goes on; a bare `return_()` ends it.
+ */
+export const returnQuery = (query: Query.Embeddable): Statement =>
+  statement((ctx) => [`RETURN QUERY ${embed(ctx, query).sql(ctx.dialect)};`]);
+
+/** `RETURN NEXT`: add one row to a set-returning function's result, from its output variables. */
+export const returnNext: Statement = statement(() => ["RETURN NEXT;"]);
+
 /** `PERFORM`: run a query or evaluate an expression, discarding the result. Sets `found`. */
 export const perform = (value: Expr.AnyExpr | Query.Embeddable): Statement =>
   statement((ctx) => {

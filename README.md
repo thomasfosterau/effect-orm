@@ -534,6 +534,33 @@ const audit = Function.trigger(
 
 The statements: `assign`, `if` / `elsif` / `else`, `case`, `loop`, `while`, `for` (integer range), `forEach(query, (row) => ...)` (rows typed from the selection), `exit` / `continue`, `return`, `perform`, `into` (from a select or `returning`), `raise.<level>` with `errcode` / `detail` / `hint`, nested `block`s with `declare` and `exception` handlers, `rowCount`, `found`, and `raw` as the escape hatch. Queries from `Query.unbound` are statements too; a bare select is `PERFORM`ed. Arguments and variables are written qualified (`"reserve"."item"`, `"_b1"."quantity"`) and bodies start with `#variable_conflict use_column`, so a variable never clashes with a column of the same name. The tables a body uses become dependencies, created first.
 
+`Function.table` declares a set-returning function (`RETURNS TABLE (...)` from columns, or `RETURNS SETOF table`), queried as a typed source: call it with an alias and its arguments. An argument from another table's column makes it a lateral source. A PL/pgSQL body adds rows with `Plpgsql.returnQuery(query)` or `returnNext`. `Function.procedure` declares a procedure, which `Function.call(proc, args)` runs with `CALL`:
+
+```ts
+const postsBy = Function.table(
+  "posts_by",
+  { args: { author: Column.integer() }, returns: { id: Column.integer(), title: Column.text() } },
+  ({ author }) =>
+    Function.sql(
+      q.select({ id: posts.id, title: posts.title }).from(posts).where(eq(posts.authorId, author)),
+    ),
+);
+const p = postsBy("p", { author: 1 });
+db.select({ title: p.title }).from(p); // { title: string }[]
+const mine = postsBy("mine", { author: authors.id });
+db.select({ name: authors.name, title: mine.title }).from(authors).crossJoinLateral(mine);
+
+const bump = Function.procedure("bump_views", { args: { post: Column.integer() } }, ({ post }) =>
+  Plpgsql.block([
+    q
+      .update(posts)
+      .set({ views: sql`${posts.views} + 1`.as(Schema.Number) })
+      .where(eq(posts.id, post)),
+  ]),
+);
+yield * Function.call(bump, { post: 2 });
+```
+
 SQLite triggers take the same kind of typed body: statements from `Query.unbound` over typed `NEW` / `OLD`, a typed `when`, and `Trigger.raise("abort", message, { when })`.
 
 ## Migrations: tables, views, types, functions, triggers
