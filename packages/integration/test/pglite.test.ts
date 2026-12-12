@@ -10,6 +10,7 @@ import { postgresColumns } from "./suites/pg-columns.ts";
 import { postgresArrays } from "./suites/pg-arrays.ts";
 import { postgresCollations } from "./suites/pg-collations.ts";
 import { postgresPolicies } from "./suites/pg-policies.ts";
+import { postgresSession } from "./suites/pg-session.ts";
 import { postgresRanges } from "./suites/pg-ranges.ts";
 import { postgresSequences } from "./suites/pg-sequences.ts";
 import { postgresSearch } from "./suites/pg-search.ts";
@@ -23,6 +24,7 @@ describe(h.name, () => {
   postgresRanges(h);
   postgresPolicies(h);
   postgresCollations(h);
+  postgresSession(h);
   postgresSequences(h);
   postgresFunctions(h);
   postgresJson(h);

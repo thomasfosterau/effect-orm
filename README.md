@@ -278,6 +278,20 @@ const app = Database.make("app", {
 
 Policies are `permissive` unless `as: "restrictive"`, and apply to `for: "all"` commands unless narrowed. `{ force: true }` holds the table's owner to them too. The migrator alters a policy's roles and conditions in place, and recreates it when its command or kind changes.
 
+## Session settings and locks (Postgres)
+
+`Session` runs session statements on the current connection: `set(name, value, { local })` / `show` / `reset` for configuration parameters (built-in or custom, like the `app.user` a row-level security policy reads), `setRole` / `resetRole`, `lockTable(tables, mode, { nowait })`, and advisory locks (`advisoryXactLock`, `tryAdvisoryXactLock`, `advisoryLock` / `advisoryUnlock`, shared or exclusive, keyed by a number, a pair or a string). A pool may run statements outside a transaction on different connections, so use them inside `db.transaction`:
+
+```ts
+db.transaction(
+  Effect.gen(function* () {
+    yield* Session.set("app.user", userId, { local: true });
+    yield* Session.advisoryXactLock(["invoice", accountId].join(":"));
+    // ...
+  }),
+);
+```
+
 ## Collations
 
 `.collate(name)` sets a column's collation, and `collate(expr, name)` (both dialects) compares or sorts one expression by another: `asc(collate(users.name, "C"))` on Postgres, `"NOCASE"` or `"BINARY"` on SQLite. On Postgres, `Collation.make(name, { provider: "icu", locale, deterministic })` (or `Collation.copy(name, "C")`) declares a collation; columns and expressions that use the object make the migrator create it first. The migrator changes a column's collation in place.
