@@ -7,6 +7,7 @@ import type { AnyColumnBuilder } from "@thomasfosterau/effect-orm/Column";
 import { Compiler, postgres } from "@thomasfosterau/effect-orm/Dialect";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
 import * as Table from "@thomasfosterau/effect-orm/Table";
+import { schemaRule } from "./Column.ts";
 
 export * from "@thomasfosterau/effect-orm/Table";
 
@@ -32,6 +33,15 @@ export const makeIn =
     Table.makeIn(namespace)(name, columns, constraints) as Of<
       Table.Table<TName, Table.BindColumns<TName, B>>
     >;
+
+/**
+ * `Table.fromSchema`, for a table of Postgres: fields with no portable column
+ * may be UUIDs, `Date`s, bytes and JSON documents (see `Column.schemaRule`).
+ */
+export const fromSchema: Table.FromSchemaFn<"postgres"> = Table.fromSchemaWith(
+  "postgres",
+  schemaRule,
+);
 
 /**
  * Declare a table built elsewhere (e.g. from core columns) to be of Postgres,

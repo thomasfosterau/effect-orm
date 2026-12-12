@@ -5,6 +5,7 @@
  */
 import type { AnyColumnBuilder } from "@thomasfosterau/effect-orm/Column";
 import * as Table from "@thomasfosterau/effect-orm/Table";
+import { schemaRule } from "./Column.ts";
 
 export * from "@thomasfosterau/effect-orm/Table";
 
@@ -30,6 +31,12 @@ export const makeIn =
     Table.makeIn(namespace)(name, columns, constraints) as Of<
       Table.Table<TName, Table.BindColumns<TName, B>>
     >;
+
+/**
+ * `Table.fromSchema`, for a table of SQLite: fields with no portable column
+ * may be bytes and JSON documents (see `Column.schemaRule`).
+ */
+export const fromSchema: Table.FromSchemaFn<"sqlite"> = Table.fromSchemaWith("sqlite", schemaRule);
 
 /**
  * Declare a table built elsewhere (e.g. from core columns) to be of SQLite,

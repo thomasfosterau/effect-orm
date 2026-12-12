@@ -1,0 +1,160 @@
+/**
+ * Type-level tests for tables made from Effect Schemas (`Table.fromSchema`,
+ * `Pg.Table.fromSchema`, `Sqlite.Table.fromSchema`), checked by `vp check`.
+ */
+import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
+import { describe, expectTypeOf, it } from "vite-plus/test";
+import { Column, Constraint, Relation, Table } from "@thomasfosterau/effect-orm";
+import * as Pg from "@thomasfosterau/effect-orm-pg";
+import * as Sqlite from "@thomasfosterau/effect-orm-sqlite";
+
+class User extends Schema.Class<User>("User")({
+  id: Schema.Int,
+  email: Schema.String.check(Schema.isMaxLength(320)),
+  name: Schema.String,
+  bio: Schema.NullOr(Schema.String),
+  admin: Schema.Boolean,
+  role: Schema.Literals(["member", "owner"]),
+  joinedAt: Schema.DateTimeUtc,
+}) {}
+
+const users = Table.fromSchema("users", User, {
+  id: (c) => c.primaryKey().autoIncrement(),
+  email: (c) => c.unique(),
+  joinedAt: Column.timestamp().defaultSql("CURRENT_TIMESTAMP"),
+});
+
+const Post = Schema.Struct({
+  id: Schema.Int,
+  authorId: Schema.Int,
+  title: Schema.String,
+  tags: Schema.Array(Schema.String),
+});
+
+describe("Table.fromSchema", () => {
+  it("types rows from the schema", () => {
+    expectTypeOf<Table.Select<typeof users>>().toEqualTypeOf<{
+      readonly id: number;
+      readonly email: string;
+      readonly name: string;
+      readonly bio: string | null;
+      readonly admin: boolean;
+      readonly role: "member" | "owner";
+      readonly joinedAt: DateTime.Utc;
+    }>();
+    // a row is the domain type's fields
+    expectTypeOf<Table.Select<typeof users>>().toExtend<Schema.Struct.Type<typeof User.fields>>();
+  });
+
+  it("makes defaulted, nullable and auto-increment columns optional on insert", () => {
+    expectTypeOf<Table.Insert<typeof users>>().toEqualTypeOf<{
+      readonly email: string;
+      readonly name: string;
+      readonly admin: boolean;
+      readonly role: "member" | "owner";
+      readonly id?: number;
+      readonly bio?: string | null;
+      readonly joinedAt?: DateTime.Utc;
+    }>();
+  });
+
+  it("needs no overrides when every field is portable", () => {
+    const tags = Table.fromSchema("tags", Schema.Struct({ id: Schema.Int, label: Schema.String }));
+    expectTypeOf<Table.Select<typeof tags>>().toEqualTypeOf<{
+      readonly id: number;
+      readonly label: string;
+    }>();
+  });
+
+  it("requires an override for a field with no portable column", () => {
+    // (wrapped: these calls would throw at run time)
+    // @ts-expect-error tags (a string array) needs an override
+    void (() => Table.fromSchema("posts", Post));
+    // @ts-expect-error still missing tags
+    void (() => Table.fromSchema("posts", Post, { id: (c) => c.primaryKey() }));
+    const posts = Table.fromSchema("posts", Post, {
+      tags: Column.custom("text", Schema.fromJsonString(Schema.Array(Schema.String))),
+    });
+    expectTypeOf(posts.tags).toExtend<{ readonly table: "posts" }>();
+  });
+
+  it("refuses overrides that change the field's type", () => {
+    Table.fromSchema("tags", Schema.Struct({ id: Schema.Int, label: Schema.String }), {
+      // @ts-expect-error an integer column for a string field
+      label: Column.integer(),
+    });
+    Table.fromSchema("tags", Schema.Struct({ id: Schema.Int, label: Schema.String }), {
+      // @ts-expect-error a nullable column for a field that is never null
+      label: (c) => c.nullable(),
+    });
+    // a nullable field may get a NOT NULL column
+    Table.fromSchema("notes", Schema.Struct({ body: Schema.NullOr(Schema.String) }), {
+      body: Column.text(),
+    });
+  });
+
+  it("refuses optional keys without an override", () => {
+    void (() =>
+      // @ts-expect-error an optional key has no column
+      Table.fromSchema(
+        "t",
+        Schema.Struct({ id: Schema.Int, note: Schema.optionalKey(Schema.String) }),
+      ));
+  });
+
+  it("takes constraints and references, so relations are typed", () => {
+    const posts = Table.fromSchema(
+      "posts",
+      Post,
+      {
+        authorId: (c) => c.references(() => users.id, { onDelete: "cascade" }),
+        tags: Column.custom("text", Schema.fromJsonString(Schema.Array(Schema.String))),
+      },
+      (t) => [Constraint.primaryKey({ columns: [t.id] })],
+    );
+    const author = Relation.one(posts.authorId);
+    expectTypeOf(author).toExtend<
+      Relation.Relation<any, typeof users, Table.Select<typeof users>, "one">
+    >();
+  });
+});
+
+describe("dialect fromSchema", () => {
+  it("Pg stores arrays and structs as jsonb, and stamps the table", () => {
+    const posts = Pg.Table.fromSchema("posts", Post, { id: (c) => c.primaryKey() });
+    expectTypeOf<Table.Select<typeof posts>["tags"]>().toEqualTypeOf<ReadonlyArray<string>>();
+    expectTypeOf<Table.Dialects<typeof posts>>().toEqualTypeOf<"postgres">();
+  });
+
+  it("Sqlite stores arrays and structs as json", () => {
+    const posts = Sqlite.Table.fromSchema("posts", Post);
+    expectTypeOf<Table.Select<typeof posts>["tags"]>().toEqualTypeOf<ReadonlyArray<string>>();
+    expectTypeOf<Table.Dialects<typeof posts>>().toEqualTypeOf<"sqlite">();
+  });
+
+  it("Pg takes Dates and bytes; SQLite takes bytes but not Dates", () => {
+    const Blob = Schema.Struct({ at: Schema.Date, data: Schema.Uint8Array });
+    Pg.Table.fromSchema("blobs", Blob);
+    // @ts-expect-error SQLite has no column for a Date
+    void (() => Sqlite.Table.fromSchema("blobs", Blob));
+    Sqlite.Table.fromSchema("blobs", Blob, { at: Sqlite.Column.custom("INTEGER", Schema.Date) });
+  });
+});
+
+describe("README example", () => {
+  it("compiles", () => {
+    const readme = Table.fromSchema(
+      "readme_users",
+      User,
+      {
+        id: (c) => c.primaryKey().autoIncrement(),
+        joinedAt: Column.timestamp().defaultSql("CURRENT_TIMESTAMP"),
+      },
+      (t) => [Constraint.unique().on(t.email)],
+    );
+    expectTypeOf<keyof Table.Insert<typeof readme>>().toEqualTypeOf<
+      "id" | "email" | "name" | "bio" | "admin" | "role" | "joinedAt"
+    >();
+  });
+});

@@ -1,0 +1,218 @@
+/**
+ * Tables made from Effect Schemas (`Table.fromSchema` and the dialect
+ * packages' versions): created by the migrator, and rows round-trip as the
+ * schema's types, whatever each driver returns.
+ */
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { describe, expect } from "vite-plus/test";
+import { Client, Column, Database, eq, Relation, Table } from "@thomasfosterau/effect-orm";
+import * as Pg from "@thomasfosterau/effect-orm-pg";
+import * as Sqlite from "@thomasfosterau/effect-orm-sqlite";
+import { type Env, type Harness, test as registerTest } from "../harness.ts";
+
+class Member extends Schema.Class<Member>("Member")({
+  id: Schema.Int,
+  email: Schema.String.check(Schema.isMaxLength(320)),
+  bio: Schema.NullOr(Schema.String),
+  admin: Schema.Boolean,
+  role: Schema.Literals(["member", "owner"]),
+  score: Schema.Number,
+  visits: Schema.BigInt,
+  joinedAt: Schema.DateTimeUtc,
+  // stored as text, read as a DateTime: the field's encoded side is stored
+  seenAt: Schema.NullOr(Schema.DateTimeUtcFromString),
+}) {}
+
+const Note = Schema.Struct({
+  id: Schema.Int,
+  memberId: Schema.Int,
+  body: Schema.String,
+  tags: Schema.Array(Schema.String),
+  meta: Schema.NullOr(Schema.Struct({ pinned: Schema.Boolean, at: Schema.DateTimeUtc })),
+});
+
+const at = DateTime.makeUnsafe("2026-12-12T01:02:03.456Z");
+
+export const fromSchema = (h: Harness) => {
+  const members = Table.fromSchema("members", Member, {
+    id: (c) => c.primaryKey().autoIncrement(),
+    email: (c) => c.unique(),
+  });
+
+  // JSON documents need a column of the dialect: here the harness's, see
+  // the dialect tests below for Pg/Sqlite.Table.fromSchema inferring them
+  const notes = Table.fromSchema("notes", Note, {
+    id: (c) => c.primaryKey().autoIncrement(),
+    memberId: (c) => c.references(() => members.id, { onDelete: "cascade" }),
+    tags: h.columns.json(Note.fields.tags),
+    meta: h.columns.json(Schema.toCodecJson(Note.fields.meta.members[0])).nullable(),
+  });
+  const notesOf = Relation.many(notes.memberId);
+
+  const app = Database.make("app", { members, notes });
+
+  const test = <A, E>(
+    name: string,
+    f: (db: Client.Client<typeof app>) => Effect.Effect<A, E, Env>,
+  ) =>
+    registerTest(h, name, () =>
+      Effect.gen(function* () {
+        yield* h.migrator.apply(app);
+        const db = yield* Client.make(app);
+        return yield* f(db);
+      }),
+    );
+
+  const ada = {
+    email: "ada@example.com",
+    bio: null,
+    admin: true,
+    role: "owner",
+    score: 1.5,
+    visits: 42n,
+    joinedAt: at,
+    seenAt: at,
+  } as const;
+
+  describe("tables from schemas", () => {
+    test("infers SQL types from the schema", () =>
+      Effect.sync(() => {
+        const types = Object.fromEntries(
+          Object.entries(Table.getColumns(members)).map(([k, c]) => [k, c.config.sqlType]),
+        );
+        expect(types).toEqual({
+          id: "integer",
+          email: "varchar(320)",
+          bio: "text",
+          admin: "boolean",
+          role: "text",
+          score: "double precision",
+          visits: "bigint",
+          joinedAt: "timestamp with time zone",
+          seenAt: "text",
+        });
+        expect(Table.getColumns(members).bio.config.notNull).toBe(false);
+      }));
+
+    test("rows round-trip as the schema's types", (db) =>
+      Effect.gen(function* () {
+        const [inserted] = yield* db.insert(members).values(ada).returning();
+        expect(inserted?.id).toBe(1);
+        const [row] = yield* db.select().from(members).where(eq(members.email, ada.email));
+        expect(row).toEqual({ id: 1, ...ada });
+        // a row is the class's fields, so it makes an instance
+        expect(new Member(row!).admin).toBe(true);
+      }));
+
+    test("overrides: JSON columns and a foreign key, loaded by a relation", (db) =>
+      Effect.gen(function* () {
+        yield* db.insert(members).values(ada);
+        yield* db.insert(notes).values([
+          { memberId: 1, body: "a", tags: ["x", "y"], meta: { pinned: true, at } },
+          { memberId: 1, body: "b", tags: [], meta: null },
+        ]);
+        const rows = yield* db.select().from(notes).orderBy(notes.id);
+        expect(rows).toEqual([
+          { id: 1, memberId: 1, body: "a", tags: ["x", "y"], meta: { pinned: true, at } },
+          { id: 2, memberId: 1, body: "b", tags: [], meta: null },
+        ]);
+        const [loaded] = yield* db
+          .select()
+          .from(members)
+          .pipe(Relation.load(db, { notes: notesOf }));
+        expect(loaded?.notes.map((n) => n.body)).toEqual(["a", "b"]);
+      }));
+  });
+
+  if (h.dialect.name === "postgres")
+    describe("tables from schemas: Postgres types", () => {
+      const Upload = Schema.Struct({
+        id: Schema.String.check(Schema.isUUID()),
+        takenAt: Schema.Date,
+        data: Schema.Uint8Array,
+      });
+      const uploads = Pg.Table.fromSchema("uploads", Upload, { id: (c) => c.primaryKey() });
+      const docs = Pg.Table.fromSchema("docs", Note, { id: (c) => c.primaryKey() });
+      const pgApp = Database.make("app", { uploads, docs });
+
+      registerTest(h, "stores arrays and structs as jsonb", () =>
+        Effect.gen(function* () {
+          expect(Table.getColumns(docs).tags.config.sqlType).toBe("jsonb");
+          yield* h.migrator.apply(pgApp);
+          const db = yield* Client.make(pgApp);
+          const row = { id: 1, memberId: 1, body: "a", tags: ["x"], meta: { pinned: true, at } };
+          yield* db.insert(docs).values([row, { ...row, id: 2, meta: null }]);
+          expect(yield* db.select().from(docs).orderBy(docs.id)).toEqual([
+            row,
+            { ...row, id: 2, meta: null },
+          ]);
+        }),
+      );
+
+      registerTest(h, "stores UUIDs, Dates and bytes", () =>
+        Effect.gen(function* () {
+          expect(Object.values(Table.getColumns(uploads)).map((c) => c.config.sqlType)).toEqual([
+            "uuid",
+            "timestamptz",
+            "bytea",
+          ]);
+          yield* h.migrator.apply(pgApp);
+          const db = yield* Client.make(pgApp);
+          const row = {
+            id: "0b5e3f1c-4b5e-4c6a-9d7e-2f8a1b3c4d5e",
+            takenAt: new Date("2026-12-12T01:02:03.000Z"),
+            data: new Uint8Array([1, 2, 255]),
+          };
+          yield* db.insert(uploads).values(row);
+          const rows = yield* db.select().from(uploads);
+          expect(rows).toEqual([row]);
+        }),
+      );
+    });
+  else
+    describe("tables from schemas: SQLite types", () => {
+      const Blob = Schema.Struct({ id: Schema.Int, data: Schema.Uint8Array });
+      const blobs = Sqlite.Table.fromSchema("blobs", Blob, { id: (c) => c.primaryKey() });
+      const docs = Sqlite.Table.fromSchema("docs", Note, { id: (c) => c.primaryKey() });
+      const liteApp = Database.make("app", { blobs, docs });
+
+      registerTest(h, "stores arrays and structs as JSON text", () =>
+        Effect.gen(function* () {
+          expect(Table.getColumns(docs).tags.config.sqlType).toBe("TEXT");
+          yield* h.migrator.apply(liteApp);
+          const db = yield* Client.make(liteApp);
+          const row = { id: 1, memberId: 1, body: "a", tags: ["x"], meta: { pinned: true, at } };
+          yield* db.insert(docs).values([row, { ...row, id: 2, meta: null }]);
+          expect(yield* db.select().from(docs).orderBy(docs.id)).toEqual([
+            row,
+            { ...row, id: 2, meta: null },
+          ]);
+        }),
+      );
+
+      registerTest(h, "stores bytes as a BLOB", () =>
+        Effect.gen(function* () {
+          expect(Table.getColumns(blobs).data.config.sqlType).toBe("BLOB");
+          yield* h.migrator.apply(liteApp);
+          const db = yield* Client.make(liteApp);
+          yield* db.insert(blobs).values({ id: 1, data: new Uint8Array([1, 2, 255]) });
+          const rows = yield* db.select().from(blobs);
+          expect(rows).toEqual([{ id: 1, data: new Uint8Array([1, 2, 255]) }]);
+        }),
+      );
+    });
+
+  describe("Column.fromSchema", () => {
+    registerTest(h, "throws, naming the field, when there is no column", () =>
+      Effect.sync(() => {
+        expect(() =>
+          // @ts-expect-error tags needs an override
+          Table.fromSchema("bad", Schema.Struct({ tags: Schema.Array(Schema.String) })),
+        ).toThrow(/field "tags".*override/);
+        expect(Column.fromSchema(Schema.Int).config.sqlType).toBe("integer");
+      }),
+    );
+  });
+};

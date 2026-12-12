@@ -7,6 +7,7 @@ import { crud } from "./crud.ts";
 import { errors } from "./errors.ts";
 import { expressions } from "./expressions.ts";
 import { fragments } from "./fragments.ts";
+import { fromSchema } from "./from-schema.ts";
 import { dialectFunctions } from "./dialectFunctions.ts";
 import { functions } from "./functions.ts";
 import { joins } from "./joins.ts";
@@ -51,6 +52,7 @@ export const suites: ReadonlyArray<(h: Harness) => void> = [
   errors,
   fragments,
   views,
+  fromSchema,
   tracing,
   client,
   resolver,

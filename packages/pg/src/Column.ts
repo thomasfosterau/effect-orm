@@ -7,6 +7,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as SchemaAST from "effect/SchemaAST";
 import * as SchemaIssue from "effect/SchemaIssue";
 import { Dialect, type Requirement } from "@thomasfosterau/effect-orm";
 import * as SchemaTransformation from "effect/SchemaTransformation";
@@ -15,6 +16,7 @@ import {
   type ColumnBuilder,
   custom as neutral,
 } from "@thomasfosterau/effect-orm/Column";
+import * as Core from "@thomasfosterau/effect-orm/Column";
 import * as Json from "@thomasfosterau/effect-orm/Json";
 import { BigIntFromInt, NumberFromBigInt, SqlInt } from "@thomasfosterau/effect-orm/Expr";
 import type { DomainType, EnumType } from "./Type.ts";
@@ -474,3 +476,38 @@ export const randomUuidSql = "gen_random_uuid()";
 
 /** Application side "now", handy with `.defaultFn(now)`. */
 export const now = (): DateTime.Utc => DateTime.nowUnsafe();
+
+// ---------------------------------------------------------------------------
+// Columns from Effect Schemas
+// ---------------------------------------------------------------------------
+
+const isJson = (ast: SchemaAST.AST): boolean =>
+  ast._tag === "Objects" ||
+  ast._tag === "Arrays" ||
+  (ast._tag === "Union" && ast.types.every((t) => t._tag === "Objects" || t._tag === "Arrays"));
+
+/**
+ * What Postgres stores beyond the portable columns: a UUID string
+ * (`isUUID`) as `uuid`, a `Date` as `timestamptz`, a `Uint8Array` as
+ * `bytea`, and arrays, structs and classes as `jsonb` (encoded with
+ * `Schema.toCodecJson`).
+ */
+export const schemaRule: Core.SchemaRule = (field, ast) => {
+  const ids = Core.schemaIds(ast);
+  if (ast._tag === "String" && ids.includes("effect/schema/isUUID"))
+    return custom("uuid", Core.composeStorage(Schema.String, field));
+  if (ast._tag === "Declaration" && ids.includes("effect/schema/Date"))
+    return custom("timestamptz", Core.composeStorage(Schema.Date, field));
+  if (ast._tag === "Declaration" && ids.includes("effect/schema/Uint8Array"))
+    return custom("bytea", Core.composeStorage(BytesFromBytea, field));
+  if (isJson(ast)) return jsonb(Schema.toCodecJson(field) as AnyCodec);
+  return undefined;
+};
+
+/**
+ * `Column.fromSchema`, for Postgres: also stores UUIDs, `Date`s, bytes and
+ * JSON documents (see `schemaRule`).
+ */
+export const fromSchema: <S extends AnyCodec>(field: S) => Core.FromSchema<S, "postgres"> = (
+  field,
+) => Core.fromSchemaWith(field, schemaRule, "postgres") as any;

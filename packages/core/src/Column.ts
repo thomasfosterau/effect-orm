@@ -15,10 +15,13 @@
  * next to their own types (`Pg.Column.jsonb`, `Sqlite.Column.json`...), and
  * `custom(sqlType, codec)` takes any other.
  */
+import type * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
+import * as SchemaAST from "effect/SchemaAST";
 import * as SchemaTransformation from "effect/SchemaTransformation";
+import type * as Dialect from "./Dialect.ts";
 import { BigIntFromInt, type Expr, orBigInt, SqlInt } from "./Expr.ts";
-import type { JsonInfo } from "./Json.ts";
+import type { JsonCodec, JsonInfo } from "./Json.ts";
 import type * as Requirement from "./Requirement.ts";
 
 /** A codec with no service requirements. */
@@ -360,3 +363,212 @@ export const numeric = (precision?: number, scale?: number) =>
         : `numeric(${precision}, ${scale})`,
     DecimalText,
   );
+
+// ---------------------------------------------------------------------------
+// Columns from Effect Schemas
+// ---------------------------------------------------------------------------
+//
+// A column's codec encodes to what the driver stores, the same convention
+// as effect/sql's `SqlModel`. So a domain schema's field can be a column's
+// codec as it is: its encoded side picks the SQL type. The field is composed
+// onto the storage codec of that type (`Bool`, `SqlInt`, `Instant`...), so
+// what each driver returns (SQLite's 0/1 booleans, bigint integers) still
+// decodes.
+
+/** Where a column inferred from a schema is stored: any dialect, or one. */
+export type Target = "portable" | Dialect.Name;
+
+/**
+ * A field `fromSchema` can't store in `D` by itself. `Table.fromSchema`
+ * then requires an override for its key.
+ */
+export interface Unsupported<D extends Target, Encoded> {
+  readonly _tag: "Unsupported";
+  readonly target: D;
+  readonly encoded: Encoded;
+}
+
+/** `Schema.NullOr(X)` as `X`: a column's codec never includes `null`. */
+export type NonNull<S> = S extends Schema.NullOr<infer X extends AnyCodec> ? X : S;
+
+type IsOptional<S> = S extends { readonly "~type.optionality": "optional" }
+  ? true
+  : S extends { readonly "~encoded.optionality": "optional" }
+    ? true
+    : false;
+
+type Scalar<E> = [E] extends [string]
+  ? true
+  : [E] extends [number]
+    ? true
+    : [E] extends [boolean]
+      ? true
+      : [E] extends [bigint]
+        ? true
+        : [E] extends [DateTime.Utc]
+          ? true
+          : false;
+
+type Stamp<S, D extends Target> = D extends Dialect.Name ? Dialect.With<S, D> : S;
+
+type Stored<S extends AnyCodec, E, D extends Target> =
+  Scalar<E> extends true
+    ? NonNull<S>
+    : D extends "postgres"
+      ? [E] extends [Date | Uint8Array]
+        ? Stamp<NonNull<S>, D>
+        : [E] extends [object]
+          ? Stamp<JsonCodec<"jsonb", NonNull<S>>, D>
+          : never
+      : D extends "sqlite"
+        ? [E] extends [Uint8Array]
+          ? Stamp<NonNull<S>, D>
+          : [E] extends [Date]
+            ? never
+            : [E] extends [object]
+              ? Stamp<JsonCodec<"json", NonNull<S>>, D>
+              : never
+        : never;
+
+/**
+ * The column `fromSchema` makes of a field, typed: its codec is the field
+ * (without `NullOr`), nullable when the field encodes `null`. `Unsupported`
+ * when the field can't be stored in `D` without saying how.
+ */
+export type FromSchema<S extends AnyCodec, D extends Target = "portable"> =
+  IsOptional<S> extends true
+    ? Unsupported<D, S["Encoded"]>
+    : null extends S["Encoded"]
+      ? S extends Schema.NullOr<any>
+        ? [Stored<S, Exclude<S["Encoded"], null>, D>] extends [never]
+          ? Unsupported<D, S["Encoded"]>
+          : ColumnBuilder<Stored<S, Exclude<S["Encoded"], null>, D>, false>
+        : Unsupported<D, S["Encoded"]>
+      : [Stored<S, S["Encoded"], D>] extends [never]
+        ? Unsupported<D, S["Encoded"]>
+        : ColumnBuilder<Stored<S, S["Encoded"], D>>;
+
+/**
+ * A dialect's own rule for `fromSchema`: the column for a field (never
+ * `NullOr`) whose encoded side is `encoded`, or `undefined` to fall back to
+ * the portable rules.
+ */
+export type SchemaRule = (field: AnyCodec, encoded: SchemaAST.AST) => AnyColumnBuilder | undefined;
+
+const checkIds = (
+  ast: SchemaAST.AST,
+): ReadonlyArray<{ readonly id: string; readonly payload: any }> =>
+  (ast.checks ?? []).flatMap((check) => {
+    const representation = check.annotations?.["representation"] as
+      | { readonly id: string; readonly payload: unknown }
+      | undefined;
+    return representation ? [representation] : [];
+  });
+
+/** The id of a checked or declared schema (`effect/schema/isInt`, `effect/schema/Date`...). */
+export const schemaIds = (ast: SchemaAST.AST): ReadonlyArray<string> => {
+  const own = ast.annotations?.["representation"] as { readonly id: string } | undefined;
+  return [...(own ? [own.id] : []), ...checkIds(ast).map((r) => r.id)];
+};
+
+/** `storage`, decoding on to `field` (whose encoded side is `storage`'s decoded side). */
+export const composeStorage = (storage: AnyCodec, field: AnyCodec): AnyCodec =>
+  storage.pipe(Schema.decodeTo(field as Schema.Codec<unknown, unknown>)) as unknown as AnyCodec;
+
+const literalKind = (ast: SchemaAST.AST): "string" | "number" | "boolean" | undefined => {
+  const literals = ast._tag === "Literal" ? [ast] : ast._tag === "Union" ? ast.types : [];
+  if (literals.length === 0 || !literals.every((t) => t._tag === "Literal")) return undefined;
+  const kinds = new Set(literals.map((t) => typeof (t as SchemaAST.Literal).literal));
+  if (kinds.size !== 1) return undefined;
+  const [kind] = kinds;
+  return kind === "string" || kind === "number" || kind === "boolean" ? kind : undefined;
+};
+
+const portable = (field: AnyCodec, ast: SchemaAST.AST): AnyColumnBuilder | undefined => {
+  const ids = schemaIds(ast);
+  const store = (builder: AnyColumnBuilder, sqlType = builder.config.sqlType) =>
+    new ColumnBuilder(composeStorage(builder.schema, field), { ...builder.config, sqlType });
+  const literal = literalKind(ast);
+  if (ast._tag === "String" || literal === "string") {
+    const max = checkIds(ast).find((r) => r.id === "effect/schema/isMaxLength");
+    return store(text(), max ? `varchar(${max.payload.maxLength})` : "text");
+  }
+  if (ast._tag === "Number" || literal === "number") {
+    const isInt =
+      ids.includes("effect/schema/isInt") ||
+      ids.includes("effect/schema/isInt32") ||
+      (literal === "number" &&
+        (ast._tag === "Literal" ? [ast] : (ast as SchemaAST.Union).types).every((t) =>
+          Number.isInteger((t as SchemaAST.Literal).literal),
+        ));
+    return store(isInt ? integer() : real());
+  }
+  if (ast._tag === "Boolean" || literal === "boolean") return store(boolean());
+  if (ast._tag === "BigInt") return store(bigint());
+  if (ast._tag === "Declaration" && ids.includes("effect/schema/DateTimeUtc"))
+    return store(timestamp());
+  return undefined;
+};
+
+const describe = (ast: SchemaAST.AST): string => {
+  const ids = schemaIds(ast);
+  return ids[0] ?? ast._tag;
+};
+
+/**
+ * A column from an Effect Schema field, its SQL type picked from what the
+ * field encodes to:
+ *
+ * | Encodes to                              | Column                      |
+ * | --------------------------------------- | --------------------------- |
+ * | `string` (`Schema.String`, literals)    | `text`, `varchar(n)` with `isMaxLength(n)` |
+ * | `number` with `isInt` (`Schema.Int`)    | `integer`                   |
+ * | other `number`                          | `double precision`          |
+ * | `boolean`                               | `boolean` (0/1 on SQLite)   |
+ * | `bigint`                                | `bigint`                    |
+ * | `DateTime.Utc` (`Schema.DateTimeUtc`)   | `timestamp with time zone`  |
+ * | `X \| null` (`Schema.NullOr(X)`)        | X's column, `.nullable()`   |
+ *
+ * The column decodes to the field's type, so `Schema.DateTimeUtcFromString`
+ * is a `text` column read as a `DateTime.Utc`. `Pg.Column.fromSchema` and
+ * `Sqlite.Column.fromSchema` store more (JSON documents, bytes); anything
+ * else throws, and the type is `Unsupported`.
+ *
+ *     Column.fromSchema(Schema.String.check(Schema.isMaxLength(80))) // varchar(80)
+ */
+export const fromSchema: <S extends AnyCodec>(field: S) => FromSchema<S> = (field) =>
+  fromSchemaWith(field, undefined, "portable") as any;
+
+/** `fromSchema`, trying a dialect's own rule first: for dialect packages. */
+export const fromSchemaWith = (
+  field: AnyCodec,
+  rule: SchemaRule | undefined,
+  target: Target,
+  key?: string,
+): AnyColumnBuilder => {
+  const where = key === undefined ? "" : ` for field ${JSON.stringify(key)}`;
+  if (field.ast.context?.isOptional)
+    throw new Error(
+      `Column.fromSchema${where}: an optional field has no column; make it Schema.NullOr(...) or override it`,
+    );
+  let inner = field;
+  let ast = SchemaAST.toEncoded(field.ast);
+  let nullable = false;
+  if (ast._tag === "Union" && ast.types.some((t) => t._tag === "Null")) {
+    const members = (field as unknown as { readonly members?: ReadonlyArray<AnyCodec> }).members;
+    const rest = members?.filter((m) => SchemaAST.toEncoded(m.ast)._tag !== "Null");
+    if (members === undefined || rest === undefined || rest.length !== 1)
+      throw new Error(
+        `Column.fromSchema${where}: a field that encodes null must be Schema.NullOr(...), or overridden`,
+      );
+    inner = rest[0]!;
+    ast = SchemaAST.toEncoded(inner.ast);
+    nullable = true;
+  }
+  const column = rule?.(inner, ast) ?? portable(inner, ast);
+  if (column === undefined)
+    throw new Error(
+      `Column.fromSchema${where}: no ${target === "portable" ? "portable " : `${target} `}column for ${describe(ast)}; give the field an override`,
+    );
+  return nullable ? column.nullable() : column;
+};

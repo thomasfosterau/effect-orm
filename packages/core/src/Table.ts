@@ -13,7 +13,17 @@
  */
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type { AnyColumnBuilder, ColumnBuilder, ColumnConfig, ReferentialAction } from "./Column.ts";
+import {
+  type AnyColumnBuilder,
+  type ColumnBuilder,
+  type ColumnConfig,
+  type FromSchema as ColumnFromSchema,
+  fromSchemaWith as columnFromSchemaWith,
+  type ReferentialAction,
+  type SchemaRule,
+  type Target,
+  type Unsupported,
+} from "./Column.ts";
 import type { AnyConstraint, Check, Constraint, KeyColumn } from "./Constraint.ts";
 import { type AnyCodec, type Expr, ExprTypeId, type ExprType, type Node, raw } from "./Expr.ts";
 import type * as Dialect from "./Dialect.ts";
@@ -285,6 +295,162 @@ export const makeIn =
     ) => ReadonlyArray<Constraint<NoInfer<TName> | BuildersAllowed<B>>>,
   ): Table<TName, BindColumns<TName, B>> =>
     build(name, name, columns, constraints, namespace) as any;
+
+// ---------------------------------------------------------------------------
+// Tables from Effect Schemas
+// ---------------------------------------------------------------------------
+
+/** A column builder that keeps a field's type: what an override must be. */
+export type FieldBuilder<S> = ColumnBuilder<
+  Schema.Codec<NonNullable<TypeOf<S>>, any, never, never>,
+  null extends TypeOf<S> ? boolean : true,
+  boolean,
+  boolean,
+  boolean,
+  unknown
+>;
+
+type TypeOf<S> = S extends { readonly Type: infer T } ? T : never;
+
+type FieldColumn<S, D extends Target> = S extends AnyCodec
+  ? ColumnFromSchema<S, D>
+  : Unsupported<D, S extends Schema.Top ? S["Encoded"] : unknown>;
+
+/**
+ * How `fromSchema` makes one field's column instead: a builder of the same
+ * type (`Column.timestamp()`), or a function of the column it would make
+ * (`(c) => c.primaryKey()`).
+ */
+export type FieldOverride<S, D extends Target = "portable"> =
+  | FieldBuilder<S>
+  | ((column: FieldColumn<S, D>) => FieldBuilder<S>);
+
+/** The fields `fromSchema` can't make a column of in `D`: each needs an override. */
+export type UnsupportedFields<F extends Schema.Struct.Fields, D extends Target> = {
+  [K in keyof F]: FieldColumn<F[K], D> extends Unsupported<any, any> ? K : never;
+}[keyof F];
+
+/** Overrides for some fields, by key. */
+export type FieldOverrides<F extends Schema.Struct.Fields, D extends Target = "portable"> = {
+  readonly [K in keyof F]?: FieldOverride<F[K], D>;
+};
+
+/** The column builders `fromSchema` makes of `F` with overrides `O`. */
+export type FieldBuilders<F extends Schema.Struct.Fields, O, D extends Target> = {
+  readonly [K in keyof F]: K extends keyof O
+    ? Exclude<O[K], undefined> extends (column: any) => infer R
+      ? R
+      : Exclude<O[K], undefined>
+    : FieldColumn<F[K], D>;
+};
+
+type SchemaTable<TName extends string, B, D extends Target> = D extends Dialect.Name
+  ? OfDialect<Table<TName, BindColumns<TName, B>>, D>
+  : Table<TName, BindColumns<TName, B>>;
+
+type AnyBuilders<B> = { [K in keyof B]: Extract<B[K], AnyColumnBuilder> };
+
+type SchemaConstraints<TName extends string, B, D extends Target> = (
+  table: SchemaTable<TName, B, D>,
+) => ReadonlyArray<
+  Constraint<NoInfer<TName> | BuildersAllowed<AnyBuilders<B>> | DialectAllowed<D>>
+>;
+
+/**
+ * The columns a constraints callback sees: the inferred ones, whatever the
+ * overrides (the callback is typed before them), with the field's type for
+ * a field that needs one.
+ */
+type ConstraintBuilders<F extends Schema.Struct.Fields, D extends Target> = {
+  readonly [K in keyof F]: FieldColumn<F[K], D> extends Unsupported<any, any>
+    ? FieldBuilder<F[K]>
+    : FieldColumn<F[K], D>;
+};
+
+type DialectAllowed<D extends Target> = D extends Dialect.Name ? Dialect.Allowed<D> : never;
+
+/** Overrides `fromSchema` must have: one for each field it can't make a column of. */
+export type RequiredOverrides<F extends Schema.Struct.Fields, D extends Target> = {
+  readonly [K in UnsupportedFields<F, D>]-?: FieldOverride<F[K], D>;
+};
+
+/** What `fromSchema` says of a schema with unsupported fields and no overrides. */
+export interface NeedsOverrides<Keys> {
+  readonly "fromSchema: these fields need an override": Keys;
+}
+
+/** `fromSchema`'s signature, for a target (portable, or a dialect). */
+export interface FromSchemaFn<D extends Target> {
+  <
+    const TName extends string,
+    const F extends Schema.Struct.Fields,
+    const O extends FieldOverrides<F, D>,
+  >(
+    name: TName,
+    schema: { readonly fields: F },
+    // A conditional rest keeps the override callbacks' parameters typed: an
+    // intersection in the parameter's own type loses them.
+    ...args: [UnsupportedFields<F, D>] extends [never]
+      ? [overrides: O, constraints?: SchemaConstraints<TName, ConstraintBuilders<F, D>, D>]
+      : [
+          overrides: O & RequiredOverrides<F, D>,
+          constraints?: SchemaConstraints<TName, ConstraintBuilders<F, D>, D>,
+        ]
+  ): SchemaTable<TName, FieldBuilders<F, O, D>, D>;
+  <const TName extends string, const F extends Schema.Struct.Fields>(
+    name: TName,
+    schema: { readonly fields: F },
+    ...needs: [UnsupportedFields<F, D>] extends [never]
+      ? []
+      : [overrides: NeedsOverrides<UnsupportedFields<F, D>>]
+  ): SchemaTable<TName, FieldBuilders<F, {}, D>, D>;
+}
+
+/** `fromSchema` for a target, trying `rule` first: for dialect packages. */
+export const fromSchemaWith = <D extends Target>(target: D, rule?: SchemaRule): FromSchemaFn<D> =>
+  ((name: string, schema: { readonly fields: Schema.Struct.Fields }, ...args: Array<any>) => {
+    const [overrides, constraints] = args as [
+      Record<string, unknown> | undefined,
+      ((table: any) => ReadonlyArray<AnyConstraint>) | undefined,
+    ];
+    const builders: Record<string, AnyColumnBuilder> = {};
+    for (const [key, field] of Object.entries(schema.fields)) {
+      const override = overrides?.[key];
+      if (override !== undefined && typeof override !== "function") {
+        builders[key] = override as AnyColumnBuilder;
+        continue;
+      }
+      const column = columnFromSchemaWith(field as AnyCodec, rule, target, key);
+      builders[key] =
+        typeof override === "function"
+          ? (override as (c: AnyColumnBuilder) => AnyColumnBuilder)(column)
+          : column;
+    }
+    return build(name, name, builders, constraints) as any;
+  }) as FromSchemaFn<D>;
+
+/**
+ * A table from an Effect Schema: a `Schema.Struct`, a `Schema.Class` or
+ * anything with `fields`. Each field becomes a column (see
+ * `Column.fromSchema`), keyed and named by its property; overrides refine
+ * or replace some, and must keep the field's type:
+ *
+ *     class User extends Schema.Class<User>("User")({
+ *       id: Schema.Int,
+ *       email: Schema.String.check(Schema.isMaxLength(320)),
+ *       bio: Schema.NullOr(Schema.String),
+ *     }) {}
+ *
+ *     const users = Table.fromSchema("users", User, {
+ *       id: (c) => c.primaryKey().autoIncrement(),
+ *       email: (c) => c.unique().named("email_address"),
+ *     })
+ *
+ * A field with no portable column (an array, a `Date`, an optional key) is a
+ * type error until it has an override; `Pg.Table.fromSchema` and
+ * `Sqlite.Table.fromSchema` store more. Constraints come last, as in `make`.
+ */
+export const fromSchema: FromSchemaFn<"portable"> = fromSchemaWith("portable");
 
 /**
  * What a table needs from its database (e.g. `"postgis"`): what its
