@@ -351,6 +351,8 @@ const typeAliases: Record<string, string> = {
   timestamp: "timestamp without time zone",
   "timestamp without time zone": "timestamp without time zone",
   timetz: "time with time zone",
+  time: "time without time zone",
+  varbit: "bit varying",
   varchar: "character varying",
   char: "character",
 };

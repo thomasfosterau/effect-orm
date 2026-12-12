@@ -23,6 +23,8 @@ import type { DomainType, EnumType } from "./Type.ts";
 import type * as Extension from "./Extension.ts";
 import * as Extensions from "./Extensions.ts";
 import * as Pgvector from "./Pgvector.ts";
+import * as Geometric from "./Geometric.ts";
+import * as Interval from "./Interval.ts";
 import * as Postgis from "./Postgis.ts";
 import * as Range from "./Range.ts";
 import * as Roaringbitmap from "./Roaringbitmap.ts";
@@ -213,6 +215,89 @@ export const datemultirange = () => multirange("daterange");
 export const tsmultirange = () => multirange("tsrange");
 /** `tstzmultirange` (Postgres 14+). */
 export const tstzmultirange = () => multirange("tstzrange");
+// Time, text, network, money, bit strings, XML and geometry
+// ---------------------------------------------------------------------------
+
+// These are read as text: drivers disagree on them (or don't parse them).
+const asText = <S extends AnyCodec>(sqlType: string, schema: S) =>
+  custom(sqlType, schema, { readAs: "text" });
+
+const withLength = (type: string, length: number | undefined) =>
+  length === undefined ? type : `${type}(${length})`;
+
+/**
+ * `interval`, as an `Interval` (months, days and microseconds kept apart, as
+ * Postgres does). `{ mode: "duration" }` decodes to an Effect `Duration`
+ * instead, counting a day as 24 hours; an interval with months fails to
+ * decode then. Read in Postgres's default `IntervalStyle`, written as ISO 8601.
+ */
+export function interval(options?: {
+  readonly mode?: "interval";
+}): ColumnBuilder<Dialect.With<typeof Interval.IntervalFromText, "postgres">>;
+export function interval(options: {
+  readonly mode: "duration";
+}): ColumnBuilder<Dialect.With<typeof Interval.DurationFromText, "postgres">>;
+export function interval(options?: {
+  readonly mode?: "interval" | "duration";
+}): ColumnBuilder<AnyCodec> {
+  return options?.mode === "duration"
+    ? asText("interval", Interval.DurationFromText)
+    : asText("interval", Interval.IntervalFromText);
+}
+
+/** `time` (without time zone), as its `HH:MM:SS[.ffffff]` text. */
+export const time = (options?: { readonly precision?: number }) =>
+  asText(withLength("time", options?.precision), Schema.String);
+/** `timetz`, as its text: `HH:MM:SS[.ffffff]+HH`. */
+export const timetz = (options?: { readonly precision?: number }) =>
+  asText(withLength("timetz", options?.precision), Schema.String);
+/**
+ * `timestamp` without time zone, as its `YYYY-MM-DD HH:MM:SS[.ffffff]` text:
+ * a wall-clock time, not an instant. (`Column.timestamp` is `timestamptz`.)
+ */
+export const localTimestamp = (options?: { readonly precision?: number }) =>
+  asText(withLength("timestamp", options?.precision), Schema.String);
+
+/** `char(length)` (`bpchar`): fixed length, padded with spaces, which reading drops. */
+export const char = (options?: { readonly length?: number }) =>
+  asText(withLength("char", options?.length ?? 1), Schema.String);
+
+/** `inet`: an IPv4 or IPv6 host address, with an optional netmask, as text. */
+export const inet = () => asText("inet", Schema.String);
+/** `cidr`: an IPv4 or IPv6 network, as text. */
+export const cidr = () => asText("cidr", Schema.String);
+/** `macaddr`, as text. */
+export const macaddr = () => asText("macaddr", Schema.String);
+/** `macaddr8`, as text. */
+export const macaddr8 = () => asText("macaddr8", Schema.String);
+
+/** `money`, as a `BigDecimal` (read as `numeric`, whatever the locale's format). */
+export const money = () => custom("money", BigDecimalFromNumeric, { readAs: "numeric" });
+
+/** `bit(length)`: a fixed-length bit string, as text of `0`s and `1`s. */
+export const bit = (options?: { readonly length?: number }) =>
+  asText(withLength("bit", options?.length ?? 1), Schema.String);
+/** `varbit(length)`: a bit string of up to `length` bits, as text of `0`s and `1`s. */
+export const varbit = (options?: { readonly length?: number }) =>
+  asText(withLength("varbit", options?.length), Schema.String);
+
+/** `xml`, as text. */
+export const xml = () => asText("xml", Schema.String);
+
+/** `point`, as `{ x, y }`. */
+export const point = () => asText("point", Geometric.PointFromText);
+/** `line`, as `{ a, b, c }` (`a·x + b·y + c = 0`). */
+export const line = () => asText("line", Geometric.LineFromText);
+/** `lseg`, as `{ start, end }`. */
+export const lseg = () => asText("lseg", Geometric.LsegFromText);
+/** `box`, as `{ high, low }` corners. */
+export const box = () => asText("box", Geometric.BoxFromText);
+/** `path`, as `{ points, closed }`. */
+export const path = () => asText("path", Geometric.PathFromText);
+/** `polygon`, as `{ points }`. */
+export const polygon = () => asText("polygon", Geometric.PolygonFromText);
+/** `circle`, as `{ center, radius }`. */
+export const circle = () => asText("circle", Geometric.CircleFromText);
 
 /**
  * Values are sent as JSON text, which every driver can bind (Postgres casts it
