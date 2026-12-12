@@ -1,0 +1,180 @@
+/**
+ * Row-level security: policies on a table, with typed conditions.
+ *
+ *     const posts = Table.rowLevelSecurity(Table.make("posts", { ... }))
+ *     const author = Role.make("author")
+ *
+ *     const ownPosts = Policy.make("own_posts", posts, {
+ *       for: "all",
+ *       to: [author],
+ *       using: (t) => eq(t.ownerId, Postgres.currentSetting("app.user_id")),
+ *       withCheck: (t) => eq(t.ownerId, Postgres.currentSetting("app.user_id")),
+ *     })
+ *
+ *     const app = Database.make("app", { posts, author, ownPosts })
+ *
+ * `using` and `withCheck` are expressions over the table's own columns (and
+ * subqueries), so a condition that names another table's column is a type
+ * error. Policies only apply once the table has row-level security on
+ * (`Table.rowLevelSecurity`), and never to the table's owner unless it is
+ * forced (`{ force: true }`).
+ *
+ * The migrator creates a policy after its table and roles, and changes its
+ * roles and conditions in place (`ALTER POLICY`); changing `for` or `as`
+ * drops and recreates it.
+ */
+import { Dialect, SchemaObject, Table } from "@thomasfosterau/effect-orm";
+import type { Migration, Snapshot } from "@thomasfosterau/effect-orm";
+import { Compiler } from "@thomasfosterau/effect-orm/Dialect";
+import type { Expr } from "@thomasfosterau/effect-orm/Expr";
+import type { Role } from "./Role.ts";
+
+/** The commands a policy applies to. */
+export type Command = "all" | "select" | "insert" | "update" | "delete";
+
+/** A role a policy applies to: a declared role, or one by name (`"public"`, `"current_user"`...). */
+export type Grantee =
+  | Role
+  | "public"
+  | "current_user"
+  | "current_role"
+  | "session_user"
+  | (string & {});
+
+type Condition<T extends Table.AnyTable> =
+  | Expr<boolean | null, Table.Scope<T>>
+  | ((table: T) => Expr<boolean | null, Table.Scope<T>>);
+
+export interface Options<T extends Table.AnyTable> {
+  /**
+   * `permissive` (the default): a row passes if any permissive policy lets
+   * it. `restrictive`: every restrictive policy must also let it.
+   */
+  readonly as?: "permissive" | "restrictive" | undefined;
+  /** The command it applies to. Defaults to `"all"`. */
+  readonly for?: Command | undefined;
+  /** The roles it applies to. Defaults to every role (`PUBLIC`). */
+  readonly to?: ReadonlyArray<Grantee> | undefined;
+  /** Which existing rows are visible (and can be updated or deleted). */
+  readonly using?: Condition<T> | undefined;
+  /** Which new rows (inserted, or updated to) are allowed. */
+  readonly withCheck?: Condition<T> | undefined;
+}
+
+export interface PolicyDefinition {
+  readonly policy: string;
+  readonly table: string;
+  readonly tableNamespace?: string;
+  readonly as: "PERMISSIVE" | "RESTRICTIVE";
+  readonly for: "ALL" | "SELECT" | "INSERT" | "UPDATE" | "DELETE";
+  readonly to: ReadonlyArray<string>;
+  readonly using?: string;
+  readonly withCheck?: string;
+}
+
+export interface Policy<T extends Table.AnyTable = Table.AnyTable>
+  extends SchemaObject.SchemaObject {
+  readonly name: string;
+  readonly table: T;
+}
+
+const keywords = new Set(["public", "current_user", "current_role", "session_user"]);
+
+const roleSql = (g: Grantee): string =>
+  typeof g !== "string"
+    ? Dialect.postgres.quote(g.name)
+    : keywords.has(g.toLowerCase())
+      ? g.toUpperCase()
+      : Dialect.postgres.quote(g);
+
+export const make = <T extends Table.AnyTable>(
+  name: string,
+  table: T,
+  options: Options<T> = {},
+): Policy<T> => {
+  const command = options.for ?? "all";
+  if (command === "insert" && options.using !== undefined) {
+    throw new Error(`Policy ${name}: an INSERT policy takes withCheck only`);
+  }
+  if ((command === "select" || command === "delete") && options.withCheck !== undefined) {
+    throw new Error(`Policy ${name}: a ${command.toUpperCase()} policy takes using only`);
+  }
+  const condition = (c: Condition<T> | undefined): string | undefined => {
+    if (c === undefined) return undefined;
+    const e = typeof c === "function" ? c(table) : c;
+    return new Compiler(Dialect.postgres, true).node(e.node);
+  };
+  const m = Table.meta(table);
+  return SchemaObject.make(
+    {
+      kind: "policy",
+      // A policy's name is unique per table.
+      name: `${name} on ${Table.qualifiedName(table)}`,
+      snapshot: (ctx) => {
+        const using = condition(options.using);
+        const withCheck = condition(options.withCheck);
+        return {
+          dependsOn: [
+            ctx.keyOf(table),
+            ...(options.to ?? []).flatMap((g) => (typeof g === "string" ? [] : [ctx.keyOf(g)])),
+          ],
+          definition: {
+            policy: name,
+            table: m.sqlName,
+            ...(m.namespace !== undefined ? { tableNamespace: m.namespace } : {}),
+            as: options.as === "restrictive" ? "RESTRICTIVE" : "PERMISSIVE",
+            for: command.toUpperCase() as PolicyDefinition["for"],
+            to: (options.to ?? ["public"]).map(roleSql),
+            ...(using !== undefined ? { using } : {}),
+            ...(withCheck !== undefined ? { withCheck } : {}),
+          } satisfies PolicyDefinition,
+        };
+      },
+    },
+    { name, table },
+  );
+};
+
+// ---------------------------------------------------------------------------
+// Rendering
+// ---------------------------------------------------------------------------
+
+const q = Dialect.postgres.quote;
+
+const on = (d: PolicyDefinition) =>
+  `${q(d.policy)} ON ${Dialect.quoteQualified(Dialect.postgres, d.tableNamespace, d.table)}`;
+
+/** The migrator's renderer for `policy` objects. */
+export const kinds: Record<string, Migration.KindRenderer> = {
+  policy: {
+    create: (o: Snapshot.ObjectSnapshot) => {
+      const d = o.definition as PolicyDefinition;
+      return [
+        `CREATE POLICY ${on(d)} AS ${d.as} FOR ${d.for} TO ${d.to.join(", ")}${d.using !== undefined ? ` USING (${d.using})` : ""}${d.withCheck !== undefined ? ` WITH CHECK (${d.withCheck})` : ""}`,
+      ];
+    },
+    drop: (o: Snapshot.ObjectSnapshot) => [
+      `DROP POLICY IF EXISTS ${on(o.definition as PolicyDefinition)}`,
+    ],
+    // ALTER POLICY changes roles and conditions; a condition can't be
+    // removed, and the command and kind can't change: recreate for those.
+    replace: (before, after) => {
+      const b = before.definition as PolicyDefinition;
+      const a = after.definition as PolicyDefinition;
+      if (
+        a.as !== b.as ||
+        a.for !== b.for ||
+        (b.using !== undefined && a.using === undefined) ||
+        (b.withCheck !== undefined && a.withCheck === undefined)
+      ) {
+        return undefined;
+      }
+      const parts = [
+        ...(a.to.join() !== b.to.join() ? [`TO ${a.to.join(", ")}`] : []),
+        ...(a.using !== b.using ? [`USING (${a.using})`] : []),
+        ...(a.withCheck !== b.withCheck ? [`WITH CHECK (${a.withCheck})`] : []),
+      ];
+      return parts.length === 0 ? [] : [`ALTER POLICY ${on(a)} ${parts.join(" ")}`];
+    },
+  },
+};

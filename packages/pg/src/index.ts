@@ -19,6 +19,7 @@ export * as PgSqueeze from "./PgSqueeze.ts";
 export * as Pgvector from "./Pgvector.ts";
 export * as Pgvectorscale from "./Pgvectorscale.ts";
 export * as Plpgsql from "./Plpgsql.ts";
+export * as Policy from "./Policy.ts";
 export * as Postgis from "./Postgis.ts";
 export * as Postgres from "./Postgres.ts";
 export * as Range from "./Range.ts";

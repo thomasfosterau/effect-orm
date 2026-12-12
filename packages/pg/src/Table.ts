@@ -103,3 +103,29 @@ export const partitionBy = <T extends Table.AnyTable>(
 /** How a table is partitioned, or `undefined`. */
 export const partitioning = (table: Table.AnyTable): PartitionBy | undefined =>
   Table.meta(table).options?.["partitionBy"] as PartitionBy | undefined;
+
+/** A table's row-level security, as its snapshot stores it. */
+export interface RowLevelSecurity {
+  /** `FORCE ROW LEVEL SECURITY`: the table's owner is held to the policies too. */
+  readonly force: boolean;
+}
+
+/**
+ * Turn on row-level security (`ALTER TABLE ... ENABLE ROW LEVEL SECURITY`):
+ * only rows a policy (`Policy.make`) allows are visible and writable, except
+ * to the table's owner and superusers. `force: true` holds the owner to the
+ * policies too. With no policies, nothing is.
+ *
+ *     const posts = Table.rowLevelSecurity(Table.make("posts", { ... }))
+ */
+export const rowLevelSecurity = <T extends Table.AnyTable>(
+  table: T,
+  options?: { readonly force?: boolean | undefined },
+): T => {
+  const m = Table.meta(table);
+  const rls: RowLevelSecurity = { force: options?.force === true };
+  return {
+    ...table,
+    [Table.TableTypeId]: { ...m, options: { ...m.options, rowLevelSecurity: rls } },
+  } as T;
+};

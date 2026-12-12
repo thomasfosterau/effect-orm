@@ -1277,3 +1277,43 @@ export const setval = <L extends string = never>(
     ),
     Int8,
   );
+
+// ---------------------------------------------------------------------------
+// Session
+// ---------------------------------------------------------------------------
+
+/**
+ * `current_setting(name, missing_ok)`: a configuration parameter, or a
+ * custom one set per session or transaction (`app.user_id`). Row-level
+ * security policies use it to read who is asking. Without `missingOk`, an
+ * unset custom parameter is an error; with it, `NULL`.
+ */
+export const currentSetting = (name: string, missingOk = true): Result<string | null, never> =>
+  make(
+    call("current_setting", [param(name, Schema.String), raw(missingOk ? "true" : "false")]),
+    NullableText,
+  );
+
+/**
+ * `set_config(name, value, is_local)`: sets a parameter and returns it. With
+ * `local: true` it lasts until the end of the transaction (like `SET LOCAL`).
+ */
+export const setConfig = <L extends string = never>(
+  name: string,
+  value: string | Expr<string, L>,
+  options?: { readonly local?: boolean },
+): Result<string, L> =>
+  make(
+    call("set_config", [
+      param(name, Schema.String),
+      isExpr(value) ? value.node : param(value, Schema.String),
+      raw(options?.local ? "true" : "false"),
+    ]),
+    Schema.String,
+  );
+
+/** `current_user`: the role the query runs as (after `SET ROLE`). */
+export const currentUser = (): Result<string, never> => make(raw("current_user"), Schema.String);
+
+/** `session_user`: the role that connected. */
+export const sessionUser = (): Result<string, never> => make(raw("session_user"), Schema.String);

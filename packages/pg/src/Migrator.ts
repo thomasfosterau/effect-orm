@@ -31,7 +31,8 @@ import * as PgPartman from "./PgPartman.ts";
 import * as PgSqueeze from "./PgSqueeze.ts";
 import * as Role from "./Role.ts";
 import * as Timescaledb from "./Timescaledb.ts";
-import type { PartitionBy } from "./Table.ts";
+import type { PartitionBy, RowLevelSecurity } from "./Table.ts";
+import * as Policy from "./Policy.ts";
 import type { TriggerDefinition } from "./Trigger.ts";
 import type { DomainDefinition, EnumDefinition } from "./Type.ts";
 import * as Sequence from "./Sequence.ts";
@@ -204,6 +205,23 @@ const primaryKey = (table: Snapshot.TableSnapshot) => {
   return pk && { name: pk.name ?? `${table.name}_pkey`, columns: pk.columns };
 };
 
+const rlsOf = (table: Snapshot.TableSnapshot): RowLevelSecurity | undefined =>
+  (table.definition.options as { readonly rowLevelSecurity?: RowLevelSecurity } | undefined)
+    ?.rowLevelSecurity;
+
+/** `ALTER TABLE ... ENABLE / FORCE ROW LEVEL SECURITY` and back. */
+const alterRls = (
+  t: string,
+  before: RowLevelSecurity | undefined,
+  after: RowLevelSecurity | undefined,
+): ReadonlyArray<string> => [
+  ...(!before && after ? [`${t} ENABLE ROW LEVEL SECURITY`] : []),
+  ...((before?.force ?? false) !== (after?.force ?? false)
+    ? [`${t} ${after?.force ? "FORCE" : "NO FORCE"} ROW LEVEL SECURITY`]
+    : []),
+  ...(before && !after ? [`${t} DISABLE ROW LEVEL SECURITY`] : []),
+];
+
 const alterTable: Migration.TableRenderer["alter"] = (before, table, changes, constraints) => {
   const t = `ALTER TABLE ${qn(table)}`;
   if (partitionClause(before) !== partitionClause(table)) {
@@ -238,6 +256,7 @@ const alterTable: Migration.TableRenderer["alter"] = (before, table, changes, co
     ...others.flatMap((c) =>
       c._tag === "AddConstraint" ? [`${t} ADD ${constraintDefinition(c.constraint)}`] : [],
     ),
+    ...alterRls(t, rlsOf(before), rlsOf(table)),
   ];
   // Postgres refuses to change the type of, or drop, a column a view reads.
   const breaksViews = changes.some(
@@ -394,7 +413,7 @@ const extensionKind: Migration.KindRenderer = {
 export const renderer: Migration.Renderer = {
   dialect: pg,
   table: {
-    create: (t) => [createTable(t)],
+    create: (t) => [createTable(t), ...alterRls(`ALTER TABLE ${qn(t)}`, undefined, rlsOf(t))],
     drop: (t) => [`DROP TABLE ${qn(t)}`],
     alter: alterTable,
   },
@@ -434,6 +453,7 @@ export const renderer: Migration.Renderer = {
     function: functionKind,
     trigger: triggerKind,
     ...Role.kinds,
+    ...Policy.kinds,
     ...PgCron.kinds,
     ...Timescaledb.kinds,
     ...PgPartman.kinds,
