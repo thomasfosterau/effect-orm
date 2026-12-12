@@ -20,7 +20,7 @@
  *     const plan = yield* Migrator.plan(app)     // or look first: plan.statements
  */
 import type * as MigrationFiles from "@thomasfosterau/effect-orm/MigrationFiles";
-import { SqliteClient } from "@effect/sql-sqlite-node";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type { SqlError } from "effect/sql/SqlError";
@@ -29,6 +29,12 @@ import { columnDefinition, createTable, quote } from "./Ddl.ts";
 import * as Extension from "./Extension.ts";
 import type { TriggerDefinition } from "./Trigger.ts";
 import type { VirtualTableDefinition } from "./VirtualTable.ts";
+
+/**
+ * `SqliteClient` of `@effect/sql-sqlite-node`, found by its key rather than
+ * imported, so this module loads where `node:sqlite` doesn't (Workers, D1).
+ */
+const NodeSqliteClient = Context.Service<Extension.Loader>("@effect/sql-sqlite-node/SqliteClient");
 
 /** Whether SQLite's `ADD COLUMN` can add this column in place. */
 const canAddInPlace = (col: Snapshot.ColumnSnapshot) =>
@@ -186,7 +192,7 @@ const withExtensions = <A, E, R>(
   database: Database.AnyDatabase,
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E | SqlError, R> =>
-  Effect.flatMap(Effect.serviceOption(SqliteClient.SqliteClient), (client) =>
+  Effect.flatMap(Effect.serviceOption(NodeSqliteClient), (client) =>
     Option.isSome(client)
       ? Effect.andThen(Extension.loadInto(client.value, database), effect)
       : effect,
