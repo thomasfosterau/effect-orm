@@ -468,6 +468,22 @@ A step's failure rolls the whole migration back, with the step's own typed error
 
 Migration folders (`effect-orm generate`, `EffectOrm.Schema`) hold SQL, so they can't run a step and refuse a database that has one. Write the data change as a custom migration there instead.
 
+Coming from `effect/sql`'s `Migrator`? `Migration.fromEffectMigrator({ loader })` is a step that runs its migrations (`Migrator.fromRecord`, `fromGlob`, ...) through `effect/sql`'s own migrator, inside the migration's transaction. They are recorded in its table (`effect_sql_migrations`), so the ones it already ran are skipped:
+
+```ts
+import { Migrator } from "effect/sql";
+
+const v2 = Database.add(
+  v1,
+  Database.make("app", users, posts),
+  Migration.fromEffectMigrator({
+    loader: Migrator.fromGlob(import.meta.glob("./migrations/*.ts")),
+  }),
+);
+```
+
+On Postgres, concurrent migrators take turns on an advisory lock: the second waits, then plans against what the first left. `apply(app, { lock: "fail" })` fails with `Migration.LockedError` at once instead, like the `Locked` kind of `effect/sql`'s `MigrationError`.
+
 ## The `effect-orm` command
 
 The core package ships an `effect-orm` bin, a thin [Effect CLI](https://effect.website) over the same functions (`MigrationFiles` in core, and each dialect's `Migrator`). It reads `effect-orm.config.ts` from the working directory, or the file `--config` names:
