@@ -7,6 +7,7 @@ import { suites } from "./suites/index.ts";
 import { postgresJson } from "./suites/json-dialects.ts";
 import { postgresFunctions } from "./suites/pg-functions.ts";
 import { postgresColumns } from "./suites/pg-columns.ts";
+import { postgresArrays } from "./suites/pg-arrays.ts";
 import { postgresSearch } from "./suites/pg-search.ts";
 import { postgresOnly } from "./suites/postgres.ts";
 
@@ -14,6 +15,7 @@ describe(h.name, () => {
   for (const suite of suites) suite(h);
   postgresOnly(h);
   postgresColumns(h);
+  postgresArrays(h);
   postgresFunctions(h);
   postgresJson(h);
   postgresSearch(h);

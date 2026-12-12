@@ -854,3 +854,178 @@ export const tableSample = <T extends Table.AnyTable>(
     [Table.TableTypeId]: { ...m, source: variant({ postgres: node }) },
   } as T;
 };
+
+// ---------------------------------------------------------------------------
+// Arrays
+// ---------------------------------------------------------------------------
+
+/** An array's element type, its NULL aside. */
+type Element<A> = A extends ReadonlyArray<infer E> ? E : never;
+
+/** The element codec of an array codec (through `NullOr`), or `Unknown`. */
+const elementCodec = (schema: AnyCodec): AnyCodec => {
+  const s = schema as { readonly value?: AnyCodec; readonly members?: ReadonlyArray<AnyCodec> };
+  if (s.value && schema.ast._tag === "Arrays") return s.value;
+  if (s.members) {
+    for (const m of s.members) {
+      const e = elementCodec(m);
+      if (e !== Schema.Unknown) return e;
+    }
+  }
+  return Schema.Unknown;
+};
+
+/**
+ * `ARRAY[a, b, ...]`: an array of the expressions' values (of one type).
+ *
+ *     Postgres.array(posts.title, posts.slug)
+ */
+export const array = <
+  const Es extends readonly [Expr<unknown, string>, ...Array<Expr<unknown, string>>],
+>(
+  ...es: Es
+): Result<ReadonlyArray<Es[number] extends Expr<infer T, any> ? T : never>, Tables<Es>> =>
+  make(raw("ARRAY[", ...list(es), "]"), Schema.Array(es[0].schema), false);
+
+/**
+ * `array[index]`: the element at `index`, counting from 1 as Postgres does.
+ * NULL past either end.
+ */
+export const at = <
+  A extends ReadonlyArray<unknown> | null,
+  L extends string,
+  const I extends Arg<number>,
+>(
+  array: Expr<A, L>,
+  index: I,
+): Result<Element<A> | null, L | ArgTables<I>> =>
+  make(
+    raw("(", array.node, ")[", arg(index, SqlInt), "]"),
+    Schema.NullOr(elementCodec(array.schema)),
+  );
+
+/**
+ * `array[from:to]`: the elements from `from` to `to` (inclusive, from 1);
+ * either end may be left open with `undefined`.
+ */
+export const slice = <
+  A extends ReadonlyArray<unknown> | null,
+  L extends string,
+  const F extends Arg<number> = never,
+  const T extends Arg<number> = never,
+>(
+  array: Expr<A, L>,
+  from?: F,
+  to?: T,
+): Result<A, L | ArgTables<F> | ArgTables<T>> =>
+  make(
+    raw(
+      "(",
+      array.node,
+      ")[",
+      ...(from === undefined ? [] : [arg(from, SqlInt)]),
+      ":",
+      ...(to === undefined ? [] : [arg(to, SqlInt)]),
+      "]",
+    ),
+    array.schema,
+  );
+
+const NullableInt: AnyCodec = Schema.NullOr(SqlInt);
+
+/**
+ * `array_length(array, dimension)`: its length along `dimension` (1 by
+ * default). NULL for an empty array, as Postgres has it.
+ */
+export const arrayLength = <A extends ReadonlyArray<unknown> | null, L extends string>(
+  array: Expr<A, L>,
+  dimension = 1,
+): Result<number | null, L> =>
+  make(call("array_length", [array.node, param(dimension, SqlInt)]), NullableInt);
+
+/** `cardinality(array)`: how many elements it has in all, 0 when empty. */
+export const cardinality = <A extends ReadonlyArray<unknown> | null, L extends string>(
+  array: Expr<A, L>,
+): Result<Nullable<A, number>, L> => make(call("cardinality", [array.node]), NullableInt);
+
+/** `array_position(array, value)`: the first index of `value` (from 1), or NULL. */
+export const arrayPosition = <
+  A extends ReadonlyArray<unknown> | null,
+  L extends string,
+  const V extends Arg<NoInfer<Element<A>>>,
+>(
+  array: Expr<A, L>,
+  value: V,
+): Result<number | null, L | ArgTables<V>> =>
+  make(call("array_position", [array.node, arg(value, elementCodec(array.schema))]), NullableInt);
+
+/** `array_append(array, value)`: `array` with `value` added at the end. */
+export const arrayAppend = <
+  A extends ReadonlyArray<unknown> | null,
+  L extends string,
+  const V extends Arg<NoInfer<Element<A>>>,
+>(
+  array: Expr<A, L>,
+  value: V,
+): Result<ReadonlyArray<Element<A>>, L | ArgTables<V>> =>
+  make(
+    call("array_append", [array.node, arg(value, elementCodec(array.schema))]),
+    Schema.Array(elementCodec(array.schema)),
+    false,
+  );
+
+/** `array_prepend(value, array)`: `array` with `value` added at the start. */
+export const arrayPrepend = <
+  A extends ReadonlyArray<unknown> | null,
+  L extends string,
+  const V extends Arg<NoInfer<Element<A>>>,
+>(
+  value: V,
+  array: Expr<A, L>,
+): Result<ReadonlyArray<Element<A>>, L | ArgTables<V>> =>
+  make(
+    call("array_prepend", [arg(value, elementCodec(array.schema)), array.node]),
+    Schema.Array(elementCodec(array.schema)),
+    false,
+  );
+
+/** `array_cat(a, b)`: `a`'s elements, then `b`'s. */
+export const arrayCat = <
+  A extends ReadonlyArray<unknown> | null,
+  L extends string,
+  B extends ReadonlyArray<NoInfer<Element<A>>> | null,
+  L2 extends string,
+>(
+  a: Expr<A, L>,
+  b: Expr<B, L2>,
+): Result<Nullable<A & B, ReadonlyArray<Element<A>>>, L | L2> =>
+  make(call("array_cat", [a.node, b.node]), Schema.NullOr(Schema.Array(elementCodec(a.schema))));
+
+/** `array_remove(array, value)`: `array` without the elements equal to `value`. */
+export const arrayRemove = <
+  A extends ReadonlyArray<unknown> | null,
+  L extends string,
+  const V extends Arg<NoInfer<Element<A>>>,
+>(
+  array: Expr<A, L>,
+  value: V,
+): Result<A, L | ArgTables<V>> =>
+  make(call("array_remove", [array.node, arg(value, elementCodec(array.schema))]), array.schema);
+
+/**
+ * `array_to_string(array, separator, nullString)`: the elements joined
+ * with `separator`; NULL elements are left out unless `nullString` is given.
+ */
+export const arrayToString = <A extends ReadonlyArray<unknown> | null, L extends string>(
+  array: Expr<A, L>,
+  separator: string,
+  nullString?: string,
+): Result<Nullable<A, string>, L> =>
+  make(
+    call("array_to_string", [
+      array.node,
+      param(separator, Schema.String),
+      ...(nullString === undefined ? [] : [param(nullString, Schema.String)]),
+    ]),
+    NullableText,
+  );

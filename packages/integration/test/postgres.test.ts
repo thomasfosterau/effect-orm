@@ -10,6 +10,7 @@ import { suites } from "./suites/index.ts";
 import { postgresJson } from "./suites/json-dialects.ts";
 import { postgresFunctions } from "./suites/pg-functions.ts";
 import { postgresColumns } from "./suites/pg-columns.ts";
+import { postgresArrays } from "./suites/pg-arrays.ts";
 import { postgresExtensions } from "./suites/pg-extensions.ts";
 import { postgresOpsExtensions } from "./suites/pg-ops-extensions.ts";
 import { postgresPostgis } from "./suites/pg-postgis.ts";
@@ -20,6 +21,7 @@ describe.skipIf(!h.available)(h.name, () => {
   for (const suite of suites) suite(h);
   postgresOnly(h);
   postgresColumns(h);
+  postgresArrays(h);
   postgresFunctions(h);
   postgresJson(h);
   postgresSearch(h);

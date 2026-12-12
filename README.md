@@ -239,7 +239,7 @@ When the expression changes, the migrator drops the column and adds it back, rec
 
 ## Array columns
 
-`.array()` makes a Postgres array of any column type; call it again for more dimensions. `arrayContains` (`@>`), `arrayContained` (`<@`) and `arrayOverlaps` (`&&`) compare an array column with another array. SQLite has no arrays and refuses them.
+`.array()` makes a Postgres array of any column type; call it again for more dimensions. `arrayContains` (`@>`), `arrayContained` (`<@`) and `arrayOverlaps` (`&&`) compare an array column with another array. SQLite has no arrays and refuses them. `Postgres.array(a, b)` builds one (`ARRAY[a, b]`), `Postgres.at(tags, 1)` reads an element (from 1; NULL past the end) and `Postgres.slice(tags, 2, 3)` a slice. `arrayLength`, `cardinality`, `arrayPosition`, `arrayAppend`, `arrayPrepend`, `arrayCat`, `arrayRemove` and `arrayToString` are typed by the array's element type.
 
 ```ts
 const plants = Table.make("plants", {
