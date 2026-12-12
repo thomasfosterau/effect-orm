@@ -1,6 +1,6 @@
 # effect-orm (prototype)
 
-A Drizzle-style ORM for **Effect 4** (`effect@4.1.x`). You define tables (and views, indexes, types, functions, triggers), group them into declared databases, and get typed SQL builders, a client that routes over several databases and their read replicas, and migrations. Every query is an `Effect`, rows go through Effect Schemas, and errors are typed.
+A Drizzle-style ORM for **Effect 4** (`effect@4.2.x`). You define tables (and views, indexes, types, functions, triggers), group them into declared databases, and get typed SQL builders, a client that routes over several databases and their read replicas, and migrations. Every query is an `Effect`, rows go through Effect Schemas, and errors are typed.
 
 ```ts
 import { Client, Database, Table, count, desc, eq, gt } from "@thomasfosterau/effect-orm";

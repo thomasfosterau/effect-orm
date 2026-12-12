@@ -1,21 +1,22 @@
 name: Release
 
-# Publishes the five library packages to npm at one shared version, through
-# npm trusted publishing: GitHub OIDC, no stored token. The repository is
-# private, so npm attaches no provenance attestation. See docs/releasing.md.
+# Changesets, with the five library packages in one fixed group (see
+# .changeset/config.json), so they always release together at one version.
+#
+# On every push to trunk, changesets/action either opens (or updates) a
+# "Version Packages" PR that applies the pending changesets: one version for
+# all five packages and their changelogs. Or, once that PR is merged and no
+# changesets are pending, it runs `pnpm run release` (scripts/release.sh),
+# which builds, packs and publishes the packages to npm and tags the release.
+#
+# Publishing uses npm trusted publishing: GitHub OIDC, no stored token. Each
+# package's trusted publisher names this repository, release.yml and the npm
+# environment. See docs/releasing.md.
 
 on:
+  push:
+    branches: [trunk]
   workflow_dispatch:
-    inputs:
-      version:
-        description: Version to publish, such as 0.1.0 or 0.2.0-rc.1
-        required: true
-        type: string
-      tag:
-        description: npm dist-tag
-        required: true
-        default: latest
-        type: string
 
 concurrency:
   group: release
@@ -24,21 +25,18 @@ concurrency:
 permissions: {}
 
 jobs:
-  publish:
+  release:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     environment: npm
     permissions:
-      contents: read
-      id-token: write
-    env:
-      VERSION: ${{ inputs.version }}
-      TAG: ${{ inputs.tag }}
-      PACKAGES: --filter ./packages/core --filter ./packages/pg --filter ./packages/sqlite --filter ./packages/alchemy --filter ./packages/planetscale
+      contents: write # version commits and tags
+      pull-requests: write # the Version Packages PR
+      id-token: write # npm trusted publishing
     steps:
       - uses: actions/checkout@v4
         with:
-          persist-credentials: false
+          fetch-depth: 0
       - uses: pnpm/action-setup@v4
       # Trusted publishing needs npm 11.5.1 or later, which Node 24 ships.
       - uses: actions/setup-node@v4
@@ -48,16 +46,12 @@ jobs:
           registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
       - run: pnpm vp check
-      - run: pnpm vp test
-      - name: Set the version
-        run: pnpm -r $PACKAGES exec npm version "$VERSION" --no-git-tag-version
-      - run: pnpm run build
-      # pnpm pack swaps workspace: and catalog: specifiers for real versions
-      # and applies publishConfig; npm publish then does the OIDC exchange.
-      - name: Pack
-        run: pnpm -r $PACKAGES pack --pack-destination "$RUNNER_TEMP/packs"
-      - name: Publish
-        run: |
-          for tarball in "$RUNNER_TEMP"/packs/*.tgz; do
-            npm publish "$tarball" --access public --tag "$TAG"
-          done
+      - uses: changesets/action@v1
+        with:
+          version: pnpm changeset version
+          publish: pnpm run release
+          title: Version Packages
+          commit: Version Packages
+          createGithubReleases: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
