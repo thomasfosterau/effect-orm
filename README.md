@@ -984,6 +984,13 @@ const picks = Postgres.unnest(
 );
 ```
 
+`Postgres.rowsFrom(alias, [sources], { ordinality })` is `ROWS FROM (...)`: `generateSeries` and `unnest` sources side by side, padded with NULLs where one runs out, so its columns are all nullable. `Postgres.tableSample(table, "bernoulli" | "system", percent, { repeatable })` reads a random sample of a Postgres table, in FROM or a join in place of the table, with the table's columns.
+
+```ts
+const sample = Postgres.tableSample(events, "bernoulli", 1, { repeatable: 42 });
+db.select({ n: count() }).from(sample);
+```
+
 Window functions compute over the rows around each one without grouping them: `rowNumber`, `rank`, `denseRank`, `percentRank`, `cumeDist`, `ntile`, `lag`, `lead`, `firstValue`, `lastValue` and `nthValue`, plus `count`, `sum`, `avg`, `min` and `max`, each with `.over({ partitionBy, orderBy, frame })`. Every part of the window is optional. A window function goes in the selection or `orderBy`; filtering on one takes a subquery. A window is a plain object, so one spec can be shared by several functions, as SQL's `WINDOW w AS (...)` clause does.
 
 ```ts

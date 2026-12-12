@@ -30,6 +30,7 @@ import {
   type Subquery,
   type Node,
   param,
+  type SubqueryNode,
   raw,
   SqlBoolean,
   SqlInt,
@@ -515,6 +516,20 @@ export const all: Quantifier = quantifier("ALL");
 
 const quoteId = (name: string): string => `"${name.replaceAll('"', '""')}"`;
 
+/**
+ * The function calls of a `generateSeries` / `unnest` source, one per
+ * column (ordinality aside), for `rowsFrom` to combine.
+ */
+const srfCalls = new WeakMap<
+  object,
+  {
+    readonly calls: ReadonlyArray<Node>;
+    readonly columns: ReadonlyArray<string>;
+    readonly fields: Record<string, AnyCodec>;
+    readonly ordinality: boolean;
+  }
+>();
+
 const seriesNumber = (n: number, type: string): Node =>
   raw("CAST(", param(n, Schema.Number), ` AS ${type})`);
 
@@ -534,23 +549,29 @@ export const generateSeries = <const A extends string>(
 ): Derived<A, { readonly value: number }, never, "postgres"> => {
   // One type for every argument: generate_series has no mixed versions.
   const type = [start, stop, step ?? 1].every(Number.isSafeInteger) ? "bigint" : "numeric";
-  return Table.unsafeMakeDerived(
+  const call = raw(
+    "generate_series(",
+    seriesNumber(start, type),
+    ", ",
+    seriesNumber(stop, type),
+    ...(step === undefined ? [] : [", ", seriesNumber(step, type)]),
+    ")",
+  );
+  const table = Table.unsafeMakeDerived(
     alias,
     { value: SqlNumber },
     {
       sqlName: "",
-      source: variant({
-        postgres: raw(
-          "generate_series(",
-          seriesNumber(start, type),
-          ", ",
-          seriesNumber(stop, type),
-          ...(step === undefined ? [] : [", ", seriesNumber(step, type)]),
-          `) AS ${quoteId(alias)}("value")`,
-        ),
-      }),
+      source: variant({ postgres: raw(call, ` AS ${quoteId(alias)}("value")`) }),
     },
-  ) as never;
+  );
+  srfCalls.set(table, {
+    calls: [call],
+    columns: ["value"],
+    fields: { value: SqlNumber },
+    ordinality: false,
+  });
+  return table as never;
 };
 
 /** What `unnest` takes for a column: a column builder (its codec and SQL type). */
@@ -595,33 +616,109 @@ export const unnest = <
     readonly [K in keyof C]: ReadonlyArray<UnnestColumnValue<C[K]>>;
   },
   options?: { readonly ordinality?: O },
-): Derived<A, UnnestRow<C, O>, never, "postgres"> => {
+): NoInfer<Derived<A, UnnestRow<C, O>, never, "postgres">> => {
   const keys = Object.keys(columns);
   if (keys.length === 0) throw new Error(`unnest("${alias}") needs a column`);
   const codec = (k: string): AnyCodec => {
     const col = columns[k]!;
     return col.config.notNull ? col.schema : Schema.NullOr(col.schema);
   };
-  const args = keys.flatMap((k, i) => {
+  const casts = keys.map((k) => {
     const col = columns[k]!;
     const array = (arrays as Record<string, ReadonlyArray<unknown>>)[k]!;
-    return [
-      ...(i ? [", "] : []),
-      "CAST(",
-      param(array, Schema.Array(codec(k))),
-      ` AS ${col.config.sqlType}[])`,
-    ];
+    return raw("CAST(", param(array, Schema.Array(codec(k))), ` AS ${col.config.sqlType}[])`);
   });
+  const args = casts.flatMap((cast, i) => (i ? [", ", cast] : [cast]));
   const ordinality = options?.ordinality;
   const names = [...keys, ...(ordinality ? [ordinality] : [])].map(quoteId).join(", ");
   const fields: Record<string, AnyCodec> = Object.fromEntries(keys.map((k) => [k, codec(k)]));
+  const columnFields = { ...fields };
   if (ordinality) fields[ordinality] = SqlInt;
-  return Table.unsafeMakeDerived(alias, fields, {
+  const table = Table.unsafeMakeDerived(alias, fields, {
     sqlName: "",
     source: variant({
       postgres: raw(
         "unnest(",
         ...args,
+        `)${ordinality ? " WITH ORDINALITY" : ""} AS ${quoteId(alias)}(${names})`,
+      ),
+    }),
+  });
+  srfCalls.set(table, {
+    calls: casts.map((cast) => raw("unnest(", cast, ")")),
+    columns: keys,
+    fields: columnFields,
+    ordinality: ordinality !== undefined,
+  });
+  return table as never;
+};
+
+/** A `generateSeries` or `unnest` source, for `rowsFrom`. */
+export type SetReturning = Derived<string, any, never, "postgres">;
+
+type UnionToIntersection<U> = (U extends unknown ? (u: U) => void : never) extends (
+  i: infer I,
+) => void
+  ? I
+  : never;
+
+/** `rowsFrom`'s row: every source's columns, NULL past the end of a shorter one. */
+type RowsFromRow<Ss extends ReadonlyArray<SetReturning>, O extends string> = PadRow<
+  UnionToIntersection<SelectOf<Ss[number]>>
+> & { readonly [K in O]: number };
+
+/** Each source's row, distributed over a union of sources. */
+type SelectOf<S> = S extends SetReturning ? Table.Select<S> : never;
+
+type PadRow<R> = { readonly [K in keyof R]: R[K] | null };
+
+/**
+ * `ROWS FROM (f(...), g(...))` as a source named `alias`: `generateSeries`
+ * and `unnest` sources side by side, row by row. A shorter one is padded
+ * with NULLs, so every column is nullable. The sources' column names must
+ * differ. `{ ordinality: "n" }` adds `WITH ORDINALITY`, each row's position
+ * from 1 (give it here, not to a source).
+ *
+ *     const pairs = Postgres.rowsFrom("pairs", [
+ *       Postgres.generateSeries("s", 1, 3),
+ *       Postgres.unnest("u", { label: Column.text() }, { label: ["a", "b"] }),
+ *     ])
+ *     db.select({ n: pairs.value, label: pairs.label }).from(pairs)
+ */
+export const rowsFrom = <
+  const A extends string,
+  const Ss extends readonly [SetReturning, ...Array<SetReturning>],
+  const O extends string = never,
+>(
+  alias: A,
+  sources: Ss,
+  options?: { readonly ordinality?: O },
+): Derived<A, RowsFromRow<Ss, O>, never, "postgres"> => {
+  const calls: Array<Node> = [];
+  const fields: Record<string, AnyCodec> = {};
+  for (const source of sources) {
+    const srf = srfCalls.get(source);
+    if (!srf) throw new Error(`rowsFrom("${alias}") takes generateSeries and unnest sources`);
+    if (srf.ordinality)
+      throw new Error(`rowsFrom("${alias}"): give ordinality to rowsFrom, not to its sources`);
+    calls.push(...srf.calls);
+    for (const k of srf.columns) {
+      if (k in fields) throw new Error(`rowsFrom("${alias}"): two sources have a column "${k}"`);
+      const codec = srf.fields[k]!;
+      fields[k] = Schema.NullOr(codec);
+    }
+  }
+  const ordinality = options?.ordinality;
+  const names = [...Object.keys(fields), ...(ordinality ? [ordinality] : [])]
+    .map(quoteId)
+    .join(", ");
+  if (ordinality) fields[ordinality] = SqlInt;
+  return Table.unsafeMakeDerived(alias, fields, {
+    sqlName: "",
+    source: variant({
+      postgres: raw(
+        "ROWS FROM (",
+        ...calls.flatMap((call, i) => (i ? [", ", call] : [call])),
         `)${ordinality ? " WITH ORDINALITY" : ""} AS ${quoteId(alias)}(${names})`,
       ),
     }),
@@ -704,3 +801,56 @@ const MergeActions = Schema.Literals(["INSERT", "UPDATE", "DELETE"]);
  */
 export const mergeAction = (): Expr<"INSERT" | "UPDATE" | "DELETE", MergeAction | PostgresOnly> =>
   make(raw("merge_action()"), MergeActions, false);
+
+// ---------------------------------------------------------------------------
+// TABLESAMPLE
+// ---------------------------------------------------------------------------
+
+/** A Postgres table: not a SQLite or portable one. */
+type PostgresTable<T extends Table.AnyTable> =
+  "postgres" extends Table.Dialects<T>
+    ? "sqlite" extends Table.Dialects<T>
+      ? { readonly "TABLESAMPLE is Postgres only": never }
+      : unknown
+    : { readonly "TABLESAMPLE is Postgres only": never };
+
+/** `TABLESAMPLE`'s options. */
+export interface TableSampleOptions {
+  /** `REPEATABLE (seed)`: the same sample each time, while the table is unchanged. */
+  readonly repeatable?: number;
+}
+
+/**
+ * `table TABLESAMPLE BERNOULLI (percent)` (or `SYSTEM`): a random sample of
+ * about `percent`% of a table's rows, used in FROM or a join in place of
+ * the table. `bernoulli` picks each row; `system`, each page of rows, which
+ * is faster and less random.
+ *
+ *     const some = Postgres.tableSample(events, "bernoulli", 1, { repeatable: 42 })
+ *     db.select({ n: count() }).from(some)
+ */
+export const tableSample = <T extends Table.AnyTable>(
+  table: T & PostgresTable<T>,
+  method: "bernoulli" | "system",
+  percent: number,
+  options?: TableSampleOptions,
+): T => {
+  const m = Table.meta(table);
+  const real = Table.qualifiedName(table);
+  const node: SubqueryNode = {
+    _tag: "Subquery",
+    render: (c) => {
+      let sql = (m.namespace ? `${c.quote(m.namespace)}.` : "") + c.quote(m.sqlName);
+      if (m.name !== m.sqlName) sql += ` AS ${c.quote(m.name)}`;
+      sql += ` TABLESAMPLE ${method.toUpperCase()} (${c.node(param(percent, Schema.Number))})`;
+      if (options?.repeatable !== undefined)
+        sql += ` REPEATABLE (${c.node(param(options.repeatable, Schema.Number))})`;
+      return sql;
+    },
+    sources: [real],
+  };
+  return {
+    ...table,
+    [Table.TableTypeId]: { ...m, source: variant({ postgres: node }) },
+  } as T;
+};

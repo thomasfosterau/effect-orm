@@ -1,10 +1,10 @@
 /**
  * Sources besides tables and subqueries: `VALUES` lists (both dialects), and
- * Postgres's `generate_series` and `unnest`.
+ * Postgres's `generate_series`, `unnest`, `ROWS FROM` and `TABLESAMPLE`.
  */
 import * as Effect from "effect/Effect";
 import { describe, expect, expectTypeOf } from "vite-plus/test";
-import { asc, Column, count, eq, gt, Query } from "@thomasfosterau/effect-orm";
+import { asc, Column, count, eq, gt, Query, Table } from "@thomasfosterau/effect-orm";
 import * as Pg from "@thomasfosterau/effect-orm-pg";
 import type { Harness } from "../harness.ts";
 import { fixture } from "../schema.ts";
@@ -118,6 +118,73 @@ export const sources = (h: Harness) => {
             { title: "SQL", label: "fifth", n: 1 },
             { title: "Effect", label: "first", n: 2 },
           ]);
+        }),
+      );
+
+      seeded("ROWS FROM zips set-returning functions, padding with NULLs (Postgres)", (db) =>
+        Effect.gen(function* () {
+          const zipped = Postgres.rowsFrom(
+            "z",
+            [
+              Postgres.generateSeries("s", 10, 12),
+              Postgres.unnest("u", { label: Pg.Column.text() }, { label: ["a", "b"] }),
+            ],
+            { ordinality: "n" },
+          );
+          const rows = yield* db
+            .select({ n: zipped.n, value: zipped.value, label: zipped.label })
+            .from(zipped)
+            .orderBy(asc(zipped.n));
+          expectTypeOf(rows).toEqualTypeOf<
+            ReadonlyArray<{
+              readonly n: number;
+              readonly value: number | null;
+              readonly label: string | null;
+            }>
+          >();
+          expect(rows).toEqual([
+            { n: 1, value: 10, label: "a" },
+            { n: 2, value: 11, label: "b" },
+            { n: 3, value: 12, label: null },
+          ]);
+          expect(() =>
+            Postgres.rowsFrom("bad", [
+              Postgres.generateSeries("a", 1, 2),
+              Postgres.generateSeries("b", 1, 2),
+            ]),
+          ).toThrow('two sources have a column "value"');
+        }),
+      );
+
+      seeded("TABLESAMPLE reads a sample of a table's rows (Postgres)", (db, s) =>
+        Effect.gen(function* () {
+          const posts = Pg.Table.of(s.posts);
+          const users = Pg.Table.of(s.users);
+          const all = Postgres.tableSample(posts, "bernoulli", 100, { repeatable: 7 });
+          const none = Postgres.tableSample(posts, "system", 0);
+          expect(db.select({ id: all.id }).from(all).toSQL().sql).toContain(
+            `FROM "posts" TABLESAMPLE BERNOULLI ($1) REPEATABLE ($2)`,
+          );
+          const rows = yield* db
+            .select({ title: all.title, author: users.name })
+            .from(all)
+            .innerJoin(users, eq(users.id, all.authorId))
+            .where(gt(all.views, 20))
+            .orderBy(asc(all.id));
+          expect(rows).toEqual([
+            { title: "Effect", author: "Ada" },
+            { title: "Prisma", author: "Cy" },
+            { title: "SQL", author: "Ada" },
+          ]);
+          expect(yield* db.select({ n: count() }).from(none).one()).toEqual({ n: 0 });
+          // A sample of an alias keeps the alias.
+          const p2 = Postgres.tableSample(Table.alias(posts, "p2"), "bernoulli", 100);
+          const joined = yield* db
+            .select({ n: count() })
+            .from(posts)
+            .innerJoin(p2, eq(p2.id, posts.id))
+            .one();
+          expect(joined.n).toBe(5);
         }),
       );
     }
