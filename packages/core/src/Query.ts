@@ -82,6 +82,7 @@ import {
   type Node,
   type OrderTerm,
   param,
+  variant,
   type Predicate,
   raw,
   SqlBoolean,
@@ -1877,6 +1878,89 @@ const setOperations = (self: () => Operand): SetOperations<any, any, any> => ({
   except: (other) => combine(self(), "EXCEPT", other),
   exceptAll: (other) => combine(self(), "EXCEPT ALL", other),
 });
+
+/** What `Query.values` takes for a column: a column builder (its codec and SQL type). */
+export interface ValuesColumn<out T> {
+  readonly schema: Schema.Codec<T, any, never, never>;
+  readonly config: { readonly sqlType: string; readonly notNull: boolean };
+  readonly _NotNull: boolean;
+}
+
+/** A column builder's value: NULL-able unless it is NOT NULL. */
+type ValuesColumnValue<C> = C extends {
+  readonly schema: Schema.Codec<infer T, any, never, never>;
+  readonly _NotNull: infer NN;
+}
+  ? NN extends true
+    ? T
+    : T | null
+  : never;
+
+type ValuesRow<C extends Record<string, ValuesColumn<any>>> = {
+  readonly [K in keyof C]: ValuesColumnValue<C[K]>;
+};
+
+/**
+ * A `VALUES` list as a source: rows given in the query, with columns typed
+ * by column builders, to select from or join like a subquery. Each value is
+ * a parameter (cast to its column's type on Postgres).
+ *
+ *     const wanted = Query.values("wanted", { id: Column.integer(), label: Column.text() }, [
+ *       { id: 1, label: "first" },
+ *       { id: 3, label: "third" },
+ *     ])
+ *     db.select({ title: posts.title, label: wanted.label })
+ *       .from(posts).innerJoin(wanted, eq(wanted.id, posts.id))
+ */
+export const values = <const A extends string, const C extends Record<string, ValuesColumn<any>>>(
+  alias: A,
+  columns: C,
+  rows: ReadonlyArray<ValuesRow<C>>,
+): Derived<A, ValuesRow<C>, never, DialectTypes.DialectsOf<C[keyof C]["schema"]>> => {
+  const keys = Object.keys(columns);
+  if (keys.length === 0) throw new Error(`Query.values("${alias}") needs a column`);
+  const codec = (k: string): AnyCodec => {
+    const col = columns[k]!;
+    return col.config.notNull ? col.schema : Schema.NullOr(col.schema);
+  };
+  if (rows.length === 0) throw new Error(`Query.values("${alias}") needs a row`);
+  const list = (cast: boolean): Node => {
+    const parts: Array<Node | string> = ["VALUES "];
+    rows.forEach((row, r) => {
+      parts.push(r ? ", (" : "(");
+      keys.forEach((k, i) => {
+        const col = columns[k]!;
+        const value = param((row as Record<string, unknown>)[k], codec(k));
+        parts.push(
+          ...(i ? [", "] : []),
+          ...(cast ? ["CAST(", value, ` AS ${col.config.sqlType})`] : [value]),
+        );
+      });
+      parts.push(")");
+    });
+    return raw(...parts);
+  };
+  const names = keys.map((k) => identifier(k));
+  const commaNames = names.flatMap((n, i) => (i ? [", ", n] : [n]));
+  // SQLite names a VALUES list's columns column1, column2... and can't rename
+  // them in its alias: select them under the keys.
+  const sqliteBody = raw(
+    "SELECT ",
+    ...names.flatMap((n, i) => [...(i ? [", "] : []), `column${i + 1} AS `, n]),
+    " FROM (",
+    list(false),
+    ")",
+  );
+  const source = variant({
+    postgres: raw("(", list(true), ") AS ", identifier(alias), "(", ...commaNames, ")"),
+    sqlite: raw("(", sqliteBody, ") AS ", identifier(alias)),
+  });
+  const table = Table.unsafeMakeDerived(alias, Object.fromEntries(keys.map((k) => [k, codec(k)])), {
+    sqlName: "",
+    source,
+  });
+  return table as any;
+};
 
 /**
  * The order `SEARCH` gives a recursive CTE's rows (Postgres): sort by it, as
