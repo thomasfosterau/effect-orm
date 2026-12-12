@@ -27,6 +27,10 @@
  *   level's columns.
  * - Per keyed leaf, a `${leaf}_${key}` table: columns held once per
  *   `(id, version, key)`, such as a locale's translated columns.
+ * - Per fact-scoped level (`kind: "fact-scoped"`), a spine version table and
+ *   one `${level}_${column}` fact table per own column, keyed `(id, version)`:
+ *   a version without a fact's row holds `NULL` there, so a sparse column
+ *   costs nothing at the versions that leave it out.
  * - Per named pointer, an append-only `${pointer}_pointer` log: from `at` on,
  *   the pointer names a version of the node, or none.
  * - Views: per leaf its current version (`book_view`), per keyed leaf one row
@@ -37,8 +41,9 @@
  * Every view reads base tables only, and fails closed: a node whose head
  * version is missing a level's row yields no row, never an older one.
  *
- * Not yet here: a level with several parents, fact-scoped levels and
- * refining a node to a leaf below its own.
+ * A level's `refinable` hook lets a node's `type` move to a leaf further down
+ * its path (the `(id, type)` keys cascade); `VersionChain` has no `refine`
+ * operation yet. Not yet here: a level with several parents.
  */
 import type { AnyColumnBuilder } from "@thomasfosterau/effect-orm/Column";
 import * as Constraint from "@thomasfosterau/effect-orm/Constraint";
@@ -115,6 +120,13 @@ export interface LevelSpec<Parent extends string = string> {
   readonly leaf?: Columns;
   /** A leaf's keyed level. */
   readonly keyed?: KeyedSpec;
+  /**
+   * `"fact-scoped"`: the level's own columns (`columns` and `leaf`) each live
+   * in a fact table of their own, keyed `(id, version)`, and its version
+   * table is a spine. A version with no row in a fact table reads `NULL`
+   * there, so every fact column reads as nullable.
+   */
+  readonly kind?: "fact-scoped";
 }
 
 /** A declaration whose every `parent` names another of its levels. */
@@ -153,6 +165,8 @@ export interface Level {
   readonly columns: Columns;
   /** A keyed leaf's key name and columns. */
   readonly keyed: KeyedSpec | undefined;
+  /** Whether the level keeps its own columns in fact tables. */
+  readonly factScoped: boolean;
 }
 
 /** A checked tree. */
@@ -226,6 +240,10 @@ export const define = <const S extends Spec<S>>(spec: S): Tree<S> => {
         fail(`leaf "${name}"'s keyed level "${entry.keyed.name}" declares no columns`);
       }
     }
+    const factScoped = entry.kind === "fact-scoped";
+    if (factScoped && Object.keys({ ...entry.columns, ...entry.leaf }).length === 0) {
+      fail(`fact-scoped level "${name}" declares no columns to keep in fact tables`);
+    }
     return {
       name,
       parent: entry.parent,
@@ -234,6 +252,7 @@ export const define = <const S extends Spec<S>>(spec: S): Tree<S> => {
       subtreeLeaves,
       columns: { ...entry.columns, ...entry.leaf },
       keyed: entry.keyed,
+      factScoped,
     };
   });
   const byName = new Map(levels.map((level) => [level.name, level]));
@@ -381,6 +400,12 @@ export interface LevelHooks {
   readonly stableColumns?: Columns;
   /** Stable-table constraints: where a key unique across the level's nodes goes. */
   readonly stableConstraints?: (table: any) => ReadonlyArray<Constraint.AnyConstraint>;
+  /**
+   * The `(id, type)` foreign key of this level and of every level below it
+   * gets `ON UPDATE CASCADE`, so a node's `type` can be moved to a leaf
+   * further down its path in one `UPDATE` of the identity row.
+   */
+  readonly refinable?: boolean;
 }
 
 /** The root tables' names, extra columns and pointers. */
@@ -433,13 +458,30 @@ type KeyedName<S, K> =
     ? N
     : never;
 type KeyedOwn<S, K> = Member<Member<S[K & keyof S], "keyed">, "columns">;
+type IsFactScoped<S, K> = Member<S[K & keyof S], "kind"> extends "fact-scoped" ? true : false;
+/** The own columns a level's version table carries: none for a fact-scoped level. */
+type VersionOwn<S, K> = IsFactScoped<S, K> extends true ? {} : OwnColumns<S, K>;
+
+/** A fact table's columns: the `(id, version)` key, then the one fact. */
+export type FactColumns<F extends PropertyKey, B> = VersionColumns<{ readonly [Q in F]: B }>;
+
+/** A fact-scoped level's fact tables, by field; `{}` for any other level. */
+export type LevelFacts<S, K extends string> =
+  IsFactScoped<S, K> extends true
+    ? {
+        readonly [F in keyof OwnColumns<S, K> & string]: TableOf<
+          `${K}_${string}`,
+          FactColumns<F, OwnColumns<S, K>[F]>
+        >;
+      }
+    : {};
 
 /** Level `K`'s stable and version tables. */
 export interface LevelTables<S, H, K extends string> {
   readonly stable: TableOf<K, StableColumns<HookColumns<H, K, "stableColumns">>>;
   readonly version: TableOf<
     `${K}_version`,
-    VersionColumns<OwnColumns<S, K> & HookColumns<H, K, "columns">>
+    VersionColumns<VersionOwn<S, K> & HookColumns<H, K, "columns">>
   >;
 }
 
@@ -458,6 +500,8 @@ export interface Tables<
     readonly version: TableOf<V, RootVersionColumns<VE>>;
   };
   readonly levels: { readonly [K in keyof S & string]: LevelTables<S, H, K> };
+  /** Every level's fact tables, by level then field; `{}` for a level that is not fact-scoped. */
+  readonly facts: { readonly [K in keyof S & string]: LevelFacts<S, K> };
   readonly keyed: {
     readonly [K in LeafName<S> as [KeyedName<S, K>] extends [never] ? never : K]: TableOf<
       `${K}_${KeyedName<S, K>}`,
@@ -475,6 +519,7 @@ export interface AnyTables {
   readonly levels: Readonly<
     Record<string, { readonly stable: Table.AnyTable; readonly version: Table.AnyTable }>
   >;
+  readonly facts: Readonly<Record<string, Readonly<Record<string, Table.AnyTable>>>>;
   readonly keyed: Readonly<Record<string, Table.AnyTable>>;
   readonly pointers: Readonly<Record<string, Table.AnyTable>>;
   readonly indexes: ReadonlyArray<SchemaObject.SchemaObject>;
@@ -592,6 +637,7 @@ export const tables = <
         : { name: level.parent, ...built.get(level.parent)! };
     const hook = hooks[level.name] ?? {};
     const own = level.columns;
+    const versionOwn = level.factScoped ? {} : own;
     rejectShared(
       `table "${level.name}_version"`,
       { source: `level "${level.name}"'s columns`, keys: ["id", "version", ...Object.keys(own)] },
@@ -626,6 +672,9 @@ export const tables = <
           name: `${level.name}_id_type_fk`,
           columns: [t.id, t.type],
           foreignColumns: [parentId, parentType] as any,
+          ...([...level.ancestors, level.name].some((name) => hooks[name]?.refinable === true)
+            ? { onUpdate: "cascade" as const }
+            : {}),
         }),
         Constraint.check(`${level.name}_type_valid`, inList(t.type, level.subtreeLeaves)),
         ...(hook.stableConstraints?.(t) ?? []),
@@ -641,7 +690,7 @@ export const tables = <
           onUpdate: "cascade",
         }),
         version: versionColumn(),
-        ...own,
+        ...versionOwn,
         ...hook.columns,
       },
       (t: any) => [
@@ -661,6 +710,32 @@ export const tables = <
       ],
     );
     built.set(level.name, { stable, version: levelVersion });
+  }
+
+  const facts: Record<string, Record<string, Table.AnyTable>> = {};
+  for (const level of tree.levels) {
+    facts[level.name] = {};
+    if (!level.factScoped) continue;
+    const levelVersion = built.get(level.name)!.version;
+    for (const [key, builder] of Object.entries(level.columns)) {
+      const name = `${level.name}_${columnName(key, builder)}`;
+      facts[level.name]![key] = make(
+        name,
+        { id: idColumn(), version: versionColumn(), [key]: builder },
+        (t: any) => [
+          Constraint.primaryKey({ name: `${name}_pkey`, columns: [t.id, t.version] }),
+          Constraint.foreignKey({
+            name: `${name}_${Table.getName(levelVersion)}_fk`,
+            columns: [t.id, t.version],
+            foreignColumns: [
+              columnOf(levelVersion, "id"),
+              columnOf(levelVersion, "version"),
+            ] as any,
+            onDelete: "cascade",
+          }),
+        ],
+      );
+    }
   }
 
   const keyed: Record<string, Table.AnyTable> = {};
@@ -722,6 +797,7 @@ export const tables = <
     identity,
     version,
     ...[...built.values()].flatMap(({ stable, version }) => [stable, version]),
+    ...Object.values(facts).flatMap((level) => Object.values(level)),
     ...Object.values(keyed),
     ...Object.values(pointers),
   ];
@@ -737,6 +813,7 @@ export const tables = <
   return {
     root: { identity, version },
     levels: Object.fromEntries(tree.levels.map((level) => [level.name, built.get(level.name)!])),
+    facts,
     keyed,
     pointers,
     indexes,
@@ -751,9 +828,21 @@ type ColumnsOf<T> = T extends Table.AnyTable ? Table.Select<T> : never;
 type Row<T, Drop extends string> = Omit<ColumnsOf<T>, Drop>;
 type TablesOfLevel<T extends AnyTables, L> = L extends keyof T["levels"] ? T["levels"][L] : never;
 
-/** What one level adds to a view: its stable extras, then its version columns. */
+type FactsOfLevel<T extends AnyTables, L> = L extends keyof T["facts"] ? T["facts"][L] : {};
+
+/** A fact-scoped level's facts in a row: each nullable, as a version may lack its row. */
+export type FactRow<T extends AnyTables, L> = {
+  readonly [F in keyof FactsOfLevel<T, L> & string]:
+    | (F extends keyof ColumnsOf<FactsOfLevel<T, L>[F]>
+        ? ColumnsOf<FactsOfLevel<T, L>[F]>[F]
+        : never)
+    | null;
+};
+
+/** What one level adds to a view: its stable extras, its version columns, then its facts. */
 type LevelRow<T extends AnyTables, L> = Row<TablesOfLevel<T, L>["stable"], "id" | "type"> &
-  Row<TablesOfLevel<T, L>["version"], "id" | "version">;
+  Row<TablesOfLevel<T, L>["version"], "id" | "version"> &
+  FactRow<T, L>;
 
 type PathRow<T extends AnyTables, P> = P extends readonly [infer L, ...infer Rest]
   ? LevelRow<T, L> & PathRow<T, Rest>
@@ -916,7 +1005,17 @@ export const views = <
     );
   const identityExtras = columnsBut(identity, ["id", "type"]);
   const stableExtras = (name: string) => columnsBut(levelTables(name).stable, ["id", "type"]);
-  const versionColumns = (name: string) => columnsBut(levelTables(name).version, ["id", "version"]);
+  const factsOf = (name: string): Readonly<Record<string, Table.AnyTable>> =>
+    tables.facts[name] ?? {};
+  /** A level's version columns, then its facts (LEFT JOINed: `NULL` where a version has no row). */
+  const versionColumns = (name: string): Selection => ({
+    ...columnsBut(levelTables(name).version, ["id", "version"]),
+    ...Object.fromEntries(
+      Object.entries(factsOf(name)).map(([key, fact]) => [key, columnOf(fact, key)]),
+    ),
+  });
+  const factTables = (levels: ReadonlyArray<string>) =>
+    levels.flatMap((name) => Object.values(factsOf(name)));
   const withStable = (levels: ReadonlyArray<string>) =>
     levels.filter((name) => Object.keys(stableExtras(name)).length > 0);
 
@@ -1041,6 +1140,7 @@ export const views = <
     for (const name of withStable(path)) {
       query = query.innerJoin(levelTables(name).stable, onId(id)(levelTables(name).stable));
     }
+    for (const fact of factTables(path)) query = query.leftJoin(fact, at(fact));
     if (options.keyed) query = query.leftJoin(options.keyed, at(options.keyed));
     if (headRow) query = query.innerJoin(headRow, onId(id)(headRow));
     query = query.innerJoin(
@@ -1220,7 +1320,11 @@ export const views = <
       for (const level of withStable(spine)) {
         query = query.innerJoin(levelTables(level).stable, onId(id)(levelTables(level).stable));
       }
+      for (const fact of factTables(spine)) query = query.leftJoin(fact, at(fact));
       // LEFT: a table below the branch only when `project` reads it.
+      for (const fact of factTables(lower)) {
+        if (read.has(Table.getName(fact))) query = query.leftJoin(fact, at(fact));
+      }
       for (const level of lower) {
         const { version: lowerVersion } = levelTables(level);
         if (read.has(Table.getName(lowerVersion)))
@@ -1286,6 +1390,7 @@ export const group = (
     tables.root.identity,
     tables.root.version,
     ...Object.values(tables.levels).flatMap(({ stable, version }) => [stable, version]),
+    ...Object.values(tables.facts).flatMap((level) => Object.values(level)),
     ...Object.values(tables.keyed),
     ...Object.values(tables.pointers),
     ...tables.indexes,
