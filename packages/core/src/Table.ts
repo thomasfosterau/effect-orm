@@ -113,6 +113,8 @@ export interface TableMeta<Name extends string, Cols, SqlName extends string = N
         readonly materialized?: boolean | undefined;
         /** For a data-modifying CTE, the table it writes (qualified name). */
         readonly writes?: string | undefined;
+        /** Clauses after the body: Postgres's `SEARCH ...` and `CYCLE ...`. */
+        readonly clauses?: Node | undefined;
       }
     | undefined;
   /** Table-level constraints, built on first use (see `Constraint`). */
@@ -1097,6 +1099,7 @@ export const unsafeMakeDerived = (
       readonly recursive: boolean;
       readonly materialized?: boolean | undefined;
       readonly writes?: string | undefined;
+      readonly clauses?: Node | undefined;
     };
     readonly namespace?: string | undefined;
   } = { sqlName: name },

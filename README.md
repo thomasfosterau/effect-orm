@@ -809,6 +809,30 @@ db.select({
   .orderBy(asc(users.age, { nulls: "last" }));
 ```
 
+`row(a, b, ...)` is a row value, compared left to right with another row or a tuple of values, on both dialects. On Postgres, `Postgres.any(...)` and `Postgres.all(...)` put `ANY (...)` / `ALL (...)` over a one-field subquery or an array on the right of a comparison:
+
+```ts
+// Keyset pagination: the page after the last row seen.
+db.select()
+  .from(posts)
+  .where(gt(row(posts.publishedAt, posts.id), [lastAt, lastId]));
+db.select()
+  .from(pairs)
+  .where(
+    inArray(row(pairs.a, pairs.b), [
+      [1, "x"],
+      [2, "y"],
+    ]),
+  );
+
+db.select()
+  .from(posts)
+  .where(eq(posts.authorId, Postgres.any(admins))); // = ANY (SELECT ...)
+db.select()
+  .from(posts)
+  .where(gt(posts.views, Postgres.all(thresholds))); // > ALL (...)
+```
+
 `sumDistinct` and `avgDistinct` join `countDistinct`. Any aggregate takes `.filter(predicate)` (`FILTER (WHERE ...)`), and `stringAgg` joins a group's strings, in the order given (`string_agg` on both dialects):
 
 ```ts
@@ -821,7 +845,7 @@ db.select({
   .groupBy(posts.authorId);
 ```
 
-An ordered or DISTINCT aggregate can't also be a window function, so it has no `.over`. `Pg.Postgres` adds `arrayAgg` (ordered too), `boolAnd` and `boolOr`; the statistics `stddev`, `variance` (and their `Pop`/`Samp` forms), `corr`, `covarPop`, `covarSamp`, `regrSlope` and `regrIntercept`; and the ordered-set aggregates `percentileCont(0.5, x)` (a median), `percentileDisc` and `mode`.
+An ordered or DISTINCT aggregate can't also be a window function, so it has no `.over`. `Pg.Postgres` adds `arrayAgg` (ordered too), `boolAnd` and `boolOr`; the statistics `stddev`, `variance` (and their `Pop`/`Samp` forms), `corr`, `covarPop`, `covarSamp`, `regrSlope` and `regrIntercept`; and the ordered-set aggregates `percentileCont(0.5, x)` (a median), `percentileDisc` and `mode`; and the hypothetical-set aggregates `hypotheticalRank(value, x)` (the rank `value` would have among the sorted `x`), `hypotheticalDenseRank`, `hypotheticalPercentRank` and `hypotheticalCumeDist`.
 
 `greatest` and `least` ignore NULLs, as Postgres does, on SQLite too, where the scalar `max`/`min` would return NULL.
 
@@ -916,6 +940,8 @@ db.select()
   .where(inArray(files.folderId, db.select({ id: subtree.id }).from(subtree)));
 ```
 
+On Postgres, `Query.recursive` also takes `search: { first: "depth" | "breadth", by: [...], set: "seq" }` (`SEARCH ... FIRST BY ... SET seq`: sort by `seq` for that order) and `cycle: { by: [...], set: "looped", using: "path" }` (`CYCLE ... SET looped USING path`: stop when a row repeats one on its path). The columns they add are typed: `looped` is a boolean, while `seq` and `path` are Postgres records, there to sort by or pass along.
+
 `query.as(name, { materialized: true })` renders `AS MATERIALIZED` (compute it once) and `{ materialized: false }` renders `AS NOT MATERIALIZED` (let the planner inline it), on both dialects.
 
 On Postgres, a write with `returning` is a data-modifying CTE too: `.as(name)` gives a source typed like its returned rows, and a query that reads it puts the write in its `WITH`. The write runs once, whether or not the query reads every row. Put it in the top-level query (Postgres doesn't allow one in a subquery); `insert(...).select(query)` puts the query's `WITH` before `INSERT`. A query that reads one runs on the primary. `.as` on the write to a SQLite or portable table is a type error.
@@ -953,7 +979,7 @@ const ranked = db
 db.select({ title: ranked.title }).from(ranked).where(eq(ranked.r, 1)); // top post per author
 ```
 
-Besides `innerJoin` and `leftJoin`, `rightJoin` keeps every row of the table it joins and makes the tables before it nullable, and `fullJoin` keeps unmatched rows of both sides. Postgres needs an equality condition for a full join. `crossJoin` takes no condition.
+Besides `innerJoin` and `leftJoin`, `rightJoin` keeps every row of the table it joins and makes the tables before it nullable, and `fullJoin` keeps unmatched rows of both sides. Postgres needs an equality condition for a full join. `crossJoin` takes no condition. In place of a predicate, a join takes `using("authorId", ...)` (`USING ("author_id")`: keys the joined table and a table before it both have, under the same SQL name) or `natural()` (`NATURAL ... JOIN`: every column name both sides share, so a column added later changes the join).
 
 Selects combine with `union`, `unionAll`, `intersect` and `except` (methods or functions, left to right, fields matched by name), and the result is a query and a subquery in turn. A correlated subquery in a join needs a lateral join (Postgres):
 

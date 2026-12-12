@@ -420,13 +420,15 @@ export type SingleColumn<Row> =
 
 const subqueryInfo = (q: AnySubquery) => q[SubqueryTypeId];
 
-const singleColumn = (q: AnySubquery): AnyCodec => {
+/** @internal The codec of a one-field subquery's field; throws for any other. */
+export const singleColumn = (q: AnySubquery): AnyCodec => {
   const { columns } = subqueryInfo(q);
   if (columns.length !== 1) throw new Error("This subquery must select exactly one field");
   return columns[0]!;
 };
 
-const parenthesized = (q: AnySubquery): Node => raw("(", subqueryInfo(q).node, ")");
+/** @internal A subquery's SQL in parentheses. */
+export const parenthesized = (q: AnySubquery): Node => raw("(", subqueryInfo(q).node, ")");
 
 /** `EXISTS (subquery)`. Never NULL. */
 export const exists = <O extends string>(query: Subquery<unknown, O>): Expr<boolean, O> =>
@@ -449,6 +451,37 @@ export const scalar = <Row, O extends string>(
 ): Expr<ColumnValue<Row> | null, O> => {
   const schema = singleColumn(query);
   return make(parenthesized(query), Schema.NullOr(schema));
+};
+
+/** The value of a row of expressions: a tuple, NULL-able if any element is. */
+export type RowValue<Es extends ReadonlyArray<AnyExpr>> =
+  | { readonly [K in keyof Es]: ExprType<Es[K]> }
+  | (null extends ExprType<Es[number]> ? null : never);
+
+/**
+ * A row value, `(a, b, ...)`, to compare with another row or a tuple of plain
+ * values (compared left to right, as a sort compares): keyset pagination's
+ * `gt(row(posts.at, posts.id), [lastAt, lastId])`, or a tuple `IN` list:
+ * `inArray(row(t.a, t.b), [[1, "x"], [2, "y"]])`. Both dialects.
+ */
+export const row = <const Es extends readonly [AnyExpr, AnyExpr, ...Array<AnyExpr>]>(
+  ...es: Es
+): Expr<RowValue<Es>, ExprTables<Es[number]>> => {
+  const parts: Array<Node | string> = ["("];
+  es.forEach((e, i) => parts.push(...(i ? [", "] : []), e.node));
+  parts.push(")");
+  return {
+    ...make(raw(...parts), Schema.Unknown),
+    bind: (value: unknown) => {
+      const values = value as ReadonlyArray<unknown>;
+      if (!Array.isArray(values) || values.length !== es.length)
+        throw new Error(`A row of ${es.length} values was expected`);
+      const bound: Array<Node | string> = ["("];
+      es.forEach((e, i) => bound.push(...(i ? [", "] : []), bindTo(e, values[i])));
+      bound.push(")");
+      return raw(...bound);
+    },
+  };
 };
 
 /** `IN` / `NOT IN` over a list of values or a one-field subquery. */

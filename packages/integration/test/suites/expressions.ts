@@ -4,7 +4,7 @@
  * DISTINCT aggregates.
  */
 import * as Effect from "effect/Effect";
-import { describe, expect } from "vite-plus/test";
+import { describe, expect, expectTypeOf } from "vite-plus/test";
 import {
   asc,
   avgDistinct,
@@ -15,11 +15,14 @@ import {
   desc,
   eq,
   greatest,
+  gt,
   gte,
+  inArray,
   isDistinctFrom,
   isNotDistinctFrom,
   least,
   nullif,
+  row,
   sumDistinct,
 } from "@thomasfosterau/effect-orm";
 import type { Harness } from "../harness.ts";
@@ -222,6 +225,50 @@ export const expressions = (h: Harness) => {
           .one();
         expect(row.sum).toBe(6);
         expect(row.avg).toBeCloseTo(2, 5);
+      }),
+    );
+
+    seeded("row values: keyset comparisons and tuple IN lists", (db, s) =>
+      Effect.gen(function* () {
+        const key = row(s.posts.authorId, s.posts.views);
+        expectTypeOf(key).toEqualTypeOf<
+          import("@thomasfosterau/effect-orm/Expr").Expr<readonly [number, number], "posts">
+        >();
+        // Keyset pagination: the posts after (author 1, 30 views).
+        const after = yield* db
+          .select({ title: s.posts.title })
+          .from(s.posts)
+          .where(gt(key, [1, 30]))
+          .orderBy(asc(s.posts.authorId), asc(s.posts.views));
+        expect(after.map((r) => r.title)).toEqual(["Effect", "Hello world", "Prisma"]);
+        const drafts = yield* db
+          .select({ title: s.posts.title })
+          .from(s.posts)
+          .where(
+            inArray(row(s.posts.authorId, s.posts.status), [
+              [1, "draft"],
+              [3, "draft"],
+            ]),
+          )
+          .orderBy(asc(s.posts.title));
+        expect(drafts.map((r) => r.title)).toEqual(["Drizzle", "Prisma"]);
+        // A row compared with a row.
+        const own = yield* db
+          .select({ title: s.posts.title })
+          .from(s.posts)
+          .innerJoin(
+            s.users,
+            eq(row(s.users.id, s.users.name), row(s.posts.authorId, s.users.name)),
+          )
+          .where(eq(s.users.name, "Bob"));
+        expect(own).toEqual([{ title: "Hello world" }]);
+        expect(() =>
+          db
+            .select()
+            .from(s.posts)
+            .where(eq(key, [1] as never))
+            .toSQL(),
+        ).toThrow("A row of 2 values");
       }),
     );
   });

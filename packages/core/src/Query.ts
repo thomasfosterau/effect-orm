@@ -84,6 +84,7 @@ import {
   param,
   type Predicate,
   raw,
+  SqlBoolean,
   type Subquery,
   SubqueryTypeId,
   type SubqueryNode,
@@ -161,6 +162,58 @@ type QueryAllowed<TM extends TablesMap> = 0 extends 1 & TM
 type JoinScope<TM extends TablesMap, T extends Table.AnyTable> = InScope<
   TM & { readonly [K in Table.Name<T>]: T }
 >;
+
+export interface JoinUsing<K extends string> {
+  readonly _tag: "JoinUsing";
+  readonly keys: ReadonlyArray<K>;
+}
+
+export interface NaturalJoin {
+  readonly _tag: "NaturalJoin";
+}
+
+/**
+ * `JOIN t USING (a, b)`, in place of a join's `on`: equal values of the
+ * columns with these keys, which the joined table and a table before it both
+ * have, under the same SQL name. `innerJoin(posts, using("authorId"))`. The
+ * type checks the joined table's keys; the tables before it are checked when
+ * the SQL is compiled.
+ */
+export const using = <const K extends string>(
+  ...keys: readonly [K, ...Array<K>]
+): JoinUsing<K> => ({ _tag: "JoinUsing", keys });
+
+/**
+ * `NATURAL JOIN`, in place of a join's `on`: equal values of every column
+ * name the two sides share. Beware: a column added to either table later
+ * changes the join.
+ */
+export const natural = (): NaturalJoin => ({ _tag: "NaturalJoin" });
+
+const joinCondition = (
+  condition: AnyExpr | JoinUsing<string> | NaturalJoin,
+): { on: Node | undefined; using?: ReadonlyArray<string>; natural?: boolean } =>
+  "_tag" in condition && condition._tag === "JoinUsing"
+    ? { on: undefined, using: condition.keys }
+    : "_tag" in condition && condition._tag === "NaturalJoin"
+      ? { on: undefined, natural: true }
+      : { on: (condition as AnyExpr).node };
+
+/** The SQL names of join `i`'s USING columns, checked against the tables before it. */
+const usingNames = (s: SelectState, i: number): ReadonlyArray<string> => {
+  const join = s.joins[i]!;
+  const joined = Table.meta(join.table);
+  const before = [s.from, ...s.joins.slice(0, i).map((j) => j.table)].map(Table.meta);
+  return join.using!.map((key) => {
+    const col = joined.columns[key];
+    if (!col) throw new Error(`using("${key}"): ${joined.name} has no such column`);
+    if (!before.some((m) => m.columns[key]?.name === col.name))
+      throw new Error(
+        `using("${key}"): no table before ${joined.name} has a column ${key} named "${col.name}"`,
+      );
+    return col.name;
+  });
+};
 
 /**
  * A requirement that can never be provided: a selected column belongs to a
@@ -581,6 +634,10 @@ interface SelectState {
     readonly lateral: boolean;
     readonly table: Table.AnyTable;
     readonly on: Node | undefined;
+    /** `USING (...)`: the columns' keys, instead of `on`. */
+    readonly using?: ReadonlyArray<string> | undefined;
+    /** `NATURAL`: every column name both sides have. */
+    readonly natural?: boolean | undefined;
   }>;
   readonly where: ReadonlyArray<Node>;
   readonly groupBy: ReadonlyArray<Node>;
@@ -691,7 +748,9 @@ const renderWith = (c: Compiler, s: SelectState): string => {
         : m.cte.materialized
           ? "MATERIALIZED "
           : "NOT MATERIALIZED ";
-    const sql = `${c.quote(m.name)} AS ${materialized}(${c.node(m.cte.body)})`;
+    if (m.cte.clauses) postgresOnly(c, "SEARCH and CYCLE clauses");
+    const clauses = m.cte.clauses ? ` ${c.node(m.cte.clauses)}` : "";
+    const sql = `${c.quote(m.name)} AS ${materialized}(${c.node(m.cte.body)})${clauses}`;
     c.ctes.add(t);
     return sql;
   });
@@ -714,10 +773,17 @@ const selectAccess = (s: SelectState) =>
 
 const renderSelect = (c: Compiler, s: SelectState, plan: Plan): string => {
   let sql = `${renderWith(c, s)}SELECT ${renderDistinct(c, s.distinct)}${renderFields(c, plan, true)} FROM ${renderTable(c, s.from)}`;
-  for (const j of s.joins) {
+  s.joins.forEach((j, i) => {
     if (j.lateral) postgresOnly(c, "LATERAL joins");
-    sql += ` ${j.kind} JOIN ${j.lateral ? "LATERAL " : ""}${renderTable(c, j.table)}${j.on ? ` ON ${c.node(j.on)}` : ""}`;
-  }
+    const condition = j.using
+      ? ` USING (${usingNames(s, i)
+          .map((n) => c.quote(n))
+          .join(", ")})`
+      : j.on
+        ? ` ON ${c.node(j.on)}`
+        : "";
+    sql += ` ${j.natural ? "NATURAL " : ""}${j.kind} JOIN ${j.lateral ? "LATERAL " : ""}${renderTable(c, j.table)}${condition}`;
+  });
   if (s.where.length) sql += ` WHERE ${andAll(c, s.where)}`;
   if (s.groupBy.length) sql += ` GROUP BY ${s.groupBy.map((n) => c.node(n)).join(", ")}`;
   if (s.having.length) sql += ` HAVING ${andAll(c, s.having)}`;
@@ -1008,10 +1074,13 @@ export class SelectQuery<
 
   innerJoin<T extends Table.AnyTable>(
     table: T & JoinTarget<T, InScope<TM>, DB>,
-    on: Predicate<JoinScope<TM, T> | Outer>,
+    on:
+      | Predicate<JoinScope<TM, T> | Outer>
+      | JoinUsing<keyof Table.Columns<T> & string>
+      | NaturalJoin,
   ): SelectQuery<Sel, TM & { readonly [K in Table.Name<T>]: T }, Nullable, true, DB, Outer> {
     return this.with({
-      joins: [...this.state.joins, { kind: "INNER", lateral: false, table, on: on.node }],
+      joins: [...this.state.joins, { kind: "INNER", lateral: false, table, ...joinCondition(on) }],
     });
   }
 
@@ -1030,7 +1099,10 @@ export class SelectQuery<
   /** The joined table's columns become nullable in the result. */
   leftJoin<T extends Table.AnyTable>(
     table: T & JoinTarget<T, InScope<TM>, DB>,
-    on: Predicate<JoinScope<TM, T> | Outer>,
+    on:
+      | Predicate<JoinScope<TM, T> | Outer>
+      | JoinUsing<keyof Table.Columns<T> & string>
+      | NaturalJoin,
   ): SelectQuery<
     Sel,
     TM & { readonly [K in Table.Name<T>]: T },
@@ -1040,7 +1112,7 @@ export class SelectQuery<
     Outer
   > {
     return this.with({
-      joins: [...this.state.joins, { kind: "LEFT", lateral: false, table, on: on.node }],
+      joins: [...this.state.joins, { kind: "LEFT", lateral: false, table, ...joinCondition(on) }],
     });
   }
 
@@ -1050,7 +1122,10 @@ export class SelectQuery<
    */
   rightJoin<T extends Table.AnyTable>(
     table: T & JoinTarget<T, InScope<TM>, DB>,
-    on: Predicate<JoinScope<TM, T> | Outer>,
+    on:
+      | Predicate<JoinScope<TM, T> | Outer>
+      | JoinUsing<keyof Table.Columns<T> & string>
+      | NaturalJoin,
   ): SelectQuery<
     Sel,
     TM & { readonly [K in Table.Name<T>]: T },
@@ -1060,7 +1135,7 @@ export class SelectQuery<
     Outer
   > {
     return this.with({
-      joins: [...this.state.joins, { kind: "RIGHT", lateral: false, table, on: on.node }],
+      joins: [...this.state.joins, { kind: "RIGHT", lateral: false, table, ...joinCondition(on) }],
     });
   }
 
@@ -1070,7 +1145,10 @@ export class SelectQuery<
    */
   fullJoin<T extends Table.AnyTable>(
     table: T & JoinTarget<T, InScope<TM>, DB>,
-    on: Predicate<JoinScope<TM, T> | Outer>,
+    on:
+      | Predicate<JoinScope<TM, T> | Outer>
+      | JoinUsing<keyof Table.Columns<T> & string>
+      | NaturalJoin,
   ): SelectQuery<
     Sel,
     TM & { readonly [K in Table.Name<T>]: T },
@@ -1080,7 +1158,7 @@ export class SelectQuery<
     Outer
   > {
     return this.with({
-      joins: [...this.state.joins, { kind: "FULL", lateral: false, table, on: on.node }],
+      joins: [...this.state.joins, { kind: "FULL", lateral: false, table, ...joinCondition(on) }],
     });
   }
 
@@ -1801,6 +1879,52 @@ const setOperations = (self: () => Operand): SetOperations<any, any, any> => ({
 });
 
 /**
+ * The order `SEARCH` gives a recursive CTE's rows (Postgres): sort by it, as
+ * `orderBy(asc(cte.seq))`. Its value is a Postgres record or array of them.
+ */
+export type SearchOrder = unknown;
+/** The path `CYCLE ... USING path` records (Postgres): the rows visited, as an array of records. */
+export type CyclePath = unknown;
+
+/** Options of `Query.recursive`. */
+export type RecursiveOptions<
+  Row,
+  D extends string,
+  Seq extends string,
+  Mark extends string,
+  Path extends string,
+> = {
+  /** `UNION` instead of `UNION ALL`: drops repeated rows, and so stops on cycles. */
+  readonly distinct?: boolean;
+} & ("postgres" extends D
+  ? "sqlite" extends D
+    ? {}
+    : {
+        /**
+         * `SEARCH DEPTH|BREADTH FIRST BY cols SET seq` (Postgres): adds a
+         * column, `set`, to sort the rows by in that order.
+         */
+        readonly search?: {
+          readonly first: "depth" | "breadth";
+          readonly by: ReadonlyArray<keyof Row & string>;
+          readonly set: Seq & Fresh<Seq, Row>;
+        };
+        /**
+         * `CYCLE cols SET mark USING path` (Postgres): stops when a row's
+         * `by` columns repeat one on its path, and adds `set` (true on the
+         * row that closed a cycle) and `using` (the path).
+         */
+        readonly cycle?: {
+          readonly by: ReadonlyArray<keyof Row & string>;
+          readonly set: Mark & Fresh<Mark, Row>;
+          readonly using: Path & Fresh<Path, Row>;
+        };
+      }
+  : {});
+
+type Fresh<K extends string, Row> = K extends keyof Row ? `${K} is already a field` : unknown;
+
+/**
  * A recursive common table expression, `WITH RECURSIVE name AS (base UNION
  * ALL step)`: `step` reads the rows found so far through `self`, until it
  * returns none. Select from the result like any subquery; queries that read
@@ -1816,16 +1940,27 @@ const setOperations = (self: () => Operand): SetOperations<any, any, any> => ({
  *     )
  *     db.select().from(subtree)
  */
-export const recursive = <const A extends string, Q extends AnySetOperand, S extends AnySetOperand>(
+export const recursive = <
+  const A extends string,
+  Q extends AnySetOperand,
+  S extends AnySetOperand,
+  const Seq extends string = never,
+  const Mark extends string = never,
+  const Path extends string = never,
+>(
   name: A,
   base: Q,
   step: (
     self: Derived<A, OperandRow<Q>, never, OperandDialects<Q>>,
   ) => S & SameShape<OperandRow<Q>, OperandRow<S>>,
-  options?: { readonly distinct?: boolean },
+  options?: RecursiveOptions<NoInfer<OperandRow<Q>>, NoInfer<OperandDialects<Q>>, Seq, Mark, Path>,
 ): Derived<
   A,
-  OperandRow<Q>,
+  Simplify<
+    OperandRow<Q> & { readonly [K in Seq]: SearchOrder } & { readonly [K in Mark]: boolean } & {
+      readonly [K in Path]: CyclePath;
+    }
+  >,
   OperandOuter<Q> | Exclude<OperandOuter<S>, A>,
   OperandDialects<Q> | OperandDialects<S>
 > => {
@@ -1838,10 +1973,42 @@ export const recursive = <const A extends string, Q extends AnySetOperand, S ext
   });
   derivedConnections.set(self, start.conn);
   const combined = combine(first, options?.distinct ? "UNION" : "UNION ALL", step(self as any));
-  const table = Table.unsafeMakeDerived(name, start.plan.fieldSchemas, {
+  const { search, cycle } = (options ?? {}) as {
+    search?: { first: "depth" | "breadth"; by: ReadonlyArray<string>; set: string };
+    cycle?: { by: ReadonlyArray<string>; set: string; using: string };
+  };
+  const fields = { ...start.plan.fieldSchemas };
+  const columns = (keys: ReadonlyArray<string>) => {
+    if (keys.length === 0)
+      throw new Error(`Query.recursive("${name}"): SEARCH and CYCLE need columns`);
+    return keys.flatMap((k, i) => {
+      if (!(k in start.plan.fieldSchemas))
+        throw new Error(`Query.recursive("${name}"): ${k} is not one of its fields`);
+      return i === 0 ? [identifier(k)] : [", ", identifier(k)];
+    });
+  };
+  const fresh = (k: string) => {
+    if (k in fields) throw new Error(`Query.recursive("${name}"): ${k} is already a field`);
+    return identifier(k);
+  };
+  const parts: Array<Node | string> = [];
+  if (search) {
+    parts.push(`SEARCH ${search.first === "depth" ? "DEPTH" : "BREADTH"} FIRST BY `);
+    parts.push(...columns(search.by), " SET ", fresh(search.set));
+    fields[search.set] = Schema.Unknown;
+  }
+  if (cycle) {
+    if (parts.length) parts.push(" ");
+    parts.push("CYCLE ", ...columns(cycle.by), " SET ", fresh(cycle.set));
+    fields[cycle.set] = SqlBoolean;
+    parts.push(" USING ", fresh(cycle.using));
+    fields[cycle.using] = Schema.Unknown;
+  }
+  const clauses = parts.length ? raw(...parts) : undefined;
+  const table = Table.unsafeMakeDerived(name, fields, {
     sqlName: "",
     source: identifier(name),
-    cte: { body: compoundNode(combined["state"]), recursive: true },
+    cte: { body: compoundNode(combined["state"]), recursive: true, clauses },
   });
   derivedConnections.set(table, start.conn);
   return table as any;

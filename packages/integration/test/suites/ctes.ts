@@ -167,6 +167,74 @@ export const ctes = (h: Harness) => {
     );
 
     if (h.dialect.name === "postgres") {
+      seeded("a recursive CTE with SEARCH and CYCLE (Postgres)", (db, s) =>
+        Effect.gen(function* () {
+          const users = Pg.Table.of(s.users);
+          const posts = Pg.Table.of(s.posts);
+          // 1 -> 2 -> 3 -> 1: CYCLE stops at the repeat and marks it.
+          const cycle = Query.recursive(
+            "cycle",
+            db
+              .select({ n: sql`1`.as(SqlInt) })
+              .from(users)
+              .where(eq(users.name, "Ada")),
+            (self) => db.select({ n: sql`${self.n} % 3 + 1`.as(SqlInt) }).from(self),
+            {
+              search: { first: "breadth", by: ["n"], set: "ord" },
+              cycle: { by: ["n"], set: "isCycle", using: "path" },
+            },
+          );
+          const q = db
+            .select({ n: cycle.n, isCycle: cycle.isCycle })
+            .from(cycle)
+            .orderBy(asc(cycle.ord));
+          expect(q.toSQL().sql).toContain(
+            `) SEARCH BREADTH FIRST BY "n" SET "ord" CYCLE "n" SET "isCycle" USING "path"`,
+          );
+          const rows = yield* q;
+          expectTypeOf(rows).toEqualTypeOf<
+            ReadonlyArray<{ readonly n: number; readonly isCycle: boolean }>
+          >();
+          expect(rows).toEqual([
+            { n: 1, isCycle: false },
+            { n: 2, isCycle: false },
+            { n: 3, isCycle: false },
+            { n: 1, isCycle: true },
+          ]);
+          // Depth first over the posts each author's posts were reviewed by.
+          const tree = Query.recursive(
+            "tree",
+            db
+              .select({ id: users.id, depth: sql`0`.as(SqlInt) })
+              .from(users)
+              .where(eq(users.name, "Bob")),
+            (self) =>
+              db
+                .select({ id: posts.authorId, depth: sql`${self.depth} + 1`.as(SqlInt) })
+                .from(posts)
+                .innerJoin(self, eq(posts.reviewerId, self.id)),
+            { search: { first: "depth", by: ["id"], set: "seq" } },
+          );
+          const walk = yield* db
+            .select({ id: tree.id, depth: tree.depth })
+            .from(tree)
+            .orderBy(asc(tree.seq));
+          expect(walk).toEqual([
+            { id: 2, depth: 0 },
+            { id: 1, depth: 1 },
+          ]);
+          expect(() =>
+            Query.recursive(
+              "bad",
+              db.select({ n: users.id }).from(users),
+              (self) => db.select({ n: self.n }).from(self),
+              // Not one of its fields: a type error too (see cte-types.test.ts).
+              { cycle: { by: ["m"], set: "c", using: "p" } } as never,
+            ),
+          ).toThrow("m is not one of its fields");
+        }),
+      );
+
       seeded("a data-modifying CTE moves rows in one statement (Postgres)", (db, s) =>
         Effect.gen(function* () {
           const posts = Pg.Table.of(s.posts);

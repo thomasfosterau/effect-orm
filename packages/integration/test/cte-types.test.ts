@@ -265,4 +265,53 @@ export const cteTypeTests = () => {
     // @ts-expect-error Data-modifying CTEs are Postgres only
     db.deleteFrom(plain).all().returning().as("pgone");
   });
+
+  check("SEARCH and CYCLE add typed columns (Postgres)", () => {
+    const base = db.select({ id: folders.id, parentId: folders.parentId }).from(folders);
+    const tree = Query.recursive(
+      "tree",
+      base,
+      (self) =>
+        db
+          .select({ id: folders.id, parentId: folders.parentId })
+          .from(folders)
+          .innerJoin(self, eq(folders.parentId, self.id)),
+      {
+        search: { first: "depth", by: ["id"], set: "seq" },
+        cycle: { by: ["id", "parentId"], set: "looped", using: "path" },
+      },
+    );
+    expectTypeOf<Col<typeof tree.looped>>().toEqualTypeOf<{ type: boolean; tables: "tree" }>();
+    expectTypeOf<Col<typeof tree.seq>["type"]>().toEqualTypeOf<unknown>();
+    expectTypeOf<Col<typeof tree.path>["type"]>().toEqualTypeOf<unknown>();
+    expectTypeOf<Col<typeof tree.id>>().toEqualTypeOf<{ type: number; tables: "tree" }>();
+    // A wrong option is reported on the step argument (as a wrong
+    // `distinct` is): the same calls with right options compile above.
+    Query.recursive(
+      "t2",
+      base,
+      // @ts-expect-error SEARCH BY takes the CTE's fields ("name" is not one)
+      (self) => db.select({ id: self.id, parentId: self.parentId }).from(self),
+      { search: { first: "depth", by: ["name"], set: "seq" } },
+    );
+    Query.recursive(
+      "t3",
+      base,
+      // @ts-expect-error the added column's name ("id") is taken
+      (self) => db.select({ id: self.id, parentId: self.parentId }).from(self),
+      { cycle: { by: ["id"], set: "id", using: "path" } },
+    );
+    // SQLite has no SEARCH or CYCLE.
+    const lbase = ldb.select({ id: notes.id }).from(notes);
+    Query.recursive(
+      "t4",
+      lbase,
+      // @ts-expect-error not on SQLite tables
+      (self) => ldb.select({ id: self.id }).from(self),
+      { search: { first: "depth", by: ["id"], set: "seq" } },
+    );
+    Query.recursive("t5", lbase, (self) => ldb.select({ id: self.id }).from(self), {
+      distinct: true,
+    });
+  });
 };
