@@ -3,7 +3,8 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import { Client, Database, sql, Table, View } from "@thomasfosterau/effect-orm";
-import { Column, Migrator, PgSchema, VersionTree } from "../src/index.ts";
+import { Column, Migrator, PgSchema } from "@thomasfosterau/effect-orm-pg";
+import { VersionTree } from "../src/index.ts";
 
 const catalogue = PgSchema.make("catalogue");
 
@@ -80,7 +81,7 @@ describe("VersionTree", () => {
   it("refuses inconsistent declarations", () => {
     expect(() =>
       VersionTree.define({ a: { columns: { id: Column.text() } }, b: { parent: "a", leaf: {} } }),
-    ).toThrow(/reserved|chain's own/);
+    ).toThrow(/the tree's own/);
     expect(() => VersionTree.define({ a: {} })).toThrow(/no leaf below/);
     expect(() =>
       VersionTree.define({

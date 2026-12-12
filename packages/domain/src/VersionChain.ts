@@ -406,7 +406,7 @@ export const make = <S, T extends AnyTables, I>(config: {
       stableKeys: keysOf(levelTables(name).stable, ["id", "type"]),
       facts: Object.entries(tables.facts[name] ?? {}),
     }));
-    const keyedSpec = tree.level(leaf).keyed;
+    const keyedSpec = Option.getOrUndefined(tree.level(leaf).keyed);
     const keyed = keyedSpec
       ? (() => {
           const table =

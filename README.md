@@ -759,9 +759,15 @@ See [docs/sqlite-extensions.md](docs/sqlite-extensions.md) for FTS5, R*Tree, Geo
 
 ## Versioned content trees (Postgres)
 
-`Pg.VersionTree` derives the tables and views for append-only versioned content arranged in a hierarchy of levels, and `Pg.VersionChain` writes and reads them:
+`@thomasfosterau/effect-orm-domain` stores [effect-domain](https://github.com/thomasfosterau/effect-domain)'s versioned content trees on Postgres. The tree itself (a hierarchy of levels, checked by `VersionTree.define`) is effect-domain's model; `VersionTree.tables` and `VersionTree.views` derive the tables and views for it, and `VersionChain` writes and reads them:
+
+```sh
+npm install effect @thomasfosterau/effect-domain @thomasfosterau/effect-orm @thomasfosterau/effect-orm-pg @thomasfosterau/effect-orm-domain
+```
 
 ```ts
+import { VersionChain, VersionTree } from "@thomasfosterau/effect-orm-domain";
+
 const tree = VersionTree.define({
   work: { columns: { title: Column.text() } },
   book: {

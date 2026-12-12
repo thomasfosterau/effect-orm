@@ -5,7 +5,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 import { Client, Database } from "@thomasfosterau/effect-orm";
-import { Column, Migrator, PgSchema, VersionChain, VersionTree } from "../src/index.ts";
+import { Column, Migrator, PgSchema } from "@thomasfosterau/effect-orm-pg";
+import { VersionChain, VersionTree } from "../src/index.ts";
 
 const catalogue = PgSchema.make("catalogue");
 const tree = VersionTree.define({
