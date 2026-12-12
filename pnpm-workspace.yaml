@@ -20,6 +20,9 @@ catalog:
   "@effect/sql-sqlite-node": ^4.2.0
   "@types/node": ^22.20.7
   effect: ^4.2.0
+  # The model package's JSON:API projection and its AST helpers.
+  "@thomasfosterau/effect-ext": ^0.8.1
+  "@thomasfosterau/effect-jsonapi": ^0.29.1
   sqlite-vec: 0.1.9
   typescript: ^5.9.3
   "@changesets/cli": ^2.31.1

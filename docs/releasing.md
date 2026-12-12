@@ -1,6 +1,6 @@
 # Releasing
 
-Five packages are published to npm, always at the same version:
+Six packages are published to npm, always at the same version:
 
 | Package                                  | Directory              |
 | ---------------------------------------- | ---------------------- |
@@ -9,6 +9,7 @@ Five packages are published to npm, always at the same version:
 | `@thomasfosterau/effect-orm-sqlite`      | `packages/sqlite`      |
 | `@thomasfosterau/effect-orm-alchemy`     | `packages/alchemy`     |
 | `@thomasfosterau/effect-orm-planetscale` | `packages/planetscale` |
+| `@thomasfosterau/effect-orm-model`       | `packages/model`       |
 
 `@thomasfosterau/effect-orm-integration` is test-only and stays private.
 
@@ -18,7 +19,7 @@ Five packages are published to npm, always at the same version:
 
 ## Changesets
 
-Versions and changelogs come from [Changesets](https://github.com/changesets/changesets). The five packages are one **fixed** group (`.changeset/config.json`): every release bumps all of them to the same version, even a package with no changes of its own.
+Versions and changelogs come from [Changesets](https://github.com/changesets/changesets). The six packages are one **fixed** group (`.changeset/config.json`): every release bumps all of them to the same version, even a package with no changes of its own.
 
 A PR that changes a published package adds a changeset:
 
@@ -32,7 +33,7 @@ That writes `.changeset/<name>.md`; commit it with the PR. A PR with no user-fac
 
 The **Release** workflow (`.github/workflows/release.yml`) runs on every push to `trunk`:
 
-1. While changesets are pending, it opens or updates a **Version Packages** PR. That PR applies them: one new version for all five packages, and their `CHANGELOG.md`s.
+1. While changesets are pending, it opens or updates a **Version Packages** PR. That PR applies them: one new version for every package, and their `CHANGELOG.md`s.
 2. Merging that PR runs the workflow again. With nothing pending, it runs `pnpm run release` (`scripts/release.sh`): it builds, packs each package (pnpm replaces `workspace:` and `catalog:` with real versions and applies `publishConfig`), publishes each tarball with `npm publish`, skipping a version already on npm, and pushes a git tag and GitHub release per package.
 
 A prerelease version (`0.2.0-rc.1`, from `pnpm changeset pre enter rc`) is published under the `next` dist-tag, anything else under `latest`.
@@ -62,3 +63,7 @@ npm can only add a trusted publisher to a package that already exists, so the fi
 5. Merge the Version Packages PR. The workflow sees `0.1.0` already on npm, skips publishing, and tags the release.
 
 From then on, release only through the workflow.
+
+## Adding a package
+
+A new package joins `PACKAGES` in `scripts/release.sh`, the fixed group in `.changeset/config.json`, the root `tsconfig.build.json` and the table above, at the group's current version. Its first version needs the same hand publish as above (steps 3 and 4, for that package only): the workflow's publish fails for it until its trusted publisher exists.

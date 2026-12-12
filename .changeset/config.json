@@ -8,7 +8,8 @@
       "@thomasfosterau/effect-orm-pg",
       "@thomasfosterau/effect-orm-sqlite",
       "@thomasfosterau/effect-orm-alchemy",
-      "@thomasfosterau/effect-orm-planetscale"
+      "@thomasfosterau/effect-orm-planetscale",
+      "@thomasfosterau/effect-orm-model"
     ]
   ],
   "linked": [],

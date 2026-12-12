@@ -1309,11 +1309,13 @@ packages/alchemy  @thomasfosterau/effect-orm-alchemy: the EffectOrm.Schema resou
                   Postgres / D1 / LibSQL client bindings for Alchemy stacks
 packages/planetscale  @thomasfosterau/effect-orm-planetscale: PlanetScale Postgres credentials for declared
                   roles, branches, replica routing and query tags
+packages/model    @thomasfosterau/effect-orm-model: Schema annotations that derive columns and check constraints,
+                  JSON:API resource trees, sort and paging helpers
 packages/integration  one integration suite run against SQLite, PGlite and real Postgres;
                   bugs it found (now fixed) are in packages/integration/BUGS.md
 ```
 
-`pnpm run build` compiles the five library packages to `lib/`; [docs/releasing.md](docs/releasing.md) covers publishing them to npm.
+`pnpm run build` compiles the six library packages to `lib/`; [docs/releasing.md](docs/releasing.md) covers publishing them to npm.
 
 ## Design notes
 

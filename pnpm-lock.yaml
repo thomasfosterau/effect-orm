@@ -219,6 +219,12 @@ catalogs:
     '@electric-sql/pglite-postgis':
       specifier: ~0.2.17
       version: 0.2.17
+    '@thomasfosterau/effect-ext':
+      specifier: ^0.8.1
+      version: 0.8.1
+    '@thomasfosterau/effect-jsonapi':
+      specifier: ^0.29.1
+      version: 0.29.1
     '@types/node':
       specifier: ^22.20.7
       version: 22.20.7
@@ -340,6 +346,31 @@ importers:
       '@thomasfosterau/effect-orm-sqlite':
         specifier: workspace:*
         version: link:../sqlite
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.0
+
+  packages/model:
+    dependencies:
+      '@thomasfosterau/effect-ext':
+        specifier: 'catalog:'
+        version: 0.8.1(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.4.0))(effect@4.2.0)
+      '@thomasfosterau/effect-orm':
+        specifier: workspace:*
+        version: link:../core
+      '@thomasfosterau/effect-orm-pg':
+        specifier: workspace:*
+        version: link:../pg
+    devDependencies:
+      '@effect/sql-pglite':
+        specifier: 'catalog:'
+        version: 4.2.0(effect@4.2.0)
+      '@electric-sql/pglite':
+        specifier: 'catalog:'
+        version: 0.5.17
+      '@thomasfosterau/effect-jsonapi':
+        specifier: 'catalog:'
+        version: 0.29.1(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.4.0))(effect@4.2.0)
       effect:
         specifier: 'catalog:'
         version: 4.2.0
@@ -1397,6 +1428,26 @@ packages:
     engines: {node: '>=12', npm: '>=6'}
     peerDependencies:
       '@testing-library/dom': '>=7.21.4'
+
+  '@thomasfosterau/effect-ext@0.8.1':
+    resolution: {integrity: sha512-LY/PPugI560GKQasDc1mVh6QunJT2Nqnzj7co8AMIbnrvPKRUG+LaVysPNprkO9enx/TDk5BZLFPewQsaRS/Rw==}
+    engines: {node: '>=22'}
+    hasBin: true
+    peerDependencies:
+      '@effect/platform-node': ^4.0.0
+      '@thomasfosterau/effect-parse': ^0.4.1 || ^0.5.0 || ^0.6.0 || ^0.7.0
+      effect: ^4.2.0
+    peerDependenciesMeta:
+      '@effect/platform-node':
+        optional: true
+      '@thomasfosterau/effect-parse':
+        optional: true
+
+  '@thomasfosterau/effect-jsonapi@0.29.1':
+    resolution: {integrity: sha512-PY5wzgOSR1hhz0fonFiNufY8gkVOBEl3Kc0sTP+79Qr1MEHjlSMo4iVH+LpXBldoHtzu/akj2LJfI1FniAIWYA==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      effect: ^4.2.0
 
   '@tsrs/darwin-arm64@7.1.0-rc.1':
     resolution: {integrity: sha512-gJ/897Ua83wKmqt0Lw/z4H5rPG7UaxPUG5W8aeKj5cMjHZooBhCjF+16OxU8D+AdAsOOjeOpMZVTQF9PRfAMFA==}
@@ -3301,6 +3352,20 @@ snapshots:
   '@testing-library/user-event@14.6.13(@testing-library/dom@10.4.2)':
     dependencies:
       '@testing-library/dom': 10.4.2
+
+  '@thomasfosterau/effect-ext@0.8.1(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.4.0))(effect@4.2.0)':
+    dependencies:
+      effect: 4.2.0
+    optionalDependencies:
+      '@effect/platform-node': 4.2.0(effect@4.2.0)(redis@6.4.0)
+
+  '@thomasfosterau/effect-jsonapi@0.29.1(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.4.0))(effect@4.2.0)':
+    dependencies:
+      '@thomasfosterau/effect-ext': 0.8.1(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.4.0))(effect@4.2.0)
+      effect: 4.2.0
+    transitivePeerDependencies:
+      - '@effect/platform-node'
+      - '@thomasfosterau/effect-parse'
 
   '@tsrs/darwin-arm64@7.1.0-rc.1':
     optional: true
