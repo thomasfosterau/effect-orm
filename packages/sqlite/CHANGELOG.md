@@ -1,5 +1,13 @@
 # @thomasfosterau/effect-orm-sqlite
 
+## 0.2.0
+
+### Patch Changes
+
+- Updated dependencies [57a3c6a]
+- Updated dependencies [f957d22]
+  - @thomasfosterau/effect-orm@0.2.0
+
 ## 0.1.0
 
 ### Minor Changes
