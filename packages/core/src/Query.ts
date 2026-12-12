@@ -84,6 +84,7 @@ import {
   param,
   type Predicate,
   raw,
+  SqlBoolean,
   type Subquery,
   SubqueryTypeId,
   type SubqueryNode,
@@ -691,7 +692,9 @@ const renderWith = (c: Compiler, s: SelectState): string => {
         : m.cte.materialized
           ? "MATERIALIZED "
           : "NOT MATERIALIZED ";
-    const sql = `${c.quote(m.name)} AS ${materialized}(${c.node(m.cte.body)})`;
+    if (m.cte.clauses) postgresOnly(c, "SEARCH and CYCLE clauses");
+    const clauses = m.cte.clauses ? ` ${c.node(m.cte.clauses)}` : "";
+    const sql = `${c.quote(m.name)} AS ${materialized}(${c.node(m.cte.body)})${clauses}`;
     c.ctes.add(t);
     return sql;
   });
@@ -1801,6 +1804,52 @@ const setOperations = (self: () => Operand): SetOperations<any, any, any> => ({
 });
 
 /**
+ * The order `SEARCH` gives a recursive CTE's rows (Postgres): sort by it, as
+ * `orderBy(asc(cte.seq))`. Its value is a Postgres record or array of them.
+ */
+export type SearchOrder = unknown;
+/** The path `CYCLE ... USING path` records (Postgres): the rows visited, as an array of records. */
+export type CyclePath = unknown;
+
+/** Options of `Query.recursive`. */
+export type RecursiveOptions<
+  Row,
+  D extends string,
+  Seq extends string,
+  Mark extends string,
+  Path extends string,
+> = {
+  /** `UNION` instead of `UNION ALL`: drops repeated rows, and so stops on cycles. */
+  readonly distinct?: boolean;
+} & ("postgres" extends D
+  ? "sqlite" extends D
+    ? {}
+    : {
+        /**
+         * `SEARCH DEPTH|BREADTH FIRST BY cols SET seq` (Postgres): adds a
+         * column, `set`, to sort the rows by in that order.
+         */
+        readonly search?: {
+          readonly first: "depth" | "breadth";
+          readonly by: ReadonlyArray<keyof Row & string>;
+          readonly set: Seq & Fresh<Seq, Row>;
+        };
+        /**
+         * `CYCLE cols SET mark USING path` (Postgres): stops when a row's
+         * `by` columns repeat one on its path, and adds `set` (true on the
+         * row that closed a cycle) and `using` (the path).
+         */
+        readonly cycle?: {
+          readonly by: ReadonlyArray<keyof Row & string>;
+          readonly set: Mark & Fresh<Mark, Row>;
+          readonly using: Path & Fresh<Path, Row>;
+        };
+      }
+  : {});
+
+type Fresh<K extends string, Row> = K extends keyof Row ? `${K} is already a field` : unknown;
+
+/**
  * A recursive common table expression, `WITH RECURSIVE name AS (base UNION
  * ALL step)`: `step` reads the rows found so far through `self`, until it
  * returns none. Select from the result like any subquery; queries that read
@@ -1816,16 +1865,27 @@ const setOperations = (self: () => Operand): SetOperations<any, any, any> => ({
  *     )
  *     db.select().from(subtree)
  */
-export const recursive = <const A extends string, Q extends AnySetOperand, S extends AnySetOperand>(
+export const recursive = <
+  const A extends string,
+  Q extends AnySetOperand,
+  S extends AnySetOperand,
+  const Seq extends string = never,
+  const Mark extends string = never,
+  const Path extends string = never,
+>(
   name: A,
   base: Q,
   step: (
     self: Derived<A, OperandRow<Q>, never, OperandDialects<Q>>,
   ) => S & SameShape<OperandRow<Q>, OperandRow<S>>,
-  options?: { readonly distinct?: boolean },
+  options?: RecursiveOptions<NoInfer<OperandRow<Q>>, NoInfer<OperandDialects<Q>>, Seq, Mark, Path>,
 ): Derived<
   A,
-  OperandRow<Q>,
+  Simplify<
+    OperandRow<Q> & { readonly [K in Seq]: SearchOrder } & { readonly [K in Mark]: boolean } & {
+      readonly [K in Path]: CyclePath;
+    }
+  >,
   OperandOuter<Q> | Exclude<OperandOuter<S>, A>,
   OperandDialects<Q> | OperandDialects<S>
 > => {
@@ -1838,10 +1898,42 @@ export const recursive = <const A extends string, Q extends AnySetOperand, S ext
   });
   derivedConnections.set(self, start.conn);
   const combined = combine(first, options?.distinct ? "UNION" : "UNION ALL", step(self as any));
-  const table = Table.unsafeMakeDerived(name, start.plan.fieldSchemas, {
+  const { search, cycle } = (options ?? {}) as {
+    search?: { first: "depth" | "breadth"; by: ReadonlyArray<string>; set: string };
+    cycle?: { by: ReadonlyArray<string>; set: string; using: string };
+  };
+  const fields = { ...start.plan.fieldSchemas };
+  const columns = (keys: ReadonlyArray<string>) => {
+    if (keys.length === 0)
+      throw new Error(`Query.recursive("${name}"): SEARCH and CYCLE need columns`);
+    return keys.flatMap((k, i) => {
+      if (!(k in start.plan.fieldSchemas))
+        throw new Error(`Query.recursive("${name}"): ${k} is not one of its fields`);
+      return i === 0 ? [identifier(k)] : [", ", identifier(k)];
+    });
+  };
+  const fresh = (k: string) => {
+    if (k in fields) throw new Error(`Query.recursive("${name}"): ${k} is already a field`);
+    return identifier(k);
+  };
+  const parts: Array<Node | string> = [];
+  if (search) {
+    parts.push(`SEARCH ${search.first === "depth" ? "DEPTH" : "BREADTH"} FIRST BY `);
+    parts.push(...columns(search.by), " SET ", fresh(search.set));
+    fields[search.set] = Schema.Unknown;
+  }
+  if (cycle) {
+    if (parts.length) parts.push(" ");
+    parts.push("CYCLE ", ...columns(cycle.by), " SET ", fresh(cycle.set));
+    fields[cycle.set] = SqlBoolean;
+    parts.push(" USING ", fresh(cycle.using));
+    fields[cycle.using] = Schema.Unknown;
+  }
+  const clauses = parts.length ? raw(...parts) : undefined;
+  const table = Table.unsafeMakeDerived(name, fields, {
     sqlName: "",
     source: identifier(name),
-    cte: { body: compoundNode(combined["state"]), recursive: true },
+    cte: { body: compoundNode(combined["state"]), recursive: true, clauses },
   });
   derivedConnections.set(table, start.conn);
   return table as any;

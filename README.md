@@ -916,6 +916,8 @@ db.select()
   .where(inArray(files.folderId, db.select({ id: subtree.id }).from(subtree)));
 ```
 
+On Postgres, `Query.recursive` also takes `search: { first: "depth" | "breadth", by: [...], set: "seq" }` (`SEARCH ... FIRST BY ... SET seq`: sort by `seq` for that order) and `cycle: { by: [...], set: "looped", using: "path" }` (`CYCLE ... SET looped USING path`: stop when a row repeats one on its path). The columns they add are typed: `looped` is a boolean, while `seq` and `path` are Postgres records, there to sort by or pass along.
+
 `query.as(name, { materialized: true })` renders `AS MATERIALIZED` (compute it once) and `{ materialized: false }` renders `AS NOT MATERIALIZED` (let the planner inline it), on both dialects.
 
 On Postgres, a write with `returning` is a data-modifying CTE too: `.as(name)` gives a source typed like its returned rows, and a query that reads it puts the write in its `WITH`. The write runs once, whether or not the query reads every row. Put it in the top-level query (Postgres doesn't allow one in a subquery); `insert(...).select(query)` puts the query's `WITH` before `INSERT`. A query that reads one runs on the primary. `.as` on the write to a SQLite or portable table is a type error.
