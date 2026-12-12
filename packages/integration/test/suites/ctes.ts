@@ -3,7 +3,8 @@
  */
 import * as Effect from "effect/Effect";
 import { describe, expect, expectTypeOf } from "vite-plus/test";
-import { asc, count, eq, gt, inArray, lt, Query, sql } from "@thomasfosterau/effect-orm";
+import { asc, count, eq, gt, inArray, lt, Query, sql, upper } from "@thomasfosterau/effect-orm";
+import * as Pg from "@thomasfosterau/effect-orm-pg";
 import { SqlInt } from "@thomasfosterau/effect-orm/Expr";
 import type { Harness } from "../harness.ts";
 import { fixture } from "../schema.ts";
@@ -139,5 +140,83 @@ export const ctes = (h: Harness) => {
         expect(rows).toEqual([{ name: "Ada" }, { name: "Bob" }]);
       }),
     );
+
+    seeded("a CTE can be AS MATERIALIZED or AS NOT MATERIALIZED", (db, s) =>
+      Effect.gen(function* () {
+        const once = db
+          .select({ id: s.posts.id })
+          .from(s.posts)
+          .where(gt(s.posts.views, 20))
+          .as("once", { materialized: true });
+        const inlined = db
+          .select({ id: s.posts.id })
+          .from(s.posts)
+          .where(eq(s.posts.status, "published"))
+          .as("inlined", { materialized: false });
+        const q = db
+          .with(once, inlined)
+          .select({ n: count() })
+          .from(once)
+          .innerJoin(inlined, eq(inlined.id, once.id));
+        const { sql: text } = q.toSQL();
+        expect(text).toContain(`"once" AS MATERIALIZED (SELECT `);
+        expect(text).toContain(`"inlined" AS NOT MATERIALIZED (SELECT `);
+        // Effect and SQL: over 20 views and published.
+        expect(yield* q).toEqual([{ n: 2 }]);
+      }),
+    );
+
+    if (h.dialect.name === "postgres") {
+      seeded("a data-modifying CTE moves rows in one statement (Postgres)", (db, s) =>
+        Effect.gen(function* () {
+          const posts = Pg.Table.of(s.posts);
+          const samples = Pg.Table.of(s.samples);
+          const moved = db
+            .deleteFrom(posts)
+            .where(eq(posts.status, "draft"))
+            .returning({ text: posts.title, int: posts.views })
+            .as("moved");
+          const insert = db.insert(samples).select(db.select().from(moved));
+          const { sql: text } = insert.toSQL();
+          expect(text.startsWith(`WITH "moved" AS (DELETE FROM "posts"`)).toBe(true);
+          expect(text).toContain(`RETURNING`);
+          expect(text).toContain(`) INSERT INTO "samples"`);
+          yield* insert;
+          const left = yield* db
+            .select({ title: posts.title })
+            .from(posts)
+            .orderBy(asc(posts.title));
+          expect(left.map((r) => r.title)).toEqual(["Effect", "Hello world", "SQL"]);
+          const archived = yield* db
+            .select({ text: samples.text, int: samples.int })
+            .from(samples)
+            .orderBy(asc(samples.text));
+          expect(archived).toEqual([
+            { text: "Drizzle", int: 10 },
+            { text: "Prisma", int: 50 },
+          ]);
+        }),
+      );
+
+      seeded("a select reads the rows a data-modifying CTE returns (Postgres)", (db, s) =>
+        Effect.gen(function* () {
+          const users = Pg.Table.of(s.users);
+          const renamed = db
+            .update(users)
+            .set({ name: upper(users.name) })
+            .where(lt(users.id, 3))
+            .returning({ id: users.id, name: users.name })
+            .as("renamed");
+          const rows = yield* db
+            .select({ name: renamed.name })
+            .from(renamed)
+            .orderBy(asc(renamed.name));
+          expectTypeOf(rows).toEqualTypeOf<ReadonlyArray<{ readonly name: string }>>();
+          expect(rows).toEqual([{ name: "ADA" }, { name: "BOB" }]);
+          const after = yield* db.select({ name: users.name }).from(users).orderBy(asc(users.id));
+          expect(after.map((r) => r.name)).toEqual(["ADA", "BOB", "Cy", "Dee"]);
+        }),
+      );
+    }
   });
 };

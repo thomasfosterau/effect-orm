@@ -89,7 +89,16 @@ export interface TableMeta<Name extends string, Cols, SqlName extends string = N
    * For a subquery source: its query, for `WITH name AS (query)` when the
    * source is a common table expression (`db.with(source)`).
    */
-  readonly cte?: { readonly body: Node; readonly recursive: boolean } | undefined;
+  readonly cte?:
+    | {
+        readonly body: Node;
+        readonly recursive: boolean;
+        /** `AS MATERIALIZED` (true) or `AS NOT MATERIALIZED` (false); unset lets the planner choose. */
+        readonly materialized?: boolean | undefined;
+        /** For a data-modifying CTE, the table it writes (qualified name). */
+        readonly writes?: string | undefined;
+      }
+    | undefined;
   /** Table-level constraints, built on first use (see `Constraint`). */
   readonly constraints?: (() => ReadonlyArray<AnyConstraint>) | undefined;
   /** Schema objects the table needs beyond its columns' (see `requires`). */
@@ -680,7 +689,12 @@ export const unsafeMakeDerived = (
   options: {
     readonly sqlName: string;
     readonly source?: Node;
-    readonly cte?: { readonly body: Node; readonly recursive: boolean };
+    readonly cte?: {
+      readonly body: Node;
+      readonly recursive: boolean;
+      readonly materialized?: boolean | undefined;
+      readonly writes?: string | undefined;
+    };
     readonly namespace?: string | undefined;
   } = { sqlName: name },
 ): AnyTable => {
