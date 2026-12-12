@@ -12,6 +12,7 @@ import { postgresFunctions } from "./suites/pg-functions.ts";
 import { postgresColumns } from "./suites/pg-columns.ts";
 import { postgresArrays } from "./suites/pg-arrays.ts";
 import { postgresRanges } from "./suites/pg-ranges.ts";
+import { postgresSequences } from "./suites/pg-sequences.ts";
 import { postgresExtensions } from "./suites/pg-extensions.ts";
 import { postgresOpsExtensions } from "./suites/pg-ops-extensions.ts";
 import { postgresPostgis } from "./suites/pg-postgis.ts";
@@ -24,6 +25,7 @@ describe.skipIf(!h.available)(h.name, () => {
   postgresColumns(h);
   postgresArrays(h);
   postgresRanges(h);
+  postgresSequences(h);
   postgresFunctions(h);
   postgresJson(h);
   postgresSearch(h);

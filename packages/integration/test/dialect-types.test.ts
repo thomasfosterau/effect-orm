@@ -230,4 +230,23 @@ export const dialectTypeTests = () => {
     expectTypeOf<Row["host"]>().toEqualTypeOf<string>();
     expectTypeOf<Table.Dialects<typeof kinds>>().toEqualTypeOf<"postgres">();
   });
+
+  check("Identity columns and sequences are Postgres only", () => {
+    const seq = Pg.Sequence.make("n");
+    const ids = Table.make("ids", {
+      always: custom("integer", Schema.Number).identity({ always: true }),
+      byDefault: custom("integer", Schema.Number).identity({ start: 10 }),
+      next: custom("bigint", Schema.BigInt).defaultSql(Pg.Sequence.nextvalDefault(seq)),
+      name: custom("text", Schema.String),
+    });
+    expectTypeOf<Table.Dialects<typeof ids>>().toEqualTypeOf<"postgres">();
+    // GENERATED ALWAYS is never written; BY DEFAULT and the sequence default are optional.
+    expectTypeOf<keyof Table.Insert<typeof ids>>().toEqualTypeOf<"byDefault" | "next" | "name">();
+    expectTypeOf<Table.Insert<typeof ids>["byDefault"]>().toEqualTypeOf<number | undefined>();
+    const q = lite.select({ n: Pg.Postgres.nextval(seq) }).from(liteDocs);
+    expectTypeOf<Run<typeof q>>().toEqualTypeOf<TableNotInQuery<PostgresOnly>>();
+    // An identity marks a SQLite column Postgres too.
+    const mixed = Table.make("t", { id: Sqlite.Column.integer().identity() });
+    expectTypeOf<Table.Dialects<typeof mixed>>().toEqualTypeOf<"sqlite" | "postgres">();
+  });
 };

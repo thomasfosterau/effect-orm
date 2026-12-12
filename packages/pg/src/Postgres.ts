@@ -17,6 +17,7 @@ import {
   type AggregateOrder,
   aggregateOrder,
   type AnyCodec,
+  BigIntFromInt,
   type Expr,
   type FilterableAggregate,
   filterableAggregate,
@@ -41,6 +42,7 @@ import {
 import type { Arg, Nullable } from "@thomasfosterau/effect-orm/Functions";
 import { Table } from "@thomasfosterau/effect-orm";
 import * as Range from "./Range.ts";
+import * as Sequence from "./Sequence.ts";
 import {
   type Derived,
   type GroupingSet,
@@ -1234,3 +1236,44 @@ export const range = <
     Range.rangeCodec(type),
   );
 };
+
+// ---------------------------------------------------------------------------
+// Sequences
+// ---------------------------------------------------------------------------
+
+/** int8 as `bigint`, whether the driver gives a string, a number or a bigint. */
+const Int8: AnyCodec = Schema.Union([Schema.BigInt, Schema.BigIntFromString, BigIntFromInt]);
+
+const sequenceCall = (name: string, sequence: Sequence.Sequence, ...rest: ReadonlyArray<Node>) =>
+  call(name, [raw(Sequence.regclass(sequence)), ...rest]);
+
+/** `nextval('sequence')`: advances the sequence and returns its new value. */
+export const nextval = (sequence: Sequence.Sequence): Result<bigint, never> =>
+  make(sequenceCall("nextval", sequence), Int8);
+
+/** `currval('sequence')`: the value `nextval` last gave in this session (an error before one). */
+export const currval = (sequence: Sequence.Sequence): Result<bigint, never> =>
+  make(sequenceCall("currval", sequence), Int8);
+
+/** `lastval()`: the value `nextval` last gave in this session, of any sequence. */
+export const lastval = (): Result<bigint, never> => make(raw("lastval()"), Int8);
+
+/**
+ * `setval('sequence', value, isCalled)`: sets the sequence's value and
+ * returns it. With `isCalled: false`, the next `nextval` returns `value`
+ * itself; by default it returns the value after.
+ */
+export const setval = <L extends string = never>(
+  sequence: Sequence.Sequence,
+  value: number | bigint | Expr<number | bigint, L>,
+  isCalled?: boolean,
+): Result<bigint, L> =>
+  make(
+    sequenceCall(
+      "setval",
+      sequence,
+      isExpr(value) ? value.node : raw("CAST(", param(String(value), Schema.String), " AS bigint)"),
+      ...(isCalled === undefined ? [] : [raw(isCalled ? "true" : "false")]),
+    ),
+    Int8,
+  );
