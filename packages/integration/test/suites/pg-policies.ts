@@ -87,6 +87,7 @@ export const postgresPolicies = (h: Harness) => {
       Effect.gen(function* () {
         const plan = yield* h.migrator.apply(app);
         expect(plan.statements).toContain(`ALTER TABLE "notes" ENABLE ROW LEVEL SECURITY`);
+        expect(plan.statements).toContain(`ALTER TABLE "notes" FORCE ROW LEVEL SECURITY`);
         expect(plan.statements).toContain(
           `CREATE POLICY "own_notes" ON "notes" AS PERMISSIVE FOR ALL TO "rls_author" USING ("notes"."owner" = current_setting('app.user', true)) WITH CHECK ("notes"."owner" = current_setting('app.user', true))`,
         );
@@ -97,7 +98,7 @@ export const postgresPolicies = (h: Harness) => {
             body: Column.text(),
             stars: Column.integer().default(0),
           }),
-          { force: true },
+          { force: false },
         );
         const v2 = Database.make("pgpolicies", {
           notes: notes2,
@@ -120,7 +121,7 @@ export const postgresPolicies = (h: Harness) => {
         const plan2 = yield* h.migrator.apply(v2);
         expect(plan2.statements).toEqual([
           `DROP POLICY IF EXISTS "starred_notes" ON "notes"`,
-          `ALTER TABLE "notes" FORCE ROW LEVEL SECURITY`,
+          `ALTER TABLE "notes" NO FORCE ROW LEVEL SECURITY`,
           `ALTER POLICY "own_notes" ON "notes" WITH CHECK ("notes"."owner" = current_user)`,
           `CREATE POLICY "starred_notes" ON "notes" AS RESTRICTIVE FOR SELECT TO "rls_author" USING ("notes"."stars" > 0)`,
         ]);
@@ -138,7 +139,6 @@ export const postgresPolicies = (h: Harness) => {
         expect(plan3.statements).toEqual(
           expect.arrayContaining([
             `DROP POLICY IF EXISTS "own_notes" ON "notes"`,
-            `ALTER TABLE "notes" NO FORCE ROW LEVEL SECURITY`,
             `ALTER TABLE "notes" DISABLE ROW LEVEL SECURITY`,
           ]),
         );

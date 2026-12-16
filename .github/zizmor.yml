@@ -1,0 +1,11 @@
+# Run with `uvx zizmor --offline .github`.
+rules:
+  dependabot-cooldown:
+    config:
+      # Matches Dependabot's cooldown.
+      days: 1
+  # Every action is pinned to a full commit SHA, with its version in a comment.
+  unpinned-uses:
+    config:
+      policies:
+        "*": hash-pin

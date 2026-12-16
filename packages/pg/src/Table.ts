@@ -113,8 +113,12 @@ export interface RowLevelSecurity {
 /**
  * Turn on row-level security (`ALTER TABLE ... ENABLE ROW LEVEL SECURITY`):
  * only rows a policy (`Policy.make`) allows are visible and writable, except
- * to the table's owner and superusers. `force: true` holds the owner to the
- * policies too. With no policies, nothing is.
+ * to superusers and roles with `BYPASSRLS`. With no policies, nothing is.
+ *
+ * The table's owner is held to the policies too (`FORCE ROW LEVEL
+ * SECURITY`), since the migrator and often the application connect as the
+ * owner. `force: false` lets the owner bypass them, as Postgres does by
+ * default.
  *
  *     const posts = Table.rowLevelSecurity(Table.make("posts", { ... }))
  */
@@ -123,7 +127,7 @@ export const rowLevelSecurity = <T extends Table.AnyTable>(
   options?: { readonly force?: boolean | undefined },
 ): T => {
   const m = Table.meta(table);
-  const rls: RowLevelSecurity = { force: options?.force === true };
+  const rls: RowLevelSecurity = { force: options?.force !== false };
   return {
     ...table,
     [Table.TableTypeId]: { ...m, options: { ...m.options, rowLevelSecurity: rls } },

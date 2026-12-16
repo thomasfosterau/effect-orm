@@ -43,7 +43,19 @@ export type TableRef = Table.AnyTable | string;
 /** An index, by name. */
 export type IndexRef = { readonly name: string } | string;
 
-const hint = (text: string): Hint => ({ [TypeId]: TypeId, text });
+/**
+ * Hints live inside a comment, where quoting protects nothing: text that
+ * could open or close a comment (Postgres comments nest) is refused rather
+ * than stripped, since stripping can itself form a delimiter.
+ */
+const checked = (text: string): string => {
+  if (text.includes("*/") || text.includes("/*")) {
+    throw new Error(`PgHintPlan: a hint can't contain "/*" or "*/": ${JSON.stringify(text)}`);
+  }
+  return text;
+};
+
+const hint = (text: string): Hint => ({ [TypeId]: TypeId, text: checked(text) });
 
 /** Hint identifiers are quoted when they hold anything but plain characters. */
 const ident = (name: string) =>
@@ -152,15 +164,23 @@ export const parallel = (
   strength: "soft" | "hard" = "soft",
 ): Hint => hint(`Parallel(${tableName(table)} ${Number(workers)} ${strength})`);
 
-/** `Set(name value)`: a planner setting while planning this statement. */
-export const set = (name: string, value: string | number | boolean): Hint =>
-  hint(
-    `Set(${ident(name)} ${typeof value === "boolean" ? (value ? "on" : "off") : ident(String(value))})`,
-  );
+const settingValue = /^[A-Za-z0-9_.-]+$/;
+
+/**
+ * `Set(name value)`: a planner setting while planning this statement. A
+ * string value is a plain word (`64MB`, `off`, `0.5`); anything else throws.
+ */
+export const set = (name: string, value: string | number | boolean): Hint => {
+  const v = typeof value === "boolean" ? (value ? "on" : "off") : String(value);
+  if (!settingValue.test(v)) {
+    throw new Error(`PgHintPlan.set: ${JSON.stringify(v)} is not a plain setting value`);
+  }
+  return hint(`Set(${ident(name)} ${v})`);
+};
 
 /** The hint comment for `hints`: `/*+ SeqScan(a) NestLoop(a b) *\/`. Empty for none. */
 export const comment = (hints: ReadonlyArray<Hint>): string =>
-  hints.length === 0 ? "" : `/*+ ${hints.map((h) => h.text.replace(/\*\//g, "")).join(" ")} */`;
+  hints.length === 0 ? "" : `/*+ ${hints.map((h) => checked(h.text)).join(" ")} */`;
 
 /** Put `hints` in front of every statement `effect` runs. */
 export const hinted =

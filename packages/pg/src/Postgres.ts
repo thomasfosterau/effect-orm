@@ -9,6 +9,9 @@
  *       .groupBy(Postgres.dateTrunc("day", events.at))
  */
 import type * as DateTime from "effect/DateTime";
+import type * as Effect from "effect/Effect";
+import type * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
 import * as Schema from "effect/Schema";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import {
@@ -43,6 +46,7 @@ import type { Arg, Nullable } from "@thomasfosterau/effect-orm/Functions";
 import { Table } from "@thomasfosterau/effect-orm";
 import * as Range from "./Range.ts";
 import * as Sequence from "./Sequence.ts";
+import { withLocalSettings } from "./internal/settings.ts";
 import {
   type Derived,
   type GroupingSet,
@@ -1295,22 +1299,41 @@ export const currentSetting = (name: string, missingOk = true): Result<string | 
   );
 
 /**
- * `set_config(name, value, is_local)`: sets a parameter and returns it. With
- * `local: true` it lasts until the end of the transaction (like `SET LOCAL`).
+ * `set_config(name, value, is_local)`: sets a parameter and returns it. It
+ * lasts until the end of the transaction (like `SET LOCAL`); `session: true`
+ * keeps it for the rest of the session instead, which on a pooled
+ * connection outlives the request that set it. For the identity row-level
+ * security policies read, use `withSettings`.
  */
 export const setConfig = <L extends string = never>(
   name: string,
   value: string | Expr<string, L>,
-  options?: { readonly local?: boolean },
+  options?: { readonly session?: boolean },
 ): Result<string, L> =>
   make(
     call("set_config", [
       param(name, Schema.String),
       isExpr(value) ? value.node : param(value, Schema.String),
-      raw(options?.local ? "true" : "false"),
+      raw(options?.session === true ? "false" : "true"),
     ]),
     Schema.String,
   );
+
+/**
+ * Run `effect` in a transaction with configuration parameters set for that
+ * transaction only (`set_config(name, value, true)`, as `SET LOCAL`): the
+ * way to tell row-level security policies who is asking.
+ *
+ *     Postgres.withSettings(db.select().from(notes), { "app.user": userId })
+ *
+ * Inside `db.transaction` it joins that transaction, and the settings last
+ * until it ends.
+ */
+export const withSettings = <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+  settings: Readonly<Record<string, string>>,
+): Effect.Effect<A, E | SqlError, R | SqlClient.SqlClient> =>
+  withLocalSettings(effect, Object.entries(settings));
 
 /** `current_user`: the role the query runs as (after `SET ROLE`). */
 export const currentUser = (): Result<string, never> => make(raw("current_user"), Schema.String);
