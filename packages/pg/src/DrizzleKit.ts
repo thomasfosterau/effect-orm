@@ -372,7 +372,10 @@ export const normalizeDefault = (sql: string): string => {
   let s = sql.trim();
   while (s.startsWith("(") && s.endsWith(")") && balanced(s.slice(1, -1)))
     s = s.slice(1, -1).trim();
-  s = s.replace(/::[a-z_][a-z0-9_ ]*(\(\d+(,\s*\d+)?\))?(\[\])*$/i, "");
+  s = s.replace(
+    /::(?:"?[a-z_][a-z0-9_]*"?\.)?"?[a-z_][a-z0-9_ ]*"?(\(\d+(,\s*\d+)?\))?(\[\])*$/i,
+    "",
+  );
   if (/^(true|false|null)$/i.test(s)) return s.toLowerCase();
   if (/^-?\d+(\.\d+)?$/.test(s)) return String(Number(s));
   if (/^'-?\d+(\.\d+)?'$/.test(s)) return String(Number(s.slice(1, -1)));
@@ -397,7 +400,12 @@ const balanced = (s: string) => {
 };
 
 /** For SQL whose spelling can differ while meaning the same: index expressions, WHERE. */
-const loose = (sql: string) => sql.replace(/[\s"()]/g, "").toLowerCase();
+const loose = (sql: string) =>
+  sql
+    // Postgres casts a literal to the column's type when it stores the expression.
+    .replace(/('(?:[^']|'')*')::(?:"?[a-z_][a-z0-9_]*"?\.)?"?[a-z_][a-z0-9_]*"?(\[\])*/gi, "$1")
+    .replace(/[\s"()]/g, "")
+    .toLowerCase();
 
 interface Facts {
   readonly tables: Map<string, Map<string, string>>;
@@ -414,6 +422,8 @@ interface Facts {
   readonly checks: Set<string>;
   /** Generated columns, whose expressions are not compared. */
   readonly generated: Set<string>;
+  /** Names of declared raw objects, which may create a constraint or index of that name. */
+  readonly raw: Set<string>;
 }
 
 const emptyFacts = (): Facts => ({
@@ -427,6 +437,7 @@ const emptyFacts = (): Facts => ({
   extensions: new Map(),
   checks: new Set(),
   generated: new Set(),
+  raw: new Set(),
 });
 
 /** A name as the comparison spells it: `name` in `public`, `schema.name` elsewhere. */
@@ -636,6 +647,7 @@ const declaredFacts = (snapshot: Snapshot.Snapshot, unchecked: Array<string>): F
         break;
       }
       default:
+        if (o.kind === "raw") f.raw.add(o.name);
         unchecked.push(`${o.kind} ${name}: drizzle-kit does not track it, so check it exists`);
     }
   }
@@ -795,11 +807,25 @@ export const compare = (declared: Snapshot.Snapshot, state: State): Comparison =
     else compareMaps(`column ${name}.`, dc, sc, differences);
     if (!sc || !dc) oneSided.add(name);
   }
-  compareMaps("", d.constraints, s.constraints, differences, (k) =>
-    oneSided.has(d.constraintTables.get(k) ?? s.constraintTables.get(k) ?? ""),
+  // A raw object's own constraint or index is in the database but not declared.
+  const ownedByRaw = (name: string) => d.raw.has(name.slice(name.lastIndexOf(".") + 1));
+  compareMaps(
+    "",
+    d.constraints,
+    s.constraints,
+    differences,
+    (k) =>
+      oneSided.has(d.constraintTables.get(k) ?? s.constraintTables.get(k) ?? "") ||
+      (!d.constraints.has(k) && ownedByRaw(/^check (\S+) on /.exec(k)?.[1] ?? "")),
   );
-  compareMaps("index ", d.indexes, s.indexes, differences, (_, v) =>
-    oneSided.has(/^(?:unique )?on (\S+)/.exec(v)?.[1] ?? ""),
+  compareMaps(
+    "index ",
+    d.indexes,
+    s.indexes,
+    differences,
+    (k, v) =>
+      oneSided.has(/^(?:unique )?on (\S+)/.exec(v)?.[1] ?? "") ||
+      (!d.indexes.has(k) && ownedByRaw(k)),
   );
   compareMaps("enum ", d.enums, s.enums, differences);
   compareMaps("view ", d.views, s.views, differences);
