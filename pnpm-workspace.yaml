@@ -22,7 +22,7 @@ catalog:
   effect: ^4.2.1
   sqlite-vec: 0.1.9
   typescript: ^5.9.3
-  "@changesets/cli": ^2.31.1
+  "@changesets/cli": ^3.0.3
   vite-plus: ^1.10.0
   # Must match the Vitest that vite-plus bundles exactly.
   "@vitest/coverage-v8": 5.1.2
