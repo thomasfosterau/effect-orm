@@ -76,7 +76,7 @@ import {
 
 export type { Batchable } from "./Connection.ts";
 export { type TransactionOptions, TransactionOptionsError } from "./Dialect.ts";
-import type { AnyExpr, ExprTables } from "./Expr.ts";
+import { type AnyExpr, count, type Expr, type ExprTables } from "./Expr.ts";
 import {
   type CteSource,
   type UniqueCtes,
@@ -134,6 +134,18 @@ export interface Builders<Dbs extends Database.AnyDatabase> {
   mergeInto<T extends Table.AnyTable>(
     table: T & Database.Writable<T, Dbs> & MergeTarget<T>,
   ): MergeBuilder<T>;
+
+  /**
+   * How many rows of `table` match `where` (all of them without one):
+   * `SELECT count(*) FROM table WHERE ...`. As an expression inside another
+   * query, `countOf`.
+   *
+   *     const n = yield* db.count(posts, eq(posts.authorId, 1))
+   */
+  count<T extends Table.AnyTable>(
+    table: T & Database.Routable<T, Dbs>,
+    where?: Expr<boolean | null, Table.Scope<T>>,
+  ): Effect.Effect<number, QueryError>;
 
   /**
    * Common table expressions: the select names each subquery
@@ -345,6 +357,13 @@ const builders = (
     update: (table: Table.AnyTable) => new UpdateBuilder(route(table), table),
     deleteFrom: (table: Table.AnyTable) => new DeleteBuilder(route(table), table),
     mergeInto: (table: Table.AnyTable) => new MergeBuilder(route(table), table),
+    count: (table: Table.AnyTable, where?: AnyExpr) => {
+      const q = new SelectBuilder(route, { n: count() }, false, ctes).from(table as any) as any;
+      return Effect.map(
+        (where === undefined ? q : q.where(where)).asEffect(),
+        (rows: ReadonlyArray<{ n: number }>) => rows[0]?.n ?? 0,
+      );
+    },
   }) as any;
 
 /** Fallback `Reactivity` services, one per primary, for clients built without one. */

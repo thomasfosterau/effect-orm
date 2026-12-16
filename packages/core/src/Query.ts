@@ -76,7 +76,9 @@ import {
   type Expr,
   type ExprTables,
   bindTo,
+  count,
   identifier,
+  type ExprTypeId,
   isExpr,
   make as makeExpr,
   type Node,
@@ -85,7 +87,9 @@ import {
   variant,
   type Predicate,
   raw,
+  scalar,
   SqlBoolean,
+  SqlNumber,
   type Subquery,
   SubqueryTypeId,
   type SubqueryNode,
@@ -103,13 +107,27 @@ type Simplify<A> = { [K in keyof A]: A[K] } & {};
 // Selections
 // ---------------------------------------------------------------------------
 
-/** A selection field is an expression, or a whole table (nested object). */
-export type SelectionField = AnyExpr | Table.AnyTable;
+/**
+ * A selection field: an expression, a whole table, or an object of fields,
+ * which the row nests (`{ author: { id: users.id, name: users.name } }`).
+ * A nested object is always an object: on an outer join its fields are
+ * nullable, as they would be at the top level.
+ */
+export type SelectionField = AnyExpr | Table.AnyTable | NestedSelection;
+export interface NestedSelection {
+  readonly [key: string]: SelectionField;
+}
 export type Selection = Record<string, SelectionField>;
 
 type TablesMap = Record<string, Table.AnyTable>;
 
-type FieldTables<F> = F extends Table.AnyTable ? Table.Name<F> : ExprTables<F>;
+type FieldTables<F> = F extends { readonly [ExprTypeId]: any }
+  ? ExprTables<F>
+  : F extends Table.AnyTable
+    ? Table.Name<F>
+    : F extends NestedSelection
+      ? SelectionTables<F>
+      : never;
 type SelectionTables<S> = { [K in keyof S]: FieldTables<S[K]> }[keyof S];
 
 type FieldResult<F, Nullable extends string> = F extends Table.AnyTable
@@ -122,7 +140,9 @@ type FieldResult<F, Nullable extends string> = F extends Table.AnyTable
       ? [Extract<Tb, Nullable>] extends [never]
         ? T
         : T | null
-      : never;
+      : F extends NestedSelection
+        ? SelectionResult<F, Nullable>
+        : never;
 
 export type SelectionResult<S, Nullable extends string> = Simplify<{
   readonly [K in keyof S]: FieldResult<S[K], Nullable>;
@@ -265,6 +285,14 @@ interface Plan {
   readonly schema: AnyCodec;
 }
 
+/** A nested object of fields (not an expression, and not a table). */
+const isNested = (field: SelectionField): field is NestedSelection =>
+  !Table.isTable(field) && !isExpr(field);
+
+/** Only expressions: no whole tables and no nested objects. */
+export const isFlatSelection = (selection: Selection): boolean =>
+  Object.values(selection).every((f) => !Table.isTable(f) && !isNested(f));
+
 const planSelection = (
   selection: Selection,
   nullable: ReadonlySet<string>,
@@ -275,52 +303,72 @@ const planSelection = (
   aliasFor?: (path: ReadonlyArray<string>) => string,
 ): Plan => {
   const fields: Array<{ alias: string; node: Node }> = [];
-  const shapers: Array<(raw: Record<string, unknown>, out: Record<string, unknown>) => void> = [];
-  const schemaFields: Record<string, Schema.Top> = {};
   const nextAlias = () => `c${fields.length}`;
 
-  for (const [key, field] of Object.entries(selection)) {
-    if (Table.isTable(field)) {
-      const m = Table.meta(field);
-      const cols = Object.values(m.columns).map((c) => {
-        const alias = aliasFor ? aliasFor([key, c.key]) : nextAlias();
-        fields.push({ alias, node: c.selectNode ?? c.node });
-        return { key: c.key, alias };
-      });
-      const isNullable = nullable.has(m.name);
-      shapers.push((raw, out) => {
-        if (isNullable && cols.every((c) => raw[c.alias] === null)) {
-          out[key] = null;
-          return;
-        }
-        const obj: Record<string, unknown> = {};
-        for (const c of cols) obj[c.key] = raw[c.alias];
-        out[key] = obj;
-      });
-      const s = Table.selectSchema(field);
-      schemaFields[key] = isNullable ? Schema.NullOr(s) : s;
-    } else {
-      const alias = aliasFor ? aliasFor([key]) : nextAlias();
-      fields.push({ alias, node: field.selectNode ?? field.node });
-      shapers.push((raw, out) => {
-        out[key] = raw[alias];
-      });
-      const isNullable =
-        field.propagatesNull && [...tablesOf(field.node)].some((t) => nullable.has(t));
-      schemaFields[key] = isNullable ? Schema.NullOr(field.schema) : field.schema;
+  /** Plans one level: its row shaper, schema fields, and the aliases it reads. */
+  const level = (
+    sel: Selection,
+    path: ReadonlyArray<string>,
+  ): {
+    shape: (raw: Record<string, unknown>) => Record<string, unknown>;
+    schema: Record<string, Schema.Top>;
+  } => {
+    const shapers: Array<(raw: Record<string, unknown>, out: Record<string, unknown>) => void> = [];
+    const schemaFields: Record<string, Schema.Top> = {};
+    for (const [key, field] of Object.entries(sel)) {
+      if (Table.isTable(field)) {
+        const m = Table.meta(field);
+        const cols = Object.values(m.columns).map((c) => {
+          const alias = aliasFor ? aliasFor([...path, key, c.key]) : nextAlias();
+          fields.push({ alias, node: c.selectNode ?? c.node });
+          return { key: c.key, alias };
+        });
+        const isNullable = nullable.has(m.name);
+        shapers.push((raw, out) => {
+          if (isNullable && cols.every((c) => raw[c.alias] === null)) {
+            out[key] = null;
+            return;
+          }
+          const obj: Record<string, unknown> = {};
+          for (const c of cols) obj[c.key] = raw[c.alias];
+          out[key] = obj;
+        });
+        const s = Table.selectSchema(field);
+        schemaFields[key] = isNullable ? Schema.NullOr(s) : s;
+      } else if (isNested(field)) {
+        // Always an object: its fields are nullable as they would be at the top.
+        const inner = level(field, [...path, key]);
+        shapers.push((raw, out) => {
+          out[key] = inner.shape(raw);
+        });
+        schemaFields[key] = Schema.Struct(inner.schema);
+      } else {
+        const alias = aliasFor ? aliasFor([...path, key]) : nextAlias();
+        fields.push({ alias, node: field.selectNode ?? field.node });
+        shapers.push((raw, out) => {
+          out[key] = raw[alias];
+        });
+        const isNullable =
+          field.propagatesNull && [...tablesOf(field.node)].some((t) => nullable.has(t));
+        schemaFields[key] = isNullable ? Schema.NullOr(field.schema) : field.schema;
+      }
     }
-  }
-
-  return {
-    fields,
-    fieldSchemas: schemaFields as Record<string, AnyCodec>,
-    schema: Schema.Struct(schemaFields) as unknown as AnyCodec,
-    prepare: (rows) =>
-      rows.map((raw) => {
+    return {
+      shape: (raw) => {
         const out: Record<string, unknown> = {};
         for (const shape of shapers) shape(raw, out);
         return out;
-      }),
+      },
+      schema: schemaFields,
+    };
+  };
+
+  const top = level(selection, []);
+  return {
+    fields,
+    fieldSchemas: top.schema as Record<string, AnyCodec>,
+    schema: Schema.Struct(top.schema) as unknown as AnyCodec,
+    prepare: (rows) => rows.map(top.shape),
   };
 };
 
@@ -872,8 +920,9 @@ const readsOf = (
     ...s.joins.flatMap((j) => (j.on ? [j.on] : [])),
     ...(Array.isArray(s.distinct) ? s.distinct : []),
   ];
-  for (const field of Object.values(effectiveSelection(s)))
-    if (!Table.isTable(field)) nodes.push(field.selectNode ?? field.node);
+  const exprs = (sel: Selection): ReadonlyArray<AnyExpr> =>
+    Object.values(sel).flatMap((f) => (Table.isTable(f) ? [] : isNested(f) ? exprs(f) : [f]));
+  for (const field of exprs(effectiveSelection(s))) nodes.push(field.selectNode ?? field.node);
   for (const n of nodes) walk(n, acc);
   return [...acc];
 };
@@ -905,7 +954,7 @@ const outerJoined = (s: SelectState): Set<string> => {
 /** A flat selection, its columns named by their keys (for views and subqueries in FROM). */
 const planFlat = (s: SelectState, what: string): Plan => {
   const selection = s.selection;
-  if (!selection || Object.values(selection).some(Table.isTable)) {
+  if (!selection || !isFlatSelection(selection)) {
     throw new Error(`${what} needs a flat selection: select({ a: t.a, ... })`);
   }
   return planSelection(selection, outerJoined(s), ([key]) => key!);
@@ -1356,7 +1405,7 @@ export class SelectQuery<
     FreeTables<Sel, InScope<TM>, Outer>
   >[SubqueryTypeId] {
     const plan = planSelect(this.state);
-    const flat = !Object.values(effectiveSelection(this.state)).some(Table.isTable);
+    const flat = isFlatSelection(effectiveSelection(this.state));
     return {
       node: subqueryNode(this.state, plan),
       // A whole table is several columns, whatever its key count.
@@ -1744,7 +1793,7 @@ interface CompoundState {
 /** A select's flat selection, planned with its fields in `keys` order (SQL matches columns by position). */
 const planOrdered = (s: SelectState, keys: ReadonlyArray<string>): Plan => {
   const selection = s.selection;
-  if (!selection || Object.values(selection).some(Table.isTable)) {
+  if (!selection || !isFlatSelection(selection)) {
     throw new Error("A set operation needs flat selections: select({ a: t.a, ... })");
   }
   const own = Object.keys(selection);
@@ -2415,7 +2464,7 @@ const insertSelection = (s: SelectState): Record<string, AnyExpr> => {
   const selection: Selection =
     s.selection ??
     (s.joins.length === 0 ? (Table.meta(s.from).columns as unknown as Selection) : {});
-  if (Object.keys(selection).length === 0 || Object.values(selection).some(Table.isTable))
+  if (Object.keys(selection).length === 0 || !isFlatSelection(selection))
     throw new Error("insert(...).select(query) needs a flat selection: select({ a: t.a, ... })");
   return Object.fromEntries(
     Object.entries(selection).map(([k, e]) => [k, { ...(e as AnyExpr), selectNode: undefined }]),
@@ -3456,6 +3505,24 @@ export interface UnboundBuilders {
   update<T extends Table.AnyTable>(table: T): UpdateBuilder<T>;
   deleteFrom<T extends Table.AnyTable>(table: T): DeleteBuilder<T>;
 }
+
+/**
+ * `(SELECT count(*) FROM table WHERE ...)`: how many rows of `table` match,
+ * as an expression. The condition may read the tables of an enclosing query
+ * (a correlated count), which then must have them:
+ *
+ *     db.select({ name: users.name, posts: countOf(posts, eq(posts.authorId, users.id)) }).from(users)
+ *
+ * To run a count on its own, `db.count(table, where)`.
+ */
+export const countOf = <T extends Table.AnyTable, L extends string = never>(
+  table: T,
+  where?: Expr<boolean | null, L>,
+): Expr<number, Exclude<L, Table.Name<T>>> => {
+  const q = unbound.select({ n: count() }).from(table as any);
+  const query = where === undefined ? q : (q.where as any)(where);
+  return makeExpr(scalar(query as any).node, SqlNumber);
+};
 
 export const unbound: UnboundBuilders = {
   select: (selection) => new SelectBuilder(unboundRoute, selection, false),
