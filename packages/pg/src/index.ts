@@ -1,5 +1,6 @@
 export * as Aggregate from "./Aggregate.ts";
 export * as Cast from "./Cast.ts";
+export * as Channel from "./Channel.ts";
 export * as Catalog from "./Catalog.ts";
 export * as Collation from "./Collation.ts";
 export * as Column from "./Column.ts";
