@@ -1385,6 +1385,10 @@ plan.uses(postsByAuthor); // true
 
 On Postgres, `Maintenance.vacuum(tables, { full, freeze, analyze, skipLocked, indexCleanup, parallel })`, `Maintenance.analyze(tables)`, `Maintenance.reindex(indexOrTable, { concurrently })` and `Maintenance.cluster(table, index)` run on declared tables and indexes (`VACUUM` and concurrent reindexing outside a transaction). On SQLite, `Pragma` reads and sets typed pragmas: `foreignKeys` / `setForeignKeys`, `journalMode` / `setJournalMode`, `userVersion` / `setUserVersion`, `tableInfo(table)`, `integrityCheck()`, `quickCheck`, `foreignKeyCheck(table)` and `optimize`, plus `vacuum({ into })`, `analyze` and `reindex`.
 
+## Attached databases and json_tree (SQLite)
+
+`Attach.make("archive")` declares an attached database: `archive.table(...)` declares its tables (queried as `"archive"."posts"`), and `archive.attach(file)` / `archive.detach` run `ATTACH` / `DETACH` on the connection. The migrator manages the main database, so migrate an attached file with its own `Database`. `Json.tree(column, alias)` is `json_tree` as a source to join: every node of a document with its `key`, `atom`, `type`, `id`, `parent`, `fullkey` and `path`.
+
 ## Query metrics and hooks
 
 Every statement updates two metrics, `effect_orm.queries` (a counter) and `effect_orm.query.duration` (a timer), with `db.operation.name`, `db.collection.name`, `db.system.name`, `db.namespace` and `outcome` attributes, and runs the hooks of `Observability.onQuery` in scope. A hook is the per-request kind: count a request's queries without wrapping the client.
