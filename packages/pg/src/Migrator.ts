@@ -36,6 +36,7 @@ import * as Policy from "./Policy.ts";
 import * as Aggregate from "./Aggregate.ts";
 import * as Cast from "./Cast.ts";
 import * as Collation from "./Collation.ts";
+import * as Composite from "./Composite.ts";
 import * as Operator from "./Operator.ts";
 import * as EventTrigger from "./EventTrigger.ts";
 import * as Publication from "./Publication.ts";
@@ -693,6 +694,7 @@ export const renderer: Migration.Renderer = {
     ...Aggregate.kinds,
     ...Operator.kinds,
     ...Cast.kinds,
+    ...Composite.kinds,
     ...PgCron.kinds,
     ...Timescaledb.kinds,
     ...PgPartman.kinds,

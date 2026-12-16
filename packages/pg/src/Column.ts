@@ -2,6 +2,7 @@
  * Column constructors for Postgres types, over the dialect-neutral
  * `ColumnBuilder` from `@thomasfosterau/effect-orm`.
  */
+import type * as Composite from "./Composite.ts";
 import * as BigDecimal from "effect/BigDecimal";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -339,6 +340,16 @@ export const enumOf = <const Values extends ReadonlyArray<string>>(type: EnumTyp
       dependsOn: [type],
     },
   );
+
+/**
+ * A column of a composite type (`Composite.make`), decoded field by field.
+ * Read as text: the row's text form is the same on every driver.
+ */
+export const compositeOf = <F extends Composite.Fields>(type: Composite.Composite<F>) =>
+  custom(Dialect.quoteQualified(Dialect.postgres, type.namespace, type.name), type.codec, {
+    dependsOn: [type],
+    readAs: "text",
+  });
 
 /** A column of a Postgres domain, decoded with the domain's schema. */
 export const domainOf = <S extends AnyCodec>(type: DomainType<S>) =>

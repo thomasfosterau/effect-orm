@@ -3,6 +3,7 @@ export * as Cast from "./Cast.ts";
 export * as Catalog from "./Catalog.ts";
 export * as Collation from "./Collation.ts";
 export * as Column from "./Column.ts";
+export * as Composite from "./Composite.ts";
 export * as DrizzleKit from "./DrizzleKit.ts";
 export * as EventTrigger from "./EventTrigger.ts";
 export * as Extension from "./Extension.ts";
