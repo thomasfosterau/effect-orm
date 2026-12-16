@@ -1,5 +1,20 @@
 # @thomasfosterau/effect-orm-sqlite
 
+## 0.3.0
+
+### Minor Changes
+
+- cd84ca3: Collations: `.collate(name)` on columns (both dialects, changed in place on Postgres), a flat `collate(expr, name)` for `COLLATE` in expressions, and `Pg.Collation.make` / `Collation.copy` (and `PgSchema.collation`) for `CREATE COLLATION`.
+- 08d8278: More column types. Postgres: `interval` (as an `Interval`, or a `Duration` with `{ mode: "duration" }`), `time`, `timetz`, `localTimestamp`, `char`, `inet`, `cidr`, `macaddr`, `macaddr8`, `money` (`BigDecimal`), `bit`, `varbit`, `xml`, and the geometric types `point`, `line`, `lseg`, `box`, `path`, `polygon` and `circle` (new `Interval` and `Geometric` modules). SQLite: `blob` (`Uint8Array`).
+
+### Patch Changes
+
+- ec9692c: `Migrator` no longer imports `@effect/sql-sqlite-node`, so it loads on Cloudflare Workers and other runtimes without `node:sqlite`. It still loads a database's extensions first when the client is `@effect/sql-sqlite-node`'s `SqliteClient`.
+- Updated dependencies [cd84ca3]
+- Updated dependencies [aa83ff8]
+- Updated dependencies [389a9c5]
+  - @thomasfosterau/effect-orm@0.3.0
+
 ## 0.2.0
 
 ### Patch Changes
