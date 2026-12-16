@@ -89,8 +89,20 @@ const checkValues = (options: TransactionOptions): void => {
     );
 };
 
-const doubleQuote = (id: string) => `"${id.replace(/"/g, '""')}"`;
-const quoteString = (text: string) => `'${text.replace(/'/g, "''")}'`;
+/**
+ * Compiled text marks its slots with NUL (`marker`), so text written into it
+ * (names, inlined literals, raw parts) must hold none. Postgres refuses NUL
+ * in text anyway.
+ */
+const noNul = (text: string): string => {
+  if (text.includes("\u0000")) {
+    throw new Error(`SQL text can't contain a NUL character: ${JSON.stringify(text)}`);
+  }
+  return text;
+};
+
+const doubleQuote = (id: string) => `"${noNul(id).replace(/"/g, '""')}"`;
+const quoteString = (text: string) => `'${noNul(text).replace(/'/g, "''")}'`;
 
 const hex = (bytes: Uint8Array) =>
   Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
@@ -224,7 +236,9 @@ export const splitSlots = <A>(
   for (const m of compiled.text.matchAll(MARKER)) {
     if (m.index > last) out.push(onText(compiled.text.slice(last, m.index)));
     const i = Number(m[1]);
-    out.push(onSlot(compiled.slots[i]!, i));
+    const slot = compiled.slots[i];
+    if (slot === undefined) throw new Error(`Compiled SQL refers to a missing slot ${i}`);
+    out.push(onSlot(slot, i));
     last = m.index + m[0].length;
   }
   if (last < compiled.text.length) out.push(onText(compiled.text.slice(last)));
@@ -310,7 +324,9 @@ export class Compiler {
         this.slots.push(node);
         return marker(this.slots.length - 1);
       case "Raw":
-        return node.parts.map((p) => (typeof p === "string" ? p : this.node(p, qualify))).join("");
+        return node.parts
+          .map((p) => (typeof p === "string" ? noNul(p) : this.node(p, qualify)))
+          .join("");
       case "Identifier":
         return this.quote(node.name);
       case "Subquery":

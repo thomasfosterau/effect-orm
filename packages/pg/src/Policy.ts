@@ -15,9 +15,13 @@
  *
  * `using` and `withCheck` are expressions over the table's own columns (and
  * subqueries), so a condition that names another table's column is a type
- * error. Policies only apply once the table has row-level security on
- * (`Table.rowLevelSecurity`), and never to the table's owner unless it is
- * forced (`{ force: true }`).
+ * error. Policies only apply once the table has row-level security on, so
+ * `make` throws for a table not wrapped in `Table.rowLevelSecurity`. That
+ * holds the table's owner to them too, unless `{ force: false }`.
+ *
+ * Set what a condition reads (`Postgres.currentSetting`) for one transaction
+ * with `Postgres.withSettings`, never for the session: a pooled connection
+ * keeps a session setting for the next request that borrows it.
  *
  * The migrator creates a policy after its table and roles, and changes its
  * roles and conditions in place (`ALTER POLICY`); changing `for` or `as`
@@ -92,6 +96,11 @@ export const make = <T extends Table.AnyTable>(
   table: T,
   options: Options<T> = {},
 ): Policy<T> => {
+  if (Table.meta(table).options?.["rowLevelSecurity"] === undefined) {
+    throw new Error(
+      `Policy ${name}: table ${Table.qualifiedName(table)} has no row-level security, so the policy would never apply; wrap it in Table.rowLevelSecurity`,
+    );
+  }
   const command = options.for ?? "all";
   if (command === "insert" && options.using !== undefined) {
     throw new Error(`Policy ${name}: an INSERT policy takes withCheck only`);

@@ -276,7 +276,9 @@ const app = Database.make("app", {
 });
 ```
 
-Policies are `permissive` unless `as: "restrictive"`, and apply to `for: "all"` commands unless narrowed. `{ force: true }` holds the table's owner to them too. The migrator alters a policy's roles and conditions in place, and recreates it when its command or kind changes.
+Policies are `permissive` unless `as: "restrictive"`, and apply to `for: "all"` commands unless narrowed. `Policy.make` throws for a table without `Table.rowLevelSecurity`, where a policy would never apply. Row-level security holds the table's owner to the policies too (`FORCE ROW LEVEL SECURITY`), since the migrator and often the application connect as the owner; `Table.rowLevelSecurity(table, { force: false })` lets the owner bypass them. The migrator alters a policy's roles and conditions in place, and recreates it when its command or kind changes.
+
+Set what the policies read for one transaction, never for the session: a pooled connection keeps a session setting for whichever request borrows it next. `Postgres.withSettings(effect, { "app.user": userId })` runs `effect` in a transaction with the settings `SET LOCAL`, and `Postgres.setConfig` is transaction-scoped unless `{ session: true }`.
 
 ## Session settings and locks (Postgres)
 

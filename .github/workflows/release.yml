@@ -3,55 +3,114 @@ name: Release
 # Changesets, with the five library packages in one fixed group (see
 # .changeset/config.json), so they always release together at one version.
 #
-# On every push to trunk, changesets/action either opens (or updates) a
-# "Version Packages" PR that applies the pending changesets: one version for
-# all five packages and their changelogs. Or, once that PR is merged and no
-# changesets are pending, it runs `pnpm run release` (scripts/release.sh),
-# which builds, packs and publishes the packages to npm and tags the release.
-#
-# Publishing uses npm trusted publishing: GitHub OIDC, no stored token. Each
-# package's trusted publisher names this repository, release.yml and the npm
-# environment. See docs/releasing.md.
+# `select` picks the Changesets mode; `version` opens or updates the Version
+# Packages PR; `publish` runs `pnpm run release` (scripts/release.sh) in the
+# `npm` environment, the only job with `id-token` (npm trusted publishing:
+# each package's trusted publisher names this repository, release.yml and
+# that environment). See docs/releasing.md.
 
 on:
   push:
     branches: [trunk]
-  workflow_dispatch:
-
-concurrency:
-  group: release
-  cancel-in-progress: false
 
 permissions: {}
 
 jobs:
-  release:
+  select:
+    name: Select mode
+    if: github.repository == 'thomasfosterau/effect-orm' && github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    environment: npm
+    timeout-minutes: 10
     permissions:
-      contents: write # version commits and tags
-      pull-requests: write # the Version Packages PR
-      id-token: write # npm trusted publishing
+      contents: read
+    outputs:
+      mode: ${{ steps.mode.outputs.mode }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@3496cbd4e491436c9ab28d631857a07692cf5a74 # v1.23.0
+        with:
+          version-file: pnpm-workspace.yaml
+          cache: false
+          # No dependency lifecycle scripts in release jobs.
+          run-install: |
+            - args: ["--frozen-lockfile", "--ignore-scripts"]
+      - name: Select mode
+        id: mode
+        uses: changesets/action/select-mode@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
+
+  version:
+    name: Version packages
+    needs: select
+    if: needs.select.outputs.mode == 'version'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: release-version-${{ github.ref }}
+      cancel-in-progress: true
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      # Stop pnpm re-installing (with lifecycle scripts) mid-job when a manifest looks newer than node_modules.
+      pnpm_config_verify_deps_before_run: "false"
+    steps:
+      # Full history: `changeset version` reads each changeset's commit for the
+      # changelog and would otherwise deepen the clone with `git fetch`, which
+      # has no credentials. The sub-action pushes through the GitHub API, not git.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@3496cbd4e491436c9ab28d631857a07692cf5a74 # v1.23.0
+        with:
+          version-file: pnpm-workspace.yaml
+          cache: false
+          run-install: |
+            - args: ["--frozen-lockfile", "--ignore-scripts"]
+      - name: Create or update the Version Packages PR
+        uses: changesets/action/version@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
+        with:
+          script: pnpm changeset version
+          commit-message: Version Packages
+          pr-title: Version Packages
+
+  publish:
+    name: Publish to npm
+    needs: select
+    if: needs.select.outputs.mode == 'publish'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: release-publish-${{ github.ref }}
+      cancel-in-progress: false
+    environment: npm
+    permissions:
+      contents: write # tags and GitHub releases
+      id-token: write # npm trusted publishing
+    env:
+      pnpm_config_verify_deps_before_run: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # Vite+ installs the Node.js (.node-version: 24) and pnpm (packageManager)
       # the repo pins. Trusted publishing needs npm 11.5.1 or later, which
       # Node 24 ships.
-      - uses: voidzero-dev/setup-vp@v1.22.1
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@3496cbd4e491436c9ab28d631857a07692cf5a74 # v1.23.0
         with:
-          cache: true
+          version-file: pnpm-workspace.yaml
+          cache: false
           run-install: |
-            - args: ["--frozen-lockfile"]
-      - run: vp check
-      - uses: changesets/action@v1
+            - args: ["--frozen-lockfile", "--ignore-scripts"]
+      # scripts/release.sh builds, packs, publishes each tarball and tags.
+      - name: Publish to npm
+        uses: changesets/action/publish@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
         with:
-          version: pnpm changeset version
-          publish: pnpm run release
-          title: Version Packages
-          commit: Version Packages
-          createGithubReleases: true
+          script: pnpm run release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

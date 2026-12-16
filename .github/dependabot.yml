@@ -1,0 +1,88 @@
+# Shared policy (one copy per thomasfosterau repository): first-party packages
+# daily, everything else weekly on Wednesday morning in Melbourne. Security
+# updates ignore the schedule and open as soon as an advisory lands, one PR
+# each.
+version: 2
+updates:
+  # Dependabot allows one entry per ecosystem, directory and target branch;
+  # naming the branch lets this daily entry sit beside the weekly one.
+  - package-ecosystem: "npm"
+    directory: "/"
+    target-branch: "trunk"
+    schedule:
+      interval: "daily"
+      time: "06:00"
+      timezone: "Australia/Melbourne"
+    allow:
+      - dependency-name: "@thomasfosterau/*"
+    groups:
+      thomasfosterau:
+        patterns:
+          - "@thomasfosterau/*"
+    assignees:
+      - thomasfosterau
+    labels:
+      - "dependencies"
+    commit-message:
+      prefix: "chore"
+
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "wednesday"
+      time: "06:00"
+      timezone: "Australia/Melbourne"
+    open-pull-requests-limit: 10
+    assignees:
+      - thomasfosterau
+    labels:
+      - "dependencies"
+    commit-message:
+      prefix: "chore"
+    cooldown:
+      default-days: 1
+    ignore:
+      # Updated daily by the entry above.
+      - dependency-name: "@thomasfosterau/*"
+      # `@vitest/coverage-v8` must equal the Vitest that `vite-plus` bundles,
+      # so it moves by hand with it.
+      - dependency-name: "@vitest/*"
+    # A dependency joins the first group it matches, so the named sets come
+    # first and `toolchain` takes every other development dependency.
+    # Production dependencies outside a named set get a PR each.
+    groups:
+      effect:
+        patterns:
+          - "effect"
+          - "@effect/*"
+      # Alchemy's betas are pinned exactly and move together.
+      alchemy:
+        patterns:
+          - "alchemy"
+          - "@alchemy.run/*"
+      toolchain:
+        dependency-type: "development"
+        patterns:
+          - "*"
+
+  # Actions are pinned to commit SHAs with a version comment; Dependabot updates both.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "wednesday"
+      time: "06:00"
+      timezone: "Australia/Melbourne"
+    assignees:
+      - thomasfosterau
+    labels:
+      - "dependencies"
+    commit-message:
+      prefix: "chore"
+    cooldown:
+      default-days: 1
+    groups:
+      actions:
+        patterns:
+          - "*"
