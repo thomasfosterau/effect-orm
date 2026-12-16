@@ -9,7 +9,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect, it } from "vite-plus/test";
 import { Client, Database, eq, inArray, like, min, sql, Table } from "@thomasfosterau/effect-orm";
-import { Column, Function, Migrator, Trigger, Type } from "@thomasfosterau/effect-orm-pg";
+import { Catalog, Column, Function, Migrator, Trigger, Type } from "@thomasfosterau/effect-orm-pg";
 import type { BugId } from "../bugs.ts";
 import {
   type Env,
@@ -164,6 +164,36 @@ END`,
         const fns = yield* rawQuery(`SELECT 1 FROM pg_proc WHERE proname = 'tickets_touch'`);
         expect(fns).toHaveLength(1);
       }),
+    );
+
+    registerTest(
+      h,
+      "verify reads identity, generated and foreign-key columns back without differences",
+      () =>
+        Effect.gen(function* () {
+          // `attidentity`, `attgenerated`, `contype` and the foreign-key
+          // actions are `"char"`; read without a cast, the binary protocol
+          // hands back a NUL byte for an empty one.
+          const owners = Table.make("verify_owners", {
+            id: Column.integer().identity().primaryKey(),
+            name: Column.text(),
+            shout: Column.text().nullable().generatedAlwaysAs("upper(name)"),
+          });
+          const pets = Table.make("verify_pets", {
+            id: Column.integer().primaryKey(),
+            ownerId: Column.integer()
+              .named("owner_id")
+              .references(() => owners.id, { onDelete: "cascade" }),
+          });
+          const verified = Database.make("verified", { owners, pets });
+          yield* Migrator.apply(verified);
+          // The harness puts each test in its own schema, which the declaration
+          // doesn't name; every other difference would be a misread column.
+          const { differences } = yield* Catalog.verify(verified);
+          expect(
+            differences.filter((d) => !d.startsWith("table ") && !d.startsWith("schema ")),
+          ).toEqual([]);
+        }),
     );
 
     test("SQL functions are callable from raw expressions", (db) =>

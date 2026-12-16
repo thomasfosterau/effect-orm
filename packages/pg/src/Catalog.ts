@@ -55,7 +55,7 @@ export const read = Effect.gen(function* () {
       CASE WHEN t.typtype = 'e' THEN tn.nspname END AS "typeSchema",
       a.attnotnull AS "notNull",
       CASE WHEN a.attgenerated = '' THEN pg_get_expr(ad.adbin, ad.adrelid) END AS default,
-      a.attidentity AS identity, a.attgenerated AS generated,
+      a.attidentity::text AS identity, a.attgenerated::text AS generated,
       CASE WHEN a.attgenerated <> '' THEN pg_get_expr(ad.adbin, ad.adrelid) END AS "generatedAs"
     FROM pg_attribute a
     JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -80,13 +80,13 @@ export const read = Effect.gen(function* () {
       nullsNotDistinct: boolean;
       definition: string;
     }>(`
-    SELECT n.nspname AS schema, c.relname AS "table", k.conname AS name, k.contype AS type,
+    SELECT n.nspname AS schema, c.relname AS "table", k.conname AS name, k.contype::text AS type,
       ARRAY(SELECT attname::text FROM unnest(k.conkey) WITH ORDINALITY u(n, i)
         JOIN pg_attribute ON attrelid = k.conrelid AND attnum = u.n ORDER BY u.i) AS columns,
       fn.nspname AS "schemaTo", f.relname AS "tableTo",
       ARRAY(SELECT attname::text FROM unnest(k.confkey) WITH ORDINALITY u(n, i)
         JOIN pg_attribute ON attrelid = k.confrelid AND attnum = u.n ORDER BY u.i) AS "columnsTo",
-      k.confupdtype AS "onUpdate", k.confdeltype AS "onDelete",
+      k.confupdtype::text AS "onUpdate", k.confdeltype::text AS "onDelete",
       COALESCE((SELECT indnullsnotdistinct FROM pg_index WHERE indexrelid = k.conindid), false) AS "nullsNotDistinct",
       pg_get_constraintdef(k.oid) AS definition
     FROM pg_constraint k
