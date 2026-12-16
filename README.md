@@ -1339,6 +1339,8 @@ yield *
 
 On Postgres it is one statement read through the driver's `Statement.stream` (`@effect/sql-pg` uses a cursor). The SQLite drivers of `effect/sql` can't stream, so there it reads pages of `pageSize` rows (`stream({ pageSize })`, default 1000) by keyset pagination: each page seeks past the last row by the query's order plus the primary key. That works for a single table with a primary key, ordered by none or only non-null columns of it, without `groupBy`, `having` or `distinct`. Other queries are read whole and then streamed. Pages are separate statements, so outside a transaction they can see writes made meanwhile.
 
+On Postgres, `Cursor.stream(query, { batchSize })` reads a built query through a server-side cursor (`DECLARE` / `FETCH`), so the server holds the result and the client one batch at a time, on PGlite too; run it inside `db.transaction`. `Cursor.open(query, { scroll: true })` gives a scoped cursor with `fetch(direction)` and `move(direction)` (`"next"`, `"last"`, `{ absolute: n }`, `{ backward: n }`...), its rows decoded like the query's.
+
 ## Metadata and generic helpers
 
 `Table.getColumns`, `Table.getName` and `Table.getConfig` (primary key, unique constraints, foreign keys and checks, whether declared on a column or the table) read a table, alias or view; `View.getConfig` gives a view's query and the tables it reads. Clauses that keep a query's shape return the same type, so a helper over `Query.AnySelect` keeps its caller's row type:
