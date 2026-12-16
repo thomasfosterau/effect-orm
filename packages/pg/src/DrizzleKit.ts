@@ -599,6 +599,11 @@ const declaredFacts = (snapshot: Snapshot.Snapshot, unchecked: Array<string>): F
               setConstraint(f, name, `check ${k.name} on ${name}`, "");
               f.checks.add(k.name);
               break;
+            case "exclude":
+              unchecked.push(
+                `exclusion constraint ${k.name} on ${name}: drizzle-kit does not track it`,
+              );
+              break;
           }
         }
         f.tables.set(name, columns);

@@ -23,8 +23,8 @@
  * `<table>_<columns>_fkey`), which the migrator uses to alter them.
  */
 import type { AnyCodec, ColumnRef, ReferentialAction } from "./Column.ts";
-import { Compiler, type Dialect } from "./Dialect.ts";
-import type { Expr } from "./Expr.ts";
+import { Compiler, type Dialect, type PostgresOnly, type SqliteOnly } from "./Dialect.ts";
+import type { AnyExpr, Expr } from "./Expr.ts";
 
 export type { ReferentialAction } from "./Column.ts";
 
@@ -46,7 +46,26 @@ type TableOf<C extends ReadonlyArray<KeyColumn>> = C[number]["table"];
 
 type CodecType<C> = C extends { readonly codec: { readonly Type: infer T } } ? T : never;
 
-interface Base<L extends string> {
+/** SQLite's conflict resolution for a constraint (`ON CONFLICT REPLACE`...). */
+export type ConflictResolution = "rollback" | "abort" | "fail" | "ignore" | "replace";
+
+/** When a deferrable constraint is checked: per statement, or at commit. */
+export interface DeferrableOptions {
+  /** `INITIALLY DEFERRED`: checked at commit unless `SET CONSTRAINTS ... IMMEDIATE`. */
+  readonly initiallyDeferred?: boolean | undefined;
+}
+
+/** Options shared by every constraint, as its snapshot keeps them. */
+interface Options {
+  /** `DEFERRABLE`, and when it is checked. */
+  readonly deferral?: "immediate" | "deferred" | undefined;
+  /** `NOT VALID`. */
+  readonly unvalidated?: boolean | undefined;
+  /** SQLite's `ON CONFLICT`. */
+  readonly conflict?: ConflictResolution | undefined;
+}
+
+interface Base<L extends string> extends Options {
   /** Phantom: the table whose columns the constraint uses. */
   readonly [TypeId]: { readonly _Table: (_: never) => L };
   readonly name: string | undefined;
@@ -55,6 +74,10 @@ interface Base<L extends string> {
 export interface PrimaryKey<L extends string = string> extends Base<L> {
   readonly _tag: "PrimaryKey";
   readonly columns: ReadonlyArray<KeyColumn>;
+  /** `DEFERRABLE [INITIALLY DEFERRED]` (Postgres): checked later than each row. */
+  readonly deferrable: (options?: DeferrableOptions) => PrimaryKey<L | PostgresOnly>;
+  /** SQLite's `ON CONFLICT <resolution>`: what an insert or update that breaks it does. */
+  readonly onConflict: (resolution: ConflictResolution) => PrimaryKey<L | SqliteOnly>;
 }
 
 export interface Unique<L extends string = string> extends Base<L> {
@@ -64,12 +87,21 @@ export interface Unique<L extends string = string> extends Base<L> {
   readonly nulls: "distinct" | "not distinct";
   /** `UNIQUE NULLS NOT DISTINCT`: `NULL`s in the key collide too (Postgres 15+). */
   readonly nullsNotDistinct: () => Unique<L>;
+  /** `DEFERRABLE [INITIALLY DEFERRED]` (Postgres): checked later than each row. */
+  readonly deferrable: (options?: DeferrableOptions) => Unique<L | PostgresOnly>;
+  /** SQLite's `ON CONFLICT <resolution>`: what an insert or update that breaks it does. */
+  readonly onConflict: (resolution: ConflictResolution) => Unique<L | SqliteOnly>;
 }
 
 export interface Check<L extends string = string> extends Base<L> {
   readonly _tag: "Check";
   readonly name: string;
   readonly expression: Expr<unknown, L>;
+  /**
+   * `NOT VALID` (Postgres): added without checking the rows already there.
+   * Drop it later to have the migrator `VALIDATE CONSTRAINT`.
+   */
+  readonly notValid: () => Check<L | PostgresOnly>;
 }
 
 export interface ForeignKey<L extends string = string> extends Base<L> {
@@ -78,13 +110,34 @@ export interface ForeignKey<L extends string = string> extends Base<L> {
   readonly foreignColumns: ReadonlyArray<KeyColumn>;
   readonly onDelete: ReferentialAction | undefined;
   readonly onUpdate: ReferentialAction | undefined;
+  /** `DEFERRABLE [INITIALLY DEFERRED]`: checked later than each row (both dialects). */
+  readonly deferrable: (options?: DeferrableOptions) => ForeignKey<L>;
+  /**
+   * `NOT VALID` (Postgres): added without checking the rows already there.
+   * Drop it later to have the migrator `VALIDATE CONSTRAINT`.
+   */
+  readonly notValid: () => ForeignKey<L | PostgresOnly>;
+}
+
+/** One element of an exclusion constraint: an expression and the operator rows must not all match by. */
+export type ExcludeElement<L extends string> = readonly [Expr<unknown, L>, string];
+
+export interface Exclude<L extends string = string> extends Base<L> {
+  readonly _tag: "Exclude";
+  /** The index method: `gist` (the usual one), `spgist`, `btree`, `hash`. */
+  readonly using: string;
+  readonly elements: ReadonlyArray<readonly [AnyExpr, string]>;
+  readonly where: AnyExpr | undefined;
+  /** `DEFERRABLE [INITIALLY DEFERRED]`. */
+  readonly deferrable: (options?: DeferrableOptions) => Exclude<L>;
 }
 
 export type Constraint<L extends string = string> =
   | PrimaryKey<L>
   | Unique<L>
   | Check<L>
-  | ForeignKey<L>;
+  | ForeignKey<L>
+  | Exclude<L>;
 
 export type AnyConstraint = Constraint<any>;
 
@@ -94,27 +147,43 @@ const phantom = {} as Base<any>[TypeId];
  * A primary key over one or more columns, for tables whose key is not a
  * single column (join tables, `(id, version)` keys).
  */
+const deferral = (options?: DeferrableOptions) =>
+  options?.initiallyDeferred ? ("deferred" as const) : ("immediate" as const);
+
+const makePrimaryKey = <L extends string>(
+  name: string | undefined,
+  columns: ReadonlyArray<KeyColumn>,
+  options: Options,
+): PrimaryKey<L> => ({
+  [TypeId]: phantom,
+  _tag: "PrimaryKey",
+  name,
+  columns,
+  ...options,
+  deferrable: (d) => makePrimaryKey(name, columns, { ...options, deferral: deferral(d) }),
+  onConflict: (conflict) => makePrimaryKey(name, columns, { ...options, conflict }),
+});
+
 export const primaryKey = <const C extends Columns>(options: {
   readonly columns: C;
   readonly name?: string;
-}): PrimaryKey<TableOf<C>> => ({
-  [TypeId]: phantom,
-  _tag: "PrimaryKey",
-  name: options.name,
-  columns: options.columns,
-});
+}): PrimaryKey<TableOf<C>> => makePrimaryKey(options.name, options.columns, {});
 
 const makeUnique = <L extends string>(
   name: string | undefined,
   columns: ReadonlyArray<KeyColumn>,
   nulls: Unique["nulls"],
+  options: Options = {},
 ): Unique<L> => ({
   [TypeId]: phantom,
   _tag: "Unique",
   name,
   columns,
   nulls,
-  nullsNotDistinct: () => makeUnique(name, columns, "not distinct"),
+  ...options,
+  nullsNotDistinct: () => makeUnique(name, columns, "not distinct", options),
+  deferrable: (d) => makeUnique(name, columns, nulls, { ...options, deferral: deferral(d) }),
+  onConflict: (conflict) => makeUnique(name, columns, nulls, { ...options, conflict }),
 });
 
 /**
@@ -139,7 +208,15 @@ export const unique = (
 export const check = <L extends string = never>(
   name: string,
   expression: Expr<unknown, L>,
-): Check<L> => ({ [TypeId]: phantom, _tag: "Check", name, expression });
+  options: Options = {},
+): Check<L> => ({
+  [TypeId]: phantom,
+  _tag: "Check",
+  name,
+  expression,
+  ...options,
+  notValid: () => check(name, expression, { ...options, unvalidated: true }),
+});
 
 /**
  * A foreign key over one or more columns. `foreignColumns` must be columns of
@@ -158,14 +235,62 @@ export const foreignKey = <const C extends Columns>(options: {
   readonly name?: string;
   readonly onDelete?: ReferentialAction;
   readonly onUpdate?: ReferentialAction;
-}): ForeignKey<TableOf<C>> => ({
+}): ForeignKey<TableOf<C>> =>
+  makeForeignKey({
+    name: options.name,
+    columns: options.columns,
+    foreignColumns: options.foreignColumns as unknown as ReadonlyArray<KeyColumn>,
+    onDelete: options.onDelete,
+    onUpdate: options.onUpdate,
+  });
+
+const makeForeignKey = <L extends string>(
+  fk: Pick<ForeignKey, "name" | "columns" | "foreignColumns" | "onDelete" | "onUpdate"> & Options,
+): ForeignKey<L> => ({
   [TypeId]: phantom,
   _tag: "ForeignKey",
-  name: options.name,
-  columns: options.columns,
-  foreignColumns: options.foreignColumns as unknown as ReadonlyArray<KeyColumn>,
-  onDelete: options.onDelete,
-  onUpdate: options.onUpdate,
+  ...fk,
+  deferrable: (d) => makeForeignKey({ ...fk, deferral: deferral(d) }),
+  notValid: () => makeForeignKey({ ...fk, unvalidated: true }),
+});
+
+const makeExclude = <L extends string>(
+  ex: Pick<Exclude, "name" | "using" | "elements" | "where"> & Options,
+): Exclude<L> => ({
+  [TypeId]: phantom,
+  _tag: "Exclude",
+  ...ex,
+  deferrable: (d) => makeExclude({ ...ex, deferral: deferral(d) }),
+});
+
+/**
+ * An exclusion constraint (Postgres): no two rows may match on every
+ * element by its operator. With `btree_gist` for plain columns, no two
+ * bookings of one room overlap:
+ *
+ *     Constraint.exclude("bookings_no_overlap", "gist").on([t.room, "="], [t.during, "&&"])
+ *
+ * `where` limits it to some rows. Unnamed, it gets Postgres's
+ * `<table>_<columns>_excl`, when every element is a column.
+ */
+export const exclude = (
+  name?: string,
+  using = "gist",
+): {
+  readonly on: <L extends string>(
+    ...elements: readonly [ExcludeElement<L>, ...Array<ExcludeElement<L>>]
+  ) => Exclude<L | PostgresOnly> & {
+    readonly where: <W extends string>(
+      condition: Expr<unknown, W>,
+    ) => Exclude<L | W | PostgresOnly>;
+  };
+} => ({
+  on: (...elements) => {
+    const base = makeExclude<any>({ name, using, elements, where: undefined });
+    return Object.assign(base, {
+      where: (condition: AnyExpr) => makeExclude<any>({ name, using, elements, where: condition }),
+    }) as any;
+  },
 });
 
 export const isConstraint = (u: unknown): u is AnyConstraint =>
@@ -175,27 +300,56 @@ export const isConstraint = (u: unknown): u is AnyConstraint =>
 // Snapshots
 // ---------------------------------------------------------------------------
 
-export type ConstraintSnapshot =
-  | { readonly type: "primaryKey"; readonly name: string; readonly columns: ReadonlyArray<string> }
-  | {
-      readonly type: "unique";
-      readonly name: string;
-      readonly columns: ReadonlyArray<string>;
-      readonly nullsNotDistinct?: true;
-    }
-  | { readonly type: "check"; readonly name: string; readonly expression: string }
-  | {
-      readonly type: "foreignKey";
-      readonly name: string;
-      readonly columns: ReadonlyArray<string>;
-      readonly references: {
-        readonly table: string;
-        readonly namespace?: string;
+/** Options a constraint's snapshot carries, each left out when unset. */
+export interface OptionsSnapshot {
+  readonly deferrable?: "immediate" | "deferred";
+  readonly notValid?: true;
+  readonly onConflict?: ConflictResolution;
+}
+
+export type ConstraintSnapshot = OptionsSnapshot &
+  (
+    | {
+        readonly type: "primaryKey";
+        readonly name: string;
         readonly columns: ReadonlyArray<string>;
-      };
-      readonly onDelete?: ReferentialAction;
-      readonly onUpdate?: ReferentialAction;
-    };
+      }
+    | {
+        readonly type: "unique";
+        readonly name: string;
+        readonly columns: ReadonlyArray<string>;
+        readonly nullsNotDistinct?: true;
+      }
+    | { readonly type: "check"; readonly name: string; readonly expression: string }
+    | {
+        readonly type: "foreignKey";
+        readonly name: string;
+        readonly columns: ReadonlyArray<string>;
+        readonly references: {
+          readonly table: string;
+          readonly namespace?: string;
+          readonly columns: ReadonlyArray<string>;
+        };
+        readonly onDelete?: ReferentialAction;
+        readonly onUpdate?: ReferentialAction;
+      }
+    | {
+        readonly type: "exclude";
+        readonly name: string;
+        readonly using: string;
+        readonly elements: ReadonlyArray<{
+          readonly expression: string;
+          readonly operator: string;
+        }>;
+        readonly where?: string;
+      }
+  );
+
+const optionsSnapshot = (c: Options): OptionsSnapshot => ({
+  ...(c.deferral !== undefined ? { deferrable: c.deferral } : {}),
+  ...(c.unvalidated ? { notValid: true as const } : {}),
+  ...(c.conflict !== undefined ? { onConflict: c.conflict } : {}),
+});
 
 /** The name Postgres would give the constraint, used when none is declared. */
 export const defaultName = (
@@ -226,8 +380,37 @@ export const snapshot = (
   table: string,
   sqlName: string,
   dialect: Dialect,
+): ConstraintSnapshot => ({
+  ...shape(constraint, table, sqlName, dialect),
+  ...optionsSnapshot(constraint),
+});
+
+const shape = (
+  constraint: AnyConstraint,
+  table: string,
+  sqlName: string,
+  dialect: Dialect,
 ): ConstraintSnapshot => {
   switch (constraint._tag) {
+    case "Exclude": {
+      const sql = (e: AnyExpr) => new Compiler(dialect, true).node(e.node, false);
+      const columns = constraint.elements.map(([e]) =>
+        e.node._tag === "Column" ? e.node.name : undefined,
+      );
+      if (constraint.name === undefined && columns.some((c) => c === undefined)) {
+        throw new Error(`An exclusion constraint on ${sqlName} over expressions needs a name`);
+      }
+      return {
+        type: "exclude",
+        name: constraint.name ?? `${sqlName}_${columns.join("_")}_excl`,
+        using: constraint.using,
+        elements: constraint.elements.map(([e, operator]) => ({
+          expression: e.node._tag === "Column" ? sql(e) : `(${sql(e)})`,
+          operator,
+        })),
+        ...(constraint.where !== undefined ? { where: sql(constraint.where) } : {}),
+      };
+    }
     case "PrimaryKey": {
       const columns = columnNames(table, "Primary key", constraint.columns);
       return {

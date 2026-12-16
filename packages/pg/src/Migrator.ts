@@ -134,10 +134,26 @@ export const constraintDefinition = (c: Snapshot.ConstraintSnapshot): string => 
         return `CHECK (${c.expression})`;
       case "foreignKey":
         return `FOREIGN KEY (${columnList(c.columns)}) REFERENCES ${Dialect.quoteQualified(pg, c.references.namespace, c.references.table)}(${columnList(c.references.columns)})${actions(c)}`;
+      case "exclude":
+        return `EXCLUDE USING ${c.using} (${c.elements.map((e) => `${e.expression} WITH ${e.operator}`).join(", ")})${c.where !== undefined ? ` WHERE (${c.where})` : ""}`;
     }
   })();
-  return `CONSTRAINT ${q(c.name)} ${body}`;
+  if (c.onConflict !== undefined) {
+    return Migration.unsupported(`ON CONFLICT on constraint ${c.name} is SQLite only`);
+  }
+  const deferrable =
+    c.deferrable === undefined
+      ? ""
+      : ` DEFERRABLE INITIALLY ${c.deferrable === "deferred" ? "DEFERRED" : "IMMEDIATE"}`;
+  return `CONSTRAINT ${q(c.name)} ${body}${deferrable}`;
 };
+
+/**
+ * `ADD CONSTRAINT` on a table that exists: `NOT VALID` skips checking its
+ * rows (check and foreign keys only).
+ */
+const addConstraint = (t: string, c: Snapshot.ConstraintSnapshot): string =>
+  `${t} ADD ${constraintDefinition(c)}${c.notValid ? " NOT VALID" : ""}`;
 
 /** `PARTITION BY ...` for a partitioned table (see `Table.partitionBy`), or nothing. */
 const partitionClause = (table: Snapshot.TableSnapshot): string => {
@@ -244,10 +260,26 @@ const alterTable: Migration.TableRenderer["alter"] = (before, table, changes, co
   const pkAfter = primaryKey(table);
   const pkChanged = JSON.stringify(pkBefore) !== JSON.stringify(pkAfter);
   const others = constraints.filter((c) => c.constraint.type !== "primaryKey");
+  // A constraint that only stops being NOT VALID is validated, not recreated.
+  const added = new Map(
+    others.flatMap((c) => (c._tag === "AddConstraint" ? [[c.constraint.name, c.constraint]] : [])),
+  );
+  const validated = new Set(
+    others.flatMap((c) => {
+      if (c._tag !== "DropConstraint" || !c.constraint.notValid) return [];
+      const next = added.get(c.constraint.name);
+      if (!next || next.notValid) return [];
+      const { notValid: _b, ...before } = c.constraint;
+      return JSON.stringify(before) === JSON.stringify(next) ? [c.constraint.name] : [];
+    }),
+  );
+  const validates = (c: Snapshot.ConstraintSnapshot) => validated.has(c.name);
   const statements = [
     ...(pkChanged && pkBefore ? [`${t} DROP CONSTRAINT IF EXISTS ${q(pkBefore.name)}`] : []),
     ...others.flatMap((c) =>
-      c._tag === "DropConstraint" ? [`${t} DROP CONSTRAINT IF EXISTS ${q(c.constraint.name)}`] : [],
+      c._tag === "DropConstraint" && !validates(c.constraint)
+        ? [`${t} DROP CONSTRAINT IF EXISTS ${q(c.constraint.name)}`]
+        : [],
     ),
     ...changes.flatMap((change): ReadonlyArray<string> => {
       switch (change._tag) {
@@ -263,7 +295,11 @@ const alterTable: Migration.TableRenderer["alter"] = (before, table, changes, co
       ? [`${t} ADD CONSTRAINT ${q(pkAfter.name)} PRIMARY KEY (${columnList(pkAfter.columns)})`]
       : []),
     ...others.flatMap((c) =>
-      c._tag === "AddConstraint" ? [`${t} ADD ${constraintDefinition(c.constraint)}`] : [],
+      c._tag !== "AddConstraint"
+        ? []
+        : validated.has(c.constraint.name)
+          ? [`${t} VALIDATE CONSTRAINT ${q(c.constraint.name)}`]
+          : [addConstraint(t, c.constraint)],
     ),
     ...alterRls(t, rlsOf(before), rlsOf(table)),
   ];
