@@ -87,7 +87,9 @@ export const read = Effect.gen(function* () {
       ARRAY(SELECT attname::text FROM unnest(k.confkey) WITH ORDINALITY u(n, i)
         JOIN pg_attribute ON attrelid = k.confrelid AND attnum = u.n ORDER BY u.i) AS "columnsTo",
       k.confupdtype::text AS "onUpdate", k.confdeltype::text AS "onDelete",
-      COALESCE((SELECT indnullsnotdistinct FROM pg_index WHERE indexrelid = k.conindid), false) AS "nullsNotDistinct",
+      -- indnullsnotdistinct arrived in Postgres 15; read through to_jsonb so 14 sees NULL.
+      COALESCE((SELECT (to_jsonb(x) ->> 'indnullsnotdistinct')::boolean
+        FROM pg_index x WHERE x.indexrelid = k.conindid), false) AS "nullsNotDistinct",
       pg_get_constraintdef(k.oid) AS definition
     FROM pg_constraint k
     JOIN pg_class c ON c.oid = k.conrelid JOIN pg_namespace n ON n.oid = c.relnamespace
