@@ -1,5 +1,5 @@
 /**
- * Custom Postgres types: enums and domains.
+ * Custom Postgres types: enums, domains and ranges.
  *
  *     const mood = Type.enum("mood", ["happy", "sad"])
  *     const email = Type.domain("email", "text", Schema.String, { check: "VALUE ~ '^[^@]+@[^@]+$'" })
@@ -18,6 +18,7 @@
  */
 import type * as Schema from "effect/Schema";
 import { SchemaObject } from "@thomasfosterau/effect-orm";
+import * as Range from "./Range.ts";
 
 export interface EnumType<Values extends ReadonlyArray<string>> extends SchemaObject.SchemaObject {
   readonly name: string;
@@ -95,3 +96,79 @@ export const domain = <S extends Schema.Codec<any, any, never, never>>(
     },
     { name, baseType, schema, namespace: options.namespace },
   );
+
+// ---------------------------------------------------------------------------
+// Range types
+// ---------------------------------------------------------------------------
+
+export interface RangeOptions {
+  /** A function giving the difference of two elements as `double precision` (helps GiST indexes). */
+  readonly subtypeDiff?: string;
+  /** A function that canonicalizes a range (discrete subtypes, like `int4range`'s). */
+  readonly canonical?: string;
+  /** The subtype's operator class, for ordering. */
+  readonly subtypeOpclass?: string;
+  /** The subtype's collation (text subtypes). */
+  readonly collation?: string;
+  /** The multirange type's name, when not the one Postgres derives. */
+  readonly multirangeTypeName?: string;
+  /** The Postgres schema the type lives in, if not the default one. */
+  readonly namespace?: string | undefined;
+}
+
+export interface RangeDefinition {
+  readonly subtype: string;
+  readonly subtypeDiff?: string;
+  readonly canonical?: string;
+  readonly subtypeOpclass?: string;
+  readonly collation?: string;
+  readonly multirangeTypeName?: string;
+}
+
+/** A custom range type over `S` (`Type.range`): columns with `Column.rangeOf`. */
+export interface RangeType<S extends Range.Subtype> extends SchemaObject.SchemaObject {
+  readonly name: string;
+  readonly namespace?: string | undefined;
+  readonly subtype: S;
+  /** The multirange type Postgres creates with it. */
+  readonly multirangeName: string;
+}
+
+/**
+ * `CREATE TYPE name AS RANGE (SUBTYPE = subtype, ...)`, with its multirange
+ * type. Values are `Range`s of the subtype's element type, like the
+ * built-in ranges, and the `Postgres.range*` operators take them.
+ *
+ *     const floatrange = Type.range("floatrange", "double precision", { subtypeDiff: "float8mi" })
+ *     Table.make("readings", { band: Column.rangeOf(floatrange) })
+ */
+export const range = <const S extends Range.Subtype>(
+  name: string,
+  subtype: S,
+  options: RangeOptions = {},
+): RangeType<S> => {
+  const definition: RangeDefinition = {
+    subtype,
+    ...(options.subtypeDiff !== undefined ? { subtypeDiff: options.subtypeDiff } : {}),
+    ...(options.canonical !== undefined ? { canonical: options.canonical } : {}),
+    ...(options.subtypeOpclass !== undefined ? { subtypeOpclass: options.subtypeOpclass } : {}),
+    ...(options.collation !== undefined ? { collation: options.collation } : {}),
+    ...(options.multirangeTypeName !== undefined
+      ? { multirangeTypeName: options.multirangeTypeName }
+      : {}),
+  };
+  return SchemaObject.make(
+    {
+      kind: "range",
+      name,
+      namespace: options.namespace,
+      snapshot: () => ({ dependsOn: [], definition }),
+    },
+    {
+      name,
+      namespace: options.namespace,
+      subtype,
+      multirangeName: options.multirangeTypeName ?? Range.multirangeName(name),
+    },
+  );
+};

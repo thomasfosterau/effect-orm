@@ -1073,16 +1073,15 @@ const rangeInfo = (e: Expr<unknown, string>, fn: string): Range.RangeInfo => {
 const rangeOperand = (info: Range.RangeInfo, x: unknown): Node => {
   if (isExpr(x)) return x.node;
   if (Array.isArray(x)) {
-    const type = info.base.replace("range", "multirange");
-    return raw("CAST(", param(x, Range.multirangeCodec(info.base)), ` AS ${type})`);
+    return raw("CAST(", param(x, info.multirangeCodec), ` AS ${info.multirangeType})`);
   }
-  return raw("CAST(", param(x, Range.rangeCodec(info.base)), ` AS ${info.base})`);
+  return raw("CAST(", param(x, info.rangeCodec), ` AS ${info.base})`);
 };
 
 /** An element, a range or a multirange, cast to its type; an expression as is. */
 const elementOrRange = (info: Range.RangeInfo, x: unknown): Node => {
   if (isExpr(x) || Array.isArray(x) || Range.isRange(x)) return rangeOperand(info, x);
-  return raw("CAST(", param(x, Range.elementCodec(info.base)), ` AS ${info.element})`);
+  return raw("CAST(", param(x, info.elementCodec), ` AS ${info.element})`);
 };
 
 const rangeTest =
@@ -1166,10 +1165,7 @@ const bound =
     range: Expr<R, L>,
   ): Result<RangeElement<R> | null, L> => {
     const info = rangeInfo(range, fn);
-    return make(
-      raw(`CAST(${fn}(`, range.node, ") AS text)"),
-      Schema.NullOr(Range.elementCodec(info.base)),
-    );
+    return make(raw(`CAST(${fn}(`, range.node, ") AS text)"), Schema.NullOr(info.elementCodec));
   };
 
 /** `lower(range)`: the lower bound, NULL when unbounded or empty. */
@@ -1207,7 +1203,7 @@ export const rangeMerge = <
   const info = rangeInfo(a, "rangeMerge");
   return rangeValued(
     call("range_merge", b === undefined ? [a.node] : [a.node, rangeOperand(info, b)]),
-    Schema.NullOr(Range.rangeCodec(info.base)),
+    Schema.NullOr(info.rangeCodec),
   );
 };
 

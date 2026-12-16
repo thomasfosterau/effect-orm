@@ -42,7 +42,7 @@ import * as EventTrigger from "./EventTrigger.ts";
 import * as Publication from "./Publication.ts";
 import * as Statistics from "./Statistics.ts";
 import type { TriggerDefinition } from "./Trigger.ts";
-import type { DomainDefinition, EnumDefinition } from "./Type.ts";
+import type { DomainDefinition, EnumDefinition, RangeDefinition } from "./Type.ts";
 import * as Sequence from "./Sequence.ts";
 
 const pg = Dialect.postgres;
@@ -508,6 +508,26 @@ const domainKind: Migration.KindRenderer = {
   },
 };
 
+const rangeKind: Migration.KindRenderer = {
+  create: (o) => {
+    const d = o.definition as RangeDefinition;
+    const options = [
+      `SUBTYPE = ${d.subtype}`,
+      ...(d.subtypeOpclass ? [`SUBTYPE_OPCLASS = ${d.subtypeOpclass}`] : []),
+      ...(d.collation ? [`COLLATION = ${q(d.collation)}`] : []),
+      ...(d.canonical ? [`CANONICAL = ${d.canonical}`] : []),
+      ...(d.subtypeDiff ? [`SUBTYPE_DIFF = ${d.subtypeDiff}`] : []),
+      ...(d.multirangeTypeName ? [`MULTIRANGE_TYPE_NAME = ${q(d.multirangeTypeName)}`] : []),
+    ];
+    return [`CREATE TYPE ${qn(o)} AS RANGE (${options.join(", ")})`];
+  },
+  drop: (o) => [`DROP TYPE IF EXISTS ${qn(o)}`],
+  replace: (_before, after) =>
+    Migration.unsupported(
+      `Range type ${after.name}: Postgres cannot alter a range type; changing it needs a hand-written migration`,
+    ),
+};
+
 const functionOptions = (d: FunctionDefinition): string =>
   [
     d.strict ? " STRICT" : "",
@@ -682,6 +702,7 @@ export const renderer: Migration.Renderer = {
     },
     enum: enumKind,
     domain: domainKind,
+    range: rangeKind,
     function: functionKind,
     procedure: procedureKind,
     trigger: triggerKind,

@@ -355,6 +355,8 @@ The migrator changes a statistics target, a publication's tables and actions, an
 
 On Postgres, `Composite.make(name, { street: Column.text(), postcode: Column.integer().nullable() })` declares a composite type (`CREATE TYPE ... AS (...)`), and `Column.compositeOf(type)` a column of it, which reads and writes a plain object typed by the fields. `Composite.value(type, v)` passes one as a parameter, for comparisons. The migrator adds and drops fields in place (`ALTER TYPE ... ADD / DROP ATTRIBUTE ... CASCADE`); Postgres refuses to retype a field that a column uses, so that needs a hand-written migration.
 
+`Type.range(name, subtype, { subtypeDiff, canonical, collation })` declares a range type (`CREATE TYPE ... AS RANGE`) over `integer`, `bigint`, `numeric`, `date`, `timestamp`, `timestamptz` or `double precision`. `Column.rangeOf(type)` and `Column.multirangeOf(type)` read and write `Range` values like the built-in ranges, and the `Postgres.range*` operators take them.
+
 ## Array columns
 
 `.array()` makes a Postgres array of any column type; call it again for more dimensions. `arrayContains` (`@>`), `arrayContained` (`<@`) and `arrayOverlaps` (`&&`) compare an array column with another array. SQLite has no arrays and refuses them. `Postgres.array(a, b)` builds one (`ARRAY[a, b]`), `Postgres.at(tags, 1)` reads an element (from 1; NULL past the end) and `Postgres.slice(tags, 2, 3)` a slice. `arrayLength`, `cardinality`, `arrayPosition`, `arrayAppend`, `arrayPrepend`, `arrayCat`, `arrayRemove` and `arrayToString` are typed by the array's element type.

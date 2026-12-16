@@ -1,11 +1,11 @@
 /**
  * Composite types: declared, used as columns (written and read field by
- * field), and their fields changed in place.
+ * field), and their fields changed in place; custom range types.
  */
 import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";
 import { asc, Database, eq, Table } from "@thomasfosterau/effect-orm";
-import { Column, Composite } from "@thomasfosterau/effect-orm-pg";
+import { Column, Composite, Postgres, Range, Type } from "@thomasfosterau/effect-orm-pg";
 import { type Harness, setup, test } from "../harness.ts";
 
 export const postgresComposites = (h: Harness) => {
@@ -95,6 +95,55 @@ export const postgresComposites = (h: Harness) => {
           verified: false,
           note: null,
         });
+      }),
+    );
+
+    test(h, "custom range types and their multiranges", () =>
+      Effect.gen(function* () {
+        const floatrange = Type.range("floatrange", "double precision", {
+          subtypeDiff: "float8mi",
+        });
+        const readings = Table.make("readings", {
+          id: Column.integer().primaryKey(),
+          band: Column.rangeOf(floatrange),
+          gaps: Column.multirangeOf(floatrange).nullable(),
+        });
+        const db = yield* setup(h, Database.make("pgranges", { readings }));
+        const plan = yield* h.migrator.apply(Database.make("pgranges", { readings }));
+        expect(plan.statements).toEqual([]);
+        yield* db.insert(readings).values([
+          { id: 1, band: Range.make(1.5, 2.5), gaps: [Range.make(0, 1), Range.make(3, 4)] },
+          { id: 2, band: Range.make(10, null, "[)"), gaps: null },
+          { id: 3, band: "empty", gaps: [] },
+        ]);
+        expect(yield* db.select().from(readings).orderBy(asc(readings.id))).toEqual([
+          {
+            id: 1,
+            band: { lower: 1.5, upper: 2.5, bounds: "[)" },
+            gaps: [
+              { lower: 0, upper: 1, bounds: "[)" },
+              { lower: 3, upper: 4, bounds: "[)" },
+            ],
+          },
+          { id: 2, band: { lower: 10, upper: null, bounds: "[)" }, gaps: null },
+          { id: 3, band: "empty", gaps: [] },
+        ]);
+        // The range operators take the custom type's elements and ranges.
+        const hit = yield* db
+          .select({ id: readings.id })
+          .from(readings)
+          .where(Postgres.rangeContains(readings.band, 2))
+          .orderBy(asc(readings.id));
+        expect(hit).toEqual([{ id: 1 }]);
+        const overlapping = yield* db
+          .select({ id: readings.id, lower: Postgres.rangeLower(readings.band) })
+          .from(readings)
+          .where(Postgres.rangeOverlaps(readings.band, Range.make(2, 20)))
+          .orderBy(asc(readings.id));
+        expect(overlapping).toEqual([
+          { id: 1, lower: 1.5 },
+          { id: 2, lower: 10 },
+        ]);
       }),
     );
   });
