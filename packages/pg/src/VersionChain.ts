@@ -157,6 +157,15 @@ export type KeyedLevel<S, T extends AnyTables, K> = {
   readonly [key: string]: KeyedState<S, T, K>;
 };
 
+/** Leaf `K`'s keyed level at version 0: each key's required columns, the rest optional. */
+export type KeyedCreate<S, T extends AnyTables, K> = K extends keyof T["keyed"]
+  ? {
+      readonly [key: string]: Simplify<
+        Omit<Insert<T["keyed"][K]>, "id" | "version" | KeyName<S, K>>
+      >;
+    }
+  : never;
+
 /** A per-key patch: a key's patch updates it (from nothing for a new key), `null` drops it, absent carries it. */
 export type KeyedPatch<S, T extends AnyTables, K> = {
   readonly [key: string]:
@@ -231,13 +240,25 @@ export interface Write {
 export type ChainError = WriteError | SqlError;
 
 /** One leaf's operations. `I` is the client service's identifier. */
-export interface LeafChain<State, CreateState, Patch, IE, VE, KL, KP, ST, P extends string, I> {
+export interface LeafChain<
+  State,
+  CreateState,
+  Patch,
+  IE,
+  VE,
+  KL,
+  KP,
+  ST,
+  P extends string,
+  I,
+  KC = KL,
+> {
   /**
    * Insert the node, every level's stable row and version 0 (`create`).
    * Fails `NodeAlreadyExists` for an id a node already has.
    */
   readonly create: (
-    input: CreateInput<CreateState, IE, VE, KL, ST>,
+    input: CreateInput<CreateState, IE, VE, KC, ST>,
   ) => Effect.Effect<Write, ChainError | NodeAlreadyExists | VersionConflict, I>;
   /**
    * Append an `update` carrying the patch over the head. Fails `NodeNotFound`
@@ -313,7 +334,8 @@ export type VersionChain<S, T extends AnyTables, I> = {
     KeyedPatch<S, T, K>,
     StableExtras<S, T, K>,
     keyof T["pointers"] & string,
-    I
+    I,
+    KeyedCreate<S, T, K>
   >;
 };
 
@@ -396,6 +418,12 @@ export const make = <S, T extends AnyTables, I>(config: {
     })();
   const keysOf = (table: Table.AnyTable, drop: ReadonlyArray<string>) =>
     Object.keys(Table.getColumns(table)).filter((key) => !drop.includes(key));
+  // Generated columns are read back but never written: Postgres refuses a
+  // non-DEFAULT value for one.
+  const writableKeysOf = (table: Table.AnyTable, drop: ReadonlyArray<string>) =>
+    Object.entries(Table.getColumns(table))
+      .filter(([key, column]) => !drop.includes(key) && column.config.generated === undefined)
+      .map(([key]) => key);
 
   const leafChain = (leaf: string) => {
     const path = [...tree.level(leaf).ancestors, leaf];
@@ -403,7 +431,8 @@ export const make = <S, T extends AnyTables, I>(config: {
       name,
       ...levelTables(name),
       keys: keysOf(levelTables(name).version, ["id", "version"]),
-      stableKeys: keysOf(levelTables(name).stable, ["id", "type"]),
+      writableKeys: writableKeysOf(levelTables(name).version, ["id", "version"]),
+      stableKeys: writableKeysOf(levelTables(name).stable, ["id", "type"]),
       facts: Object.entries(tables.facts[name] ?? {}),
     }));
     const keyedSpec = tree.level(leaf).keyed;
@@ -421,6 +450,7 @@ export const make = <S, T extends AnyTables, I>(config: {
             table,
             key: columnOf(table, keyedSpec.name),
             columns: keysOf(table, ["id", "version", keyedSpec.name]),
+            writableColumns: writableKeysOf(table, ["id", "version", keyedSpec.name]),
           };
         })()
       : undefined;
@@ -543,7 +573,7 @@ export const make = <S, T extends AnyTables, I>(config: {
         .values({ ...who.root, id, version, action, actor: who.actor ?? null });
       for (const level of levels) {
         const values = Object.fromEntries(
-          Object.entries(content.state).filter(([key]) => level.keys.includes(key)),
+          Object.entries(content.state).filter(([key]) => level.writableKeys.includes(key)),
         );
         yield* db.insert(level.version).values({ ...values, id, version });
         for (const [key, fact] of level.facts) {
@@ -555,7 +585,14 @@ export const make = <S, T extends AnyTables, I>(config: {
       }
       if (keyed !== undefined) {
         for (const [key, values] of Object.entries(content.keyed)) {
-          yield* db.insert(keyed.table).values({ ...values, id, version, [keyed.name]: key });
+          yield* db.insert(keyed.table).values({
+            ...Object.fromEntries(
+              Object.entries(values).filter(([column]) => keyed.writableColumns.includes(column)),
+            ),
+            id,
+            version,
+            [keyed.name]: key,
+          });
         }
       }
     });
