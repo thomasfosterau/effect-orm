@@ -14,12 +14,12 @@ runtimeOnFail: ignore
 pmOnFail: ignore
 
 catalog:
-  "@effect/sql-pglite": ^4.2.0
+  "@effect/sql-pglite": ^4.2.1
   "@electric-sql/pglite": ^0.5.17
   "@electric-sql/pglite-postgis": ~0.2.17
-  "@effect/sql-sqlite-node": ^4.2.0
+  "@effect/sql-sqlite-node": ^4.2.1
   "@types/node": ^22.20.7
-  effect: ^4.2.0
+  effect: ^4.2.1
   sqlite-vec: 0.1.9
   typescript: ^5.9.3
   "@changesets/cli": ^2.31.1
@@ -29,8 +29,8 @@ catalog:
   "@alchemy.run/cloudflare": 2.0.0-beta.88
   "@alchemy.run/sql": 2.0.0-beta.88
   "@cloudflare/workers-types": ^5.20261117.1
-  "@effect/platform-node": ^4.2.0
-  "@effect/sql-d1": ^4.2.0
-  "@effect/sql-libsql": ^4.2.0
-  "@effect/sql-pg": ^4.2.0
+  "@effect/platform-node": ^4.2.1
+  "@effect/sql-d1": ^4.2.1
+  "@effect/sql-libsql": ^4.2.1
+  "@effect/sql-pg": ^4.2.1
   alchemy: 2.0.0-beta.88
