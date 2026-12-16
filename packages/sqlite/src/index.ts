@@ -9,6 +9,7 @@ export * as Json from "./Json.ts";
 export { layer, SqliteClient, type Config } from "./Client.ts";
 export * as MathFunctions from "./MathFunctions.ts";
 export * as Migrator from "./Migrator.ts";
+export * as Pragma from "./Pragma.ts";
 export * as Rtree from "./Rtree.ts";
 export * as Spellfix1 from "./Spellfix1.ts";
 export * as Sqlite from "./Sqlite.ts";
