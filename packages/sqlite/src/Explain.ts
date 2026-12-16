@@ -1,0 +1,116 @@
+/**
+ * SQLite's `EXPLAIN QUERY PLAN`, as a tree of steps.
+ *
+ *     const plan = yield* Explain.queryPlan(
+ *       db.select().from(posts).where(eq(posts.author, 42)),
+ *     )
+ *     plan.uses("posts_by_author")  // true
+ *     plan.steps[0].detail          // "SEARCH posts USING INDEX posts_by_author (author=?)"
+ *
+ * The query is a built statement (anything with `toFragment()`), an
+ * `effect/sql` fragment, or SQL text. Nothing runs. SQLite documents the
+ * `detail` text as unstable between versions, so `table`, `index` and
+ * `operation` are read from it on a best-effort basis.
+ */
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
+import type * as Statement from "effect/sql/Statement";
+
+/** A statement `queryPlan` accepts. */
+export type Explainable<E = never> =
+  | string
+  | Statement.Fragment
+  | { readonly toFragment: () => Effect.Effect<Statement.Fragment, E> };
+
+/** One step of the plan. */
+export interface Step {
+  readonly id: number;
+  /** `SCAN posts`, `SEARCH posts USING INDEX ...`, `USE TEMP B-TREE FOR ORDER BY`... */
+  readonly detail: string;
+  /** The detail's first word(s): `SCAN`, `SEARCH`, `USE TEMP B-TREE`, `CO-ROUTINE`... */
+  readonly operation: string;
+  /** The table (or alias) a `SCAN` or `SEARCH` reads. */
+  readonly table?: string | undefined;
+  /** The index a step uses (`USING [COVERING] INDEX name`). */
+  readonly index?: string | undefined;
+  /** Whether the step looks rows up by primary key or rowid. */
+  readonly primaryKey: boolean;
+  readonly children: ReadonlyArray<Step>;
+}
+
+export interface QueryPlan {
+  /** The top-level steps, in order. */
+  readonly steps: ReadonlyArray<Step>;
+  /** Every step, depth first. */
+  readonly all: ReadonlyArray<Step>;
+  /** The indexes the plan uses. */
+  readonly indexes: ReadonlyArray<string>;
+  /** Whether the plan uses this index (by name, or anything with a `name`). */
+  readonly uses: (index: string | { readonly name: string }) => boolean;
+  /** The tables the plan reads with a full scan (no index). */
+  readonly fullScans: ReadonlyArray<string>;
+}
+
+interface Row {
+  readonly id: number;
+  readonly parent: number;
+  readonly detail: string;
+}
+
+const parseStep = (row: Row, children: ReadonlyArray<Step>): Step => {
+  const detail = row.detail;
+  const access = /^(SCAN|SEARCH)\s+(?:TABLE\s+)?(\S+)/.exec(detail);
+  const index = /USING (?:COVERING )?INDEX (\S+)/.exec(detail);
+  const operation = access?.[1] ?? /^([A-Z][A-Z-]*(?: [A-Z][A-Z-]*)*)/.exec(detail)?.[1] ?? detail;
+  return {
+    id: row.id,
+    detail,
+    operation,
+    table: access?.[2],
+    index: index?.[1],
+    primaryKey: /USING (?:INTEGER )?PRIMARY KEY/.test(detail),
+    children,
+  };
+};
+
+/** A plan from `EXPLAIN QUERY PLAN`'s rows (`id`, `parent`, `detail`). */
+export const fromRows = (rows: ReadonlyArray<Row>): QueryPlan => {
+  const build = (parent: number): Array<Step> =>
+    rows.filter((r) => r.parent === parent).map((r) => parseStep(r, build(r.id)));
+  const steps = build(0);
+  const all: Array<Step> = [];
+  const walk = (s: Step) => {
+    all.push(s);
+    s.children.forEach(walk);
+  };
+  steps.forEach(walk);
+  const indexes = [...new Set(all.flatMap((s) => (s.index === undefined ? [] : [s.index])))];
+  return {
+    steps,
+    all,
+    indexes,
+    uses: (index) => indexes.includes(typeof index === "string" ? index : index.name),
+    fullScans: all.flatMap((s) =>
+      s.operation === "SCAN" && s.index === undefined && s.table !== undefined ? [s.table] : [],
+    ),
+  };
+};
+
+/** Plan `query` with `EXPLAIN QUERY PLAN`, without running it. */
+export const queryPlan = <E = never>(
+  query: Explainable<E>,
+): Effect.Effect<QueryPlan, SqlError | E, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const fragment: Statement.Fragment | string =
+      typeof query === "string" ? query : "toFragment" in query ? yield* query.toFragment() : query;
+    const head = "EXPLAIN QUERY PLAN ";
+    const rows =
+      typeof fragment === "string"
+        ? yield* sql.unsafe<Row>(head + fragment).withoutTransform
+        : yield* sql<Row>`${sql.literal(head)}${fragment}`.withoutTransform;
+    return fromRows(
+      rows.map((r) => ({ id: Number(r.id), parent: Number(r.parent), detail: String(r.detail) })),
+    );
+  });

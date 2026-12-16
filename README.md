@@ -1352,6 +1352,19 @@ const query = page(db.select({ name: users.name }).from(users), 2, 20); // still
 
 `Query.Row<Q>` is a query's row type, `Query.Sources<Q>` the tables it reads, and `Query.Scope<Q>` what its clauses accept (those tables, plus the markers of its dialect's own syntax).
 
+## Query plans
+
+`Explain.explain(query, { analyze, buffers, verbose, settings })` (Postgres) runs `EXPLAIN (FORMAT JSON)` on a built query, a fragment or SQL text, and returns a typed plan: `root` and `nodes` (`nodeType`, `relationName`, `indexName`, costs, and actual times and rows after `analyze`), `planningTime`, `executionTime`, and `uses(index)`. `analyze` runs the statement; add `rollback: true` to undo a write. On SQLite, `Explain.queryPlan(query)` reads `EXPLAIN QUERY PLAN` into a tree of steps, with `uses(index)` and `fullScans`.
+
+```ts
+const plan =
+  yield *
+  Explain.explain(db.select().from(posts).where(eq(posts.author, 42)), {
+    analyze: true,
+  });
+plan.uses(postsByAuthor); // true
+```
+
 ## Query metrics and hooks
 
 Every statement updates two metrics, `effect_orm.queries` (a counter) and `effect_orm.query.duration` (a timer), with `db.operation.name`, `db.collection.name`, `db.system.name`, `db.namespace` and `outcome` attributes, and runs the hooks of `Observability.onQuery` in scope. A hook is the per-request kind: count a request's queries without wrapping the client.

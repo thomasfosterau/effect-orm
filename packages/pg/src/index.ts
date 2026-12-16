@@ -10,6 +10,7 @@ export * as Extension from "./Extension.ts";
 export * as Extensions from "./Extensions.ts";
 export * as Function from "./Function.ts";
 export * as Geometric from "./Geometric.ts";
+export * as Explain from "./Explain.ts";
 export * as Hypopg from "./Hypopg.ts";
 export * as Index from "./TableIndex.ts";
 export * as Interval from "./Interval.ts";
