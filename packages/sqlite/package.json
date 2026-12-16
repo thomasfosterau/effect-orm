@@ -1,6 +1,6 @@
 {
   "name": "@thomasfosterau/effect-orm-sqlite",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "SQLite column types, DDL and driver for @thomasfosterau/effect-orm",
   "license": "MIT",
   "repository": {

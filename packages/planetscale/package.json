@@ -1,6 +1,6 @@
 {
   "name": "@thomasfosterau/effect-orm-planetscale",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "PlanetScale Postgres for Effect ORM: credentials for declared roles, branches, replica routing and query tags",
   "license": "MIT",
   "repository": {
