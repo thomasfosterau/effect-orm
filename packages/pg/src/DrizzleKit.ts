@@ -372,7 +372,10 @@ export const normalizeDefault = (sql: string): string => {
   let s = sql.trim();
   while (s.startsWith("(") && s.endsWith(")") && balanced(s.slice(1, -1)))
     s = s.slice(1, -1).trim();
-  s = s.replace(/::(?:"?[a-z_][a-z0-9_]*"?\.)?"?[a-z_][a-z0-9_ ]*"?(\(\d+(,\s*\d+)?\))?(\[\])*$/i, "");
+  s = s.replace(
+    /::(?:"?[a-z_][a-z0-9_]*"?\.)?"?[a-z_][a-z0-9_ ]*"?(\(\d+(,\s*\d+)?\))?(\[\])*$/i,
+    "",
+  );
   if (/^(true|false|null)$/i.test(s)) return s.toLowerCase();
   if (/^-?\d+(\.\d+)?$/.test(s)) return String(Number(s));
   if (/^'-?\d+(\.\d+)?'$/.test(s)) return String(Number(s.slice(1, -1)));
