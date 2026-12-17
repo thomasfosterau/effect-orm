@@ -37,6 +37,7 @@
  * `Relation.one(emps.managerId, { to: emps })` /
  * `Relation.many(emps.managerId, { from: emps })`.
  */
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -51,10 +52,12 @@ import {
   make as makeExpr,
   type Node,
   type OrderTerm,
+  type Predicate,
   raw,
   scalar,
   variant,
 } from "./Expr.ts";
+import { keyPredicates } from "./internal/keys.ts";
 import * as Json from "./Json.ts";
 import * as Query from "./Query.ts";
 import * as Resolver from "./Resolver.ts";
@@ -487,12 +490,25 @@ const loadThrough = (
       ),
     ];
     if (keys.length === 0) return parents.map(() => []);
-    const rows = (yield* db
-      .select()
-      .from(relation.target as any)
-      .where(inArray(relation.targetKey as any, keys as any))
-      .orderBy(...relation.orderBy)
-      .asEffect()) as ReadonlyArray<Row>;
+    const where = (predicate: Predicate<string>) =>
+      db
+        .select()
+        .from(relation.target as any)
+        .where(predicate)
+        .orderBy(...relation.orderBy);
+    // Keys that need more than one statement (see `keyPredicates`) keep the
+    // relation's order within each statement only.
+    const rows = Arr.flatten(
+      (yield* Effect.forEach(
+        keyPredicates(
+          relation.targetKey as AnyExpr,
+          keys,
+          () =>
+            where(inArray(relation.targetKey as any, [keys[0]] as any)).toSQL().params.length - 1,
+        ),
+        (predicate) => where(predicate).asEffect(),
+      )) as ReadonlyArray<ReadonlyArray<Row>>,
+    );
     const rank = new Map<unknown, number>();
     rows.forEach((r, i) => rank.set(r[relation.targetKey.key], i));
     return perParent.map((ls) =>
