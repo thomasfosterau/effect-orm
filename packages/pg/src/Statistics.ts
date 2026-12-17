@@ -1,0 +1,100 @@
+/**
+ * Extended statistics (`CREATE STATISTICS`): what the planner learns about
+ * columns together, such as how many distinct (a, b) pairs there are or
+ * how one column depends on another, so it estimates filters on both well.
+ *
+ *     const cityZip = Statistics.make("addresses_city_zip", addresses,
+ *       [addresses.city, addresses.zip], { kinds: ["ndistinct", "dependencies"] })
+ *
+ * Keys are the table's columns or expressions over them (Postgres 14+ for
+ * expressions). `ANALYZE` fills them in. The migrator changes the target
+ * in place (`ALTER STATISTICS ... SET STATISTICS`) and recreates them for
+ * anything else.
+ */
+import { Dialect, SchemaObject, Table } from "@thomasfosterau/effect-orm";
+import type { Migration, Snapshot } from "@thomasfosterau/effect-orm";
+import { Compiler } from "@thomasfosterau/effect-orm/Dialect";
+import type { Expr } from "@thomasfosterau/effect-orm/Expr";
+
+/** What to collect: distinct counts, functional dependencies, most common values. */
+export type Kind = "ndistinct" | "dependencies" | "mcv";
+
+export interface Options {
+  /** Defaults to every kind. */
+  readonly kinds?: ReadonlyArray<Kind> | undefined;
+  /** How much to sample (`SET STATISTICS`), from 0; -1 for the default. */
+  readonly target?: number | undefined;
+}
+
+export interface StatisticsDefinition {
+  readonly table: string;
+  readonly tableNamespace?: string;
+  /** Each key as SQL: a column, or an expression in parentheses. */
+  readonly on: ReadonlyArray<string>;
+  readonly kinds?: ReadonlyArray<Kind>;
+  readonly target?: number;
+}
+
+export interface Statistics<T extends Table.AnyTable = Table.AnyTable>
+  extends SchemaObject.SchemaObject {
+  readonly name: string;
+  readonly table: T;
+}
+
+export const make = <T extends Table.AnyTable>(
+  name: string,
+  table: T,
+  on: ReadonlyArray<Expr<unknown, Table.Scope<T>>>,
+  options: Options = {},
+): Statistics<T> => {
+  if (on.length === 0) throw new Error(`Statistics ${name}: no keys`);
+  const m = Table.meta(table);
+  return SchemaObject.make(
+    {
+      kind: "statistics",
+      name,
+      // Statistics live in their table's schema.
+      namespace: m.namespace,
+      snapshot: (ctx) => {
+        const c = new Compiler(Dialect.postgres, true);
+        return {
+          dependsOn: [ctx.keyOf(table)],
+          definition: {
+            table: m.sqlName,
+            ...(m.namespace !== undefined ? { tableNamespace: m.namespace } : {}),
+            on: on.map((e) => {
+              const sql = c.node(e.node, false);
+              return e.node._tag === "Column" ? sql : `(${sql})`;
+            }),
+            ...(options.kinds !== undefined ? { kinds: [...options.kinds].sort() } : {}),
+            ...(options.target !== undefined ? { target: options.target } : {}),
+          } satisfies StatisticsDefinition,
+        };
+      },
+    },
+    { name, table },
+  );
+};
+
+const qn = (o: Snapshot.ObjectSnapshot) =>
+  Dialect.quoteQualified(Dialect.postgres, o.namespace, o.name);
+
+/** The migrator's renderer for `statistics` objects. */
+export const kinds: Record<string, Migration.KindRenderer> = {
+  statistics: {
+    create: (o) => {
+      const d = o.definition as StatisticsDefinition;
+      return [
+        `CREATE STATISTICS ${qn(o)}${d.kinds ? ` (${d.kinds.join(", ")})` : ""} ON ${d.on.join(", ")} FROM ${Dialect.quoteQualified(Dialect.postgres, d.tableNamespace, d.table)}`,
+        ...(d.target !== undefined ? [`ALTER STATISTICS ${qn(o)} SET STATISTICS ${d.target}`] : []),
+      ];
+    },
+    drop: (o) => [`DROP STATISTICS IF EXISTS ${qn(o)}`],
+    replace: (before, after) => {
+      const { target: tb, ...b } = before.definition as StatisticsDefinition;
+      const { target: ta, ...a } = after.definition as StatisticsDefinition;
+      if (JSON.stringify(a) !== JSON.stringify(b)) return undefined;
+      return tb === ta ? [] : [`ALTER STATISTICS ${qn(after)} SET STATISTICS ${ta ?? -1}`];
+    },
+  },
+};

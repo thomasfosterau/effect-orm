@@ -34,6 +34,9 @@ import * as Timescaledb from "./Timescaledb.ts";
 import type { PartitionBy, PartitionOf, RowLevelSecurity } from "./Table.ts";
 import * as Policy from "./Policy.ts";
 import * as Collation from "./Collation.ts";
+import * as EventTrigger from "./EventTrigger.ts";
+import * as Publication from "./Publication.ts";
+import * as Statistics from "./Statistics.ts";
 import type { TriggerDefinition } from "./Trigger.ts";
 import type { DomainDefinition, EnumDefinition } from "./Type.ts";
 import * as Sequence from "./Sequence.ts";
@@ -655,6 +658,9 @@ export const renderer: Migration.Renderer = {
     ...Role.kinds,
     ...Policy.kinds,
     ...Collation.kinds,
+    ...Statistics.kinds,
+    ...Publication.kinds,
+    ...EventTrigger.kinds,
     ...PgCron.kinds,
     ...Timescaledb.kinds,
     ...PgPartman.kinds,
