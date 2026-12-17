@@ -5,7 +5,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import { describe, expect, it } from "vite-plus/test";
 import { Client, Dialect, eq } from "@thomasfosterau/effect-orm";
-import { Migrator, SqliteClient } from "../src/index.ts";
+import { Migrator } from "../src/index.ts";
+import { SqliteClient } from "../src/Client.ts";
 import { analytics, app, events, users } from "./schema.ts";
 
 const memory = () => SqliteClient.make({ filename: ":memory:" });

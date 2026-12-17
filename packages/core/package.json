@@ -38,13 +38,17 @@
     },
     "access": "public"
   },
-  "dependencies": {
-    "@effect/platform-node": "catalog:"
-  },
   "devDependencies": {
+    "@effect/platform-node": "catalog:",
     "effect": "catalog:"
   },
   "peerDependencies": {
+    "@effect/platform-node": "catalog:",
     "effect": "catalog:"
+  },
+  "peerDependenciesMeta": {
+    "@effect/platform-node": {
+      "optional": true
+    }
   }
 }

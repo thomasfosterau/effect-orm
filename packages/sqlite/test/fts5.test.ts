@@ -2,7 +2,8 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect, it } from "vite-plus/test";
 import { Client, Database, eq, Table } from "@thomasfosterau/effect-orm";
-import { Column, Fts5, layer, Migrator } from "../src/index.ts";
+import { Column, Fts5, Migrator } from "../src/index.ts";
+import { layer } from "../src/Client.ts";
 
 const articles = Table.make("articles", {
   id: Column.integer().autoIncrement(),

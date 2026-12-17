@@ -3,7 +3,8 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect, it } from "vite-plus/test";
 import { asc, Client, Database, eq } from "@thomasfosterau/effect-orm";
-import { Attach, Column, Json, layer, Migrator, Table } from "../src/index.ts";
+import { Attach, Column, Json, Migrator, Table } from "../src/index.ts";
+import { layer } from "../src/Client.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
   Effect.runPromise(effect.pipe(Effect.provide(layer({ filename: ":memory:" }))));

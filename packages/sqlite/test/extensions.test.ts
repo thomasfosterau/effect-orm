@@ -7,12 +7,12 @@ import {
   Extension,
   Extensions,
   Geopoly,
-  layer,
   MathFunctions,
   Migrator,
   Rtree,
   SqliteVec,
 } from "../src/index.ts";
+import { layer } from "../src/Client.ts";
 
 const run = <A, E>(
   effect: Effect.Effect<A, E, SqlClient.SqlClient>,

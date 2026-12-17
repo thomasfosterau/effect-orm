@@ -7,7 +7,6 @@ export * as Extensions from "./Extensions.ts";
 export * as Fts5 from "./Fts5.ts";
 export * as Geopoly from "./Geopoly.ts";
 export * as Json from "./Json.ts";
-export { layer, SqliteClient, type Config } from "./Client.ts";
 export * as MathFunctions from "./MathFunctions.ts";
 export * as Migrator from "./Migrator.ts";
 export * as Pragma from "./Pragma.ts";
