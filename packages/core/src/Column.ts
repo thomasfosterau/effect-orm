@@ -400,15 +400,38 @@ export const varchar = (length?: number) =>
 export const literals = <const L extends ReadonlyArray<string>>(values: L) =>
   custom("text", Schema.Literals(values));
 
-const Bool = Schema.Union([Schema.Boolean, orBigInt(Schema.BooleanFromBit)]);
+// Union members whose encoded sides differ in `typeof`, so a union decodes a
+// cell with the one member that can read it. The first member encodes.
+const Bool = Schema.Union([
+  Schema.Boolean,
+  Schema.BooleanFromBit,
+  Schema.Literals([0n, 1n]).pipe(
+    Schema.decodeTo(
+      Schema.Boolean,
+      SchemaTransformation.transform({
+        decode: (bit) => bit === 1n,
+        encode: (bool) => (bool ? 1n : 0n),
+      }),
+    ),
+  ),
+]);
 
 /** A boolean: `boolean` on Postgres, 0/1 on SQLite. */
 export const boolean = () => custom("boolean", Bool);
 
+/**
+ * `Schema.DateTimeUtcFromDate`, read only from an object. A `Date` is a
+ * declaration, which a union tries against any input; behind `ObjectKeyword`
+ * a number or a string skips it. Typed by what it encodes to, a `Date`.
+ */
+const DateTimeUtcFromDateObject = Schema.ObjectKeyword.pipe(
+  Schema.decodeTo(Schema.DateTimeUtcFromDate, SchemaTransformation.passthrough({ strict: false })),
+) as unknown as Schema.Codec<DateTime.Utc, Date, never, never>;
+
 // Inside JSON (`Json.object`, `Relation.json`) Postgres renders a timestamp
 // as ISO 8601 text, so that decodes too.
 const Instant = Schema.Union([
-  Schema.DateTimeUtcFromDate,
+  DateTimeUtcFromDateObject,
   orBigInt(Schema.DateTimeUtcFromMillis),
   Schema.DateTimeUtcFromString,
 ]);
