@@ -1,5 +1,8 @@
 /**
- * The SQLite driver, re-exported so applications depend on one package.
+ * The `node:sqlite` driver, with extension loading. Import it from
+ * `@thomasfosterau/effect-orm-sqlite/Client`: the package root leaves it out
+ * so that it loads on Workers and D1, and `@effect/sql-sqlite-node` is an
+ * optional peer dependency.
  */
 import { SqliteClient } from "@effect/sql-sqlite-node";
 import * as Effect from "effect/Effect";

@@ -36,18 +36,22 @@
     "example": "vpx examples/basic.ts"
   },
   "dependencies": {
-    "@effect/sql-sqlite-node": "catalog:",
     "@thomasfosterau/effect-orm": "workspace:*"
   },
   "devDependencies": {
+    "@effect/sql-sqlite-node": "catalog:",
     "effect": "catalog:",
     "sqlite-vec": "catalog:"
   },
   "peerDependencies": {
+    "@effect/sql-sqlite-node": "catalog:",
     "effect": "catalog:",
     "sqlite-vec": ">=0.1.6"
   },
   "peerDependenciesMeta": {
+    "@effect/sql-sqlite-node": {
+      "optional": true
+    },
     "sqlite-vec": {
       "optional": true
     }

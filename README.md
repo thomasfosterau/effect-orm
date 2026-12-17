@@ -4,7 +4,8 @@ A Drizzle-style ORM for **Effect 4** (`effect@4.2.x`). You define tables (and vi
 
 ```ts
 import { Client, Database, Table, count, desc, eq, gt } from "@thomasfosterau/effect-orm";
-import { Column, Migrator, layer } from "@thomasfosterau/effect-orm-sqlite";
+import { Column, Migrator } from "@thomasfosterau/effect-orm-sqlite";
+import { layer } from "@thomasfosterau/effect-orm-sqlite/Client";
 
 const users = Table.make("users", {
   id: Column.integer().autoIncrement(),
@@ -689,7 +690,7 @@ export default defineConfig({
 | `effect-orm verify`                               | Compare the live database's catalogs with the declaration (Postgres).       |
 | `effect-orm plan` / `apply [--allow-destructive]` | Show or run the statements `Migrator.apply` would run, without files.       |
 
-The config is a TypeScript module, so run the command on Node 22.18 or later, which strips types.
+The config is a TypeScript module, so run the command on Node 22.18 or later, which strips types. The command runs on `@effect/platform-node`, an optional peer dependency: install it beside the package to use the command.
 
 ## Alchemy
 
@@ -1512,7 +1513,7 @@ It is built on the query builders, so it routes like them (the table's database,
 ## Layout
 
 ```
-packages/core     @thomasfosterau/effect-orm: dialect-neutral, depends on effect (and @effect/platform-node for the bin)
+packages/core     @thomasfosterau/effect-orm: dialect-neutral, depends on effect (and optionally @effect/platform-node, for the bin)
   src/Column.ts       ColumnBuilder, custom(sqlType, codec) and the portable SQL-standard columns
   src/Table.ts        Table.make / alias, row types, derived Schemas
   src/Expr.ts         typed expressions: eq, and, like, count, sum, sql`...`.as(schema), ...
@@ -1527,7 +1528,7 @@ packages/core     @thomasfosterau/effect-orm: dialect-neutral, depends on effect
   src/Migration.ts    the migration engine: ordering, dependents, state table
   src/MigrationFiles.ts migration folders: generate, check, baseline, custom, applyFolder
   src/Cli.ts          the effect-orm command and defineConfig
-packages/sqlite   @thomasfosterau/effect-orm-sqlite: SQLite columns, triggers, extensions and virtual tables, migrator, driver (@effect/sql-sqlite-node)
+packages/sqlite   @thomasfosterau/effect-orm-sqlite: SQLite columns, triggers, extensions and virtual tables, migrator; the driver (@effect/sql-sqlite-node) in /Client
 packages/pg       @thomasfosterau/effect-orm-pg: Postgres columns, enum/domain types, functions, triggers, roles and grants, migrator
                   (tests run on PGlite; use @effect/sql-pg or any Postgres SqlClient in production)
 packages/alchemy  @thomasfosterau/effect-orm-alchemy: the EffectOrm.Schema resource (migration files) and

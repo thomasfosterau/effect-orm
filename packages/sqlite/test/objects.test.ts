@@ -11,7 +11,8 @@ import {
   Table,
   View,
 } from "@thomasfosterau/effect-orm";
-import { Column, layer, Migrator, Trigger } from "../src/index.ts";
+import { Column, Migrator, Trigger } from "../src/index.ts";
+import { layer } from "../src/Client.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
   Effect.runPromise(effect.pipe(Effect.provide(layer({ filename: ":memory:" }))));

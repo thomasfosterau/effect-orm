@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import { Client } from "@thomasfosterau/effect-orm";
-import { layer, Migrator } from "../src/index.ts";
+import { Migrator } from "../src/index.ts";
+import { layer } from "../src/Client.ts";
 import { app } from "./schema.ts";
 
 export type Db = Client.Client<typeof app>;
