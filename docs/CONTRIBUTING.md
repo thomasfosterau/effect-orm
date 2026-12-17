@@ -15,24 +15,25 @@ The main branch is `trunk`. Branch off `trunk`, open a pull request into `trunk`
 
 [Vite+](https://viteplus.dev) (`vp`) manages Node and pnpm; use it rather than calling them directly (`vp exec <bin>`, not `npx`). `vp install` installs dependencies and the git hooks; the pre-commit hook ([.vite-hooks/pre-commit](../.vite-hooks/pre-commit)) runs `vp staged` (format and lint the staged files).
 
-| Command                                        | What it does                                                                        |
-| ---------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `vp run ci`                                    | Everything CI runs that needs no database server: `ci:check`, then `ci:test`        |
-| `vp run ci:check`                              | `vp check`, the build, the type budget and the audit, as CI's check job runs them   |
-| `vp run ci:test`                               | `vp test run --coverage`, as CI's SQLite and PGlite job runs it                     |
-| `vp run ci:postgres`                           | The real-server files, as CI's Postgres jobs run them; needs `POSTGRES_URL`         |
-| `vp check`                                     | Format and type-aware lint, with the type check (`lint.options.typeCheck`)          |
-| `vp test`                                      | Unit, SQLite and PGlite suites; the real-Postgres files skip without `POSTGRES_URL` |
-| `vp test --coverage`                           | The same, with coverage in `coverage/`                                              |
-| `vp run build`                                 | `tsc -b tsconfig.build.json`: each library package's `lib/`                         |
-| `node packages/integration/bench/types/run.ts` | The type-instantiation budget for a 200-table, 150-view schema (`budget.json`)      |
-| `vp pm audit --level high`                     | Known high-severity advisories (network)                                            |
+| Command                                        | What it does                                                                                       |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `vp run ci`                                    | Everything CI runs that needs no database server: `ci:check`, then `ci:test`                       |
+| `vp run ci:check`                              | `vp check`, the lint budget, the build, the type budget and the audit, as CI's check job runs them |
+| `vp run ci:test`                               | `vp test run --coverage`, as CI's SQLite and PGlite job runs it                                    |
+| `vp run ci:postgres`                           | The real-server files, as CI's Postgres jobs run them; needs `POSTGRES_URL`                        |
+| `vp check`                                     | Format and type-aware lint, with the type check (`lint.options.typeCheck`)                         |
+| `vp test`                                      | Unit, SQLite and PGlite suites; the real-Postgres files skip without `POSTGRES_URL`                |
+| `vp test --coverage`                           | The same, with coverage in `coverage/`                                                             |
+| `vp run build`                                 | `tsc -b tsconfig.build.json`: each library package's `lib/`                                        |
+| `node scripts/lint-budget.ts [--update]`       | The lint warnings per rule against `lint-budget.json`; `--update` lowers it                        |
+| `node packages/integration/bench/types/run.ts` | The type-instantiation budget for a 200-table, 150-view schema (`budget.json`)                     |
+| `vp pm audit --level high`                     | Known high-severity advisories (network)                                                           |
 
 ## Coding guidelines
 
 - **Effect.** Use Effect (v4) idioms throughout, and prefer Effect's own modules (`Option`, `Array`, `Match`, `Schema`, `effect/sql`, …) to hand-rolled equivalents; convert existing code where practical. Exceptions: non-Effect APIs at the boundary (adapt them at the edge) and hot paths where measurement shows plain code is needed. Read the installed package rather than guessing an API (`node_modules/effect/`).
 - **Types are API.** A change that widens an inferred row type, or blows the type budget, is a regression even when tests pass; the `*-types.test.ts` suites and the budget pin it.
-- **Lint** findings are fixed in code. A rule is relaxed only in `vite.config.ts`, scoped and with its reason.
+- **Lint** findings are fixed in code. A rule is relaxed only in `vite.config.ts`, scoped and with its reason. The rules still at `warn` (the type-safety rules outside alchemy and planetscale, `no-shadow`, `consistent-function-scoping`) are a ratchet: `lint-budget.json` caps each one's count, a change may not add to it, and a change that removes findings lowers it with `node scripts/lint-budget.ts --update`.
 - **Comments.** A file-level comment only when it gives real context, in under 50 words. Doc comments where they help someone reading IntelliSense, adding to the signature rather than restating it. Inline comments only for what the code can't say. Don't reference issues, PRs or CI runs in comments.
 - **Tests** follow the shared [testing policy](https://github.com/thomasfosterau/create/blob/trunk/docs/testing.md): they check logic (edge cases, regressions, complex behaviour), never what the type system or a lint enforces. Behaviour that differs by database goes in the integration suite, which runs on SQLite, PGlite and real Postgres.
 

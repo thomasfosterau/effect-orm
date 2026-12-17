@@ -122,7 +122,10 @@ export function make<T extends Table.AnyTable>(
 export function make(
   name: string,
   options: TriggerOptions<Table.AnyTable> | TypedTriggerOptions<Table.AnyTable, Event>,
-  body?: (ctx: TriggerContext<Table.AnyTable, Event>) => ReadonlyArray<Stmt>,
+  body?: (ctx: {
+    readonly NEW: Row<Table.AnyTable>;
+    readonly OLD: Row<Table.AnyTable>;
+  }) => ReadonlyArray<Stmt>,
 ): SchemaObject.SchemaObject {
   const ctx = { NEW: row(options.table, "new"), OLD: row(options.table, "old") } as any;
   const statements = body?.(ctx);

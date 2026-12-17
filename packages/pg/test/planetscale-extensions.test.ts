@@ -345,7 +345,7 @@ describe("pg_cron", () => {
         expect(plan.statements).toContain(
           `SELECT cron.alter_job((SELECT jobid FROM cron.job WHERE jobname = 'maintenance'), active => false)`,
         );
-        expect(() => PgCron.job("bad", "every day", "SELECT 1")).toThrow();
+        expect(() => PgCron.job("bad", "every day", "SELECT 1")).toThrow(/is not a cron schedule/);
       }),
     ));
 });

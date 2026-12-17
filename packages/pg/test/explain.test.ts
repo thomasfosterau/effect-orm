@@ -21,10 +21,9 @@ describe("Explain.fromJson", () => {
     for (const json of [output, JSON.stringify(output)]) {
       const exit = run(json);
       expect(Exit.isSuccess(exit)).toBe(true);
-      if (Exit.isSuccess(exit)) {
-        expect(exit.value.root.plans[0]?.indexName).toBe("posts_author_idx");
-        expect(exit.value.indexes).toEqual(["posts_author_idx"]);
-      }
+      const plan = Exit.isSuccess(exit) ? exit.value : undefined;
+      expect(plan?.root.plans[0]?.indexName).toBe("posts_author_idx");
+      expect(plan?.indexes).toEqual(["posts_author_idx"]);
     }
   });
 
