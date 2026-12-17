@@ -11,6 +11,7 @@
  *
  *     const week = Range.make("2024-01-01", "2024-01-08") // daterange [2024-01-01, 2024-01-08)
  */
+import * as Arr from "effect/Array";
 import * as BigDecimal from "effect/BigDecimal";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

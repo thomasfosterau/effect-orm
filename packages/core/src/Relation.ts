@@ -549,7 +549,7 @@ const loadRows = (
     (columns) =>
       rows.map((row, i) => {
         const out: Row = { ...row };
-        names.forEach((name, n) => (out[name] = columns[n]![i]));
+        names.forEach((name, n) => (out[name] = Arr.getUnsafe(columns, n)[i]));
         return out;
       }),
   );

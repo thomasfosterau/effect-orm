@@ -172,7 +172,7 @@ const join = (op: string, inputs: ReadonlyArray<Input>): Query => {
   return Arr.isReadonlyArrayEmpty(parts)
     ? make("")
     : parts.length === 1
-      ? make(parts[0]!)
+      ? make(Arr.getUnsafe(parts, 0))
       : make(`(${parts.join(` ${op} `)})`);
 };
 

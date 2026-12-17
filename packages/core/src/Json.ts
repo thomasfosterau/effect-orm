@@ -276,7 +276,10 @@ const stepAst = (ast: AST.AST, key: Key, path: ReadonlyArray<Key>): Located => {
     case "Arrays": {
       if (typeof key !== "number") return fail();
       if (key < a.elements.length)
-        return { ast: a.elements[key]!, nullable: AST.isOptional(a.elements[key]!) };
+        return {
+          ast: Arr.getUnsafe(a.elements, key),
+          nullable: AST.isOptional(Arr.getUnsafe(a.elements, key)),
+        };
       if (Arr.isReadonlyArrayNonEmpty(a.rest)) return { ast: a.rest[0], nullable: true };
       return fail();
     }
@@ -299,7 +302,7 @@ const stepAst = (ast: AST.AST, key: Key, path: ReadonlyArray<Key>): Located => {
         }
       }
       if (Arr.isReadonlyArrayEmpty(found)) return fail();
-      return { ast: found.length === 1 ? found[0]! : new AST.Union(found), nullable };
+      return { ast: found.length === 1 ? Arr.getUnsafe(found, 0) : new AST.Union(found), nullable };
     }
     case "Unknown":
     case "Any":
@@ -954,7 +957,7 @@ export const entries = <J extends JsonInput, const A extends string>(
       ...s.propertySignatures.map((p) => p.type),
       ...s.indexSignatures.map((x) => x.type),
     ];
-    valueAst = types.length === 1 ? types[0]! : new AST.Union(types);
+    valueAst = types.length === 1 ? Arr.getUnsafe(types, 0) : new AST.Union(types);
   } else valueAst = AST.unknown;
   const value = make(
     variant({ postgres: columnOf(alias, "value"), sqlite: sqliteEachValue(json.node, alias) }),

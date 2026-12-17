@@ -2,7 +2,7 @@ import * as TestPglite from "./pglite.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect, it } from "vite-plus/test";
 import {
   Client,
   Constraint,
@@ -158,9 +158,10 @@ describe("Postgres schemas", () => {
         yield* Migrator.apply(app);
         const db = yield* Client.make(app);
         const [ada] = yield* db.insert(users).values({ name: "Ada" }).returning();
+        assert.isDefined(ada);
         yield* db.insert(nodes).values([
-          { id: 1, kind: "block", ownerId: ada!.id, title: "One" },
-          { id: 2, kind: "inline", ownerId: ada!.id, title: "Two" },
+          { id: 1, kind: "block", ownerId: ada.id, title: "One" },
+          { id: 2, kind: "inline", ownerId: ada.id, title: "Two" },
         ]);
         yield* db.insert(edges).values({ fromId: 1, fromVersion: 1 });
         yield* db.insert(archivedNodes).values({ id: 1, title: "Old" });
@@ -176,7 +177,7 @@ describe("Postgres schemas", () => {
         expect(yield* db.select({ title: archivedNodes.title }).from(archivedNodes)).toEqual([
           { title: "Old" },
         ]);
-        yield* db.deleteFrom(users).where(eq(users.id, ada!.id));
+        yield* db.deleteFrom(users).where(eq(users.id, ada.id));
         expect(yield* db.select().from(nodes)).toEqual([]);
         expect(yield* db.select().from(edges)).toEqual([]);
         expect(yield* db.select().from(archivedNodes)).toHaveLength(1);

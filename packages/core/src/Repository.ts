@@ -240,7 +240,7 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
         .values(row)
         .returning()
         .pipe(
-          Effect.map((rows) => rows[0]!),
+          Effect.map((rows) => Arr.getUnsafe(rows, 0)),
           span("insert"),
         ),
     insertVoid: (row) => b.insert(t).values(row).asEffect().pipe(span("insertVoid")),

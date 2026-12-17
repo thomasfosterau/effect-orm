@@ -466,9 +466,9 @@ export const make = (options: MigratorOptions): Migrator => {
         [database],
       ).withoutTransform;
       if (Arr.isReadonlyArrayEmpty(rows)) return Snapshot.empty;
-      return yield* Schema.decodeUnknownEffect(Snapshot.SnapshotFromJson)(rows[0]!.snapshot).pipe(
-        Effect.mapError((cause) => new StateError({ database, cause })),
-      );
+      return yield* Schema.decodeUnknownEffect(Snapshot.SnapshotFromJson)(
+        Arr.getUnsafe(rows, 0).snapshot,
+      ).pipe(Effect.mapError((cause) => new StateError({ database, cause })));
     });
 
   const ensureStepsTable = (sql: SqlClient.SqlClient) =>
@@ -524,7 +524,7 @@ export const make = (options: MigratorOptions): Migrator => {
       if (Arr.isReadonlyArrayEmpty(from.objects)) return 0;
       // Migrated before it had a chain: find the version it is at.
       for (let i = steps; i >= 0; i--) {
-        if (Arr.isReadonlyArrayEmpty(Snapshot.diff(from, versions[i]!))) return i;
+        if (Arr.isReadonlyArrayEmpty(Snapshot.diff(from, Arr.getUnsafe(versions, i)))) return i;
       }
       return yield* new ChainStateError({
         database: database.name,
@@ -545,14 +545,14 @@ export const make = (options: MigratorOptions): Migrator => {
         const versions = [...chain.map((s) => Snapshot.fromDatabase(s.before, d)), to];
         at = yield* position(sql, database, from, versions);
         if (at < chain.length) {
-          const catchUp = yield* renderEffect(from, versions[at]!);
+          const catchUp = yield* renderEffect(from, Arr.getUnsafe(versions, at));
           const changes = [...catchUp.changes];
           const recreated = [...catchUp.recreated];
           const statements = [...catchUp.statements];
           const steps: Array<PlanStep> = [];
           for (let i = at; i < chain.length; i++) {
-            const middle = Snapshot.expand(versions[i]!, versions[i + 1]!);
-            const expand = yield* renderEffect(versions[i]!, middle);
+            const middle = Snapshot.expand(Arr.getUnsafe(versions, i), versions[i + 1]!);
+            const expand = yield* renderEffect(Arr.getUnsafe(versions, i), middle);
             const contract = yield* renderEffect(middle, versions[i + 1]!);
             changes.push(...expand.changes, ...contract.changes);
             recreated.push(...expand.recreated, ...contract.recreated);

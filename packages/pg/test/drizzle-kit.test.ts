@@ -1,3 +1,4 @@
+import * as Arr from "effect/Array";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import {
@@ -158,7 +159,9 @@ describe("DrizzleKit.reconstruct", () => {
 
   it("refuses unmerged heads, missing parents and pre-1.0 folders", () => {
     expect(() => DrizzleKit.reconstruct(files.slice(0, 3))).toThrow(/2 heads/);
-    expect(() => DrizzleKit.reconstruct([files[0]!, files[3]!])).toThrow(/parent b .* missing/);
+    expect(() =>
+      DrizzleKit.reconstruct([Arr.getUnsafe(files, 0), Arr.getUnsafe(files, 3)]),
+    ).toThrow(/parent b .* missing/);
     expect(() =>
       DrizzleKit.reconstruct([
         {
@@ -172,7 +175,10 @@ describe("DrizzleKit.reconstruct", () => {
   it("refuses two migrations creating different entities under one name", () => {
     const clash = diff("b", ["a"], [{ op: "create", row: column("users", "name", "integer") }]);
     expect(() =>
-      DrizzleKit.reconstruct([files[0]!, { folder: "20260102000000_x", snapshot: clash }]),
+      DrizzleKit.reconstruct([
+        Arr.getUnsafe(files, 0),
+        { folder: "20260102000000_x", snapshot: clash },
+      ]),
     ).toThrow(/creates columns .* already exists/);
   });
 });

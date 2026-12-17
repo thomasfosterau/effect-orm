@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Model from "effect/schema/Model";
 import * as SqlModel from "effect/sql/SqlModel";
-import { describe, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
 import { Client, Column, Database, eq, Relation, Table } from "@thomasfosterau/effect-orm";
 import * as Pg from "@thomasfosterau/effect-orm-pg";
 import * as Sqlite from "@thomasfosterau/effect-orm-sqlite";
@@ -107,9 +107,10 @@ export const fromSchema = (h: Harness) => {
         const [inserted] = yield* db.insert(members).values(ada).returning();
         expect(inserted?.id).toBe(1);
         const [row] = yield* db.select().from(members).where(eq(members.email, ada.email));
+        assert.isDefined(row);
         expect(row).toEqual({ id: 1, ...ada });
         // a row is the class's fields, so it makes an instance
-        expect(new Member(row!).admin).toBe(true);
+        expect(new Member(row).admin).toBe(true);
       }));
 
     test("overrides: JSON columns and a foreign key, loaded by a relation", (db) =>
@@ -158,9 +159,10 @@ export const fromSchema = (h: Harness) => {
         const before = yield* DateTime.now;
         yield* db.insert(articles).values({ title: "Hello", secret: "s" });
         const [row] = yield* db.select().from(articles);
+        assert.isDefined(row);
         expect(row?.id).toBe(1);
         expect(row?.ref).toMatch(/^[0-9a-f-]{36}$/);
-        expect(DateTime.isGreaterThanOrEqualTo(row!.createdAt, DateTime.removeTime(before))).toBe(
+        expect(DateTime.isGreaterThanOrEqualTo(row.createdAt, DateTime.removeTime(before))).toBe(
           true,
         );
         expect(Table.getColumns(articles).createdAt.config.sqlType).toBe("text");

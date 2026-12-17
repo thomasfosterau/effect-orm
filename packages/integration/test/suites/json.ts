@@ -7,7 +7,7 @@ import * as Option from "effect/Option";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { describe, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
 import {
   asc,
   Client,
@@ -229,7 +229,8 @@ export const json = (h: Harness) => {
           .set({ profile: Json.remove(people.profile, "nickname") })
           .where(eq(people.name, "Ada"))
           .returning({ profile: people.profile });
-        expect(removed!.profile.nickname).toBeUndefined();
+        assert.isDefined(removed);
+        expect(removed.profile.nickname).toBeUndefined();
 
         const rows = yield* db.select().from(people).orderBy(people.id);
         const { nickname: _, ...adaWithoutNickname } = ada;

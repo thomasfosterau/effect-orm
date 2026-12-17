@@ -6,7 +6,7 @@
 import * as Option from "effect/Option";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { describe, expect, expectTypeOf } from "vite-plus/test";
+import { assert, describe, expect, expectTypeOf } from "vite-plus/test";
 import { count, eq, gt, isNotNull, lower, sql, upper } from "@thomasfosterau/effect-orm";
 import * as Schema from "effect/Schema";
 import * as Pg from "@thomasfosterau/effect-orm-pg";
@@ -100,10 +100,11 @@ export const dialectFunctions = (h: Harness) => {
             .insert(s.samples)
             .values({ int: 2 })
             .returning({ id: s.samples.id });
+          assert.isDefined(nulls);
           const [empty] = yield* db
             .select({ day: Postgres.dateTrunc("hour", samples.ts) })
             .from(samples)
-            .where(eq(samples.id, nulls!.id));
+            .where(eq(samples.id, nulls.id));
           expect(plain(empty)).toEqual({ day: null });
           expect(() => Postgres.dateTrunc("fortnight" as never, samples.ts)).toThrow(
             "Unknown time unit",

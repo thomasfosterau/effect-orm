@@ -444,8 +444,8 @@ const shape = (
           `${label} on ${sqlName} (${columns.join(", ")}) references ${foreign.length} columns`,
         );
       }
-      const target = foreign[0]!.table;
-      const namespace = foreign[0]!.namespace;
+      const target = Arr.getUnsafe(foreign, 0).table;
+      const namespace = Arr.getUnsafe(foreign, 0).namespace;
       return {
         type: "foreignKey",
         name: constraint.name ?? defaultName(sqlName, "foreignKey", columns),

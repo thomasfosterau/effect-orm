@@ -1,3 +1,4 @@
+import * as Arr from "effect/Array";
 import { plain } from "./plain.ts";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -82,7 +83,11 @@ describe("PlanetScale API", () => {
         yield* Api.deleteRole("app", "main", role.id, { successor: "postgres" });
       }).pipe(Effect.provide(layer())),
     );
-    expect(fake.calls[0]!.body).toEqual({ name: "svc", ttl: 3600, inherited_roles: [] });
+    expect(Arr.getUnsafe(fake.calls, 0).body).toEqual({
+      name: "svc",
+      ttl: 3600,
+      inherited_roles: [],
+    });
     expect(fake.calls[1]).toMatchObject({
       method: "DELETE",
       path: "/v1/organizations/acme/databases/app/branches/main/roles/r1",

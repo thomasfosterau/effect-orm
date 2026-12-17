@@ -1,3 +1,4 @@
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Metric from "effect/Metric";
 import * as Ref from "effect/Ref";
@@ -35,9 +36,9 @@ describe("observability", () => {
           ["SELECT", "read", "app", undefined],
           ["INSERT", "write", "app", "SqlError"],
         ]);
-        expect(seen[1]!.sql).toMatch(/^SELECT .* WHERE "users"."name" = \?$/);
-        expect(seen[1]!.system).toBe("sqlite");
-        expect(seen[1]!.collection).toBe("users");
+        expect(Arr.getUnsafe(seen, 1).sql).toMatch(/^SELECT .* WHERE "users"."name" = \?$/);
+        expect(Arr.getUnsafe(seen, 1).system).toBe("sqlite");
+        expect(Arr.getUnsafe(seen, 1).collection).toBe("users");
       }),
     ));
 

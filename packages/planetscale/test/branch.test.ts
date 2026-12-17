@@ -1,3 +1,4 @@
+import * as Arr from "effect/Array";
 import { PgliteClient } from "@effect/sql-pglite";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -49,7 +50,7 @@ const isMember = (role: string, group: string) =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     sql
       .unsafe<{ ok: boolean }>(`SELECT pg_has_role('${role}', '${group}', 'MEMBER') AS ok`)
-      .withoutTransform.pipe(Effect.map((rows) => rows[0]!.ok)),
+      .withoutTransform.pipe(Effect.map((rows) => Arr.getUnsafe(rows, 0).ok)),
   );
 
 describe("Credentials", () => {

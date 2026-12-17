@@ -1,8 +1,9 @@
+import * as Arr from "effect/Array";
 import { plain as plainValues } from "./plain.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
-import { describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect, it } from "vite-plus/test";
 import { and, Client, Database, eq, sql, Table } from "@thomasfosterau/effect-orm";
 import {
   Column,
@@ -177,10 +178,12 @@ describe("Geopoly", () => {
           })
           .from(zones)
           .limit(1);
-        expect(Option.getOrThrow(hex!.p)).toHaveLength(7);
-        expect(Option.getOrThrow(hex!.svg)).toContain("<polyline");
+        assert.isDefined(hex);
+        expect(Option.getOrThrow(hex.p)).toHaveLength(7);
+        expect(Option.getOrThrow(hex.svg)).toContain("<polyline");
         const [group] = yield* db.select({ box: Geopoly.groupBbox(zones.shape) }).from(zones);
-        expect(Option.getOrThrow(group!.box)[0]).toEqual([0, 0]);
+        assert.isDefined(group);
+        expect(Option.getOrThrow(group.box)[0]).toEqual([0, 0]);
       }),
     ));
 });
@@ -253,7 +256,7 @@ describe("sqlite-vec", () => {
           .where(SqliteVec.knn(items.embedding, [1, 0, 0], 2))
           .orderBy(SqliteVec.distance(items));
         expect(near.map((r) => r.id)).toEqual([1, 3]);
-        expect(near[0]!.embedding).toEqual([1, 0, 0]);
+        expect(Arr.getUnsafe(near, 0).embedding).toEqual([1, 0, 0]);
         const filtered = yield* db
           .select({ id: items.id })
           .from(items)
@@ -273,6 +276,7 @@ describe("sqlite-vec", () => {
             version: SqliteVec.version(),
           })
           .from(plain);
+        assert.isDefined(row);
         expect(plainValues(row)).toMatchObject({
           v: [3, 4, 0],
           l2: 5,
@@ -280,8 +284,8 @@ describe("sqlite-vec", () => {
           json: "[3.000000,4.000000,0.000000]",
           type: "float32",
         });
-        expect(Option.getOrThrow(row!.n)[0]).toBeCloseTo(0.6);
-        expect(row!.version).toMatch(/^v0\./);
+        expect(Option.getOrThrow(row.n)[0]).toBeCloseTo(0.6);
+        expect(row.version).toMatch(/^v0\./);
       }),
       [app],
     ));
@@ -323,7 +327,7 @@ describe("sqlite-vec", () => {
         yield* Migrator.apply(app);
         const sql = yield* SqlClient.SqlClient;
         const rows = yield* sql.unsafe<{ v: string }>("select vec_version() as v").withoutTransform;
-        expect(rows[0]!.v).toMatch(/^v0\./);
+        expect(Arr.getUnsafe(rows, 0).v).toMatch(/^v0\./);
       }),
     ));
 

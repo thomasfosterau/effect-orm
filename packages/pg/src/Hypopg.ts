@@ -16,6 +16,7 @@
  * Hypothetical indexes belong to one connection: `explain` creates them,
  * plans the query and removes them inside one transaction.
  */
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import type * as Statement from "effect/sql/Statement";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -45,7 +46,7 @@ export const createIndexSql = (index: AnyIndex): string => {
   const { statements } = Migration.render(renderer, Snapshot.empty, to, [
     { _tag: "Create", object },
   ]);
-  return statements[0]!;
+  return Arr.getUnsafe(statements, 0);
 };
 
 export interface Hypothetical {

@@ -21,6 +21,7 @@
  * the cluster first (see `ClusterExtensions` in the PlanetScale package).
  * To run a job in another database, set `database`.
  */
+import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -273,7 +274,7 @@ export const schedule = (
     sql<{
       id: number | string | bigint;
     }>`SELECT cron.schedule(${name}, ${schedule}, ${commandSql(command)}) AS id`.pipe(
-      Effect.map((rows) => Number(rows[0]!.id)),
+      Effect.map((rows) => Number(Arr.getUnsafe(rows, 0).id)),
     ),
   );
 

@@ -18,6 +18,7 @@
  * negative numbers sort after positive ones), whichever output format the
  * server is set to (`roaringbitmap.output_format`).
  */
+import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -92,7 +93,7 @@ export const deserialize = (bytes: Uint8Array): Array<number> | undefined => {
   const out: Array<number> = [];
   const push = (key: number, low: number) => out.push(((key << 16) | low) >> 0);
   for (let i = 0; i < size; i++) {
-    const key = keys[i]!;
+    const key = Arr.getUnsafe(keys, i);
     const isRun = runs !== undefined && ((runs[i >> 3]! >> (i & 7)) & 1) === 1;
     if (isRun) {
       const n = u16();
@@ -101,8 +102,8 @@ export const deserialize = (bytes: Uint8Array): Array<number> | undefined => {
         const length = u16();
         for (let v = start; v <= start + length; v++) push(key, v);
       }
-    } else if (cards[i]! <= 4096) {
-      for (let j = 0; j < cards[i]!; j++) push(key, u16());
+    } else if (Arr.getUnsafe(cards, i) <= 4096) {
+      for (let j = 0; j < Arr.getUnsafe(cards, i); j++) push(key, u16());
     } else {
       for (let w = 0; w < 1024; w++) {
         const word = view.getBigUint64(pos, true);

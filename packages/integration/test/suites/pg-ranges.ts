@@ -2,6 +2,7 @@
  * Postgres range and multirange types: values round-trip as `Range`s, and
  * the range operators and functions are typed by the element type.
  */
+import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as BigDecimal from "effect/BigDecimal";
 import * as DateTime from "effect/DateTime";
@@ -53,32 +54,36 @@ export const postgresRanges = (h: Harness) => {
         const db = yield* setup(h, app);
         yield* db.insert(bookings).values(seed);
         const rows = yield* db.select().from(bookings).orderBy(asc(bookings.id));
-        expectTypeOf(rows[0]!.seats).toEqualTypeOf<Range.Range<number>>();
-        expectTypeOf(rows[0]!.during).toEqualTypeOf<Range.Range<DateTime.Utc>>();
-        expectTypeOf(rows[0]!.slots).toEqualTypeOf<Option.Option<Range.Multirange<number>>>();
+        expectTypeOf(Arr.getUnsafe(rows, 0).seats).toEqualTypeOf<Range.Range<number>>();
+        expectTypeOf(Arr.getUnsafe(rows, 0).during).toEqualTypeOf<Range.Range<DateTime.Utc>>();
+        expectTypeOf(Arr.getUnsafe(rows, 0).slots).toEqualTypeOf<
+          Option.Option<Range.Multirange<number>>
+        >();
         const [a, b] = rows;
+        assert.isDefined(a);
+        assert.isDefined(b);
         // Discrete ranges come back canonical: [1, 5] is [1, 6).
-        expect(a!.seats).toEqual(Range.make(1, 6));
-        expect(a!.nights).toEqual(Option.some(Range.make("2024-01-01", "2024-01-04")));
-        expect(a!.big).toEqual(Option.some(Range.make(1n, 9_007_199_254_740_993n)));
-        const price = Option.getOrThrow(a!.price);
+        expect(a.seats).toEqual(Range.make(1, 6));
+        expect(a.nights).toEqual(Option.some(Range.make("2024-01-01", "2024-01-04")));
+        expect(a.big).toEqual(Option.some(Range.make(1n, 9_007_199_254_740_993n)));
+        const price = Option.getOrThrow(a.price);
         assert(price !== "empty");
         expect(Option.map(price.lower, BigDecimal.format)).toEqual(Option.some("1.5"));
-        expect(a!.local).toEqual(
+        expect(a.local).toEqual(
           Option.some(Range.make("2024-01-01 10:00:00", "2024-01-01 11:30:00", "(]")),
         );
-        expect(a!.slots).toEqual(Option.some([Range.make(1, 3), Range.make(5, 7)]));
-        const during = a!.during;
+        expect(a.slots).toEqual(Option.some([Range.make(1, 3), Range.make(5, 7)]));
+        const during = a.during;
         assert(during !== "empty");
         expect(Option.map(during.lower, DateTime.formatIso)).toEqual(
           Option.some("2024-01-01T10:00:00.000Z"),
         );
-        expect(b!.seats).toBe("empty");
-        expect(b!.nights).toEqual(Option.some("empty"));
-        const open = b!.during;
+        expect(b.seats).toBe("empty");
+        expect(b.nights).toEqual(Option.some("empty"));
+        const open = b.during;
         assert(open !== "empty");
         expect(open.upper).toEqual(Option.none());
-        expect(b!.slots).toEqual(Option.some([]));
+        expect(b.slots).toEqual(Option.some([]));
       }),
     );
 

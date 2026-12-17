@@ -11,7 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect, it } from "vite-plus/test";
 import { Client, Constraint, Database, Dialect, eq, Table } from "@thomasfosterau/effect-orm";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
 import {
@@ -390,7 +390,8 @@ describe("pg_hint_plan", () => {
         const [row] = yield* sql<{ q: string }>`SELECT current_query() AS q`.pipe(
           PgHintPlan.hinted(PgHintPlan.seqScan("docs")),
         );
-        expect(row!.q).toMatch(/^\/\*\+ SeqScan\(docs\) \*\/ SELECT current_query\(\)/);
+        assert.isDefined(row);
+        expect(row.q).toMatch(/^\/\*\+ SeqScan\(docs\) \*\/ SELECT current_query\(\)/);
       }),
     ));
 

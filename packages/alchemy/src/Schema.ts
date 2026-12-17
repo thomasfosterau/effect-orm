@@ -63,7 +63,7 @@ const pickExport = (
   const databases = R.toEntries(module).filter(
     ([name, value]) => name !== "default" && Database.isDatabase(value),
   );
-  if (databases.length === 1) return databases[0]![1] as Database.AnyDatabase;
+  if (databases.length === 1) return Arr.getUnsafe(databases, 0)[1] as Database.AnyDatabase;
   if (Database.isDatabase(module.default)) return module.default;
   return fail(
     Arr.isReadonlyArrayEmpty(databases)

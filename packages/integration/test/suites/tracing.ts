@@ -4,6 +4,7 @@
  * (operation, collection, declared database). The driver's statement span is
  * its child and carries `db.system.name` and `db.query.text`.
  */
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Tracer from "effect/Tracer";
 import { describe, expect } from "vite-plus/test";
@@ -40,12 +41,12 @@ const attributes = (span: Tracer.Span) => R.fromEntries(span.attributes);
 const querySpan = (spans: ReadonlyArray<Recorded>, name: string) => {
   const found = spans.filter((s) => s.name === name);
   expect(found.map((s) => s.name)).toEqual([name]);
-  const span = found[0]!.span;
+  const span = Arr.getUnsafe(found, 0).span;
   const children = spans.filter(
     (s) => s.span.parent._tag === "Some" && s.span.parent.value === span,
   );
   expect(children).toHaveLength(1);
-  return { span: attributes(span), driver: attributes(children[0]!.span) };
+  return { span: attributes(span), driver: attributes(Arr.getUnsafe(children, 0).span) };
 };
 
 export const tracing = (h: Harness) => {

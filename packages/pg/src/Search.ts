@@ -13,6 +13,7 @@
  * Trigram functions need `Extensions.pgTrgm` and distances
  * `Pgvector.extension`: declare them in the database.
  */
+import * as Arr from "effect/Array";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import * as Schema from "effect/Schema";
 import {
@@ -85,8 +86,8 @@ const queryBuilder =
   (...args: ReadonlyArray<Config<string>>) =>
     make(
       args.length === 1
-        ? call(name, [textNode(args[0]!)])
-        : call(name, [configNode(args[0]!), textNode(args[1]!)]),
+        ? call(name, [textNode(Arr.getUnsafe(args, 0))])
+        : call(name, [configNode(Arr.getUnsafe(args, 0)), textNode(Arr.getUnsafe(args, 1))]),
       resultOf(Schema.String, ...args),
     ) as any;
 
@@ -111,8 +112,8 @@ export const toTsvector: {
 } = ((...args: ReadonlyArray<Config<string>>) =>
   make(
     args.length === 1
-      ? call("to_tsvector", [textNode(args[0]!)])
-      : call("to_tsvector", [configNode(args[0]!), textNode(args[1]!)]),
+      ? call("to_tsvector", [textNode(Arr.getUnsafe(args, 0))])
+      : call("to_tsvector", [configNode(Arr.getUnsafe(args, 0)), textNode(Arr.getUnsafe(args, 1))]),
     resultOf(Schema.String, ...args),
   )) as any;
 

@@ -3,11 +3,12 @@
  * rows (one query per relation and level), nesting, many-to-many over a
  * junction table, self-references, and join conditions.
  */
+import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Tracer from "effect/Tracer";
-import { describe, expect, expectTypeOf } from "vite-plus/test";
+import { assert, describe, expect, expectTypeOf } from "vite-plus/test";
 import {
   asc,
   type Client,
@@ -106,31 +107,40 @@ export const relations = (h: Harness) => {
         .insert(users)
         .values([{ name: "Ada" }, { name: "Bob" }, { name: "Cy" }])
         .returning();
+      assert.isDefined(ada);
+      assert.isDefined(bob);
+      assert.isDefined(cy);
       const [effect, drizzle, hello] = yield* db
         .insert(posts)
         .values([
-          { authorId: ada!.id, title: "Effect", publishedAt: published },
-          { authorId: ada!.id, title: "Drizzle", reviewerId: bob!.id },
-          { authorId: bob!.id, title: "Hello" },
+          { authorId: ada.id, title: "Effect", publishedAt: published },
+          { authorId: ada.id, title: "Drizzle", reviewerId: bob.id },
+          { authorId: bob.id, title: "Hello" },
         ])
         .returning();
+      assert.isDefined(drizzle);
+      assert.isDefined(effect);
+      assert.isDefined(hello);
       yield* db.insert(comments).values([
-        { postId: effect!.id, authorId: bob!.id, body: "Nice" },
-        { postId: effect!.id, authorId: cy!.id, body: "+1" },
-        { postId: hello!.id, authorId: ada!.id, body: "Welcome" },
+        { postId: effect.id, authorId: bob.id, body: "Nice" },
+        { postId: effect.id, authorId: cy.id, body: "+1" },
+        { postId: hello.id, authorId: ada.id, body: "Welcome" },
       ]);
       const [ts, sql, orm] = yield* db
         .insert(tags)
         .values([{ label: "ts" }, { label: "sql" }, { label: "orm" }])
         .returning();
+      assert.isDefined(orm);
+      assert.isDefined(sql);
+      assert.isDefined(ts);
       yield* db.insert(postTags).values([
-        { postId: effect!.id, tagId: ts!.id },
-        { postId: effect!.id, tagId: orm!.id },
-        { postId: drizzle!.id, tagId: sql!.id },
-        { postId: drizzle!.id, tagId: orm!.id },
-        { postId: drizzle!.id, tagId: ts!.id },
+        { postId: effect.id, tagId: ts.id },
+        { postId: effect.id, tagId: orm.id },
+        { postId: drizzle.id, tagId: sql.id },
+        { postId: drizzle.id, tagId: orm.id },
+        { postId: drizzle.id, tagId: ts.id },
       ]);
-      return { ada: ada!, bob: bob!, cy: cy!, effect: effect!, drizzle: drizzle!, hello: hello! };
+      return { ada: ada, bob: bob, cy: cy, effect: effect, drizzle: drizzle, hello: hello };
     });
 
   const seeded = <A, E>(
@@ -159,8 +169,8 @@ export const relations = (h: Harness) => {
               }),
             ),
         );
-        expectTypeOf(result[0]!.author).toEqualTypeOf<Table.Select<typeof users>>();
-        expectTypeOf(result[0]!.reviewer).toEqualTypeOf<
+        expectTypeOf(Arr.getUnsafe(result, 0).author).toEqualTypeOf<Table.Select<typeof users>>();
+        expectTypeOf(Arr.getUnsafe(result, 0).reviewer).toEqualTypeOf<
           Option.Option<Table.Select<typeof users>>
         >();
         expect(
@@ -192,7 +202,9 @@ export const relations = (h: Harness) => {
               }),
             ),
         );
-        expectTypeOf(result[0]!.posts).toEqualTypeOf<ReadonlyArray<Table.Select<typeof posts>>>();
+        expectTypeOf(Arr.getUnsafe(result, 0).posts).toEqualTypeOf<
+          ReadonlyArray<Table.Select<typeof posts>>
+        >();
         expect(result.map((u) => [u.name, u.posts.map((p) => p.title)])).toEqual([
           ["Ada", ["Drizzle", "Effect"]],
           ["Bob", ["Hello"]],
@@ -217,7 +229,9 @@ export const relations = (h: Harness) => {
               }),
             ),
         );
-        expectTypeOf(result[0]!.tags).toEqualTypeOf<ReadonlyArray<Table.Select<typeof tags>>>();
+        expectTypeOf(Arr.getUnsafe(result, 0).tags).toEqualTypeOf<
+          ReadonlyArray<Table.Select<typeof tags>>
+        >();
         expect(result.map((p) => [p.title, p.tags.map((t) => t.label)])).toEqual([
           ["Effect", ["orm", "ts"]],
           ["Drizzle", ["orm", "sql", "ts"]],
@@ -264,15 +278,17 @@ export const relations = (h: Harness) => {
               }),
             ),
         );
-        const ada = result[0]!;
-        expectTypeOf(ada.posts[0]!.comments[0]!.author.name).toEqualTypeOf<string>();
+        const ada = Arr.getUnsafe(result, 0);
+        expectTypeOf(Arr.getUnsafe(ada.posts, 0).comments[0]!.author.name).toEqualTypeOf<string>();
         expect(
           ada.posts.map((p) => [p.title, p.comments.map((c) => `${c.author.name}: ${c.body}`)]),
         ).toEqual([
           ["Effect", ["Bob: Nice", "Cy: +1"]],
           ["Drizzle", []],
         ]);
-        expect(result[1]!.posts[0]!.comments.map((c) => c.author.name)).toEqual(["Ada"]);
+        expect(Arr.getUnsafe(result, 1).posts[0]!.comments.map((c) => c.author.name)).toEqual([
+          "Ada",
+        ]);
         // users, posts, comments, authors.
         expect(selects).toBe(4);
       }),
@@ -301,10 +317,14 @@ export const relations = (h: Harness) => {
         const adasPosts = yield* Relation.fetch(db, postsOf, ada);
         expectTypeOf(adasPosts).toEqualTypeOf<ReadonlyArray<Table.Select<typeof posts>>>();
         expect(adasPosts.map((p) => p.title)).toEqual(["Effect", "Drizzle"]);
-        const author = yield* Relation.fetch(db, authorOf, adasPosts[0]!);
+        const author = yield* Relation.fetch(db, authorOf, Arr.getUnsafe(adasPosts, 0));
         expectTypeOf(author).toEqualTypeOf<Table.Select<typeof users>>();
         expect(author.name).toBe("Ada");
-        const reviewer = yield* Relation.fetch(db, Relation.one(posts.reviewerId), adasPosts[0]!);
+        const reviewer = yield* Relation.fetch(
+          db,
+          Relation.one(posts.reviewerId),
+          Arr.getUnsafe(adasPosts, 0),
+        );
         expect(reviewer).toEqual(Option.none());
         const both = yield* Relation.fetch(db, postsOf, [ada, bob]);
         expect(both.map((ps) => ps.length)).toEqual([2, 1]);
@@ -340,16 +360,17 @@ export const relations = (h: Harness) => {
               .pipe(Relation.load(db, { posts: Relation.many(posts.authorId) }));
           }),
         );
-        expect(result[0]!.posts.map((p) => p.title)).toEqual(["New"]);
+        expect(Arr.getUnsafe(result, 0).posts.map((p) => p.title)).toEqual(["New"]);
       }),
     );
 
     seeded("self-references: pass the table the annotation hides", (db) =>
       Effect.gen(function* () {
         const [boss] = yield* db.insert(emps).values({ name: "Boss" }).returning();
+        assert.isDefined(boss);
         yield* db.insert(emps).values([
-          { name: "Ann", managerId: boss!.id },
-          { name: "Ben", managerId: boss!.id },
+          { name: "Ann", managerId: boss.id },
+          { name: "Ben", managerId: boss.id },
         ]);
         const rows = yield* db
           .select()
@@ -361,7 +382,9 @@ export const relations = (h: Harness) => {
               reports: Relation.many(emps.managerId, { from: emps, orderBy: [asc(emps.name)] }),
             }),
           );
-        expectTypeOf(rows[0]!.manager).toEqualTypeOf<Option.Option<Table.Select<typeof emps>>>();
+        expectTypeOf(Arr.getUnsafe(rows, 0).manager).toEqualTypeOf<
+          Option.Option<Table.Select<typeof emps>>
+        >();
         expect(
           rows.map((e) => [
             e.name,
@@ -392,12 +415,14 @@ export const relations = (h: Harness) => {
             .orderBy(asc(users.id)),
         );
         expect(selects).toBe(1);
-        const ada = result[0]!;
-        expectTypeOf(ada.posts[0]!.comments[0]!.author.name).toEqualTypeOf<string>();
-        expectTypeOf(ada.posts[0]!.reviewer).toEqualTypeOf<
+        const ada = Arr.getUnsafe(result, 0);
+        expectTypeOf(Arr.getUnsafe(ada.posts, 0).comments[0]!.author.name).toEqualTypeOf<string>();
+        expectTypeOf(Arr.getUnsafe(ada.posts, 0).reviewer).toEqualTypeOf<
           Option.Option<Table.Select<typeof users>>
         >();
-        expectTypeOf(ada.posts[0]!.publishedAt).toEqualTypeOf<Option.Option<DateTime.Utc>>();
+        expectTypeOf(Arr.getUnsafe(ada.posts, 0).publishedAt).toEqualTypeOf<
+          Option.Option<DateTime.Utc>
+        >();
         expect(
           ada.posts.map((p) => [
             p.title,
@@ -418,10 +443,10 @@ export const relations = (h: Harness) => {
           ],
           ["Drizzle", false, null, "Bob", ["orm", "sql", "ts"], []],
         ]);
-        expect(result[1]!.posts.map((p) => p.comments.map((c) => c.author.name))).toEqual([
-          ["Ada"],
-        ]);
-        expect(result[2]!.posts).toEqual([]);
+        expect(
+          Arr.getUnsafe(result, 1).posts.map((p) => p.comments.map((c) => c.author.name)),
+        ).toEqual([["Ada"]]);
+        expect(Arr.getUnsafe(result, 2).posts).toEqual([]);
       }),
     );
 
@@ -435,8 +460,10 @@ export const relations = (h: Harness) => {
           })
           .from(posts)
           .orderBy(asc(posts.id));
-        expectTypeOf(rows[0]!.author).toEqualTypeOf<Table.Select<typeof users>>();
-        expectTypeOf(rows[0]!.reviewer).toEqualTypeOf<Option.Option<Table.Select<typeof users>>>();
+        expectTypeOf(Arr.getUnsafe(rows, 0).author).toEqualTypeOf<Table.Select<typeof users>>();
+        expectTypeOf(Arr.getUnsafe(rows, 0).reviewer).toEqualTypeOf<
+          Option.Option<Table.Select<typeof users>>
+        >();
         expect(
           rows.map((p) => [
             p.title,
@@ -454,9 +481,10 @@ export const relations = (h: Harness) => {
     seeded("json: self-references read the inner table under an alias", (db) =>
       Effect.gen(function* () {
         const [boss] = yield* db.insert(emps).values({ name: "Boss" }).returning();
+        assert.isDefined(boss);
         yield* db.insert(emps).values([
-          { name: "Ben", managerId: boss!.id },
-          { name: "Ann", managerId: boss!.id },
+          { name: "Ben", managerId: boss.id },
+          { name: "Ann", managerId: boss.id },
         ]);
         const reports = Relation.many(emps.managerId, { from: emps, orderBy: [asc(emps.name)] });
         const rows = yield* db

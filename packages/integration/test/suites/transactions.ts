@@ -5,7 +5,7 @@ import * as Option from "effect/Option";
  */
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { describe, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
 import { count, eq } from "@thomasfosterau/effect-orm";
 import type { Harness } from "../harness.ts";
 import { fixture } from "../schema.ts";
@@ -22,8 +22,9 @@ export const transactions = (h: Harness) => {
               .insert(s.users)
               .values({ name: "Ada", email: "a@x" })
               .returning({ id: s.users.id });
-            yield* db.insert(s.posts).values({ authorId: u!.id, title: "t" });
-            return u!.id;
+            assert.isDefined(u);
+            yield* db.insert(s.posts).values({ authorId: u.id, title: "t" });
+            return u.id;
           }),
         );
         expect(id).toBe(1);

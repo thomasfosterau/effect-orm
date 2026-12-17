@@ -2,7 +2,7 @@ import { PgliteClient } from "@effect/sql-pglite";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect, it } from "vite-plus/test";
 import { Client, Database, Expr, Table } from "@thomasfosterau/effect-orm";
 import { Column } from "@thomasfosterau/effect-orm-pg";
 import { QueryTags } from "../src/index.ts";
@@ -68,7 +68,8 @@ describe("QueryTags", () => {
             QueryTags.tagged({ route: "notes" }),
             Effect.provide(QueryTags.layer({ app: "web" })),
           );
-        expect(row!.q).toMatch(/^SELECT .* FROM "notes" \/\*app='web',route='notes'\*\/$/);
+        assert.isDefined(row);
+        expect(row.q).toMatch(/^SELECT .* FROM "notes" \/\*app='web',route='notes'\*\/$/);
       }),
     ));
 

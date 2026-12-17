@@ -191,7 +191,7 @@ export const reconstruct = (files: ReadonlyArray<SnapshotFile>): State => {
       `The drizzle-kit history has ${heads.length} heads (${heads.map((h) => h.folder).join(", ")}); generate a migration with drizzle-kit to merge them first`,
     );
   }
-  const head = heads[0]!;
+  const head = Arr.getUnsafe(heads, 0);
 
   // Every snapshot reachable from `ids`, except those in `known`.
   const historyOf = (ids: ReadonlyArray<string>, from: string, known = new Set<string>()) => {
@@ -270,7 +270,9 @@ const unquote = (id: string) =>
 /** `[schema, name]` of a possibly qualified name. */
 const splitName = (name: string): [string | undefined, string] => {
   const parts = name.match(new RegExp(identifier, "g"))!.map(unquote);
-  return parts.length > 1 ? [parts[0], parts[1]!] : [undefined, parts[0]!];
+  return parts.length > 1
+    ? [parts[0], Arr.getUnsafe(parts, 1)]
+    : [undefined, Arr.getUnsafe(parts, 0)];
 };
 const nameOf = (name: string) => qualified(...splitName(name));
 
@@ -303,28 +305,28 @@ export const touchedBy = (sql: string): Touches => {
         String.raw`CREATE (?:UNIQUE )?INDEX (?:CONCURRENTLY )?(?:IF NOT EXISTS )?(${identifier}) ON (?:ONLY )?(${qualifiedName})`,
       ).exec(s))
     ) {
-      t.indexes.add(qualified(splitName(m[2]!)[0], unquote(m[1]!)));
+      t.indexes.add(qualified(splitName(Arr.getUnsafe(m, 2))[0], unquote(Arr.getUnsafe(m, 1))));
     } else if (
       (m = re(
         String.raw`CREATE (?:(?:UNLOGGED|TEMP|TEMPORARY) )?TABLE (?:IF NOT EXISTS )?(${qualifiedName})`,
       ).exec(s))
     ) {
-      t.tables.add(nameOf(m[1]!));
+      t.tables.add(nameOf(Arr.getUnsafe(m, 1)));
     } else if (
       (m = re(
         String.raw`CREATE (?:OR REPLACE )?(?:MATERIALIZED )?VIEW (?:IF NOT EXISTS )?(${qualifiedName})`,
       ).exec(s))
     ) {
-      t.views.add(nameOf(m[1]!));
+      t.views.add(nameOf(Arr.getUnsafe(m, 1)));
     } else if ((m = re(String.raw`(?:CREATE|ALTER) TYPE (${qualifiedName})`).exec(s))) {
-      t.enums.add(nameOf(m[1]!));
+      t.enums.add(nameOf(Arr.getUnsafe(m, 1)));
     } else if ((m = re(String.raw`CREATE SCHEMA (?:IF NOT EXISTS )?(${identifier})`).exec(s))) {
-      t.schemas.add(unquote(m[1]!));
+      t.schemas.add(unquote(Arr.getUnsafe(m, 1)));
     } else if (
       (m = re(String.raw`ALTER TABLE (?:IF EXISTS )?(?:ONLY )?(${qualifiedName}) (.*)$`).exec(s))
     ) {
-      const table = nameOf(m[1]!);
-      const actions = m[2]!;
+      const table = nameOf(Arr.getUnsafe(m, 1));
+      const actions = Arr.getUnsafe(m, 2);
       if (/\bADD (?:CONSTRAINT|PRIMARY|UNIQUE|CHECK|FOREIGN|EXCLUDE)\b/i.test(actions)) {
         t.constraintTables.add(table);
       }
@@ -333,7 +335,7 @@ export const touchedBy = (sql: string): Touches => {
         "gi",
       );
       for (const c of actions.matchAll(columns)) {
-        const column = unquote(c[1]!);
+        const column = unquote(Arr.getUnsafe(c, 1));
         if (!notColumns.has(column)) t.columns.add(`${table}.${column}`);
       }
     }
@@ -376,7 +378,7 @@ export const normalizeType = (type: string): string => {
   const base = t.slice(0, t.length - array.length).replace(/\s*\(\s*/g, "(");
   const m = /^([a-z0-9_ ]+?)(\(.*\))?$/.exec(base);
   if (!m) return t;
-  return `${typeAliases[m[1]!] ?? m[1]}${(m[2] ?? "").replace(/\s+/g, "")}${array}`;
+  return `${typeAliases[Arr.getUnsafe(m, 1)] ?? m[1]}${(m[2] ?? "").replace(/\s+/g, "")}${array}`;
 };
 
 /** A default expression, spelled one way: `TRUE` and `true`, `'a'::text` and `'a'`. */
@@ -499,19 +501,19 @@ const declaredIndexKey = (sql: string): string => {
   let nulls: boolean | undefined;
   const n = /\s+NULLS\s+(FIRST|LAST)$/i.exec(rest);
   if (n) {
-    nulls = n[1]!.toUpperCase() === "FIRST";
+    nulls = Arr.getUnsafe(n, 1).toUpperCase() === "FIRST";
     rest = rest.slice(0, n.index);
   }
   let desc = false;
   const o = /\s+(ASC|DESC)$/i.exec(rest);
   if (o) {
-    desc = o[1]!.toUpperCase() === "DESC";
+    desc = Arr.getUnsafe(o, 1).toUpperCase() === "DESC";
     rest = rest.slice(0, o.index);
   }
   let opclass: string | undefined;
   const c = /^(\(.*\)|"[^"]*"|[a-z_][a-z0-9_]*)\s+([a-z_][a-z0-9_.]*)$/is.exec(rest);
   if (c) {
-    rest = c[1]!;
+    rest = Arr.getUnsafe(c, 1);
     opclass = c[2];
   }
   return indexKey(rest, opclass, desc, nulls ?? desc);
@@ -745,7 +747,7 @@ const stateFacts = (state: State, unchecked: Array<string>): Facts => {
       // drizzle-kit keeps an operator class written into sql`...` in the expression.
       const inline = c.isExpression ? /^(.*\S)\s+([a-z_][a-z0-9_]*_ops)$/is.exec(c.value) : null;
       return indexKey(
-        inline ? inline[1]! : c.isExpression ? `(${c.value})` : c.value,
+        inline ? Arr.getUnsafe(inline, 1) : c.isExpression ? `(${c.value})` : c.value,
         c.opclass && !c.opclass.default ? c.opclass.name : inline?.[2],
         !c.asc,
         c.nullsFirst,
@@ -903,7 +905,7 @@ export const compare = (declared: Snapshot.Snapshot, state: State): Comparison =
   const kept: Array<string> = [];
   for (const difference of differences) {
     const m = /^(.*?): declared\b/.exec(difference);
-    const custom = m ? customOf(m[1]!) : undefined;
+    const custom = m ? customOf(Arr.getUnsafe(m, 1)) : undefined;
     if (custom) {
       unchecked.push(
         `${difference}; drizzle-kit custom migration ${custom.folder} sets it up without recording it in a snapshot, so check it there`,

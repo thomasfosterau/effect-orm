@@ -4,6 +4,7 @@
  * (Ada, 10, draft), Hello world (Bob, 0, published), Prisma (Cy, 50, draft),
  * SQL (Ada, 30, published).
  */
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { describe, expect } from "vite-plus/test";
@@ -108,7 +109,9 @@ export const windows = (h: Harness) => {
         expect(rows.map((r) => Option.getOrNull(r.perAuthor))).toEqual([140, 140, 0, 50, 140]);
         expect(rows.map((r) => r.total)).toEqual([5, 5, 5, 5, 5]);
         const moving = [55, 110 / 3, 20, 80 / 3, 40];
-        rows.forEach((r, i) => expect(Option.getOrThrow(r.moving)).toBeCloseTo(moving[i]!, 6));
+        rows.forEach((r, i) =>
+          expect(Option.getOrThrow(r.moving)).toBeCloseTo(Arr.getUnsafe(moving, i), 6),
+        );
         expect(rows.map((r) => Option.getOrNull(r.peers))).toEqual([130, 60, 130, 60, 130]);
         expect(rows.map((r) => Option.getOrNull(r.top))).toEqual([100, 50, 100, 50, 100]);
       }),

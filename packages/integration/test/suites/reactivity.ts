@@ -4,6 +4,7 @@
  * the commit and drop it on rollback, and `.reactive()` selects re-run on
  * invalidation.
  */
+import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -11,7 +12,7 @@ import * as Queue from "effect/Queue";
 import * as Reactivity from "effect/reactivity/Reactivity";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
-import { describe, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
 import { Client, count, Database, eq, exists, inArray, View } from "@thomasfosterau/effect-orm";
 import { type Harness, setup, test as registerTest } from "../harness.ts";
 import { fixture, makeSchema } from "../schema.ts";
@@ -23,7 +24,9 @@ const listen = (...keys: ReadonlyArray<string>) =>
     const reactivity = yield* Reactivity.Reactivity;
     const counts: Record<string, number> = R.fromEntries(keys.map((k) => [k, 0]));
     for (const key of keys) {
-      const cancel = reactivity.registerUnsafe([key], () => counts[key]!++);
+      const cancel = reactivity.registerUnsafe([key], () => {
+        counts[key] = (counts[key] ?? 0) + 1;
+      });
       yield* Effect.addFinalizer(() => Effect.sync(cancel));
     }
     return counts;
@@ -48,9 +51,10 @@ export const reactivity = (h: Harness) => {
           .insert(s.users)
           .values({ name: "Bob", email: "b@x" })
           .returning({ id: s.users.id });
+        assert.isDefined(bob);
         expect((yield* Queue.take(results)).length).toBe(2);
 
-        yield* db.deleteFrom(s.users).where(eq(s.users.id, bob!.id)).returning();
+        yield* db.deleteFrom(s.users).where(eq(s.users.id, bob.id)).returning();
         expect(yield* Queue.take(results)).toEqual([{ name: "Ada L." }]);
       }));
 
@@ -61,7 +65,7 @@ export const reactivity = (h: Harness) => {
           .from(s.users)
           .reactive()
           .pipe(
-            Stream.map((rows) => rows[0]!.n),
+            Stream.map((rows) => Arr.getUnsafe(rows, 0).n),
             Stream.take(3),
             Stream.runCollect,
           );
@@ -180,10 +184,11 @@ export const reactivity = (h: Harness) => {
               .insert(s.users)
               .values({ name: "Ada", email: "a@x" })
               .returning();
+            assert.isDefined(ada);
             yield* db
               .transaction(
                 Effect.gen(function* () {
-                  yield* db.insert(s.posts).values({ authorId: ada!.id, title: "t" });
+                  yield* db.insert(s.posts).values({ authorId: ada.id, title: "t" });
                   return yield* Effect.fail("inner" as const);
                 }),
               )
@@ -273,8 +278,9 @@ export const reactivity = (h: Harness) => {
         const results = yield* db.select().from(named).reactiveMailbox();
         expect(yield* Queue.take(results)).toEqual([]);
         const [ada] = yield* db.insert(s.users).values({ name: "Ada", email: "a@x" }).returning();
+        assert.isDefined(ada);
         expect(yield* Queue.take(results)).toEqual([]);
-        yield* db.insert(s.posts).values({ authorId: ada!.id, title: "Effect" });
+        yield* db.insert(s.posts).values({ authorId: ada.id, title: "Effect" });
         expect(yield* Queue.take(results)).toEqual([{ title: "Effect" }]);
       }),
     );

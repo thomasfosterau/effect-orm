@@ -2,6 +2,7 @@
  * Postgres sequences and identity columns: declared, migrated in place, and
  * read and moved with `nextval` / `currval` / `setval` / `lastval`.
  */
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import { describe, expect, expectTypeOf } from "vite-plus/test";
 import { asc, Database, Table } from "@thomasfosterau/effect-orm";
@@ -28,7 +29,7 @@ export const postgresSequences = (h: Harness) => {
           .select({ no: orders.no, id: orders.id, ref: orders.ref, item: orders.item })
           .from(orders)
           .orderBy(asc(orders.no));
-        expectTypeOf(rows[0]!.no).toEqualTypeOf<bigint>();
+        expectTypeOf(Arr.getUnsafe(rows, 0).no).toEqualTypeOf<bigint>();
         expect(rows).toEqual([
           { no: 1000n, id: 5, ref: 1, item: "a" },
           { no: 1010n, id: 6, ref: 100, item: "b" },

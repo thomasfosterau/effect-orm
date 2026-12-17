@@ -490,7 +490,7 @@ export const make = <const I extends ReadonlyArray<Input>>(
       // A table-valued function (`json_each`, `generate_series`...) belongs
       // to no database: with only one, it runs there.
       if (Table.meta(table).source !== undefined && connections.length === 1) {
-        return connections[0]!;
+        return Arr.getUnsafe(connections, 0);
       }
       const found = owners.get(name) ?? [];
       if (found.length !== 1) {
@@ -500,7 +500,7 @@ export const make = <const I extends ReadonlyArray<Input>>(
             : `Table "${name}" is declared in more than one database; use client.<database name>`,
         );
       }
-      return found[0]!;
+      return Arr.getUnsafe(found, 0);
     });
     const single = inputs.length === 1 ? R.values(clients)[0] : undefined;
     return { ...single, ...routed, ...clients, databases: clients } as any;
@@ -667,7 +667,7 @@ export const Service =
           });
           const client: any = yield* make(...inputs);
           return Context.make(Tag, client).pipe(
-            Context.add(SqlClient.SqlClient, client[databases[0]!.name].sql),
+            Context.add(SqlClient.SqlClient, client[Arr.getUnsafe(databases, 0).name].sql),
           );
         }),
       );

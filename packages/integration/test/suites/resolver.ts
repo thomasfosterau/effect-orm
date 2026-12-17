@@ -9,7 +9,7 @@ import * as Option from "effect/Option";
 import * as Reactivity from "effect/reactivity/Reactivity";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Tracer from "effect/Tracer";
-import { describe, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
 import { Client, desc, Resolver, Table } from "@thomasfosterau/effect-orm";
 import { type Harness, register } from "../harness.ts";
 import { fixture } from "../schema.ts";
@@ -157,7 +157,7 @@ export const resolver = (h: Harness) => {
           Effect.forEach(ratings, byRating.execute, unbounded),
         );
         expect(parameters).toEqual([100, 50]);
-        expect(result[0]!.map((p) => p.title)).toEqual(["Effect"]);
+        expect(Arr.getUnsafe(result, 0).map((p) => p.title)).toEqual(["Effect"]);
         expect(result.slice(1).every((posts) => Arr.isReadonlyArrayEmpty(posts))).toBe(true);
       }),
     );
@@ -222,7 +222,8 @@ export const resolver = (h: Harness) => {
                 .insert(s.users)
                 .values({ name: "Eve", email: "eve@example.com" })
                 .returning({ id: s.users.id });
-              eveId = eve!.id;
+              assert.isDefined(eve);
+              eveId = eve.id;
               const found = yield* Effect.all(
                 [userById.execute(eveId), userById.execute(1)],
                 unbounded,

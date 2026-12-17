@@ -2,6 +2,7 @@
  * The schema the shared suites run against, built from a harness's
  * column constructors so it means the same thing on every dialect.
  */
+import { assert } from "vite-plus/test";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -131,28 +132,34 @@ export const seed = (s: AppSchema, db: Db) =>
         { name: "Dee", email: "dee@example.com", age: 41 },
       ])
       .returning();
+    assert.isDefined(ada);
+    assert.isDefined(bob);
+    assert.isDefined(cy);
+    assert.isDefined(dee);
     const [effect, , hello] = yield* db
       .insert(s.posts)
       .values([
         {
-          authorId: ada!.id,
+          authorId: ada.id,
           title: "Effect",
           status: "published",
           views: 100,
           rating: 4.5,
         },
-        { authorId: ada!.id, title: "Drizzle", views: 10, reviewerId: bob!.id },
-        { authorId: bob!.id, title: "Hello world", status: "published", rating: 3 },
-        { authorId: cy!.id, title: "Prisma", views: 50, rating: 4 },
-        { authorId: ada!.id, title: "SQL", status: "published", views: 30, rating: 5 },
+        { authorId: ada.id, title: "Drizzle", views: 10, reviewerId: bob.id },
+        { authorId: bob.id, title: "Hello world", status: "published", rating: 3 },
+        { authorId: cy.id, title: "Prisma", views: 50, rating: 4 },
+        { authorId: ada.id, title: "SQL", status: "published", views: 30, rating: 5 },
       ])
       .returning();
+    assert.isDefined(effect);
+    assert.isDefined(hello);
     yield* db.insert(s.comments).values([
-      { postId: effect!.id, authorId: bob!.id, body: "Nice" },
-      { postId: effect!.id, authorId: cy!.id, body: "+1" },
-      { postId: hello!.id, authorId: ada!.id, body: "Welcome" },
+      { postId: effect.id, authorId: bob.id, body: "Nice" },
+      { postId: effect.id, authorId: cy.id, body: "+1" },
+      { postId: hello.id, authorId: ada.id, body: "Welcome" },
     ]);
-    return { ada: ada!, bob: bob!, cy: cy!, dee: dee! };
+    return { ada: ada, bob: bob, cy: cy, dee: dee };
   });
 
 /**

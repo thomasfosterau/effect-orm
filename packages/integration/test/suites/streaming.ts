@@ -46,7 +46,7 @@ export const streaming = (h: Harness) => {
         const all = yield* query;
         const { result, selects } = yield* countingSelects(collect(query.stream({ pageSize: 3 })));
         expect(result).toEqual(all);
-        expect(result[0]!.createdAt).toBeDefined();
+        expect(Arr.getUnsafe(result, 0).createdAt).toBeDefined();
         // SQLite: a full page of 3, then a short page of 1 ends the stream.
         expect(selects).toBe(native ? 1 : 2);
       }),

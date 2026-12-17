@@ -23,6 +23,7 @@
  * per transaction: `Pgvector.withSearch({ efSearch: 100 }, effect)` runs the
  * effect in a transaction with them set.
  */
+import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -152,7 +153,9 @@ export const sparseCodec = (dimensions?: number): Schema.Codec<SparseVector, str
             );
           }
           const values: Record<number, number> = {};
-          for (const pair of m[1]!.split(",").filter((p) => p.trim() !== "")) {
+          for (const pair of Arr.getUnsafe(m, 1)
+            .split(",")
+            .filter((p) => p.trim() !== "")) {
             const [i, v] = pair.split(":");
             values[Number(i)] = Number(v);
           }

@@ -1,3 +1,4 @@
+import * as Arr from "effect/Array";
 import { plain } from "./plain.ts";
 import { postgis } from "@electric-sql/pglite-postgis";
 import * as TestPglite from "./pglite.ts";
@@ -60,7 +61,7 @@ describe("PostGIS", () => {
             .where(Postgis.dwithin(places.at, Postgis.makePoint(151.2093, -33.8688), 0.5))
             .orderBy(asc(places.name));
           expect(near.map((r) => r.name)).toEqual(["Parramatta", "Sydney"]);
-          expect(near[1]!.km).toBe(0);
+          expect(Arr.getUnsafe(near, 1).km).toBe(0);
 
           const box = yield* db
             .select({

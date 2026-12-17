@@ -1,3 +1,4 @@
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vite-plus/test";
 import { Database, Table } from "@thomasfosterau/effect-orm";
@@ -66,7 +67,7 @@ const cluster = (enabled: ReadonlyArray<string>, polls = 1) => {
     }
     const m = call.path.match(/\/changes\/([^/]+)$/);
     if (call.method === "GET" && m) {
-      const change = state.changes.get(m[1]!)!;
+      const change = state.changes.get(Arr.getUnsafe(m, 1))!;
       change.polls++;
       if (change.polls > polls) state.enabled = change.extensions;
       return [200, { id: m[1], state: change.polls > polls ? "completed" : "resizing" }];
@@ -132,7 +133,7 @@ describe("ClusterExtensions", () => {
       "GET /databases/app/branches/main/changes/c1",
       "GET /databases/app/branches/main/changes/c1",
     ]);
-    expect(fake.calls[1]!.body).toEqual({
+    expect(Arr.getUnsafe(fake.calls, 1).body).toEqual({
       extensions: ["pg_cron", "pg_squeeze", "pg_stat_statements"],
       parameters: { pgconf: { "cron.database_name": "postgres" } },
     });

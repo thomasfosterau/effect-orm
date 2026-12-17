@@ -1,3 +1,4 @@
+import * as Arr from "effect/Array";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -150,7 +151,7 @@ describe("DrizzleKit custom migrations", () => {
       snapshot: base,
       sql: customSql,
     };
-    const state = DrizzleKit.reconstruct([files[0]!, copy]);
+    const state = DrizzleKit.reconstruct([Arr.getUnsafe(files, 0), copy]);
     expect(state.id).toBe("a");
     expect(DrizzleKit.compare(declared, state).differences).toEqual([]);
   });

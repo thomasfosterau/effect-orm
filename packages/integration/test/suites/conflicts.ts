@@ -3,7 +3,7 @@
  * `UPDATE OR ...`, and Postgres's `ON CONFLICT ON CONSTRAINT name`.
  */
 import * as Effect from "effect/Effect";
-import { describe, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
 import { asc, count, eq, excluded } from "@thomasfosterau/effect-orm";
 import * as Pg from "@thomasfosterau/effect-orm-pg";
 import * as Sqlite from "@thomasfosterau/effect-orm-sqlite";
@@ -40,10 +40,11 @@ export const conflicts = (h: Harness) => {
             .values({ name: "Dee Two", email: "dee@example.com" })
             .or("replace")
             .returning({ id: users.id, name: users.name });
+          assert.isDefined(row);
           // The old row is deleted first (Dee has no posts that reference
           // her), so the new one gets a new id.
-          expect(row!.name).toBe("Dee Two");
-          expect(row!.id).toBe(5);
+          expect(row.name).toBe("Dee Two");
+          expect(row.id).toBe(5);
           const n = yield* db.select({ n: count() }).from(users).one();
           expect(n.n).toBe(4);
         }),

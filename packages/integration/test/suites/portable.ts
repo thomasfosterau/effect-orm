@@ -1,3 +1,4 @@
+import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 /**
  * Portable tables: core `Column` types, created and round-tripped on every
@@ -97,7 +98,7 @@ export const portable = (h: Harness) => {
           .all();
         const updated = yield* db.select({ done: events.done, at: events.at }).from(events);
         expect(updated.every((r) => r.done)).toBe(true);
-        expect(DateTime.toEpochMillis(updated[0]!.at)).toBe(
+        expect(DateTime.toEpochMillis(Arr.getUnsafe(updated, 0).at)).toBe(
           DateTime.toEpochMillis(at) + 86_400_000,
         );
       }),

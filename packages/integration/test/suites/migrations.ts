@@ -6,6 +6,7 @@
  * Each test declares successive versions of a database and applies them in
  * turn, like a deploy would.
  */
+import * as Arr from "effect/Array";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -122,10 +123,10 @@ export const migrations = (h: Harness) => {
         yield* m.apply(v2);
         const history = yield* m.history(v1);
         expect(history).toHaveLength(2);
-        expect(history[0]!.statements).toHaveLength(2);
-        expect(history[1]!.statements.join("\n")).toMatch(/isbn/);
-        expect(history[0]!.id).toBeLessThan(history[1]!.id);
-        expect(history[1]!.appliedAt.getTime()).toBeGreaterThan(Date.now() - 60_000);
+        expect(Arr.getUnsafe(history, 0).statements).toHaveLength(2);
+        expect(Arr.getUnsafe(history, 1).statements.join("\n")).toMatch(/isbn/);
+        expect(Arr.getUnsafe(history, 0).id).toBeLessThan(Arr.getUnsafe(history, 1).id);
+        expect(Arr.getUnsafe(history, 1).appliedAt.getTime()).toBeGreaterThan(Date.now() - 60_000);
       }));
 
     test("adds a nullable column, keeping existing rows", () =>
@@ -583,7 +584,7 @@ export const migrations = (h: Harness) => {
         });
         yield* m.apply(Database.make("lib", { seq }));
         const rows = yield* rawQuery<{ n: unknown }>(`SELECT n FROM ten`);
-        expect(Schema.decodeUnknownSync(Schema.Number)(Number(rows[0]!.n))).toBe(10);
+        expect(Schema.decodeUnknownSync(Schema.Number)(Number(Arr.getUnsafe(rows, 0).n))).toBe(10);
       }));
 
     test("an effect/sql Migrator loader as a version step, recorded in its table", () =>

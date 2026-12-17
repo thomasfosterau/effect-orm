@@ -6,7 +6,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
-import { describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect, it } from "vite-plus/test";
 import {
   and,
   Client,
@@ -38,12 +38,14 @@ const seed = (db: Db) =>
         { name: "Bob", email: "bob@example.com", bio: "hi" },
       ])
       .returning();
+    assert.isDefined(ada);
+    assert.isDefined(bob);
     yield* db.insert(posts).values([
-      { authorId: ada!.id, title: "Effect", status: "published", meta: { tags: ["fp", "ts"] } },
-      { authorId: ada!.id, title: "Drizzle", reviewerId: bob!.id },
-      { authorId: bob!.id, title: "Hello", views: 10 },
+      { authorId: ada.id, title: "Effect", status: "published", meta: { tags: ["fp", "ts"] } },
+      { authorId: ada.id, title: "Drizzle", reviewerId: bob.id },
+      { authorId: bob.id, title: "Hello", views: 10 },
     ]);
-    return { ada: ada!, bob: bob! };
+    return { ada: ada, bob: bob };
   });
 
 describe("insert", () => {
@@ -54,8 +56,9 @@ describe("insert", () => {
           .insert(users)
           .values({ name: "Ada", email: "ada@example.com" })
           .returning();
+        assert.isDefined(row);
         expect(plain(row)).toMatchObject({ id: 1, name: "Ada", isAdmin: false, bio: null });
-        expect(DateTime.isDateTime(row!.createdAt)).toBe(true);
+        expect(DateTime.isDateTime(row.createdAt)).toBe(true);
       }),
     ));
 
@@ -167,8 +170,8 @@ describe("select", () => {
           .from(posts)
           .innerJoin(users, eq(posts.authorId, users.id))
           .orderBy(posts.id);
-        expect(rows[0]!.users.name).toBe("Ada");
-        expect(rows[0]!.posts.title).toBe("Effect");
+        expect(Arr.getUnsafe(rows, 0).users.name).toBe("Ada");
+        expect(Arr.getUnsafe(rows, 0).posts.title).toBe("Effect");
       }),
     ));
 

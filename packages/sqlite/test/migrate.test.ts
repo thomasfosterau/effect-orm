@@ -1,7 +1,7 @@
 import { plain } from "./plain.ts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
-import { describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect, it } from "vite-plus/test";
 import { Client, Database, Table } from "@thomasfosterau/effect-orm";
 import { Column, layer, Migrator } from "../src/index.ts";
 import { analytics, app } from "./schema.ts";
@@ -43,7 +43,8 @@ const v1 = Database.make("library", { books: books1, authors: authors1 });
 const seed = Effect.gen(function* () {
   const db = yield* Client.make(v1);
   const [ada] = yield* db.insert(authors1).values({ name: "Ada" }).returning();
-  yield* db.insert(books1).values({ authorId: ada!.id, title: "Notes", subtitle: "on the engine" });
+  assert.isDefined(ada);
+  yield* db.insert(books1).values({ authorId: ada.id, title: "Notes", subtitle: "on the engine" });
 });
 
 describe("Migrator", () => {

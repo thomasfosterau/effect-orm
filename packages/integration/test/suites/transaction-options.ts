@@ -1,3 +1,4 @@
+import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 /**
  * Transaction options (isolation level, access mode, deferrable on
@@ -188,7 +189,7 @@ export const transactionOptions = (h: Harness) => {
         expect(rows).toEqual([{ name: "Ada" }, { name: "Bob" }]);
         expect(none).toEqual([]);
         // The result types follow the queries.
-        const name: string = rows[0]!.name;
+        const name: string = Arr.getUnsafe(rows, 0).name;
         expect(name).toBe("Ada");
       }));
 

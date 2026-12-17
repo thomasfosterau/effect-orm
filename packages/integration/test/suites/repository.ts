@@ -2,6 +2,7 @@
  * Repositories (`Repository.make`): CRUD by primary key, soft deletes,
  * joining transactions, and routing to replicas and the right database.
  */
+import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -15,7 +16,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlModel from "effect/sql/SqlModel";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
-import { describe, expect, expectTypeOf } from "vite-plus/test";
+import { assert, describe, expect, expectTypeOf } from "vite-plus/test";
 import { Client, Database, eq, Repository, Table } from "@thomasfosterau/effect-orm";
 import { type Env, type Harness, register, setup, test as registerTest } from "../harness.ts";
 import * as R from "effect/Record";
@@ -164,8 +165,9 @@ export const repository = (h: Harness) => {
         const before = yield* DateTime.now;
         yield* Accounts.delete(ada.id);
         const [row] = yield* db.select().from(accounts);
-        expect(Option.isSome(row!.deletedAt)).toBe(true);
-        expect(DateTime.toEpochMillis(Option.getOrThrow(row!.deletedAt))).toBeGreaterThanOrEqual(
+        assert.isDefined(row);
+        expect(Option.isSome(row.deletedAt)).toBe(true);
+        expect(DateTime.toEpochMillis(Option.getOrThrow(row.deletedAt))).toBeGreaterThanOrEqual(
           DateTime.toEpochMillis(before) - 1000,
         );
         expect(yield* Accounts.findByIdOption(ada.id)).toEqual(Option.none());
@@ -175,7 +177,7 @@ export const repository = (h: Harness) => {
         );
         // Deleting again leaves the first timestamp alone.
         yield* Accounts.delete(ada.id);
-        expect((yield* db.select().from(accounts))[0]!.deletedAt).toEqual(row!.deletedAt);
+        expect((yield* db.select().from(accounts))[0]!.deletedAt).toEqual(row.deletedAt);
       }));
 
     test("unique violations surface as UniqueViolation", (db) =>
@@ -333,7 +335,9 @@ export const repository = (h: Harness) => {
           const reactivity = yield* Reactivity.Reactivity;
           const counts: Record<string, number> = R.fromEntries(keys.map((k) => [k, 0]));
           for (const key of keys) {
-            const cancel = reactivity.registerUnsafe([key], () => counts[key]!++);
+            const cancel = reactivity.registerUnsafe([key], () => {
+              counts[key] = (counts[key] ?? 0) + 1;
+            });
             yield* Effect.addFinalizer(() => Effect.sync(cancel));
           }
           return counts;

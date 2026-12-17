@@ -3,7 +3,7 @@ import * as TestPglite from "./pglite.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect, it } from "vite-plus/test";
 import {
   Client,
   count,
@@ -85,6 +85,7 @@ describe("Postgres migrator", () => {
           .insert(people)
           .values({ name: "Ada", email: "ada@example.com", age: 36 })
           .returning();
+        assert.isDefined(ada);
         expect(plain(ada)).toMatchObject({
           mood: "happy",
           settings: { theme: "light" },
@@ -92,8 +93,8 @@ describe("Postgres migrator", () => {
         });
         yield* db.insert(people).values({ name: "Bob", email: "bob@example.com", mood: "sad" });
         yield* db.insert(notes).values([
-          { personId: ada!.id, body: "one", pinned: true },
-          { personId: ada!.id, body: "two" },
+          { personId: ada.id, body: "one", pinned: true },
+          { personId: ada.id, body: "two" },
         ]);
 
         // The domain's CHECK holds.
@@ -104,10 +105,11 @@ describe("Postgres migrator", () => {
         const [updated] = yield* db
           .update(people)
           .set({ settings: { theme: "dark" } })
-          .where(eq(people.id, ada!.id))
+          .where(eq(people.id, ada.id))
           .returning({ settings: people.settings, updatedAt: people.updatedAt });
-        expect(updated!.settings).toEqual({ theme: "dark" });
-        expect(updated!.updatedAt).not.toBeNull();
+        assert.isDefined(updated);
+        expect(updated.settings).toEqual({ theme: "dark" });
+        expect(updated.updatedAt).not.toBeNull();
 
         expect(plain(yield* db.select().from(happyPeople))).toEqual([
           { id: 1, name: "Ada", age: 36 },

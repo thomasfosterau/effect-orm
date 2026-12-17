@@ -11,7 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { describe, expect, expectTypeOf, it } from "vite-plus/test";
+import { assert, describe, expect, expectTypeOf, it } from "vite-plus/test";
 import { Client, Database, eq, SchemaObject, Table } from "@thomasfosterau/effect-orm";
 import { Column, Extension, Extensions, Migrator, Pgvector, Postgis } from "../src/index.ts";
 import * as R from "effect/Record";
@@ -88,8 +88,9 @@ describe("Extensions", () => {
         const [row] = yield* sql.unsafe<{ d: number | string }>(
           `SELECT round(earth_distance(ll_to_earth(0, 0), ll_to_earth(0, 1))) AS d`,
         ).withoutTransform;
-        expect(Number(row!.d)).toBeGreaterThan(111000);
-        expect(Number(row!.d)).toBeLessThan(111400);
+        assert.isDefined(row);
+        expect(Number(row.d)).toBeGreaterThan(111000);
+        expect(Number(row.d)).toBeLessThan(111400);
 
         const dropped = yield* Migrator.apply(
           Database.make("app", SchemaObject.raw("noop", { create: [], drop: [] })),

@@ -242,7 +242,7 @@ const joinCondition = (
 
 /** The SQL names of join `i`'s USING columns, checked against the tables before it. */
 const usingNames = (s: SelectState, i: number): ReadonlyArray<string> => {
-  const join = s.joins[i]!;
+  const join = Arr.getUnsafe(s.joins, i);
   const joined = Table.meta(join.table);
   const before = [s.from, ...s.joins.slice(0, i).map((j) => j.table)].map(Table.meta);
   return join.using!.map((key) => {

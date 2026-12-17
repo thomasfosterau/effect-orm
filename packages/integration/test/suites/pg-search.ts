@@ -146,7 +146,7 @@ export const postgresSearch = (h: Harness) => {
             .where(Search.similar(items.name, "postgre"))
             .orderBy(desc(score));
           expect(rows.map((r) => r.name)).toEqual(["postgres", "postgis"]);
-          expect(rows[0]!.score).toBeGreaterThan(rows[1]!.score);
+          expect(Arr.getUnsafe(rows, 0).score).toBeGreaterThan(Arr.getUnsafe(rows, 1).score);
           const words = yield* db
             .select({ name: items.name, score: Search.wordSimilarity("lite", items.name) })
             .from(items)

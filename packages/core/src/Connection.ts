@@ -195,7 +195,7 @@ const nextReplica = (conn: Connection, now: number, tried: ReadonlySet<number>):
   const n = conn.replicas.length;
   for (let step = 0; step < n; step++) {
     const index = (state.cursor + step) % n;
-    if (tried.has(index) || state.downUntil[index]! > now) continue;
+    if (tried.has(index) || Arr.getUnsafe(state.downUntil, index) > now) continue;
     state.cursor = index + 1;
     return { _tag: "replica", index };
   }
@@ -203,7 +203,7 @@ const nextReplica = (conn: Connection, now: number, tried: ReadonlySet<number>):
 };
 
 const clientOf = (conn: Connection, target: Target_): SqlClient.SqlClient =>
-  target._tag === "primary" ? conn.primary : conn.replicas[target.index]!;
+  target._tag === "primary" ? conn.primary : Arr.getUnsafe(conn.replicas, target.index);
 
 /** The client a statement should run on. */
 export const clientFor = (conn: Connection, access: Access): Effect.Effect<SqlClient.SqlClient> =>

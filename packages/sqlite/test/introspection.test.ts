@@ -2,6 +2,7 @@
  * Table and view metadata, and helpers written against any select query:
  * what an app's generic sort, filter and paging layer is built from.
  */
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import { describe, expect, expectTypeOf, it } from "vite-plus/test";
 import {
@@ -104,7 +105,7 @@ describe("introspection", () => {
     expect(f.uniques).toEqual([
       { name: "follows_rank", columns: [follows.followerId, follows.rank], nullsNotDistinct: true },
     ]);
-    expect(f.foreignKeys.map((fk) => [fk.columns[0]!.key, fk.onDelete])).toEqual([
+    expect(f.foreignKeys.map((fk) => [Arr.getUnsafe(fk.columns, 0).key, fk.onDelete])).toEqual([
       ["followeeId", "cascade"],
     ]);
     expect(f.checks.map((c) => c.name)).toEqual(["no_self_follow"]);

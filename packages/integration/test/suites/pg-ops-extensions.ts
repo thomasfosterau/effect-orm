@@ -8,7 +8,7 @@
  */
 import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
-import { describe, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
 import { asc, Client, Constraint, Database, eq, Table } from "@thomasfosterau/effect-orm";
 import * as Index from "@thomasfosterau/effect-orm/TableIndex";
 import {
@@ -46,7 +46,8 @@ export const postgresOpsExtensions = (h: Harness) => {
         if (!(yield* available("pg_cron"))) return;
         // pg_cron runs in one database (cron.database_name) and must be preloaded.
         const [db] = yield* rawQuery<{ db: string }>(`SELECT current_database() AS db`);
-        if (!Option.contains(yield* setting("cron.database_name"), db!.db)) {
+        assert.isDefined(db);
+        if (!Option.contains(yield* setting("cron.database_name"), db.db)) {
           yield* Effect.logWarning("pg_cron is not loaded for this database; skipping");
           return;
         }
@@ -99,7 +100,7 @@ export const postgresOpsExtensions = (h: Harness) => {
         expect(withIndex.uses(byAuthor)).toBe(true);
         expect(withIndex.indexes).toContain("posts_author");
         expect(withIndex.cost).toBeLessThan(without.cost);
-        expect(withIndex.hypothetical[0]!.size).toBeGreaterThan(0);
+        expect(Arr.getUnsafe(withIndex.hypothetical, 0).size).toBeGreaterThan(0);
         // Nothing was built, and nothing is left behind.
         const left = yield* rawQuery(`SELECT * FROM hypopg_list_indexes`);
         expect(left).toEqual([]);
@@ -237,9 +238,11 @@ export const postgresOpsExtensions = (h: Harness) => {
         const [version] = yield* rawQuery<{ v: string }>(
           `SELECT default_version AS v FROM pg_available_extensions WHERE name = 'vector'`,
         );
-        const [major, minor] = version!.v.split(".").map(Number);
-        if (major === 0 && minor! < 7) {
-          yield* Effect.logWarning(`pgvector ${version!.v} has no halfvec or sparsevec; skipping`);
+        assert.isDefined(version);
+        const [major, minor] = version.v.split(".").map(Number);
+        assert.isDefined(minor);
+        if (major === 0 && minor < 7) {
+          yield* Effect.logWarning(`pgvector ${version.v} has no halfvec or sparsevec; skipping`);
           return;
         }
         const pgvector = Pgvector.extension.with({ schema: "public" });

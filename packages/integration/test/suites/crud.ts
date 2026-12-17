@@ -4,7 +4,7 @@
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { describe, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
 import {
   asc,
   count,
@@ -33,6 +33,7 @@ export const crud = (h: Harness) => {
           .insert(s.users)
           .values({ name: "Ada", email: "ada@example.com" })
           .returning();
+        assert.isDefined(row);
         expect(row).toMatchObject({
           id: 1,
           name: "Ada",
@@ -42,7 +43,7 @@ export const crud = (h: Harness) => {
           age: Option.none(),
         });
         // A SQL default (now) close to the client's clock.
-        const ms = DateTime.toEpochMillis(row!.createdAt);
+        const ms = DateTime.toEpochMillis(row.createdAt);
         expect(Math.abs(ms - DateTime.toEpochMillis(before))).toBeLessThan(60_000);
       }));
 
@@ -79,6 +80,7 @@ export const crud = (h: Harness) => {
     test("inserts DEFAULT VALUES when every column is defaulted", (db, s) =>
       Effect.gen(function* () {
         const [row] = yield* db.insert(s.defaults).values({}).returning();
+        assert.isDefined(row);
         expect(row).toMatchObject({
           id: 1,
           int: 7,
@@ -87,8 +89,8 @@ export const crud = (h: Harness) => {
           real: 1.5,
           maybe: Option.none(),
         });
-        expect(row!.fnText).toMatch(/^fn-\d+$/);
-        expect(DateTime.isDateTime(row!.sqlTs)).toBe(true);
+        expect(row.fnText).toMatch(/^fn-\d+$/);
+        expect(DateTime.isDateTime(row.sqlTs)).toBe(true);
       }));
 
     test("evaluates defaultFn once per row", (db, s) =>
@@ -137,8 +139,8 @@ export const crud = (h: Harness) => {
           ])
           .returning({ id: s.users.id, name: s.users.name });
         expect(rows[0]).toEqual({ id: 100, name: "A" });
-        expect(rows[1]!.name).toBe("B");
-        expect(typeof rows[1]!.id).toBe("number");
+        expect(Arr.getUnsafe(rows, 1).name).toBe("B");
+        expect(typeof Arr.getUnsafe(rows, 1).id).toBe("number");
       }));
 
     test("stores quotes, unicode and empty strings verbatim", (db, s) =>

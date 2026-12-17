@@ -787,7 +787,7 @@ export const fromSchemaWith = (
       throw new Error(
         `Column.fromSchema${where}: a field that encodes null must be Schema.OptionFromNullOr(...), or overridden`,
       );
-    inner = rest[0]!;
+    inner = Arr.getUnsafe(rest, 0);
     ast = SchemaAST.toEncoded(inner.ast);
     nullable = true;
   }

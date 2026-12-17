@@ -51,8 +51,11 @@ export const joins = (h: Harness) => {
           .innerJoin(s.users, eq(s.comments.authorId, s.users.id))
           .orderBy(s.comments.id);
         expect(rows).toHaveLength(3);
-        expect(rows[0]!.comments).toMatchObject({ body: "Nice", postId: 1 });
-        expect(rows[0]!.users).toMatchObject({ name: "Bob", email: "bob@example.com" });
+        expect(Arr.getUnsafe(rows, 0).comments).toMatchObject({ body: "Nice", postId: 1 });
+        expect(Arr.getUnsafe(rows, 0).users).toMatchObject({
+          name: "Bob",
+          email: "bob@example.com",
+        });
       }),
     );
 
@@ -115,8 +118,8 @@ export const joins = (h: Harness) => {
           .leftJoin(s.posts, eq(s.posts.authorId, s.users.id))
           .where(eq(s.users.name, "Dee"));
         expect(rows).toHaveLength(1);
-        expect(rows[0]!.user.name).toBe("Dee");
-        expect(rows[0]!.post).toEqual(Option.none());
+        expect(Arr.getUnsafe(rows, 0).user.name).toBe("Dee");
+        expect(Arr.getUnsafe(rows, 0).post).toEqual(Option.none());
       }),
     );
 
@@ -127,7 +130,7 @@ export const joins = (h: Harness) => {
           .from(s.users)
           .leftJoin(s.posts, eq(s.posts.authorId, s.users.id))
           .where(eq(s.posts.title, "Drizzle"));
-        expect(Option.getOrThrow(rows[0]!.post)).toMatchObject({
+        expect(Option.getOrThrow(Arr.getUnsafe(rows, 0).post)).toMatchObject({
           title: "Drizzle",
           rating: Option.none(),
         });

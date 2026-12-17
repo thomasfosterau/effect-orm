@@ -21,6 +21,7 @@
  * The coordinate columns are the columns after the first one that aren't
  * auxiliary, in order: min, max, min, max...
  */
+import * as Arr from "effect/Array";
 import type { SqliteOnly } from "@thomasfosterau/effect-orm/Dialect";
 import { and, gte, lte, Table } from "@thomasfosterau/effect-orm";
 import type { Predicate } from "@thomasfosterau/effect-orm/Expr";
@@ -87,7 +88,7 @@ const pairs = <T extends Table.AnyTable>(table: T, box: Box<T>) => {
   if (columns.length % 2 !== 0) throw new Error("R*Tree: a box needs both ends of each dimension");
   const out: Array<[min: Table.AnyColumn, max: Table.AnyColumn, lo: number, hi: number]> = [];
   for (let i = 0; i < columns.length; i += 2) {
-    const [minKey, min] = columns[i]!;
+    const [minKey, min] = Arr.getUnsafe(columns, i);
     const [maxKey, max] = columns[i + 1]!;
     const b = box as Record<string, number>;
     out.push([min, max, b[minKey]!, b[maxKey]!]);

@@ -1,7 +1,7 @@
 import { plain } from "./plain.ts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
-import { describe, expect, expectTypeOf, it } from "vite-plus/test";
+import { assert, describe, expect, expectTypeOf, it } from "vite-plus/test";
 import {
   Client,
   Database,
@@ -116,9 +116,10 @@ describe("schema objects", () => {
         // Views are typed and selectable; triggers fire.
         const db = yield* Client.make(database);
         const [ada] = yield* db.insert(authors).values({ name: "Ada" }).returning();
+        assert.isDefined(ada);
         yield* db.insert(makeBooks(false)).values([
-          { authorId: ada!.id, title: "Notes", status: "published" },
-          { authorId: ada!.id, title: "Draft" },
+          { authorId: ada.id, title: "Notes", status: "published" },
+          { authorId: ada.id, title: "Draft" },
         ]);
         const rows = yield* db.select().from(published);
         expectTypeOf(rows).toEqualTypeOf<
@@ -142,9 +143,10 @@ describe("schema objects", () => {
         yield* Migrator.apply(declare(makeBooks(false)).database);
         const db = yield* Client.make(declare(makeBooks(false)).database);
         const [ada] = yield* db.insert(authors).values({ name: "Ada" }).returning();
+        assert.isDefined(ada);
         yield* db
           .insert(makeBooks(false))
-          .values({ authorId: ada!.id, title: "Notes", status: "published" });
+          .values({ authorId: ada.id, title: "Notes", status: "published" });
 
         // A UNIQUE column cannot be added in place: books is rebuilt.
         const v2 = declare(makeBooks(true));

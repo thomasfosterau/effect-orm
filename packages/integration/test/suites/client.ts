@@ -3,6 +3,7 @@
  * read replicas, primary reads in transactions and under Client.primary,
  * dialect detection, and the `Client.Service` layers.
  */
+import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -69,7 +70,7 @@ export const client = (h: Harness) => {
         expect(yield* db.select({ n: count() }).from(events).one()).toEqual({ n: 2 });
         const inApp = yield* appSql.unsafe<{ n: unknown }>(`SELECT count(*) AS n FROM users`)
           .withoutTransform;
-        expect(Number(inApp[0]!.n)).toBe(1);
+        expect(Number(Arr.getUnsafe(inApp, 0).n)).toBe(1);
         // The analytics database has no users table at all.
         const missing = yield* analyticsSql.unsafe(`SELECT count(*) FROM users`).pipe(Effect.flip);
         expect(missing._tag).toBe("SqlError");

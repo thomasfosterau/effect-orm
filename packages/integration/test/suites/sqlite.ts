@@ -5,7 +5,7 @@
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { describe, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
 import {
   asc,
   Client,
@@ -144,8 +144,9 @@ export const sqliteOnly = (h: Harness) => {
         const [raw] = yield* rawQuery<{ active: number | bigint; seen_at: number | bigint }>(
           `SELECT active, seen_at FROM users`,
         );
+        assert.isDefined(raw);
         // As bigints when the harness turns SqlClient.SafeIntegers on.
-        expect({ active: Number(raw!.active), seen_at: Number(raw!.seen_at) }).toEqual({
+        expect({ active: Number(raw.active), seen_at: Number(raw.seen_at) }).toEqual({
           active: 0,
           seen_at: DateTime.toEpochMillis(at),
         });

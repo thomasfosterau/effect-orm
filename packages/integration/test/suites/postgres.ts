@@ -7,7 +7,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect, it } from "vite-plus/test";
 import { Client, Database, eq, inArray, like, min, sql, Table } from "@thomasfosterau/effect-orm";
 import { Catalog, Column, Function, Migrator, Trigger, Type } from "@thomasfosterau/effect-orm-pg";
 import type { BugId } from "../bugs.ts";
@@ -95,12 +95,12 @@ END`,
             { code: "A-2", reporter: "b@x.io" },
           ])
           .returning({ id: tickets.id });
-        expect(rows[0]!.id).toMatch(/^[0-9a-f-]{36}$/);
-        expect(rows[0]!.id).not.toBe(rows[1]!.id);
+        expect(Arr.getUnsafe(rows, 0).id).toMatch(/^[0-9a-f-]{36}$/);
+        expect(Arr.getUnsafe(rows, 0).id).not.toBe(Arr.getUnsafe(rows, 1).id);
         const found = yield* db
           .select({ code: tickets.code })
           .from(tickets)
-          .where(eq(tickets.id, rows[1]!.id))
+          .where(eq(tickets.id, Arr.getUnsafe(rows, 1).id))
           .one();
         expect(found.code).toBe("A-2");
       }));
@@ -148,14 +148,16 @@ END`,
           .insert(tickets)
           .values({ code: "T-1", reporter: "a@x.io" })
           .returning();
-        expect(plain(t!.updatedAt)).toBeNull();
+        assert.isDefined(t);
+        expect(plain(t.updatedAt)).toBeNull();
         const [u] = yield* db
           .update(tickets)
           .set({ status: "in_progress" })
           .where(eq(tickets.code, "T-1"))
           .returning({ updatedAt: tickets.updatedAt });
-        expect(plain(u!.updatedAt)).not.toBeNull();
-        expect(DateTime.isDateTime(plain(u!.updatedAt))).toBe(true);
+        assert.isDefined(u);
+        expect(plain(u.updatedAt)).not.toBeNull();
+        expect(DateTime.isDateTime(plain(u.updatedAt))).toBe(true);
       }));
 
     registerTest(h, "a trigger's function is created even when only the trigger is declared", () =>
@@ -259,7 +261,7 @@ END`,
             const zone = yield* sql.unsafe<{ tz: string }>(
               `SELECT current_setting('TimeZone') AS tz`,
             );
-            expect(zone[0]!.tz).toBe("Australia/Sydney");
+            expect(Arr.getUnsafe(zone, 0).tz).toBe("Australia/Sydney");
             return yield* db.select({ at: tickets.createdAt }).from(tickets).one();
           }),
         );

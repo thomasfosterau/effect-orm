@@ -1,3 +1,4 @@
+import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import { plain } from "./plain.ts";
 import * as Effect from "effect/Effect";
@@ -74,8 +75,8 @@ describe("FTS5", () => {
           .orderBy(Fts5.rank(articlesSearch));
         expect(rows).toHaveLength(1);
         expect(plain(rows[0])).toMatchObject({ id: 1, title: "[Running] with Effect" });
-        expect(Option.getOrThrow(rows[0]!.snippet)).toContain("<run>");
-        expect(typeof rows[0]!.score).toBe("number");
+        expect(Option.getOrThrow(Arr.getUnsafe(rows, 0).snippet)).toContain("<run>");
+        expect(typeof Arr.getUnsafe(rows, 0).score).toBe("number");
 
         // Joined back to its table, and with a column filter.
         const joined = yield* db

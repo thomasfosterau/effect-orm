@@ -9,7 +9,7 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { describe, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
 import * as Exit from "effect/Exit";
 import {
   Constraint,
@@ -160,7 +160,8 @@ export const errors = (h: Harness) => {
             .transaction(
               Effect.gen(function* () {
                 const [u] = yield* db.insert(s.users).values({ name: "N", email }).returning();
-                yield* db.insert(s.posts).values({ authorId: authorId || u!.id, title: "t" });
+                assert.isDefined(u);
+                yield* db.insert(s.posts).values({ authorId: authorId || u.id, title: "t" });
               }),
             )
             .pipe(
