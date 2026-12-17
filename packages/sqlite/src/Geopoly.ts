@@ -60,15 +60,12 @@ const close = (p: Polygon): Polygon => {
 const Vertices = Schema.Array(Schema.Tuple([Schema.Number, Schema.Number]));
 
 /** A polygon as Geopoly's JSON text. Encoding closes it (repeats the first vertex). */
-export const PolygonFromJson: Schema.Codec<Polygon, string> = Schema.String.pipe(
+export const PolygonFromJson: Schema.Codec<Polygon, string> = Schema.fromJsonString(Vertices).pipe(
   Schema.decodeTo(
-    Vertices,
-    SchemaTransformation.transform<Polygon, string>({
-      decode: (s) => JSON.parse(s) as Polygon,
-      encode: (p) => JSON.stringify(close(p)),
-    }),
+    Schema.toType(Vertices),
+    SchemaTransformation.transform<Polygon, Polygon>({ decode: (p) => p, encode: close }),
   ),
-) as never;
+);
 
 const Json = Schema.NullOr(PolygonFromJson);
 
