@@ -1,11 +1,10 @@
 import { Database, Dialect, Snapshot } from "@thomasfosterau/effect-orm";
 import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as path from "node:path";
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
-import { DatabaseSourceError, loadDatabase, schemaProps } from "../src/Schema.ts";
+import { loadDatabase, schemaProps } from "../src/Schema.ts";
 import * as fixtures from "./fixtures/databases.ts";
 
 // Module paths are relative to the working directory, as in `Drizzle.Schema`.
@@ -36,24 +35,23 @@ describe("loadDatabase", () => {
     }),
   );
 
-  it("names the problem when the export is ambiguous, missing or not a Database", async () => {
-    const message = async (source: Parameters<typeof loadDatabase>[0]) => {
-      const exit = await Effect.runPromiseExit(loadDatabase(source));
-      expect(Exit.isFailure(exit)).toBe(true);
-      const error = Exit.isFailure(exit) ? exit.cause.reasons[0] : undefined;
-      const value = error && "error" in error ? error.error : undefined;
-      expect(value).toBeInstanceOf(DatabaseSourceError);
-      return (value as DatabaseSourceError).message;
-    };
-    expect(await message({ module: fixture("databases.ts") })).toMatch(
-      /exports 2 databases \(app, analytics\)/,
-    );
-    expect(await message({ module: fixture("databases.ts"), export: "notADatabase" })).toMatch(
-      /is not a Database/,
-    );
-    expect(await message({ module: fixture("missing.ts") })).toMatch(/could not load/);
-    expect(await message(() => ({}) as never)).toMatch(/did not return a Database/);
-  });
+  it.live("names the problem when the export is ambiguous, missing or not a Database", () =>
+    Effect.gen(function* () {
+      const message = (source: Parameters<typeof loadDatabase>[0]) =>
+        loadDatabase(source).pipe(
+          Effect.flip,
+          Effect.map((error) => error.message),
+        );
+      expect(yield* message({ module: fixture("databases.ts") })).toMatch(
+        /exports 2 databases \(app, analytics\)/,
+      );
+      expect(yield* message({ module: fixture("databases.ts"), export: "notADatabase" })).toMatch(
+        /is not a Database/,
+      );
+      expect(yield* message({ module: fixture("missing.ts") })).toMatch(/could not load/);
+      expect(yield* message(() => ({}) as never)).toMatch(/did not return a Database/);
+    }),
+  );
 });
 
 describe("EffectOrm.Schema with a deferred database", () => {

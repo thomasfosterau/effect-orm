@@ -1,6 +1,7 @@
 /**
  * pnpm --filter @thomasfosterau/effect-orm-sqlite example   (or: vpx packages/sqlite/examples/basic.ts)
  */
+import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as Console from "effect/Console";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -98,7 +99,9 @@ const program = Effect.gen(function* () {
   yield* db
     .insert(users)
     .values({ name: "Ada again", email: "ada@example.com" })
-    .pipe(Effect.catchTag("SqlError", (e) => Console.log("insert failed:", e.reason._tag)));
+    .pipe(
+      Effect.catchTag("UniqueViolation", (e) => Console.log("insert failed:", e._tag, e.columns)),
+    );
 });
 
 const main = Effect.gen(function* () {
@@ -107,7 +110,4 @@ const main = Effect.gen(function* () {
   yield* program.pipe(Effect.provide(Db.layer));
 });
 
-Effect.runPromise(main.pipe(Effect.provide(layer({ filename: ":memory:" })))).catch((e) => {
-  console.error(e);
-  process.exitCode = 1;
-});
+NodeRuntime.runMain(main.pipe(Effect.provide(layer({ filename: ":memory:" }))));

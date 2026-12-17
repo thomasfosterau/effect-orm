@@ -11,7 +11,6 @@
  *     Table.Select<typeof users> // { readonly id: number; readonly name: string; readonly bio: Option<string> }
  *     Table.selectSchema(users)  // the same row, as an Effect Schema
  */
-import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { definedKeys } from "./internal/defined.ts";
 import * as Schema from "effect/Schema";
@@ -685,8 +684,10 @@ export const fromModelWith = <D extends Target>(target: D, rule?: SchemaRule): F
           );
         return column;
       }
-      const made = insert.ast.context?.constructorDefault as Effect.Effect<unknown> | undefined;
-      return made === undefined ? column : column.defaultFn(() => Effect.runSync(made));
+      if (insert.ast.context?.constructorDefault === undefined) return column;
+      // The insert variant fills the field from its constructor default.
+      const fields = Schema.Struct({ [key]: insert });
+      return column.defaultFn(() => fields.make({})[key]);
     });
   }) as FromModelFn<D>;
 

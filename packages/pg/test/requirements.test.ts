@@ -128,6 +128,7 @@ describe("extension requirements", () => {
     const v1 = Database.make("app", { postgis, ci, places });
     // @ts-expect-error: the next version drops postgis while places still needs it
     Database.add(v1, { ci, places }, () => Effect.void);
+    expectTypeOf(Database.add(v1, { postgis, ci, places }, () => Effect.void)).not.toBeNever();
   });
 });
 

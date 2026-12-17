@@ -4,6 +4,7 @@ import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Data from "effect/Data";
@@ -266,10 +267,20 @@ export const schemaProps = (options: SchemaOptions) => {
     | { database: Output.Output<string>; snapshot: Output.Output<Snapshot.Snapshot> }
     | { database: string; snapshot: Snapshot.Snapshot };
   if (isDatabaseSource(options.database)) {
-    // Loaded once, when the plan first resolves either prop. Outputs from
+    // Loaded when the plan first resolves either prop, and kept. Outputs from
     // `Output.fromEffect` never run inside a deployed Worker.
-    const loaded = Effect.runSync(
-      Effect.cached(loadDatabase(options.database).pipe(Effect.map(declare), Effect.orDie)),
+    const source = options.database;
+    let kept = Option.none<ReturnType<typeof declare>>();
+    const loaded = Effect.suspend(() =>
+      Option.match(kept, {
+        onSome: Effect.succeed,
+        onNone: () =>
+          loadDatabase(source).pipe(
+            Effect.map(declare),
+            Effect.tap((d) => Effect.sync(() => (kept = Option.some(d)))),
+            Effect.orDie,
+          ),
+      }),
     );
     declared = {
       database: Output.fromEffect(loaded.pipe(Effect.map((d) => d.database))),

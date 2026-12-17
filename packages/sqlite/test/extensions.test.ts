@@ -5,7 +5,7 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import { it } from "@effect/vitest";
-import { assert, describe, expect } from "vite-plus/test";
+import { assert, describe, expect, expectTypeOf } from "vite-plus/test";
 import { and, Client, Database, eq, sql, Table } from "@thomasfosterau/effect-orm";
 import {
   Column,
@@ -369,7 +369,7 @@ describe("Extension", () => {
     });
     // @ts-expect-error the database doesn't declare R*Tree
     Database.make("app", boxes);
-    Database.make("app", Rtree.extension, boxes);
+    expectTypeOf(Database.make("app", Rtree.extension, boxes)).not.toBeNever();
     const embeddings = Table.make("embeddings", {
       id: Column.integer().autoIncrement(),
       v: Column.vector(3),

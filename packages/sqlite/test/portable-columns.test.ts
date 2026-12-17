@@ -1,12 +1,15 @@
 /** Core's portable columns decoding the cells each driver returns. */
 import * as DateTime from "effect/DateTime";
-import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import { Column as Portable } from "@thomasfosterau/effect-orm";
 
-const decodeFailure = (schema: Schema.Codec<any, any, never, never>, input: unknown) =>
-  Effect.runSync(Effect.flip(Schema.decodeUnknownEffect(schema)(input))).message;
+const decodeFailure = (schema: Schema.Codec<unknown, unknown>, input: unknown) =>
+  Result.match(Schema.decodeUnknownResult(schema)(input), {
+    onSuccess: () => "decoded",
+    onFailure: (error) => error.message,
+  });
 
 describe("portable column decoding", () => {
   const timestamp = Portable.timestamp().schema;
