@@ -19,7 +19,7 @@ export interface Call {
   readonly path: string;
   readonly body: unknown;
   readonly query: Record<string, string>;
-  readonly authorization: string | undefined;
+  readonly authorization: Option.Option<string>;
 }
 
 export interface Fake {
@@ -33,7 +33,7 @@ export interface Fake {
     { id: string; name: string; inherited: ReadonlyArray<string> }
   >;
   /** Respond to a request before the fake does, e.g. to fail it. */
-  override?: (call: Call) => readonly [number, unknown] | undefined;
+  override?: (call: Call) => Option.Option<readonly [number, unknown]>;
 }
 
 /** Request and response bodies, as JSON text. */
@@ -69,8 +69,8 @@ export const make = (options: FakeOptions = {}) => {
   const handle = Effect.fnUntraced(function* (
     call: Call,
   ): Effect.fn.Return<readonly [number, unknown]> {
-    const overridden = fake.override?.(call);
-    if (overridden) return overridden;
+    const overridden = Option.flatMap(Option.fromNullishOr(fake.override), (f) => f(call));
+    if (Option.isSome(overridden)) return overridden.value;
     const m = call.path.match(
       /^\/v1\/organizations\/acme\/databases\/([^/]+)\/branches(?:\/([^/]+)(?:\/roles(?:\/([^/]+))?)?)?$/,
     );
@@ -139,7 +139,7 @@ export const make = (options: FakeOptions = {}) => {
         path: url.pathname,
         body,
         query: R.fromEntries(url.searchParams),
-        authorization: request.headers["authorization"],
+        authorization: Option.fromNullishOr(request.headers["authorization"]),
       };
       fake.calls.push(call);
       const [status, json] = yield* handle(call);

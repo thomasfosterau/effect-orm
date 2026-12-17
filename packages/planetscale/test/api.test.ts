@@ -16,7 +16,10 @@ describe("PlanetScale API", () => {
       const { fake, layer } = Fake.make();
       yield* Api.createBranch("app", { name: "dev" }).pipe(Effect.provide(layer()));
       yield* Api.getBranch("app", "dev").pipe(Effect.provide(layer({ tokenId: "tok_1" })));
-      expect(fake.calls.map((c) => c.authorization)).toEqual(["Bearer secret", "tok_1:secret"]);
+      expect(fake.calls.map((c) => c.authorization)).toEqual([
+        Option.some("Bearer secret"),
+        Option.some("tok_1:secret"),
+      ]);
     }),
   );
 
@@ -105,7 +108,7 @@ describe("PlanetScale API", () => {
   it.live("reports a response it cannot decode", () =>
     Effect.gen(function* () {
       const { fake, layer } = Fake.make();
-      fake.override = () => [200, { id: 1 }];
+      fake.override = () => Option.some([200, { id: 1 }] as const);
       const error = yield* Effect.flip(Api.getBranch("app", "dev")).pipe(Effect.provide(layer()));
       expect(error.message).toMatch(/^Unexpected response/);
     }),
@@ -114,7 +117,8 @@ describe("PlanetScale API", () => {
   it.live("keeps the token out of errors", () =>
     Effect.gen(function* () {
       const { fake, layer } = Fake.make();
-      fake.override = () => [401, { code: "unauthorized", message: "Unauthorized" }];
+      fake.override = () =>
+        Option.some([401, { code: "unauthorized", message: "Unauthorized" }] as const);
       const error = yield* Effect.flip(Api.getBranch("app", "dev")).pipe(
         Effect.provide(layer({ token: Redacted.make("very-secret") })),
       );

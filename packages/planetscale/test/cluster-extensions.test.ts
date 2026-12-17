@@ -48,7 +48,7 @@ const cluster = (enabled: ReadonlyArray<string>, polls = 1) => {
   fake.override = (call) => {
     const base = "/v1/organizations/acme/databases/app/branches/main";
     if (call.method === "GET" && call.path === `${base}/extensions`) {
-      return [
+      return Option.some([
         200,
         [
           ...enableable.map((name) => ({
@@ -59,7 +59,7 @@ const cluster = (enabled: ReadonlyArray<string>, polls = 1) => {
           })),
           { name: "vector", can_enable: false, enabled: null, parameters: [] },
         ],
-      ];
+      ] as const);
     }
     if (call.method === "PATCH" && call.path === `${base}/changes`) {
       const id = `c${MutableHashMap.size(state.changes) + 1}`;
@@ -67,18 +67,22 @@ const cluster = (enabled: ReadonlyArray<string>, polls = 1) => {
         polls: 0,
         extensions: [...Schema.decodeUnknownSync(ExtensionsBody)(call.body).extensions],
       });
-      return [200, { id, state: "queued" }];
+      return Option.some([200, { id, state: "queued" }] as const);
     }
     const m = call.path.match(/\/changes\/([^/]+)$/);
     if (call.method === "GET" && m) {
       const found = MutableHashMap.get(state.changes, Arr.getUnsafe(m, 1));
-      if (Option.isNone(found)) return [404, { code: "not_found", message: "No such change" }];
+      if (Option.isNone(found))
+        return Option.some([404, { code: "not_found", message: "No such change" }] as const);
       const change = found.value;
       change.polls++;
       if (change.polls > polls) state.enabled = change.extensions;
-      return [200, { id: m[1], state: change.polls > polls ? "completed" : "resizing" }];
+      return Option.some([
+        200,
+        { id: m[1], state: change.polls > polls ? "completed" : "resizing" },
+      ] as const);
     }
-    return undefined;
+    return Option.none();
   };
   return { fake, layer, log, state };
 };

@@ -29,9 +29,9 @@ const column = (
   type: string,
   extra: Partial<{
     notNull: boolean;
-    default: string | null;
+    default: string;
     identity: unknown;
-    typeSchema: string | null;
+    typeSchema: string;
     generated: unknown;
   }> = {},
 ) => ({

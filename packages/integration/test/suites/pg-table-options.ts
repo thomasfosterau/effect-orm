@@ -9,6 +9,8 @@ import { Column, Table } from "@thomasfosterau/effect-orm-pg";
 import { type Harness, rawQuery, setup, test } from "../harness.ts";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 const columns = () => ({
   id: Column.integer(),
@@ -16,14 +18,29 @@ const columns = () => ({
   region: Column.text(),
 });
 
+/** The `cache` table's `pg_class` row; `reloptions` is NULL when no option is set. */
+const ClassRows = Schema.Array(
+  Schema.Struct({
+    relpersistence: Schema.String,
+    reloptions: Schema.OptionFromNullOr(Schema.Array(Schema.String)),
+  }),
+);
+
 const state = () =>
-  rawQuery<{ relpersistence: string; reloptions: ReadonlyArray<string> | null }>(
+  rawQuery(
     `SELECT relpersistence, reloptions FROM pg_class
      WHERE oid = to_regclass('cache')`,
   ).pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(ClassRows)),
     Effect.map((rows) => ({
       relpersistence: rows[0]?.relpersistence,
-      reloptions: Arr.sort(rows[0]?.reloptions ?? [], Order.String),
+      reloptions: Arr.sort(
+        Option.getOrElse(
+          Option.flatMap(Arr.head(rows), (row) => row.reloptions),
+          (): ReadonlyArray<string> => [],
+        ),
+        Order.String,
+      ),
     })),
   );
 

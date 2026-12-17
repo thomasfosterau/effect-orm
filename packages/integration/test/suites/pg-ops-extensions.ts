@@ -7,6 +7,7 @@
  * images, which ship only pgvector and PostGIS.
  */
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import { assert, describe, expect } from "vite-plus/test";
 import { asc, Client, Constraint, Database, eq, Table } from "@thomasfosterau/effect-orm";
@@ -34,9 +35,13 @@ const available = (name: string) =>
     return Arr.isReadonlyArrayNonEmpty(rows);
   });
 
+/** A `current_setting` row: NULL when the setting isn't defined. */
+const SettingRows = Schema.Array(Schema.Struct({ value: Schema.OptionFromNullOr(Schema.String) }));
+
 const setting = (name: string) =>
-  rawQuery<{ value: string | null }>(`SELECT current_setting($1, true) AS value`, [name]).pipe(
-    Effect.map((rows) => Option.fromNullishOr(rows[0]?.value)),
+  rawQuery(`SELECT current_setting($1, true) AS value`, [name]).pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(SettingRows)),
+    Effect.map((rows) => Option.flatMap(Arr.head(rows), (row) => row.value)),
   );
 
 export const postgresOpsExtensions = (h: Harness) => {
