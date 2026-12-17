@@ -409,6 +409,15 @@ const databaseClient = (database: Database.AnyDatabase, conn: Connection): Datab
   );
   return {
     ...builders((table) => {
+      const reads = Table.meta(table).reads;
+      if (reads !== undefined) {
+        const missing = reads.find((name) => !names.has(name));
+        if (missing !== undefined)
+          throw new Error(
+            `Subquery "${Table.meta(table).name}" reads "${missing}", which is not part of database "${database.name}"`,
+          );
+        return conn;
+      }
       const name = Table.qualifiedName(table);
       if (!names.has(name))
         throw new Error(`Table "${name}" is not part of database "${database.name}"`);
@@ -507,6 +516,21 @@ export const make = <const I extends ReadonlyArray<Input>>(
     }
     const connections = [...new Set([...owners.values()].flat())];
     const routed = builders((table) => {
+      // A subquery runs on the database that has the tables it reads.
+      const reads = Table.meta(table).reads;
+      if (reads !== undefined && reads.length > 0) {
+        const shared = reads
+          .map((read) => owners.get(read) ?? [])
+          .reduce((acc, conns) => acc.filter((conn) => conns.includes(conn)));
+        if (shared.length !== 1) {
+          throw new Error(
+            shared.length === 0
+              ? `Subquery "${Table.meta(table).name}" reads tables that no one database of this client has`
+              : `Subquery "${Table.meta(table).name}" reads tables declared in more than one database; use client.<database name>`,
+          );
+        }
+        return shared[0]!;
+      }
       const name = Table.qualifiedName(table);
       // A table-valued function (`json_each`, `generate_series`...) belongs
       // to no database: with only one, it runs there.
