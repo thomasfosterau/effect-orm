@@ -60,6 +60,25 @@ export default defineConfig({
       "typescript/no-unnecessary-type-parameters": "warn",
       "eslint/no-shadow": "warn",
       "unicorn/consistent-function-scoping": "warn",
+      // `@effect/vitest`'s test functions are test blocks too.
+      "vitest/no-standalone-expect": [
+        "error",
+        {
+          additionalTestBlockFunctions: [
+            "it.effect",
+            "it.effect.each",
+            "it.effect.only",
+            "it.effect.skip",
+            "it.effect.skipIf",
+            "it.live",
+            "it.live.each",
+            "it.live.skipIf",
+            "it.layer",
+            "it.prop",
+            "it.effect.prop",
+          ],
+        },
+      ],
     },
     options: {
       typeAware: true,

@@ -1,15 +1,18 @@
+import * as Option from "effect/Option";
+import { plain } from "./plain.ts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { mkdtempSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { describe, expect } from "vite-plus/test";
 import { Constraint, Database, Index, Table } from "@thomasfosterau/effect-orm";
 import { Column, Migrator, Pragma } from "../src/index.ts";
 import { layer } from "../src/Client.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(layer({ filename: ":memory:" }))));
+  effect.pipe(Effect.provide(layer({ filename: ":memory:" })));
 
 const authors = Table.make("authors", { id: Column.integer().primaryKey() });
 const posts = Table.make(
@@ -25,7 +28,7 @@ const byAuthor = Index.make("posts_by_author", posts, [posts.author]);
 const app = Database.make("x", { authors, posts, byAuthor });
 
 describe("SQLite pragmas", () => {
-  it("reads and sets connection pragmas and the user version", () =>
+  it.effect("reads and sets connection pragmas and the user version", () =>
     run(
       Effect.gen(function* () {
         yield* Pragma.setForeignKeys(false);
@@ -39,9 +42,10 @@ describe("SQLite pragmas", () => {
         yield* Pragma.setUserVersion(7);
         expect(yield* Pragma.userVersion).toBe(7);
       }),
-    ));
+    ),
+  );
 
-  it("describes tables, checks integrity and runs maintenance", () =>
+  it.effect("describes tables, checks integrity and runs maintenance", () =>
     run(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
@@ -49,15 +53,15 @@ describe("SQLite pragmas", () => {
         const info = yield* Pragma.tableInfo(posts);
         expect(info.map((c) => c.name)).toEqual(["id", "author", "title"]);
         expect(info[0]).toMatchObject({ primaryKey: 1, notNull: false });
-        expect(info[1]).toMatchObject({ notNull: true, defaultValue: null, primaryKey: 0 });
-        expect(info[2]?.defaultValue).toBe("'untitled'");
+        expect(plain(info[1])).toMatchObject({ notNull: true, defaultValue: null, primaryKey: 0 });
+        expect(info[2]?.defaultValue).toEqual(Option.some("'untitled'"));
 
         expect(yield* Pragma.integrityCheck()).toEqual([]);
         expect(yield* Pragma.quickCheck).toEqual([]);
 
         yield* Pragma.setForeignKeys(false);
         yield* sql.unsafe(`INSERT INTO posts (id, author) VALUES (1, 99)`);
-        expect(yield* Pragma.foreignKeyCheck(posts)).toEqual([
+        expect(plain(yield* Pragma.foreignKeyCheck(posts))).toEqual([
           { table: "posts", rowid: 1, parent: "authors", fkid: 0 },
         ]);
 
@@ -73,5 +77,6 @@ describe("SQLite pragmas", () => {
         expect(existsSync(copy)).toBe(true);
         rmSync(dir, { recursive: true });
       }),
-    ));
+    ),
+  );
 });

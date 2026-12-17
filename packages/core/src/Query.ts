@@ -8,7 +8,7 @@
  *       .from(users)
  *       .leftJoin(posts, eq(posts.authorId, users.id))
  *       .where(eq(users.isAdmin, true))
- *     // ReadonlyArray<{ readonly id: number; readonly title: string | null }>
+ *     // ReadonlyArray<{ readonly id: number; readonly title: Option<string> }>
  *
  * Type-level guarantees:
  *

@@ -38,24 +38,30 @@ import {
   raw,
   SqlBoolean,
   SqlNumber,
+  type OrNullable,
+  type NullableIf,
+  resultOf,
 } from "@thomasfosterau/effect-orm/Expr";
 import * as Extension from "./Extension.ts";
 import * as Tinql from "./Tinql.ts";
+import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
+import * as R from "effect/Record";
 
 /** The `tin` extension. */
 export const extension: Extension.Extension<"tin"> = Extension.make("tin");
 
 type TablesOf<A> = A extends Expr<any, infer L> ? L : never;
 type TypeOf<A> = A extends Expr<infer T, any> ? T : A;
-type NullIf<Inputs, T> = null extends Inputs ? T | null : T;
+type NullIf<Inputs, T> = NullableIf<Inputs, T>;
 
 /** A TINQL query: built with `Tinql`, a string of TINQL, or an expression giving one. */
-export type QueryArg<L extends string> = Tinql.Query | string | Expr<string | null, L>;
+export type QueryArg<L extends string> = Tinql.Query | string | Expr<OrNullable<string>, L>;
 
 const queryNode = (q: QueryArg<string>): Node =>
   isExpr(q) ? q.node : param(Tinql.isQuery(q) ? q.text : q, Schema.String);
 
-const textNode = (t: Expr<string | null, string> | string): Node =>
+const textNode = (t: Expr<OrNullable<string>, string> | string): Node =>
   isExpr(t) ? t.node : param(t, Schema.String);
 
 const call = (name: string, args: ReadonlyArray<Node | undefined>): Node => {
@@ -70,12 +76,12 @@ const named = (name: string, value: Node | undefined): Node | undefined =>
   value === undefined ? undefined : raw(`${name} => `, value);
 
 const real = (n: number | undefined): Node | undefined =>
-  n === undefined ? undefined : raw(param(n, Schema.Number), "::real");
+  n === undefined ? undefined : raw(param(n, Schema.Finite), "::real");
 
 const texts = (values: ReadonlyArray<string> | undefined): Node | undefined =>
   values === undefined
     ? undefined
-    : values.length === 0
+    : Arr.isReadonlyArrayEmpty(values)
       ? raw("ARRAY[]::text[]")
       : raw("ARRAY[", ...values.flatMap((v, i) => [i ? ", " : "", param(v, Schema.String)]), "]");
 
@@ -87,19 +93,19 @@ const texts = (values: ReadonlyArray<string> | undefined): Node | undefined =>
  * `column ==> query`: whether the text matches a TINQL query. Use it on a
  * column (or the exact expression) a TIN index covers.
  */
-export const search = <T extends string | null, L extends string, Q extends QueryArg<string>>(
+export const search = <T extends OrNullable<string>, L extends string, Q extends QueryArg<string>>(
   column: Expr<T, L>,
   query: Q,
 ): Expr<NullIf<T | TypeOf<Q>, boolean>, L | TablesOf<Q> | PostgresOnly> =>
-  make(raw("(", column.node, " ==> ", queryNode(query), ")"), SqlBoolean);
+  make(raw("(", column.node, " ==> ", queryNode(query), ")"), resultOf(SqlBoolean, column, query));
 
 /** `column ==> ANY (ARRAY[...])`: whether the text matches any of the queries. */
-export const searchAny = <T extends string | null, L extends string>(
+export const searchAny = <T extends OrNullable<string>, L extends string>(
   column: Expr<T, L>,
   queries: ReadonlyArray<Tinql.Query | string>,
 ): Expr<NullIf<T, boolean>, L | PostgresOnly> =>
-  queries.length === 0
-    ? make(raw("FALSE"), SqlBoolean)
+  Arr.isReadonlyArrayEmpty(queries)
+    ? make(raw("FALSE"), resultOf(SqlBoolean, column))
     : make(
         raw(
           "(",
@@ -108,7 +114,7 @@ export const searchAny = <T extends string | null, L extends string>(
           ...queries.flatMap((q, i) => [i ? ", " : "", queryNode(q)]),
           "]::text[]))",
         ),
-        SqlBoolean,
+        resultOf(SqlBoolean, column),
       );
 
 // ---------------------------------------------------------------------------
@@ -200,7 +206,7 @@ export interface HighlightOptions<L extends string = never> {
  * `tin.highlight(text)`: the text with each span that produced the match
  * wrapped in tags. Escape the text for HTML yourself if it may hold markup.
  */
-export const highlight = <T extends string | null, L extends string, Q extends string = never>(
+export const highlight = <T extends OrNullable<string>, L extends string, Q extends string = never>(
   text: Expr<T, L> | string,
   options: HighlightOptions<Q> = {},
 ): Expr<NullIf<T, string>, L | Q | PostgresOnly> =>
@@ -214,11 +220,15 @@ export const highlight = <T extends string | null, L extends string, Q extends s
       named("end_tag", options.end === undefined ? undefined : param(options.end, Schema.String)),
       named("query", options.query === undefined ? undefined : queryNode(options.query)),
     ]),
-    Schema.NullOr(Schema.String),
+    resultOf(Schema.String, text, options),
   );
 
 /** `tin.highlight_ansi(text)`: highlighted with ANSI colours, for a terminal. */
-export const highlightAnsi = <T extends string | null, L extends string, Q extends string = never>(
+export const highlightAnsi = <
+  T extends OrNullable<string>,
+  L extends string,
+  Q extends string = never,
+>(
   text: Expr<T, L> | string,
   options: { readonly wrapTo?: number; readonly query?: QueryArg<Q> } = {},
 ): Expr<NullIf<T, string>, L | Q | PostgresOnly> =>
@@ -229,11 +239,11 @@ export const highlightAnsi = <T extends string | null, L extends string, Q exten
         "wrap_to",
         options.wrapTo === undefined
           ? undefined
-          : raw(param(options.wrapTo, Schema.Number), "::integer"),
+          : raw(param(options.wrapTo, Schema.Int), "::integer"),
       ),
       named("query", options.query === undefined ? undefined : queryNode(options.query)),
     ]),
-    Schema.NullOr(Schema.String),
+    resultOf(Schema.String, text, options),
   );
 
 // ---------------------------------------------------------------------------
@@ -285,7 +295,7 @@ export interface IndexOptions {
   readonly maxMergedSegmentSize?: number;
   readonly deadPercentThreshold?: number;
   /** A partial index: only rows matching it. Queries must imply it to use the index. */
-  readonly where?: Expr<boolean | null, string>;
+  readonly where?: Expr<OrNullable<boolean>, string>;
 }
 
 const optionNames: Record<Exclude<keyof IndexOptions, "where">, string> = {
@@ -315,21 +325,21 @@ const optionNames: Record<Exclude<keyof IndexOptions, "where">, string> = {
 export const index = <const N extends string, T extends Table.AnyTable>(
   name: N,
   table: T,
-  column: Expr<string | null, Table.Scope<T>>,
+  column: Expr<OrNullable<string>, Table.Scope<T>>,
   options: IndexOptions = {},
 ): Index.Index<N, "tin"> => {
   const withOptions: Record<string, string | number> = {};
-  for (const [key, sqlName] of Object.entries(optionNames)) {
-    const value = options[key as keyof typeof optionNames];
+  for (const [key, sqlName] of R.toEntries(optionNames)) {
+    const value = options[key];
     if (value === undefined) continue;
-    withOptions[sqlName] = Array.isArray(value) ? value.join(",") : (value as string | number);
+    withOptions[sqlName] = P.isString(value) || P.isNumber(value) ? value : value.join(",");
   }
   return Index.make(name, table, [column], {
     using: "tin",
-    ...(Object.keys(withOptions).length > 0 ? { with: withOptions } : {}),
+    ...(Arr.isReadonlyArrayNonEmpty(R.keys(withOptions)) ? { with: withOptions } : {}),
     ...(options.where !== undefined ? { where: options.where as never } : {}),
     requires: [extension],
-  }) as Index.Index<N, "tin">;
+  });
 };
 
 // ---------------------------------------------------------------------------
@@ -341,7 +351,7 @@ export const index = <const N extends string, T extends Table.AnyTable>(
  * would count, with their weights, after stop words and dense terms.
  */
 export const scoreInspect = (
-  index: { readonly name: string } | string,
+  indexRef: { readonly name: string } | string,
   query: Tinql.Query | string,
   options: Pick<ScoreOptions, "denseRatio" | "termAdd" | "termReplace"> = {},
 ): Effect.Effect<
@@ -350,7 +360,7 @@ export const scoreInspect = (
   SqlClient.SqlClient
 > =>
   Effect.flatMap(SqlClient.SqlClient, (sql) => {
-    const name = typeof index === "string" ? index : index.name;
+    const name = P.isString(indexRef) ? indexRef : indexRef.name;
     const text = Tinql.isQuery(query) ? query.text : query;
     const args = [
       sql`${name}::regclass`,
@@ -365,8 +375,8 @@ export const scoreInspect = (
     ];
     return sql<{
       term: string;
-      weight: number;
+      weight: number | string;
     }>`SELECT term, weight FROM tin.score_inspect(${sql.csv(args)}) ORDER BY term`.pipe(
-      Effect.map((rows) => rows.map((r) => ({ term: String(r.term), weight: Number(r.weight) }))),
+      Effect.map((rows) => rows.map((r) => ({ term: r.term, weight: Number(r.weight) }))),
     );
   });

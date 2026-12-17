@@ -2,6 +2,7 @@
  * Type-level tests for CASE, COALESCE, NULLIF, CAST, IS DISTINCT FROM,
  * GREATEST / LEAST, row values and ANY / ALL, checked by `vp check` (the runtime body is empty).
  */
+import * as Option from "effect/Option";
 import type * as Effect from "effect/Effect";
 import { describe, expectTypeOf, it } from "vite-plus/test";
 import {
@@ -63,7 +64,9 @@ export const expressionTypeTests = () => {
   check("coalesce is non-null once any argument is", () => {
     expectTypeOf(coalesce(users.age, 0)).toEqualTypeOf<Expr<number, "users">>();
     expectTypeOf(coalesce(users.bio, users.name)).toEqualTypeOf<Expr<string, "users">>();
-    expectTypeOf(coalesce(users.bio, users.bio)).toEqualTypeOf<Expr<string | null, "users">>();
+    expectTypeOf(coalesce(users.bio, users.bio)).toEqualTypeOf<
+      Expr<Option.Option<string>, "users">
+    >();
     expectTypeOf(coalesce(users.age, posts.views)).toEqualTypeOf<Expr<number, "users" | "posts">>();
     // @ts-expect-error a fallback of another type
     coalesce(users.age, "none");
@@ -72,10 +75,10 @@ export const expressionTypeTests = () => {
   });
 
   check("nullif, greatest, least, isDistinctFrom", () => {
-    expectTypeOf(nullif(posts.views, 0)).toEqualTypeOf<Expr<number | null, "posts">>();
+    expectTypeOf(nullif(posts.views, 0)).toEqualTypeOf<Expr<Option.Option<number>, "posts">>();
     expectTypeOf(greatest(users.age, 1)).toEqualTypeOf<Expr<number, "users">>();
-    expectTypeOf(least(users.age, users.age)).toEqualTypeOf<Expr<number | null, "users">>();
-    expectTypeOf(isDistinctFrom(users.bio, null)).toEqualTypeOf<Expr<boolean, "users">>();
+    expectTypeOf(least(users.age, users.age)).toEqualTypeOf<Expr<Option.Option<number>, "users">>();
+    expectTypeOf(isDistinctFrom(users.bio, Option.none())).toEqualTypeOf<Expr<boolean, "users">>();
     expectTypeOf(isDistinctFrom(users.age, posts.views)).toEqualTypeOf<
       Expr<boolean, "users" | "posts">
     >();
@@ -86,9 +89,9 @@ export const expressionTypeTests = () => {
   check("CASE results", () => {
     const heat = caseWhen(gte(posts.views, 100), "hot").when(gte(posts.views, 10), "warm");
     expectTypeOf(heat.else("cold")).toEqualTypeOf<Expr<string, "posts">>();
-    expectTypeOf(heat).toExtend<Expr<string | null, "posts">>();
-    expectTypeOf(caseWhen(gte(posts.views, 1), users.name).else(null)).toEqualTypeOf<
-      Expr<string | null, "posts" | "users">
+    expectTypeOf(heat).toExtend<Expr<Option.Option<string>, "posts">>();
+    expectTypeOf(caseWhen(gte(posts.views, 1), users.name).else(Option.none())).toEqualTypeOf<
+      Expr<Option.Option<string>, "posts" | "users">
     >();
     expectTypeOf(caseOf(users.status).when("a", 1).else(2)).toEqualTypeOf<Expr<number, "users">>();
     // @ts-expect-error results of different types
@@ -99,7 +102,9 @@ export const expressionTypeTests = () => {
 
   check("cast takes a column type", () => {
     expectTypeOf(cast(posts.views, Column.text())).toEqualTypeOf<Expr<string, "posts">>();
-    expectTypeOf(cast(users.age, Column.text())).toEqualTypeOf<Expr<string | null, "users">>();
+    expectTypeOf(cast(users.age, Column.text())).toEqualTypeOf<
+      Expr<Option.Option<string>, "users">
+    >();
   });
 
   check("in a query", () => {
@@ -109,7 +114,7 @@ export const expressionTypeTests = () => {
       .leftJoin(posts, eq(users.id, posts.authorId))
       .orderBy(asc(users.age, { nulls: "last" }));
     expectTypeOf<Success<ReturnType<typeof q.asEffect>>>().toEqualTypeOf<
-      ReadonlyArray<{ readonly about: string; readonly views: number | null }>
+      ReadonlyArray<{ readonly about: string; readonly views: Option.Option<number> }>
     >();
   });
 
@@ -117,7 +122,7 @@ export const expressionTypeTests = () => {
     const key = row(posts.authorId, posts.views);
     expectTypeOf(key).toEqualTypeOf<Expr<readonly [number, number], "posts">>();
     expectTypeOf(row(users.id, users.age)).toEqualTypeOf<
-      Expr<readonly [number, number | null] | null, "users">
+      Expr<Option.Option<readonly [number, Option.Option<number>]>, "users">
     >();
     expectTypeOf(gt(key, [1, 2])).toEqualTypeOf<Expr<boolean, "posts">>();
     eq(key, row(users.id, users.id));
@@ -151,7 +156,7 @@ export const expressionTypeTests = () => {
     eq(posts.authorId, Postgres.any(db.select({ name: users.name }).from(users)));
     // @ts-expect-error one field only
     Postgres.any(db.select({ id: users.id, name: users.name }).from(users));
-    const arr = {} as Expr<ReadonlyArray<string>, "users">;
+    const arr = Postgres.array(users.name);
     eq(users.name, Postgres.any(arr));
     // @ts-expect-error an array of text, compared with a number
     eq(users.id, Postgres.any(arr));

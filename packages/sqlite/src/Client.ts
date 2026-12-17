@@ -11,6 +11,7 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import type { Database } from "@thomasfosterau/effect-orm";
 import * as Extension from "./Extension.ts";
+import * as Arr from "effect/Array";
 
 export { SqliteClient };
 
@@ -22,7 +23,7 @@ export interface Config extends SqliteClient.SqliteClientConfig {
    *
    *     Sqlite.layer({ filename: "app.db", extensions: [app] })
    */
-  readonly extensions?: ReadonlyArray<Extension.AnyExtension | Database.AnyDatabase> | undefined;
+  readonly extensions?: ReadonlyArray<Extension.AnyExtension | Database.AnyDatabase>;
 }
 
 /**
@@ -34,7 +35,7 @@ export const layer = (
 ): Layer.Layer<SqliteClient.SqliteClient | SqlClient.SqlClient, SqlError> => {
   const { extensions, ...options } = config;
   const base = SqliteClient.layer(options);
-  if (!extensions || extensions.length === 0) return base;
+  if (!extensions || Arr.isReadonlyArrayEmpty(extensions)) return base;
   return Layer.effectDiscard(
     Effect.flatMap(SqliteClient.SqliteClient, (client) =>
       Extension.loadInto(client, ...extensions),

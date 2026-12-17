@@ -2,13 +2,17 @@
  * Postgres range and multirange types: values round-trip as `Range`s, and
  * the range operators and functions are typed by the element type.
  */
+import * as Arr from "effect/Array";
+import * as Option from "effect/Option";
 import * as BigDecimal from "effect/BigDecimal";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { describe, expect, expectTypeOf } from "vite-plus/test";
+import { assert, describe, expect, expectTypeOf } from "vite-plus/test";
 import { asc, Database, eq, Table } from "@thomasfosterau/effect-orm";
 import { Column, Postgres, Range } from "@thomasfosterau/effect-orm-pg";
 import { type Harness, setup, test } from "../harness.ts";
+
+const at = (iso: string) => DateTime.makeUnsafe(iso);
 
 export const postgresRanges = (h: Harness) => {
   const bookings = Table.make("bookings", {
@@ -22,7 +26,6 @@ export const postgresRanges = (h: Harness) => {
     slots: Column.int4multirange().nullable(),
   });
   const app = Database.make("pgranges", { bookings });
-  const at = (iso: string) => DateTime.makeUnsafe(iso);
   const seed = [
     {
       id: 1,
@@ -30,18 +33,18 @@ export const postgresRanges = (h: Harness) => {
       nights: Range.make("2024-01-01", "2024-01-03", "[]"),
       seats: Range.make(1, 5, "[]"),
       big: Range.make(1n, 9_007_199_254_740_993n),
-      price: Range.make(BigDecimal.fromStringUnsafe("1.5"), null),
+      price: Range.make(BigDecimal.fromStringUnsafe("1.5"), Option.none()),
       local: Range.make("2024-01-01 10:00:00", "2024-01-01 11:30:00", "(]"),
       slots: [Range.make(1, 3), Range.make(5, 7)],
     },
     {
       id: 2,
-      during: Range.make(at("2024-01-01T12:00:00Z"), null),
+      during: Range.make(at("2024-01-01T12:00:00Z"), Option.none()),
       nights: Range.empty,
       seats: Range.empty,
-      big: null,
-      price: null,
-      local: null,
+      big: Option.none(),
+      price: Option.none(),
+      local: Option.none(),
       slots: [],
     },
   ];
@@ -52,27 +55,36 @@ export const postgresRanges = (h: Harness) => {
         const db = yield* setup(h, app);
         yield* db.insert(bookings).values(seed);
         const rows = yield* db.select().from(bookings).orderBy(asc(bookings.id));
-        expectTypeOf(rows[0]!.seats).toEqualTypeOf<Range.Range<number>>();
-        expectTypeOf(rows[0]!.during).toEqualTypeOf<Range.Range<DateTime.Utc>>();
-        expectTypeOf(rows[0]!.slots).toEqualTypeOf<Range.Multirange<number> | null>();
+        expectTypeOf(Arr.getUnsafe(rows, 0).seats).toEqualTypeOf<Range.Range<number>>();
+        expectTypeOf(Arr.getUnsafe(rows, 0).during).toEqualTypeOf<Range.Range<DateTime.Utc>>();
+        expectTypeOf(Arr.getUnsafe(rows, 0).slots).toEqualTypeOf<
+          Option.Option<Range.Multirange<number>>
+        >();
         const [a, b] = rows;
+        assert.isDefined(a);
+        assert.isDefined(b);
         // Discrete ranges come back canonical: [1, 5] is [1, 6).
-        expect(a!.seats).toEqual(Range.make(1, 6));
-        expect(a!.nights).toEqual(Range.make("2024-01-01", "2024-01-04"));
-        expect(a!.big).toEqual(Range.make(1n, 9_007_199_254_740_993n));
-        expect(a!.price !== "empty" && a!.price?.lower && BigDecimal.format(a!.price.lower)).toBe(
-          "1.5",
+        expect(a.seats).toEqual(Range.make(1, 6));
+        expect(a.nights).toEqual(Option.some(Range.make("2024-01-01", "2024-01-04")));
+        expect(a.big).toEqual(Option.some(Range.make(1n, 9_007_199_254_740_993n)));
+        const price = yield* Effect.fromOption(a.price);
+        assert(price !== "empty");
+        expect(Option.map(price.lower, BigDecimal.format)).toEqual(Option.some("1.5"));
+        expect(a.local).toEqual(
+          Option.some(Range.make("2024-01-01 10:00:00", "2024-01-01 11:30:00", "(]")),
         );
-        expect(a!.local).toEqual(Range.make("2024-01-01 10:00:00", "2024-01-01 11:30:00", "(]"));
-        expect(a!.slots).toEqual([Range.make(1, 3), Range.make(5, 7)]);
-        const during = a!.during;
-        expect(during !== "empty" && during.lower && DateTime.formatIso(during.lower)).toBe(
-          "2024-01-01T10:00:00.000Z",
+        expect(a.slots).toEqual(Option.some([Range.make(1, 3), Range.make(5, 7)]));
+        const during = a.during;
+        assert(during !== "empty");
+        expect(Option.map(during.lower, DateTime.formatIso)).toEqual(
+          Option.some("2024-01-01T10:00:00.000Z"),
         );
-        expect(b!.seats).toBe("empty");
-        expect(b!.nights).toBe("empty");
-        expect(b!.during !== "empty" && b!.during.upper).toBe(null);
-        expect(b!.slots).toEqual([]);
+        expect(b.seats).toBe("empty");
+        expect(b.nights).toEqual(Option.some("empty"));
+        const open = b.during;
+        assert(open !== "empty");
+        expect(open.upper).toEqual(Option.none());
+        expect(b.slots).toEqual(Option.some([]));
       }),
     );
 
@@ -103,16 +115,16 @@ export const postgresRanges = (h: Harness) => {
             merged: Postgres.rangeMerge(bookings.slots),
             slotHas: Postgres.rangeContains(bookings.slots, 4),
             built: Postgres.range("int4range", 1, 5, "[]"),
-            open: Postgres.range("daterange", "2024-01-01", null),
+            open: Postgres.range("daterange", "2024-01-01", Option.none()),
           })
           .from(bookings)
           .where(eq(bookings.id, 1))
           .one();
-        expectTypeOf(row.lower).toEqualTypeOf<number | null>();
-        expectTypeOf(row.upper).toEqualTypeOf<DateTime.Utc | null>();
+        expectTypeOf(row.lower).toEqualTypeOf<Option.Option<number>>();
+        expectTypeOf(row.upper).toEqualTypeOf<Option.Option<DateTime.Utc>>();
         expectTypeOf(row.union).toEqualTypeOf<Range.Range<number>>();
         expectTypeOf(row.built).toEqualTypeOf<Range.Range<number>>();
-        expect({ ...row, upper: row.upper && DateTime.formatIso(row.upper) }).toEqual({
+        expect({ ...row, upper: Option.map(row.upper, DateTime.formatIso) }).toEqual({
           hasThree: true,
           hasSix: false,
           hasRange: true,
@@ -125,16 +137,16 @@ export const postgresRanges = (h: Harness) => {
           union: Range.make(1, 9),
           intersection: Range.make(3, 6),
           difference: Range.make(1, 4),
-          lower: 1,
-          upper: "2024-01-01T12:00:00.000Z",
+          lower: Option.some(1),
+          upper: Option.some("2024-01-01T12:00:00.000Z"),
           empty: false,
           lowerInc: true,
           upperInc: false,
-          unbounded: true,
-          merged: Range.make(1, 7),
-          slotHas: false,
+          unbounded: Option.some(true),
+          merged: Option.some(Range.make(1, 7)),
+          slotHas: Option.some(false),
           built: Range.make(1, 6),
-          open: Range.make("2024-01-01", null),
+          open: Range.make("2024-01-01", Option.none()),
         });
         // In WHERE: the bookings that hold noon.
         const noon = yield* db

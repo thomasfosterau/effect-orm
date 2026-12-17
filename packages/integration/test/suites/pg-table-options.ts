@@ -7,17 +7,54 @@ import { describe, expect } from "vite-plus/test";
 import { Constraint, Database } from "@thomasfosterau/effect-orm";
 import { Column, Table } from "@thomasfosterau/effect-orm-pg";
 import { type Harness, rawQuery, setup, test } from "../harness.ts";
+import * as Arr from "effect/Array";
+import * as Order from "effect/Order";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
+const columns = () => ({
+  id: Column.integer(),
+  year: Column.integer(),
+  region: Column.text(),
+});
+
+/** The `cache` table's `pg_class` row; `reloptions` is NULL when no option is set. */
+const ClassRows = Schema.Array(
+  Schema.Struct({
+    relpersistence: Schema.String,
+    reloptions: Schema.OptionFromNullOr(Schema.Array(Schema.String)),
+  }),
+);
+
+const state = () =>
+  rawQuery(
+    `SELECT relpersistence, reloptions FROM pg_class
+     WHERE oid = to_regclass('cache')`,
+  ).pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(ClassRows)),
+    Effect.map((rows) => ({
+      relpersistence: rows[0]?.relpersistence,
+      reloptions: Arr.sort(
+        Option.getOrElse(
+          Option.flatMap(Arr.head(rows), (row) => row.reloptions),
+          (): ReadonlyArray<string> => [],
+        ),
+        Order.String,
+      ),
+    })),
+  );
+
+const cache = (v: 1 | 2) => {
+  const t = Table.make("cache", { key: Column.text().primaryKey(), value: Column.text() });
+  return v === 1
+    ? Table.storage(Table.unlogged(t), { fillfactor: 70, autovacuum_enabled: false })
+    : Table.storage(t, { fillfactor: 80 });
+};
 
 export const postgresTableOptions = (h: Harness) => {
   describe("postgres table options", () => {
     test(h, "UNLOGGED and storage parameters, created and changed", () =>
       Effect.gen(function* () {
-        const cache = (v: 1 | 2) => {
-          const t = Table.make("cache", { key: Column.text().primaryKey(), value: Column.text() });
-          return v === 1
-            ? Table.storage(Table.unlogged(t), { fillfactor: 70, autovacuum_enabled: false })
-            : Table.storage(t, { fillfactor: 80 });
-        };
         const v1 = cache(1);
         const plan = yield* h.migrator.plan(Database.make("pgcache", { cache: v1 }));
         expect(plan.statements[0]).toMatch(/^CREATE UNLOGGED TABLE "cache" \(/);
@@ -26,16 +63,6 @@ export const postgresTableOptions = (h: Harness) => {
         );
         const db = yield* setup(h, Database.make("pgcache", { cache: v1 }));
         yield* db.insert(v1).values({ key: "a", value: "1" });
-        const state = () =>
-          rawQuery<{ relpersistence: string; reloptions: ReadonlyArray<string> | null }>(
-            `SELECT relpersistence, reloptions FROM pg_class
-             WHERE oid = to_regclass('cache')`,
-          ).pipe(
-            Effect.map((rows) => ({
-              relpersistence: rows[0]?.relpersistence,
-              reloptions: [...(rows[0]?.reloptions ?? [])].sort(),
-            })),
-          );
         expect(yield* state()).toEqual({
           relpersistence: "u",
           reloptions: ["autovacuum_enabled=false", "fillfactor=70"],
@@ -96,11 +123,6 @@ export const postgresTableOptions = (h: Harness) => {
 
     test(h, "PARTITION OF: range, list and default partitions", () =>
       Effect.gen(function* () {
-        const columns = () => ({
-          id: Column.integer(),
-          year: Column.integer(),
-          region: Column.text(),
-        });
         const sales = Table.partitionBy(
           Table.make("sales", columns(), (t) => [
             Constraint.primaryKey({ columns: [t.id, t.year] }),

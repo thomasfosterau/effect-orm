@@ -77,7 +77,7 @@ import {
 
 export type { Batchable } from "./Connection.ts";
 export { type TransactionOptions, TransactionOptionsError } from "./Dialect.ts";
-import { type AnyExpr, count, type Expr, type ExprTables } from "./Expr.ts";
+import { type AnyExpr, count, type Expr, type ExprTables, type OrNullable } from "./Expr.ts";
 import {
   type CteSource,
   type UniqueCtes,
@@ -90,6 +90,9 @@ import {
   UpdateBuilder,
 } from "./Query.ts";
 import * as Table from "./Table.ts";
+import * as Arr from "effect/Array";
+import { definedEntries } from "./internal/defined.ts";
+import * as R from "effect/Record";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -145,7 +148,7 @@ export interface Builders<Dbs extends Database.AnyDatabase> {
    */
   count<T extends Table.AnyTable>(
     table: T & Database.Routable<T, Dbs>,
-    where?: Expr<boolean | null, Table.Scope<T>>,
+    where?: Expr<OrNullable<boolean>, Table.Scope<T>>,
   ): Effect.Effect<number, QueryError>;
 
   /**
@@ -193,8 +196,8 @@ export interface DatabaseClient<D extends Database.AnyDatabase> extends Builders
    *     db.transaction(transfer, { isolationLevel: "serializable" }).pipe(
    *       Effect.retry({
    *         while: (e) =>
-   *           e._tag === "SqlError" &&
-   *           (e.reason._tag === "SerializationError" || e.reason._tag === "DeadlockError"),
+   *           P.isTagged(e, "SqlError") &&
+   *           (P.isTagged(e.reason, "SerializationError") || P.isTagged(e.reason, "DeadlockError")),
    *         times: 5,
    *         schedule: Schedule.exponential("10 millis").pipe(Schedule.jittered),
    *       }),
@@ -366,7 +369,8 @@ const builders = (
     select: (selection?: Selection) => new SelectBuilder(route, selection, false, ctes),
     selectDistinct: (selection?: Selection) => new SelectBuilder(route, selection, true, ctes),
     selectDistinctOn: (on: ReadonlyArray<AnyExpr>, selection?: Selection) => {
-      if (on.length === 0) throw new Error("selectDistinctOn needs at least one expression");
+      if (Arr.isReadonlyArrayEmpty(on))
+        throw new Error("selectDistinctOn needs at least one expression");
       return new SelectBuilder(
         route,
         selection,
@@ -393,7 +397,7 @@ const fallbackReactivity = new WeakMap<SqlClient.SqlClient, Reactivity.Reactivit
 
 const reactivityFor = (primary: SqlClient.SqlClient): Effect.Effect<Reactivity.Reactivity> =>
   Effect.flatMap(Effect.serviceOption(Reactivity.Reactivity), (found) => {
-    if (found._tag === "Some") return Effect.succeed(found.value);
+    if (Option.isSome(found)) return Effect.succeed(found.value);
     const cached = fallbackReactivity.get(primary);
     if (cached) return Effect.succeed(cached);
     return Effect.tap(Reactivity.make, (r) =>
@@ -403,9 +407,7 @@ const reactivityFor = (primary: SqlClient.SqlClient): Effect.Effect<Reactivity.R
 
 const databaseClient = (database: Database.AnyDatabase, conn: Connection): DatabaseClient<any> => {
   const names = new Set(
-    (Object.values(database.tables) as ReadonlyArray<Table.AnyTable>).map((t) =>
-      Table.qualifiedName(t),
-    ),
+    (R.values(database.tables) as ReadonlyArray<Table.AnyTable>).map((t) => Table.qualifiedName(t)),
   );
   return {
     ...builders((table) => {
@@ -448,7 +450,7 @@ const databaseClient = (database: Database.AnyDatabase, conn: Connection): Datab
 };
 
 const hasOptions = (options: TransactionOptions | undefined): options is TransactionOptions =>
-  options !== undefined && Object.values(options).some((v) => v !== undefined);
+  options !== undefined && Arr.isArrayNonEmpty(definedEntries(options));
 
 const transaction = <A, E, R>(
   conn: Connection,
@@ -458,7 +460,7 @@ const transaction = <A, E, R>(
   if (!hasOptions(options)) return conn.primary.withTransaction(effect);
   return Effect.gen(function* () {
     const outer = yield* Effect.serviceOption(conn.primary.transactionService);
-    if (outer._tag === "Some")
+    if (Option.isSome(outer))
       return yield* Effect.die(
         new TransactionOptionsError(
           "Transaction options apply only to the outermost transaction, and this one is nested",
@@ -509,7 +511,7 @@ export const make = <const I extends ReadonlyArray<Input>>(
       };
       const client = databaseClient(database, conn);
       clients[database.name] = client;
-      for (const t of Object.values(database.tables) as ReadonlyArray<Table.AnyTable>) {
+      for (const t of R.values(database.tables) as ReadonlyArray<Table.AnyTable>) {
         const name = Table.qualifiedName(t);
         owners.set(name, [...(owners.get(name) ?? []), conn]);
       }
@@ -535,19 +537,19 @@ export const make = <const I extends ReadonlyArray<Input>>(
       // A table-valued function (`json_each`, `generate_series`...) belongs
       // to no database: with only one, it runs there.
       if (Table.meta(table).source !== undefined && connections.length === 1) {
-        return connections[0]!;
+        return Arr.getUnsafe(connections, 0);
       }
       const found = owners.get(name) ?? [];
       if (found.length !== 1) {
         throw new Error(
-          found.length === 0
+          Arr.isReadonlyArrayEmpty(found)
             ? `Table "${name}" is not part of any database of this client`
             : `Table "${name}" is declared in more than one database; use client.<database name>`,
         );
       }
-      return found[0]!;
+      return Arr.getUnsafe(found, 0);
     });
-    const single = inputs.length === 1 ? Object.values(clients)[0] : undefined;
+    const single = inputs.length === 1 ? R.values(clients)[0] : undefined;
     return { ...single, ...routed, ...clients, databases: clients } as any;
   }) as any;
 
@@ -687,7 +689,8 @@ export const Service =
     id: Id,
     databases: Dbs,
   ): ServiceClass<Self, Id, Dbs[number]> => {
-    if (databases.length === 0) throw new Error(`Client.Service "${id}" declares no databases`);
+    if (Arr.isReadonlyArrayEmpty(databases))
+      throw new Error(`Client.Service "${id}" declares no databases`);
     const Tag = Context.Service<Self, Client<Dbs[number]>>()(id);
     const sqlOf = (layer: Layer.Layer<SqlClient.SqlClient, any, any>) =>
       Effect.map(Layer.build(layer), (context) => Context.get(context, SqlClient.SqlClient));
@@ -711,7 +714,7 @@ export const Service =
           });
           const client: any = yield* make(...inputs);
           return Context.make(Tag, client).pipe(
-            Context.add(SqlClient.SqlClient, client[databases[0]!.name].sql),
+            Context.add(SqlClient.SqlClient, client[Arr.getUnsafe(databases, 0).name].sql),
           );
         }),
       );

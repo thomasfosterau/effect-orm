@@ -6,7 +6,13 @@ import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { type DecodeError, decodeRows } from "../../Connection.ts";
 import { type Compiled, type Compiler, quoteQualified } from "../../Dialect.ts";
-import { type AnyCodec, isExpr, type Node, tablesOf } from "../../Expr.ts";
+import {
+  type AnyCodec,
+  isExpr,
+  nullable as nullableCodec,
+  type Node,
+  tablesOf,
+} from "../../Expr.ts";
 import * as Table from "../../Table.ts";
 import type { NestedSelection, Selection, SelectionField } from "./selection.ts";
 
@@ -126,7 +132,7 @@ export const buildPlan = (
           out[key] = obj;
         });
         const s = Table.selectSchema(field);
-        schemaFields[key] = isNullable ? Schema.NullOr(s) : s;
+        schemaFields[key] = isNullable ? nullableCodec(s) : s;
       } else if (isNested(field)) {
         // Always an object: its fields are nullable as they would be at the top.
         const inner = level(field, [...path, key]);
@@ -142,7 +148,7 @@ export const buildPlan = (
         });
         const isNullable =
           field.propagatesNull && [...tablesOf(field.node)].some((t) => nullable.has(t));
-        schemaFields[key] = isNullable ? Schema.NullOr(field.schema) : field.schema;
+        schemaFields[key] = isNullable ? nullableCodec(field.schema) : field.schema;
       }
     }
     return {

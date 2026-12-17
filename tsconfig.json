@@ -13,7 +13,50 @@
     "noEmit": true,
     "skipLibCheck": true,
     "lib": ["ES2022"],
-    "types": ["node"]
+    "types": ["node"],
+    "plugins": [
+      {
+        "name": "@effect/language-service",
+        // effect-orm is built on these: the SQL client, its drivers and
+        // Reactivity, Model, and the CLI, HTTP and platform modules the bin,
+        // middleware and migration files use, and @effect/vitest and Arbitrary
+        // for the tests.
+        // The pinned Effect marks them unstable, and the catalog moves them
+        // together with `effect`.
+        "allowedUnstableApis": [
+          "effect/sql",
+          "effect/Arbitrary",
+          "effect/reactivity",
+          "effect/schema/Model",
+          "effect/schema/VariantSchema",
+          "effect/cli",
+          "effect/http",
+          "effect/FileSystem",
+          "effect/Path",
+          "@effect/sql-pg",
+          "@effect/sql-pglite",
+          "@effect/sql-sqlite-node",
+          "@effect/platform-node",
+          "@effect/vitest"
+        ],
+        // `@enfect/oxlint`, which vite.config.ts loads, ships its own `effect`.
+        "allowedDuplicatedPackages": ["effect"],
+        // Type tests build queries only to check whether they compile (keep in
+        // step with `typeTests` in vite.config.ts).
+        "overrides": [
+          {
+            "include": [
+              "packages/*/test/**/*types.test.ts",
+              "packages/integration/test/suites/relations.ts",
+              "packages/pg/test/arrays.test.ts",
+              "packages/pg/test/generated.test.ts",
+              "packages/pg/test/indexes.test.ts"
+            ],
+            "options": { "diagnosticSeverity": { "floatingEffect": "off" } }
+          }
+        ]
+      }
+    ]
   },
   "include": [
     "packages/*/src",

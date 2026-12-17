@@ -2,11 +2,12 @@
  * Sources besides tables and subqueries: `VALUES` lists (both dialects), and
  * Postgres's `generate_series`, `unnest`, `ROWS FROM` and `TABLESAMPLE`.
  */
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import { describe, expect, expectTypeOf } from "vite-plus/test";
 import { asc, Column, count, eq, gt, Query, Table } from "@thomasfosterau/effect-orm";
 import * as Pg from "@thomasfosterau/effect-orm-pg";
-import type { Harness } from "../harness.ts";
+import { type Harness, plain } from "../harness.ts";
 import { fixture } from "../schema.ts";
 
 export const sources = (h: Harness) => {
@@ -44,18 +45,18 @@ export const sources = (h: Harness) => {
           "notes",
           { id: Column.integer(), note: Column.text().nullable() },
           [
-            { id: 1, note: null },
-            { id: 2, note: "two" },
+            { id: 1, note: Option.none() },
+            { id: 2, note: Option.some("two") },
           ],
         );
         expect(yield* db.select().from(notes).orderBy(asc(notes.id))).toEqual([
-          { id: 1, note: null },
-          { id: 2, note: "two" },
+          { id: 1, note: Option.none() },
+          { id: 2, note: Option.some("two") },
         ]);
       }),
     );
 
-    if (h.dialect.name === "sqlite") {
+    describe.runIf(h.dialect.name === "sqlite")("on SQLite", () => {
       seeded("a Postgres source throws when compiled for SQLite", (db, s) =>
         Effect.sync(() => {
           expect(() =>
@@ -67,9 +68,9 @@ export const sources = (h: Harness) => {
           ).toThrow("not supported on sqlite");
         }),
       );
-    }
+    });
 
-    if (h.dialect.name === "postgres") {
+    describe.runIf(h.dialect.name === "postgres")("on Postgres", () => {
       const { Postgres } = Pg;
 
       seeded("generate_series counts, by a step (Postgres)", (db) =>
@@ -138,11 +139,11 @@ export const sources = (h: Harness) => {
           expectTypeOf(rows).toEqualTypeOf<
             ReadonlyArray<{
               readonly n: number;
-              readonly value: number | null;
-              readonly label: string | null;
+              readonly value: Option.Option<number>;
+              readonly label: Option.Option<string>;
             }>
           >();
-          expect(rows).toEqual([
+          expect(plain(rows)).toEqual([
             { n: 1, value: 10, label: "a" },
             { n: 2, value: 11, label: "b" },
             { n: 3, value: 12, label: null },
@@ -187,6 +188,6 @@ export const sources = (h: Harness) => {
           expect(joined.n).toBe(5);
         }),
       );
-    }
+    });
   });
 };

@@ -15,6 +15,11 @@ import type { SequenceOptions } from "./Column.ts";
 import * as SchemaObject from "./SchemaObject.ts";
 import * as Table from "./Table.ts";
 import { isView } from "./View.ts";
+import { encoderFor } from "./Expr.ts";
+import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
+import * as R from "effect/Record";
+import * as Match from "effect/Match";
 
 export type ObjectSnapshot = SchemaObject.ObjectSnapshot;
 export type ConstraintSnapshot = Constraint.ConstraintSnapshot;
@@ -25,7 +30,7 @@ export type ConstraintSnapshot = Constraint.ConstraintSnapshot;
  * string otherwise; both render as the same SQL default.
  */
 const jsonSafe = (value: unknown): unknown =>
-  typeof value !== "bigint"
+  !P.isBigInt(value)
     ? value
     : Number.isSafeInteger(Number(value))
       ? Number(value)
@@ -86,7 +91,7 @@ export const sequenceOptions = (o: SequenceOptions): SequenceOptionsSnapshot => 
     if (v !== undefined) out[k] = String(v);
   }
   if (o.cycle !== undefined) out.cycle = o.cycle;
-  return out as SequenceOptionsSnapshot;
+  return out;
 };
 
 export interface TableDefinition {
@@ -125,9 +130,8 @@ const generatedSql = (
   generated: NonNullable<Table.AnyColumn["config"]["generated"]>,
   dialect: Dialect,
 ): string => {
-  const e =
-    typeof generated.expression === "function" ? generated.expression() : generated.expression;
-  return typeof e === "string" ? e : new Compiler(dialect, true).node(e.node, false);
+  const e = P.isFunction(generated.expression) ? generated.expression() : generated.expression;
+  return P.isString(e) ? e : new Compiler(dialect, true).node(e.node, false);
 };
 
 const columnSnapshot = (col: Table.AnyColumn, dialect: Dialect): ColumnSnapshot => {
@@ -148,7 +152,11 @@ const columnSnapshot = (col: Table.AnyColumn, dialect: Dialect): ColumnSnapshot 
     ...(cfg.defaultValue
       ? {
           default: {
-            value: jsonSafe(Schema.encodeUnknownSync(col.schema)(cfg.defaultValue.value)),
+            value: jsonSafe(
+              Schema.encodeUnknownSync(encoderFor(col.schema, cfg.defaultValue.value))(
+                cfg.defaultValue.value,
+              ),
+            ),
           },
         }
       : {}),
@@ -166,7 +174,7 @@ const columnSnapshot = (col: Table.AnyColumn, dialect: Dialect): ColumnSnapshot 
 };
 
 const referenceSnapshot = (
-  ref: { readonly table: string; readonly namespace?: string | undefined; readonly name: string },
+  ref: { readonly table: string; readonly namespace?: string; readonly name: string },
   options: Table.AnyColumn["config"]["referenceOptions"],
 ): NonNullable<ColumnSnapshot["references"]> => ({
   table: ref.table,
@@ -184,12 +192,12 @@ export const primaryKeyOf = (
   const pk = table.definition.constraints?.find((c) => c.type === "primaryKey");
   if (pk) return { name: pk.name, columns: pk.columns };
   const columns = table.definition.columns.filter((c) => c.primaryKey).map((c) => c.name);
-  return columns.length > 0 ? { name: undefined, columns } : undefined;
+  return Arr.isReadonlyArrayNonEmpty(columns) ? { name: undefined, columns } : undefined;
 };
 
 /** Snapshot a declaration, rendering SQL (views, index expressions) for `dialect`. */
 export const fromDatabase = (database: Database.AnyDatabase, dialect: Dialect): Snapshot => {
-  const objects = Object.values(database.objects);
+  const objects = R.values(database.objects);
   const relations = new Map<string, string>();
   for (const o of objects) {
     if (Table.isTable(o)) {
@@ -225,7 +233,7 @@ export const fromDatabase = (database: Database.AnyDatabase, dialect: Dialect): 
     if (isView(o) || SchemaObject.isSchemaObject(o)) return SchemaObject.snapshot(o, ctx);
     if (Table.isTable(o)) {
       const m = Table.meta(o);
-      const cols = Object.values(m.columns);
+      const cols = R.values(m.columns);
       const constraints = Table.constraints(o).map((c) =>
         Constraint.snapshot(c, m.name, m.sqlName, dialect),
       );
@@ -265,8 +273,8 @@ export const fromDatabase = (database: Database.AnyDatabase, dialect: Dialect): 
         dependsOn: [...deps],
         definition: {
           columns: cols.map((c) => columnSnapshot(c, dialect)),
-          ...(constraints.length > 0 ? { constraints } : {}),
-          ...(m.options !== undefined && Object.keys(m.options).length > 0
+          ...(Arr.isReadonlyArrayNonEmpty(constraints) ? { constraints } : {}),
+          ...(m.options !== undefined && Arr.isReadonlyArrayNonEmpty(R.keys(m.options))
             ? { options: m.options }
             : {}),
         } satisfies TableDefinition,
@@ -413,8 +421,8 @@ export const dataKinds: ReadonlySet<string> = new Set(["table", "virtual_table"]
 
 /** Changes that can lose data. Migrators refuse them unless asked. */
 export const isDestructive = (change: Change): boolean =>
-  (change._tag === "Drop" && dataKinds.has(change.object.kind)) ||
-  (change._tag === "AlterTable" && change.columns.some((c) => c._tag === "DropColumn"));
+  (P.isTagged(change, "Drop") && dataKinds.has(change.object.kind)) ||
+  (P.isTagged(change, "AlterTable") && change.columns.some((c) => P.isTagged(c, "DropColumn")));
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -469,8 +477,8 @@ export const diff = (from: Snapshot, to: Snapshot): ReadonlyArray<Change> => {
       const columns = diffColumns(old, object);
       const constraints = diffConstraints(old, object);
       if (
-        columns.length > 0 ||
-        constraints.length > 0 ||
+        Arr.isReadonlyArrayNonEmpty(columns) ||
+        Arr.isReadonlyArrayNonEmpty(constraints) ||
         !same(old.definition.options, object.definition.options) ||
         old.comment !== object.comment
       )
@@ -483,7 +491,7 @@ export const diff = (from: Snapshot, to: Snapshot): ReadonlyArray<Change> => {
       changes.push({ _tag: "Replace", before: old, after: object });
     }
   }
-  for (const object of [...from.objects].reverse()) {
+  for (const object of Arr.reverse(from.objects)) {
     if (!after.has(keyOf(object))) changes.push({ _tag: "Drop", object });
   }
   return changes;
@@ -491,30 +499,33 @@ export const diff = (from: Snapshot, to: Snapshot): ReadonlyArray<Change> => {
 
 /** A one-line, human readable description of a change. */
 export const describe = (change: Change): string => {
-  switch (change._tag) {
-    case "Create":
-      return `create ${change.object.kind} ${change.object.name}`;
-    case "Drop":
-      return `drop ${change.object.kind} ${change.object.name}`;
-    case "Replace":
-      return `replace ${change.after.kind} ${change.after.name}`;
-    case "AlterTable": {
-      const t = change.after.name;
+  return Match.valueTags(change, {
+    Create: (ch) => {
+      return `create ${ch.object.kind} ${ch.object.name}`;
+    },
+    Drop: (ch) => {
+      return `drop ${ch.object.kind} ${ch.object.name}`;
+    },
+    Replace: (ch) => {
+      return `replace ${ch.after.kind} ${ch.after.name}`;
+    },
+    AlterTable: (ch) => {
+      const t = ch.after.name;
       return [
-        ...change.columns.map((c) =>
-          c._tag === "AddColumn"
+        ...ch.columns.map((c) =>
+          P.isTagged(c, "AddColumn")
             ? `add column ${t}.${c.column.name}`
-            : c._tag === "DropColumn"
+            : P.isTagged(c, "DropColumn")
               ? `drop column ${t}.${c.column.name}`
               : `alter column ${t}.${c.after.name}`,
         ),
-        ...change.constraints.map(
+        ...ch.constraints.map(
           (c) =>
-            `${c._tag === "AddConstraint" ? "add" : "drop"} constraint ${t}.${c.constraint.name}`,
+            `${P.isTagged(c, "AddConstraint") ? "add" : "drop"} constraint ${t}.${c.constraint.name}`,
         ),
       ].join(", ");
-    }
-  }
+    },
+  });
 };
 
 // ---------------------------------------------------------------------------

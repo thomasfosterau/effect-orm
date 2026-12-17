@@ -13,6 +13,7 @@
  * cannot encode a partial document), so use the stored form for values the
  * schema transforms.
  */
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import {
   type AnyCodec,
@@ -25,6 +26,8 @@ import {
   SqlBoolean,
   make as makeExpr,
   type Expr,
+  type NonNull,
+  resultOf,
 } from "@thomasfosterau/effect-orm/Expr";
 import * as Json from "@thomasfosterau/effect-orm/Json";
 
@@ -39,7 +42,7 @@ export type Containable<T> = T extends null | undefined
 
 /** What `?` tests on a `T`: object keys, or string elements of an array. */
 export type KeyOf<T> =
-  NonNullable<T> extends infer O
+  NonNull<T> extends infer O
     ? O extends ReadonlyArray<infer E>
       ? Extract<E, string>
       : O extends object
@@ -50,20 +53,22 @@ export type KeyOf<T> =
 const jsonbParam = (value: unknown): Node =>
   raw(param(value, Schema.fromJsonString(Schema.Unknown)), "::jsonb");
 
-const predicate = <Tables extends string>(node: Node): Predicate<Tables> =>
-  makeExpr(node, SqlBoolean);
+const predicate = <Tables extends string>(node: Node, json: unknown): Predicate<Tables> =>
+  makeExpr(node, resultOf(SqlBoolean, json));
 
 /** `json @> pattern`: the document contains the pattern (`jsonb` only). */
 export const contains = <J extends Json.JsonInput<"jsonb">>(
   json: J,
   pattern: Containable<ExprType<J>>,
-): Predicate<ExprTables<J>> => predicate(raw("(", json.node, " @> ", jsonbParam(pattern), ")"));
+): Predicate<ExprTables<J>> =>
+  predicate(raw("(", json.node, " @> ", jsonbParam(pattern), ")"), json);
 
 /** `json <@ document`: the document contains the column's value (`jsonb` only). */
 export const containedBy = <J extends Json.JsonInput<"jsonb">>(
   json: J,
-  document: NonNullable<ExprType<J>>,
-): Predicate<ExprTables<J>> => predicate(raw("(", json.node, " <@ ", jsonbParam(document), ")"));
+  document: NonNull<ExprType<J>>,
+): Predicate<ExprTables<J>> =>
+  predicate(raw("(", json.node, " <@ ", jsonbParam(document), ")"), json);
 
 const textArray = (keys: ReadonlyArray<string>): Node => {
   const parts: Array<string | Node> = ["ARRAY["];
@@ -77,19 +82,19 @@ export const hasKey = <J extends Json.JsonInput<"jsonb">>(
   json: J,
   key: KeyOf<ExprType<J>>,
 ): Predicate<ExprTables<J>> =>
-  predicate(raw("(", json.node, " ? ", param(key, Schema.String), "::text)"));
+  predicate(raw("(", json.node, " ? ", param(key, Schema.String), "::text)"), json);
 
 /** `json ?| keys`: any of the keys exist (`jsonb` only). */
 export const hasAnyKey = <J extends Json.JsonInput<"jsonb">>(
   json: J,
   keys: ReadonlyArray<KeyOf<ExprType<J>>>,
-): Predicate<ExprTables<J>> => predicate(raw("(", json.node, " ?| ", textArray(keys), ")"));
+): Predicate<ExprTables<J>> => predicate(raw("(", json.node, " ?| ", textArray(keys), ")"), json);
 
 /** `json ?& keys`: all of the keys exist (`jsonb` only). */
 export const hasAllKeys = <J extends Json.JsonInput<"jsonb">>(
   json: J,
   keys: ReadonlyArray<KeyOf<ExprType<J>>>,
-): Predicate<ExprTables<J>> => predicate(raw("(", json.node, " ?& ", textArray(keys), ")"));
+): Predicate<ExprTables<J>> => predicate(raw("(", json.node, " ?& ", textArray(keys), ")"), json);
 
 /**
  * `json || patch`: a shallow merge of objects (keys of `patch` win), typed as
@@ -97,7 +102,7 @@ export const hasAllKeys = <J extends Json.JsonInput<"jsonb">>(
  */
 export const merge = <J extends Json.JsonInput<"jsonb">>(
   json: J,
-  patch: Partial<NonNullable<ExprType<J>>>,
+  patch: Partial<NonNull<ExprType<J>>>,
 ): Json.JsonExpr<ExprType<J>, ExprTables<J>, "jsonb"> => {
   const i = Json.info(json);
   return Json.make(
@@ -149,14 +154,15 @@ export const pathExists = <J extends Json.JsonInput<"jsonb">>(
   json: J,
   path: string,
   vars?: Record<string, unknown>,
-): Predicate<ExprTables<J>> => predicate(pathCall("jsonb_path_exists", json.node, path, vars));
+): Predicate<ExprTables<J>> =>
+  predicate(pathCall("jsonb_path_exists", json.node, path, vars), json);
 
 /** `jsonb_path_match`: the result of a SQL/JSON path predicate (`$.age > 30`). */
 export const pathMatch = <J extends Json.JsonInput<"jsonb">>(
   json: J,
   path: string,
   vars?: Record<string, unknown>,
-): Predicate<ExprTables<J>> => predicate(pathCall("jsonb_path_match", json.node, path, vars));
+): Predicate<ExprTables<J>> => predicate(pathCall("jsonb_path_match", json.node, path, vars), json);
 
 /**
  * `jsonb_path_query_array`: every item the path returns, decoded with
@@ -171,17 +177,17 @@ export const pathQuery = <J extends Json.JsonInput<"jsonb">, S extends AnyCodec>
   Json.make(
     pathCall("jsonb_path_query_array", json.node, path, vars),
     "jsonb",
-    Schema.Array(schema) as unknown as AnyCodec,
+    Schema.Array(schema),
     Json.info(json).nullable,
   );
 
-/** `jsonb_path_query_first`: the first item the path returns, or `null`. */
+/** `jsonb_path_query_first`: the first item the path returns, or `Option.none()`. */
 export const pathQueryFirst = <J extends Json.JsonInput<"jsonb">, S extends AnyCodec>(
   json: J,
   path: string,
   schema: S,
   vars?: Record<string, unknown>,
-): Json.JsonExpr<S["Type"] | null, ExprTables<J>, "jsonb"> =>
+): Json.JsonExpr<Option.Option<S["Type"]>, ExprTables<J>, "jsonb"> =>
   Json.make(pathCall("jsonb_path_query_first", json.node, path, vars), "jsonb", schema, true);
 
 /** Exported for type tests. */

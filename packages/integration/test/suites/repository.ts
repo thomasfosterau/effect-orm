@@ -1,3 +1,4 @@
+import * as Arr from "effect/Array";
 /**
  * Repositories (`Repository.make`): CRUD by primary key, soft deletes,
  * joining transactions, and routing to replicas and the right database.
@@ -15,9 +16,10 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlModel from "effect/sql/SqlModel";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
-import { describe, expect, expectTypeOf } from "vite-plus/test";
+import { assert, describe, expect, expectTypeOf } from "vite-plus/test";
 import { Client, Database, eq, Repository, Table } from "@thomasfosterau/effect-orm";
 import { type Env, type Harness, register, setup, test as registerTest } from "../harness.ts";
+import * as R from "effect/Record";
 
 /** Run `effect`, counting the SELECT statements it sends. */
 const countingSelects = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -35,7 +37,23 @@ const countingSelects = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     return { result, selects };
   });
 
-const unbounded = { concurrency: "unbounded" } as const;
+/** Count the invalidations of each key, synchronously as they happen. */
+const listen = (...keys: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const reactivity = yield* Reactivity.Reactivity;
+    const counts: Record<string, number> = R.fromEntries(keys.map((k) => [k, 0]));
+    yield* Effect.forEach(
+      keys,
+      (key) => {
+        const cancel = reactivity.registerUnsafe([key], () => {
+          counts[key] = (counts[key] ?? 0) + 1;
+        });
+        return Effect.addFinalizer(() => Effect.sync(cancel));
+      },
+      { concurrency: 1, discard: true },
+    );
+    return counts;
+  });
 
 export const repository = (h: Harness) => {
   const c = h.columns;
@@ -66,14 +84,9 @@ export const repository = (h: Harness) => {
   const testOwn = <A, E>(
     name: string,
     f: Effect.Effect<A, E, Scope.Scope | Reactivity.Reactivity>,
-  ) =>
-    register(h, name, () =>
-      Effect.runPromise(
-        Effect.scoped(f).pipe(Effect.provide(Reactivity.layer)) as Effect.Effect<A, unknown>,
-      ),
-    );
+  ) => register(h, name, () => Effect.scoped(f).pipe(Effect.provide(Reactivity.layer)));
 
-  const open = (database: Database.AnyDatabase) =>
+  const open = <D extends Database.AnyDatabase>(database: D) =>
     Effect.gen(function* () {
       const sql = yield* h.connect;
       yield* h.migrator.apply(database).pipe(Effect.provideService(SqlClient.SqlClient, sql));
@@ -85,7 +98,13 @@ export const repository = (h: Harness) => {
       Effect.gen(function* () {
         const Accounts = Repository.make(db, accounts);
         const ada = yield* Accounts.insert({ name: "Ada", email: "a@x" });
-        expect(ada).toEqual({ id: 1, name: "Ada", email: "a@x", plan: "free", deletedAt: null });
+        expect(ada).toEqual({
+          id: 1,
+          name: "Ada",
+          email: "a@x",
+          plan: "free",
+          deletedAt: Option.none(),
+        });
         yield* Accounts.insertVoid({ name: "Bob", email: "b@x", plan: "pro" });
         expect((yield* Accounts.findById(2)).plan).toBe("pro");
       }));
@@ -157,10 +176,11 @@ export const repository = (h: Harness) => {
         const before = yield* DateTime.now;
         yield* Accounts.delete(ada.id);
         const [row] = yield* db.select().from(accounts);
-        expect(row!.deletedAt).not.toBeNull();
-        expect(DateTime.toEpochMillis(row!.deletedAt!)).toBeGreaterThanOrEqual(
-          DateTime.toEpochMillis(before) - 1000,
-        );
+        assert.isDefined(row);
+        expect(Option.isSome(row.deletedAt)).toBe(true);
+        expect(
+          DateTime.toEpochMillis(yield* Effect.fromOption(row.deletedAt)),
+        ).toBeGreaterThanOrEqual(DateTime.toEpochMillis(before) - 1000);
         expect(yield* Accounts.findByIdOption(ada.id)).toEqual(Option.none());
         expect((yield* Effect.flip(Accounts.findById(ada.id)))._tag).toBe("NoSuchElementError");
         expect((yield* Effect.flip(Accounts.update({ id: ada.id, name: "x" })))._tag).toBe(
@@ -168,7 +188,9 @@ export const repository = (h: Harness) => {
         );
         // Deleting again leaves the first timestamp alone.
         yield* Accounts.delete(ada.id);
-        expect((yield* db.select().from(accounts))[0]!.deletedAt).toEqual(row!.deletedAt);
+        expect(Arr.getUnsafe(yield* db.select().from(accounts), 0).deletedAt).toEqual(
+          row.deletedAt,
+        );
       }));
 
     test("unique violations surface as UniqueViolation", (db) =>
@@ -253,7 +275,9 @@ export const repository = (h: Harness) => {
           const ada = yield* Accounts.insert({ name: "Ada", email: "a@x" });
           const bob = yield* Accounts.insert({ name: "Bob", email: "b@x" });
           const { result, selects } = yield* countingSelects(
-            Effect.all([bob.id, ada.id, bob.id].map(Accounts.findById), unbounded),
+            Effect.forEach([bob.id, ada.id, bob.id], (id) => Accounts.findById(id), {
+              concurrency: "unbounded",
+            }),
           );
           expect(result).toEqual([bob, ada, bob]);
           expect(selects).toBe(1);
@@ -270,7 +294,7 @@ export const repository = (h: Harness) => {
                 Effect.flip(Accounts.findById(99)),
                 Accounts.findByIdOption(98),
               ],
-              unbounded,
+              { concurrency: "unbounded" },
             ),
           );
           expect(result[0]).toEqual(ada);
@@ -286,7 +310,9 @@ export const repository = (h: Harness) => {
           const bob = yield* Accounts.insert({ name: "Bob", email: "b@x" });
           yield* Accounts.delete(bob.id);
           const { result, selects } = yield* countingSelects(
-            Effect.all([ada.id, bob.id].map(Accounts.findByIdOption), unbounded),
+            Effect.forEach([ada.id, bob.id], (id) => Accounts.findByIdOption(id), {
+              concurrency: "unbounded",
+            }),
           );
           expect(result).toEqual([Option.some(ada), Option.none()]);
           expect(selects).toBe(1);
@@ -295,10 +321,15 @@ export const repository = (h: Harness) => {
       test("batchSize splits large batches", (db) =>
         Effect.gen(function* () {
           const Accounts = Repository.make(db, accounts, { batchSize: 2 });
-          for (const i of [1, 2, 3, 4, 5])
-            yield* Accounts.insertVoid({ name: `u${i}`, email: `${i}@x` });
+          yield* Effect.forEach(
+            [1, 2, 3, 4, 5],
+            (i) => Accounts.insertVoid({ name: `u${i}`, email: `${i}@x` }),
+            { concurrency: 1, discard: true },
+          );
           const { result, selects } = yield* countingSelects(
-            Effect.all([1, 2, 3, 4, 5].map(Accounts.findById), unbounded),
+            Effect.forEach([1, 2, 3, 4, 5], (id) => Accounts.findById(id), {
+              concurrency: "unbounded",
+            }),
           );
           expect(result.map((r) => r.name)).toEqual(["u1", "u2", "u3", "u4", "u5"]);
           expect(selects).toBe(3);
@@ -311,7 +342,9 @@ export const repository = (h: Harness) => {
             Effect.gen(function* () {
               yield* Accounts.insert({ name: "Ada", email: "a@x" });
               yield* Accounts.insert({ name: "Bob", email: "b@x" });
-              const rows = yield* Effect.all([1, 2].map(Accounts.findById), unbounded);
+              const rows = yield* Effect.forEach([1, 2], (id) => Accounts.findById(id), {
+                concurrency: "unbounded",
+              });
               return rows.map((r) => r.name);
             }),
           );
@@ -320,18 +353,6 @@ export const repository = (h: Harness) => {
     });
 
     describe("reactivity", () => {
-      /** Count the invalidations of each key, synchronously as they happen. */
-      const listen = (...keys: ReadonlyArray<string>) =>
-        Effect.gen(function* () {
-          const reactivity = yield* Reactivity.Reactivity;
-          const counts: Record<string, number> = Object.fromEntries(keys.map((k) => [k, 0]));
-          for (const key of keys) {
-            const cancel = reactivity.registerUnsafe([key], () => counts[key]!++);
-            yield* Effect.addFinalizer(() => Effect.sync(cancel));
-          }
-          return counts;
-        });
-
       test("reactiveById follows one row through insert, update and soft delete", (db) =>
         Effect.gen(function* () {
           const Accounts = Repository.make(db, accounts, { softDelete: accounts.deletedAt });
@@ -465,18 +486,18 @@ export const repository = (h: Harness) => {
           readonly email: string;
           readonly id?: number;
           readonly plan?: "free" | "pro";
-          readonly leftAt?: DateTime.Utc | null;
+          readonly leftAt?: Option.Option<DateTime.Utc>;
         }>();
         const ada = yield* repo.insert(Account.insert.make({ name: "Ada", email: "a@x" }));
         expect(ada).toBeInstanceOf(Account);
-        expect([ada.name, ada.plan, ada.leftAt]).toEqual(["Ada", "free", null]);
+        expect([ada.name, ada.plan, ada.leftAt]).toEqual(["Ada", "free", Option.none()]);
         const renamed = yield* repo.update(
           Account.update.make({
             id: ada.id,
             name: "Ada L.",
             email: ada.email,
             plan: ada.plan,
-            leftAt: null,
+            leftAt: Option.none(),
           }),
         );
         expect(renamed.name).toBe("Ada L.");
@@ -494,7 +515,7 @@ export const repository = (h: Harness) => {
           name: "Ada",
           email: "a@x",
           plan: "pro",
-          leftAt: DateTime.makeUnsafe("2026-12-01T00:00:00Z"),
+          leftAt: Option.some(DateTime.makeUnsafe("2026-12-01T00:00:00Z")),
         };
         const json = yield* Schema.encodeEffect(Table.jsonSchema(members))(row);
         expect(json).toEqual({ ...row, leftAt: "2026-12-01T00:00:00.000Z" });

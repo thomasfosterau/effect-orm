@@ -8,11 +8,12 @@
  *     })
  *
  *     users.name                 // Column<"users", ...>, also an Expr<string, "users">
- *     Table.Select<typeof users> // { readonly id: number; readonly name: string; readonly bio: string | null }
+ *     Table.Select<typeof users> // { readonly id: number; readonly name: string; readonly bio: Option<string> }
  *     Table.selectSchema(users)  // the same row, as an Effect Schema
  */
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { definedKeys } from "./internal/defined.ts";
 import * as Schema from "effect/Schema";
 import type * as SchemaAST from "effect/SchemaAST";
 import * as Model from "effect/schema/Model";
@@ -33,9 +34,23 @@ import {
   type Unsupported,
 } from "./Column.ts";
 import type { AnyConstraint, Check, Constraint, KeyColumn } from "./Constraint.ts";
-import { type AnyCodec, type Expr, ExprTypeId, type ExprType, type Node, raw } from "./Expr.ts";
+import {
+  type AnyCodec,
+  type Expr,
+  ExprTypeId,
+  type ExprType,
+  type IsNullable,
+  isNullable,
+  type Node,
+  type NonNull,
+  nonNull,
+  nullable,
+  raw,
+} from "./Expr.ts";
 import type * as Dialect from "./Dialect.ts";
 import type * as Requirement from "./Requirement.ts";
+import * as R from "effect/Record";
+import * as P from "effect/Predicate";
 
 export const TableTypeId: unique symbol = Symbol.for("effect-orm/Table");
 export type TableTypeId = typeof TableTypeId;
@@ -55,7 +70,7 @@ export interface Column<
   out Generated extends boolean = false,
   out Ref = never,
   out Def = unknown,
-> extends Expr<NotNull extends true ? S["Type"] : S["Type"] | null, TName> {
+> extends Expr<NotNull extends true ? S["Type"] : Option.Option<S["Type"]>, TName> {
   readonly _tag: "Column";
   /** The property key in the table definition. */
   readonly key: string;
@@ -64,10 +79,12 @@ export interface Column<
   /** The table name, or alias, this column is bound to. */
   readonly table: TName;
   /** The Postgres schema of the column's table, if not the default one. */
-  readonly namespace: string | undefined;
+  readonly namespace?: string;
   /** The column's codec, without nullability. */
   readonly codec: S;
-  readonly schema: NotNull extends true ? S : Schema.NullOr<S>;
+  readonly schema: NotNull extends true
+    ? S
+    : Schema.Codec<Option.Option<S["Type"]>, S["Encoded"] | null, never, never>;
   readonly config: ColumnConfig;
   readonly _NotNull: NotNull;
   readonly _HasDefault: HasDefault;
@@ -81,26 +98,26 @@ export interface Column<
 
 export type AnyColumn = Column<string, AnyCodec, boolean, boolean, boolean, boolean, unknown>;
 
-/** The decoded type of a column, including `null` for nullable columns. */
+/** The decoded type of a column: an `Option` for nullable columns. */
 export type ColumnType<C> = C extends Expr<infer T, any> ? T : never;
 
 // ---------------------------------------------------------------------------
 // Tables
 // ---------------------------------------------------------------------------
 
-export interface TableMeta<Name extends string, Cols, SqlName extends string = Name> {
+export interface TableMeta<TName extends string, Cols, TSqlName extends string = TName> {
   /** The name used to qualify columns: the table name, or its alias. */
-  readonly name: Name;
+  readonly name: TName;
   /** The table's real name in the database (the same for an alias). */
-  readonly sqlName: SqlName;
+  readonly sqlName: TSqlName;
   /** The Postgres schema the table lives in, if not the default one. */
-  readonly namespace?: string | undefined;
+  readonly namespace?: string;
   readonly columns: Cols;
   /**
    * Set for sources that are not tables, e.g. `Json.elements(...)`: the SQL
    * that goes in FROM / JOIN, alias included.
    */
-  readonly source?: Node | undefined;
+  readonly source?: Node;
   /**
    * For a subquery source: its query, for `WITH name AS (query)` when the
    * source is a common table expression (`db.with(source)`).
@@ -123,20 +140,20 @@ export interface TableMeta<Name extends string, Cols, SqlName extends string = N
    */
   readonly reads?: ReadonlyArray<string> | undefined;
   /** Table-level constraints, built on first use (see `Constraint`). */
-  readonly constraints?: (() => ReadonlyArray<AnyConstraint>) | undefined;
+  readonly constraints?: () => ReadonlyArray<AnyConstraint>;
   /** Schema objects the table needs beyond its columns' (see `requires`). */
-  readonly dependsOn?: ReadonlyArray<object> | undefined;
+  readonly dependsOn?: ReadonlyArray<object>;
   /**
    * Options of the table's dialect, kept in its snapshot as they are (plain
    * JSON) for the dialect's migrator: Postgres's `partitionBy`, say.
    */
-  readonly options?: Readonly<Record<string, unknown>> | undefined;
+  readonly options?: Readonly<Record<string, unknown>>;
   /** The table's comment (see `comment`). */
-  readonly comment?: string | undefined;
+  readonly comment?: string;
 }
 
-export type Table<Name extends string, Cols, SqlName extends string = Name> = Cols & {
-  readonly [TableTypeId]: TableMeta<Name, Cols, SqlName>;
+export type Table<TName extends string, Cols, TSqlName extends string = TName> = Cols & {
+  readonly [TableTypeId]: TableMeta<TName, Cols, TSqlName>;
 };
 
 export interface AnyTable {
@@ -184,8 +201,7 @@ export const getColumns = <T extends AnyTable>(table: T): Columns<T> => meta(tab
 
 /** The table's real name in the database, the same for an alias (Drizzle's `getTableName`). */
 export const getName = <T extends AnyTable>(table: T): SqlName<T> => meta(table).sqlName;
-export const isTable = (u: unknown): u is AnyTable =>
-  typeof u === "object" && u !== null && TableTypeId in u;
+export const isTable = (u: unknown): u is AnyTable => P.isObjectOrArray(u) && TableTypeId in u;
 
 export type BindColumns<TName extends string, B> = {
   readonly [K in keyof B]: B[K] extends ColumnBuilder<
@@ -252,9 +268,9 @@ const bindColumn = (
     key,
     name,
     table,
-    namespace,
+    ...definedKeys({ namespace }),
     codec: schema,
-    schema: config.notNull ? schema : Schema.NullOr(schema),
+    schema: config.notNull ? schema : nullable(schema),
     config,
   } as unknown as AnyColumn;
 };
@@ -267,7 +283,7 @@ const build = (
   namespace?: string,
 ) => {
   const columns: Record<string, AnyColumn> = {};
-  for (const [key, def] of Object.entries(defs))
+  for (const [key, def] of R.toEntries(defs))
     columns[key] = bindColumn(name, namespace, key, def.schema, def.config);
   let built: ReadonlyArray<AnyConstraint> | undefined;
   const table: Record<string | symbol, unknown> = {
@@ -280,7 +296,7 @@ const build = (
       ...(constraintsOf ? { constraints: () => (built ??= constraintsOf(table)) } : {}),
     },
   };
-  for (const c of Object.values(columns)) tables.set(c, table as unknown as AnyTable);
+  for (const c of R.values(columns)) tables.set(c, table as unknown as AnyTable);
   return table;
 };
 
@@ -328,8 +344,8 @@ export const makeIn =
 
 /** A column builder that keeps a field's type: what an override must be. */
 export type FieldBuilder<S> = ColumnBuilder<
-  Schema.Codec<NonNullable<TypeOf<S>>, any, never, never>,
-  null extends TypeOf<S> ? boolean : true,
+  Schema.Codec<NonNull<TypeOf<S>>, any, never, never>,
+  IsNullable<TypeOf<S>> extends true ? boolean : true,
   boolean,
   boolean,
   boolean,
@@ -541,7 +557,7 @@ const fromFields = (
       ? builder
       : builder.named(nameOf(key));
   const builders: Record<string, AnyColumnBuilder> = {};
-  for (const [key, field] of Object.entries(schema.fields)) {
+  for (const [key, field] of R.toEntries(schema.fields)) {
     const override = overrides?.[key];
     if (override !== undefined && typeof override !== "function") {
       // a replacement keeps the field's name annotation, unless it names itself
@@ -584,7 +600,7 @@ export const fromSchemaWith = <D extends Target>(target: D, rule?: SchemaRule): 
  *     class User extends Schema.Class<User>("User")({
  *       id: Schema.Int,
  *       email: Schema.String.check(Schema.isMaxLength(320)),
- *       bio: Schema.NullOr(Schema.String),
+ *       bio: Schema.OptionFromNullOr(Schema.String),
  *     }) {}
  *
  *     const users = Table.fromSchema("users", User, {
@@ -734,7 +750,7 @@ export const requires = <T extends AnyTable, const P extends ReadonlyArray<objec
   return {
     ...table,
     [TableTypeId]: { ...m, dependsOn: [...(m.dependsOn ?? []), ...objects] },
-  } as any;
+  };
 };
 
 /**
@@ -754,13 +770,13 @@ export const qualifiedName = (table: AnyTable): string => {
  */
 export const alias = <T extends AnyTable, const A extends string>(
   table: T,
-  alias: A,
+  aliasName: A,
 ): Table<A, RebindColumns<A, Columns<T>>, SqlName<T>> & DialectOf<T> => {
   const m = meta(table);
   const defs: Record<string, { schema: AnyCodec; config: ColumnConfig }> = {};
-  for (const [key, col] of Object.entries(m.columns))
+  for (const [key, col] of R.toEntries(m.columns))
     defs[key] = { schema: col.codec, config: col.config };
-  return build(alias, m.sqlName, defs, undefined, m.namespace) as any;
+  return build(aliasName, m.sqlName, defs, undefined, m.namespace) as any;
 };
 
 // ---------------------------------------------------------------------------
@@ -792,17 +808,23 @@ export type Select<T extends AnyTable> = Simplify<{
 
 /** What `insert(table).values(...)` accepts: defaulted and nullable columns are optional. */
 export type Insert<T extends AnyTable> = Simplify<
-  { readonly [K in RequiredInsertKeys<Columns<T>>]: ExprType<Columns<T>[K]> } & {
-    readonly [K in OptionalInsertKeys<Columns<T>>]?: ExprType<Columns<T>[K]>;
+  { readonly [K in RequiredInsertKeys<Columns<T>>]: WriteValue<ExprType<Columns<T>[K]>> } & {
+    readonly [K in OptionalInsertKeys<Columns<T>>]?: WriteValue<ExprType<Columns<T>[K]>>;
   }
 >;
 
 /** What `update(table).set(...)` accepts: a value, or an expression over the same table. */
 export type Update<T extends AnyTable> = {
   readonly [K in WritableKeys<Columns<T>>]?:
-    | ExprType<Columns<T>[K]>
+    | WriteValue<ExprType<Columns<T>[K]>>
     | Expr<ExprType<Columns<T>[K]>, Scope<T>>;
 };
+
+/**
+ * A value written to a column: a nullable column takes an `Option`
+ * (`Option.none()` writes NULL) or the value itself.
+ */
+export type WriteValue<T> = IsNullable<T> extends true ? NonNull<T> | T : T;
 
 // ---------------------------------------------------------------------------
 // Derived Effect Schemas (the drizzle-zod idea, but native)
@@ -832,7 +854,7 @@ const mapColumns = (
   writableOnly = false,
 ): Record<string, Schema.Top> => {
   const out: Record<string, Schema.Top> = {};
-  for (const [k, c] of Object.entries(meta(table).columns)) {
+  for (const [k, c] of R.toEntries(meta(table).columns)) {
     if (writableOnly && writtenByDatabase(c)) continue;
     out[k] = f(c);
   }
@@ -888,9 +910,16 @@ export const updateSchema = <T extends AnyTable>(
   Schema.Struct(mapColumns(table, (c) => Schema.optionalKey(c.schema), true)) as any;
 
 /** A column's value as JSON: its decoded type, encoded the way `Schema.toCodecJson` does. */
-type JsonOf<S extends Schema.Top> = Schema.toCodecJson<Schema.toType<S>>;
+type JsonOf<S extends Schema.Top> =
+  S extends Schema.OptionFromNullOr<infer X extends AnyCodec>
+    ? Schema.OptionFromNullOr<Schema.toCodecJson<Schema.toType<X>>>
+    : Schema.toCodecJson<Schema.toType<S>>;
 
-const jsonOf = (schema: Schema.Top): Schema.Top => Schema.toCodecJson(Schema.toType(schema));
+// A nullable column is `null` in JSON, not a tagged `Option`.
+const jsonOf = (schema: Schema.Top): Schema.Top =>
+  isNullable(schema as AnyCodec)
+    ? Schema.OptionFromNullOr(jsonOf(nonNull(schema as AnyCodec)))
+    : Schema.toCodecJson(Schema.toType(schema));
 
 type JsonFields<Cols> = {
   readonly [K in keyof Cols]: Cols[K] extends { readonly schema: infer S extends AnyCodec }
@@ -944,7 +973,7 @@ export type ModelFields<T extends AnyTable> = {
  */
 export const modelFields = <T extends AnyTable>(table: T): ModelFields<T> => {
   const out: Record<string, unknown> = {};
-  for (const [k, c] of Object.entries(meta(table).columns)) {
+  for (const [k, c] of R.toEntries(meta(table).columns)) {
     const json = jsonOf(c.schema);
     out[k] = writtenByDatabase(c)
       ? Model.Field({ select: c.schema, json })
@@ -974,8 +1003,8 @@ export const constraints = (table: AnyTable): ReadonlyArray<AnyConstraint> =>
  */
 export const primaryKeyColumns = (table: AnyTable): ReadonlyArray<AnyColumn> => {
   const m = meta(table);
-  const all = Object.values(m.columns);
-  const pk = constraints(table).find((c) => c._tag === "PrimaryKey");
+  const all = R.values(m.columns);
+  const pk = constraints(table).find((c) => P.isTagged(c, "PrimaryKey"));
   if (pk) return pk.columns.map((k) => all.find((c) => c.name === k.name)!);
   return all.filter((c) => c.config.primaryKey);
 };
@@ -1017,7 +1046,7 @@ export interface TableConfig<T extends AnyTable> {
 
 export const getConfig = <T extends AnyTable>(table: T): TableConfig<T> => {
   const m = meta(table);
-  const all = Object.values(m.columns);
+  const all = R.values(m.columns);
   const own = (keys: ReadonlyArray<KeyColumn>) =>
     keys.map((k) => all.find((c) => c.name === k.name)!);
   const declared = constraints(table);
@@ -1031,7 +1060,7 @@ export const getConfig = <T extends AnyTable>(table: T): TableConfig<T> => {
         .filter((c) => c.config.unique)
         .map((c) => ({ name: undefined, columns: [c], nullsNotDistinct: false })),
       ...declared.flatMap((c) =>
-        c._tag === "Unique"
+        P.isTagged(c, "Unique")
           ? [
               {
                 name: c.name,
@@ -1050,14 +1079,14 @@ export const getConfig = <T extends AnyTable>(table: T): TableConfig<T> => {
           {
             name: options?.name,
             columns: [c],
-            foreignColumns: [c.config.references() as KeyColumn],
+            foreignColumns: [c.config.references()],
             onDelete: options?.onDelete,
             onUpdate: options?.onUpdate,
           },
         ];
       }),
       ...declared.flatMap((c) =>
-        c._tag === "ForeignKey"
+        P.isTagged(c, "ForeignKey")
           ? [
               {
                 name: c.name,
@@ -1070,7 +1099,7 @@ export const getConfig = <T extends AnyTable>(table: T): TableConfig<T> => {
           : [],
       ),
     ],
-    checks: declared.filter((c): c is Check => c._tag === "Check"),
+    checks: declared.filter((c): c is Check => P.isTagged(c, "Check")),
   };
 };
 
@@ -1079,9 +1108,9 @@ export const getConfig = <T extends AnyTable>(table: T): TableConfig<T> => {
  * only knows names at run time. See `Database.table`.
  */
 export const column = <T extends AnyTable>(table: T, name: string): Option.Option<AnyColumn> => {
-  const columns = meta(table).columns as Record<string, AnyColumn>;
+  const columns = meta(table).columns;
   const byKey = Object.hasOwn(columns, name) ? columns[name] : undefined;
-  return Option.fromUndefinedOr(byKey ?? Object.values(columns).find((c) => c.name === name));
+  return Option.fromUndefinedOr(byKey ?? R.values(columns).find((c) => c.name === name));
 };
 
 /** The primary key column, if the key is a single column. */
@@ -1091,8 +1120,8 @@ export const primaryKey = (table: AnyTable): AnyColumn | undefined => {
 };
 
 /** The columns of a relation derived from a query (a view or a subquery), typed by its row. */
-export type DerivedColumns<Name extends string, Row> = {
-  readonly [K in keyof Row]: Column<Name, Schema.Codec<Row[K], any, never, never>, true, false>;
+export type DerivedColumns<TName extends string, Row> = {
+  readonly [K in keyof Row]: Column<TName, Schema.Codec<Row[K], any, never, never>, true, false>;
 };
 
 const derivedConfig = (name: string): ColumnConfig => ({
@@ -1131,7 +1160,7 @@ export const unsafeMakeDerived = (
   } = { sqlName: name },
 ): AnyTable => {
   const defs: Record<string, { schema: AnyCodec; config: ColumnConfig }> = {};
-  for (const [key, schema] of Object.entries(columns))
+  for (const [key, schema] of R.toEntries(columns))
     defs[key] = { schema, config: derivedConfig(key) };
   const table = build(name, options.sqlName, defs, undefined, options.namespace);
   return {

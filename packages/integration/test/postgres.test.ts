@@ -34,7 +34,7 @@ import { postgresSearch } from "./suites/pg-search.ts";
 import { postgresOnly } from "./suites/postgres.ts";
 
 describe.skipIf(!h.available)(h.name, () => {
-  for (const suite of suites) suite(h);
+  suites.forEach((suite) => suite(h));
   postgresOnly(h);
   postgresColumns(h);
   postgresArrays(h);

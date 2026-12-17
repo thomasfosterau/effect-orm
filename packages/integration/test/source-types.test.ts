@@ -2,6 +2,7 @@
  * Type-level tests for `Query.values`, `Postgres.generateSeries`,
  * `Postgres.unnest`, `Postgres.rowsFrom` and `Postgres.tableSample`, checked by `vp check` (the runtime body is empty).
  */
+import * as Option from "effect/Option";
 import type * as Effect from "effect/Effect";
 import { describe, expectTypeOf, it } from "vite-plus/test";
 import { type Client, Column, Database, eq, Query, Table } from "@thomasfosterau/effect-orm";
@@ -31,13 +32,13 @@ describe("source types", () => {
 export const sourceTypeTests = () => {
   check("Query.values: rows typed by the column builders", () => {
     const v = Query.values("v", { id: Column.integer(), note: Column.text().nullable() }, [
-      { id: 1, note: null },
+      { id: 1, note: Option.none() },
     ]);
     expectTypeOf(v.id).toExtend<Expr<number, "v">>();
-    expectTypeOf(v.note).toExtend<Expr<string | null, "v">>();
+    expectTypeOf(v.note).toExtend<Expr<Option.Option<string>, "v">>();
     const q = db.select().from(v);
     expectTypeOf<Rows<typeof q>>().toEqualTypeOf<
-      ReadonlyArray<{ readonly id: number; readonly note: string | null }>
+      ReadonlyArray<{ readonly id: number; readonly note: Option.Option<string> }>
     >();
     // @ts-expect-error id is a number
     Query.values("w", { id: Column.integer() }, [{ id: "1" }]);
@@ -90,8 +91,8 @@ export const sourceTypeTests = () => {
     const q = db.select().from(z);
     expectTypeOf<Rows<typeof q>>().toEqualTypeOf<
       ReadonlyArray<{
-        readonly value: number | null;
-        readonly title: string | null;
+        readonly value: Option.Option<number>;
+        readonly title: Option.Option<string>;
         readonly n: number;
       }>
     >();

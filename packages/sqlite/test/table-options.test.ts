@@ -1,12 +1,14 @@
+import { plain } from "./plain.ts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
-import { describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { describe, expect } from "vite-plus/test";
 import { Client, comment, Constraint, Database, Index } from "@thomasfosterau/effect-orm";
 import { Column, Migrator, Table } from "../src/index.ts";
 import { layer } from "../src/Client.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(layer({ filename: ":memory:" }))));
+  effect.pipe(Effect.provide(layer({ filename: ":memory:" })));
 
 const tags = (options: { strict?: boolean; withoutRowid?: boolean }) => {
   const t = Table.make(
@@ -18,7 +20,7 @@ const tags = (options: { strict?: boolean; withoutRowid?: boolean }) => {
       featured: Column.boolean().default(false),
       weight: Column.numeric().nullable(),
     },
-    (t) => [Constraint.primaryKey({ columns: [t.name, t.kind] })],
+    (tb) => [Constraint.primaryKey({ columns: [tb.name, tb.kind] })],
   );
   return Table.withoutRowid(
     Table.strict(t, options.strict ?? false),
@@ -27,7 +29,7 @@ const tags = (options: { strict?: boolean; withoutRowid?: boolean }) => {
 };
 
 describe("SQLite table options", () => {
-  it("STRICT and WITHOUT ROWID tables, created and rebuilt", () =>
+  it.effect("STRICT and WITHOUT ROWID tables, created and rebuilt", () =>
     run(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
@@ -38,14 +40,14 @@ describe("SQLite table options", () => {
         expect(plan.statements[0]).toContain(`"weight" ANY`);
         const db = yield* Client.make(Database.make("x", { tags: v1 }));
         yield* db.insert(v1).values({ name: "sql", kind: "topic", featured: true, weight: "1.5" });
-        expect(yield* db.select({ featured: v1.featured, weight: v1.weight }).from(v1)).toEqual([
-          { featured: true, weight: "1.5" },
-        ]);
+        expect(
+          plain(yield* db.select({ featured: v1.featured, weight: v1.weight }).from(v1)),
+        ).toEqual([{ featured: true, weight: "1.5" }]);
         // A strict table refuses text in an integer column.
         const err = yield* sql
           .unsafe(`INSERT INTO tags (name, kind, uses) VALUES ('a', 'b', 'many')`)
           .pipe(Effect.flip);
-        expect(String((err as { cause?: unknown }).cause)).toMatch(/ConstraintError/);
+        expect(String(err.cause)).toMatch(/ConstraintError/);
         const info = () =>
           sql.unsafe<{ strict: number; wr: number }>(
             `SELECT strict, wr FROM pragma_table_list WHERE name = 'tags'`,
@@ -59,9 +61,10 @@ describe("SQLite table options", () => {
         expect(yield* db.select({ name: v2.name }).from(v2)).toEqual([{ name: "sql" }]);
         expect((yield* Migrator.apply(Database.make("x", { tags: v2 }))).changes).toEqual([]);
       }),
-    ));
+    ),
+  );
 
-  it("refuses Postgres table options", () =>
+  it.effect("refuses Postgres table options", () =>
     run(
       Effect.gen(function* () {
         // As Postgres's Table.unlogged stores it.
@@ -74,25 +77,28 @@ describe("SQLite table options", () => {
         expect(error._tag).toBe("UnsupportedChangeError");
         expect(error.message).toContain("unlogged");
       }),
-    ));
+    ),
+  );
 });
 
+const notes = (text: string) =>
+  comment(Table.make("notes", { body: Column.text().comment(text) }), text);
+
 describe("SQLite comments", () => {
-  it("are left out, and changing one changes nothing", () =>
+  it.effect("are left out, and changing one changes nothing", () =>
     run(
       Effect.gen(function* () {
-        const notes = (text: string) =>
-          comment(Table.make("notes", { body: Column.text().comment(text) }), text);
         const plan = yield* Migrator.apply(Database.make("x", { notes: notes("a") }));
         expect(plan.statements.join("\n")).not.toContain("COMMENT");
         const plan2 = yield* Migrator.apply(Database.make("x", { notes: notes("b") }));
         expect(plan2.statements).toEqual([]);
       }),
-    ));
+    ),
+  );
 });
 
 describe("SQLite index keys", () => {
-  it("take a collation", () =>
+  it.effect("take a collation", () =>
     run(
       Effect.gen(function* () {
         const users = Table.make("users", { email: Column.text() });
@@ -104,5 +110,6 @@ describe("SQLite index keys", () => {
           `CREATE INDEX "users_email_idx" ON "users" ("email" COLLATE "NOCASE")`,
         );
       }),
-    ));
+    ),
+  );
 });

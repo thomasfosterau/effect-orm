@@ -2,7 +2,8 @@ import * as TestPglite from "./pglite.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { describe, expect } from "vite-plus/test";
 import {
   Client,
   Column as Core,
@@ -14,9 +15,10 @@ import {
   View,
 } from "@thomasfosterau/effect-orm";
 import { Column, Migrator } from "../src/index.ts";
+import * as R from "effect/Record";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(TestPglite.layer())));
+  effect.pipe(Effect.provide(TestPglite.layer()));
 
 const docs = Table.make("docs", {
   id: Column.integer().primaryKey(),
@@ -33,7 +35,7 @@ const titles = View.make("doc_titles", (q) =>
 );
 
 describe("Generated columns (Postgres)", () => {
-  it("creates them, computes them, and leaves them out of inserts and updates", () =>
+  it.effect("creates them, computes them, and leaves them out of inserts and updates", () =>
     run(
       Effect.gen(function* () {
         const app = Database.make("app", { docs, titles });
@@ -55,43 +57,49 @@ describe("Generated columns (Postgres)", () => {
         });
         yield* db.update(docs).set({ title: "Bye" }).where(eq(docs.id, 1));
         expect(yield* db.select({ slug: titles.slug }).from(titles)).toEqual([{ slug: "bye" }]);
-        expect(Object.keys(Table.insertSchema(docs).fields)).toEqual(["id", "title"]);
-        expect(Object.keys(Table.updateSchema(docs).fields)).toEqual(["id", "title"]);
+        expect(R.keys(Table.insertSchema(docs).fields)).toEqual(["id", "title"]);
+        expect(R.keys(Table.updateSchema(docs).fields)).toEqual(["id", "title"]);
       }),
-    ));
+    ),
+  );
 
-  it("recomputes a column whose expression changes, and keeps values when it stops being generated", () =>
-    run(
-      Effect.gen(function* () {
-        yield* Migrator.apply(Database.make("app", { docs, titles }));
-        const db = yield* Client.make(Database.make("app", { docs }));
-        yield* db.insert(docs).values({ id: 1, title: "Hello" });
+  it.effect(
+    "recomputes a column whose expression changes, and keeps values when it stops being generated",
+    () =>
+      run(
+        Effect.gen(function* () {
+          yield* Migrator.apply(Database.make("app", { docs, titles }));
+          const db = yield* Client.make(Database.make("app", { docs }));
+          yield* db.insert(docs).values({ id: 1, title: "Hello" });
 
-        const docs2 = Table.make("docs", {
-          id: Column.integer().primaryKey(),
-          title: Column.text(),
-          search: Core.custom("tsvector", Schema.String),
-          slug: Column.text().generatedAlwaysAs(`upper("title")`),
-        });
-        const titles2 = View.make("doc_titles", (q) =>
-          q.select({ id: docs2.id, slug: docs2.slug }).from(docs2),
-        );
-        const plan = yield* Migrator.apply(Database.make("app", { docs: docs2, titles: titles2 }));
-        expect(plan.statements.map((s) => s.split(" AS ")[0])).toEqual([
-          `DROP VIEW IF EXISTS "doc_titles"`,
-          `ALTER TABLE "docs" ALTER COLUMN "search" DROP EXPRESSION`,
-          `ALTER TABLE "docs" DROP COLUMN "slug"`,
-          `ALTER TABLE "docs" ADD COLUMN "slug" text GENERATED ALWAYS`,
-          `CREATE VIEW "doc_titles"`,
-        ]);
-        const db2 = yield* Client.make(Database.make("app", { docs: docs2 }));
-        expect(yield* db2.select({ search: docs2.search, slug: docs2.slug }).from(docs2)).toEqual([
-          { search: "'hello':1", slug: "HELLO" },
-        ]);
-        // `search` is an ordinary column now.
-        yield* db2.update(docs2).set({ search: "x" }).where(eq(docs2.id, 1));
-      }),
-    ));
+          const docs2 = Table.make("docs", {
+            id: Column.integer().primaryKey(),
+            title: Column.text(),
+            search: Core.custom("tsvector", Schema.String),
+            slug: Column.text().generatedAlwaysAs(`upper("title")`),
+          });
+          const titles2 = View.make("doc_titles", (q) =>
+            q.select({ id: docs2.id, slug: docs2.slug }).from(docs2),
+          );
+          const plan = yield* Migrator.apply(
+            Database.make("app", { docs: docs2, titles: titles2 }),
+          );
+          expect(plan.statements.map((s) => s.split(" AS ")[0])).toEqual([
+            `DROP VIEW IF EXISTS "doc_titles"`,
+            `ALTER TABLE "docs" ALTER COLUMN "search" DROP EXPRESSION`,
+            `ALTER TABLE "docs" DROP COLUMN "slug"`,
+            `ALTER TABLE "docs" ADD COLUMN "slug" text GENERATED ALWAYS`,
+            `CREATE VIEW "doc_titles"`,
+          ]);
+          const db2 = yield* Client.make(Database.make("app", { docs: docs2 }));
+          expect(yield* db2.select({ search: docs2.search, slug: docs2.slug }).from(docs2)).toEqual(
+            [{ search: "'hello':1", slug: "HELLO" }],
+          );
+          // `search` is an ordinary column now.
+          yield* db2.update(docs2).set({ search: "x" }).where(eq(docs2.id, 1));
+        }),
+      ),
+  );
 });
 
 // Never called: type checked only.

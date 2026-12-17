@@ -9,7 +9,7 @@ import { sqliteJson } from "./suites/json-dialects.ts";
 import { sqliteOnly } from "./suites/sqlite.ts";
 
 describe(h.name, () => {
-  for (const suite of suites) suite(h);
+  suites.forEach((suite) => suite(h));
   sqliteOnly(h);
   sqliteJson(h);
 });

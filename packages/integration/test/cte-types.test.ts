@@ -4,6 +4,7 @@
  * `Query.recursive`'s `self` and step, references to a CTE outside the
  * query, and dialects.
  */
+import * as Option from "effect/Option";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { describe, expectTypeOf, it } from "vite-plus/test";
@@ -40,7 +41,7 @@ const notes = Table.make("notes", {
   body: Sqlite.Column.text(),
 });
 const plain = Table.make("plain", {
-  id: custom("integer", Schema.Number),
+  id: custom("integer", Schema.Int),
   title: custom("text", Schema.String),
 });
 const app = Database.make("app", folders, files, plain);
@@ -70,7 +71,10 @@ export const cteTypeTests = () => {
 
   check("a CTE's columns are typed, under its name", () => {
     expectTypeOf<Col<typeof big.id>>().toEqualTypeOf<{ type: number; tables: "big" }>();
-    expectTypeOf<Col<typeof big.size>>().toEqualTypeOf<{ type: number | null; tables: "big" }>();
+    expectTypeOf<Col<typeof big.size>>().toEqualTypeOf<{
+      type: Option.Option<number>;
+      tables: "big";
+    }>();
     // @ts-expect-error not a column of the CTE
     void big.name;
   });
@@ -82,7 +86,11 @@ export const cteTypeTests = () => {
       .from(big)
       .innerJoin(folders, eq(folders.id, big.folderId));
     expectTypeOf<Rows<typeof q>>().toEqualTypeOf<
-      ReadonlyArray<{ readonly name: string; readonly id: number; readonly size: number | null }>
+      ReadonlyArray<{
+        readonly name: string;
+        readonly id: number;
+        readonly size: Option.Option<number>;
+      }>
     >();
     expectTypeOf<Run<typeof q>>().toEqualTypeOf<never>();
 
@@ -93,7 +101,7 @@ export const cteTypeTests = () => {
       .from(folders)
       .leftJoin(big, eq(big.folderId, folders.id));
     expectTypeOf<Rows<typeof left>>().toEqualTypeOf<
-      ReadonlyArray<{ readonly name: string; readonly id: number | null }>
+      ReadonlyArray<{ readonly name: string; readonly id: Option.Option<number> }>
     >();
 
     // Whole rows, nested by name once joined.
@@ -102,7 +110,7 @@ export const cteTypeTests = () => {
       ReadonlyArray<{
         readonly id: number;
         readonly folderId: number;
-        readonly size: number | null;
+        readonly size: Option.Option<number>;
       }>
     >();
 
@@ -245,7 +253,7 @@ export const cteTypeTests = () => {
       .as("gone");
     expectTypeOf<Col<typeof gone.id>>().toEqualTypeOf<{ type: number; tables: "gone" }>();
     expectTypeOf<Col<typeof gone.size>>().toEqualTypeOf<{
-      type: number | null;
+      type: Option.Option<number>;
       tables: "gone";
     }>();
     // @ts-expect-error not a returned column
@@ -256,7 +264,7 @@ export const cteTypeTests = () => {
     // Whole RETURNING rows, from an update.
     const renamed = db.update(folders).set({ name: "x" }).all().returning().as("renamed");
     expectTypeOf<Col<typeof renamed.parentId>>().toEqualTypeOf<{
-      type: number | null;
+      type: Option.Option<number>;
       tables: "renamed";
     }>();
     // SQLite has no data-modifying CTEs, and neither has a portable table.

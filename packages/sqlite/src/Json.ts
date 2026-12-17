@@ -2,6 +2,7 @@
  * SQLite-only JSON functions, typed by the column's schema. The portable
  * functions are in `Json` from `@thomasfosterau/effect-orm`.
  */
+import * as Option from "effect/Option";
 import type { SqliteOnly } from "@thomasfosterau/effect-orm/Dialect";
 import * as Schema from "effect/Schema";
 import {
@@ -15,6 +16,8 @@ import {
   SqlNumber,
   variant,
   make as makeExpr,
+  nullable,
+  resultOf,
 } from "@thomasfosterau/effect-orm/Expr";
 import * as Json from "@thomasfosterau/effect-orm/Json";
 import * as Table from "@thomasfosterau/effect-orm/Table";
@@ -54,20 +57,20 @@ export const patch = <J extends Json.JsonInput>(
 
 /** `json_valid`: the column holds well-formed JSON (useful for data written outside the ORM). */
 export const valid = <J extends Json.JsonInput>(json: J): Predicate<ExprTables<J> | SqliteOnly> =>
-  makeExpr(raw("json_valid(", json.node, ")"), SqlBoolean);
+  makeExpr(raw("json_valid(", json.node, ")"), resultOf(SqlBoolean, json));
 
 /** What `json_tree` reports for each node. */
 export type NodeType = "null" | "true" | "false" | "integer" | "real" | "text" | "array" | "object";
 
 const treeFields = {
-  /** The node's key in its parent: a property name, an array index, or null at the root. */
-  key: Schema.NullOr(Schema.Union([Schema.String, SqlInt])),
-  /** A scalar's value (booleans as 1 / 0); null for arrays and objects. */
-  atom: Schema.NullOr(Schema.Union([Schema.String, SqlNumber])),
+  /** The node's key in its parent: a property name, an array index, or none at the root. */
+  key: nullable(Schema.Union([Schema.String, SqlInt])),
+  /** A scalar's value (booleans as 1 / 0); none for arrays and objects. */
+  atom: nullable(Schema.Union([Schema.String, SqlNumber])),
   type: Schema.Literals(["null", "true", "false", "integer", "real", "text", "array", "object"]),
   id: SqlInt,
-  /** The parent node's `id`, or null at the root. */
-  parent: Schema.NullOr(SqlInt),
+  /** The parent node's `id`, or none at the root. */
+  parent: nullable(SqlInt),
   /** The node's path from the root: `$.tags[0]`. */
   fullkey: Schema.String,
   /** The parent's path. */
@@ -76,11 +79,11 @@ const treeFields = {
 
 /** The columns of a `json_tree` source. */
 export interface TreeRow {
-  readonly key: string | number | null;
-  readonly atom: string | number | null;
+  readonly key: Option.Option<string | number>;
+  readonly atom: Option.Option<string | number>;
   readonly type: NodeType;
   readonly id: number;
-  readonly parent: number | null;
+  readonly parent: Option.Option<number>;
   readonly fullkey: string;
   readonly path: string;
 }

@@ -14,6 +14,9 @@
  * Every operator is parenthesized, so nesting never depends on TINQL's
  * precedence rules.
  */
+import * as Option from "effect/Option";
+import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
 
 export const TypeId: unique symbol = Symbol.for("effect-orm-pg/Tinql");
 
@@ -29,8 +32,7 @@ export type Input = Query | string;
 
 const make = (text: string): Query => ({ [TypeId]: TypeId, text });
 
-export const isQuery = (u: unknown): u is Query =>
-  typeof u === "object" && u !== null && TypeId in u;
+export const isQuery = (u: unknown): u is Query => P.isObjectOrArray(u) && TypeId in u;
 
 /** TINQL's keywords, which a term must quote to mean the word. */
 const keywords = new Set([
@@ -96,15 +98,19 @@ export const all: Query = make("*");
 
 /**
  * `"a b c"`: the words in order, side by side. `slop` allows up to that many
- * extra words between them (`"a b"~2`). `null` in `words` is one word of
+ * extra words between them (`"a b"~2`). `Option.none()` in `words` is one word of
  * any kind (`_`), and an array is a choice of words at that position.
  */
 export const phrase = (
-  words: string | ReadonlyArray<string | null | ReadonlyArray<string>>,
+  words: string | ReadonlyArray<string | Option.Option<string> | ReadonlyArray<string>>,
   options?: { readonly slop?: number },
 ): Query => {
-  const parts = (typeof words === "string" ? words.trim().split(/\s+/) : words).map((w) =>
-    w === null ? "_" : typeof w === "string" ? phraseWord(w) : `[${w.map(phraseWord).join(" ")}]`,
+  const parts = (P.isString(words) ? words.trim().split(/\s+/) : words).map((w) =>
+    Option.isOption(w)
+      ? Option.match(w, { onNone: () => "_", onSome: phraseWord })
+      : P.isString(w)
+        ? phraseWord(w)
+        : `[${w.map(phraseWord).join(" ")}]`,
   );
   return make(`"${parts.join(" ")}"${options?.slop !== undefined ? `~${int(options.slop)}` : ""}`);
 };
@@ -150,9 +156,12 @@ export const fuzzy = (
 /** `MATCHES regex`: a whole term matching a regular expression (not case or accent folded). */
 export const matches = (regex: string): Query => make(`MATCHES ${regex.replace(/\s/g, "\\$&")}`);
 
-/** `a TO b`: terms in the dictionary between `from` and `to`, inclusive. `null` leaves a bound open. */
-export const range = (from: string | null, to: string | null): Query =>
-  make(`(${from === null ? "*" : term(from).text} TO ${to === null ? "*" : term(to).text})`);
+/** `a TO b`: terms in the dictionary between `from` and `to`, inclusive. `Option.none()` leaves a bound open. */
+export const range = (from: Option.Option<string>, to: Option.Option<string>): Query => {
+  const end = (bound: Option.Option<string>) =>
+    Option.match(bound, { onNone: () => "*", onSome: (b) => term(b).text });
+  return make(`(${end(from)} TO ${end(to)})`);
+};
 
 /** `q^N`: weigh a query's matches by `factor` in the score (from 0 to 10000). */
 export const boost = (query: Input, factor: number): Query =>
@@ -160,10 +169,10 @@ export const boost = (query: Input, factor: number): Query =>
 
 const join = (op: string, inputs: ReadonlyArray<Input>): Query => {
   const parts = operands(inputs);
-  return parts.length === 0
+  return Arr.isReadonlyArrayEmpty(parts)
     ? make("")
     : parts.length === 1
-      ? make(parts[0]!)
+      ? make(Arr.getUnsafe(parts, 0))
       : make(`(${parts.join(` ${op} `)})`);
 };
 
@@ -172,7 +181,7 @@ export const and = (...queries: ReadonlyArray<Input | Not>): Query => {
   const positive = queries.filter((q): q is Input => !isNot(q));
   const negative = queries.filter(isNot);
   const base = join("AND", positive).text;
-  if (negative.length === 0) return make(base);
+  if (Arr.isReadonlyArrayEmpty(negative)) return make(base);
   if (base === "") throw new Error("TINQL: NOT needs something to exclude from");
   return make(`(${base}${negative.map((n) => ` AND NOT ${of(n.query).text}`).join("")})`);
 };
@@ -188,7 +197,7 @@ export interface Not {
   readonly query: Input;
 }
 
-const isNot = (u: unknown): u is Not => typeof u === "object" && u !== null && NotTypeId in u;
+const isNot = (u: unknown): u is Not => P.isObjectOrArray(u) && NotTypeId in u;
 
 /** Exclude documents matching `query`, inside `and(...)`: `and("apple", not("peel"))`. */
 export const not = (query: Input): Not => ({ [NotTypeId]: NotTypeId, query });
@@ -207,7 +216,7 @@ export const atLeast = (
   ...queries: ReadonlyArray<Input>
 ): Query =>
   make(
-    `AT LEAST ${typeof count === "number" ? int(count) : `${num(count.percent, 0, 100)}%`} OF [${operands(queries).join(" ")}]`,
+    `AT LEAST ${P.isNumber(count) ? int(count) : `${num(count.percent, 0, 100)}%`} OF [${operands(queries).join(" ")}]`,
   );
 
 /** Every word of free text (typically a search box), as terms: `allWords("fuji apple")` is `fuji AND apple`. */

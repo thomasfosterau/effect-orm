@@ -9,7 +9,8 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 import { SqlError, UnknownError, ConnectionError, UniqueViolation } from "effect/sql/SqlError";
-import { describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { describe, expect } from "vite-plus/test";
 import { Column, Migrator, Testing } from "../src/index.ts";
 
 const users = Table.make("users", {
@@ -19,15 +20,13 @@ const users = Table.make("users", {
 const app = Database.make("app", { users });
 
 const run = <A, E>(body: (db: Client.Client<typeof app>) => Effect.Effect<A, E>) =>
-  Effect.runPromise(
-    Effect.gen(function* () {
-      yield* Migrator.apply(app);
-      return yield* body(yield* Client.make(app));
-    }).pipe(Effect.provide(PgliteClient.layer())),
-  );
+  Effect.gen(function* () {
+    yield* Migrator.apply(app);
+    return yield* body(yield* Client.make(app));
+  }).pipe(Effect.provide(PgliteClient.layer()));
 
 describe("rolledBack", () => {
-  it("returns the test's result and leaves nothing behind", () =>
+  it.live("returns the test's result and leaves nothing behind", () =>
     run((db) =>
       Effect.gen(function* () {
         const seen = yield* Testing.rolledBack(db)(
@@ -40,9 +39,10 @@ describe("rolledBack", () => {
         expect(seen).toEqual([{ id: 1, name: "Ada" }]);
         expect(yield* db.select().from(users)).toEqual([]);
       }),
-    ));
+    ),
+  );
 
-  it("hands back the test's own failure, still rolling back", () =>
+  it.live("hands back the test's own failure, still rolling back", () =>
     run((db) =>
       Effect.gen(function* () {
         const exit = yield* Effect.exit(
@@ -56,11 +56,12 @@ describe("rolledBack", () => {
         expect(exit).toStrictEqual(Exit.fail("boom"));
         expect(yield* db.select().from(users)).toEqual([]);
       }),
-    ));
+    ),
+  );
 });
 
 describe("attempt", () => {
-  it("confines a failed write to a savepoint", () =>
+  it.live("confines a failed write to a savepoint", () =>
     run((db) =>
       Testing.rolledBack(db)(
         Effect.gen(function* () {
@@ -73,12 +74,14 @@ describe("attempt", () => {
           expect(yield* db.select().from(users)).toEqual([{ id: 1, name: "Ada" }]);
         }),
       ),
-    ));
+    ),
+  );
 });
+
+const error = (reason: SqlError["reason"]) => new SqlError({ reason });
 
 describe("isRetryableConnectFailure", () => {
   it("retries connection failures and leaves a test's own errors alone", () => {
-    const error = (reason: SqlError["reason"]) => new SqlError({ reason });
     expect(Testing.isRetryableConnectFailure(error(new ConnectionError({ cause: "reset" })))).toBe(
       true,
     );
@@ -94,35 +97,34 @@ describe("isRetryableConnectFailure", () => {
         ),
       ),
     ).toBe(false);
-    expect(Testing.isRetryableConnectFailure(new Error("x"))).toBe(false);
+    expect(Testing.isRetryableConnectFailure("x")).toBe(false);
   });
 });
 
 describe("MigrationFiles.applyFolder", () => {
-  it("runs every migration in a folder, in order, and names a failing one", () =>
-    Effect.runPromise(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const out = yield* fs.makeTempDirectoryScoped();
-        const broken = yield* fs.makeTempDirectoryScoped();
-        const write = (dir: string, sql: string, into = out) =>
-          fs
-            .makeDirectory(path.join(into, dir), { recursive: true })
-            .pipe(Effect.andThen(fs.writeFileString(path.join(into, dir, "migration.sql"), sql)));
-        yield* write(
-          "20260101000000_app",
-          `CREATE TABLE "a" ("id" integer);\n--> statement-breakpoint\nINSERT INTO "a" VALUES (1);`,
-        );
-        yield* write("20260102000000_app", `ALTER TABLE "a" ADD COLUMN "b" text;`);
-        expect(yield* MigrationFiles.applyFolder(out)).toBe(2);
-        const sql = yield* SqlClient.SqlClient;
-        expect(yield* sql`SELECT * FROM "a"`).toEqual([{ id: 1, b: null }]);
+  it.live("runs every migration in a folder, in order, and names a failing one", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const out = yield* fs.makeTempDirectoryScoped();
+      const broken = yield* fs.makeTempDirectoryScoped();
+      const write = (dir: string, sql: string, into = out) =>
+        fs
+          .makeDirectory(path.join(into, dir), { recursive: true })
+          .pipe(Effect.andThen(fs.writeFileString(path.join(into, dir, "migration.sql"), sql)));
+      yield* write(
+        "20260101000000_app",
+        `CREATE TABLE "a" ("id" integer);\n--> statement-breakpoint\nINSERT INTO "a" VALUES (1);`,
+      );
+      yield* write("20260102000000_app", `ALTER TABLE "a" ADD COLUMN "b" text;`);
+      expect(yield* MigrationFiles.applyFolder(out)).toBe(2);
+      const sql = yield* SqlClient.SqlClient;
+      expect(yield* sql`SELECT * FROM "a"`).toEqual([{ id: 1, b: null }]);
 
-        yield* write("20260101000000_app", `CREATE TABLE "c" ("id" integer);`, broken);
-        yield* write("20260102000000_app", `ALTER TABLE "missing" ADD COLUMN "c" text;`, broken);
-        const failed = yield* Effect.flip(MigrationFiles.applyFolder(broken));
-        expect(failed).toMatchObject({ _tag: "ApplyFolderError", migration: "20260102000000_app" });
-      }).pipe(Effect.scoped, Effect.provide(Layer.merge(PgliteClient.layer(), NodeServices.layer))),
-    ));
+      yield* write("20260101000000_app", `CREATE TABLE "c" ("id" integer);`, broken);
+      yield* write("20260102000000_app", `ALTER TABLE "missing" ADD COLUMN "c" text;`, broken);
+      const failed = yield* Effect.flip(MigrationFiles.applyFolder(broken));
+      expect(failed).toMatchObject({ _tag: "ApplyFolderError", migration: "20260102000000_app" });
+    }).pipe(Effect.scoped, Effect.provide(Layer.merge(PgliteClient.layer(), NodeServices.layer))),
+  );
 });

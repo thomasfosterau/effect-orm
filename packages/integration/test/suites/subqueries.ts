@@ -4,6 +4,7 @@
  * subqueries in UPDATE and DELETE, and views defined with subqueries.
  */
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { describe, expect } from "vite-plus/test";
 import {
   count,
@@ -112,11 +113,11 @@ export const subqueries = (h: Harness) => {
           .from(s.posts)
           .orderBy(s.posts.id);
         expect(rows).toEqual([
-          { title: "Effect", comments: 2, first: "Nice" },
-          { title: "Drizzle", comments: 0, first: null },
-          { title: "Hello world", comments: 1, first: "Welcome" },
-          { title: "Prisma", comments: 0, first: null },
-          { title: "SQL", comments: 0, first: null },
+          { title: "Effect", comments: Option.some(2), first: Option.some("Nice") },
+          { title: "Drizzle", comments: Option.some(0), first: Option.none() },
+          { title: "Hello world", comments: Option.some(1), first: Option.some("Welcome") },
+          { title: "Prisma", comments: Option.some(0), first: Option.none() },
+          { title: "SQL", comments: Option.some(0), first: Option.none() },
         ]);
       }),
     );
@@ -145,9 +146,9 @@ export const subqueries = (h: Harness) => {
           .innerJoin(top, eq(top.authorId, s.users.id))
           .orderBy(desc(top.views));
         expect(rows).toEqual([
-          { name: "Ada", views: 100 },
-          { name: "Cy", views: 50 },
-          { name: "Bob", views: 0 },
+          { name: "Ada", views: Option.some(100) },
+          { name: "Cy", views: Option.some(50) },
+          { name: "Bob", views: Option.some(0) },
         ]);
       }),
     );
@@ -253,12 +254,12 @@ export const subqueries = (h: Harness) => {
     registerTest(h, "a view's subqueries are read like its tables", () =>
       Effect.gen(function* () {
         const db = yield* setup(h, app);
-        yield* seed(s, db as never);
+        yield* seed(s, db);
         const best = yield* db.select().from(top).orderBy(desc(top.views));
         expect(best).toEqual([
-          { author: "Ada", views: 100 },
-          { author: "Cy", views: 50 },
-          { author: "Bob", views: 0 },
+          { author: "Ada", views: Option.some(100) },
+          { author: "Cy", views: Option.some(50) },
+          { author: "Bob", views: Option.some(0) },
         ]);
         const titles = yield* db.select().from(discussed).orderBy(discussed.title);
         expect(titles).toEqual([{ title: "Effect" }, { title: "Hello world" }]);

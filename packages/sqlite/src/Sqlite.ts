@@ -23,6 +23,8 @@ import {
   SqlBoolean,
   SqlInt,
   SqlNumber,
+  type OrNullable,
+  resultOf,
 } from "@thomasfosterau/effect-orm/Expr";
 import type { Arg, Nullable } from "@thomasfosterau/effect-orm/Functions";
 
@@ -32,12 +34,13 @@ type Result<T, L extends string> = NoInfer<Expr<T, L | SqliteOnly>>;
 type ArgType<A> = A extends Expr<infer T, any> ? T : A;
 type ArgTables<A> = A extends Expr<any, infer L> ? L : never;
 
-type Str = string | null;
-type Instant = DateTime.Utc | null;
+type Str = OrNullable<string>;
+type Instant = OrNullable<DateTime.Utc>;
 
-const NullableText: AnyCodec = Schema.NullOr(Schema.String);
-const NullableInt: AnyCodec = Schema.NullOr(SqlInt);
-const NullableNumber: AnyCodec = Schema.NullOr(SqlNumber);
+/** Results are NULL when an argument is, so their codecs follow the arguments'. */
+const text = (...args: ReadonlyArray<unknown>): AnyCodec => resultOf(Schema.String, ...args);
+const int = (...args: ReadonlyArray<unknown>): AnyCodec => resultOf(SqlInt, ...args);
+const number = (...args: ReadonlyArray<unknown>): AnyCodec => resultOf(SqlNumber, ...args);
 
 const arg = (a: unknown, schema: AnyCodec): Node => (isExpr(a) ? a.node : param(a, schema));
 
@@ -69,7 +72,10 @@ export const strftime = <T extends Instant, L extends string>(
   at: Expr<T, L>,
   ...modifiers: ReadonlyArray<string>
 ): Result<Nullable<T, string>, L> =>
-  make(call("strftime", [param(format, Schema.String), ...timeArgs(at, modifiers)]), NullableText);
+  make(
+    call("strftime", [param(format, Schema.String), ...timeArgs(at, modifiers)]),
+    text(format, at, ...modifiers),
+  );
 
 const formatted =
   (name: string) =>
@@ -77,7 +83,7 @@ const formatted =
     at: Expr<T, L>,
     ...modifiers: ReadonlyArray<string>
   ): Result<Nullable<T, string>, L> =>
-    make(call(name, timeArgs(at, modifiers)), NullableText);
+    make(call(name, timeArgs(at, modifiers)), text(at, ...modifiers));
 
 /** `date(at)`: the UTC date, `YYYY-MM-DD`, after any `modifiers`. */
 export const date = formatted("date");
@@ -91,7 +97,7 @@ export const julianday = <T extends Instant, L extends string>(
   at: Expr<T, L>,
   ...modifiers: ReadonlyArray<string>
 ): Result<Nullable<T, number>, L> =>
-  make(call("julianday", timeArgs(at, modifiers)), NullableNumber);
+  make(call("julianday", timeArgs(at, modifiers)), number(at, ...modifiers));
 
 // ---------------------------------------------------------------------------
 // Strings and values
@@ -115,11 +121,14 @@ export const glob = <T extends Str, L extends string, const P extends Arg<string
   s: Expr<T, L>,
   pattern: P,
 ): Result<Nullable<T | ArgType<P>, boolean>, L | ArgTables<P>> =>
-  make(raw("(", s.node, " GLOB ", arg(pattern, Schema.String), ")"), SqlBoolean);
+  make(
+    raw("(", s.node, " GLOB ", arg(pattern, Schema.String), ")"),
+    resultOf(SqlBoolean, s, pattern),
+  );
 
 /** `hex(x)`: the upper-case hex of a blob, or of a value's text. */
 export const hex = <T, L extends string>(x: Expr<T, L>): Result<Nullable<T, string>, L> =>
-  make(call("hex", [x.node]), NullableText);
+  make(call("hex", [x.node]), text(x));
 
 /** `quote(x)`: the value as an SQL literal. */
 export const quote = <T, L extends string>(x: Expr<T, L>): Result<string, L> =>
@@ -134,7 +143,7 @@ export const typeOf = <T, L extends string>(
 /** `unicode(s)`: the code point of the first character. */
 export const unicode = <T extends Str, L extends string>(
   s: Expr<T, L>,
-): Result<Nullable<T, number>, L> => make(call("unicode", [s.node]), NullableInt);
+): Result<Nullable<T, number>, L> => make(call("unicode", [s.node]), int(s));
 
 /** `randomblob(n)`: `n` random bytes. */
 export const randomblob = (n: number): Result<Uint8Array, never> =>

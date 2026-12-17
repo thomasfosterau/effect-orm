@@ -13,6 +13,7 @@
  * Trigram functions need `Extensions.pgTrgm` and distances
  * `Pgvector.extension`: declare them in the database.
  */
+import * as Arr from "effect/Array";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import * as Schema from "effect/Schema";
 import {
@@ -26,6 +27,9 @@ import {
   raw,
   SqlBoolean,
   SqlNumber,
+  type OrNullable,
+  type NullableIf,
+  resultOf,
 } from "@thomasfosterau/effect-orm/Expr";
 
 /** A `tsquery` value, as the `*Tsquery` functions build it. Only usable inside SQL. */
@@ -34,16 +38,16 @@ export interface TsQuery {
 }
 
 /** `T`, or NULL when any of `Inputs` can be. */
-type NullIf<Inputs, T> = null extends Inputs ? T | null : T;
+type NullIf<Inputs, T> = NullableIf<Inputs, T>;
 
 /** A text argument: an expression, or a value sent as a parameter. */
-export type Text<L extends string> = Expr<string | null, L> | string;
+export type Text<L extends string> = Expr<OrNullable<string>, L> | string;
 
 /**
  * A text search configuration: its name (`"english"`), or an expression such
  * as a `regconfig` column that stores each row's.
  */
-export type Config<L extends string> = Expr<string | null, L> | string;
+export type Config<L extends string> = Expr<OrNullable<string>, L> | string;
 
 type TablesOf<A> = A extends Expr<any, infer L> ? L : never;
 type TypeOf<A> = A extends Expr<infer T, any> ? T : A;
@@ -60,8 +64,8 @@ const call = (name: string, args: ReadonlyArray<Node>): Node => {
   return raw(...parts, ")");
 };
 
-const number = <T, L extends string>(node: Node): Expr<T, L> =>
-  make(node, Schema.NullOr(SqlNumber));
+const number = <T, L extends string>(node: Node, ...args: ReadonlyArray<unknown>): Expr<T, L> =>
+  make(node, resultOf(SqlNumber, ...args));
 
 // ---------------------------------------------------------------------------
 // Full-text search
@@ -82,9 +86,9 @@ const queryBuilder =
   (...args: ReadonlyArray<Config<string>>) =>
     make(
       args.length === 1
-        ? call(name, [textNode(args[0]!)])
-        : call(name, [configNode(args[0]!), textNode(args[1]!)]),
-      Schema.String,
+        ? call(name, [textNode(Arr.getUnsafe(args, 0))])
+        : call(name, [configNode(Arr.getUnsafe(args, 0)), textNode(Arr.getUnsafe(args, 1))]),
+      resultOf(Schema.String, ...args),
     ) as any;
 
 /** `websearch_to_tsquery`: what a search box takes, with quotes, `or` and `-`. Never fails to parse. */
@@ -108,17 +112,17 @@ export const toTsvector: {
 } = ((...args: ReadonlyArray<Config<string>>) =>
   make(
     args.length === 1
-      ? call("to_tsvector", [textNode(args[0]!)])
-      : call("to_tsvector", [configNode(args[0]!), textNode(args[1]!)]),
-    Schema.String,
+      ? call("to_tsvector", [textNode(Arr.getUnsafe(args, 0))])
+      : call("to_tsvector", [configNode(Arr.getUnsafe(args, 0)), textNode(Arr.getUnsafe(args, 1))]),
+    resultOf(Schema.String, ...args),
   )) as any;
 
 /** `setweight`: label every lexeme of a document with a weight, for `ts_rank`. */
-export const setweight = <T extends string | null, L extends string>(
+export const setweight = <T extends OrNullable<string>, L extends string>(
   document: Expr<T, L>,
   weight: "A" | "B" | "C" | "D",
 ): Expr<T, L | PostgresOnly> =>
-  make(call("setweight", [document.node, raw(`'${weight}'`)]), Schema.String);
+  make(call("setweight", [document.node, raw(`'${weight}'`)]), resultOf(Schema.String, document));
 
 /**
  * `document @@ query`: the document matches. `document` is a `tsvector`
@@ -126,27 +130,27 @@ export const setweight = <T extends string | null, L extends string>(
  * configuration.
  */
 export const matches = <
-  T extends string | null,
-  Q extends TsQuery | null,
+  T extends OrNullable<string>,
+  Q extends OrNullable<TsQuery>,
   L extends string,
   R extends string,
 >(
   document: Expr<T, L>,
   query: Expr<Q, R>,
 ): Expr<NullIf<T | Q, boolean>, L | R | PostgresOnly> =>
-  make(raw("(", document.node, " @@ ", query.node, ")"), SqlBoolean);
+  make(raw("(", document.node, " @@ ", query.node, ")"), resultOf(SqlBoolean, document, query));
 
 /** Options for `tsRank` and `tsRankCd`. */
 export interface RankOptions {
   /** Weights of D, C, B and A lexemes, in that order. Default `[0.1, 0.2, 0.4, 1.0]`. */
-  readonly weights?: readonly [number, number, number, number] | undefined;
+  readonly weights?: readonly [number, number, number, number];
   /** `ts_rank`'s normalization bit mask (e.g. `1 | 32`). Default 0. */
-  readonly normalization?: number | undefined;
+  readonly normalization?: number;
 }
 
 const rank =
   (name: string) =>
-  <T extends string | null, Q extends TsQuery | null, L extends string, R extends string>(
+  <T extends OrNullable<string>, Q extends OrNullable<TsQuery>, L extends string, R extends string>(
     document: Expr<T, L>,
     query: Expr<Q, R>,
     options: RankOptions = {},
@@ -163,7 +167,7 @@ const rank =
         throw new Error(`${name}: normalization must be a non-negative integer`);
       args.push(raw(String(options.normalization)));
     }
-    return number(call(name, args));
+    return number(call(name, args), document, query);
   };
 
 /** `ts_rank`: how often the query's lexemes appear in the document. */
@@ -178,7 +182,7 @@ export const tsRankCd = rank("ts_rank_cd");
 export const tsHeadline = <
   C extends Config<string>,
   D extends Text<string>,
-  Q extends TsQuery | null,
+  Q extends OrNullable<TsQuery>,
   R extends string,
 >(
   config: C,
@@ -193,7 +197,7 @@ export const tsHeadline = <
       query.node,
       ...(options === undefined ? [] : [param(options, Schema.String)]),
     ]),
-    Schema.String,
+    resultOf(Schema.String, config, document, query),
   );
 
 // ---------------------------------------------------------------------------
@@ -208,7 +212,7 @@ type TextPair = <A extends Text<string>, B extends Text<string>>(
 const textPair =
   (name: string): TextPair =>
   (a, b) =>
-    number(call(name, [textNode(a), textNode(b)]));
+    number(call(name, [textNode(a), textNode(b)]), a, b);
 
 /** `similarity`: from 0 (no trigram shared) to 1 (the same trigrams). */
 export const similarity: TextPair = textPair("similarity");
@@ -223,7 +227,7 @@ type TextMatch = <A extends Text<string>, B extends Text<string>>(
 const textMatch =
   (op: string): TextMatch =>
   (a, b) =>
-    make(raw("(", textNode(a), ` ${op} `, textNode(b), ")"), SqlBoolean);
+    make(raw("(", textNode(a), ` ${op} `, textNode(b), ")"), resultOf(SqlBoolean, a, b));
 
 /**
  * `a % b`: `similarity(a, b)` is above `pg_trgm.similarity_threshold`
@@ -242,7 +246,7 @@ export const wordSimilar: TextMatch = textMatch("<%");
  * other operand's type (`vector`, `halfvec` or `sparsevec`).
  */
 export type VectorOperand<R extends string> =
-  | Expr<ReadonlyArray<number> | SparseVector | null, R>
+  | Expr<OrNullable<ReadonlyArray<number> | SparseVector>, R>
   | ReadonlyArray<number>
   | SparseVector;
 
@@ -253,7 +257,7 @@ interface SparseVector {
 }
 
 type Distance = <
-  T extends ReadonlyArray<number> | SparseVector | null,
+  T extends OrNullable<ReadonlyArray<number> | SparseVector>,
   L extends string,
   V extends VectorOperand<string>,
 >(
@@ -275,7 +279,7 @@ const vectorNode = (left: AnyExpr, right: VectorOperand<string>): Node =>
 const distance =
   (op: string): Distance =>
   (left, right) =>
-    number(raw("(", left.node, ` ${op} `, vectorNode(left, right), ")"));
+    number(raw("(", left.node, ` ${op} `, vectorNode(left, right), ")"), left, right);
 
 /** `<->`: Euclidean (L2) distance. */
 export const l2Distance: Distance = distance("<->");

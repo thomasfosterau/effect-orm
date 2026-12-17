@@ -33,17 +33,20 @@ import { classify, type ConstraintViolation } from "./DatabaseError.ts";
 import { type Compiled, type Dialect, splitSlots } from "./Dialect.ts";
 import * as Observability from "./Observability.ts";
 import type * as Table from "./Table.ts";
+import { definedKeys } from "./internal/defined.ts";
+import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
 
 export interface Connection {
   readonly primary: SqlClient.SqlClient;
   readonly replicas: ReadonlyArray<SqlClient.SqlClient>;
   readonly dialect: Dialect;
   /** The declared database's name (`Database.make(name, ...)`), for spans. */
-  readonly database?: string | undefined;
+  readonly database?: string;
   /** Where writes are announced and reactive selects listen. */
   readonly reactivity: Reactivity.Reactivity;
   /** Which replica reads next, and which are resting after a connection failure. */
-  readonly replicaState?: ReplicaState | undefined;
+  readonly replicaState?: ReplicaState;
 }
 
 /**
@@ -85,7 +88,7 @@ export type Keys = ReadonlyArray<unknown> | Readonly<Record<string, ReadonlyArra
  */
 export const invalidate = (conn: Connection, keys: Keys): Effect.Effect<void> =>
   Effect.flatMap(Effect.serviceOption(conn.primary.transactionService), (tx) =>
-    tx._tag === "Some"
+    Option.isSome(tx)
       ? conn.primary.afterCommit(Effect.sync(() => conn.reactivity.invalidateUnsafe(keys)))
       : conn.reactivity.invalidate(keys),
   );
@@ -169,17 +172,21 @@ type Target_ = { readonly _tag: "primary" } | { readonly _tag: "replica"; readon
 
 const primaryTarget: Target_ = { _tag: "primary" };
 
+const isPrimary = (target: Target_): target is Extract<Target_, { readonly _tag: "primary" }> =>
+  P.isTagged(target, "primary");
+
 /** Should this read go to the primary? Writes always do, and count towards read-your-writes. */
 const routesToPrimary = (conn: Connection, access: Access): Effect.Effect<boolean> =>
   Effect.gen(function* () {
-    if (access._tag === "write") {
+    if (P.isTagged(access, "write")) {
       yield* recordWrite(conn, access.table);
       return true;
     }
-    if (conn.replicas.length === 0 || access.primary || (yield* ReadFromPrimary)) return true;
+    if (Arr.isReadonlyArrayEmpty(conn.replicas) || access.primary || (yield* ReadFromPrimary))
+      return true;
     // Inside a transaction, read what the transaction wrote.
     const tx = yield* Effect.serviceOption(conn.primary.transactionService);
-    if (tx._tag === "Some") return true;
+    if (Option.isSome(tx)) return true;
     // Read your writes: this request wrote one of the tables.
     const written = (yield* RequestWrites)?.get(conn.primary);
     return written !== undefined && access.tables.some((t) => written.has(t));
@@ -191,7 +198,7 @@ const nextReplica = (conn: Connection, now: number, tried: ReadonlySet<number>):
   const n = conn.replicas.length;
   for (let step = 0; step < n; step++) {
     const index = (state.cursor + step) % n;
-    if (tried.has(index) || state.downUntil[index]! > now) continue;
+    if (tried.has(index) || Arr.getUnsafe(state.downUntil, index) > now) continue;
     state.cursor = index + 1;
     return { _tag: "replica", index };
   }
@@ -199,7 +206,7 @@ const nextReplica = (conn: Connection, now: number, tried: ReadonlySet<number>):
 };
 
 const clientOf = (conn: Connection, target: Target_): SqlClient.SqlClient =>
-  target._tag === "primary" ? conn.primary : conn.replicas[target.index]!;
+  P.isTagged(target, "replica") ? Arr.getUnsafe(conn.replicas, target.index) : conn.primary;
 
 /** The client a statement should run on. */
 export const clientFor = (conn: Connection, access: Access): Effect.Effect<SqlClient.SqlClient> =>
@@ -209,8 +216,7 @@ export const clientFor = (conn: Connection, access: Access): Effect.Effect<SqlCl
   });
 
 const isConnectionError = (error: unknown): boolean =>
-  typeof error === "object" &&
-  error !== null &&
+  P.isObjectOrArray(error) &&
   (error as { readonly _tag?: unknown })._tag === "SqlError" &&
   (error as { readonly reason?: { readonly _tag?: unknown } }).reason?._tag === "ConnectionError";
 
@@ -228,7 +234,7 @@ export const withClient = <A, E, R>(
     if (yield* routesToPrimary(conn, access)) return yield* use(conn.primary);
     const tried = new Set<number>();
     const attempt = (target: Target_): Effect.Effect<A, E, R> =>
-      target._tag === "primary"
+      isPrimary(target)
         ? use(conn.primary)
         : use(clientOf(conn, target)).pipe(
             Effect.catchIf(isConnectionError, (error) =>
@@ -326,7 +332,7 @@ export const toFragment = (compiled: Compiled): Effect.Effect<Statement.Fragment
         compiled,
         (text) => Effect.succeed([Statement.literal(text)]),
         (slot) =>
-          slot._tag === "Param"
+          P.isTagged(slot, "Param")
             ? Effect.map(Schema.encodeUnknownEffect(slot.encoder)(slot.value), (v) => [
                 Statement.parameter(compiled.bind ? compiled.bind(v) : v),
               ])
@@ -352,9 +358,9 @@ export interface QuerySpan {
    * `db.collection.name`: the table or view the statement targets. Left
    * unset when a select reads more than one (joins) or a derived table.
    */
-  readonly collection?: string | undefined;
+  readonly collection?: string;
   /** The declared database's name (`effect_orm.database`). */
-  readonly database?: string | undefined;
+  readonly database?: string;
 }
 
 /**
@@ -398,12 +404,7 @@ const failureOf = (exit: Exit.Exit<unknown, unknown>): string | undefined => {
   return Option.match(Cause.findErrorOption(exit.cause), {
     onNone: () => (Cause.hasInterrupts(exit.cause) ? "Interrupted" : "Defect"),
     onSome: (error) =>
-      typeof error === "object" &&
-      error !== null &&
-      "_tag" in error &&
-      typeof error._tag === "string"
-        ? error._tag
-        : "Error",
+      P.isObjectOrArray(error) && "_tag" in error && P.isString(error._tag) ? error._tag : "Error",
   });
 };
 
@@ -461,7 +462,7 @@ export const executeRaw: (
     },
     (effect, conn, target) =>
       Effect.withFiber((fiber) => {
-        const span: QuerySpan = { ...target, database: conn.database };
+        const span: QuerySpan = definedKeys({ ...target, database: conn.database });
         return Effect.withSpan(effect, fiber.getRef(SpanNameGenerator)(span), {
           attributes: spanAttributes(span),
         });
@@ -537,8 +538,7 @@ export interface Batchable<A = any, E = any, R = any> extends Effect.Effect<A, E
   readonly [BatchStepId]: () => Effect.Effect<BatchStep<A>>;
 }
 
-export const isBatchable = (u: unknown): u is Batchable =>
-  typeof u === "object" && u !== null && BatchStepId in u;
+export const isBatchable = (u: unknown): u is Batchable => P.isObjectOrArray(u) && BatchStepId in u;
 
 /**
  * Drivers whose `sql.batch` is one round trip and one implicit transaction.
@@ -556,7 +556,7 @@ export const executeBatch = (
   steps: ReadonlyArray<BatchStep<unknown>>,
 ): Effect.Effect<ReadonlyArray<unknown>, WriteError> =>
   Effect.gen(function* () {
-    if (steps.length === 0) return [];
+    if (Arr.isReadonlyArrayEmpty(steps)) return [];
     for (const step of steps) {
       if (step.conn.primary !== conn.primary)
         return yield* Effect.die(
@@ -591,7 +591,7 @@ export const executeBatch = (
     for (const [i, step] of steps.entries()) {
       if (step.writes !== undefined) yield* recordWrite(conn, step.writes);
       if (!step.keys) continue;
-      yield* invalidate(conn, typeof step.keys === "function" ? step.keys(decoded[i]) : step.keys);
+      yield* invalidate(conn, P.isFunction(step.keys) ? step.keys(decoded[i]) : step.keys);
     }
     return decoded;
   }).pipe(
@@ -621,7 +621,7 @@ export const streamRaw = (
 ): Stream.Stream<Record<string, unknown>, SqlError | EncodeError> =>
   Stream.unwrap(
     Effect.withFiber((fiber) => {
-      const span: QuerySpan = { ...target, database: conn.database };
+      const span: QuerySpan = definedKeys({ ...target, database: conn.database });
       return Effect.succeed(
         Stream.unwrap(
           Effect.gen(function* () {

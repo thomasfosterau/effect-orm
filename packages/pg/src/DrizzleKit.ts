@@ -11,6 +11,10 @@
 import { Dialect, type Snapshot } from "@thomasfosterau/effect-orm";
 import * as MigrationFiles from "@thomasfosterau/effect-orm/MigrationFiles";
 import type { EnumDefinition } from "./Type.ts";
+import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
+import * as R from "effect/Record";
+import * as Order from "effect/Order";
 
 /** One drizzle-kit entity: a table, column, index, constraint, enum, view... */
 export interface Row {
@@ -84,14 +88,14 @@ interface Parsed {
 }
 
 const isRecord = (u: unknown): u is Record<string, unknown> =>
-  typeof u === "object" && u !== null && !Array.isArray(u);
+  P.isObjectOrArray(u) && !Array.isArray(u);
 
 /**
  * Whether a parsed `snapshot.json` was written by drizzle-kit, of any
  * version or dialect.
  */
 export const isSnapshot = (u: unknown): boolean =>
-  isRecord(u) && typeof u.id === "string" && typeof u.dialect === "string";
+  isRecord(u) && P.isString(u.id) && P.isString(u.dialect);
 
 const parse = ({ folder, snapshot: s }: SnapshotFile): Parsed => {
   if (!isRecord(s) || s.dialect !== "postgres") {
@@ -154,7 +158,10 @@ class Entities {
  * parent, two unmerged heads, or two migrations that collide.
  */
 export const reconstruct = (files: ReadonlyArray<SnapshotFile>): State => {
-  const sorted = [...files].sort((a, b) => (a.folder < b.folder ? -1 : 1));
+  const sorted = Arr.sort(
+    files,
+    Order.mapInput(Order.String, (f: (typeof files)[number]) => f.folder),
+  );
   const custom: Array<CustomMigration> = [];
   const kept: Array<SnapshotFile> = [];
   for (const file of sorted) {
@@ -168,7 +175,8 @@ export const reconstruct = (files: ReadonlyArray<SnapshotFile>): State => {
     kept.push(file);
   }
   const snapshots = kept.map(parse);
-  if (snapshots.length === 0) return fail("There are no drizzle-kit snapshots to read");
+  if (Arr.isReadonlyArrayEmpty(snapshots))
+    return fail("There are no drizzle-kit snapshots to read");
   const byId = new Map(snapshots.map((s) => [s.id, s]));
   const lookup = (id: string, from: string) =>
     byId.get(id) ??
@@ -183,13 +191,13 @@ export const reconstruct = (files: ReadonlyArray<SnapshotFile>): State => {
       `The drizzle-kit history has ${heads.length} heads (${heads.map((h) => h.folder).join(", ")}); generate a migration with drizzle-kit to merge them first`,
     );
   }
-  const head = heads[0]!;
+  const head = Arr.getUnsafe(heads, 0);
 
   // Every snapshot reachable from `ids`, except those in `known`.
   const historyOf = (ids: ReadonlyArray<string>, from: string, known = new Set<string>()) => {
     const found = new Set<string>();
     const stack = [...ids];
-    while (stack.length > 0) {
+    while (Arr.isReadonlyArrayNonEmpty(stack)) {
       const id = stack.pop()!;
       if (id === originId || found.has(id) || known.has(id)) continue;
       found.add(id);
@@ -208,7 +216,7 @@ export const reconstruct = (files: ReadonlyArray<SnapshotFile>): State => {
     s = lookup(first, s.folder);
   }
   const state = new Entities(s.ddl);
-  for (const step of chain.reverse()) {
+  for (const step of Arr.reverse(chain)) {
     if (step.prevIds.length > 1) {
       // A merge: replay the other parents' own migrations, oldest folder first.
       const [first, ...others] = step.prevIds;
@@ -221,7 +229,11 @@ export const reconstruct = (files: ReadonlyArray<SnapshotFile>): State => {
     }
     for (const d of step.deltas!) state.apply(d, `Migration ${step.folder}`);
   }
-  return { id: head.id, rows: state.list(), ...(custom.length > 0 ? { custom } : {}) };
+  return {
+    id: head.id,
+    rows: state.list(),
+    ...(Arr.isReadonlyArrayNonEmpty(custom) ? { custom } : {}),
+  };
 };
 
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -244,7 +256,7 @@ const stripComments = (sql: string) =>
 const isCustom = (file: SnapshotFile, previous: SnapshotFile | undefined) => {
   if (file.sql === undefined || stripComments(file.sql).trim() === "") return false;
   const s = file.snapshot;
-  if (isRecord(s) && Array.isArray(s.deltas)) return s.deltas.length === 0;
+  if (isRecord(s) && Array.isArray(s.deltas)) return Arr.isReadonlyArrayEmpty(s.deltas);
   return previous !== undefined && sameJson(contentOf(s), contentOf(previous.snapshot));
 };
 
@@ -258,7 +270,9 @@ const unquote = (id: string) =>
 /** `[schema, name]` of a possibly qualified name. */
 const splitName = (name: string): [string | undefined, string] => {
   const parts = name.match(new RegExp(identifier, "g"))!.map(unquote);
-  return parts.length > 1 ? [parts[0], parts[1]!] : [undefined, parts[0]!];
+  return parts.length > 1
+    ? [parts[0], Arr.getUnsafe(parts, 1)]
+    : [undefined, Arr.getUnsafe(parts, 0)];
 };
 const nameOf = (name: string) => qualified(...splitName(name));
 
@@ -291,28 +305,28 @@ export const touchedBy = (sql: string): Touches => {
         String.raw`CREATE (?:UNIQUE )?INDEX (?:CONCURRENTLY )?(?:IF NOT EXISTS )?(${identifier}) ON (?:ONLY )?(${qualifiedName})`,
       ).exec(s))
     ) {
-      t.indexes.add(qualified(splitName(m[2]!)[0], unquote(m[1]!)));
+      t.indexes.add(qualified(splitName(Arr.getUnsafe(m, 2))[0], unquote(Arr.getUnsafe(m, 1))));
     } else if (
       (m = re(
         String.raw`CREATE (?:(?:UNLOGGED|TEMP|TEMPORARY) )?TABLE (?:IF NOT EXISTS )?(${qualifiedName})`,
       ).exec(s))
     ) {
-      t.tables.add(nameOf(m[1]!));
+      t.tables.add(nameOf(Arr.getUnsafe(m, 1)));
     } else if (
       (m = re(
         String.raw`CREATE (?:OR REPLACE )?(?:MATERIALIZED )?VIEW (?:IF NOT EXISTS )?(${qualifiedName})`,
       ).exec(s))
     ) {
-      t.views.add(nameOf(m[1]!));
+      t.views.add(nameOf(Arr.getUnsafe(m, 1)));
     } else if ((m = re(String.raw`(?:CREATE|ALTER) TYPE (${qualifiedName})`).exec(s))) {
-      t.enums.add(nameOf(m[1]!));
+      t.enums.add(nameOf(Arr.getUnsafe(m, 1)));
     } else if ((m = re(String.raw`CREATE SCHEMA (?:IF NOT EXISTS )?(${identifier})`).exec(s))) {
-      t.schemas.add(unquote(m[1]!));
+      t.schemas.add(unquote(Arr.getUnsafe(m, 1)));
     } else if (
       (m = re(String.raw`ALTER TABLE (?:IF EXISTS )?(?:ONLY )?(${qualifiedName}) (.*)$`).exec(s))
     ) {
-      const table = nameOf(m[1]!);
-      const actions = m[2]!;
+      const table = nameOf(Arr.getUnsafe(m, 1));
+      const actions = Arr.getUnsafe(m, 2);
       if (/\bADD (?:CONSTRAINT|PRIMARY|UNIQUE|CHECK|FOREIGN|EXCLUDE)\b/i.test(actions)) {
         t.constraintTables.add(table);
       }
@@ -321,7 +335,7 @@ export const touchedBy = (sql: string): Touches => {
         "gi",
       );
       for (const c of actions.matchAll(columns)) {
-        const column = unquote(c[1]!);
+        const column = unquote(Arr.getUnsafe(c, 1));
         if (!notColumns.has(column)) t.columns.add(`${table}.${column}`);
       }
     }
@@ -364,7 +378,7 @@ export const normalizeType = (type: string): string => {
   const base = t.slice(0, t.length - array.length).replace(/\s*\(\s*/g, "(");
   const m = /^([a-z0-9_ ]+?)(\(.*\))?$/.exec(base);
   if (!m) return t;
-  return `${typeAliases[m[1]!] ?? m[1]}${(m[2] ?? "").replace(/\s+/g, "")}${array}`;
+  return `${typeAliases[Arr.getUnsafe(m, 1)] ?? m[1]}${(m[2] ?? "").replace(/\s+/g, "")}${array}`;
 };
 
 /** A default expression, spelled one way: `TRUE` and `true`, `'a'::text` and `'a'`. */
@@ -442,7 +456,7 @@ const emptyFacts = (): Facts => ({
 
 /** A name as the comparison spells it: `name` in `public`, `schema.name` elsewhere. */
 const qualified = (schema: unknown, name: unknown): string =>
-  typeof schema !== "string" || schema === "" || schema === "public"
+  !P.isString(schema) || schema === "" || schema === "public"
     ? String(name)
     : `${schema}.${String(name)}`;
 
@@ -467,10 +481,10 @@ const columnFact = (
   type: string,
   notNull: boolean,
   def: string | undefined,
-  identity: false | "byDefault" | "always",
+  identityKind: false | "byDefault" | "always",
   generated?: string,
 ) =>
-  `${normalizeType(type)}${notNull ? " not null" : ""}${def === undefined ? "" : ` default ${normalizeDefault(def)}`}${identity === "always" ? " identity always" : identity ? " identity" : ""}${generated ? ` generated ${generated}` : ""}`;
+  `${normalizeType(type)}${notNull ? " not null" : ""}${def === undefined ? "" : ` default ${normalizeDefault(def)}`}${identityKind === "always" ? " identity always" : identityKind ? " identity" : ""}${generated ? ` generated ${generated}` : ""}`;
 
 const cols = (names: ReadonlyArray<unknown>) => `(${names.join(", ")})`;
 
@@ -487,19 +501,19 @@ const declaredIndexKey = (sql: string): string => {
   let nulls: boolean | undefined;
   const n = /\s+NULLS\s+(FIRST|LAST)$/i.exec(rest);
   if (n) {
-    nulls = n[1]!.toUpperCase() === "FIRST";
+    nulls = Arr.getUnsafe(n, 1).toUpperCase() === "FIRST";
     rest = rest.slice(0, n.index);
   }
   let desc = false;
   const o = /\s+(ASC|DESC)$/i.exec(rest);
   if (o) {
-    desc = o[1]!.toUpperCase() === "DESC";
+    desc = Arr.getUnsafe(o, 1).toUpperCase() === "DESC";
     rest = rest.slice(0, o.index);
   }
   let opclass: string | undefined;
   const c = /^(\(.*\)|"[^"]*"|[a-z_][a-z0-9_]*)\s+([a-z_][a-z0-9_.]*)$/is.exec(rest);
   if (c) {
-    rest = c[1]!;
+    rest = Arr.getUnsafe(c, 1);
     opclass = c[2];
   }
   return indexKey(rest, opclass, desc, nulls ?? desc);
@@ -508,9 +522,10 @@ const declaredIndexKey = (sql: string): string => {
 const withFact = (w: Readonly<Record<string, string | number | boolean>> | undefined) =>
   w === undefined
     ? ""
-    : Object.entries(w)
-        .map(([k, v]) => `${k}=${String(v)}`)
-        .sort()
+    : Arr.sort(
+        R.toEntries(w).map(([k, v]) => `${k}=${String(v)}`),
+        Order.String,
+      )
         .join(",")
         .toLowerCase();
 
@@ -568,7 +583,8 @@ const declaredFacts = (snapshot: Snapshot.Snapshot, unchecked: Array<string>): F
             );
           }
         }
-        if (pk.length > 0) setConstraint(f, name, `primary key ${name}`, cols(pk));
+        if (Arr.isReadonlyArrayNonEmpty(pk))
+          setConstraint(f, name, `primary key ${name}`, cols(pk));
         for (const k of t.definition.constraints ?? []) {
           switch (k.type) {
             case "primaryKey":
@@ -679,7 +695,7 @@ const stateFacts = (state: State, unchecked: Array<string>): Facts => {
         : "byDefault";
     const generated = isRecord(c.generated) ? (c.generated as { type?: string }) : undefined;
     if (generated) f.generated.add(`${table}.${String(c.name)}`);
-    const def = typeof c.default === "string" && !generated ? c.default : undefined;
+    const def = P.isString(c.default) && !generated ? c.default : undefined;
     f.tables
       .get(table)
       ?.set(
@@ -709,8 +725,8 @@ const stateFacts = (state: State, unchecked: Array<string>): Facts => {
       foreignKeyFact(
         qualified(fk.schemaTo, fk.tableTo),
         fk.columnsTo as Array<string>,
-        typeof fk.onDelete === "string" ? fk.onDelete : undefined,
-        typeof fk.onUpdate === "string" ? fk.onUpdate : undefined,
+        P.isString(fk.onDelete) ? fk.onDelete : undefined,
+        P.isString(fk.onUpdate) ? fk.onUpdate : undefined,
       ),
     );
   }
@@ -731,7 +747,7 @@ const stateFacts = (state: State, unchecked: Array<string>): Facts => {
       // drizzle-kit keeps an operator class written into sql`...` in the expression.
       const inline = c.isExpression ? /^(.*\S)\s+([a-z_][a-z0-9_]*_ops)$/is.exec(c.value) : null;
       return indexKey(
-        inline ? inline[1]! : c.isExpression ? `(${c.value})` : c.value,
+        inline ? Arr.getUnsafe(inline, 1) : c.isExpression ? `(${c.value})` : c.value,
         c.opclass && !c.opclass.default ? c.opclass.name : inline?.[2],
         !c.asc,
         c.nullsFirst,
@@ -741,16 +757,16 @@ const stateFacts = (state: State, unchecked: Array<string>): Facts => {
     if (columns.some((c) => c.opclass && !c.opclass.default && !c.opclass.name)) {
       unchecked.push(`index ${name}: operator classes`);
     }
-    const storage = typeof i.with === "string" ? i.with.replace(/\s/g, "").toLowerCase() : "";
+    const storage = P.isString(i.with) ? i.with.replace(/\s/g, "").toLowerCase() : "";
     f.indexes.set(
       name,
       indexFact(
         i.isUnique === true,
         tableOf(i),
-        typeof i.method === "string" ? i.method : "btree",
+        P.isString(i.method) ? i.method : "btree",
         keys,
-        typeof i.where === "string" ? i.where : undefined,
-        storage.split(",").filter(Boolean).sort().join(","),
+        P.isString(i.where) ? i.where : undefined,
+        Arr.sort(storage.split(",").filter(Boolean), Order.String).join(","),
       ),
     );
   }
@@ -851,14 +867,14 @@ export const compare = (declared: Snapshot.Snapshot, state: State): Comparison =
     }
   }
   const checks = [...d.checks].filter((name) => s.checks.has(name));
-  if (checks.length > 0)
+  if (Arr.isReadonlyArrayNonEmpty(checks))
     unchecked.push(`checks (${checks.join(", ")}): expressions are not compared`);
   const generated = [...d.generated].filter((name) => s.generated.has(name));
-  if (generated.length > 0)
+  if (Arr.isReadonlyArrayNonEmpty(generated))
     unchecked.push(`generated columns (${generated.join(", ")}): expressions are not compared`);
   if (d.views.size > 0)
     unchecked.push(`views (${[...d.views.keys()].join(", ")}): bodies are not compared`);
-  if (!state.custom || state.custom.length === 0) return { differences, unchecked };
+  if (!state.custom || Arr.isReadonlyArrayEmpty(state.custom)) return { differences, unchecked };
   // What a custom migration set up is in the database but in no snapshot:
   // a declaration that has it differs from the replayed state only there.
   const customOf = (subject: string) =>
@@ -889,7 +905,7 @@ export const compare = (declared: Snapshot.Snapshot, state: State): Comparison =
   const kept: Array<string> = [];
   for (const difference of differences) {
     const m = /^(.*?): declared\b/.exec(difference);
-    const custom = m ? customOf(m[1]!) : undefined;
+    const custom = m ? customOf(Arr.getUnsafe(m, 1)) : undefined;
     if (custom) {
       unchecked.push(
         `${difference}; drizzle-kit custom migration ${custom.folder} sets it up without recording it in a snapshot, so check it there`,

@@ -17,7 +17,7 @@
  *             ]),
  *           ],
  *         }),
- *         Plpgsql.return(null),
+ *         Plpgsql.return(Option.none()),
  *       ]))
  *
  *     const reserve = Function.make("reserve", {
@@ -40,12 +40,19 @@
  * query. (In `Plpgsql.raw` SQL, qualify variables too: a bare name that is
  * also a column means the column.)
  */
+import * as Option from "effect/Option";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import { Dialect, Expr, Query, type Table } from "@thomasfosterau/effect-orm";
 import type { AnyCodec } from "@thomasfosterau/effect-orm/Column";
 import * as Function from "./Function.ts";
+import { nullable, type OrNullable } from "@thomasfosterau/effect-orm/Expr";
+import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
+import * as R from "effect/Record";
+import { definedEntries } from "@thomasfosterau/effect-orm/internal/defined";
 
 // ---------------------------------------------------------------------------
 // Statements
@@ -82,7 +89,7 @@ const statement = <R = never>(
 ): Statement<R> => ({ [StatementTypeId]: { R: undefined as never, render } });
 
 export const isStatement = (u: unknown): u is Statement<unknown> =>
-  typeof u === "object" && u !== null && StatementTypeId in u;
+  P.isObjectOrArray(u) && StatementTypeId in u;
 
 const indent = (lines: ReadonlyArray<string>): Array<string> => lines.map((l) => `  ${l}`);
 
@@ -105,14 +112,14 @@ const renderStmt = (ctx: RenderContext, s: Stmt): ReadonlyArray<string> => {
 };
 
 const renderList = (ctx: RenderContext, list: ReadonlyArray<Stmt>): Array<string> =>
-  list.length === 0 ? ["NULL;"] : list.flatMap((s) => renderStmt(ctx, s));
+  Arr.isReadonlyArrayEmpty(list) ? ["NULL;"] : list.flatMap((s) => renderStmt(ctx, s));
 
 /** Bare values become literals encoded with `schema`; expressions are inlined. */
 const operand = (value: unknown, schema: AnyCodec): Expr.Node =>
   Expr.isExpr(value) ? value.node : Expr.param(value, schema);
 
-const literalOf = (value: string | number | boolean | bigint | null): Expr.Node =>
-  Expr.param(value, Schema.Unknown as AnyCodec);
+const literalOf = (value: string | number | boolean | bigint | Option.Option<never>): Expr.Node =>
+  Option.isOption(value) ? Expr.raw("NULL") : Expr.param(value, Schema.Unknown as AnyCodec);
 
 // ---------------------------------------------------------------------------
 // Names: labels and loop variables
@@ -204,11 +211,7 @@ const makeBlock = <R>(
       lines.push("DECLARE");
       for (const [name, b] of declarations) {
         const d = b.config.defaultValue
-          ? ctx.dialect.literal(
-              Schema.encodeUnknownSync(b.config.notNull ? b.schema : Schema.NullOr(b.schema))(
-                b.config.defaultValue.value,
-              ),
-            )
+          ? ctx.dialect.literal(Schema.encodeUnknownSync(b.schema)(b.config.defaultValue.value))
           : b.config.defaultSql;
         const notNull = b.config.notNull && d !== undefined ? " NOT NULL" : "";
         lines.push(
@@ -217,9 +220,9 @@ const makeBlock = <R>(
       }
     }
     lines.push("BEGIN", ...indent(renderList(ctx, body)));
-    if (handlers && Object.keys(handlers).length) {
+    if (handlers && R.keys(handlers).length) {
       lines.push("EXCEPTION");
-      for (const [condition, list] of Object.entries(handlers))
+      for (const [condition, list] of R.toEntries(handlers))
         lines.push(
           `  WHEN ${renderCondition(ctx.dialect, condition)} THEN`,
           ...indent(indent(renderList(ctx, list))),
@@ -281,16 +284,14 @@ export function block(
   if (Array.isArray(first))
     return makeBlock(undefined, [], first as ReadonlyArray<Stmt>, undefined);
   const options = first as BlockOptions<Declarations, Handlers>;
-  const declarations = Object.entries(options.declare ?? {}) as Array<
-    [string, Function.AnyBuilder]
-  >;
+  const declarations = R.toEntries<string, Function.AnyBuilder>(options.declare ?? {});
   const label = checkLabel(options.label) ?? (declarations.length ? token() : undefined);
-  const vars = Object.fromEntries(
+  const vars = R.fromEntries(
     declarations.map(([name, b]) => [
       name,
       Function.makeVar(
         Expr.raw(Expr.identifier(label!), ".", Expr.identifier(name)),
-        b.config.notNull ? b.schema : (Schema.NullOr(b.schema) as unknown as AnyCodec),
+        b.config.notNull ? b.schema : nullable(b.schema),
       ),
     ]),
   );
@@ -302,14 +303,19 @@ export function block(
 // ---------------------------------------------------------------------------
 
 /** `target := value`. The target is a variable or a field of `NEW`. */
-export const assign = <T>(
+export function assign<T>(target: Function.Var<T>, value: NoInfer<Table.WriteValue<T>>): Statement;
+export function assign<T>(
   target: Function.Var<T>,
-  value: Expr.Expr<NoInfer<T>, PostgresOnly> | NoInfer<T>,
-): Statement =>
-  statement((ctx) => [`${ctx.expr(target.node)} := ${ctx.expr(operand(value, target.schema))};`]);
+  value: Expr.Expr<NoInfer<Table.WriteValue<T>>, PostgresOnly>,
+): Statement;
+export function assign(target: Function.Var<unknown>, value: unknown): Statement {
+  return statement((ctx) => [
+    `${ctx.expr(target.node)} := ${ctx.expr(operand(value, target.schema))};`,
+  ]);
+}
 
 function return_(): Statement<void>;
-function return_(value: null): Statement<null>;
+function return_(value: Option.Option<never>): Statement<Option.Option<never>>;
 function return_<T extends Table.AnyTable>(row: Function.RowRef<T>): Statement<Function.RowRef<T>>;
 function return_<T>(value: Expr.Expr<T, PostgresOnly>): Statement<T>;
 function return_<const T extends string | number | boolean | bigint>(
@@ -322,7 +328,7 @@ function return_(value?: unknown): Statement<unknown> {
     if (value === undefined) return ["RETURN;"];
     if (Function.isRowRef(value)) return [`RETURN ${ctx.expr(value[Function.RowRefTypeId].node)};`];
     if (Expr.isExpr(value)) return [`RETURN ${ctx.expr(value.node)};`];
-    return [`RETURN ${ctx.expr(literalOf(value as string))};`];
+    return [`RETURN ${ctx.expr(literalOf(value as string | Option.Option<never>))};`];
   });
 }
 
@@ -348,7 +354,7 @@ export const perform = (value: Expr.AnyExpr | Query.Embeddable): Statement =>
 /** A statement written as SQL: text, or `sql\`...\`` with typed interpolations. */
 export const raw = (value: string | Expr.AnyExpr): Statement =>
   statement((ctx) => {
-    const text = typeof value === "string" ? value : ctx.expr(value.node);
+    const text = P.isString(value) ? value : ctx.expr(value.node);
     return [text.trimEnd().endsWith(";") ? text.trim() : `${text.trim()};`];
   });
 
@@ -425,7 +431,7 @@ export const forEach = <Q extends Query.Embeddable, const S extends ReadonlyArra
 ): Statement<Results<S>> => {
   const e = query[Query.EmbedId]();
   const record = token("r");
-  const row = Object.fromEntries(
+  const row = R.fromEntries(
     e.fields.map(([key, codec]) => [
       key,
       Expr.make(Expr.raw(Expr.identifier(record), ".", Expr.identifier(key)), codec),
@@ -465,8 +471,7 @@ function for_<const S extends ReadonlyArray<Stmt>>(
     Expr.SqlInt as AnyCodec,
   );
   const list = body(i);
-  const bound = (v: number | Expr.Expr<number, PostgresOnly>) =>
-    operand(v, Schema.Number as AnyCodec);
+  const bound = (v: number | Expr.Expr<number, PostgresOnly>) => operand(v, Schema.Int as AnyCodec);
   return statement((ctx) =>
     renderLoop(
       ctx,
@@ -628,7 +633,8 @@ export const onEvent = <
   ctx: Function.TriggerContext<T, E, F>,
   handlers: H,
 ): Statement<HandlerResults<H>> => {
-  const branches = Object.entries(handlers).map(([event, f]) => {
+  const branches = Struct.keys(handlers).map((event) => {
+    const f = handlers[event];
     const list = (f as (ctx: unknown) => ReadonlyArray<Stmt>)(Function.narrow(ctx, event as E));
     return [Expr.raw("TG_OP = ", literalOf(event)), list] as const;
   });
@@ -644,12 +650,12 @@ export type Level = "debug" | "log" | "info" | "notice" | "warning" | "exception
 export interface RaiseOptions {
   /** A condition name (`unique_violation`) or a SQLSTATE (`P0001`). */
   readonly errcode?: string;
-  readonly detail?: string | Expr.Expr<string | null, PostgresOnly>;
-  readonly hint?: string | Expr.Expr<string | null, PostgresOnly>;
-  readonly column?: string | Expr.Expr<string | null, PostgresOnly>;
-  readonly constraint?: string | Expr.Expr<string | null, PostgresOnly>;
-  readonly table?: string | Expr.Expr<string | null, PostgresOnly>;
-  readonly schema?: string | Expr.Expr<string | null, PostgresOnly>;
+  readonly detail?: string | Expr.Expr<OrNullable<string>, PostgresOnly>;
+  readonly hint?: string | Expr.Expr<OrNullable<string>, PostgresOnly>;
+  readonly column?: string | Expr.Expr<OrNullable<string>, PostgresOnly>;
+  readonly constraint?: string | Expr.Expr<OrNullable<string>, PostgresOnly>;
+  readonly table?: string | Expr.Expr<OrNullable<string>, PostgresOnly>;
+  readonly schema?: string | Expr.Expr<OrNullable<string>, PostgresOnly>;
 }
 
 export interface Raise extends Statement {
@@ -664,9 +670,9 @@ const makeRaise = (
   options: RaiseOptions,
 ): Raise => {
   const s = statement((ctx) => {
-    const using = Object.entries(options)
-      .filter(([, v]) => v !== undefined)
-      .map(([k, v]) => `${k.toUpperCase()} = ${ctx.expr(operand(v, Schema.String as AnyCodec))}`);
+    const using = definedEntries(options).map(
+      ([k, v]) => `${k.toUpperCase()} = ${ctx.expr(operand(v, Schema.String as AnyCodec))}`,
+    );
     const params = args
       .map((a) => `, ${ctx.expr(operand(a, Schema.Unknown as AnyCodec))}`)
       .join("");
@@ -689,7 +695,7 @@ export interface RaiseAt {
 const raiseAt =
   (level: Level): RaiseAt =>
   (message: string | TemplateStringsArray, ...values: ReadonlyArray<unknown>) => {
-    if (typeof message === "string") return makeRaise(level, message.replace(/%/g, "%%"), [], {});
+    if (P.isString(message)) return makeRaise(level, message.replace(/%/g, "%%"), [], {});
     const format = message.map((s) => s.replace(/%/g, "%%")).join("%");
     return makeRaise(level, format, values, {});
   };

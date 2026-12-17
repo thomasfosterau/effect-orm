@@ -30,6 +30,8 @@ import type * as Requirement from "./Requirement.ts";
 import * as SchemaObject from "./SchemaObject.ts";
 import * as Table from "./Table.ts";
 import type { ViewTypeId } from "./View.ts";
+import * as R from "effect/Record";
+import * as P from "effect/Predicate";
 
 export const TypeId: unique symbol = Symbol.for("effect-orm/Database");
 export type TypeId = typeof TypeId;
@@ -182,8 +184,7 @@ export type CheckItems<I extends ReadonlyArray<Item>> = {
   readonly [K in keyof I]: I[K] & ItemCovered<I[K], Requirement.ProvidedBy<Flatten<I[number]>>>;
 };
 
-const isGroup = (u: unknown): u is Group<any> =>
-  typeof u === "object" && u !== null && GroupTypeId in u;
+const isGroup = (u: unknown): u is Group<any> => P.isObjectOrArray(u) && GroupTypeId in u;
 
 const flatten = (items: ReadonlyArray<unknown>): Array<object> =>
   items.flatMap((i) => (isGroup(i) ? flatten(i.objects) : [i as object]));
@@ -247,7 +248,7 @@ export const make: {
     !isGroup(args[0]);
   const objects: Record<string, object> = record
     ? (args[0] as Record<string, object>)
-    : Object.fromEntries(
+    : R.fromEntries(
         flatten(args).map((o) => {
           const key = keyOf(o);
           return [Table.isTable(o) && !key.includes(".") ? Table.meta(o).sqlName : key, o];
@@ -263,7 +264,7 @@ const fromRecord = <Name extends string, O extends Objects>(
 ): Database<Name, O> => {
   const seen = new Set<string>();
   const tables: Record<string, Table.AnyTable> = {};
-  for (const [key, object] of Object.entries(objects)) {
+  for (const [key, object] of R.toEntries(objects)) {
     let id: string;
     if (Table.isTable(object)) {
       const m = Table.meta(object);
@@ -333,7 +334,7 @@ export const add = <
     if (objects.name !== previous.name) {
       throw new Error(`Database.add: "${objects.name}" is not a version of "${previous.name}"`);
     }
-    objects = objects.objects as O2 & Covered<O2>;
+    objects = objects.objects;
   }
   const after = fromRecord<Name, O2>(previous.name, objects);
   const before = withSteps(previous.name, previous.objects, previous.tables, []);
@@ -371,11 +372,8 @@ export const table = <D extends AnyDatabase>(
   const tables = database.tables as Record<string, Table.AnyTable>;
   const byKey = Object.hasOwn(tables, name) ? tables[name] : undefined;
   return Option.fromUndefinedOr(
-    (byKey ?? Object.values(tables).find((t) => Table.meta(t).sqlName === name)) as
-      | AnyTableOf<D>
-      | undefined,
+    byKey ?? R.values(tables).find((t) => Table.meta(t).sqlName === name),
   );
 };
 
-export const isDatabase = (u: unknown): u is AnyDatabase =>
-  typeof u === "object" && u !== null && TypeId in u;
+export const isDatabase = (u: unknown): u is AnyDatabase => P.isObjectOrArray(u) && TypeId in u;

@@ -10,10 +10,13 @@
  * Pragmas that change the connection (`foreign_keys`, `journal_mode`)
  * apply to the connection they run on.
  */
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { Dialect, Table } from "@thomasfosterau/effect-orm";
+import * as P from "effect/Predicate";
+import * as R from "effect/Record";
 
 type Pragma<A> = Effect.Effect<A, SqlError, SqlClient.SqlClient>;
 
@@ -26,11 +29,10 @@ const rows = <A extends object>(statement: string): Pragma<ReadonlyArray<A>> =>
 const value = (statement: string): Pragma<unknown> =>
   Effect.map(rows<Record<string, unknown>>(statement), (r) => {
     const first = r[0];
-    return first === undefined ? undefined : Object.values(first)[0];
+    return first === undefined ? undefined : R.values(first)[0];
   });
 
-const tableName = (t: Table.AnyTable | string) =>
-  typeof t === "string" ? q(t) : q(Table.meta(t).sqlName);
+const tableName = (t: Table.AnyTable | string) => (P.isString(t) ? q(t) : q(Table.meta(t).sqlName));
 
 /** `PRAGMA foreign_keys`: whether foreign keys are enforced on this connection. */
 export const foreignKeys: Pragma<boolean> = Effect.map(
@@ -74,8 +76,8 @@ export interface ColumnInfo {
   /** The declared type, as written (`INTEGER`, `TEXT`...). */
   readonly type: string;
   readonly notNull: boolean;
-  /** The default's SQL text, or null. */
-  readonly defaultValue: string | null;
+  /** The default's SQL text, if any. */
+  readonly defaultValue: Option.Option<string>;
   /** The column's position in the primary key, from 1; 0 when it is not in it. */
   readonly primaryKey: number;
 }
@@ -97,14 +99,14 @@ export const tableInfo = (table: Table.AnyTable | string): Pragma<ReadonlyArray<
         name: c.name,
         type: c.type,
         notNull: Number(c.notnull) === 1,
-        defaultValue: c.dflt_value,
+        defaultValue: Option.fromNullOr(c.dflt_value),
         primaryKey: Number(c.pk),
       })),
   );
 
 const problems = (statement: string): Pragma<ReadonlyArray<string>> =>
   Effect.map(rows<Record<string, unknown>>(statement), (r) => {
-    const messages = r.map((row) => String(Object.values(row)[0]));
+    const messages = r.map((row) => String(R.values(row)[0]));
     return messages.length === 1 && messages[0] === "ok" ? [] : messages;
   });
 
@@ -120,7 +122,7 @@ export const quickCheck: Pragma<ReadonlyArray<string>> = problems("PRAGMA quick_
 export interface ForeignKeyViolation {
   /** The table with the dangling reference. */
   readonly table: string;
-  readonly rowid: number | null;
+  readonly rowid: Option.Option<number>;
   /** The table it refers to. */
   readonly parent: string;
   /** The foreign key's id in `PRAGMA foreign_key_list`. */
@@ -140,7 +142,7 @@ export const foreignKeyCheck = (
     (r) =>
       r.map((v) => ({
         table: v.table,
-        rowid: v.rowid === null ? null : Number(v.rowid),
+        rowid: Option.map(Option.fromNullOr(v.rowid), Number),
         parent: v.parent,
         fkid: Number(v.fkid),
       })),

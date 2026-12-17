@@ -4,7 +4,6 @@
  */
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
-import type * as SchemaAST from "effect/SchemaAST";
 import * as Core from "@thomasfosterau/effect-orm/Column";
 import {
   type AnyCodec,
@@ -16,6 +15,8 @@ import { BigIntFromInt, orBigInt, SqlInt } from "@thomasfosterau/effect-orm/Expr
 import * as Json from "@thomasfosterau/effect-orm/Json";
 import * as Geopoly from "./Geopoly.ts";
 import * as SqliteVec from "./SqliteVec.ts";
+import * as SchemaAST from "effect/SchemaAST";
+import { Float } from "@thomasfosterau/effect-orm/internal/float";
 
 export * from "@thomasfosterau/effect-orm/Column";
 
@@ -53,7 +54,7 @@ export const integer = () => custom("INTEGER", SqlInt);
  * `SqlClient.SafeIntegers` on, since otherwise the driver reads a number.
  */
 export const bigint = () => custom("INTEGER", Schema.Union([Schema.BigInt, BigIntFromInt]));
-export const real = () => custom("REAL", Schema.Number);
+export const real = () => custom("REAL", Float);
 export const text = () => custom("TEXT", Schema.String);
 /** `BLOB`: bytes, as a `Uint8Array`. */
 export const blob = () => custom("BLOB", Schema.Uint8Array);
@@ -105,9 +106,10 @@ export const polygon = (): ReturnType<typeof Geopoly.polygon> => Geopoly.polygon
 // ---------------------------------------------------------------------------
 
 const isJson = (ast: SchemaAST.AST): boolean =>
-  ast._tag === "Objects" ||
-  ast._tag === "Arrays" ||
-  (ast._tag === "Union" && ast.types.every((t) => t._tag === "Objects" || t._tag === "Arrays"));
+  SchemaAST.isObjects(ast) ||
+  SchemaAST.isArrays(ast) ||
+  (SchemaAST.isUnion(ast) &&
+    ast.types.every((t) => SchemaAST.isObjects(t) || SchemaAST.isArrays(t)));
 
 /**
  * What SQLite stores beyond the portable columns: a `Uint8Array` as a
@@ -116,7 +118,7 @@ const isJson = (ast: SchemaAST.AST): boolean =>
  */
 export const schemaRule: Core.SchemaRule = (field, ast) => {
   const ids = Core.schemaIds(ast);
-  if (ast._tag === "Declaration" && ids.includes("effect/schema/Uint8Array"))
+  if (SchemaAST.isDeclaration(ast) && ids.includes("effect/schema/Uint8Array"))
     return custom("BLOB", Core.composeStorage(Schema.Uint8Array as AnyCodec, field));
   if (isJson(ast)) return json(Schema.toCodecJson(field) as AnyCodec);
   return undefined;

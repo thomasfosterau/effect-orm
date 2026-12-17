@@ -1,8 +1,10 @@
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as DialectTypes from "../../Dialect.ts";
 import {
   type AnyCodec,
   identifier,
+  nullable as nullableCodec,
   type Node,
   param,
   raw,
@@ -40,7 +42,7 @@ export type ValuesColumnValue<C> = C extends {
 }
   ? NN extends true
     ? T
-    : T | null
+    : Option.Option<T>
   : never;
 
 export type ValuesRow<C extends Record<string, ValuesColumn<any>>> = {
@@ -68,7 +70,7 @@ export const values = <const A extends string, const C extends Record<string, Va
   if (keys.length === 0) throw new Error(`Query.values("${alias}") needs a column`);
   const codec = (k: string): AnyCodec => {
     const col = columns[k]!;
-    return col.config.notNull ? col.schema : Schema.NullOr(col.schema);
+    return col.config.notNull ? col.schema : nullableCodec(col.schema);
   };
   if (rows.length === 0) throw new Error(`Query.values("${alias}") needs a row`);
   const list = (cast: boolean): Node => {

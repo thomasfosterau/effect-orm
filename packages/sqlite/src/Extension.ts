@@ -28,6 +28,8 @@ import * as Effect from "effect/Effect";
 import type { SqlError } from "effect/sql/SqlError";
 import type { Requirement } from "@thomasfosterau/effect-orm";
 import { Database, SchemaObject } from "@thomasfosterau/effect-orm";
+import * as P from "effect/Predicate";
+import * as R from "effect/Record";
 
 /** Where a loadable extension's shared library is, for `sqlite3_load_extension`. */
 export interface Load {
@@ -38,7 +40,7 @@ export interface Load {
    */
   readonly path: string;
   /** The entry point, when it isn't the one SQLite derives from the file name. */
-  readonly entryPoint?: string | undefined;
+  readonly entryPoint?: string;
 }
 
 export interface ExtensionOptions<Requires extends Extension<string, any> = never> {
@@ -47,7 +49,7 @@ export interface ExtensionOptions<Requires extends Extension<string, any> = neve
    * it (an npm package's `getLoadablePath`), called when the extension is
    * loaded. Leave it out for an extension compiled into SQLite.
    */
-  readonly load?: string | Load | (() => string | Load) | undefined;
+  readonly load?: string | Load | (() => string | Load);
   /** Extensions this one needs. A database that declares it must declare them, and they load first. */
   readonly requires?: ReadonlyArray<Requires>;
 }
@@ -79,12 +81,11 @@ export type AnyExtension = Extension<string, any>;
 export const TypeId: unique symbol = Symbol.for("effect-orm/sqlite/Extension");
 
 /** Whether `u` is a SQLite extension. */
-export const isExtension = (u: unknown): u is AnyExtension =>
-  typeof u === "object" && u !== null && TypeId in u;
+export const isExtension = (u: unknown): u is AnyExtension => P.isObjectOrArray(u) && TypeId in u;
 
 const resolve = (load: ExtensionOptions["load"]): Load | undefined => {
-  const l = typeof load === "function" ? load() : load;
-  return typeof l === "string" ? { path: l } : l;
+  const l = P.isFunction(load) ? load() : load;
+  return P.isString(l) ? { path: l } : l;
 };
 
 /**
@@ -133,7 +134,7 @@ export const collect = (
   };
   for (const item of items) {
     if (Database.isDatabase(item)) {
-      for (const o of Object.values(item.objects)) if (isExtension(o)) visit(o);
+      for (const o of R.values(item.objects)) if (isExtension(o)) visit(o);
     } else visit(item);
   }
   return out;

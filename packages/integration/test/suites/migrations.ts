@@ -6,9 +6,11 @@
  * Each test declares successive versions of a database and applies them in
  * turn, like a deploy would.
  */
+import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import * as EffectMigrator from "effect/sql/Migrator";
@@ -33,6 +35,11 @@ export const migrations = (h: Harness) => {
   const c = h.columns;
   const m = h.migrator;
   const test = <A, E>(name: string, f: () => Effect.Effect<A, E, Env>) => registerTest(h, name, f);
+  const linkColumns = () => ({
+    versionId: c.integer().named("version_id"),
+    version: c.integer(),
+    url: c.text(),
+  });
 
   /** Names of the user tables and views, as the database reports them. */
   const relations = Effect.map(
@@ -70,12 +77,12 @@ export const migrations = (h: Harness) => {
   });
   const v1 = Database.make("lib", { authors: authors1, books: books1 });
 
-  const seedV1 = Effect.gen(function* () {
+  const seedV1 = Effect.fn("seedV1")(function* () {
     const db = yield* Client.make(v1);
     yield* db.insert(authors1).values([{ name: "Le Guin" }, { name: "Pratchett" }]);
     yield* db.insert(books1).values([
       { authorId: 1, title: "The Dispossessed", pages: 387 },
-      { authorId: 2, title: "Mort", pages: null },
+      { authorId: 2, title: "Mort", pages: Option.none() },
     ]);
   });
 
@@ -134,7 +141,7 @@ export const migrations = (h: Harness) => {
     test("adds a nullable column, keeping existing rows", () =>
       Effect.gen(function* () {
         yield* m.apply(v1);
-        yield* seedV1;
+        yield* seedV1();
         const books = Table.make("books", {
           id: c.integer().autoIncrement(),
           authorId: c
@@ -154,15 +161,15 @@ export const migrations = (h: Harness) => {
           .from(books)
           .orderBy(books.id);
         expect(rows).toEqual([
-          { title: "The Dispossessed", subtitle: null },
-          { title: "Mort", subtitle: null },
+          { title: "The Dispossessed", subtitle: Option.none() },
+          { title: "Mort", subtitle: Option.none() },
         ]);
       }));
 
     test("adds a NOT NULL column with a default, filling existing rows", () =>
       Effect.gen(function* () {
         yield* m.apply(v1);
-        yield* seedV1;
+        yield* seedV1();
         const books = Table.make("books", {
           id: c.integer().autoIncrement(),
           authorId: c
@@ -187,7 +194,7 @@ export const migrations = (h: Harness) => {
     test("refuses to drop a column unless allowed, then drops it keeping the rest", () =>
       Effect.gen(function* () {
         yield* m.apply(v1);
-        yield* seedV1;
+        yield* seedV1();
         const books = Table.make("books", {
           id: c.integer().autoIncrement(),
           authorId: c
@@ -199,7 +206,7 @@ export const migrations = (h: Harness) => {
         const v2 = Database.make("lib", { authors: authors1, books });
         const err = yield* failure(m.apply(v2));
         expect(err._tag).toBe("DestructiveMigrationError");
-        expect(String((err as Error).message)).toMatch(/drop column books\.pages/);
+        expect(err.message).toMatch(/drop column books\.pages/);
         expect(yield* columnsOf("books")).toContain("pages");
 
         const plan = yield* m.apply(v2, { allowDestructive: true });
@@ -247,7 +254,7 @@ export const migrations = (h: Harness) => {
     test("changes a column's type, converting the data", () =>
       Effect.gen(function* () {
         yield* m.apply(v1);
-        yield* seedV1;
+        yield* seedV1();
         const books = Table.make("books", {
           id: c.integer().autoIncrement(),
           authorId: c
@@ -261,7 +268,7 @@ export const migrations = (h: Harness) => {
         yield* m.apply(v2);
         const db = yield* Client.make(v2);
         const rows = yield* db.select({ pages: books.pages }).from(books).orderBy(books.id);
-        expect(rows).toEqual([{ pages: "387" }, { pages: null }]);
+        expect(rows).toEqual([{ pages: Option.some("387") }, { pages: Option.none() }]);
       }));
 
     test("makes a nullable column NOT NULL when the data allows it", () =>
@@ -290,7 +297,7 @@ export const migrations = (h: Harness) => {
     test("a failing migration changes nothing: schema, data and state roll back", () =>
       Effect.gen(function* () {
         yield* m.apply(v1);
-        yield* seedV1; // Mort has no page count
+        yield* seedV1(); // Mort has no page count
         const books = Table.make("books", {
           id: c.integer().autoIncrement(),
           authorId: c
@@ -315,7 +322,7 @@ export const migrations = (h: Harness) => {
     test("adds a unique constraint, then enforces it", () =>
       Effect.gen(function* () {
         yield* m.apply(v1);
-        yield* seedV1;
+        yield* seedV1();
         const authors = Table.make("authors", {
           id: c.integer().autoIncrement(),
           name: c.text().unique(),
@@ -345,7 +352,7 @@ export const migrations = (h: Harness) => {
         });
         yield* m.apply(Database.make("lib", { counters: t2 }));
         yield* rawQuery(`INSERT INTO counters (id) VALUES (2)`);
-        const rows = yield* rawQuery<{ n: number }>(`SELECT n FROM counters ORDER BY id`);
+        const rows = yield* rawQuery<{ n: number | bigint }>(`SELECT n FROM counters ORDER BY id`);
         expect(rows.map((r) => Number(r.n))).toEqual([1, 2]);
       }));
 
@@ -355,20 +362,34 @@ export const migrations = (h: Harness) => {
           id: c.integer().autoIncrement(),
           hi: c.real().default(Infinity),
           lo: c.real().default(-Infinity),
-          ...(h.dialect.name === "postgres" ? { nan: c.real().default(NaN) } : {}),
         });
         const lib = Database.make("lib", { limits });
         yield* m.apply(lib);
         const db = yield* Client.make(lib);
         const [row] = yield* db.insert(limits).values({}).returning();
         expect(row).toMatchObject({ hi: Infinity, lo: -Infinity });
-        if (h.dialect.name === "postgres") expect(row).toHaveProperty("nan", NaN);
       }));
+
+    // SQLite stores NaN as NULL.
+    if (h.dialect.name === "postgres") {
+      test("NaN number defaults", () =>
+        Effect.gen(function* () {
+          const nans = Table.make("nans", {
+            id: c.integer().autoIncrement(),
+            nan: c.real().default(NaN),
+          });
+          const lib = Database.make("lib", { nans });
+          yield* m.apply(lib);
+          const db = yield* Client.make(lib);
+          const [row] = yield* db.insert(nans).values({}).returning();
+          expect(row).toMatchObject({ nan: NaN });
+        }));
+    }
 
     test("adds a foreign key to an existing table", () =>
       Effect.gen(function* () {
         yield* m.apply(v1);
-        yield* seedV1;
+        yield* seedV1();
         const books = Table.make("books", {
           id: c.integer().autoIncrement(),
           authorId: c
@@ -400,11 +421,6 @@ export const migrations = (h: Harness) => {
           Constraint.primaryKey({ columns: [t.id, t.version] }),
           Constraint.check("versions_words_check", gte(t.words, 0)),
         ]);
-        const linkColumns = () => ({
-          versionId: c.integer().named("version_id"),
-          version: c.integer(),
-          url: c.text(),
-        });
         const links1 = Table.make("links", linkColumns(), (t) => [
           Constraint.unique().on(t.versionId, t.url),
           Constraint.foreignKey({
@@ -419,17 +435,20 @@ export const migrations = (h: Harness) => {
         yield* rawQuery(
           `INSERT INTO links (version_id, version, url) VALUES (1, 1, 'a'), (2, 1, 'b')`,
         );
-        for (const bad of [
-          `INSERT INTO versions (id, version) VALUES (1, 1)`,
-          `INSERT INTO versions (id, version, words) VALUES (3, 1, -1)`,
-          `INSERT INTO links (version_id, version, url) VALUES (1, 1, 'a')`,
-          `INSERT INTO links (version_id, version, url) VALUES (1, 7, 'c')`,
-        ]) {
-          expect((yield* failure(rawQuery(bad)))._tag).toBe("SqlError");
-        }
+        const rejected = yield* Effect.forEach(
+          [
+            `INSERT INTO versions (id, version) VALUES (1, 1)`,
+            `INSERT INTO versions (id, version, words) VALUES (3, 1, -1)`,
+            `INSERT INTO links (version_id, version, url) VALUES (1, 1, 'a')`,
+            `INSERT INTO links (version_id, version, url) VALUES (1, 7, 'c')`,
+          ],
+          (bad) => Effect.map(failure(rawQuery(bad)), (e) => e._tag),
+          { concurrency: 1 },
+        );
+        expect(rejected).toEqual(["SqlError", "SqlError", "SqlError", "SqlError"]);
         yield* rawQuery(`UPDATE versions SET version = 2 WHERE id = 1`);
         yield* rawQuery(`DELETE FROM versions WHERE id = 2`);
-        const rows = yield* rawQuery<{ version: number; url: string }>(
+        const rows = yield* rawQuery<{ version: number | bigint; url: string }>(
           `SELECT version, url FROM links ORDER BY url`,
         );
         expect(rows.map((r) => [Number(r.version), r.url])).toEqual([[2, "a"]]);
@@ -451,12 +470,12 @@ export const migrations = (h: Harness) => {
         yield* m.apply(v2);
         expect((yield* m.plan(v2)).changes).toEqual([]);
         yield* rawQuery(`INSERT INTO links (version_id, version, url) VALUES (1, 2, 'a')`);
-        for (const bad of [
-          `INSERT INTO versions (id, version) VALUES (5, 1)`,
-          `DELETE FROM versions WHERE id = 1`,
-        ]) {
-          expect((yield* failure(rawQuery(bad)))._tag).toBe("SqlError");
-        }
+        const rejected2 = yield* Effect.forEach(
+          [`INSERT INTO versions (id, version) VALUES (5, 1)`, `DELETE FROM versions WHERE id = 1`],
+          (bad) => Effect.map(failure(rawQuery(bad)), (e) => e._tag),
+          { concurrency: 1 },
+        );
+        expect(rejected2).toEqual(["SqlError", "SqlError"]);
       }));
 
     test("creates views after their tables and recreates them when the tables change", () =>
@@ -469,7 +488,7 @@ export const migrations = (h: Harness) => {
         );
         // Declared before its tables.
         yield* m.apply(Database.make("lib", { titles: titles1, authors: authors1, books: books1 }));
-        yield* seedV1;
+        yield* seedV1();
         expect(yield* relations).toEqual(["authors", "book_titles", "books"]);
 
         // Change the type of a column the view reads.
@@ -493,8 +512,8 @@ export const migrations = (h: Harness) => {
         const db = yield* Client.make(v2);
         const rows = yield* db.select().from(titles2).orderBy(titles2.title);
         expect(rows).toEqual([
-          { title: "Mort", author: "Pratchett", pages: null },
-          { title: "The Dispossessed", author: "Le Guin", pages: "387" },
+          { title: "Mort", author: "Pratchett", pages: Option.none() },
+          { title: "The Dispossessed", author: "Le Guin", pages: Option.some("387") },
         ]);
       }));
 
@@ -521,7 +540,7 @@ export const migrations = (h: Harness) => {
       Effect.gen(function* () {
         const i1 = Index.make("books_idx", books1, [books1.title]);
         yield* m.apply(Database.make("lib", { authors: authors1, books: books1, i1 }));
-        yield* seedV1;
+        yield* seedV1();
         const i2 = Index.make("books_idx", books1, [books1.title], { unique: true });
         const plan = yield* m.apply(Database.make("lib", { authors: authors1, books: books1, i2 }));
         expect(plan.statements.join("\n")).toMatch(/CREATE UNIQUE INDEX "books_idx"/);
@@ -586,7 +605,7 @@ export const migrations = (h: Harness) => {
         });
         yield* m.apply(Database.make("lib", { seq }));
         const rows = yield* rawQuery<{ n: unknown }>(`SELECT n FROM ten`);
-        expect(Schema.decodeUnknownSync(Schema.Number)(Number(rows[0]!.n))).toBe(10);
+        expect(Schema.decodeUnknownSync(Schema.Finite)(Number(Arr.getUnsafe(rows, 0).n))).toBe(10);
       }));
 
     test("an effect/sql Migrator loader as a version step, recorded in its table", () =>
@@ -595,11 +614,11 @@ export const migrations = (h: Harness) => {
         const migration = (name: string) =>
           Effect.gen(function* () {
             ran.push(name);
-            const sql = yield* SqlClient.SqlClient;
-            yield* sql.unsafe(`UPDATE books SET pages = 0 WHERE pages IS NULL`);
+            const client = yield* SqlClient.SqlClient;
+            yield* client.unsafe(`UPDATE books SET pages = 0 WHERE pages IS NULL`);
           });
         yield* m.apply(v1);
-        yield* seedV1;
+        yield* seedV1();
         // Pretend effect/sql's migrator already ran migration 1.
         yield* EffectMigrator.make({})({
           loader: EffectMigrator.fromRecord({ "1_first": migration("first") }),
@@ -636,7 +655,7 @@ export const migrations = (h: Harness) => {
         expect(pages.map((r) => Number(r.pages))).toEqual([387, 0]);
       }));
 
-    if (h.name === "postgres") {
+    describe.runIf(h.name === "postgres")("on Postgres", () => {
       test('lock: "fail" gives a LockedError while another migration holds the lock', () =>
         Effect.gen(function* () {
           const other = yield* h.connect;
@@ -660,6 +679,6 @@ export const migrations = (h: Harness) => {
           yield* m.apply(v1, { lock: "fail" });
           expect(yield* relations).toEqual(["authors", "books"]);
         }));
-    }
+    });
   });
 };

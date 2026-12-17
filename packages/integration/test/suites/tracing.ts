@@ -4,12 +4,14 @@
  * (operation, collection, declared database). The driver's statement span is
  * its child and carries `db.system.name` and `db.query.text`.
  */
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Tracer from "effect/Tracer";
 import { describe, expect } from "vite-plus/test";
 import { Client, eq } from "@thomasfosterau/effect-orm";
 import type { Harness } from "../harness.ts";
 import { fixture } from "../schema.ts";
+import * as R from "effect/Record";
 
 interface Recorded {
   readonly name: string;
@@ -33,18 +35,18 @@ const recording = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     return { result, spans };
   });
 
-const attributes = (span: Tracer.Span) => Object.fromEntries(span.attributes);
+const attributes = (span: Tracer.Span) => R.fromEntries(span.attributes);
 
 /** The query span named `name`, and the driver span below it. */
 const querySpan = (spans: ReadonlyArray<Recorded>, name: string) => {
   const found = spans.filter((s) => s.name === name);
   expect(found.map((s) => s.name)).toEqual([name]);
-  const span = found[0]!.span;
+  const span = Arr.getUnsafe(found, 0).span;
   const children = spans.filter(
     (s) => s.span.parent._tag === "Some" && s.span.parent.value === span,
   );
   expect(children).toHaveLength(1);
-  return { span: attributes(span), driver: attributes(children[0]!.span) };
+  return { span: attributes(span), driver: attributes(Arr.getUnsafe(children, 0).span) };
 };
 
 export const tracing = (h: Harness) => {
@@ -97,14 +99,15 @@ export const tracing = (h: Harness) => {
         );
         const names = spans.map((x) => x.name).filter((n) => /^[A-Z]+ users$/.test(n));
         expect(names).toEqual(["INSERT users", "INSERT users", "UPDATE users", "DELETE users"]);
-        for (const { name, span } of spans.filter((x) => names.includes(x.name))) {
-          const operation = name.split(" ")[0];
-          expect(attributes(span)).toEqual({
-            "db.operation.name": operation,
+        expect(
+          spans.filter((x) => names.includes(x.name)).map(({ span }) => attributes(span)),
+        ).toEqual(
+          names.map((name) => ({
+            "db.operation.name": name.split(" ")[0],
             "db.collection.name": "users",
             "effect_orm.database": "app",
-          });
-        }
+          })),
+        );
         const { driver } = querySpan(spans, "UPDATE users");
         expect(driver["db.system.name"]).toBe(system);
       }),

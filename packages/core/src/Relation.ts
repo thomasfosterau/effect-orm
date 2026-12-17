@@ -44,13 +44,13 @@ import * as Schema from "effect/Schema";
 import type { QueryError } from "./Connection.ts";
 import type * as Database from "./Database.ts";
 import {
-  type AnyCodec,
   type AnyExpr,
   eq,
   type Expr,
   inArray,
   make as makeExpr,
   type Node,
+  type OrNullable,
   type OrderTerm,
   type Predicate,
   raw,
@@ -62,6 +62,10 @@ import * as Json from "./Json.ts";
 import * as Query from "./Query.ts";
 import * as Resolver from "./Resolver.ts";
 import * as Table from "./Table.ts";
+import { defined } from "./internal/defined.ts";
+import * as P from "effect/Predicate";
+import * as R from "effect/Record";
+import * as Order from "effect/Order";
 
 export const TypeId: unique symbol = Symbol.for("effect-orm/Relation");
 export type TypeId = typeof TypeId;
@@ -80,15 +84,15 @@ export type Cardinality = "one" | "optional" | "many";
  * of each related row, nested relations included.
  */
 export interface Relation<
-  out Source extends Table.AnyTable,
+  out SourceTable extends Table.AnyTable,
   out Target extends Table.AnyTable,
-  out Row,
+  out RowType,
   out Card extends Cardinality,
 > {
   readonly [TypeId]: {
-    readonly _Source: Source;
+    readonly _Source: SourceTable;
     readonly _Target: Target;
-    readonly _Row: Row;
+    readonly _Row: RowType;
     readonly _Card: Card;
   };
   readonly cardinality: Card;
@@ -117,7 +121,9 @@ export interface Relation<
    *
    *     Relation.many(posts.authorId).with({ comments: Relation.many(comments.postId) })
    */
-  with<const S extends Spec>(spec: S): Relation<Source, Target, Simplify<Row & Loaded<S>>, Card>;
+  with<const S extends Spec>(
+    spec: S,
+  ): Relation<SourceTable, Target, Simplify<RowType & Loaded<S>>, Card>;
 }
 
 export type AnyRelation = Relation<any, any, any, Cardinality>;
@@ -127,12 +133,12 @@ export type Spec = { readonly [name: string]: AnyRelation };
 
 /** What a relation adds to each parent row. */
 export type Value<R> =
-  R extends Relation<any, any, infer Row, infer Card>
+  R extends Relation<any, any, infer RowType, infer Card>
     ? Card extends "many"
-      ? ReadonlyArray<Row>
+      ? ReadonlyArray<RowType>
       : Card extends "optional"
-        ? Row | null
-        : Row
+        ? Option.Option<RowType>
+        : RowType
     : never;
 
 /** What a spec adds to each parent row. */
@@ -186,7 +192,7 @@ const make = (fields: {
   readonly target: Table.AnyTable;
   readonly targetKey: Table.AnyColumn;
   readonly junction?: AnyRelation["junction"];
-  readonly orderBy?: AnyRelation["orderBy"] | undefined;
+  readonly orderBy?: AnyRelation["orderBy"];
   readonly nested?: Spec;
 }): AnyRelation => {
   const self: AnyRelation = {
@@ -256,14 +262,16 @@ export const many: {
   options?: ManyOptions<any> & { readonly from?: Table.AnyTable },
 ): any => {
   const sourceKey = referencedBy(foreignKey);
-  return make({
-    cardinality: "many",
-    source: options?.from ?? ownerOf(sourceKey, `the column "${foreignKey.name}" references`),
-    sourceKey,
-    target: ownerOf(foreignKey, `"${foreignKey.table}"."${foreignKey.name}"`),
-    targetKey: foreignKey,
-    orderBy: options?.orderBy,
-  });
+  return make(
+    defined<Parameters<typeof make>[0]>({
+      cardinality: "many",
+      source: options?.from ?? ownerOf(sourceKey, `the column "${foreignKey.name}" references`),
+      sourceKey,
+      target: ownerOf(foreignKey, `"${foreignKey.table}"."${foreignKey.name}"`),
+      targetKey: foreignKey,
+      orderBy: options?.orderBy,
+    }),
+  );
 };
 
 type SameTable<A, B> = [Table.Name<Table.Of<A>>] extends [Table.Name<Table.Of<B>>]
@@ -296,15 +304,17 @@ export const through = <From extends FkColumn, To extends FkColumn>(
   }
   const sourceKey = referencedBy(f);
   const targetKey = referencedBy(t);
-  return make({
-    cardinality: "many",
-    source: ownerOf(sourceKey, `the column "${f.name}" references`),
-    sourceKey,
-    target: ownerOf(targetKey, `the column "${t.name}" references`),
-    targetKey,
-    junction: { table: junction, sourceKey: f, targetKey: t },
-    orderBy: options?.orderBy,
-  }) as any;
+  return make(
+    defined<Parameters<typeof make>[0]>({
+      cardinality: "many",
+      source: ownerOf(sourceKey, `the column "${f.name}" references`),
+      sourceKey,
+      target: ownerOf(targetKey, `the column "${t.name}" references`),
+      targetKey,
+      junction: { table: junction, sourceKey: f, targetKey: t },
+      orderBy: options?.orderBy,
+    }),
+  ) as any;
 };
 
 // ---------------------------------------------------------------------------
@@ -322,12 +332,12 @@ export const on: {
   <C extends FkColumn>(
     foreignKey: C & NoInfer<ForeignKey<C, "on", "to">>,
   ): Expr<
-    Nullable<C> extends true ? boolean | null : boolean,
+    Nullable<C> extends true ? Option.Option<boolean> : boolean,
     C["table"] | (Referenced<C> extends { readonly table: infer N extends string } ? N : never)
   >;
   <S extends Table.AnyTable, T extends Table.AnyTable>(
     relation: Relation<S, T, any, "one" | "optional" | "many">,
-  ): Expr<boolean | null, Table.Name<S> | Table.Name<T>>;
+  ): Expr<OrNullable<boolean>, Table.Name<S> | Table.Name<T>>;
 } = (arg: Table.AnyColumn | AnyRelation): any => {
   if (isRelation(arg)) {
     if (arg.junction !== undefined) {
@@ -340,8 +350,7 @@ export const on: {
   return eq(arg as Expr<any, string>, referencedBy(arg) as Expr<any, string>);
 };
 
-export const isRelation = (u: unknown): u is AnyRelation =>
-  typeof u === "object" && u !== null && TypeId in u;
+export const isRelation = (u: unknown): u is AnyRelation => P.isObjectOrArray(u) && TypeId in u;
 
 // ---------------------------------------------------------------------------
 // Loading
@@ -389,11 +398,11 @@ const unbounded = { concurrency: "unbounded" } as const;
  * once and reused keeps its resolvers; one built inline gets fresh ones.
  */
 const resolvers = new WeakMap<AnyRelation, WeakMap<object, unknown>>();
-const cached = <A>(relation: AnyRelation, db: object, make: () => A): A => {
+const cached = <A>(relation: AnyRelation, db: object, build: () => A): A => {
   let byDb = resolvers.get(relation);
   if (byDb === undefined) resolvers.set(relation, (byDb = new WeakMap()));
   let found = byDb.get(db) as A | undefined;
-  if (found === undefined) byDb.set(db, (found = make()));
+  if (found === undefined) byDb.set(db, (found = build()));
   return found;
 };
 
@@ -403,7 +412,7 @@ const loadOne = (
   parents: ReadonlyArray<Row>,
   relation: AnyRelation,
 ): Effect.Effect<ReadonlyArray<unknown>, QueryError> => {
-  const keyOf = (row: Row) => row[relation.sourceKey.key];
+  const keyOf = (row: Row) => keyValue(row[relation.sourceKey.key]);
   const options = { orderBy: relation.orderBy };
   let values: Effect.Effect<ReadonlyArray<unknown>, QueryError>;
   if (relation.junction !== undefined) {
@@ -416,9 +425,7 @@ const loadOne = (
       parents,
       (row) => {
         const key = keyOf(row);
-        return key === null || key === undefined
-          ? Effect.succeed([])
-          : (lookup.execute(key as never) as Effect.Effect<ReadonlyArray<unknown>, QueryError>);
+        return key === undefined ? Effect.succeed([]) : lookup.execute(key);
       },
       unbounded,
     );
@@ -430,31 +437,44 @@ const loadOne = (
       parents,
       (row) => {
         const key = keyOf(row);
-        return key === null || key === undefined
-          ? Effect.succeed(null)
+        return key === undefined
+          ? Effect.succeed(Option.none())
           : lookup
               .executeOption(key as never)
-              .pipe(Effect.map((o) => (Option.isSome(o) ? o.value : null)));
+              .pipe(
+                Effect.map((o) =>
+                  relation.cardinality === "optional" ? o : Option.getOrUndefined(o),
+                ),
+              );
       },
       unbounded,
     );
   }
-  if (Object.keys(relation.nested).length === 0) return values;
+  if (Arr.isReadonlyArrayEmpty(R.keys(relation.nested))) return values;
   // One more round per nested relation, over every related row at once.
   return Effect.flatMap(values, (vs) => {
     const flat: Array<Row> = [];
     for (const v of vs) {
       if (Array.isArray(v)) flat.push(...v);
-      else if (v !== null) flat.push(v as Row);
+      else if (Option.isOption(v)) flat.push(...Option.toArray(v as Option.Option<Row>));
+      else flat.push(v as Row);
     }
     return Effect.map(loadRows(db, flat, relation.nested), (loaded) => {
       let i = 0;
       return vs.map((v) =>
-        Array.isArray(v) ? v.map(() => loaded[i++]) : v === null ? null : loaded[i++],
+        Array.isArray(v)
+          ? v.map(() => loaded[i++])
+          : Option.isOption(v)
+            ? Option.map(v, () => loaded[i++])
+            : loaded[i++],
       );
     });
   });
 };
+
+/** A key column's value, or `undefined` when it is NULL (`Option.none()`). */
+const keyValue = (key: unknown): unknown =>
+  Option.isOption(key) ? Option.getOrUndefined(key) : key;
 
 /**
  * `through`: look every parent's links up (one batched query on the
@@ -474,10 +494,8 @@ const loadThrough = (
     const perParent = yield* Effect.forEach(
       parents,
       (row) => {
-        const key = row[relation.sourceKey.key];
-        return key === null || key === undefined
-          ? Effect.succeed([] as ReadonlyArray<Row>)
-          : (links.execute(key as never) as Effect.Effect<ReadonlyArray<Row>, QueryError>);
+        const key = keyValue(row[relation.sourceKey.key]);
+        return key === undefined ? Effect.succeed([] as ReadonlyArray<Row>) : links.execute(key);
       },
       unbounded,
     );
@@ -485,11 +503,11 @@ const loadThrough = (
       ...new Set(
         perParent
           .flat()
-          .map((l) => l[j.targetKey.key])
-          .filter((k) => k != null),
+          .map((l) => keyValue(l[j.targetKey.key]))
+          .filter((k) => k !== undefined),
       ),
     ];
-    if (keys.length === 0) return parents.map(() => []);
+    if (Arr.isReadonlyArrayEmpty(keys)) return parents.map(() => []);
     const where = (predicate: Predicate<string>) =>
       db
         .select()
@@ -499,7 +517,7 @@ const loadThrough = (
     // Keys that need more than one statement (see `keyPredicates`) keep the
     // relation's order within each statement only.
     const rows = Arr.flatten(
-      (yield* Effect.forEach(
+      yield* Effect.forEach(
         keyPredicates(
           relation.targetKey as AnyExpr,
           keys,
@@ -507,16 +525,15 @@ const loadThrough = (
             where(inArray(relation.targetKey as any, [keys[0]] as any)).toSQL().params.length - 1,
         ),
         (predicate) => where(predicate).asEffect(),
-      )) as ReadonlyArray<ReadonlyArray<Row>>,
+      ),
     );
     const rank = new Map<unknown, number>();
     rows.forEach((r, i) => rank.set(r[relation.targetKey.key], i));
     return perParent.map((ls) =>
-      ls
-        .map((l) => l[j.targetKey.key])
-        .filter((k) => rank.has(k))
-        .sort((a, b) => rank.get(a)! - rank.get(b)!)
-        .map((k) => rows[rank.get(k)!]),
+      Arr.sort(
+        ls.map((l) => l[j.targetKey.key]).filter((k) => rank.has(k)),
+        Order.mapInput(Order.Number, (k: unknown) => rank.get(k) ?? 0),
+      ).map((k) => rows[rank.get(k)!]),
     );
   });
 };
@@ -526,14 +543,15 @@ const loadRows = (
   rows: ReadonlyArray<Row>,
   spec: Spec,
 ): Effect.Effect<ReadonlyArray<Row>, QueryError> => {
-  const names = Object.keys(spec);
-  if (rows.length === 0 || names.length === 0) return Effect.succeed(rows);
+  const names = R.keys(spec);
+  if (Arr.isReadonlyArrayEmpty(rows) || Arr.isReadonlyArrayEmpty(names))
+    return Effect.succeed(rows);
   return Effect.map(
     Effect.forEach(names, (name) => loadOne(db, rows, spec[name]!), unbounded),
     (columns) =>
       rows.map((row, i) => {
         const out: Row = { ...row };
-        names.forEach((name, n) => (out[name] = columns[n]![i]));
+        names.forEach((name, n) => (out[name] = Arr.getUnsafe(columns, n)[i]));
         return out;
       }),
   );
@@ -611,12 +629,10 @@ const retarget = (node: Node, from: string, to: string): Node => {
     case "Column":
       return node.table === from ? { ...node, table: to } : node;
     case "Raw":
-      return raw(...node.parts.map((p) => (typeof p === "string" ? p : retarget(p, from, to))));
+      return raw(...node.parts.map((p) => (P.isString(p) ? p : retarget(p, from, to))));
     case "Variant":
       return variant(
-        Object.fromEntries(
-          Object.entries(node.variants).map(([k, v]) => [k, retarget(v, from, to)]),
-        ),
+        R.fromEntries(R.toEntries(node.variants).map(([k, v]) => [k, retarget(v, from, to)])),
       );
     default:
       return node;
@@ -629,8 +645,7 @@ const retargetExpr = <E extends AnyExpr>(expr: E, from: string, to: string): E =
   selectNode: expr.selectNode && retarget(expr.selectNode, from, to),
 });
 
-const isOrderTerm = (u: unknown): u is OrderTerm<any> =>
-  typeof u === "object" && u !== null && (u as OrderTerm<any>)._tag === "OrderTerm";
+const isOrderTerm = (u: unknown): u is OrderTerm<any> => P.isTagged(u, "OrderTerm");
 
 /** The column of `aliased` declared under `column`'s key. */
 const aliasedColumn = (aliased: Table.AnyTable, column: Table.AnyColumn): AnyExpr =>
@@ -645,7 +660,7 @@ const jsonOf = (relation: AnyRelation, outer: string, depth: number): AnyExpr =>
   const target = Table.alias(relation.target, name);
   const targetName = Table.meta(relation.target).name;
   const fields: Record<string, AnyExpr> = { ...(Table.getColumns(target) as any) };
-  for (const [key, nested] of Object.entries(relation.nested)) {
+  for (const [key, nested] of R.toEntries(relation.nested)) {
     fields[key] = jsonOf(nested, name, depth + 1);
   }
   const object = Json.object(fields);
@@ -686,7 +701,7 @@ const jsonOf = (relation: AnyRelation, outer: string, depth: number): AnyExpr =>
   const node = scalar(query).node;
   const document = object.json.schema;
   return relation.cardinality === "many"
-    ? Json.make(node, "jsonb", Schema.Array(document) as unknown as AnyCodec, false, false)
+    ? Json.make(node, "jsonb", Schema.Array(document), false, false)
     : Json.make(node, "jsonb", document, relation.cardinality === "optional", false);
 };
 

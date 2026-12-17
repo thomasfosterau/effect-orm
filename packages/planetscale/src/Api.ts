@@ -21,6 +21,11 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
+import * as Arr from "effect/Array";
+import * as R from "effect/Record";
+import * as P from "effect/Predicate";
+import * as Option from "effect/Option";
 
 /** A PlanetScale API call failed. */
 export class PlanetScaleError extends Data.TaggedError("PlanetScaleError")<{
@@ -40,9 +45,9 @@ export interface ApiOptions {
   /** A service token. Sent as `Bearer <token>`, or `<id>:<token>` when `tokenId` is set. */
   readonly token: Redacted.Redacted<string>;
   /** The id of a service token made before bearer tokens. */
-  readonly tokenId?: string | undefined;
+  readonly tokenId?: string;
   /** Defaults to `https://api.planetscale.com/v1`. */
-  readonly baseUrl?: string | undefined;
+  readonly baseUrl?: string;
 }
 
 export interface ApiShape {
@@ -86,10 +91,10 @@ export const make = (options: ApiOptions): Effect.Effect<ApiShape, never, HttpCl
         HttpClientRequest.setHeader("authorization", authorization()),
         HttpClientRequest.acceptJson,
       );
-      const query = Object.entries(opts.query ?? {}).filter(
+      const query = R.toEntries(opts.query ?? {}).filter(
         (e): e is [string, string] => e[1] !== undefined,
       );
-      if (query.length > 0) req = HttpClientRequest.setUrlParams(req, query);
+      if (Arr.isReadonlyArrayNonEmpty(query)) req = HttpClientRequest.setUrlParams(req, query);
       if (opts.body !== undefined) req = HttpClientRequest.bodyJsonUnsafe(req, opts.body);
       return http.execute(req).pipe(
         Effect.mapError((cause) =>
@@ -110,9 +115,9 @@ export const make = (options: ApiOptions): Effect.Effect<ApiShape, never, HttpCl
                   });
             if (response.status >= 200 && response.status < 300) return json;
             const body = Schema.decodeUnknownOption(ErrorBody)(json);
-            const code = body._tag === "Some" ? body.value.code : undefined;
+            const code = Option.isSome(body) ? body.value.code : undefined;
             const message =
-              body._tag === "Some" && body.value.message !== undefined
+              Option.isSome(body) && body.value.message !== undefined
                 ? body.value.message
                 : `HTTP ${response.status}`;
             return yield* Effect.fail(fail(response.status, code, message));
@@ -138,11 +143,13 @@ export const layerConfig: Layer.Layer<Api, Config.ConfigError, HttpClient.HttpCl
       const organization = yield* Config.String("PLANETSCALE_ORGANIZATION");
       const token = yield* Config.Redacted("PLANETSCALE_SERVICE_TOKEN");
       const tokenId = yield* Config.option(Config.String("PLANETSCALE_SERVICE_TOKEN_ID"));
-      return yield* make({
-        organization,
-        token,
-        tokenId: tokenId._tag === "Some" ? tokenId.value : undefined,
-      });
+      return yield* make(
+        definedKeys({
+          organization,
+          token,
+          tokenId: Option.isSome(tokenId) ? tokenId.value : undefined,
+        }),
+      );
     }),
   );
 
@@ -174,7 +181,7 @@ export const BranchInfo = Schema.Struct({
   /** Whether the branch serves queries yet. */
   ready: Schema.Boolean,
   production: Schema.optional(Schema.Boolean),
-  state: Schema.optional(Schema.NullOr(Schema.String)),
+  state: Schema.OptionFromOptionalNullOr(Schema.String),
 });
 export type BranchInfo = typeof BranchInfo.Type;
 
@@ -188,9 +195,9 @@ export const RoleInfo = Schema.Struct({
   /** The role's name in Postgres, without the branch suffix. */
   base_username: Schema.String,
   /** Only returned when the role is created or reset. */
-  password: Schema.optional(Schema.NullOr(Schema.String)),
+  password: Schema.OptionFromOptionalNullOr(Schema.String),
   database_name: Schema.String,
-  expires_at: Schema.optional(Schema.NullOr(Schema.String)),
+  expires_at: Schema.OptionFromOptionalNullOr(Schema.String),
   inherited_roles: Schema.optional(Schema.Array(Schema.String)),
 });
 export type RoleInfo = typeof RoleInfo.Type;
@@ -272,7 +279,7 @@ export const waitForBranch = (database: string, branch: string, options: WaitOpt
         : Effect.fail(new BranchNotReadyError({ database, branch })),
     ),
     Effect.retry({
-      while: (e) => e._tag === "BranchNotReadyError",
+      while: (e) => P.isTagged(e, "BranchNotReadyError"),
       schedule: Schedule.spaced(options.interval ?? Duration.seconds(2)),
     }),
     Effect.timeoutOrElse({

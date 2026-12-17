@@ -6,8 +6,10 @@
  * skips (with a warning) when its extension isn't available, as on the CI
  * images, which ship only pgvector and PostGIS.
  */
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
-import { describe, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
 import { asc, Client, Constraint, Database, eq, Table } from "@thomasfosterau/effect-orm";
 import * as Index from "@thomasfosterau/effect-orm/TableIndex";
 import {
@@ -21,20 +23,25 @@ import {
   Table as PgTable,
   Wal2json,
 } from "@thomasfosterau/effect-orm-pg";
-import { type Harness, rawQuery, setup, test } from "../harness.ts";
+import { type Harness, plain, rawQuery, setup, test } from "../harness.ts";
+import * as Arr from "effect/Array";
 
 /** Whether `name` can be installed here; logs a warning when it can't. */
 const available = (name: string) =>
   Effect.gen(function* () {
     const rows = yield* rawQuery(`SELECT 1 FROM pg_available_extensions WHERE name = $1`, [name]);
-    if (rows.length === 0)
+    if (Arr.isReadonlyArrayEmpty(rows))
       yield* Effect.logWarning(`${name} is not installed on this server; skipping`);
-    return rows.length > 0;
+    return Arr.isReadonlyArrayNonEmpty(rows);
   });
 
+/** A `current_setting` row: NULL when the setting isn't defined. */
+const SettingRows = Schema.Array(Schema.Struct({ value: Schema.OptionFromNullOr(Schema.String) }));
+
 const setting = (name: string) =>
-  rawQuery<{ value: string | null }>(`SELECT current_setting($1, true) AS value`, [name]).pipe(
-    Effect.map((rows) => rows[0]?.value ?? null),
+  rawQuery(`SELECT current_setting($1, true) AS value`, [name]).pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(SettingRows)),
+    Effect.map((rows) => Option.flatMap(Arr.head(rows), (row) => row.value)),
   );
 
 export const postgresOpsExtensions = (h: Harness) => {
@@ -44,7 +51,8 @@ export const postgresOpsExtensions = (h: Harness) => {
         if (!(yield* available("pg_cron"))) return;
         // pg_cron runs in one database (cron.database_name) and must be preloaded.
         const [db] = yield* rawQuery<{ db: string }>(`SELECT current_database() AS db`);
-        if ((yield* setting("cron.database_name")) !== db!.db) {
+        assert.isDefined(db);
+        if (!Option.contains(yield* setting("cron.database_name"), db.db)) {
           yield* Effect.logWarning("pg_cron is not loaded for this database; skipping");
           return;
         }
@@ -57,7 +65,7 @@ export const postgresOpsExtensions = (h: Harness) => {
             PgCron.job(name, "0 3 * * *", "SELECT 1"),
           );
           yield* h.migrator.apply(v1);
-          let job = (yield* PgCron.jobs).find((j) => j.name === name);
+          let job = (yield* PgCron.jobs).find((j) => Option.contains(j.name, name));
           expect(job).toMatchObject({ schedule: "0 3 * * *", command: "SELECT 1", active: true });
 
           const v2 = Database.make(
@@ -66,11 +74,11 @@ export const postgresOpsExtensions = (h: Harness) => {
             PgCron.job(name, "30 seconds", "SELECT 2", { active: false }),
           );
           yield* h.migrator.apply(v2);
-          job = (yield* PgCron.jobs).find((j) => j.name === name);
+          job = (yield* PgCron.jobs).find((j) => Option.contains(j.name, name));
           expect(job).toMatchObject({ schedule: "30 seconds", command: "SELECT 2", active: false });
 
           yield* h.migrator.apply(Database.make("cron1", PgCron.extension));
-          expect((yield* PgCron.jobs).some((j) => j.name === name)).toBe(false);
+          expect((yield* PgCron.jobs).some((j) => Option.contains(j.name, name))).toBe(false);
         }).pipe(Effect.ensuring(cleanup));
       }),
     );
@@ -97,7 +105,7 @@ export const postgresOpsExtensions = (h: Harness) => {
         expect(withIndex.uses(byAuthor)).toBe(true);
         expect(withIndex.indexes).toContain("posts_author");
         expect(withIndex.cost).toBeLessThan(without.cost);
-        expect(withIndex.hypothetical[0]!.size).toBeGreaterThan(0);
+        expect(Arr.getUnsafe(withIndex.hypothetical, 0).size).toBeGreaterThan(0);
         // Nothing was built, and nothing is left behind.
         const left = yield* rawQuery(`SELECT * FROM hypopg_list_indexes`);
         expect(left).toEqual([]);
@@ -193,7 +201,7 @@ export const postgresOpsExtensions = (h: Harness) => {
 
     test(h, "wal2json: reads typed row changes from a slot", () =>
       Effect.gen(function* () {
-        if ((yield* setting("wal_level")) !== "logical") {
+        if (!Option.contains(yield* setting("wal_level"), "logical")) {
           yield* Effect.logWarning("wal_level is not logical; skipping wal2json");
           return;
         }
@@ -206,7 +214,7 @@ export const postgresOpsExtensions = (h: Harness) => {
         const slot = `effect_orm_${Date.now().toString(36)}`;
         const created = yield* Wal2json.createSlot(slot).pipe(
           Effect.as(true),
-          Effect.catch(() => Effect.succeed(false)),
+          Effect.orElseSucceed(() => false),
         );
         if (!created) {
           yield* Effect.logWarning("wal2json is not installed on this server; skipping");
@@ -219,7 +227,8 @@ export const postgresOpsExtensions = (h: Harness) => {
           expect(peeked.filter((c) => Wal2json.isFor(c, notes)).length).toBeGreaterThan(0);
           const changes = yield* Wal2json.changes(slot, { tables: [notes], transactions: false });
           expect(changes.map((c) => c.action)).toEqual(["I", "U"]);
-          const [insert, update] = changes as [Wal2json.Insert, Wal2json.Update];
+          const [insert, update] = changes;
+          assert(insert?.action === "I" && update?.action === "U");
           expect(Wal2json.row(insert)).toEqual({ id: 1, body: "hello" });
           expect(Wal2json.row(update)).toEqual({ id: 1, body: "bye" });
           expect(insert.columns[0]).toEqual({ name: "id", type: "integer", value: 1 });
@@ -235,9 +244,11 @@ export const postgresOpsExtensions = (h: Harness) => {
         const [version] = yield* rawQuery<{ v: string }>(
           `SELECT default_version AS v FROM pg_available_extensions WHERE name = 'vector'`,
         );
-        const [major, minor] = version!.v.split(".").map(Number);
-        if (major === 0 && minor! < 7) {
-          yield* Effect.logWarning(`pgvector ${version!.v} has no halfvec or sparsevec; skipping`);
+        assert.isDefined(version);
+        const [major, minor] = version.v.split(".").map(Number);
+        assert.isDefined(minor);
+        if (major === 0 && minor < 7) {
+          yield* Effect.logWarning(`pgvector ${version.v} has no halfvec or sparsevec; skipping`);
           return;
         }
         const pgvector = Pgvector.extension.with({ schema: "public" });
@@ -255,7 +266,7 @@ export const postgresOpsExtensions = (h: Harness) => {
         const db = yield* Client.make(app);
         yield* db.insert(items).values([
           { id: 1, half: [1, 0, 0], sparse: { dimensions: 5, values: { 1: 1, 5: 2 } } },
-          { id: 2, half: [0, 1, 0], sparse: null },
+          { id: 2, half: [0, 1, 0], sparse: Option.none() },
           { id: 3, half: [0.9, 0.1, 0], sparse: { dimensions: 5, values: {} } },
         ]);
         const nearest = yield* Pgvector.withSearch(
@@ -266,7 +277,7 @@ export const postgresOpsExtensions = (h: Harness) => {
             .limit(2),
           { efSearch: 10 },
         );
-        expect(nearest).toEqual([
+        expect(plain(nearest)).toEqual([
           { id: 1, half: [1, 0, 0], sparse: { dimensions: 5, values: { 1: 1, 5: 2 } } },
           {
             id: 3,
@@ -280,7 +291,7 @@ export const postgresOpsExtensions = (h: Harness) => {
           .from(items)
           .where(eq(items.id, 1))
           .one();
-        expect(sparse.d).toBe(2);
+        expect(plain(sparse.d)).toBe(2);
       }),
     );
   });

@@ -20,6 +20,8 @@ import { pathToFileURL } from "node:url";
 import type * as Database from "./Database.ts";
 import * as MigrationFiles from "./MigrationFiles.ts";
 import * as Snapshot from "./Snapshot.ts";
+import { definedKeys } from "./internal/defined.ts";
+import * as Arr from "effect/Array";
 
 // ---------------------------------------------------------------------------
 // Config
@@ -98,7 +100,7 @@ export const loadConfig = Effect.fn("effect-orm.cli.loadConfig")(function* (
       out: path.resolve(dir, d.out ?? "./migrations"),
       snapshot: Snapshot.fromDatabase(d.database, d.dialect.renderer.dialect),
     }));
-  if (targets.length === 0) {
+  if (Arr.isReadonlyArrayEmpty(targets)) {
     return yield* fail(
       Option.isSome(only)
         ? `${file} declares no database named "${only.value}"`
@@ -124,7 +126,7 @@ const asUserError = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   );
 
 const list = (title: string, lines: ReadonlyArray<string>) =>
-  lines.length === 0
+  Arr.isReadonlyArrayEmpty(lines)
     ? Effect.void
     : Console.log([title, ...lines.map((l) => `  - ${l}`)].join("\n"));
 
@@ -151,13 +153,14 @@ const eachTarget = <E, R>(f: (target: Target) => Effect.Effect<void, E, R>) =>
     for (const target of yield* loadConfig(config, database)) yield* asUserError(f(target));
   });
 
-const fileOptions = (t: Target): MigrationFiles.GenerateOptions => ({
-  database: t.database.name,
-  dialect: t.dialect,
-  snapshot: t.snapshot,
-  out: t.out,
-  allowDestructive: t.allowDestructive,
-});
+const fileOptions = (t: Target): MigrationFiles.GenerateOptions =>
+  definedKeys({
+    database: t.database.name,
+    dialect: t.dialect,
+    snapshot: t.snapshot,
+    out: t.out,
+    allowDestructive: t.allowDestructive,
+  });
 
 const generate = Command.make(
   "generate",
@@ -243,7 +246,7 @@ const verify = Command.make("verify", {}, () =>
         ? Effect.gen(function* () {
             const result = yield* dialect.verify!(t.snapshot);
             yield* list("Not compared:", result.unchecked);
-            if (result.differences.length > 0) {
+            if (Arr.isReadonlyArrayNonEmpty(result.differences)) {
               return yield* fail(
                 `${t.database.name} differs from its declaration:\n${result.differences.map((d) => `  - ${d}`).join("\n")}`,
               );
@@ -266,7 +269,7 @@ const plan = Command.make("plan", {}, () =>
       Effect.gen(function* () {
         const p = yield* (yield* migrator(t)).plan(t.database);
         yield* Console.log(
-          p.statements.length === 0
+          Arr.isReadonlyArrayEmpty(p.statements)
             ? `${t.database.name}: up to date`
             : `${t.database.name}:\n${p.statements.map((s) => `${s};`).join("\n")}`,
         );
@@ -291,7 +294,7 @@ const apply = Command.make(
             allowDestructive: allowDestructive || t.allowDestructive === true,
           });
           yield* Console.log(
-            `${t.database.name}: ${p.statements.length === 0 ? "up to date" : `ran ${p.statements.length} statements`}`,
+            `${t.database.name}: ${Arr.isReadonlyArrayEmpty(p.statements) ? "up to date" : `ran ${p.statements.length} statements`}`,
           );
         }),
       ),

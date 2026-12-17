@@ -3,37 +3,41 @@
  * packages' versions): created by the migrator, and rows round-trip as the
  * schema's types, whatever each driver returns.
  */
+import * as Option from "effect/Option";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Model from "effect/schema/Model";
 import * as SqlModel from "effect/sql/SqlModel";
 import * as TestClock from "effect/testing/TestClock";
-import { describe, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
 import { Client, Column, Database, eq, Relation, Table } from "@thomasfosterau/effect-orm";
 import * as Pg from "@thomasfosterau/effect-orm-pg";
 import * as Sqlite from "@thomasfosterau/effect-orm-sqlite";
 import { type Env, type Harness, rawQuery, test as registerTest } from "../harness.ts";
+import * as R from "effect/Record";
 
 class Member extends Schema.Class<Member>("Member")({
   id: Schema.Int,
   email: Schema.String.check(Schema.isMaxLength(320)),
-  bio: Schema.NullOr(Schema.String),
+  bio: Schema.OptionFromNullOr(Schema.String),
   admin: Schema.Boolean,
   role: Schema.Literals(["member", "owner"]),
-  score: Schema.Number,
+  score: Schema.Finite,
   visits: Schema.BigInt,
   joinedAt: Schema.DateTimeUtc,
   // stored as text, read as a DateTime: the field's encoded side is stored
-  seenAt: Schema.NullOr(Schema.DateTimeUtcFromString),
+  seenAt: Schema.OptionFromNullOr(Schema.DateTimeUtcFromString),
 }) {}
+
+const Meta = Schema.Struct({ pinned: Schema.Boolean, at: Schema.DateTimeUtc });
 
 const Note = Schema.Struct({
   id: Schema.Int,
   memberId: Schema.Int,
   body: Schema.String,
   tags: Schema.Array(Schema.String),
-  meta: Schema.NullOr(Schema.Struct({ pinned: Schema.Boolean, at: Schema.DateTimeUtc })),
+  meta: Schema.OptionFromNullOr(Meta),
 });
 
 const at = DateTime.makeUnsafe("2026-12-12T01:02:03.456Z");
@@ -50,7 +54,7 @@ export const fromSchema = (h: Harness) => {
     id: (c) => c.primaryKey().autoIncrement(),
     memberId: (c) => c.references(() => members.id, { onDelete: "cascade" }),
     tags: h.columns.json(Note.fields.tags),
-    meta: h.columns.json(Schema.toCodecJson(Note.fields.meta.members[0])).nullable(),
+    meta: h.columns.json(Schema.toCodecJson(Meta)).nullable(),
   });
   const notesOf = Relation.many(notes.memberId);
 
@@ -70,20 +74,20 @@ export const fromSchema = (h: Harness) => {
 
   const ada = {
     email: "ada@example.com",
-    bio: null,
+    bio: Option.none<string>(),
     admin: true,
     role: "owner",
     score: 1.5,
     visits: 42n,
     joinedAt: at,
-    seenAt: at,
+    seenAt: Option.some(at),
   } as const;
 
   describe("tables from schemas", () => {
     test("infers SQL types from the schema", () =>
       Effect.sync(() => {
-        const types = Object.fromEntries(
-          Object.entries(Table.getColumns(members)).map(([k, c]) => [k, c.config.sqlType]),
+        const types = R.fromEntries(
+          R.toEntries(Table.getColumns(members)).map(([k, c]) => [k, c.config.sqlType]),
         );
         expect(types).toEqual({
           id: "integer",
@@ -104,9 +108,10 @@ export const fromSchema = (h: Harness) => {
         const [inserted] = yield* db.insert(members).values(ada).returning();
         expect(inserted?.id).toBe(1);
         const [row] = yield* db.select().from(members).where(eq(members.email, ada.email));
+        assert.isDefined(row);
         expect(row).toEqual({ id: 1, ...ada });
         // a row is the class's fields, so it makes an instance
-        expect(new Member(row!).admin).toBe(true);
+        expect(new Member(row).admin).toBe(true);
       }));
 
     test("overrides: JSON columns and a foreign key, loaded by a relation", (db) =>
@@ -114,12 +119,18 @@ export const fromSchema = (h: Harness) => {
         yield* db.insert(members).values(ada);
         yield* db.insert(notes).values([
           { memberId: 1, body: "a", tags: ["x", "y"], meta: { pinned: true, at } },
-          { memberId: 1, body: "b", tags: [], meta: null },
+          { memberId: 1, body: "b", tags: [], meta: Option.none() },
         ]);
         const rows = yield* db.select().from(notes).orderBy(notes.id);
         expect(rows).toEqual([
-          { id: 1, memberId: 1, body: "a", tags: ["x", "y"], meta: { pinned: true, at } },
-          { id: 2, memberId: 1, body: "b", tags: [], meta: null },
+          {
+            id: 1,
+            memberId: 1,
+            body: "a",
+            tags: ["x", "y"],
+            meta: Option.some({ pinned: true, at }),
+          },
+          { id: 2, memberId: 1, body: "b", tags: [], meta: Option.none() },
         ]);
         const [loaded] = yield* db
           .select()
@@ -149,9 +160,10 @@ export const fromSchema = (h: Harness) => {
         const before = yield* DateTime.now;
         yield* db.insert(articles).values({ title: "Hello", secret: "s" });
         const [row] = yield* db.select().from(articles);
+        assert.isDefined(row);
         expect(row?.id).toBe(1);
         expect(row?.ref).toMatch(/^[0-9a-f-]{36}$/);
-        expect(DateTime.isGreaterThanOrEqualTo(row!.createdAt, DateTime.removeTime(before))).toBe(
+        expect(DateTime.isGreaterThanOrEqualTo(row.createdAt, DateTime.removeTime(before))).toBe(
           true,
         );
         expect(Table.getColumns(articles).createdAt.config.sqlType).toBe("text");
@@ -194,7 +206,7 @@ export const fromSchema = (h: Harness) => {
 
     // SqlModel decodes with the model's own schemas, so a driver's bigint
     // integers (SafeIntegers) fail there; the table's columns decode them.
-    if (!h.safeIntegers)
+    describe.skipIf(h.safeIntegers)("without SafeIntegers", () => {
       registerTest(h, "the same class works with SqlModel.makeRepository", () =>
         Effect.gen(function* () {
           yield* h.migrator.apply(modelApp);
@@ -214,6 +226,7 @@ export const fromSchema = (h: Harness) => {
           expect(row).toEqual({ title: "Via SqlModel", ref: inserted.ref });
         }),
       );
+    });
   });
 
   describe("tables from schemas: annotations", () => {
@@ -221,7 +234,9 @@ export const fromSchema = (h: Harness) => {
       {
         profileId: Schema.Int,
         displayName: Schema.String.annotate({ sqlColumn: { name: "shown_as" } }),
-        homePage: Schema.NullOr(Schema.String.annotate({ sqlColumn: { type: "varchar(2048)" } })),
+        homePage: Schema.OptionFromNullOr(
+          Schema.String.annotate({ sqlColumn: { type: "varchar(2048)" } }),
+        ),
         lastSeenAt: Schema.DateTimeUtc,
       },
       { sqlTable: { naming: "snake_case" } },
@@ -234,10 +249,7 @@ export const fromSchema = (h: Harness) => {
 
     registerTest(h, "names and types columns from annotations", () =>
       Effect.gen(function* () {
-        const columns = Object.values(Table.getColumns(profiles)).map((c) => [
-          c.name,
-          c.config.sqlType,
-        ]);
+        const columns = R.values(Table.getColumns(profiles)).map((c) => [c.name, c.config.sqlType]);
         expect(columns).toEqual([
           ["profile_id", "integer"],
           ["shown_as", "text"],
@@ -246,7 +258,12 @@ export const fromSchema = (h: Harness) => {
         ]);
         yield* h.migrator.apply(annotatedApp);
         const db = yield* Client.make(annotatedApp);
-        const row = { profileId: 1, displayName: "Ada", homePage: null, lastSeenAt: at };
+        const row = {
+          profileId: 1,
+          displayName: "Ada",
+          homePage: Option.none<string>(),
+          lastSeenAt: at,
+        };
         yield* db.insert(profiles).values(row);
         expect(yield* db.select().from(profiles)).toEqual([row]);
         const raw = yield* rawQuery("SELECT profile_id, shown_as, home_page, seen FROM profiles");
@@ -255,83 +272,93 @@ export const fromSchema = (h: Harness) => {
     );
   });
 
-  if (h.dialect.name === "postgres")
-    describe("tables from schemas: Postgres types", () => {
-      const Upload = Schema.Struct({
-        id: Schema.String.check(Schema.isUUID()),
-        takenAt: Schema.Date,
-        data: Schema.Uint8Array,
-      });
-      const uploads = Pg.Table.fromSchema("uploads", Upload, { id: (c) => c.primaryKey() });
-      const docs = Pg.Table.fromSchema("docs", Note, { id: (c) => c.primaryKey() });
-      const pgApp = Database.make("app", { uploads, docs });
-
-      registerTest(h, "stores arrays and structs as jsonb", () =>
-        Effect.gen(function* () {
-          expect(Table.getColumns(docs).tags.config.sqlType).toBe("jsonb");
-          yield* h.migrator.apply(pgApp);
-          const db = yield* Client.make(pgApp);
-          const row = { id: 1, memberId: 1, body: "a", tags: ["x"], meta: { pinned: true, at } };
-          yield* db.insert(docs).values([row, { ...row, id: 2, meta: null }]);
-          expect(yield* db.select().from(docs).orderBy(docs.id)).toEqual([
-            row,
-            { ...row, id: 2, meta: null },
-          ]);
-        }),
-      );
-
-      registerTest(h, "stores UUIDs, Dates and bytes", () =>
-        Effect.gen(function* () {
-          expect(Object.values(Table.getColumns(uploads)).map((c) => c.config.sqlType)).toEqual([
-            "uuid",
-            "timestamptz",
-            "bytea",
-          ]);
-          yield* h.migrator.apply(pgApp);
-          const db = yield* Client.make(pgApp);
-          const row = {
-            id: "0b5e3f1c-4b5e-4c6a-9d7e-2f8a1b3c4d5e",
-            takenAt: new Date("2026-12-12T01:02:03.000Z"),
-            data: new Uint8Array([1, 2, 255]),
-          };
-          yield* db.insert(uploads).values(row);
-          const rows = yield* db.select().from(uploads);
-          expect(rows).toEqual([row]);
-        }),
-      );
+  describe.runIf(h.dialect.name === "postgres")("tables from schemas: Postgres types", () => {
+    const Upload = Schema.Struct({
+      id: Schema.String.check(Schema.isUUID()),
+      takenAt: Schema.Date,
+      data: Schema.Uint8Array,
     });
-  else
-    describe("tables from schemas: SQLite types", () => {
-      const Blob = Schema.Struct({ id: Schema.Int, data: Schema.Uint8Array });
-      const blobs = Sqlite.Table.fromSchema("blobs", Blob, { id: (c) => c.primaryKey() });
-      const docs = Sqlite.Table.fromSchema("docs", Note, { id: (c) => c.primaryKey() });
-      const liteApp = Database.make("app", { blobs, docs });
+    const uploads = Pg.Table.fromSchema("uploads", Upload, { id: (c) => c.primaryKey() });
+    const docs = Pg.Table.fromSchema("docs", Note, { id: (c) => c.primaryKey() });
+    const pgApp = Database.make("app", { uploads, docs });
 
-      registerTest(h, "stores arrays and structs as JSON text", () =>
-        Effect.gen(function* () {
-          expect(Table.getColumns(docs).tags.config.sqlType).toBe("TEXT");
-          yield* h.migrator.apply(liteApp);
-          const db = yield* Client.make(liteApp);
-          const row = { id: 1, memberId: 1, body: "a", tags: ["x"], meta: { pinned: true, at } };
-          yield* db.insert(docs).values([row, { ...row, id: 2, meta: null }]);
-          expect(yield* db.select().from(docs).orderBy(docs.id)).toEqual([
-            row,
-            { ...row, id: 2, meta: null },
-          ]);
-        }),
-      );
+    registerTest(h, "stores arrays and structs as jsonb", () =>
+      Effect.gen(function* () {
+        expect(Table.getColumns(docs).tags.config.sqlType).toBe("jsonb");
+        yield* h.migrator.apply(pgApp);
+        const db = yield* Client.make(pgApp);
+        const row = {
+          id: 1,
+          memberId: 1,
+          body: "a",
+          tags: ["x"],
+          meta: Option.some({ pinned: true, at }),
+        };
+        yield* db.insert(docs).values([row, { ...row, id: 2, meta: Option.none() }]);
+        expect(yield* db.select().from(docs).orderBy(docs.id)).toEqual([
+          row,
+          { ...row, id: 2, meta: Option.none() },
+        ]);
+      }),
+    );
 
-      registerTest(h, "stores bytes as a BLOB", () =>
-        Effect.gen(function* () {
-          expect(Table.getColumns(blobs).data.config.sqlType).toBe("BLOB");
-          yield* h.migrator.apply(liteApp);
-          const db = yield* Client.make(liteApp);
-          yield* db.insert(blobs).values({ id: 1, data: new Uint8Array([1, 2, 255]) });
-          const rows = yield* db.select().from(blobs);
-          expect(rows).toEqual([{ id: 1, data: new Uint8Array([1, 2, 255]) }]);
-        }),
-      );
-    });
+    registerTest(h, "stores UUIDs, Dates and bytes", () =>
+      Effect.gen(function* () {
+        expect(R.values(Table.getColumns(uploads)).map((c) => c.config.sqlType)).toEqual([
+          "uuid",
+          "timestamptz",
+          "bytea",
+        ]);
+        yield* h.migrator.apply(pgApp);
+        const db = yield* Client.make(pgApp);
+        const row = {
+          id: "0b5e3f1c-4b5e-4c6a-9d7e-2f8a1b3c4d5e",
+          takenAt: new Date("2026-12-12T01:02:03.000Z"),
+          data: new Uint8Array([1, 2, 255]),
+        };
+        yield* db.insert(uploads).values(row);
+        const rows = yield* db.select().from(uploads);
+        expect(rows).toEqual([row]);
+      }),
+    );
+  });
+  describe.skipIf(h.dialect.name === "postgres")("tables from schemas: SQLite types", () => {
+    const Blob = Schema.Struct({ id: Schema.Int, data: Schema.Uint8Array });
+    const blobs = Sqlite.Table.fromSchema("blobs", Blob, { id: (c) => c.primaryKey() });
+    const docs = Sqlite.Table.fromSchema("docs", Note, { id: (c) => c.primaryKey() });
+    const liteApp = Database.make("app", { blobs, docs });
+
+    registerTest(h, "stores arrays and structs as JSON text", () =>
+      Effect.gen(function* () {
+        expect(Table.getColumns(docs).tags.config.sqlType).toBe("TEXT");
+        yield* h.migrator.apply(liteApp);
+        const db = yield* Client.make(liteApp);
+        const row = {
+          id: 1,
+          memberId: 1,
+          body: "a",
+          tags: ["x"],
+          meta: Option.some({ pinned: true, at }),
+        };
+        yield* db.insert(docs).values([row, { ...row, id: 2, meta: Option.none() }]);
+        expect(yield* db.select().from(docs).orderBy(docs.id)).toEqual([
+          row,
+          { ...row, id: 2, meta: Option.none() },
+        ]);
+      }),
+    );
+
+    registerTest(h, "stores bytes as a BLOB", () =>
+      Effect.gen(function* () {
+        expect(Table.getColumns(blobs).data.config.sqlType).toBe("BLOB");
+        yield* h.migrator.apply(liteApp);
+        const db = yield* Client.make(liteApp);
+        yield* db.insert(blobs).values({ id: 1, data: new Uint8Array([1, 2, 255]) });
+        const rows = yield* db.select().from(blobs);
+        expect(rows).toEqual([{ id: 1, data: new Uint8Array([1, 2, 255]) }]);
+      }),
+    );
+  });
 
   describe("Column.fromSchema", () => {
     registerTest(h, "throws, naming the field, when there is no column", () =>

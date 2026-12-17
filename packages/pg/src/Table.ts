@@ -3,11 +3,16 @@
  * of Postgres: their queries accept Postgres's own syntax (see `Dialect`), whatever
  * their column types. Everything else is re-exported as it is.
  */
+import * as Option from "effect/Option";
 import type { AnyColumnBuilder } from "@thomasfosterau/effect-orm/Column";
 import { Compiler, postgres } from "@thomasfosterau/effect-orm/Dialect";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
 import * as Table from "@thomasfosterau/effect-orm/Table";
 import { schemaRule } from "./Column.ts";
+import * as Arr from "effect/Array";
+import * as R from "effect/Record";
+import { definedEntries } from "@thomasfosterau/effect-orm/internal/defined";
+import * as Order from "effect/Order";
 
 export * from "@thomasfosterau/effect-orm/Table";
 
@@ -83,7 +88,8 @@ export const partitionBy = <T extends Table.AnyTable>(
     Expr<unknown, Table.Scope<T>> | ((table: T) => Expr<unknown, Table.Scope<T>>)
   >,
 ): T => {
-  if (keys.length === 0) throw new Error(`Table ${Table.meta(table).sqlName}: no partition keys`);
+  if (Arr.isReadonlyArrayEmpty(keys))
+    throw new Error(`Table ${Table.meta(table).sqlName}: no partition keys`);
   const c = new Compiler(postgres, true);
   const partition: PartitionBy = {
     method: method.toUpperCase() as PartitionBy["method"],
@@ -97,7 +103,7 @@ export const partitionBy = <T extends Table.AnyTable>(
   return {
     ...table,
     [Table.TableTypeId]: { ...m, options: { ...m.options, partitionBy: partition } },
-  } as T;
+  };
 };
 
 /** How a table is partitioned, or `undefined`. */
@@ -124,14 +130,14 @@ export interface RowLevelSecurity {
  */
 export const rowLevelSecurity = <T extends Table.AnyTable>(
   table: T,
-  options?: { readonly force?: boolean | undefined },
+  options?: { readonly force?: boolean },
 ): T => {
   const m = Table.meta(table);
   const rls: RowLevelSecurity = { force: options?.force !== false };
   return {
     ...table,
     [Table.TableTypeId]: { ...m, options: { ...m.options, rowLevelSecurity: rls } },
-  } as T;
+  };
 };
 
 /**
@@ -165,8 +171,8 @@ const option = <A>(table: Table.AnyTable, key: string): A | undefined =>
  */
 export const unlogged = <T extends Table.AnyTable>(
   table: T & Postgresable<T>,
-  unlogged: boolean = true,
-): Of<T> => withOption(table, "unlogged", unlogged ? true : undefined);
+  enabled: boolean = true,
+): Of<T> => withOption(table, "unlogged", enabled ? true : undefined);
 
 /** Whether a table is unlogged (see `unlogged`). */
 export const isUnlogged = (table: Table.AnyTable): boolean =>
@@ -178,30 +184,30 @@ export const isUnlogged = (table: Table.AnyTable): boolean =>
  * `undefined` leaves a parameter out.
  */
 export interface StorageParameters {
-  readonly fillfactor?: number | undefined;
-  readonly toast_tuple_target?: number | undefined;
-  readonly parallel_workers?: number | undefined;
-  readonly autovacuum_enabled?: boolean | undefined;
-  readonly autovacuum_vacuum_threshold?: number | undefined;
-  readonly autovacuum_vacuum_scale_factor?: number | undefined;
-  readonly autovacuum_analyze_threshold?: number | undefined;
-  readonly autovacuum_analyze_scale_factor?: number | undefined;
-  readonly autovacuum_vacuum_insert_threshold?: number | undefined;
-  readonly autovacuum_vacuum_insert_scale_factor?: number | undefined;
-  readonly autovacuum_vacuum_cost_delay?: number | undefined;
-  readonly autovacuum_vacuum_cost_limit?: number | undefined;
-  readonly autovacuum_freeze_min_age?: number | undefined;
-  readonly autovacuum_freeze_max_age?: number | undefined;
-  readonly autovacuum_freeze_table_age?: number | undefined;
-  readonly log_autovacuum_min_duration?: number | undefined;
-  readonly user_catalog_table?: boolean | undefined;
-  readonly vacuum_index_cleanup?: "auto" | "on" | "off" | undefined;
-  readonly vacuum_truncate?: boolean | undefined;
-  readonly "toast.autovacuum_enabled"?: boolean | undefined;
-  readonly "toast.autovacuum_vacuum_threshold"?: number | undefined;
-  readonly "toast.autovacuum_vacuum_scale_factor"?: number | undefined;
-  readonly "toast.vacuum_index_cleanup"?: "auto" | "on" | "off" | undefined;
-  readonly "toast.vacuum_truncate"?: boolean | undefined;
+  readonly fillfactor?: number;
+  readonly toast_tuple_target?: number;
+  readonly parallel_workers?: number;
+  readonly autovacuum_enabled?: boolean;
+  readonly autovacuum_vacuum_threshold?: number;
+  readonly autovacuum_vacuum_scale_factor?: number;
+  readonly autovacuum_analyze_threshold?: number;
+  readonly autovacuum_analyze_scale_factor?: number;
+  readonly autovacuum_vacuum_insert_threshold?: number;
+  readonly autovacuum_vacuum_insert_scale_factor?: number;
+  readonly autovacuum_vacuum_cost_delay?: number;
+  readonly autovacuum_vacuum_cost_limit?: number;
+  readonly autovacuum_freeze_min_age?: number;
+  readonly autovacuum_freeze_max_age?: number;
+  readonly autovacuum_freeze_table_age?: number;
+  readonly log_autovacuum_min_duration?: number;
+  readonly user_catalog_table?: boolean;
+  readonly vacuum_index_cleanup?: "auto" | "on" | "off";
+  readonly vacuum_truncate?: boolean;
+  readonly "toast.autovacuum_enabled"?: boolean;
+  readonly "toast.autovacuum_vacuum_threshold"?: number;
+  readonly "toast.autovacuum_vacuum_scale_factor"?: number;
+  readonly "toast.vacuum_index_cleanup"?: "auto" | "on" | "off";
+  readonly "toast.vacuum_truncate"?: boolean;
 }
 
 /**
@@ -218,13 +224,13 @@ export const storage = <T extends Table.AnyTable>(
   table: T & Postgresable<T>,
   parameters: StorageParameters,
 ): Of<T> => {
-  const set = Object.fromEntries(
-    Object.entries(parameters)
-      .filter(([, v]) => v !== undefined)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([k, v]) => [k, String(v)]),
+  const set = R.fromEntries(
+    Arr.sort(
+      definedEntries(parameters),
+      Order.mapInput(Order.String, ([k]: readonly [string, unknown]) => k),
+    ).map(([k, v]) => [k, String(v)]),
   );
-  return withOption(table, "storage", Object.keys(set).length > 0 ? set : undefined);
+  return withOption(table, "storage", Arr.isReadonlyArrayNonEmpty(R.keys(set)) ? set : undefined);
 };
 
 /** A table's storage parameters as SQL values, by name (see `storage`). */
@@ -266,8 +272,8 @@ export const inherits = <T extends Table.AnyTable, const P extends ReadonlyArray
     const m = Table.meta(p);
     return m.namespace === undefined ? [m.sqlName] : [m.namespace, m.sqlName];
   });
-  const t = withOption(table, "inherits", names.length > 0 ? names : undefined);
-  return Table.requires(t, ...parents) as unknown as Of<T>;
+  const t = withOption(table, "inherits", Arr.isReadonlyArrayNonEmpty(names) ? names : undefined);
+  return Table.requires(t, ...parents);
 };
 
 /** The parents a table inherits from, each as `[namespace?, name]` (see `inherits`). */
@@ -280,7 +286,13 @@ export const minValue: { readonly _tag: "MinValue" } = { _tag: "MinValue" };
 export const maxValue: { readonly _tag: "MaxValue" } = { _tag: "MaxValue" };
 
 /** A value in a partition's bound, as its column stores it. */
-export type BoundValue = string | number | bigint | boolean | Date | null;
+export type BoundValue =
+  | string
+  | number
+  | bigint
+  | boolean
+  | Date
+  | Option.Option<string | number | bigint | boolean | Date>;
 
 /**
  * Which rows a partition holds: a range of the partition keys (`from`
@@ -309,7 +321,9 @@ const boundValue = (v: BoundValue | typeof minValue | typeof maxValue): string =
     ? "MINVALUE"
     : v === maxValue
       ? "MAXVALUE"
-      : postgres.literal(v instanceof Date ? v.toISOString() : v);
+      : Option.isOption(v)
+        ? Option.match(v, { onNone: () => "NULL", onSome: boundValue })
+        : postgres.literal(v instanceof Date ? v.toISOString() : v);
 
 const boundSql = (bound: PartitionBound): string => {
   if (bound === "default") return "DEFAULT";
@@ -350,7 +364,7 @@ export const partitionOf = <T extends Table.AnyTable, P extends Table.AnyTable>(
     parent: m.namespace === undefined ? [m.sqlName] : [m.namespace, m.sqlName],
     bound: boundSql(bound),
   };
-  return Table.requires(withOption(table, "partitionOf", value), parent) as unknown as Of<T>;
+  return Table.requires(withOption(table, "partitionOf", value), parent);
 };
 
 /** The partition a table is, or `undefined` (see `partitionOf`). */

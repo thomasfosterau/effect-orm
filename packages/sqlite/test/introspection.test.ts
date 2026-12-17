@@ -2,8 +2,11 @@
  * Table and view metadata, and helpers written against any select query:
  * what an app's generic sort, filter and paging layer is built from.
  */
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
-import { describe, expect, expectTypeOf, it } from "vite-plus/test";
+import * as Schema from "effect/Schema";
+import { describe, expect, expectTypeOf } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import {
   asc,
   Constraint,
@@ -19,6 +22,7 @@ import {
 import { Column } from "../src/index.ts";
 import { posts, users } from "./schema.ts";
 import { run } from "./setup.ts";
+import * as R from "effect/Record";
 
 const published = View.make("published", (q) =>
   q
@@ -27,6 +31,11 @@ const published = View.make("published", (q) =>
     .innerJoin(users, eq(posts.authorId, users.id))
     .where(eq(posts.status, "published")),
 );
+
+class UnknownSortKey extends Schema.TaggedError<UnknownSortKey>("sqlite-test/UnknownSortKey")(
+  "UnknownSortKey",
+  { key: Schema.String },
+) {}
 
 /** A JSON:API-style sort: `-title` is descending, keys are property names. */
 const sortBy = <Q extends Query.AnySelect, T extends Table.AnyTable>(
@@ -37,7 +46,7 @@ const sortBy = <Q extends Query.AnySelect, T extends Table.AnyTable>(
   const columns: Record<string, Expr.AnyExpr> = Table.getColumns(table);
   return sort.reduce((q, key) => {
     const column = columns[key.replace(/^-/, "")];
-    if (column === undefined) throw new Error(`Unknown sort key ${key}`);
+    if (column === undefined) throw new UnknownSortKey({ key });
     return q.orderBy(key.startsWith("-") ? desc(column) : asc(column));
   }, query);
 };
@@ -48,7 +57,7 @@ const page = <Q extends Query.AnySelect>(query: Q, number: number, size: number)
 describe("introspection", () => {
   it("getColumns and getName read tables, aliases and views", () => {
     const author = Table.alias(users, "author");
-    expect(Object.keys(Table.getColumns(users))).toEqual([
+    expect(R.keys(Table.getColumns(users))).toEqual([
       "id",
       "name",
       "email",
@@ -59,7 +68,7 @@ describe("introspection", () => {
     expect(Table.getColumns(users).createdAt.name).toBe("created_at");
     expect(Table.getName(author)).toBe("users");
     expect(Table.getColumns(author).id.table).toBe("author");
-    expect(Object.keys(Table.getColumns(published))).toEqual(["id", "title", "author"]);
+    expect(R.keys(Table.getColumns(published))).toEqual(["id", "title", "author"]);
     expectTypeOf(Table.getColumns(published).author).toExtend<Expr.Expr<string, "published">>();
   });
 
@@ -103,7 +112,7 @@ describe("introspection", () => {
     expect(f.uniques).toEqual([
       { name: "follows_rank", columns: [follows.followerId, follows.rank], nullsNotDistinct: true },
     ]);
-    expect(f.foreignKeys.map((fk) => [fk.columns[0]!.key, fk.onDelete])).toEqual([
+    expect(f.foreignKeys.map((fk) => [Arr.getUnsafe(fk.columns, 0).key, fk.onDelete])).toEqual([
       ["followeeId", "cascade"],
     ]);
     expect(f.checks.map((c) => c.name)).toEqual(["no_self_follow"]);
@@ -118,7 +127,7 @@ describe("introspection", () => {
     expect(View.isView(users)).toBe(false);
   });
 
-  it("generic helpers keep the query's row type and run", () =>
+  it.effect("generic helpers keep the query's row type and run", () =>
     run((db) =>
       Effect.gen(function* () {
         yield* db.insert(users).values([
@@ -139,5 +148,6 @@ describe("introspection", () => {
           `SELECT "users"."name" AS "c0" FROM "users" ORDER BY "users"."name" DESC LIMIT ? OFFSET ?`,
         );
       }),
-    ));
+    ),
+  );
 });

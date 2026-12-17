@@ -25,6 +25,9 @@
 import type { AnyCodec, ColumnRef, ReferentialAction } from "./Column.ts";
 import { Compiler, type Dialect, type PostgresOnly, type SqliteOnly } from "./Dialect.ts";
 import type { AnyExpr, Expr } from "./Expr.ts";
+import * as Arr from "effect/Array";
+import * as P from "effect/Predicate";
+import * as Match from "effect/Match";
 
 export type { ReferentialAction } from "./Column.ts";
 
@@ -35,7 +38,7 @@ export type TypeId = typeof TypeId;
 export interface KeyColumn {
   readonly _tag: "Column";
   readonly table: string;
-  readonly namespace?: string | undefined;
+  readonly namespace?: string;
   readonly name: string;
   readonly codec: AnyCodec;
 }
@@ -52,17 +55,17 @@ export type ConflictResolution = "rollback" | "abort" | "fail" | "ignore" | "rep
 /** When a deferrable constraint is checked: per statement, or at commit. */
 export interface DeferrableOptions {
   /** `INITIALLY DEFERRED`: checked at commit unless `SET CONSTRAINTS ... IMMEDIATE`. */
-  readonly initiallyDeferred?: boolean | undefined;
+  readonly initiallyDeferred?: boolean;
 }
 
 /** Options shared by every constraint, as its snapshot keeps them. */
 interface Options {
   /** `DEFERRABLE`, and when it is checked. */
-  readonly deferral?: "immediate" | "deferred" | undefined;
+  readonly deferral?: "immediate" | "deferred";
   /** `NOT VALID`. */
-  readonly unvalidated?: boolean | undefined;
+  readonly unvalidated?: boolean;
   /** SQLite's `ON CONFLICT`. */
-  readonly conflict?: ConflictResolution | undefined;
+  readonly conflict?: ConflictResolution;
 }
 
 interface Base<L extends string> extends Options {
@@ -239,7 +242,7 @@ export const foreignKey = <const C extends Columns>(options: {
   makeForeignKey({
     name: options.name,
     columns: options.columns,
-    foreignColumns: options.foreignColumns as unknown as ReadonlyArray<KeyColumn>,
+    foreignColumns: options.foreignColumns,
     onDelete: options.onDelete,
     onUpdate: options.onUpdate,
   });
@@ -293,8 +296,7 @@ export const exclude = (
   },
 });
 
-export const isConstraint = (u: unknown): u is AnyConstraint =>
-  typeof u === "object" && u !== null && TypeId in u;
+export const isConstraint = (u: unknown): u is AnyConstraint => P.isObjectOrArray(u) && TypeId in u;
 
 // ---------------------------------------------------------------------------
 // Snapshots
@@ -362,7 +364,7 @@ export const defaultName = (
     : `${table}_${columns.join("_")}_${type === "unique" ? "key" : "fkey"}`;
 
 const columnNames = (table: string, label: string, columns: ReadonlyArray<KeyColumn>) => {
-  if (columns.length === 0) throw new Error(`${label} on ${table} has no columns`);
+  if (Arr.isReadonlyArrayEmpty(columns)) throw new Error(`${label} on ${table} has no columns`);
   return columns.map((c) => {
     if (c.table !== table) {
       throw new Error(`${label} on ${table}: column ${c.table}.${c.name} is from another table`);
@@ -391,72 +393,73 @@ const shape = (
   sqlName: string,
   dialect: Dialect,
 ): ConstraintSnapshot => {
-  switch (constraint._tag) {
-    case "Exclude": {
+  return Match.valueTags(constraint, {
+    Exclude: (k): ConstraintSnapshot => {
       const sql = (e: AnyExpr) => new Compiler(dialect, true).node(e.node, false);
-      const columns = constraint.elements.map(([e]) =>
-        e.node._tag === "Column" ? e.node.name : undefined,
+      const columns = k.elements.map(([e]) =>
+        P.isTagged(e.node, "Column") ? e.node.name : undefined,
       );
-      if (constraint.name === undefined && columns.some((c) => c === undefined)) {
-        throw new Error(`An exclusion constraint on ${sqlName} over expressions needs a name`);
+      if (k.name === undefined && columns.some((c) => c === undefined)) {
+        throw new Error(`An exclusion k on ${sqlName} over expressions needs a name`);
       }
       return {
         type: "exclude",
-        name: constraint.name ?? `${sqlName}_${columns.join("_")}_excl`,
-        using: constraint.using,
-        elements: constraint.elements.map(([e, operator]) => ({
-          expression: e.node._tag === "Column" ? sql(e) : `(${sql(e)})`,
+        name: k.name ?? `${sqlName}_${columns.join("_")}_excl`,
+        using: k.using,
+        elements: k.elements.map(([e, operator]) => ({
+          expression: P.isTagged(e.node, "Column") ? sql(e) : `(${sql(e)})`,
           operator,
         })),
-        ...(constraint.where !== undefined ? { where: sql(constraint.where) } : {}),
+        ...(k.where !== undefined ? { where: sql(k.where) } : {}),
       };
-    }
-    case "PrimaryKey": {
-      const columns = columnNames(table, "Primary key", constraint.columns);
+    },
+    PrimaryKey: (k): ConstraintSnapshot => {
+      const columns = columnNames(table, "Primary key", k.columns);
       return {
         type: "primaryKey",
-        name: constraint.name ?? defaultName(sqlName, "primaryKey", columns),
+        name: k.name ?? defaultName(sqlName, "primaryKey", columns),
         columns,
       };
-    }
-    case "Unique": {
-      const columns = columnNames(table, "Unique constraint", constraint.columns);
+    },
+    Unique: (k): ConstraintSnapshot => {
+      const columns = columnNames(table, "Unique k", k.columns);
       return {
         type: "unique",
-        name: constraint.name ?? defaultName(sqlName, "unique", columns),
+        name: k.name ?? defaultName(sqlName, "unique", columns),
         columns,
-        ...(constraint.nulls === "not distinct" ? { nullsNotDistinct: true as const } : {}),
+        ...(k.nulls === "not distinct" ? { nullsNotDistinct: true as const } : {}),
       };
-    }
-    case "Check":
+    },
+    Check: (k): ConstraintSnapshot => {
       return {
         type: "check",
-        name: constraint.name,
-        expression: new Compiler(dialect, true).node(constraint.expression.node, false),
+        name: k.name,
+        expression: new Compiler(dialect, true).node(k.expression.node, false),
       };
-    case "ForeignKey": {
+    },
+    ForeignKey: (k): ConstraintSnapshot => {
       const label = "Foreign key";
-      const columns = columnNames(table, label, constraint.columns);
-      const foreign = constraint.foreignColumns;
+      const columns = columnNames(table, label, k.columns);
+      const foreign = k.foreignColumns;
       if (foreign.length !== columns.length) {
         throw new Error(
           `${label} on ${sqlName} (${columns.join(", ")}) references ${foreign.length} columns`,
         );
       }
-      const target = foreign[0]!.table;
-      const namespace = foreign[0]!.namespace;
+      const target = Arr.getUnsafe(foreign, 0).table;
+      const namespace = Arr.getUnsafe(foreign, 0).namespace;
       return {
         type: "foreignKey",
-        name: constraint.name ?? defaultName(sqlName, "foreignKey", columns),
+        name: k.name ?? defaultName(sqlName, "foreignKey", columns),
         columns,
         references: {
           table: target,
           ...(namespace !== undefined ? { namespace } : {}),
           columns: columnNames(target, label, foreign),
         },
-        ...(constraint.onDelete ? { onDelete: constraint.onDelete } : {}),
-        ...(constraint.onUpdate ? { onUpdate: constraint.onUpdate } : {}),
+        ...(k.onDelete ? { onDelete: k.onDelete } : {}),
+        ...(k.onUpdate ? { onUpdate: k.onUpdate } : {}),
       };
-    }
-  }
+    },
+  });
 };

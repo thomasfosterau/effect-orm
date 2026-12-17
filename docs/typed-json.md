@@ -40,7 +40,7 @@ What we take: Kysely's idea that path results are typed from the column and that
 | -------------------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------- | ------------------------------------------------------------------------------------------ |
 | `Json.get(col, ...path)`               | `col -> 'a' -> 0`                                                  | `col -> '$.a[0]'`                                    | `JsonExpr<At<T, path>>`                                                                    |
 | `Json.value(col, ...path)`             | `(col ->> 'age')::double precision`                                | `col ->> '$.age'`                                    | `Expr<scalar>`, for `where` / `orderBy` / arithmetic. Only scalar paths are accepted.      |
-| `Json.typeOf(col, ...path)`            | `jsonb_typeof`                                                     | `json_type`, normalised                              | `"object" \| "array" \| "string" \| "number" \| "boolean" \| "null" \| null`               |
+| `Json.typeOf(col, ...path)`            | `jsonb_typeof`                                                     | `json_type`, normalised                              | `Option` of `"object" \| "array" \| "string" \| "number" \| "boolean" \| "null"`           |
 | `Json.arrayLength(col, ...path)`       | `jsonb_array_length`                                               | `json_array_length`                                  | array paths only                                                                           |
 | `Json.set(col, path, value)`           | `jsonb_set`                                                        | `json_set`                                           | value typed and encoded with the schema at `path`                                          |
 | `Json.append(col, arrayPath, element)` | `jsonb_set(.., coalesce(..) \|\| jsonb_build_array($1))`           | `json_insert(.., '$.a[#]', ..)`                      | array paths only, element typed                                                            |
@@ -57,8 +57,8 @@ What we take: Kysely's idea that path results are typed from the column and that
 // Read nested values, typed and decoded (DateTime included)
 db.select({
   city: Json.get(users.profile, "address", "city"), // string
-  zip: Json.get(users.profile, "address", "zip"), // string | null (optional key)
-  firstTag: Json.get(users.profile, "tags", 0), // string | null (index may be missing)
+  zip: Json.get(users.profile, "address", "zip"), // Option<string> (optional key)
+  firstTag: Json.get(users.profile, "tags", 0), // Option<string> (index may be missing)
   joined: Json.get(users.profile, "joined"), // DateTime.Utc
 }).from(users);
 

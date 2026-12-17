@@ -1,6 +1,12 @@
+import * as Arr from "effect/Array";
+import { plain as plainValues } from "./plain.ts";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
-import { describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { assert, describe, expect, expectTypeOf } from "vite-plus/test";
 import { and, Client, Database, eq, sql, Table } from "@thomasfosterau/effect-orm";
 import {
   Column,
@@ -17,7 +23,7 @@ import { layer } from "../src/Client.ts";
 const run = <A, E>(
   effect: Effect.Effect<A, E, SqlClient.SqlClient>,
   extensions: Parameters<typeof layer>[0]["extensions"] = [],
-) => Effect.runPromise(effect.pipe(Effect.provide(layer({ filename: ":memory:", extensions }))));
+) => effect.pipe(Effect.provide(layer({ filename: ":memory:", extensions })));
 
 describe("R*Tree", () => {
   const boxes = Rtree.table(
@@ -34,7 +40,7 @@ describe("R*Tree", () => {
   );
   const app = Database.make("app", Rtree.extension, boxes);
 
-  it("creates the table and queries boxes", () =>
+  it.effect("creates the table and queries boxes", () =>
     run(
       Effect.gen(function* () {
         const plan = yield* Migrator.plan(app);
@@ -64,9 +70,10 @@ describe("R*Tree", () => {
           .where(Rtree.contains(boxes, { minX: 6, maxX: 7, minY: 6, maxY: 7 }));
         expect(around).toEqual([{ label: "big" }]);
       }),
-    ));
+    ),
+  );
 
-  it("keeps rows when the table changes", () =>
+  it.effect("keeps rows when the table changes", () =>
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(app);
@@ -89,12 +96,15 @@ describe("R*Tree", () => {
         yield* Migrator.apply(app2);
         const db2 = yield* Client.make(app2);
         expect(
-          yield* db2
-            .select({ id: boxes2.id, label: boxes2.label, color: boxes2.color })
-            .from(boxes2),
+          plainValues(
+            yield* db2
+              .select({ id: boxes2.id, label: boxes2.label, color: boxes2.color })
+              .from(boxes2),
+          ),
         ).toEqual([{ id: 3, label: "x", color: null }]);
       }),
-    ));
+    ),
+  );
 
   it("checks its columns", () => {
     expect(() => Rtree.table("bad", { id: Column.integer(), x: Column.real() })).toThrow(
@@ -107,7 +117,7 @@ describe("Geopoly", () => {
   const zones = Geopoly.table("zones", { name: Column.text() });
   const app = Database.make("app", Geopoly.extension, zones);
 
-  it("stores and queries polygons", () =>
+  it.effect("stores and queries polygons", () =>
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(app);
@@ -135,7 +145,7 @@ describe("Geopoly", () => {
           .select({ name: zones.name, shape: zones.shape, area: Geopoly.area(zones.shape) })
           .from(zones)
           .where(Geopoly.containsPoint(zones.shape, 5, 5));
-        expect(rows).toEqual([
+        expect(plainValues(rows)).toEqual([
           {
             name: "square",
             shape: [
@@ -173,16 +183,19 @@ describe("Geopoly", () => {
           })
           .from(zones)
           .limit(1);
-        expect(hex!.p).toHaveLength(7);
-        expect(hex!.svg).toContain("<polyline");
+        assert.isDefined(hex);
+        expect(yield* Effect.fromOption(hex.p)).toHaveLength(7);
+        expect(yield* Effect.fromOption(hex.svg)).toContain("<polyline");
         const [group] = yield* db.select({ box: Geopoly.groupBbox(zones.shape) }).from(zones);
-        expect(group!.box![0]).toEqual([0, 0]);
+        assert.isDefined(group);
+        expect((yield* Effect.fromOption(group.box))[0]).toEqual([0, 0]);
       }),
-    ));
+    ),
+  );
 });
 
 describe("math functions", () => {
-  it("are typed calls", () =>
+  it.effect("are typed calls", () =>
     run(
       Effect.gen(function* () {
         const t = Table.make("nums", { x: Column.real(), y: Column.real().nullable() });
@@ -190,7 +203,7 @@ describe("math functions", () => {
         yield* Migrator.apply(app);
         const db = yield* Client.make(app);
         yield* db.insert(t).values([
-          { x: 4, y: null },
+          { x: 4, y: Option.none() },
           { x: -1, y: 2 },
         ]);
         const rows = yield* db
@@ -204,12 +217,13 @@ describe("math functions", () => {
           })
           .from(t)
           .orderBy(t.x);
-        expect(rows).toEqual([
+        expect(plainValues(rows)).toEqual([
           { sqrt: null, pow: 1, floor: 3, atan2: Math.PI / 4, y: 2, log: 3 },
           { sqrt: 2, pow: 16, floor: 3, atan2: Math.PI / 4, y: null, log: 3 },
         ]);
       }),
-    ));
+    ),
+  );
 });
 
 describe("sqlite-vec", () => {
@@ -229,7 +243,7 @@ describe("sqlite-vec", () => {
   });
   const app = Database.make("app", SqliteVec.extension, items, plain);
 
-  it("loads the extension with the layer, and runs KNN queries", () =>
+  it.effect("loads the extension with the layer, and runs KNN queries", () =>
     run(
       Effect.gen(function* () {
         const plan = yield* Migrator.plan(app);
@@ -249,7 +263,7 @@ describe("sqlite-vec", () => {
           .where(SqliteVec.knn(items.embedding, [1, 0, 0], 2))
           .orderBy(SqliteVec.distance(items));
         expect(near.map((r) => r.id)).toEqual([1, 3]);
-        expect(near[0]!.embedding).toEqual([1, 0, 0]);
+        expect(Arr.getUnsafe(near, 0).embedding).toEqual([1, 0, 0]);
         const filtered = yield* db
           .select({ id: items.id })
           .from(items)
@@ -269,20 +283,22 @@ describe("sqlite-vec", () => {
             version: SqliteVec.version(),
           })
           .from(plain);
-        expect(row).toMatchObject({
+        assert.isDefined(row);
+        expect(plainValues(row)).toMatchObject({
           v: [3, 4, 0],
           l2: 5,
           len: 3,
           json: "[3.000000,4.000000,0.000000]",
           type: "float32",
         });
-        expect(row!.n![0]).toBeCloseTo(0.6);
-        expect(row!.version).toMatch(/^v0\./);
+        expect((yield* Effect.fromOption(row.n))[0]).toBeCloseTo(0.6);
+        expect(row.version).toMatch(/^v0\./);
       }),
       [app],
-    ));
+    ),
+  );
 
-  it("keeps rowids, partitions and integer metadata", () =>
+  it.effect("keeps rowids, partitions and integer metadata", () =>
     run(
       Effect.gen(function* () {
         const chunks = SqliteVec.table(
@@ -311,22 +327,30 @@ describe("sqlite-vec", () => {
         expect(rows).toEqual([{ id: 2, page: 2 }]);
       }),
       [SqliteVec.extension],
-    ));
+    ),
+  );
 
-  it("is loaded by the migrator", () =>
+  it.effect("is loaded by the migrator", () =>
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(app);
-        const sql = yield* SqlClient.SqlClient;
-        const rows = yield* sql.unsafe<{ v: string }>("select vec_version() as v").withoutTransform;
-        expect(rows[0]!.v).toMatch(/^v0\./);
+        const client = yield* SqlClient.SqlClient;
+        const rows = yield* client.unsafe<{ v: string }>("select vec_version() as v")
+          .withoutTransform;
+        expect(Arr.getUnsafe(rows, 0).v).toMatch(/^v0\./);
       }),
-    ));
+    ),
+  );
 
-  it("reports a missing library", () =>
-    expect(
-      run(Effect.void, [Extension.make("nope", { load: "/nonexistent/nope" })]),
-    ).rejects.toThrow(/Failed to load extension/));
+  it.effect("reports a missing library", () =>
+    Effect.gen(function* () {
+      const exit = yield* Effect.exit(
+        run(Effect.void, [Extension.make("nope", { load: "/nonexistent/nope" })]),
+      );
+      assert(Exit.isFailure(exit));
+      expect(Cause.pretty(exit.cause)).toMatch(/Failed to load extension/);
+    }),
+  );
 });
 
 describe("Extension", () => {
@@ -348,7 +372,7 @@ describe("Extension", () => {
     });
     // @ts-expect-error the database doesn't declare R*Tree
     Database.make("app", boxes);
-    Database.make("app", Rtree.extension, boxes);
+    expectTypeOf(Database.make("app", Rtree.extension, boxes)).not.toBeNever();
     const embeddings = Table.make("embeddings", {
       id: Column.integer().autoIncrement(),
       v: Column.vector(3),

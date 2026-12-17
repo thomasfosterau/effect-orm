@@ -32,6 +32,7 @@
  * `CREATE OR REPLACE`, so triggers using the function stay. A changed
  * signature drops and recreates the function and everything that uses it.
  */
+import * as Option from "effect/Option";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -39,6 +40,10 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { Dialect, Expr, Query, SchemaObject, Table } from "@thomasfosterau/effect-orm";
 import type { AnyCodec, ColumnBuilder } from "@thomasfosterau/effect-orm/Column";
+import { nullable, encoderFor } from "@thomasfosterau/effect-orm/Expr";
+import { defined, definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
+import * as P from "effect/Predicate";
+import * as R from "effect/Record";
 
 // ---------------------------------------------------------------------------
 // Definitions (what the migrator stores and renders)
@@ -56,7 +61,7 @@ export interface FunctionOptions {
   /** Objects the function uses (types, tables...), so it is created after them. */
   readonly dependsOn?: ReadonlyArray<object>;
   /** The Postgres schema the function lives in, if not the default one. */
-  readonly namespace?: string | undefined;
+  readonly namespace?: string;
 }
 
 /**
@@ -84,12 +89,12 @@ export interface FunctionDefinition {
 
 export interface PgFunction extends SchemaObject.SchemaObject {
   readonly name: string;
-  readonly namespace?: string | undefined;
+  readonly namespace?: string;
 }
 
 const makeUntyped = (name: string, options: FunctionOptions): PgFunction =>
   SchemaObject.make(
-    {
+    defined<SchemaObject.Definition>({
       kind: "function",
       name,
       namespace: options.namespace,
@@ -103,8 +108,8 @@ const makeUntyped = (name: string, options: FunctionOptions): PgFunction =>
           volatility: (options.volatility ?? "VOLATILE").toUpperCase(),
         } satisfies FunctionDefinition,
       }),
-    },
-    { name, namespace: options.namespace },
+    }),
+    { name, ...definedKeys({ namespace: options.namespace }) },
   );
 
 // ---------------------------------------------------------------------------
@@ -139,8 +144,7 @@ export const makeBody = <R>(options: {
   sources: options.sources ?? (() => []),
 });
 
-export const isBody = (u: unknown): u is Body<unknown> =>
-  typeof u === "object" && u !== null && BodyTypeId in u;
+export const isBody = (u: unknown): u is Body<unknown> => P.isObjectOrArray(u) && BodyTypeId in u;
 
 const renderExpr = (dialect: Dialect.Dialect, node: Expr.Node): string =>
   new Dialect.Compiler(dialect, true).node(node);
@@ -173,12 +177,12 @@ export type AnyBuilder = ColumnBuilder<AnyCodec, boolean, boolean, boolean, bool
 /** Arguments, by name, typed by column builders: `{ input: Column.text() }`. */
 export type Args = { readonly [name: string]: AnyBuilder };
 
-/** What a column builder decodes to, `null` included when it is nullable. */
+/** What a column builder decodes to: an `Option` when it is nullable. */
 export type TypeOf<B> =
   B extends ColumnBuilder<infer S, infer NN, any, any, any>
     ? NN extends true
       ? S["Type"]
-      : S["Type"] | null
+      : Option.Option<S["Type"]>
     : never;
 
 type HasDefault<B> = B extends ColumnBuilder<any, any, infer D, any, any> ? D : false;
@@ -186,7 +190,8 @@ type HasDefault<B> = B extends ColumnBuilder<any, any, infer D, any, any> ? D : 
 /** The arguments inside the body: typed expressions. */
 export type ArgExprs<A extends Args> = { readonly [K in keyof A]: Expr.Expr<TypeOf<A[K]>> };
 
-type Operand<T> = T | Expr.Expr<T, string>;
+/** A value or expression for an argument of type `T`: a nullable one takes either, with or without its `Option`. */
+type Operand<T> = Table.WriteValue<T> | Expr.Expr<Table.WriteValue<T>, string>;
 
 /** What a call takes: a value or an expression per argument; arguments with a default are optional. */
 export type CallArgs<A extends Args> = {
@@ -232,23 +237,26 @@ export interface Declaration<A extends Args, Ret extends AnyBuilder | undefined>
   /** Objects the function uses beyond the tables its body reads and writes. */
   readonly dependsOn?: ReadonlyArray<object>;
   /** The Postgres schema the function lives in, if not the default one. */
-  readonly namespace?: string | undefined;
+  readonly namespace?: string;
 }
 
 const argRef = (fn: string, arg: string): Expr.Node =>
   Expr.raw(Expr.identifier(fn), ".", Expr.identifier(arg));
 
-const codecOf = (b: AnyBuilder): AnyCodec =>
-  b.config.notNull ? b.schema : (Schema.NullOr(b.schema) as unknown as AnyCodec);
+const codecOf = (b: AnyBuilder): AnyCodec => (b.config.notNull ? b.schema : nullable(b.schema));
 
 const defaultOf = (dialect: Dialect.Dialect, b: AnyBuilder): string | undefined => {
   if (b.config.defaultValue)
-    return dialect.literal(Schema.encodeUnknownSync(codecOf(b))(b.config.defaultValue.value));
+    return dialect.literal(
+      Schema.encodeUnknownSync(encoderFor(codecOf(b), b.config.defaultValue.value))(
+        b.config.defaultValue.value,
+      ),
+    );
   return b.config.defaultSql;
 };
 
 const renderArgs = (dialect: Dialect.Dialect, args: Args, defaults = true): string =>
-  Object.entries(args)
+  R.toEntries(args)
     .map(([name, b]) => {
       const d = defaults ? defaultOf(dialect, b) : undefined;
       return `${dialect.quote(name)} ${b.config.sqlType}${d === undefined ? "" : ` DEFAULT ${d}`}`;
@@ -265,7 +273,7 @@ const optionsDefinition = (
     : {}),
   ...(d.leakproof ? { leakproof: true as const } : {}),
   ...(d.cost !== undefined ? { cost: d.cost } : {}),
-  ...(d.set && Object.keys(d.set).length ? { set: d.set } : {}),
+  ...(d.set && R.keys(d.set).length ? { set: d.set } : {}),
 });
 
 /** Build a schema object for a function whose body has been built. */
@@ -275,34 +283,35 @@ const declare = (
   returnsSql: string,
   body: Body<unknown>,
   extraDependsOn: ReadonlyArray<object> = [],
-): SchemaObject.Definition => ({
-  kind: "function",
-  name,
-  namespace: d.namespace,
-  snapshot: (ctx) => {
-    const builders = [...Object.values(d.args ?? {}), ...(d.returns ? [d.returns] : [])];
-    const objects = [
-      ...(d.dependsOn ?? []),
-      ...extraDependsOn,
-      ...builders.flatMap((b) => b.config.dependsOn),
-    ];
-    const keys = [...objects.map(ctx.keyOf), ...body.sources().map(ctx.relationKey)];
-    const args = renderArgs(ctx.dialect, d.args ?? {});
-    const signature = renderArgs(ctx.dialect, d.args ?? {}, false);
-    return {
-      dependsOn: [...new Set(keys)],
-      definition: {
-        args,
-        ...(signature !== args ? { signature } : {}),
-        returns: returnsSql,
-        language: body.language,
-        body: body.render(ctx.dialect).trim(),
-        volatility: (d.volatility ?? "volatile").toUpperCase(),
-        ...optionsDefinition(d),
-      } satisfies FunctionDefinition,
-    };
-  },
-});
+): SchemaObject.Definition =>
+  defined<SchemaObject.Definition>({
+    kind: "function",
+    name,
+    namespace: d.namespace,
+    snapshot: (ctx) => {
+      const builders = [...R.values(d.args ?? {}), ...(d.returns ? [d.returns] : [])];
+      const objects = [
+        ...(d.dependsOn ?? []),
+        ...extraDependsOn,
+        ...builders.flatMap((b) => b.config.dependsOn),
+      ];
+      const keys = [...objects.map(ctx.keyOf), ...body.sources().map(ctx.relationKey)];
+      const args = renderArgs(ctx.dialect, d.args ?? {});
+      const signature = renderArgs(ctx.dialect, d.args ?? {}, false);
+      return {
+        dependsOn: [...new Set(keys)],
+        definition: {
+          args,
+          ...(signature !== args ? { signature } : {}),
+          returns: returnsSql,
+          language: body.language,
+          body: body.render(ctx.dialect).trim(),
+          volatility: (d.volatility ?? "volatile").toUpperCase(),
+          ...optionsDefinition(d),
+        } satisfies FunctionDefinition,
+      };
+    },
+  });
 
 const callNode = (
   name: string,
@@ -314,7 +323,7 @@ const callNode = (
   if (namespace !== undefined) parts.push(Expr.identifier(namespace), ".");
   parts.push(Expr.identifier(name), "(");
   let first = true;
-  for (const [key, value] of Object.entries(given)) {
+  for (const [key, value] of R.toEntries(given)) {
     if (value === undefined) continue;
     const b = args[key];
     if (!b) throw new Error(`Function ${name} has no argument ${key}`);
@@ -366,8 +375,8 @@ export function make(
   if (body === undefined) return makeUntyped(name, options as FunctionOptions);
   const d = options as Declaration<Args, AnyBuilder | undefined>;
   const args = d.args ?? {};
-  const exprs = Object.fromEntries(
-    Object.entries(args).map(([key, b]) => [key, Expr.make(argRef(name, key), codecOf(b))]),
+  const exprs = R.fromEntries(
+    R.toEntries(args).map(([key, b]) => [key, Expr.make(argRef(name, key), codecOf(b))]),
   );
   const built = body(exprs);
   return callable(
@@ -453,8 +462,8 @@ export const table = <const A extends Args = {}, const R extends TableReturns = 
   body: (args: ArgExprs<A>) => Body<unknown>,
 ): TableFunction<A, RowOf<R>> => {
   const args = declaration.args ?? ({} as A);
-  const exprs = Object.fromEntries(
-    Object.entries(args).map(([key, b]) => [key, Expr.make(argRef(name, key), codecOf(b))]),
+  const exprs = R.fromEntries(
+    R.toEntries(args).map(([key, b]) => [key, Expr.make(argRef(name, key), codecOf(b))]),
   ) as ArgExprs<A>;
   const built = body(exprs);
   const returns = declaration.returns;
@@ -463,17 +472,17 @@ export const table = <const A extends Args = {}, const R extends TableReturns = 
   const extra: Array<object> = [];
   if (Table.isTable(returns)) {
     const m = Table.meta(returns);
-    for (const [k, c] of Object.entries(m.columns)) fields[k] = (c as Table.AnyColumn).schema;
+    for (const [k, c] of R.toEntries(m.columns)) fields[k] = c.schema;
     returnsSql = (dialect) => `SETOF ${Dialect.quoteQualified(dialect, m.namespace, m.sqlName)}`;
     extra.push(returns);
   } else {
     const columns = returns as Readonly<Record<string, AnyBuilder>>;
-    for (const [k, b] of Object.entries(columns)) {
+    for (const [k, b] of R.toEntries(columns)) {
       fields[k] = codecOf(b);
       extra.push(...b.config.dependsOn);
     }
     returnsSql = (dialect) =>
-      `TABLE(${Object.entries(columns)
+      `TABLE(${R.toEntries(columns)
         .map(([k, b]) => `${dialect.quote(k)} ${b.config.sqlType}`)
         .join(", ")})`;
   }
@@ -493,7 +502,7 @@ export const table = <const A extends Args = {}, const R extends TableReturns = 
       };
     },
   };
-  const columnNames = Object.keys(fields).map((k) => Expr.identifier(k));
+  const columnNames = R.keys(fields).map((k) => Expr.identifier(k));
   const fn = (alias: string, given: Readonly<Record<string, unknown>> = {}) => {
     const call = callNode(name, declaration.namespace, args, given);
     const names: Array<string | Expr.Node> = [];
@@ -530,7 +539,7 @@ export interface ProcedureDeclaration<A extends Args> {
   readonly security?: "invoker" | "definer";
   readonly set?: Readonly<Record<string, string>>;
   readonly dependsOn?: ReadonlyArray<object>;
-  readonly namespace?: string | undefined;
+  readonly namespace?: string;
 }
 
 /**
@@ -548,8 +557,8 @@ export const procedure = <const A extends Args = {}>(
   body: (args: ArgExprs<A>) => Body<unknown>,
 ): Procedure<A> => {
   const args = declaration.args ?? ({} as A);
-  const exprs = Object.fromEntries(
-    Object.entries(args).map(([key, b]) => [key, Expr.make(argRef(name, key), codecOf(b))]),
+  const exprs = R.fromEntries(
+    R.toEntries(args).map(([key, b]) => [key, Expr.make(argRef(name, key), codecOf(b))]),
   ) as ArgExprs<A>;
   const definition = declare(name, declaration, "", body(exprs));
   return SchemaObject.make(
@@ -574,9 +583,9 @@ export const call = <A extends Args>(
   proc: Procedure<A>,
   ...args: {} extends CallArgs<A> ? [args?: CallArgs<A>] : [args: CallArgs<A>]
 ): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
-  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+  Effect.flatMap(SqlClient.SqlClient, (client) =>
     Effect.asVoid(
-      sql.unsafe(
+      client.unsafe(
         `CALL ${new Dialect.Compiler(Dialect.postgres, true).node(
           callNode(
             proc.name,
@@ -597,15 +606,18 @@ export const VarTypeId: unique symbol = Symbol.for("effect-orm-pg/Function/Var")
 export type VarTypeId = typeof VarTypeId;
 
 /** Something a `T` can be written to: a variable whose type includes `T`. */
-export interface Writable<in T> {
-  readonly [VarTypeId]: { readonly In: (_: T) => void };
+export interface Writable<T> {
+  /** A nullable target takes its value with or without the `Option`. */
+  readonly [VarTypeId]: { readonly In: (_: Table.WriteValue<T>) => void };
 }
 
 /** An assignable reference, such as a PL/pgSQL variable or a field of `NEW`. */
 export interface Var<in out T> extends Expr.Expr<T>, Writable<T> {}
 
-export const makeVar = <T>(node: Expr.Node, schema: AnyCodec): Var<T> =>
-  ({ ...Expr.make<T>(node, schema), [VarTypeId]: { In: () => undefined } }) as Var<T>;
+export const makeVar = <T>(node: Expr.Node, schema: AnyCodec): Var<T> => ({
+  ...Expr.make<T>(node, schema),
+  [VarTypeId]: { In: () => undefined },
+});
 
 export const isVar = (u: unknown): u is Var<unknown> => Expr.isExpr(u) && VarTypeId in u;
 
@@ -625,7 +637,7 @@ export interface RowRef<out T extends Table.AnyTable> {
 }
 
 export const isRowRef = (u: unknown): u is RowRef<Table.AnyTable> =>
-  typeof u === "object" && u !== null && RowRefTypeId in u;
+  P.isObjectOrArray(u) && RowRefTypeId in u;
 
 type ColumnTypes<T extends Table.AnyTable> = {
   readonly [K in keyof Table.Columns<T>]: Table.ColumnType<Table.Columns<T>[K]>;
@@ -667,13 +679,13 @@ export type TriggerContext<T extends Table.AnyTable, E extends TriggerEvent, F e
 export type AnyTriggerContext = TriggerContext<Table.AnyTable, TriggerEvent, ForEach>;
 
 /** What a trigger body returns: a row (`NEW`, `OLD`), or NULL to skip the row. */
-export type TriggerResult<T extends Table.AnyTable> = RowRef<T> | null | void;
+export type TriggerResult<T extends Table.AnyTable> = RowRef<T> | Option.Option<never> | void;
 
-const rowRef = (table: Table.AnyTable, name: "new" | "old", assignable: boolean) => {
+const rowRef = (target: Table.AnyTable, name: "new" | "old", assignable: boolean) => {
   const fields: Record<string | symbol, unknown> = {
-    [RowRefTypeId]: { table, node: Expr.identifier(name) },
+    [RowRefTypeId]: { table: target, node: Expr.identifier(name) },
   };
-  for (const col of Object.values(Table.meta(table).columns)) {
+  for (const col of R.values(Table.meta(target).columns)) {
     const node = Expr.raw(Expr.identifier(name), ".", Expr.identifier(col.name));
     fields[col.key] = assignable ? makeVar(node, col.schema) : Expr.make(node, col.schema);
   }
@@ -684,12 +696,12 @@ const special = <T>(name: string) => Expr.make<T>(Expr.raw(name), Schema.String 
 
 /** @internal The context a trigger body gets. */
 export const triggerContext = (
-  table: Table.AnyTable,
+  target: Table.AnyTable,
   events: ReadonlyArray<TriggerEvent>,
   forEach: ForEach,
 ): AnyTriggerContext =>
   ({
-    table,
+    table: target,
     events,
     forEach,
     TG_OP: special("TG_OP"),
@@ -698,7 +710,7 @@ export const triggerContext = (
     TG_TABLE_SCHEMA: special("TG_TABLE_SCHEMA"),
     TG_NAME: special("TG_NAME"),
     ...(forEach === "ROW"
-      ? { NEW: rowRef(table, "new", true), OLD: rowRef(table, "old", false) }
+      ? { NEW: rowRef(target, "new", true), OLD: rowRef(target, "old", false) }
       : {}),
   }) as any;
 
@@ -764,7 +776,7 @@ export function trigger(
   body: string,
   options?: {
     readonly dependsOn?: ReadonlyArray<object>;
-    readonly namespace?: string | undefined;
+    readonly namespace?: string;
   },
 ): PgFunction;
 export function trigger(
@@ -772,11 +784,11 @@ export function trigger(
   declaration: string | TriggerDeclaration<Table.AnyTable, TriggerEvent, ForEach>,
   body?:
     | ((ctx: AnyTriggerContext) => Body<unknown>)
-    | { readonly dependsOn?: ReadonlyArray<object>; readonly namespace?: string | undefined },
+    | { readonly dependsOn?: ReadonlyArray<object>; readonly namespace?: string },
 ): PgFunction {
-  if (typeof declaration === "string") {
+  if (P.isString(declaration)) {
     const options = body as
-      | { readonly dependsOn?: ReadonlyArray<object>; readonly namespace?: string | undefined }
+      | { readonly dependsOn?: ReadonlyArray<object>; readonly namespace?: string }
       | undefined;
     return makeUntyped(name, {
       returns: "trigger",
@@ -796,7 +808,7 @@ export function trigger(
   };
   return SchemaObject.make(declare(name, declaration, "trigger", built, [declaration.table]), {
     name,
-    namespace: declaration.namespace,
+    ...definedKeys({ namespace: declaration.namespace }),
     trigger: info,
   });
 }

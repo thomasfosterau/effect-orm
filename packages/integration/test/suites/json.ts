@@ -1,3 +1,4 @@
+import * as Option from "effect/Option";
 /**
  * Typed JSON functions (`Json` in core) on every database: path reads,
  * scalar extraction, updates, construction, aggregation and table-valued
@@ -6,7 +7,7 @@
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { describe, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
 import {
   asc,
   Client,
@@ -18,15 +19,15 @@ import {
   Json,
   Table,
 } from "@thomasfosterau/effect-orm";
-import { type Env, type Harness, setup, test as registerTest } from "../harness.ts";
+import { type Env, type Harness, plain, setup, test as registerTest } from "../harness.ts";
 
 const Pet = Schema.Struct({ kind: Schema.Literals(["cat", "dog"]), name: Schema.String });
 const Profile = Schema.Struct({
-  age: Schema.Number,
+  age: Schema.Finite,
   active: Schema.Boolean,
   address: Schema.Struct({ city: Schema.String, zip: Schema.optionalKey(Schema.String) }),
   tags: Schema.Array(Schema.String),
-  scores: Schema.Record(Schema.String, Schema.Number),
+  scores: Schema.Record(Schema.String, Schema.Finite),
   pets: Schema.Array(Pet),
   nickname: Schema.optionalKey(Schema.String),
   joined: Schema.DateTimeUtcFromString,
@@ -120,24 +121,24 @@ export const json = (h: Harness) => {
           {
             name: "Ada",
             city: "London",
-            zip: "N1",
+            zip: Option.some("N1"),
             address: { city: "London", zip: "N1" },
-            firstTag: "math",
-            firstPet: { kind: "cat", name: "Tabby" },
-            math: 10,
+            firstTag: Option.some("math"),
+            firstPet: Option.some({ kind: "cat", name: "Tabby" }),
+            math: Option.some(10),
             joined: ada.joined,
-            note: "first",
+            note: Option.some("first"),
           },
           {
             name: "Bob",
             city: "Paris",
-            zip: null,
+            zip: Option.none(),
             address: { city: "Paris" },
-            firstTag: null,
-            firstPet: { kind: "dog", name: "Rex" },
-            math: null,
+            firstTag: Option.none(),
+            firstPet: Option.some({ kind: "dog", name: "Rex" }),
+            math: Option.none(),
             joined: bob.joined,
-            note: null,
+            note: Option.none(),
           },
         ]);
       }));
@@ -183,7 +184,7 @@ export const json = (h: Harness) => {
           })
           .from(people)
           .orderBy(people.id);
-        expect(rows).toEqual([
+        expect(plain(rows)).toEqual([
           {
             address: "object",
             tags: "array",
@@ -228,7 +229,8 @@ export const json = (h: Harness) => {
           .set({ profile: Json.remove(people.profile, "nickname") })
           .where(eq(people.name, "Ada"))
           .returning({ profile: people.profile });
-        expect(removed!.profile.nickname).toBeUndefined();
+        assert.isDefined(removed);
+        expect(removed.profile.nickname).toBeUndefined();
 
         const rows = yield* db.select().from(people).orderBy(people.id);
         const { nickname: _, ...adaWithoutNickname } = ada;

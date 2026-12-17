@@ -9,6 +9,8 @@
  * `raw(...)` is the escape hatch: any SQL you can create and drop.
  */
 import type { Dialect } from "./Dialect.ts";
+import { definedKeys } from "./internal/defined.ts";
+import * as P from "effect/Predicate";
 
 export const TypeId: unique symbol = Symbol.for("effect-orm/SchemaObject");
 export type TypeId = typeof TypeId;
@@ -38,9 +40,9 @@ export interface Definition {
   readonly kind: string;
   readonly name: string;
   /** The Postgres schema the object lives in, if not the default one. */
-  readonly namespace?: string | undefined;
+  readonly namespace?: string;
   /** The object's comment (see `comment`). */
-  readonly comment?: string | undefined;
+  readonly comment?: string;
   readonly snapshot: (ctx: SnapshotContext) => {
     readonly dependsOn: ReadonlyArray<string>;
     readonly definition: unknown;
@@ -60,7 +62,7 @@ export const make = <A extends object = {}>(definition: Definition, fields?: A):
 
 /** Schema objects may be callable (typed Postgres functions are). */
 export const isSchemaObject = (u: unknown): u is SchemaObject =>
-  (typeof u === "object" || typeof u === "function") && u !== null && TypeId in u;
+  (typeof u === "object" || P.isFunction(u)) && u !== null && TypeId in u;
 
 export const get = (object: SchemaObject): Definition => object[TypeId];
 
@@ -81,17 +83,17 @@ export const snapshot = (object: SchemaObject, ctx: SnapshotContext): ObjectSnap
  * changes it in place. SQLite keeps no comments: there it is left out.
  */
 export const withComment = <O extends SchemaObject>(object: O, text: string | undefined): O => {
-  const definition: Definition = { ...get(object), comment: text };
-  if (typeof object === "function") {
+  const definition: Definition = definedKeys({ ...get(object), comment: text });
+  if (P.isFunction(object)) {
     const f = object as unknown as (...args: Array<unknown>) => unknown;
     const copy = (...args: Array<unknown>) => f(...args);
-    return Object.assign(copy, object, { [TypeId]: definition }) as unknown as O;
+    return Object.assign(copy, object, { [TypeId]: definition });
   }
   return { ...object, [TypeId]: definition };
 };
 
 const list = (sql: string | ReadonlyArray<string>): ReadonlyArray<string> =>
-  typeof sql === "string" ? [sql] : sql;
+  P.isString(sql) ? [sql] : sql;
 
 /**
  * Any object you can write the SQL for: an extension, a policy, a

@@ -45,6 +45,7 @@
  * its path (the `(id, type)` keys cascade); `VersionChain` has no `refine`
  * operation yet. Not yet here: a level with several parents.
  */
+import * as Option from "effect/Option";
 import type { AnyColumnBuilder } from "@thomasfosterau/effect-orm/Column";
 import * as Constraint from "@thomasfosterau/effect-orm/Constraint";
 import * as Database from "@thomasfosterau/effect-orm/Database";
@@ -61,6 +62,7 @@ import {
   notExists,
   sql,
   tablesOf,
+  type NonNull,
 } from "@thomasfosterau/effect-orm/Expr";
 import * as Index from "@thomasfosterau/effect-orm/TableIndex";
 import type * as SchemaObject from "@thomasfosterau/effect-orm/SchemaObject";
@@ -72,6 +74,9 @@ import type * as DateTime from "effect/DateTime";
 import * as Column from "./Column.ts";
 import type { PgSchema } from "./PgSchema.ts";
 import * as PgTable from "./Table.ts";
+import * as Arr from "effect/Array";
+import * as R from "effect/Record";
+import * as Order from "effect/Order";
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -198,8 +203,8 @@ const isArrayIndex = (name: string): boolean => /^(?:0|[1-9]\d*)$/.test(name);
  */
 export const define = <const S extends Spec<S>>(spec: S): Tree<S> => {
   const entries = spec as Readonly<Record<string, LevelSpec>>;
-  const names = Object.keys(entries);
-  if (names.length === 0) fail("a tree needs at least one level");
+  const names = R.keys(entries);
+  if (Arr.isReadonlyArrayEmpty(names)) fail("a tree needs at least one level");
   for (const name of names) {
     if (name === "" || isArrayIndex(name)) {
       fail(`level name "${name}" is not allowed: an empty name or an array index loses its order`);
@@ -230,18 +235,18 @@ export const define = <const S extends Spec<S>>(spec: S): Tree<S> => {
     const entry = entries[name]!;
     const isLeaf = entry.leaf !== undefined;
     const subtreeLeaves = subtreeLeavesOf(name);
-    if (!isLeaf && subtreeLeaves.length === 0) {
+    if (!isLeaf && Arr.isReadonlyArrayEmpty(subtreeLeaves)) {
       fail(`marker level "${name}" has no leaf below it, so its type CHECK would admit nothing`);
     }
     if (entry.keyed !== undefined) {
       if (!isLeaf) fail(`marker level "${name}" declares a keyed level; only a leaf can`);
       if (entry.keyed.name === "") fail(`leaf "${name}" declares a keyed level with no name`);
-      if (Object.keys(entry.keyed.columns).length === 0) {
+      if (Arr.isReadonlyArrayEmpty(R.keys(entry.keyed.columns))) {
         fail(`leaf "${name}"'s keyed level "${entry.keyed.name}" declares no columns`);
       }
     }
     const factScoped = entry.kind === "fact-scoped";
-    if (factScoped && Object.keys({ ...entry.columns, ...entry.leaf }).length === 0) {
+    if (factScoped && Arr.isReadonlyArrayEmpty(R.keys({ ...entry.columns, ...entry.leaf }))) {
       fail(`fact-scoped level "${name}" declares no columns to keep in fact tables`);
     }
     return {
@@ -267,7 +272,7 @@ export const define = <const S extends Spec<S>>(spec: S): Tree<S> => {
   const own = (level: Level): ReadonlyArray<PathColumn> => {
     const entry = entries[level.name]!;
     const of = (columns: Columns | undefined) =>
-      Object.entries(columns ?? {}).map(([key, builder]) => ({
+      R.toEntries(columns ?? {}).map(([key, builder]) => ({
         level: level.name,
         key,
         column: columnName(key, builder),
@@ -537,7 +542,7 @@ const rejectShared = (
   existing: { readonly source: string; readonly keys: ReadonlyArray<string> },
   injected: { readonly source: string; readonly columns: Columns | undefined },
 ): void => {
-  for (const key of Object.keys(injected.columns ?? {})) {
+  for (const key of R.keys(injected.columns ?? {})) {
     if (existing.keys.includes(key)) {
       fail(
         `${target} gets "${key}" from both ${existing.source} and ${injected.source}; rename the ${injected.source} key`,
@@ -629,7 +634,10 @@ export const tables = <
   }
   const built = new Map<string, Built>();
   // Parents first, so a level's parent tables exist when it is built.
-  const ordered = [...tree.levels].sort((a, b) => a.ancestors.length - b.ancestors.length);
+  const ordered = Arr.sort(
+    tree.levels,
+    Order.mapInput(Order.Number, (l: (typeof tree.levels)[number]) => l.ancestors.length),
+  );
   for (const level of ordered) {
     const parent =
       level.parent === undefined
@@ -640,7 +648,7 @@ export const tables = <
     const versionOwn = level.factScoped ? {} : own;
     rejectShared(
       `table "${level.name}_version"`,
-      { source: `level "${level.name}"'s columns`, keys: ["id", "version", ...Object.keys(own)] },
+      { source: `level "${level.name}"'s columns`, keys: ["id", "version", ...R.keys(own)] },
       { source: `levels.${level.name}.columns`, columns: hook.columns },
     );
     rejectShared(
@@ -653,7 +661,7 @@ export const tables = <
       `level "${level.name}"`,
       {
         source: `level "${level.name}"'s version columns`,
-        keys: ["version", ...Object.keys(own), ...Object.keys(hook.columns ?? {})],
+        keys: ["version", ...R.keys(own), ...R.keys(hook.columns ?? {})],
       },
       { source: `levels.${level.name}.stableColumns`, columns: hook.stableColumns },
     );
@@ -717,7 +725,7 @@ export const tables = <
     facts[level.name] = {};
     if (!level.factScoped) continue;
     const levelVersion = built.get(level.name)!.version;
-    for (const [key, builder] of Object.entries(level.columns)) {
+    for (const [key, builder] of R.toEntries(level.columns)) {
       const name = `${level.name}_${columnName(key, builder)}`;
       facts[level.name]![key] = make(
         name,
@@ -796,10 +804,10 @@ export const tables = <
   const all = [
     identity,
     version,
-    ...[...built.values()].flatMap(({ stable, version }) => [stable, version]),
-    ...Object.values(facts).flatMap((level) => Object.values(level)),
-    ...Object.values(keyed),
-    ...Object.values(pointers),
+    ...[...built.values()].flatMap(({ stable, version: ver }) => [stable, ver]),
+    ...R.values(facts).flatMap((level) => R.values(level)),
+    ...R.values(keyed),
+    ...R.values(pointers),
   ];
   const seen = new Set<string>();
   for (const table of all) {
@@ -812,7 +820,7 @@ export const tables = <
 
   return {
     root: { identity, version },
-    levels: Object.fromEntries(tree.levels.map((level) => [level.name, built.get(level.name)!])),
+    levels: R.fromEntries(tree.levels.map((level) => [level.name, built.get(level.name)!])),
     facts,
     keyed,
     pointers,
@@ -830,13 +838,13 @@ type TablesOfLevel<T extends AnyTables, L> = L extends keyof T["levels"] ? T["le
 
 type FactsOfLevel<T extends AnyTables, L> = L extends keyof T["facts"] ? T["facts"][L] : {};
 
-/** A fact-scoped level's facts in a row: each nullable, as a version may lack its row. */
+/** A fact-scoped level's facts in a row: each an `Option`, as a version may lack its row. */
 export type FactRow<T extends AnyTables, L> = {
-  readonly [F in keyof FactsOfLevel<T, L> & string]:
-    | (F extends keyof ColumnsOf<FactsOfLevel<T, L>[F]>
-        ? ColumnsOf<FactsOfLevel<T, L>[F]>[F]
-        : never)
-    | null;
+  readonly [F in keyof FactsOfLevel<T, L> & string]: Option.Option<
+    NonNull<
+      F extends keyof ColumnsOf<FactsOfLevel<T, L>[F]> ? ColumnsOf<FactsOfLevel<T, L>[F]>[F] : never
+    >
+  >;
 };
 
 /** What one level adds to a view: its stable extras, its version columns, then its facts. */
@@ -872,9 +880,9 @@ export type LeafRow<S, T extends AnyTables, K> = Simplify<
 
 type KeyedRow<T extends AnyTables, K> = K extends keyof T["keyed"]
   ? {
-      readonly [C in keyof Row<T["keyed"][K], "id" | "version">]:
-        | Row<T["keyed"][K], "id" | "version">[C]
-        | null;
+      readonly [C in keyof Row<T["keyed"][K], "id" | "version">]: Option.Option<
+        NonNull<Row<T["keyed"][K], "id" | "version">[C]>
+      >;
     }
   : {};
 
@@ -989,35 +997,31 @@ export const views = <
   } = {},
 >(
   tree: Tree<S>,
-  tables: T,
+  tableSet: T,
   config: ViewsConfig<B, PV> = {},
 ): Views<S, T, B, PV> => {
-  const makeView = (name: string, define: (q: View.QueryBuilders) => Query) =>
-    config.schema ? config.schema.view(name, define) : View.make(name, define);
-  const identity = tables.root.identity;
-  const rootVersion = tables.root.version;
+  const makeView = (name: string, build: (q: View.QueryBuilders) => Query) =>
+    config.schema ? config.schema.view(name, build) : View.make(name, build);
+  const identity = tableSet.root.identity;
+  const rootVersion = tableSet.root.version;
   const levelTables = (name: string) =>
-    tables.levels[name] ?? fail(`level "${name}" has no tables; were they built from this tree?`);
+    tableSet.levels[name] ?? fail(`level "${name}" has no tables; were they built from this tree?`);
   const pathOf = (name: string) => [...tree.level(name).ancestors, name];
   const columnsBut = (table: Table.AnyTable, drop: ReadonlyArray<string>): Selection =>
-    Object.fromEntries(
-      Object.entries(Table.getColumns(table)).filter(([key]) => !drop.includes(key)),
-    );
+    R.fromEntries(R.toEntries(Table.getColumns(table)).filter(([key]) => !drop.includes(key)));
   const identityExtras = columnsBut(identity, ["id", "type"]);
   const stableExtras = (name: string) => columnsBut(levelTables(name).stable, ["id", "type"]);
   const factsOf = (name: string): Readonly<Record<string, Table.AnyTable>> =>
-    tables.facts[name] ?? {};
+    tableSet.facts[name] ?? {};
   /** A level's version columns, then its facts (LEFT JOINed: `NULL` where a version has no row). */
   const versionColumns = (name: string): Selection => ({
     ...columnsBut(levelTables(name).version, ["id", "version"]),
-    ...Object.fromEntries(
-      Object.entries(factsOf(name)).map(([key, fact]) => [key, columnOf(fact, key)]),
-    ),
+    ...R.fromEntries(R.toEntries(factsOf(name)).map(([key, fact]) => [key, columnOf(fact, key)])),
   });
-  const factTables = (levels: ReadonlyArray<string>) =>
-    levels.flatMap((name) => Object.values(factsOf(name)));
+  const factTable = (levels: ReadonlyArray<string>) =>
+    levels.flatMap((name) => R.values(factsOf(name)));
   const withStable = (levels: ReadonlyArray<string>) =>
-    levels.filter((name) => Object.keys(stableExtras(name)).length > 0);
+    levels.filter((name) => Arr.isReadonlyArrayNonEmpty(R.keys(stableExtras(name))));
 
   /** Merge a view's selection parts in order, failing on a key two parts share. */
   const merge = (
@@ -1027,7 +1031,7 @@ export const views = <
     const sources = new Map<string, string>();
     const merged: Record<string, AnyExpr> = {};
     for (const { source, selection } of parts) {
-      for (const [key, value] of Object.entries(selection)) {
+      for (const [key, value] of R.toEntries(selection)) {
         const earlier = sources.get(key);
         if (earlier !== undefined) {
           fail(
@@ -1140,7 +1144,7 @@ export const views = <
     for (const name of withStable(path)) {
       query = query.innerJoin(levelTables(name).stable, onId(id)(levelTables(name).stable));
     }
-    for (const fact of factTables(path)) query = query.leftJoin(fact, at(fact));
+    for (const factTbl of factTable(path)) query = query.leftJoin(factTbl, at(factTbl));
     if (options.keyed) query = query.leftJoin(options.keyed, at(options.keyed));
     if (headRow) query = query.innerJoin(headRow, onId(id)(headRow));
     query = query.innerJoin(
@@ -1154,7 +1158,7 @@ export const views = <
     );
   };
 
-  const leaves = Object.fromEntries(
+  const leaves = R.fromEntries(
     tree.leaves.map((leaf) => [
       leaf,
       makeView(`${leaf}_view`, (q) => leafQuery(q, `view "${leaf}_view"`, leaf)),
@@ -1165,12 +1169,12 @@ export const views = <
     const spec = tree.level(leaf).keyed;
     if (spec === undefined) return undefined;
     const table =
-      tables.keyed[leaf] ??
+      tableSet.keyed[leaf] ??
       fail(`leaf "${leaf}" has no keyed table; were the tables built from this tree?`);
     return { name: spec.name, table };
   };
 
-  const keyed = Object.fromEntries(
+  const keyed = R.fromEntries(
     tree.leaves.flatMap((leaf) => {
       const spec = keyedOf(leaf);
       if (spec === undefined) return [];
@@ -1182,10 +1186,10 @@ export const views = <
   );
 
   const pointerEntries = (config.pointers ?? {}) as Readonly<Record<string, ReadonlyArray<string>>>;
-  const pointers = Object.fromEntries(
-    Object.entries(pointerEntries).map(([pointer, names]) => {
+  const pointers = R.fromEntries(
+    R.toEntries(pointerEntries).map(([pointer, names]) => {
       const log =
-        tables.pointers[pointer] ??
+        tableSet.pointers[pointer] ??
         fail(
           `pointers names "${pointer}", which has no log; name it in VersionTree.tables' root.pointers`,
         );
@@ -1198,7 +1202,7 @@ export const views = <
       return [
         pointer,
         {
-          leaves: Object.fromEntries(
+          leaves: R.fromEntries(
             names.map((leaf) => {
               const name = `${leaf}_${pointer}_view`;
               return [
@@ -1207,7 +1211,7 @@ export const views = <
               ];
             }),
           ),
-          keyed: Object.fromEntries(
+          keyed: R.fromEntries(
             names.flatMap((leaf) => {
               const spec = keyedOf(leaf);
               if (spec === undefined) return [];
@@ -1230,8 +1234,8 @@ export const views = <
   const branchEntries = (config.branches ?? {}) as Readonly<
     Record<string, true | BranchConfig<Selection>>
   >;
-  const branches = Object.fromEntries(
-    Object.entries(branchEntries).map(([name, entry]) => {
+  const branches = R.fromEntries(
+    R.toEntries(branchEntries).map(([name, entry]) => {
       const level = tree.levels.find((candidate) => candidate.name === name);
       if (level === undefined || level.isLeaf) {
         fail(
@@ -1255,23 +1259,23 @@ export const views = <
       .filter((level) => leavesBelow.some((leaf) => below(leaf).includes(level)));
     const type = columnOf(identity, "type");
     const pathColumns = (leaf: string): Selection =>
-      Object.fromEntries(
+      R.fromEntries(
         pathOf(leaf).flatMap((level) => [
-          ...Object.entries(stableExtras(level)),
-          ...Object.entries(versionColumns(level)),
+          ...R.toEntries(stableExtras(level)),
+          ...R.toEntries(versionColumns(level)),
         ]),
       );
     const projections = leavesBelow.map((leaf) => entry.project?.(leaf, pathColumns(leaf)) ?? {});
-    const keys = Object.keys(projections[0] ?? {});
+    const keys = R.keys(projections[0] ?? {});
     projections.forEach((projected, i) => {
-      const these = Object.keys(projected);
+      const these = R.keys(projected);
       if (these.join(",") !== keys.join(",")) {
         fail(
           `branch "${name}"'s project returns (${these.join(", ")}) for "${leavesBelow[i]}" but (${keys.join(", ")}) for "${leavesBelow[0]}"`,
         );
       }
     });
-    const projection: Selection = Object.fromEntries(
+    const projection: Selection = R.fromEntries(
       keys.map((key) => {
         const values = projections.map((projected) => projected[key]!);
         const first = values[0]!;
@@ -1284,7 +1288,7 @@ export const views = <
       }),
     );
     // The tables below the branch that `project` reads, by name.
-    const read = new Set(Object.values(projection).flatMap((value) => [...tablesOf(value.node)]));
+    const read = new Set(R.values(projection).flatMap((value) => [...tablesOf(value.node)]));
     return makeView(`${name}_view`, (q) => {
       const versionZero = Table.alias(rootVersion, "version_zero");
       const driver = levelTables(name).version;
@@ -1320,10 +1324,10 @@ export const views = <
       for (const level of withStable(spine)) {
         query = query.innerJoin(levelTables(level).stable, onId(id)(levelTables(level).stable));
       }
-      for (const fact of factTables(spine)) query = query.leftJoin(fact, at(fact));
+      for (const factTbl of factTable(spine)) query = query.leftJoin(factTbl, at(factTbl));
       // LEFT: a table below the branch only when `project` reads it.
-      for (const fact of factTables(lower)) {
-        if (read.has(Table.getName(fact))) query = query.leftJoin(fact, at(fact));
+      for (const factTbl of factTable(lower)) {
+        if (read.has(Table.getName(factTbl))) query = query.leftJoin(factTbl, at(factTbl));
       }
       for (const level of lower) {
         const { version: lowerVersion } = levelTables(level);
@@ -1370,7 +1374,7 @@ export const views = <
  * declare beside the rest of a database.
  */
 export const group = (
-  tables: AnyTables,
+  tableSet: AnyTables,
   derived?: {
     readonly leaves: Readonly<Record<string, object>>;
     readonly keyed: Readonly<Record<string, object>>;
@@ -1387,23 +1391,20 @@ export const group = (
   },
 ): Database.Group => {
   const items: Array<object> = [
-    tables.root.identity,
-    tables.root.version,
-    ...Object.values(tables.levels).flatMap(({ stable, version }) => [stable, version]),
-    ...Object.values(tables.facts).flatMap((level) => Object.values(level)),
-    ...Object.values(tables.keyed),
-    ...Object.values(tables.pointers),
-    ...tables.indexes,
+    tableSet.root.identity,
+    tableSet.root.version,
+    ...R.values(tableSet.levels).flatMap(({ stable, version }) => [stable, version]),
+    ...R.values(tableSet.facts).flatMap((level) => R.values(level)),
+    ...R.values(tableSet.keyed),
+    ...R.values(tableSet.pointers),
+    ...tableSet.indexes,
   ];
   if (derived) {
     items.push(
-      ...Object.values(derived.leaves),
-      ...Object.values(derived.keyed),
-      ...Object.values(derived.pointers).flatMap((p) => [
-        ...Object.values(p.leaves),
-        ...Object.values(p.keyed),
-      ]),
-      ...Object.values(derived.branches),
+      ...R.values(derived.leaves),
+      ...R.values(derived.keyed),
+      ...R.values(derived.pointers).flatMap((p) => [...R.values(p.leaves), ...R.values(p.keyed)]),
+      ...R.values(derived.branches),
     );
   }
   return Database.group(...(items as Array<Database.Item>));

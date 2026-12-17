@@ -16,6 +16,7 @@
  * drops and retypes fields in place (`ALTER TYPE ... ADD / DROP / ALTER
  * ATTRIBUTE`); Postgres refuses to retype a field of a type a column uses.
  */
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
@@ -23,8 +24,13 @@ import * as SchemaParser from "effect/SchemaParser";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import { Dialect, Expr, SchemaObject } from "@thomasfosterau/effect-orm";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
-import type { Migration, Snapshot } from "@thomasfosterau/effect-orm";
+import { Migration, type Snapshot } from "@thomasfosterau/effect-orm";
 import type { AnyCodec, ColumnBuilder } from "@thomasfosterau/effect-orm/Column";
+import { nullable } from "@thomasfosterau/effect-orm/Expr";
+import { defined } from "@thomasfosterau/effect-orm/internal/defined";
+import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
+import * as R from "effect/Record";
 
 type AnyBuilder = ColumnBuilder<AnyCodec, boolean, boolean, boolean, boolean>;
 
@@ -35,7 +41,7 @@ type FieldType<B> =
   B extends ColumnBuilder<infer S, infer NN, any, any, any>
     ? NN extends true
       ? S["Type"]
-      : S["Type"] | null
+      : Option.Option<S["Type"]>
     : never;
 
 /** A composite value: its fields, decoded. */
@@ -48,14 +54,14 @@ export interface CompositeDefinition {
 
 export interface Composite<F extends Fields> extends SchemaObject.SchemaObject {
   readonly name: string;
-  readonly namespace?: string | undefined;
+  readonly namespace?: string;
   readonly fields: F;
   /** The codec of its values, from Postgres's text form. */
   readonly codec: Schema.Codec<Value<F>, string, never, never>;
 }
 
 const invalid = (message: string, actual: unknown) =>
-  new SchemaIssue.InvalidValue({ message } as never, actual as never);
+  new SchemaIssue.InvalidValue({ message }, actual);
 
 /** Split a row's text form into its fields' texts (`undefined` for NULL). */
 export const parseRow = (text: string): ReadonlyArray<string | undefined> | undefined => {
@@ -133,21 +139,20 @@ const toText = (value: unknown): string =>
     ? value.toISOString()
     : value instanceof Uint8Array
       ? hex(value)
-      : typeof value === "boolean"
+      : P.isBoolean(value)
         ? value
           ? "t"
           : "f"
-        : typeof value === "object" && value !== null
+        : P.isObjectOrArray(value)
           ? JSON.stringify(value)
           : String(value);
 
-const fieldCodec = (b: AnyBuilder): AnyCodec =>
-  b.config.notNull ? b.schema : (Schema.NullOr(b.schema) as unknown as AnyCodec);
+const fieldCodec = (b: AnyBuilder): AnyCodec => (b.config.notNull ? b.schema : nullable(b.schema));
 
 const codecFor = <F extends Fields>(name: string, fields: F) => {
-  const entries = Object.entries(fields);
+  const entries = R.toEntries(fields);
   const typeSchema = Schema.Struct(
-    Object.fromEntries(entries.map(([k, b]) => [k, Schema.toType(fieldCodec(b))])),
+    R.fromEntries(entries.map(([k, b]) => [k, Schema.toType(fieldCodec(b))])),
   ) as unknown as Schema.Codec<Value<F>, Value<F>, never, never>;
   return Schema.String.pipe(
     Schema.decodeTo(
@@ -168,7 +173,7 @@ const codecFor = <F extends Fields>(name: string, fields: F) => {
                 : decode(fromText(b.config.sqlType, part));
             }),
             (values) =>
-              Object.fromEntries(entries.map(([k], i) => [k, values[i]])) as unknown as Value<F>,
+              R.fromEntries(entries.map(([k], i) => [k, values[i]])) as unknown as Value<F>,
           );
         },
         encode: (value: Value<F>) =>
@@ -191,20 +196,20 @@ const codecFor = <F extends Fields>(name: string, fields: F) => {
 export const make = <const F extends Fields>(
   name: string,
   fields: F,
-  options?: { readonly namespace?: string | undefined },
+  options?: { readonly namespace?: string },
 ): Composite<F> =>
   SchemaObject.make(
-    {
+    defined<SchemaObject.Definition>({
       kind: "composite",
       name,
       namespace: options?.namespace,
       snapshot: (ctx) => ({
-        dependsOn: Object.values(fields).flatMap((b) => b.config.dependsOn.map(ctx.keyOf)),
+        dependsOn: R.values(fields).flatMap((b) => b.config.dependsOn.map(ctx.keyOf)),
         definition: {
-          fields: Object.entries(fields).map(([k, b]) => [k, b.config.sqlType] as const),
+          fields: R.toEntries(fields).map(([k, b]) => [k, b.config.sqlType] as const),
         } satisfies CompositeDefinition,
       }),
-    },
+    }),
     { name, namespace: options?.namespace, fields, codec: codecFor(name, fields) },
   ) as Composite<F>;
 
@@ -225,7 +230,7 @@ export const value = <F extends Fields>(
       Expr.param(v, type.codec as unknown as AnyCodec),
       ` AS ${Dialect.quoteQualified(Dialect.postgres, type.namespace, type.name)})`,
     ),
-    type.codec as unknown as AnyCodec,
+    type.codec,
   );
 
 const q = Dialect.postgres.quote;
@@ -234,17 +239,15 @@ const qn = (o: Snapshot.ObjectSnapshot) =>
 
 /** The migrator's renderer for `composite` objects. */
 export const kinds: Record<string, Migration.KindRenderer> = {
-  composite: {
+  composite: Migration.kind<CompositeDefinition>({
     create: (o) => [
-      `CREATE TYPE ${qn(o)} AS (${(o.definition as CompositeDefinition).fields
-        .map(([k, t]) => `${q(k)} ${t}`)
-        .join(", ")})`,
+      `CREATE TYPE ${qn(o)} AS (${o.definition.fields.map(([k, t]) => `${q(k)} ${t}`).join(", ")})`,
     ],
     drop: (o) => [`DROP TYPE IF EXISTS ${qn(o)}`],
     // Fields are changed in place, so the columns of this type stay.
     replace: (before, after) => {
-      const b = new Map((before.definition as CompositeDefinition).fields);
-      const a = (after.definition as CompositeDefinition).fields;
+      const b = new Map(before.definition.fields);
+      const a = after.definition.fields;
       const names = new Set(a.map(([k]) => k));
       const actions = [
         ...[...b.keys()].filter((k) => !names.has(k)).map((k) => `DROP ATTRIBUTE ${q(k)}`),
@@ -256,7 +259,9 @@ export const kinds: Record<string, Migration.KindRenderer> = {
               : [],
         ),
       ];
-      return actions.length > 0 ? [`ALTER TYPE ${qn(after)} ${actions.join(", ")} CASCADE`] : [];
+      return Arr.isReadonlyArrayNonEmpty(actions)
+        ? [`ALTER TYPE ${qn(after)} ${actions.join(", ")} CASCADE`]
+        : [];
     },
-  },
+  }),
 };

@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import { eq, Table } from "@thomasfosterau/effect-orm";
 import { BatchStepId } from "@thomasfosterau/effect-orm/Connection";
 import { posts, users } from "./schema.ts";
@@ -11,7 +12,7 @@ const decoderOf = (query: {
 }) => Effect.runSync(query[BatchStepId]()).decode;
 
 describe("row decoders", () => {
-  it("a query built again for each run reuses its decoder", () =>
+  it.effect("a query built again for each run reuses its decoder", () =>
     run((db) =>
       Effect.sync(() => {
         const byId = (id: number) => db.select().from(users).where(eq(users.id, id));
@@ -32,9 +33,10 @@ describe("row decoders", () => {
         );
         expect(Table.selectSchema(users)).toBe(Table.selectSchema(users));
       }),
-    ));
+    ),
+  );
 
-  it("a different selection, or outer join, gets its own decoder", () =>
+  it.effect("a different selection, or outer join, gets its own decoder", () =>
     run((db) =>
       Effect.sync(() => {
         const inner = db.select().from(posts).innerJoin(users, eq(posts.authorId, users.id));
@@ -44,9 +46,10 @@ describe("row decoders", () => {
           decoderOf(db.select({ b: users.id }).from(users)),
         );
       }),
-    ));
+    ),
+  );
 
-  it("reads a selection as it is when the query runs", () =>
+  it.effect("reads a selection as it is when the query runs", () =>
     run((db) =>
       Effect.gen(function* () {
         yield* db.insert(users).values({ name: "Ada", email: "ada@example.com" });
@@ -55,5 +58,6 @@ describe("row decoders", () => {
         selection["first"] = users.id;
         expect(yield* db.select(selection).from(users)).toEqual([{ id: 1, first: 1 }]);
       }),
-    ));
+    ),
+  );
 });

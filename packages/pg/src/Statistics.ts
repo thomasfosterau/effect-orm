@@ -12,18 +12,21 @@
  * anything else.
  */
 import { Dialect, SchemaObject, Table } from "@thomasfosterau/effect-orm";
-import type { Migration, Snapshot } from "@thomasfosterau/effect-orm";
+import { Migration, type Snapshot } from "@thomasfosterau/effect-orm";
 import { Compiler } from "@thomasfosterau/effect-orm/Dialect";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
+import { defined } from "@thomasfosterau/effect-orm/internal/defined";
+import * as Arr from "effect/Array";
+import * as Order from "effect/Order";
 
 /** What to collect: distinct counts, functional dependencies, most common values. */
 export type Kind = "ndistinct" | "dependencies" | "mcv";
 
 export interface Options {
   /** Defaults to every kind. */
-  readonly kinds?: ReadonlyArray<Kind> | undefined;
+  readonly kinds?: ReadonlyArray<Kind>;
   /** How much to sample (`SET STATISTICS`), from 0; -1 for the default. */
-  readonly target?: number | undefined;
+  readonly target?: number;
 }
 
 export interface StatisticsDefinition {
@@ -47,10 +50,10 @@ export const make = <T extends Table.AnyTable>(
   on: ReadonlyArray<Expr<unknown, Table.Scope<T>>>,
   options: Options = {},
 ): Statistics<T> => {
-  if (on.length === 0) throw new Error(`Statistics ${name}: no keys`);
+  if (Arr.isReadonlyArrayEmpty(on)) throw new Error(`Statistics ${name}: no keys`);
   const m = Table.meta(table);
   return SchemaObject.make(
-    {
+    defined<SchemaObject.Definition>({
       kind: "statistics",
       name,
       // Statistics live in their table's schema.
@@ -66,12 +69,14 @@ export const make = <T extends Table.AnyTable>(
               const sql = c.node(e.node, false);
               return e.node._tag === "Column" ? sql : `(${sql})`;
             }),
-            ...(options.kinds !== undefined ? { kinds: [...options.kinds].sort() } : {}),
+            ...(options.kinds !== undefined
+              ? { kinds: Arr.sort(options.kinds, Order.String) }
+              : {}),
             ...(options.target !== undefined ? { target: options.target } : {}),
           } satisfies StatisticsDefinition,
         };
       },
-    },
+    }),
     { name, table },
   );
 };
@@ -81,9 +86,9 @@ const qn = (o: Snapshot.ObjectSnapshot) =>
 
 /** The migrator's renderer for `statistics` objects. */
 export const kinds: Record<string, Migration.KindRenderer> = {
-  statistics: {
+  statistics: Migration.kind<StatisticsDefinition>({
     create: (o) => {
-      const d = o.definition as StatisticsDefinition;
+      const d = o.definition;
       return [
         `CREATE STATISTICS ${qn(o)}${d.kinds ? ` (${d.kinds.join(", ")})` : ""} ON ${d.on.join(", ")} FROM ${Dialect.quoteQualified(Dialect.postgres, d.tableNamespace, d.table)}`,
         ...(d.target !== undefined ? [`ALTER STATISTICS ${qn(o)} SET STATISTICS ${d.target}`] : []),
@@ -91,10 +96,10 @@ export const kinds: Record<string, Migration.KindRenderer> = {
     },
     drop: (o) => [`DROP STATISTICS IF EXISTS ${qn(o)}`],
     replace: (before, after) => {
-      const { target: tb, ...b } = before.definition as StatisticsDefinition;
-      const { target: ta, ...a } = after.definition as StatisticsDefinition;
+      const { target: tb, ...b } = before.definition;
+      const { target: ta, ...a } = after.definition;
       if (JSON.stringify(a) !== JSON.stringify(b)) return undefined;
       return tb === ta ? [] : [`ALTER STATISTICS ${qn(after)} SET STATISTICS ${ta ?? -1}`];
     },
-  },
+  }),
 };

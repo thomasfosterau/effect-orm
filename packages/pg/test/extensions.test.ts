@@ -1,3 +1,4 @@
+import * as Arr from "effect/Array";
 import { citext } from "@electric-sql/pglite/contrib/citext";
 import { cube } from "@electric-sql/pglite/contrib/cube";
 import { earthdistance } from "@electric-sql/pglite/contrib/earthdistance";
@@ -8,20 +9,21 @@ import { ltree } from "@electric-sql/pglite/contrib/ltree";
 import { seg } from "@electric-sql/pglite/contrib/seg";
 import * as TestPglite from "./pglite.ts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { describe, expect, expectTypeOf, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { assert, describe, expect, expectTypeOf } from "vite-plus/test";
 import { Client, Database, eq, SchemaObject, Table } from "@thomasfosterau/effect-orm";
 import { Column, Extension, Extensions, Migrator, Pgvector, Postgis } from "../src/index.ts";
+import * as R from "effect/Record";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
-  Effect.runPromise(
-    effect.pipe(
-      Effect.provide(
-        TestPglite.layer({
-          extensions: { citext, cube, earthdistance, hstore, isn, lo, ltree, seg },
-        }),
-      ),
+  effect.pipe(
+    Effect.provide(
+      TestPglite.layer({
+        extensions: { citext, cube, earthdistance, hstore, isn, lo, ltree, seg },
+      }),
     ),
   );
 
@@ -34,8 +36,8 @@ describe("Extensions", () => {
   });
 
   it("cover every extension once", () => {
-    const names = Object.values(Extensions).map((extension) => extension.name);
-    expect(new Set(names).size).toBe(names.length);
+    const names = R.values(Extensions).map((extension) => extension.name);
+    expect(Arr.dedupe(names)).toEqual(names);
     expect(names).toEqual(expect.arrayContaining(["pg_trgm", "plpgsql", "postgres_fdw"]));
     expectTypeOf(Extensions.hstorePlpython3u).toEqualTypeOf<
       Extension.Extension<"hstore_plpython3u", "hstore" | "plpython3u">
@@ -72,7 +74,7 @@ describe("Extensions", () => {
     Database.make("app", moved, places);
   });
 
-  it("are created after, and dropped before, what they depend on", () =>
+  it.effect("are created after, and dropped before, what they depend on", () =>
     run(
       Effect.gen(function* () {
         const created = yield* Migrator.apply(
@@ -83,11 +85,12 @@ describe("Extensions", () => {
           `CREATE EXTENSION IF NOT EXISTS "earthdistance"`,
         ]);
         const sql = yield* SqlClient.SqlClient;
-        const [row] = yield* sql.unsafe<{ d: number }>(
+        const [row] = yield* sql.unsafe<{ d: number | string }>(
           `SELECT round(earth_distance(ll_to_earth(0, 0), ll_to_earth(0, 1))) AS d`,
         ).withoutTransform;
-        expect(Number(row!.d)).toBeGreaterThan(111000);
-        expect(Number(row!.d)).toBeLessThan(111400);
+        assert.isDefined(row);
+        expect(Number(row.d)).toBeGreaterThan(111000);
+        expect(Number(row.d)).toBeLessThan(111400);
 
         const dropped = yield* Migrator.apply(
           Database.make("app", SchemaObject.raw("noop", { create: [], drop: [] })),
@@ -97,7 +100,8 @@ describe("Extensions", () => {
           `DROP EXTENSION IF EXISTS "cube"`,
         ]);
       }),
-    ));
+    ),
+  );
 
   it("give columns of their types, required of the database", () => {
     const users = Table.make("users", {
@@ -109,7 +113,7 @@ describe("Extensions", () => {
     Database.make("app", users);
   });
 
-  it("round-trip the column types on Column", () =>
+  it.effect("round-trip the column types on Column", () =>
     run(
       Effect.gen(function* () {
         const things = Table.make("things", {
@@ -135,7 +139,11 @@ describe("Extensions", () => {
         );
         yield* Migrator.apply(app);
         const db = yield* Client.make(app);
-        const attrs = { plain: "1", 'quo"te': 'back\\slash "x"', none: null };
+        const attrs = {
+          plain: Option.some("1"),
+          'quo"te': Option.some('back\\slash "x"'),
+          none: Option.none(),
+        };
         yield* db.insert(things).values({
           email: "Ada@Example.com",
           attrs,
@@ -143,7 +151,7 @@ describe("Extensions", () => {
           box: "(1, 2),(3, 4)",
           range: "1.5 .. 2",
           book: "978-0-13-468599-1",
-          blob: null,
+          blob: Option.none(),
         });
         const row = yield* db
           .select()
@@ -155,7 +163,8 @@ describe("Extensions", () => {
         expect(row.box).toBe("(1, 2),(3, 4)");
         expect(row.range).toBe("1.5 .. 2");
         expect(row.book).toBe("978-0-13-468599-1");
-        expect(row.blob).toBeNull();
+        expect(row.blob).toEqual(Option.none());
       }),
-    ));
+    ),
+  );
 });

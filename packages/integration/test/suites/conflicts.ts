@@ -3,7 +3,7 @@
  * `UPDATE OR ...`, and Postgres's `ON CONFLICT ON CONSTRAINT name`.
  */
 import * as Effect from "effect/Effect";
-import { describe, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
 import { asc, count, eq, excluded } from "@thomasfosterau/effect-orm";
 import * as Pg from "@thomasfosterau/effect-orm-pg";
 import * as Sqlite from "@thomasfosterau/effect-orm-sqlite";
@@ -14,7 +14,7 @@ export const conflicts = (h: Harness) => {
   const { seeded } = fixture(h);
 
   describe("conflict handling", () => {
-    if (h.dialect.name === "sqlite") {
+    describe.runIf(h.dialect.name === "sqlite")("on SQLite", () => {
       seeded("INSERT OR IGNORE skips the rows that break a constraint (SQLite)", (db, s) =>
         Effect.gen(function* () {
           const users = Sqlite.Table.of(s.users);
@@ -40,10 +40,11 @@ export const conflicts = (h: Harness) => {
             .values({ name: "Dee Two", email: "dee@example.com" })
             .or("replace")
             .returning({ id: users.id, name: users.name });
+          assert.isDefined(row);
           // The old row is deleted first (Dee has no posts that reference
           // her), so the new one gets a new id.
-          expect(row!.name).toBe("Dee Two");
-          expect(row!.id).toBe(5);
+          expect(row.name).toBe("Dee Two");
+          expect(row.id).toBe(5);
           const n = yield* db.select({ n: count() }).from(users).one();
           expect(n.n).toBe(4);
         }),
@@ -74,9 +75,9 @@ export const conflicts = (h: Harness) => {
           expect(failed._tag).toBe("UniqueViolation");
         }),
       );
-    }
+    });
 
-    if (h.dialect.name === "postgres") {
+    describe.runIf(h.dialect.name === "postgres")("on Postgres", () => {
       seeded("ON CONFLICT ON CONSTRAINT names the constraint (Postgres)", (db, s) =>
         Effect.gen(function* () {
           const users = Pg.Table.of(s.users);
@@ -99,6 +100,6 @@ export const conflicts = (h: Harness) => {
           expect(rows.map((r) => r.name)).toEqual(["Ada Lovelace", "Bob", "Cy", "Dee"]);
         }),
       );
-    }
+    });
   });
 };

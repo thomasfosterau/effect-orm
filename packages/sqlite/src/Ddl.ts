@@ -8,10 +8,7 @@ export const literal = Dialect.sqlite.literal;
 
 const columnList = (columns: ReadonlyArray<string>) => columns.map(quote).join(", ");
 
-const actions = (fk: {
-  readonly onDelete?: string | undefined;
-  readonly onUpdate?: string | undefined;
-}): string =>
+const actions = (fk: { readonly onDelete?: string; readonly onUpdate?: string }): string =>
   `${fk.onDelete ? ` ON DELETE ${fk.onDelete.toUpperCase()}` : ""}${fk.onUpdate ? ` ON UPDATE ${fk.onUpdate.toUpperCase()}` : ""}`;
 
 /**

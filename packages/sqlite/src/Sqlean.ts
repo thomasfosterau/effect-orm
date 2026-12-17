@@ -19,6 +19,7 @@
  * NULL or invalid argument, so their results are nullable. Written against
  * sqlean 0.29.
  */
+import * as Option from "effect/Option";
 import type { SqliteOnly } from "@thomasfosterau/effect-orm/Dialect";
 import * as Schema from "effect/Schema";
 import { Dialect, type Requirement, Table } from "@thomasfosterau/effect-orm";
@@ -31,22 +32,24 @@ import {
   SqlBoolean,
   SqlInt,
   SqlNumber,
+  type OrNullable,
+  nullable,
 } from "@thomasfosterau/effect-orm/Expr";
 import * as Extension from "./Extension.ts";
 import { type Blob, call, type Num, type TablesOf, type Text as TextArg } from "./internal/fn.ts";
 
-const Bytes = Schema.NullOr(Schema.Uint8Array as never);
-const Str = Schema.NullOr(Schema.String);
-const Int = Schema.NullOr(SqlInt);
-const Real = Schema.NullOr(SqlNumber);
-const Bool = SqlBoolean;
+const Bytes = nullable(Schema.Uint8Array as never);
+const Str = nullable(Schema.String);
+const Int = nullable(SqlInt);
+const Real = nullable(SqlNumber);
+const Bool = nullable(SqlBoolean);
 
 type Data = TextArg | Blob;
-type Fn1<R> = <X extends Data | Num>(x: X) => Expr<R | null, TablesOf<X> | SqliteOnly>;
+type Fn1<R> = <X extends Data | Num>(x: X) => Expr<Option.Option<R>, TablesOf<X> | SqliteOnly>;
 type Fn2<R> = <X extends Data | Num, Y extends Data | Num>(
   x: X,
   y: Y,
-) => Expr<R | null, TablesOf<X> | TablesOf<Y> | SqliteOnly>;
+) => Expr<Option.Option<R>, TablesOf<X> | TablesOf<Y> | SqliteOnly>;
 
 const fn1 =
   <R>(name: string, codec: Schema.Top): Fn1<R> =>
@@ -59,7 +62,7 @@ const fn2 =
 const aggregate = <X>(
   name: string,
   args: ReadonlyArray<any>,
-): Aggregate<number | null, TablesOf<X>> =>
+): Aggregate<Option.Option<number>, TablesOf<X>> =>
   ({ ...make(call(name, args), Real), propagatesNull: false }) as never;
 
 const defineModule = <const Name extends string>(name: Name, library: string) =>
@@ -87,25 +90,25 @@ const cryptoMembers = {
   hash: <X extends Data>(
     algorithm: HashAlgorithm,
     data: X,
-  ): Expr<Uint8Array | null, TablesOf<X> | SqliteOnly> =>
+  ): Expr<Option.Option<Uint8Array>, TablesOf<X> | SqliteOnly> =>
     make(call(`crypto_${algorithm}`, [data]), Bytes),
   /** `crypto_<algorithm>_agg(data)`: the hash of the group's values, concatenated. */
   hashAgg: <X extends Data>(
     algorithm: HashAlgorithm,
     data: X,
-  ): Aggregate<Uint8Array | null, TablesOf<X>> =>
+  ): Aggregate<Option.Option<Uint8Array>, TablesOf<X>> =>
     ({ ...make(call(`crypto_${algorithm}_agg`, [data]), Bytes), propagatesNull: false }) as never,
   /** `crypto_encode(data, encoding)`: bytes as text. */
   encode: <X extends Data>(
     data: X,
     encoding: Encoding,
-  ): Expr<string | null, TablesOf<X> | SqliteOnly> =>
+  ): Expr<Option.Option<string>, TablesOf<X> | SqliteOnly> =>
     make(call("crypto_encode", [data, encoding]), Str),
   /** `crypto_decode(text, encoding)`: text back to bytes; NULL if it doesn't decode. */
   decode: <X extends TextArg>(
     text: X,
     encoding: Encoding,
-  ): Expr<Uint8Array | null, TablesOf<X> | SqliteOnly> =>
+  ): Expr<Option.Option<Uint8Array>, TablesOf<X> | SqliteOnly> =>
     make(call("crypto_decode", [text, encoding]), Bytes),
 };
 
@@ -182,7 +185,7 @@ export const Ipaddr = ipaddrMembers;
 
 const mathMembers = {
   /** `math_round(x, digits)`: `x` rounded half away from zero. */
-  round: <X extends Num>(x: X, digits = 0): Expr<number | null, TablesOf<X> | SqliteOnly> =>
+  round: <X extends Num>(x: X, digits = 0): Expr<Option.Option<number>, TablesOf<X> | SqliteOnly> =>
     make(call("math_round", [x, digits]), Real),
 };
 
@@ -211,21 +214,21 @@ const regexpMembers = {
   substr: <T extends TextArg, P extends TextArg>(
     text: T,
     pattern: P,
-  ): Expr<string | null, TablesOf<T> | TablesOf<P> | SqliteOnly> =>
+  ): Expr<Option.Option<string>, TablesOf<T> | TablesOf<P> | SqliteOnly> =>
     make(call("regexp_substr", [text, pattern]), Str),
   /** `regexp_capture(text, pattern, group)`: a group of the first match (0, the default, is the whole match). */
   capture: <T extends TextArg, P extends TextArg>(
     text: T,
     pattern: P,
     group = 0,
-  ): Expr<string | null, TablesOf<T> | TablesOf<P> | SqliteOnly> =>
+  ): Expr<Option.Option<string>, TablesOf<T> | TablesOf<P> | SqliteOnly> =>
     make(call("regexp_capture", [text, pattern, group]), Str),
   /** `regexp_replace(text, pattern, replacement)`: every match replaced (`$1` refers to a group). */
   replace: <T extends TextArg, P extends TextArg, R extends TextArg>(
     text: T,
     pattern: P,
     replacement: R,
-  ): Expr<string | null, TablesOf<T> | TablesOf<P> | TablesOf<R> | SqliteOnly> =>
+  ): Expr<Option.Option<string>, TablesOf<T> | TablesOf<P> | TablesOf<R> | SqliteOnly> =>
     make(call("regexp_replace", [text, pattern, replacement]), Str),
 };
 
@@ -289,8 +292,8 @@ export const Stats = statsMembers;
 // text
 // ---------------------------------------------------------------------------
 
-type T1<A> = Expr<string | null, TablesOf<A>>;
-type Tn<A extends ReadonlyArray<unknown>> = Expr<string | null, TablesOf<A[number]>>;
+type T1<A> = Expr<Option.Option<string>, TablesOf<A>>;
+type Tn<A extends ReadonlyArray<unknown>> = Expr<Option.Option<string>, TablesOf<A[number]>>;
 
 const textMembers = {
   /** `text_substring(s, start, length)`: characters from `start` (from 1). */
@@ -403,8 +406,8 @@ export type Time = Uint8Array & { readonly SqleanTime: unique symbol };
 /** A duration in nanoseconds. */
 export type Duration = number;
 
-type TimeArg = Expr<Time | null, string> | Time;
-type TimeResult<A> = Expr<Time | null, TablesOf<A>>;
+type TimeArg = Expr<OrNullable<Time>, string> | Time;
+type TimeResult<A> = Expr<Option.Option<Time>, TablesOf<A>>;
 const asTime = (node: ReturnType<typeof call>) => make(node, Bytes) as never;
 
 export type TimeField =
@@ -437,25 +440,29 @@ const timeMembers = {
     month: Num,
     day: Num,
     ...rest: [hour?: Num, minute?: Num, second?: Num, nsec?: Num, offsetSec?: Num]
-  ): Expr<Time | null, string> => asTime(call("time_date", [year, month, day, ...rest] as never)),
+  ): Expr<Option.Option<Time>, string> =>
+    asTime(call("time_date", [year, month, day, ...rest] as never)),
   /** `time_get(t, field)`: one field of the time. */
-  get: <T extends TimeArg>(t: T, field: TimeField): Expr<number | null, TablesOf<T> | SqliteOnly> =>
+  get: <T extends TimeArg>(
+    t: T,
+    field: TimeField,
+  ): Expr<Option.Option<number>, TablesOf<T> | SqliteOnly> =>
     make(call("time_get", [t, field]), Real),
   /** `time_unix(seconds)`: a time from a Unix timestamp. */
   unix: <S extends Num>(seconds: S): TimeResult<S> => asTime(call("time_unix", [seconds])),
   /** `time_milli(ms)`: a time from Unix milliseconds. */
   milli: <S extends Num>(ms: S): TimeResult<S> => asTime(call("time_milli", [ms])),
   /** `time_to_unix(t)`: Unix seconds. */
-  toUnix: <T extends TimeArg>(t: T): Expr<number | null, TablesOf<T> | SqliteOnly> =>
+  toUnix: <T extends TimeArg>(t: T): Expr<Option.Option<number>, TablesOf<T> | SqliteOnly> =>
     make(call("time_to_unix", [t]), Int),
   /** `time_to_milli(t)`: Unix milliseconds. */
-  toMilli: <T extends TimeArg>(t: T): Expr<number | null, TablesOf<T> | SqliteOnly> =>
+  toMilli: <T extends TimeArg>(t: T): Expr<Option.Option<number>, TablesOf<T> | SqliteOnly> =>
     make(call("time_to_milli", [t]), Int),
   /** `time_compare(t, u)`: -1, 0 or 1. */
   compare: <T extends TimeArg, U extends TimeArg>(
     t: T,
     u: U,
-  ): Expr<number | null, TablesOf<T> | TablesOf<U> | SqliteOnly> =>
+  ): Expr<Option.Option<number>, TablesOf<T> | TablesOf<U> | SqliteOnly> =>
     make(call("time_compare", [t, u]), Int),
   /** `time_add(t, duration)`: `duration` nanoseconds later. */
   add: <T extends TimeArg, D extends Num>(t: T, duration: D): TimeResult<T | D> =>
@@ -467,7 +474,7 @@ const timeMembers = {
   sub: <T extends TimeArg, U extends TimeArg>(
     t: T,
     u: U,
-  ): Expr<Duration | null, TablesOf<T> | TablesOf<U> | SqliteOnly> =>
+  ): Expr<Option.Option<Duration>, TablesOf<T> | TablesOf<U> | SqliteOnly> =>
     make(call("time_sub", [t, u]), Int),
   /** `time_trunc(t, field)`: truncated to the field (`"day"`, `"hour"`...). */
   trunc: <T extends TimeArg>(t: T, field: TimeField): TimeResult<T> =>
@@ -476,7 +483,7 @@ const timeMembers = {
   fmtIso: <T extends TimeArg>(
     t: T,
     offsetSec?: number,
-  ): Expr<string | null, TablesOf<T> | SqliteOnly> =>
+  ): Expr<Option.Option<string>, TablesOf<T> | SqliteOnly> =>
     make(call("time_fmt_iso", offsetSec === undefined ? [t] : [t, offsetSec]), Str),
   /** `time_parse(s)`: a time from ISO 8601 text. */
   parse: <S extends TextArg>(s: S): TimeResult<S> => asTime(call("time_parse", [s])),

@@ -20,12 +20,12 @@ export type ClientOptions = Omit<
   PgClientConfig,
   "url" | "host" | "port" | "username" | "password" | "database" | "path" | "stream"
 > & {
-  readonly maxConnections?: number | undefined;
-  readonly minConnections?: number | undefined;
+  readonly maxConnections?: number;
+  readonly minConnections?: number;
 };
 
 export interface ConnectOptions extends Credentials.UrlOptions {
-  readonly client?: ClientOptions | undefined;
+  readonly client?: ClientOptions;
 }
 
 export type Connect = (

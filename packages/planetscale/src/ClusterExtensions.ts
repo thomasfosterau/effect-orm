@@ -14,6 +14,7 @@
  * production branch), waits for the change to complete, and does nothing
  * when they all are. `catalog` lists what PlanetScale offers.
  */
+import * as Option from "effect/Option";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -22,6 +23,9 @@ import * as Schema from "effect/Schema";
 import { type Database, Dialect, Snapshot } from "@thomasfosterau/effect-orm";
 import * as Api from "./Api.ts";
 import type { BranchRef } from "./Credentials.ts";
+import * as Arr from "effect/Array";
+import * as Order from "effect/Order";
+import * as P from "effect/Predicate";
 
 // ---------------------------------------------------------------------------
 // Catalog
@@ -147,7 +151,10 @@ export const isOffered = (name: string): name is Name => Object.hasOwn(catalog, 
 
 /** Of `names`, those PlanetScale must enable on the cluster first. */
 export const needingCluster = (names: Iterable<string>): ReadonlyArray<string> =>
-  [...new Set(names)].filter((n) => isOffered(n) && catalog[n].clusterEnable).sort();
+  Arr.sort(
+    [...new Set(names)].filter((n) => isOffered(n) && catalog[n].clusterEnable),
+    Order.String,
+  );
 
 /** The extensions a declaration creates, by name. */
 export const declared = (database: Database.AnyDatabase): ReadonlyArray<string> =>
@@ -162,8 +169,8 @@ export const declared = (database: Database.AnyDatabase): ReadonlyArray<string> 
 export const Parameter = Schema.Struct({
   name: Schema.String,
   namespace: Schema.optional(Schema.String),
-  value: Schema.optional(Schema.NullOr(Schema.String)),
-  default_value: Schema.optional(Schema.NullOr(Schema.String)),
+  value: Schema.OptionFromOptionalNullOr(Schema.String),
+  default_value: Schema.OptionFromOptionalNullOr(Schema.String),
   restart: Schema.optional(Schema.Boolean),
 });
 
@@ -172,8 +179,8 @@ export const ClusterExtension = Schema.Struct({
   /** Whether it can be enabled or disabled on the cluster. */
   can_enable: Schema.Boolean,
   description: Schema.optional(Schema.String),
-  /** Whether it is enabled on the cluster (`null` when that doesn't apply). */
-  enabled: Schema.NullOr(Schema.Boolean),
+  /** Whether it is enabled on the cluster (`Option.none()` when that doesn't apply). */
+  enabled: Schema.OptionFromNullOr(Schema.Boolean),
   internal: Schema.optional(Schema.Boolean),
   parameters: Schema.optional(Schema.Array(Parameter)),
 });
@@ -182,8 +189,8 @@ export type ClusterExtension = typeof ClusterExtension.Type;
 export const ChangeRequest = Schema.Struct({
   id: Schema.String,
   state: Schema.String,
-  started_at: Schema.optional(Schema.NullOr(Schema.String)),
-  completed_at: Schema.optional(Schema.NullOr(Schema.String)),
+  started_at: Schema.OptionFromOptionalNullOr(Schema.String),
+  completed_at: Schema.OptionFromOptionalNullOr(Schema.String),
 });
 export type ChangeRequest = typeof ChangeRequest.Type;
 
@@ -248,7 +255,7 @@ export const waitForChange = (ref: BranchRef, id: string, options: WaitOptions =
       change.state === "completed" ? Effect.succeed(change) : Effect.fail(failed(change.state)),
     ),
     Effect.retry({
-      while: (e) => e._tag === "ClusterChangeError" && e.state !== "canceled",
+      while: (e) => P.isTagged(e, "ClusterChangeError") && e.state !== "canceled",
       schedule: Schedule.spaced(options.interval ?? Duration.seconds(5)),
     }),
     Effect.timeoutOrElse({
@@ -279,15 +286,17 @@ export class ExtensionNotOfferedError extends Data.TaggedError("ExtensionNotOffe
  */
 export const enable = (ref: BranchRef, names: ReadonlyArray<string>, options: EnableOptions = {}) =>
   Effect.gen(function* () {
-    if (names.length === 0 && options.parameters === undefined) return undefined;
+    if (Arr.isReadonlyArrayEmpty(names) && options.parameters === undefined) return undefined;
     const available = yield* list(ref);
     const byName = new Map(available.map((e) => [e.name, e]));
     const unknown = names.filter((n) => !byName.get(n)?.can_enable);
-    if (unknown.length > 0)
+    if (Arr.isReadonlyArrayNonEmpty(unknown))
       return yield* Effect.fail(new ExtensionNotOfferedError({ names: unknown }));
-    const enabled = available.filter((e) => e.enabled === true).map((e) => e.name);
+    const enabled = available
+      .filter((e) => Option.getOrElse(e.enabled, () => false))
+      .map((e) => e.name);
     const missing = names.filter((n) => !enabled.includes(n));
-    if (missing.length === 0 && options.parameters === undefined) return undefined;
+    if (Arr.isReadonlyArrayEmpty(missing) && options.parameters === undefined) return undefined;
     const api = yield* Api.Api;
     const p = branchPath(ref, "changes");
     const change = yield* decode(
@@ -297,7 +306,7 @@ export const enable = (ref: BranchRef, names: ReadonlyArray<string>, options: En
       yield* api.request("PATCH", p, {
         body: {
           // The list replaces the cluster's: keep what is enabled.
-          extensions: [...new Set([...enabled, ...names])].sort(),
+          extensions: Arr.sort(new Set([...enabled, ...names]), Order.String),
           ...(options.parameters !== undefined ? { parameters: options.parameters } : {}),
         },
       }),

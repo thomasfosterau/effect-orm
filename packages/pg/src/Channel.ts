@@ -22,6 +22,7 @@ import type { SqlError } from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 import type * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
+import * as P from "effect/Predicate";
 
 /** A named channel whose payloads are `A`, sent as text. */
 export interface Channel<A> {
@@ -71,7 +72,7 @@ interface Listener {
 }
 
 const hasListen = (client: unknown): client is Listener =>
-  typeof (client as Partial<Listener>).listen === "function";
+  P.isFunction((client as Partial<Listener>).listen);
 
 /** Send `value` on `channel` (`pg_notify`): on commit, inside a transaction. */
 export const notify = <A>(

@@ -3,6 +3,7 @@
  * is empty): `.filter(...)`, `stringAgg`, and Postgres's array and boolean
  * aggregates.
  */
+import * as Option from "effect/Option";
 import type * as Effect from "effect/Effect";
 import { describe, expectTypeOf, it } from "vite-plus/test";
 import {
@@ -59,7 +60,7 @@ export const aggregateTypeTests = () => {
     expectTypeOf<Col<typeof n>>().toEqualTypeOf<{ type: number; tables: "posts" }>();
     const total = sum(posts.views).filter(eq(authors.name, "Ada")).filter(gt(posts.id, 1));
     expectTypeOf<Col<typeof total>>().toEqualTypeOf<{
-      type: number | null;
+      type: Option.Option<number>;
       tables: "posts" | "authors";
     }>();
     // A filtered aggregate can still be windowed; a DISTINCT one can't.
@@ -88,11 +89,14 @@ export const aggregateTypeTests = () => {
 
   check("stringAgg: strings only; ordered ones take no window", () => {
     const all = stringAgg(posts.title, ", ");
-    expectTypeOf<Col<typeof all>>().toEqualTypeOf<{ type: string | null; tables: "posts" }>();
+    expectTypeOf<Col<typeof all>>().toEqualTypeOf<{
+      type: Option.Option<string>;
+      tables: "posts";
+    }>();
     void all.over;
     const ordered = stringAgg(posts.title, ", ", { orderBy: [asc(authors.name)] });
     expectTypeOf<Col<typeof ordered>>().toEqualTypeOf<{
-      type: string | null;
+      type: Option.Option<string>;
       tables: "posts" | "authors";
     }>();
     // @ts-expect-error an ordered aggregate can't be a window function
@@ -106,7 +110,7 @@ export const aggregateTypeTests = () => {
 
   check("Postgres aggregates: typed, and Postgres only", () => {
     const views = Pg.Postgres.arrayAgg(posts.views, { orderBy: [posts.id] });
-    expectTypeOf<Col<typeof views>["type"]>().toEqualTypeOf<ReadonlyArray<number> | null>();
+    expectTypeOf<Col<typeof views>["type"]>().toEqualTypeOf<Option.Option<ReadonlyArray<number>>>();
     const q = db
       .select({
         views: Pg.Postgres.arrayAgg(posts.views),
@@ -116,9 +120,9 @@ export const aggregateTypeTests = () => {
       .from(posts);
     expectTypeOf<Rows<typeof q>>().toEqualTypeOf<
       ReadonlyArray<{
-        readonly views: ReadonlyArray<number> | null;
-        readonly all: boolean | null;
-        readonly any: boolean | null;
+        readonly views: Option.Option<ReadonlyArray<number>>;
+        readonly all: Option.Option<boolean>;
+        readonly any: Option.Option<boolean>;
       }>
     >();
     expectTypeOf<Run<typeof q>>().toEqualTypeOf<never>();
@@ -128,18 +132,18 @@ export const aggregateTypeTests = () => {
 
   check("Postgres statistics and ordered-set aggregates", () => {
     const sd = Pg.Postgres.stddev(posts.views);
-    expectTypeOf<Col<typeof sd>["type"]>().toEqualTypeOf<number | null>();
+    expectTypeOf<Col<typeof sd>["type"]>().toEqualTypeOf<Option.Option<number>>();
     void sd.over;
     // @ts-expect-error statistics are over numbers
     Pg.Postgres.variance(posts.title);
     const median = Pg.Postgres.percentileCont(0.5, posts.views);
-    expectTypeOf<Col<typeof median>["type"]>().toEqualTypeOf<number | null>();
+    expectTypeOf<Col<typeof median>["type"]>().toEqualTypeOf<Option.Option<number>>();
     // @ts-expect-error an ordered-set aggregate can't be a window function
     void median.over;
     const common = Pg.Postgres.mode(posts.title);
-    expectTypeOf<Col<typeof common>["type"]>().toEqualTypeOf<string | null>();
+    expectTypeOf<Col<typeof common>["type"]>().toEqualTypeOf<Option.Option<string>>();
     const disc = Pg.Postgres.percentileDisc(0.9, posts.title).filter(gt(posts.views, 1));
-    expectTypeOf<Col<typeof disc>["type"]>().toEqualTypeOf<string | null>();
+    expectTypeOf<Col<typeof disc>["type"]>().toEqualTypeOf<Option.Option<string>>();
     const onSqlite = ldb.select({ m: Pg.Postgres.mode(notes.body) }).from(notes);
     expectTypeOf<Run<typeof onSqlite>>().toEqualTypeOf<TableNotInQuery<"(Postgres only)">>();
   });
@@ -169,7 +173,7 @@ export const aggregateTypeTests = () => {
       .groupBy(rollup(authors.name), posts.title);
     type R = Rows<typeof q>[number];
     expectTypeOf<R>().toEqualTypeOf<{
-      readonly author: string | null;
+      readonly author: Option.Option<string>;
       readonly title: string;
       readonly n: number;
       readonly g: number;

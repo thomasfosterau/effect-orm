@@ -20,6 +20,7 @@
  */
 import { Dialect, SchemaObject, Snapshot } from "@thomasfosterau/effect-orm";
 import type { SequenceOptions, SqlDefault } from "@thomasfosterau/effect-orm/Column";
+import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 
 export type { SequenceOptions };
 
@@ -28,14 +29,14 @@ export type SequenceType = "smallint" | "integer" | "bigint";
 
 export interface Options extends SequenceOptions {
   /** `AS smallint | integer | bigint`. Postgres's default is `bigint`. */
-  readonly as?: SequenceType | undefined;
+  readonly as?: SequenceType;
   /** The Postgres schema the sequence lives in, if not the default one. */
-  readonly namespace?: string | undefined;
+  readonly namespace?: string;
 }
 
 export interface Sequence extends SchemaObject.SchemaObject {
   readonly name: string;
-  readonly namespace?: string | undefined;
+  readonly namespace?: string;
   readonly options: Options;
 }
 
@@ -45,7 +46,7 @@ export interface SequenceDefinition extends Snapshot.SequenceOptionsSnapshot {
 
 export const make = (name: string, options: Options = {}): Sequence =>
   SchemaObject.make(
-    {
+    definedKeys({
       kind: "sequence",
       name,
       namespace: options.namespace,
@@ -56,8 +57,8 @@ export const make = (name: string, options: Options = {}): Sequence =>
           ...Snapshot.sequenceOptions(options),
         } satisfies SequenceDefinition,
       }),
-    },
-    { name, namespace: options.namespace, options },
+    }),
+    definedKeys({ name, namespace: options.namespace, options }),
   );
 
 /** The sequence's name as a SQL string literal, which Postgres reads as a `regclass`. */

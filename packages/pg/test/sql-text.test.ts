@@ -15,10 +15,10 @@ const forged = "x\u00000\u0000";
 
 describe("NUL in SQL text", () => {
   it("is refused in JSON path keys", () => {
-    for (const inline of [false, true]) {
+    [false, true].forEach((inline) => {
       const c = new Dialect.Compiler(Dialect.postgres, inline);
       expect(() => c.node(Json.get(prefs.doc, forged).node)).toThrow(/NUL/);
-    }
+    });
   });
 
   it("is refused in quoted names and inlined literals", () => {

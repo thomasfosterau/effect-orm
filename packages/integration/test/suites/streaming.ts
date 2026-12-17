@@ -5,6 +5,7 @@
  * whole result when the query has no order to seek by.
  */
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
@@ -12,19 +13,21 @@ import { describe, expect } from "vite-plus/test";
 import { asc, desc, eq, gt, sql } from "@thomasfosterau/effect-orm";
 import { failure, type Harness } from "../harness.ts";
 import { fixture } from "../schema.ts";
+import * as Arr from "effect/Array";
+import * as Order from "effect/Order";
 
 /** Run `effect`, counting the select statements it sends. */
 const countingSelects = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
     const inner = yield* Effect.tracer;
     let selects = 0;
-    const tracer = Tracer.make({
-      ...(inner.context ? { context: inner.context.bind(inner) } : {}),
-      span(options) {
-        if (options.name.startsWith("SELECT")) selects++;
-        return inner.span(options);
-      },
-    });
+    const span: Tracer.Tracer["span"] = (options) => {
+      if (options.name.startsWith("SELECT")) selects++;
+      return inner.span(options);
+    };
+    const tracer = Tracer.make(
+      inner.context ? { span, context: inner.context.bind(inner) } : { span },
+    );
     const result = yield* Effect.withTracer(effect, tracer);
     return { result, selects };
   });
@@ -43,7 +46,7 @@ export const streaming = (h: Harness) => {
         const all = yield* query;
         const { result, selects } = yield* countingSelects(collect(query.stream({ pageSize: 3 })));
         expect(result).toEqual(all);
-        expect(result[0]!.createdAt).toBeDefined();
+        expect(Arr.getUnsafe(result, 0).createdAt).toBeDefined();
         // SQLite: a full page of 3, then a short page of 1 ends the stream.
         expect(selects).toBe(native ? 1 : 2);
       }),
@@ -54,8 +57,12 @@ export const streaming = (h: Harness) => {
         const rows = yield* collect(
           db.select({ id: s.posts.id, title: s.posts.title }).from(s.posts).stream({ pageSize: 2 }),
         );
-        expect(rows.map((r) => r.id).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5]);
-        expect(new Set(rows.map((r) => r.id)).size).toBe(5);
+        expect(
+          Arr.sort(
+            rows.map((r) => r.id),
+            Order.Number,
+          ),
+        ).toEqual([1, 2, 3, 4, 5]);
       }),
     );
 
@@ -67,8 +74,12 @@ export const streaming = (h: Harness) => {
           .from(s.posts)
           .orderBy(desc(s.posts.views), desc(s.posts.id));
         const all = yield* query;
-        for (const pageSize of [1, 2, 4, 10])
-          expect(yield* collect(query.stream({ pageSize }))).toEqual(all);
+        const pages = yield* Effect.forEach(
+          [1, 2, 4, 10],
+          (pageSize) => collect(query.stream({ pageSize })),
+          { concurrency: 1 },
+        );
+        expect(pages).toEqual([all, all, all, all]);
       }),
     );
 
@@ -108,24 +119,30 @@ export const streaming = (h: Harness) => {
     test("streams a large table and stops early when taken from", (db, s) =>
       Effect.gen(function* () {
         const n = 2500;
-        for (let i = 0; i < n; i += 500)
-          yield* db
-            .insert(s.samples)
-            .values(Array.from({ length: 500 }, (_, j) => ({ int: i + j, text: `row ${i + j}` })));
+        yield* Effect.forEach(
+          Arr.range(0, n / 500 - 1),
+          (k) =>
+            db
+              .insert(s.samples)
+              .values(Arr.makeBy(500, (j) => ({ int: k * 500 + j, text: `row ${k * 500 + j}` }))),
+          { concurrency: 1, discard: true },
+        );
         const query = db.select({ int: s.samples.int }).from(s.samples).orderBy(asc(s.samples.id));
         const total = yield* Stream.runCount(query.stream());
         expect(total).toBe(n);
         const { result, selects } = yield* countingSelects(
           collect(query.stream({ pageSize: 100 }).pipe(Stream.take(150))),
         );
-        expect(result.map((r) => r.int)).toEqual(Array.from({ length: 150 }, (_, i) => i));
+        expect(yield* Effect.fromOption(Option.all(result.map((r) => r.int)))).toEqual(
+          Array.from({ length: 150 }, (_, i) => i),
+        );
         expect(selects).toBe(native ? 1 : 2);
       }));
 
     seeded("a database error is a SqlError, not a defect", (db, s) =>
       Effect.gen(function* () {
         const bad = db
-          .select({ x: sql`no_such_column`.as(Schema.Number) })
+          .select({ x: sql`no_such_column`.as(Schema.Finite) })
           .from(s.users)
           .stream();
         const err = yield* failure(Stream.runCollect(bad));

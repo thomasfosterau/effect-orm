@@ -5,7 +5,7 @@
 import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";
 import * as Schema from "effect/Schema";
-import { asc, cast, Database, eq, gt, Query, sql, Table } from "@thomasfosterau/effect-orm";
+import { asc, cast, Client, Database, eq, gt, Query, sql, Table } from "@thomasfosterau/effect-orm";
 import {
   Aggregate,
   Cast,
@@ -15,7 +15,9 @@ import {
   Plpgsql,
   Type,
 } from "@thomasfosterau/effect-orm-pg";
-import { type Harness, rawQuery, setup, test } from "../harness.ts";
+import { type Harness, rawQuery, setup, test, plain } from "../harness.ts";
+import * as Arr from "effect/Array";
+import * as Order from "effect/Order";
 
 const q = Query.unbound;
 
@@ -77,25 +79,27 @@ export const postgresRoutines = (h: Harness) => {
       Plpgsql.block([
         q
           .update(posts)
-          .set({ views: sql`${posts.views} + ${by}`.as(Schema.Number) })
+          .set({ views: sql`${posts.views} + ${by}`.as(Schema.Finite) })
           .where(eq(posts.id, post)),
       ]),
   );
 
   const app = Database.make("pgroutines", { authors, posts, postsBy, popular, bump });
 
-  const seed = (db: any) =>
-    Effect.gen(function* () {
-      yield* db.insert(authors).values([
-        { id: 1, name: "Ada" },
-        { id: 2, name: "Grace" },
-      ]);
-      yield* db.insert(posts).values([
-        { id: 1, authorId: 1, title: "Engines", views: 50 },
-        { id: 2, authorId: 1, title: "Notes", views: 5 },
-        { id: 3, authorId: 2, title: "Compilers", views: 20 },
-      ]);
-    }) as Effect.Effect<void, unknown>;
+  // Both databases below declare these tables; a client over just them writes the rows.
+  const seeded = Database.make("seed", { authors, posts });
+  const seed = Effect.fn("seed")(function* () {
+    const db = yield* Client.make(seeded);
+    yield* db.insert(authors).values([
+      { id: 1, name: "Ada" },
+      { id: 2, name: "Grace" },
+    ]);
+    yield* db.insert(posts).values([
+      { id: 1, authorId: 1, title: "Engines", views: 50 },
+      { id: 2, authorId: 1, title: "Notes", views: 5 },
+      { id: 3, authorId: 2, title: "Compilers", views: 20 },
+    ]);
+  });
 
   describe("postgres routines", () => {
     test(h, "a set-returning function as a typed source, and LATERAL", () =>
@@ -106,7 +110,7 @@ export const postgresRoutines = (h: Harness) => {
         );
         expect(plan.statements.join("\n")).toContain(`RETURNS SETOF "posts" LANGUAGE plpgsql`);
         const db = yield* setup(h, app);
-        yield* seed(db);
+        yield* seed();
         const p = postsBy("p", { author: 1 });
         const rows = yield* db.select({ id: p.id, title: p.title }).from(p).orderBy(asc(p.id));
         expect(rows).toEqual([
@@ -127,7 +131,12 @@ export const postgresRoutines = (h: Harness) => {
         ]);
         const hot = popular("hot");
         const hotRows = yield* db.select({ title: hot.title, views: hot.views }).from(hot);
-        expect(hotRows.map((r) => r.title).sort()).toEqual(["Compilers", "Engines"]);
+        expect(
+          Arr.sort(
+            hotRows.map((r) => r.title),
+            Order.String,
+          ),
+        ).toEqual(["Compilers", "Engines"]);
       }),
     );
 
@@ -137,8 +146,8 @@ export const postgresRoutines = (h: Harness) => {
         expect(plan.statements.join("\n")).toContain(
           `CREATE OR REPLACE PROCEDURE "bump_views"("post" integer, "by" integer DEFAULT 1) LANGUAGE plpgsql`,
         );
-        const db = yield* setup(h, app);
-        yield* seed(db);
+        yield* setup(h, app);
+        yield* seed();
         yield* Function.call(bump, { post: 2, by: 10 });
         yield* Function.call(bump, { post: 2 });
         const [row] = yield* rawQuery<{ views: number }>(`SELECT views FROM posts WHERE id = 2`);
@@ -183,7 +192,7 @@ export const postgresRoutines = (h: Harness) => {
         const levelRank = Function.make(
           "level_rank",
           { args: { l: Column.enumOf(level) }, returns: Column.integer(), volatility: "immutable" },
-          ({ l }) => Function.sql(sql`CASE ${l} WHEN 'low' THEN 1 ELSE 2 END`.as(Schema.Number)),
+          ({ l }) => Function.sql(sql`CASE ${l} WHEN 'low' THEN 1 ELSE 2 END`.as(Schema.Finite)),
         );
         const rank = Cast.make(Column.enumOf(level), Column.integer(), { function: levelRank });
         const tagged = Table.make("tagged", {
@@ -213,9 +222,9 @@ export const postgresRoutines = (h: Harness) => {
           `CREATE CAST ("level" AS integer) WITH FUNCTION "level_rank"("level")`,
         );
         const db = yield* setup(h, extras);
-        yield* seed(db);
+        yield* seed();
         const [sum] = yield* db.select({ n: totalViews({ v: posts.views }) }).from(posts);
-        expect(sum?.n).toBe(75n);
+        expect(plain(sum?.n)).toBe(75n);
         const close = yield* db
           .select({ id: posts.id })
           .from(posts)

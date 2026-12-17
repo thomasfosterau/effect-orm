@@ -1,10 +1,11 @@
 import { Database, Dialect, Snapshot } from "@thomasfosterau/effect-orm";
 import * as Output from "alchemy/Output";
+import * as State from "alchemy/State";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as path from "node:path";
-import { describe, expect, it } from "vite-plus/test";
-import { DatabaseSourceError, loadDatabase, schemaProps } from "../src/Schema.ts";
+import { it } from "@effect/vitest";
+import { describe, expect } from "vite-plus/test";
+import { loadDatabase, schemaProps } from "../src/Schema.ts";
 import * as fixtures from "./fixtures/databases.ts";
 
 // Module paths are relative to the working directory, as in `Drizzle.Schema`.
@@ -12,78 +13,85 @@ const fixture = (file: string) =>
   path.relative(process.cwd(), path.join(import.meta.dirname, "fixtures", file));
 
 const evaluate = <A>(value: Output.Output<A> | A) =>
-  Effect.runPromise(Output.evaluate(value, {}) as Effect.Effect<A>);
+  Output.evaluate(value, {}).pipe(Effect.provide(State.inMemoryState()));
+
+const message = (source: Parameters<typeof loadDatabase>[0]) =>
+  loadDatabase(source).pipe(
+    Effect.flip,
+    Effect.map((error) => error.message),
+  );
 
 describe("loadDatabase", () => {
-  it("loads a named export of a module path", async () => {
-    const db = await Effect.runPromise(
-      loadDatabase({ module: fixture("databases.ts"), export: "analytics" }),
-    );
-    expect(db.name).toBe("analytics");
-  });
+  it.live("loads a named export of a module path", () =>
+    Effect.gen(function* () {
+      const db = yield* loadDatabase({ module: fixture("databases.ts"), export: "analytics" });
+      expect(db.name).toBe("analytics");
+    }),
+  );
 
-  it("picks a module's only Database export when none is named", async () => {
-    const db = await Effect.runPromise(loadDatabase({ module: fixture("single.ts") }));
-    expect(Database.isDatabase(db) && db.name).toBe("app");
-  });
+  it.live("picks a module's only Database export when none is named", () =>
+    Effect.gen(function* () {
+      const db = yield* loadDatabase({ module: fixture("single.ts") });
+      expect(Database.isDatabase(db) && db.name).toBe("app");
+    }),
+  );
 
-  it("loads from a thunk", async () => {
-    const db = await Effect.runPromise(
-      loadDatabase(() => import("./fixtures/databases.ts").then((m) => m.app)),
-    );
-    expect(db).toBe(fixtures.app);
-  });
+  it.live("loads from a thunk", () =>
+    Effect.gen(function* () {
+      const db = yield* loadDatabase(() => import("./fixtures/databases.ts").then((m) => m.app));
+      expect(db).toBe(fixtures.app);
+    }),
+  );
 
-  it("names the problem when the export is ambiguous, missing or not a Database", async () => {
-    const message = async (source: Parameters<typeof loadDatabase>[0]) => {
-      const exit = await Effect.runPromiseExit(loadDatabase(source));
-      expect(Exit.isFailure(exit)).toBe(true);
-      const error = Exit.isFailure(exit) ? exit.cause.reasons[0] : undefined;
-      const value = error && "error" in error ? error.error : undefined;
-      expect(value).toBeInstanceOf(DatabaseSourceError);
-      return (value as DatabaseSourceError).message;
-    };
-    expect(await message({ module: fixture("databases.ts") })).toMatch(
-      /exports 2 databases \(app, analytics\)/,
-    );
-    expect(await message({ module: fixture("databases.ts"), export: "notADatabase" })).toMatch(
-      /is not a Database/,
-    );
-    expect(await message({ module: fixture("missing.ts") })).toMatch(/could not load/);
-    expect(await message(() => ({}) as never)).toMatch(/did not return a Database/);
-  });
+  it.live("names the problem when the export is ambiguous, missing or not a Database", () =>
+    Effect.gen(function* () {
+      expect(yield* message({ module: fixture("databases.ts") })).toMatch(
+        /exports 2 databases \(app, analytics\)/,
+      );
+      expect(yield* message({ module: fixture("databases.ts"), export: "notADatabase" })).toMatch(
+        /is not a Database/,
+      );
+      expect(yield* message({ module: fixture("missing.ts") })).toMatch(/could not load/);
+      // @ts-expect-error a thunk that returns something else: the loader checks at run time.
+      expect(yield* message(() => ({}))).toMatch(/did not return a Database/);
+    }),
+  );
 });
 
 describe("EffectOrm.Schema with a deferred database", () => {
-  it("does not load the database until the plan resolves its props", async () => {
-    let loads = 0;
-    const props = schemaProps({
-      database: () => {
-        loads++;
-        return fixtures.app;
-      },
-      out: "./migrations",
-    });
-    expect(loads).toBe(0);
-    expect(Output.isOutput(props.database)).toBe(true);
-    expect(Output.isOutput(props.snapshot)).toBe(true);
+  it.effect("does not load the database until the plan resolves its props", () =>
+    Effect.gen(function* () {
+      let loads = 0;
+      const props = schemaProps({
+        database: () => {
+          loads++;
+          return fixtures.app;
+        },
+        out: "./migrations",
+      });
+      expect(loads).toBe(0);
+      expect(Output.isOutput(props.database)).toBe(true);
+      expect(Output.isOutput(props.snapshot)).toBe(true);
 
-    expect(await evaluate(props.database)).toBe("app");
-    expect(await evaluate(props.snapshot)).toEqual(
-      Snapshot.fromDatabase(fixtures.app, Dialect.postgres),
-    );
-    // Both props share one load.
-    expect(loads).toBe(1);
-    expect(props.out).toBe("./migrations");
-  });
+      expect(yield* evaluate(props.database)).toBe("app");
+      expect(yield* evaluate(props.snapshot)).toEqual(
+        Snapshot.fromDatabase(fixtures.app, Dialect.postgres),
+      );
+      // Both props share one load.
+      expect(loads).toBe(1);
+      expect(props.out).toBe("./migrations");
+    }),
+  );
 
-  it("resolves to the same props as the database itself", async () => {
-    const eager = schemaProps({ database: fixtures.app, dialect: "sqlite" });
-    const deferred = schemaProps({
-      database: { module: fixture("databases.ts"), export: "app" },
-      dialect: "sqlite",
-    });
-    expect(await evaluate(deferred.database)).toBe(eager.database);
-    expect(await evaluate(deferred.snapshot)).toEqual(eager.snapshot);
-  });
+  it.effect("resolves to the same props as the database itself", () =>
+    Effect.gen(function* () {
+      const eager = schemaProps({ database: fixtures.app, dialect: "sqlite" });
+      const deferred = schemaProps({
+        database: { module: fixture("databases.ts"), export: "app" },
+        dialect: "sqlite",
+      });
+      expect(yield* evaluate(deferred.database)).toBe(eager.database);
+      expect(yield* evaluate(deferred.snapshot)).toEqual(eager.snapshot);
+    }),
+  );
 });

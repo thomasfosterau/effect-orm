@@ -1,3 +1,4 @@
+import * as Option from "effect/Option";
 /**
  * Views and indexes declared in a database: created by the migrator,
  * selectable like tables, and enforced (unique and partial indexes).
@@ -64,7 +65,7 @@ export const views = (h: Harness) => {
         Effect.gen(function* () {
           yield* h.migrator.apply(app);
           const db = yield* Client.make(app);
-          yield* seed(s, db as never);
+          yield* seed(s, db);
           return yield* f(db);
         }),
       bugs,
@@ -98,8 +99,8 @@ export const views = (h: Harness) => {
           .groupBy(published.author)
           .orderBy(desc(count()));
         expect(rows).toEqual([
-          { author: "Ada", n: 2, views: 130 },
-          { author: "Bob", n: 1, views: 0 },
+          { author: "Ada", n: 2, views: Option.some(130) },
+          { author: "Bob", n: 1, views: Option.some(0) },
         ]);
       }));
 
@@ -107,11 +108,11 @@ export const views = (h: Harness) => {
       Effect.gen(function* () {
         const rows = yield* db.select().from(withReviewer).orderBy(withReviewer.title);
         expect(rows).toEqual([
-          { title: "Drizzle", reviewer: "Bob" },
-          { title: "Effect", reviewer: null },
-          { title: "Hello world", reviewer: null },
-          { title: "Prisma", reviewer: null },
-          { title: "SQL", reviewer: null },
+          { title: "Drizzle", reviewer: Option.some("Bob") },
+          { title: "Effect", reviewer: Option.none() },
+          { title: "Hello world", reviewer: Option.none() },
+          { title: "Prisma", reviewer: Option.none() },
+          { title: "SQL", reviewer: Option.none() },
         ]);
       }));
 

@@ -21,12 +21,15 @@
  * named arguments for an aggregate). The result is the state's type, or
  * `returns` with a `final` function. A changed aggregate is recreated.
  */
-import * as Schema from "effect/Schema";
+import * as Option from "effect/Option";
 import { Dialect, Expr, SchemaObject } from "@thomasfosterau/effect-orm";
-import type { Migration, Snapshot } from "@thomasfosterau/effect-orm";
+import { Migration, type Snapshot } from "@thomasfosterau/effect-orm";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import type { AnyCodec } from "@thomasfosterau/effect-orm/Column";
 import type { AnyBuilder, Args, CallArgs, PgFunction, TypeOf } from "./Function.ts";
+import { nullable } from "@thomasfosterau/effect-orm/Expr";
+import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
+import * as R from "effect/Record";
 
 export interface Options<A extends Args, S extends AnyBuilder, R extends AnyBuilder | undefined> {
   readonly args: A;
@@ -35,15 +38,15 @@ export interface Options<A extends Args, S extends AnyBuilder, R extends AnyBuil
   /** The state transition function (`SFUNC`): `(state, ...args) => state`. */
   readonly step: PgFunction;
   /** The final function (`FINALFUNC`): `(state) => result`. */
-  readonly final?: PgFunction | undefined;
+  readonly final?: PgFunction;
   /** The result's type when there is a `final` function. */
   readonly returns?: R;
   /** The initial state, as its text (`INITCOND`). Left out, it starts NULL. */
-  readonly initial?: string | undefined;
+  readonly initial?: string;
   /** Combines two partial states (`COMBINEFUNC`), for parallel aggregation. */
-  readonly combine?: PgFunction | undefined;
-  readonly parallel?: "safe" | "restricted" | "unsafe" | undefined;
-  readonly namespace?: string | undefined;
+  readonly combine?: PgFunction;
+  readonly parallel?: "safe" | "restricted" | "unsafe";
+  readonly namespace?: string;
 }
 
 export interface AggregateDefinition {
@@ -64,16 +67,15 @@ type CallTables<C> = {
 /** An aggregate: a schema object, and callable in queries. */
 export type Aggregate<A extends Args, T> = SchemaObject.SchemaObject & {
   readonly name: string;
-  readonly namespace?: string | undefined;
+  readonly namespace?: string;
   readonly args: A;
 } & (<const C extends CallArgs<A>>(
     args: C,
-  ) => Expr.Windowable<T | null, CallTables<C> | PostgresOnly>);
+  ) => Expr.Windowable<Option.Option<T>, CallTables<C> | PostgresOnly>);
 
 const fnName = (f: PgFunction) => Dialect.quoteQualified(Dialect.postgres, f.namespace, f.name);
 
-const codecOf = (b: AnyBuilder): AnyCodec =>
-  b.config.notNull ? b.schema : (Schema.NullOr(b.schema) as unknown as AnyCodec);
+const codecOf = (b: AnyBuilder): AnyCodec => (b.config.notNull ? b.schema : nullable(b.schema));
 
 export const make = <
   const A extends Args,
@@ -83,7 +85,7 @@ export const make = <
   name: string,
   options: Options<A, S, R>,
 ): Aggregate<A, R extends AnyBuilder ? TypeOf<R> : TypeOf<S>> => {
-  const keys = Object.keys(options.args);
+  const keys = R.keys(options.args);
   const result = options.returns ?? options.state;
   const call = (given: Readonly<Record<string, unknown>>) => {
     const parts: Array<string | Expr.Node> = [];
@@ -95,7 +97,7 @@ export const make = <
       parts.push(Expr.isExpr(v) ? v.node : Expr.param(v, codecOf(options.args[k]!)));
     });
     parts.push(")");
-    return Expr.aggregate(Expr.raw(...parts), Schema.NullOr(result.schema) as unknown as AnyCodec);
+    return Expr.aggregate(Expr.raw(...parts), Expr.nullable(result.schema));
   };
   const fn = (given: Readonly<Record<string, unknown>>) => call(given);
   Object.defineProperty(fn, "name", { value: name });
@@ -105,14 +107,14 @@ export const make = <
     [SchemaObject.TypeId]: {
       kind: "aggregate",
       name,
-      namespace: options.namespace,
+      ...definedKeys({ namespace: options.namespace }),
       snapshot: (ctx: SchemaObject.SnapshotContext) => ({
         dependsOn: [
           ...[options.step, options.final, options.combine].flatMap((f) =>
             f ? [ctx.keyOf(f)] : [],
           ),
           ...[
-            ...Object.values(options.args),
+            ...R.values(options.args),
             options.state,
             ...(options.returns ? [options.returns] : []),
           ]
@@ -140,9 +142,9 @@ const qn = (o: Snapshot.ObjectSnapshot) =>
 
 /** The migrator's renderer for `aggregate` objects. */
 export const kinds: Record<string, Migration.KindRenderer> = {
-  aggregate: {
+  aggregate: Migration.kind<AggregateDefinition>({
     create: (o) => {
-      const d = o.definition as AggregateDefinition;
+      const d = o.definition;
       const options = [
         `SFUNC = ${d.sfunc}`,
         `STYPE = ${d.stype}`,
@@ -153,8 +155,6 @@ export const kinds: Record<string, Migration.KindRenderer> = {
       ];
       return [`CREATE AGGREGATE ${qn(o)}(${d.args}) (${options.join(", ")})`];
     },
-    drop: (o) => [
-      `DROP AGGREGATE IF EXISTS ${qn(o)}(${(o.definition as AggregateDefinition).args || "*"})`,
-    ],
-  },
+    drop: (o) => [`DROP AGGREGATE IF EXISTS ${qn(o)}(${o.definition.args || "*"})`],
+  }),
 };

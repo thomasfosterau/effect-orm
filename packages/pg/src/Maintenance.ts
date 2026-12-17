@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { Dialect, SchemaObject, Table } from "@thomasfosterau/effect-orm";
+import * as Arr from "effect/Array";
 
 type Maintenance = Effect.Effect<void, SqlError, SqlClient.SqlClient>;
 
@@ -40,7 +41,7 @@ const flags = (entries: ReadonlyArray<readonly [string, boolean | undefined]>) =
   entries.flatMap(([sql, v]) => (v === undefined ? [] : [`${sql} ${v ? "TRUE" : "FALSE"}`]));
 
 const optionList = (options: ReadonlyArray<string>) =>
-  options.length === 0 ? "" : ` (${options.join(", ")})`;
+  Arr.isReadonlyArrayEmpty(options) ? "" : ` (${options.join(", ")})`;
 
 export interface VacuumOptions {
   /** Rewrite the table into a new file, returning space to the OS (takes an exclusive lock). */
@@ -79,7 +80,7 @@ export const vacuum = (
         ? []
         : [`INDEX_CLEANUP ${options.indexCleanup.toUpperCase()}`]),
       ...(options.parallel === undefined ? [] : [`PARALLEL ${Math.trunc(options.parallel)}`]),
-    ])}${tables.length === 0 ? "" : ` ${tables.map(tableName).join(", ")}`}`,
+    ])}${Arr.isReadonlyArrayEmpty(tables) ? "" : ` ${tables.map(tableName).join(", ")}`}`,
   );
 
 /** `ANALYZE (...) tables`: planner statistics; every table when `tables` is empty. */
@@ -93,7 +94,7 @@ export const analyze = (
         ["VERBOSE", options.verbose],
         ["SKIP_LOCKED", options.skipLocked],
       ]),
-    )}${tables.length === 0 ? "" : ` ${tables.map(tableName).join(", ")}`}`,
+    )}${Arr.isReadonlyArrayEmpty(tables) ? "" : ` ${tables.map(tableName).join(", ")}`}`,
   );
 
 /**
@@ -109,7 +110,7 @@ export const reindex = (
   return run(
     `REINDEX${optionList(flags([["VERBOSE", options.verbose]]))} ${isTable ? "TABLE" : "INDEX"}${
       options.concurrently ? " CONCURRENTLY" : ""
-    } ${isTable ? tableName(target) : objectName(target as AnyIndex)}`,
+    } ${isTable ? tableName(target) : objectName(target)}`,
   );
 };
 

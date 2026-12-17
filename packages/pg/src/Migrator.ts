@@ -44,11 +44,17 @@ import * as Statistics from "./Statistics.ts";
 import type { TriggerDefinition } from "./Trigger.ts";
 import type { DomainDefinition, EnumDefinition, RangeDefinition } from "./Type.ts";
 import * as Sequence from "./Sequence.ts";
+import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
+import * as Arr from "effect/Array";
+import * as R from "effect/Record";
+import { numericLiteral } from "@thomasfosterau/effect-orm/internal/numeric";
+import * as P from "effect/Predicate";
+import * as Match from "effect/Match";
 
 const pg = Dialect.postgres;
 const q = pg.quote;
 /** An object's namespace-qualified name: `"core"."node"`. */
-const qn = (o: { readonly name: string; readonly namespace?: string | undefined }) =>
+const qn = (o: { readonly name: string; readonly namespace?: string }) =>
   Dialect.quoteQualified(pg, o.namespace, o.name);
 const lit = pg.literal;
 
@@ -64,10 +70,7 @@ const sameGenerated = (a: Snapshot.ColumnSnapshot, b: Snapshot.ColumnSnapshot) =
 
 const columnList = (columns: ReadonlyArray<string>) => columns.map(q).join(", ");
 
-const actions = (fk: {
-  readonly onDelete?: string | undefined;
-  readonly onUpdate?: string | undefined;
-}): string =>
+const actions = (fk: { readonly onDelete?: string; readonly onUpdate?: string }): string =>
   `${fk.onDelete ? ` ON DELETE ${fk.onDelete.toUpperCase()}` : ""}${fk.onUpdate ? ` ON UPDATE ${fk.onUpdate.toUpperCase()}` : ""}`;
 
 /** The name of a column's foreign key: declared, or Postgres's `<table>_<column>_fkey`. */
@@ -101,7 +104,7 @@ const alterIdentity = (
   const out: Array<string> = [];
   if (a !== b) out.push(`${t} ALTER COLUMN ${c} SET GENERATED ${a ? "ALWAYS" : "BY DEFAULT"}`);
   const options = Sequence.optionClauses(next, prior);
-  if (options.length > 0) {
+  if (Arr.isReadonlyArrayNonEmpty(options)) {
     out.push(`${t} ALTER COLUMN ${c} ${options.map((o) => `SET ${o}`).join(" ")}`);
   }
   return out;
@@ -184,7 +187,7 @@ const tableOptions = (table: Snapshot.TableSnapshot): TableOptions =>
 const qualified = (name: ReadonlyArray<string>): string => name.map(q).join(".");
 
 const storageList = (storage: Readonly<Record<string, string>>): string =>
-  Object.entries(storage)
+  R.toEntries(storage)
     .map(([k, v]) => `${k} = ${v}`)
     .join(", ");
 
@@ -196,13 +199,17 @@ export const createTable = (table: Snapshot.TableSnapshot): string => {
     }
   }
   const inherits = o.inherits?.length ? ` INHERITS (${o.inherits.map(qualified).join(", ")})` : "";
-  const storage = o.storage && Object.keys(o.storage).length > 0;
-  const tail = `${partitionClause(table)}${storage ? ` WITH (${storageList(o.storage!)})` : ""}${
+  const storage = o.storage && Arr.isReadonlyArrayNonEmpty(R.keys(o.storage));
+  const tail = `${partitionClause(table)}${storage ? ` WITH (${storageList(o.storage)})` : ""}${
     o.tablespace ? ` TABLESPACE ${q(o.tablespace)}` : ""
   }`;
   if (o.partitionOf) {
     const keyed = table.definition.columns.filter((c) => c.primaryKey || c.unique || c.references);
-    if (keyed.length > 0 || (table.definition.constraints ?? []).length > 0 || o.inherits?.length) {
+    if (
+      Arr.isReadonlyArrayNonEmpty(keyed) ||
+      Arr.isReadonlyArrayNonEmpty(table.definition.constraints ?? []) ||
+      o.inherits?.length
+    ) {
       return Migration.unsupported(
         `Table ${table.name}: a partition takes its keys and constraints from its parent; declare them there`,
       );
@@ -247,10 +254,10 @@ const alterOptions = (
   }
   const sb = before.storage ?? {};
   const sa = after.storage ?? {};
-  const set = Object.fromEntries(Object.entries(sa).filter(([k, v]) => sb[k] !== v));
-  const reset = Object.keys(sb).filter((k) => !(k in sa));
-  if (Object.keys(set).length > 0) out.push(`${t} SET (${storageList(set)})`);
-  if (reset.length > 0) out.push(`${t} RESET (${reset.join(", ")})`);
+  const set = R.fromEntries(R.toEntries(sa).filter(([k, v]) => sb[k] !== v));
+  const reset = R.keys(sb).filter((k) => !(k in sa));
+  if (Arr.isReadonlyArrayNonEmpty(R.keys(set))) out.push(`${t} SET (${storageList(set)})`);
+  if (Arr.isReadonlyArrayNonEmpty(reset)) out.push(`${t} RESET (${reset.join(", ")})`);
   if (before.tablespace !== after.tablespace) {
     out.push(`${t} SET TABLESPACE ${q(after.tablespace ?? "pg_default")}`);
   }
@@ -388,15 +395,17 @@ const alterTable: Migration.TableRenderer["alter"] = (
   const others = constraints.filter((c) => c.constraint.type !== "primaryKey");
   // A constraint that only stops being NOT VALID is validated, not recreated.
   const added = new Map(
-    others.flatMap((c) => (c._tag === "AddConstraint" ? [[c.constraint.name, c.constraint]] : [])),
+    others.flatMap((c) =>
+      P.isTagged(c, "AddConstraint") ? [[c.constraint.name, c.constraint]] : [],
+    ),
   );
   const validated = new Set(
     others.flatMap((c) => {
-      if (c._tag !== "DropConstraint" || !c.constraint.notValid) return [];
+      if (!P.isTagged(c, "DropConstraint") || !c.constraint.notValid) return [];
       const next = added.get(c.constraint.name);
       if (!next || next.notValid) return [];
-      const { notValid: _b, ...before } = c.constraint;
-      return JSON.stringify(before) === JSON.stringify(next) ? [c.constraint.name] : [];
+      const { notValid: _b, ...rest } = c.constraint;
+      return JSON.stringify(rest) === JSON.stringify(next) ? [c.constraint.name] : [];
     }),
   );
   const validates = (c: Snapshot.ConstraintSnapshot) => validated.has(c.name);
@@ -404,30 +413,33 @@ const alterTable: Migration.TableRenderer["alter"] = (
     ...partition.detach,
     ...(pkChanged && pkBefore ? [`${t} DROP CONSTRAINT IF EXISTS ${q(pkBefore.name)}`] : []),
     ...others.flatMap((c) =>
-      c._tag === "DropConstraint" && !validates(c.constraint)
+      P.isTagged(c, "DropConstraint") && !validates(c.constraint)
         ? [`${t} DROP CONSTRAINT IF EXISTS ${q(c.constraint.name)}`]
         : [],
     ),
     ...changes.flatMap((change): ReadonlyArray<string> => {
-      switch (change._tag) {
-        case "AddColumn":
+      return Match.valueTags(change, {
+        AddColumn: (ch) => {
           return [
-            `${t} ADD COLUMN ${columnDefinition({ ...change.column, primaryKey: false })}`,
-            ...(change.column.comment !== undefined
-              ? [columnComment(table, change.column.name, change.column.comment)]
+            `${t} ADD COLUMN ${columnDefinition({ ...ch.column, primaryKey: false })}`,
+            ...(ch.column.comment !== undefined
+              ? [columnComment(table, ch.column.name, ch.column.comment)]
               : []),
           ];
-        case "DropColumn":
-          return [`${t} DROP COLUMN ${q(change.column.name)}`];
-        case "AlterColumn":
-          return alterColumn(table, change.before, change.after);
-      }
+        },
+        DropColumn: (ch) => {
+          return [`${t} DROP COLUMN ${q(ch.column.name)}`];
+        },
+        AlterColumn: (ch) => {
+          return alterColumn(table, ch.before, ch.after);
+        },
+      });
     }),
     ...(pkChanged && pkAfter
       ? [`${t} ADD CONSTRAINT ${q(pkAfter.name)} PRIMARY KEY (${columnList(pkAfter.columns)})`]
       : []),
     ...others.flatMap((c) =>
-      c._tag !== "AddConstraint"
+      !P.isTagged(c, "AddConstraint")
         ? []
         : validated.has(c.constraint.name)
           ? [`${t} VALIDATE CONSTRAINT ${q(c.constraint.name)}`]
@@ -440,8 +452,8 @@ const alterTable: Migration.TableRenderer["alter"] = (
   // Postgres refuses to change the type of, or drop, a column a view reads.
   const breaksViews = changes.some(
     (c) =>
-      c._tag === "DropColumn" ||
-      (c._tag === "AlterColumn" &&
+      P.isTagged(c, "DropColumn") ||
+      (P.isTagged(c, "AlterColumn") &&
         (c.before.type !== c.after.type ||
           (c.after.generated !== undefined && !sameGenerated(c.before, c.after)))),
   );
@@ -455,14 +467,12 @@ const alterTable: Migration.TableRenderer["alter"] = (
 // Other kinds
 // ---------------------------------------------------------------------------
 
-const enumKind: Migration.KindRenderer = {
-  create: (o) => [
-    `CREATE TYPE ${qn(o)} AS ENUM (${(o.definition as EnumDefinition).values.map(lit).join(", ")})`,
-  ],
+const enumKind = Migration.kind<EnumDefinition>({
+  create: (o) => [`CREATE TYPE ${qn(o)} AS ENUM (${o.definition.values.map(lit).join(", ")})`],
   drop: (o) => [`DROP TYPE IF EXISTS ${qn(o)}`],
   replace: (before, after) => {
-    const old = (before.definition as EnumDefinition).values;
-    const next = (after.definition as EnumDefinition).values;
+    const old = before.definition.values;
+    const next = after.definition.values;
     const kept = next.filter((v) => old.includes(v));
     if (kept.length !== old.length || kept.some((v, i) => v !== old[i])) {
       return Migration.unsupported(
@@ -477,19 +487,19 @@ const enumKind: Migration.KindRenderer = {
       ];
     });
   },
-};
+});
 
-const domainKind: Migration.KindRenderer = {
+const domainKind = Migration.kind<DomainDefinition>({
   create: (o) => {
-    const d = o.definition as DomainDefinition;
+    const d = o.definition;
     return [
       `CREATE DOMAIN ${qn(o)} AS ${d.baseType}${d.notNull ? " NOT NULL" : ""}${d.defaultSql ? ` DEFAULT ${d.defaultSql}` : ""}${d.check ? ` CONSTRAINT ${q(`${o.name}_check`)} CHECK (${d.check})` : ""}`,
     ];
   },
   drop: (o) => [`DROP DOMAIN IF EXISTS ${qn(o)}`],
   replace: (before, after) => {
-    const b = before.definition as DomainDefinition;
-    const a = after.definition as DomainDefinition;
+    const b = before.definition;
+    const a = after.definition;
     if (a.baseType !== b.baseType) {
       return Migration.unsupported(
         `Domain ${after.name}: changing the base type needs a hand-written migration`,
@@ -506,11 +516,11 @@ const domainKind: Migration.KindRenderer = {
       out.push(a.defaultSql ? `${t} SET DEFAULT ${a.defaultSql}` : `${t} DROP DEFAULT`);
     return out;
   },
-};
+});
 
-const rangeKind: Migration.KindRenderer = {
+const rangeKind = Migration.kind<RangeDefinition>({
   create: (o) => {
-    const d = o.definition as RangeDefinition;
+    const d = o.definition;
     const options = [
       `SUBTYPE = ${d.subtype}`,
       ...(d.subtypeOpclass ? [`SUBTYPE_OPCLASS = ${d.subtypeOpclass}`] : []),
@@ -526,7 +536,7 @@ const rangeKind: Migration.KindRenderer = {
     Migration.unsupported(
       `Range type ${after.name}: Postgres cannot alter a range type; changing it needs a hand-written migration`,
     ),
-};
+});
 
 const functionOptions = (d: FunctionDefinition): string =>
   [
@@ -534,8 +544,8 @@ const functionOptions = (d: FunctionDefinition): string =>
     d.security ? ` SECURITY ${d.security}` : "",
     d.parallel ? ` PARALLEL ${d.parallel}` : "",
     d.leakproof ? " LEAKPROOF" : "",
-    d.cost !== undefined ? ` COST ${Number(d.cost)}` : "",
-    ...Object.entries(d.set ?? {}).map(([name, value]) => ` SET ${q(name)} = ${pg.literal(value)}`),
+    d.cost !== undefined ? ` COST ${numericLiteral(d.cost)}` : "",
+    ...R.toEntries(d.set ?? {}).map(([name, value]) => ` SET ${q(name)} = ${pg.literal(value)}`),
   ].join("");
 
 /** A dollar quote the body does not contain. */
@@ -557,56 +567,58 @@ const createProcedure = (o: Snapshot.ObjectSnapshot, d: ProcedureDefinition) => 
   const dq = dollarQuote(d.body);
   const options = [
     ...(d.security ? [` SECURITY ${d.security}`] : []),
-    ...Object.entries(d.set ?? {}).map(([k, v]) => ` SET ${q(k)} = ${pg.literal(v)}`),
+    ...R.toEntries(d.set ?? {}).map(([k, v]) => ` SET ${q(k)} = ${pg.literal(v)}`),
   ].join("");
   return `CREATE OR REPLACE PROCEDURE ${qn(o)}(${d.args}) LANGUAGE ${d.language}${options} AS ${dq}\n${d.body}\n${dq}`;
 };
 
-const procedureKind: Migration.KindRenderer = {
-  create: (o) => [createProcedure(o, o.definition as ProcedureDefinition)],
+const procedureKind = Migration.kind<ProcedureDefinition>({
+  create: (o) => [createProcedure(o, o.definition)],
   drop: (o) => {
-    const d = o.definition as ProcedureDefinition;
+    const d = o.definition;
     return [`DROP PROCEDURE IF EXISTS ${qn(o)}(${d.signature ?? d.args})`];
   },
   replace: (before, after) => {
-    const b = before.definition as ProcedureDefinition;
-    const a = after.definition as ProcedureDefinition;
+    const b = before.definition;
+    const a = after.definition;
     return a.args === b.args ? [createProcedure(after, a)] : undefined;
   },
-};
+});
 
-const functionKind: Migration.KindRenderer = {
-  create: (o) => [createFunction(o, o.definition as FunctionDefinition)],
+const functionKind = Migration.kind<FunctionDefinition>({
+  create: (o) => [createFunction(o, o.definition)],
   drop: (o) => {
-    const d = o.definition as FunctionDefinition;
+    const d = o.definition;
     return [`DROP FUNCTION IF EXISTS ${qn(o)}(${d.signature ?? d.args})`];
   },
   replace: (before, after) => {
-    const b = before.definition as FunctionDefinition;
-    const a = after.definition as FunctionDefinition;
+    const b = before.definition;
+    const a = after.definition;
     // CREATE OR REPLACE keeps dependents, but only for the same signature.
     return a.args === b.args && a.returns === b.returns ? [createFunction(after, a)] : undefined;
   },
-};
+});
 
-const triggerKind: Migration.KindRenderer = {
+const triggerKind = Migration.kind<TriggerDefinition>({
   create: (o) => {
-    const d = o.definition as TriggerDefinition;
+    const d = o.definition;
     return [
-      `CREATE TRIGGER ${q(o.name)} ${d.timing} ${d.events.join(" OR ")} ON ${qn({ name: d.table, namespace: d.tableNamespace })} FOR EACH ${d.forEach}${d.when ? ` WHEN (${d.when})` : ""} EXECUTE FUNCTION ${qn({ name: d.function, namespace: d.functionNamespace })}()`,
+      `CREATE TRIGGER ${q(o.name)} ${d.timing} ${d.events.join(" OR ")} ON ${qn(definedKeys({ name: d.table, namespace: d.tableNamespace }))} FOR EACH ${d.forEach}${d.when ? ` WHEN (${d.when})` : ""} EXECUTE FUNCTION ${qn(definedKeys({ name: d.function, namespace: d.functionNamespace }))}()`,
     ];
   },
   drop: (o) => [
-    `DROP TRIGGER IF EXISTS ${q(o.name)} ON ${qn({
-      name: (o.definition as TriggerDefinition).table,
-      namespace: (o.definition as TriggerDefinition).tableNamespace,
-    })}`,
+    `DROP TRIGGER IF EXISTS ${q(o.name)} ON ${qn(
+      definedKeys({
+        name: o.definition.table,
+        namespace: o.definition.tableNamespace,
+      }),
+    )}`,
   ],
-};
+});
 
-const extensionKind: Migration.KindRenderer = {
+const extensionKind = Migration.kind<ExtensionDefinition>({
   create: (o) => {
-    const d = o.definition as ExtensionDefinition;
+    const d = o.definition;
     return [
       // The schema an extension goes in (pg_partman's `partman`) need not be declared.
       ...(d.schema ? [`CREATE SCHEMA IF NOT EXISTS ${q(d.schema)}`] : []),
@@ -616,8 +628,8 @@ const extensionKind: Migration.KindRenderer = {
   drop: (o) => [`DROP EXTENSION IF EXISTS ${q(o.name)}`],
   // In place, so the columns, indexes and functions that use it stay.
   replace: (before, after) => {
-    const b = before.definition as ExtensionDefinition;
-    const a = after.definition as ExtensionDefinition;
+    const b = before.definition;
+    const a = after.definition;
     const t = `ALTER EXTENSION ${q(after.name)}`;
     const out: Array<string> = [];
     if (a.version !== b.version)
@@ -632,7 +644,7 @@ const extensionKind: Migration.KindRenderer = {
     }
     return out;
   },
-};
+});
 
 /**
  * `COMMENT ON` an object: its target is what its kind's `DROP` names
@@ -676,30 +688,27 @@ export const renderer: Migration.Renderer = {
       // Not CASCADE: whatever is left in it, the migrator did not create.
       drop: (o) => [`DROP SCHEMA IF EXISTS ${q(o.name)}`],
     },
-    materializedView: {
+    materializedView: Migration.kind<MaterializedViewDefinition>({
       create: (o) => {
-        const d = o.definition as MaterializedViewDefinition;
+        const d = o.definition;
         return [
           `CREATE MATERIALIZED VIEW ${qn(o)} AS ${d.sql}${d.withNoData ? " WITH NO DATA" : ""}`,
         ];
       },
       drop: (o) => [`DROP MATERIALIZED VIEW IF EXISTS ${qn(o)}`],
-    },
-    sequence: {
+    }),
+    sequence: Migration.kind<Sequence.SequenceDefinition>({
       create: (o) => {
-        const options = Sequence.optionsSql(o.definition as Sequence.SequenceDefinition);
+        const options = Sequence.optionsSql(o.definition);
         return [`CREATE SEQUENCE ${qn(o)}${options ? ` ${options}` : ""}`];
       },
       drop: (o) => [`DROP SEQUENCE IF EXISTS ${qn(o)}`],
       // In place, so the defaults that use it stay.
       replace: (before, after) => {
-        const options = Sequence.optionsSql(
-          after.definition as Sequence.SequenceDefinition,
-          before.definition as Sequence.SequenceDefinition,
-        );
+        const options = Sequence.optionsSql(after.definition, before.definition);
         return options ? [`ALTER SEQUENCE ${qn(after)} ${options}`] : [];
       },
-    },
+    }),
     enum: enumKind,
     domain: domainKind,
     range: rangeKind,

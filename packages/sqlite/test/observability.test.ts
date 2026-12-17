@@ -1,7 +1,9 @@
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Metric from "effect/Metric";
 import * as Ref from "effect/Ref";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import { eq, Observability } from "@thomasfosterau/effect-orm";
 import { users } from "./schema.ts";
 import { run } from "./setup.ts";
@@ -15,7 +17,7 @@ const selects = Metric.withAttributes(Observability.queries, {
 });
 
 describe("observability", () => {
-  it("onQuery sees every statement in its scope, failures included", () =>
+  it.effect("onQuery sees every statement in its scope, failures included", () =>
     run((db) =>
       Effect.gen(function* () {
         const events = yield* Ref.make<ReadonlyArray<Observability.QueryEvent>>([]);
@@ -35,13 +37,14 @@ describe("observability", () => {
           ["SELECT", "read", "app", undefined],
           ["INSERT", "write", "app", "SqlError"],
         ]);
-        expect(seen[1]!.sql).toMatch(/^SELECT .* WHERE "users"."name" = \?$/);
-        expect(seen[1]!.system).toBe("sqlite");
-        expect(seen[1]!.collection).toBe("users");
+        expect(Arr.getUnsafe(seen, 1).sql).toMatch(/^SELECT .* WHERE "users"."name" = \?$/);
+        expect(Arr.getUnsafe(seen, 1).system).toBe("sqlite");
+        expect(Arr.getUnsafe(seen, 1).collection).toBe("users");
       }),
-    ));
+    ),
+  );
 
-  it("nested hooks all run, outermost first", () =>
+  it.effect("nested hooks all run, outermost first", () =>
     run((db) =>
       Effect.gen(function* () {
         const order = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -50,15 +53,17 @@ describe("observability", () => {
         yield* db.select().from(users).pipe(push("inner"), push("outer"));
         expect(yield* Ref.get(order)).toEqual(["outer", "inner"]);
       }),
-    ));
+    ),
+  );
 
-  it("counts statements in the queries metric", () =>
+  it.effect("counts statements in the queries metric", () =>
     run((db) =>
       Effect.gen(function* () {
         const before = (yield* Metric.value(selects)).count;
         yield* db.select().from(users);
         yield* db.select().from(users);
-        expect((yield* Metric.value(selects)).count).toBe(Number(before) + 2);
+        expect((yield* Metric.value(selects)).count).toBe(before + 2);
       }),
-    ));
+    ),
+  );
 });

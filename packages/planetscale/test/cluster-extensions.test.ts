@@ -1,5 +1,10 @@
+import * as Option from "effect/Option";
+import * as MutableHashMap from "effect/MutableHashMap";
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
-import { describe, expect, it } from "vite-plus/test";
+import * as Schema from "effect/Schema";
+import { it } from "@effect/vitest";
+import { describe, expect } from "vite-plus/test";
 import { Database, Table } from "@thomasfosterau/effect-orm";
 import {
   Column,
@@ -19,6 +24,7 @@ import {
 } from "@thomasfosterau/effect-orm-pg";
 import * as ClusterExtensions from "../src/ClusterExtensions.ts";
 import * as Fake from "./fake.ts";
+import * as R from "effect/Record";
 
 const ref = { database: "app", branch: "main" };
 
@@ -27,7 +33,7 @@ const cluster = (enabled: ReadonlyArray<string>, polls = 1) => {
   const { fake, layer, log } = Fake.make();
   const state = {
     enabled: [...enabled],
-    changes: new Map<string, { polls: number; extensions: Array<string> }>(),
+    changes: MutableHashMap.empty<string, { polls: number; extensions: Array<string> }>(),
   };
   const enableable = [
     "pg_cron",
@@ -42,7 +48,7 @@ const cluster = (enabled: ReadonlyArray<string>, polls = 1) => {
   fake.override = (call) => {
     const base = "/v1/organizations/acme/databases/app/branches/main";
     if (call.method === "GET" && call.path === `${base}/extensions`) {
-      return [
+      return Option.some([
         200,
         [
           ...enableable.map((name) => ({
@@ -53,32 +59,41 @@ const cluster = (enabled: ReadonlyArray<string>, polls = 1) => {
           })),
           { name: "vector", can_enable: false, enabled: null, parameters: [] },
         ],
-      ];
+      ] as const);
     }
     if (call.method === "PATCH" && call.path === `${base}/changes`) {
-      const id = `c${state.changes.size + 1}`;
-      state.changes.set(id, {
+      const id = `c${MutableHashMap.size(state.changes) + 1}`;
+      MutableHashMap.set(state.changes, id, {
         polls: 0,
-        extensions: (call.body as { extensions: Array<string> }).extensions,
+        extensions: [...Schema.decodeUnknownSync(ExtensionsBody)(call.body).extensions],
       });
-      return [200, { id, state: "queued" }];
+      return Option.some([200, { id, state: "queued" }] as const);
     }
     const m = call.path.match(/\/changes\/([^/]+)$/);
     if (call.method === "GET" && m) {
-      const change = state.changes.get(m[1]!)!;
+      const found = MutableHashMap.get(state.changes, Arr.getUnsafe(m, 1));
+      if (Option.isNone(found))
+        return Option.some([404, { code: "not_found", message: "No such change" }] as const);
+      const change = found.value;
       change.polls++;
       if (change.polls > polls) state.enabled = change.extensions;
-      return [200, { id: m[1], state: change.polls > polls ? "completed" : "resizing" }];
+      return Option.some([
+        200,
+        { id: m[1], state: change.polls > polls ? "completed" : "resizing" },
+      ] as const);
     }
-    return undefined;
+    return Option.none();
   };
   return { fake, layer, log, state };
 };
 
+/** The body of a cluster-extensions change request. */
+const ExtensionsBody = Schema.Struct({ extensions: Schema.Array(Schema.String) });
+
 describe("ClusterExtensions", () => {
   it("has a typed extension value for every extension PlanetScale offers", () => {
-    const typed = new Set<string>([
-      ...Object.values(Extensions).map((e) => e.name),
+    const typed: ReadonlyArray<string> = [
+      ...R.values(Extensions).map((e) => e.name),
       ...[
         Postgis,
         Pgvector,
@@ -93,9 +108,9 @@ describe("ClusterExtensions", () => {
         Timescaledb,
         Tin,
       ].map((m) => m.extension.name),
-    ]);
-    const missing = Object.entries(ClusterExtensions.catalog)
-      .filter(([name, entry]) => !("clusterOnly" in entry) && !typed.has(name))
+    ];
+    const missing = R.toEntries(ClusterExtensions.catalog)
+      .filter(([name, entry]) => !("clusterOnly" in entry) && !Arr.contains(typed, name))
       .map(([name]) => name);
     expect(missing).toEqual([]);
   });
@@ -115,53 +130,54 @@ describe("ClusterExtensions", () => {
     ]);
   });
 
-  it("enables what is missing, keeps what is enabled, and waits for the change", async () => {
-    const { layer, log, state, fake } = cluster(["pg_stat_statements"]);
-    const app = Database.make("app", PgCron.extension, PgSqueeze.extension, Pgvector.extension);
-    const change = await Effect.runPromise(
-      ClusterExtensions.ensure(ref, app, {
+  it.live("enables what is missing, keeps what is enabled, and waits for the change", () =>
+    Effect.gen(function* () {
+      const { layer, log, state, fake } = cluster(["pg_stat_statements"]);
+      const app = Database.make("app", PgCron.extension, PgSqueeze.extension, Pgvector.extension);
+      const change = yield* ClusterExtensions.ensure(ref, app, {
         parameters: { pgconf: { "cron.database_name": "postgres" } },
         wait: { interval: "1 millis" },
-      }).pipe(Effect.provide(layer())),
-    );
-    expect(change).toMatchObject({ id: "c1", state: "completed" });
-    expect(log()).toEqual([
-      "GET /databases/app/branches/main/extensions",
-      "PATCH /databases/app/branches/main/changes",
-      "GET /databases/app/branches/main/changes/c1",
-      "GET /databases/app/branches/main/changes/c1",
-    ]);
-    expect(fake.calls[1]!.body).toEqual({
-      extensions: ["pg_cron", "pg_squeeze", "pg_stat_statements"],
-      parameters: { pgconf: { "cron.database_name": "postgres" } },
-    });
-    expect(state.enabled).toEqual(["pg_cron", "pg_squeeze", "pg_stat_statements"]);
-  });
+      }).pipe(Effect.provide(layer()));
+      expect(change).toMatchObject({ id: "c1", state: "completed" });
+      expect(log()).toEqual([
+        "GET /databases/app/branches/main/extensions",
+        "PATCH /databases/app/branches/main/changes",
+        "GET /databases/app/branches/main/changes/c1",
+        "GET /databases/app/branches/main/changes/c1",
+      ]);
+      expect(Arr.getUnsafe(fake.calls, 1).body).toEqual({
+        extensions: ["pg_cron", "pg_squeeze", "pg_stat_statements"],
+        parameters: { pgconf: { "cron.database_name": "postgres" } },
+      });
+      expect(state.enabled).toEqual(["pg_cron", "pg_squeeze", "pg_stat_statements"]);
+    }),
+  );
 
-  it("makes no change when everything is enabled", async () => {
-    const { layer, log } = cluster(["pg_cron"]);
-    const change = await Effect.runPromise(
-      ClusterExtensions.ensure(ref, Database.make("app", PgCron.extension)).pipe(
-        Effect.provide(layer()),
-      ),
-    );
-    expect(change).toBeUndefined();
-    expect(log()).toEqual(["GET /databases/app/branches/main/extensions"]);
-    // Nothing to enable: not even a request.
-    const { layer: layer2, log: log2 } = cluster([]);
-    await Effect.runPromise(
-      ClusterExtensions.ensure(ref, Database.make("app", Pgvector.extension)).pipe(
+  it.live("makes no change when everything is enabled", () =>
+    Effect.gen(function* () {
+      const { layer, log } = cluster(["pg_cron"]);
+      const change = yield* ClusterExtensions.ensure(
+        ref,
+        Database.make("app", PgCron.extension),
+      ).pipe(Effect.provide(layer()));
+      expect(change).toBeUndefined();
+      expect(log()).toEqual(["GET /databases/app/branches/main/extensions"]);
+      // Nothing to enable: not even a request.
+      const { layer: layer2, log: log2 } = cluster([]);
+      yield* ClusterExtensions.ensure(ref, Database.make("app", Pgvector.extension)).pipe(
         Effect.provide(layer2()),
-      ),
-    );
-    expect(log2()).toEqual([]);
-  });
+      );
+      expect(log2()).toEqual([]);
+    }),
+  );
 
-  it("refuses an extension the cluster can't enable", async () => {
-    const { layer } = cluster([]);
-    const error = await Effect.runPromise(
-      Effect.flip(ClusterExtensions.enable(ref, ["pg_cron", "nope"])).pipe(Effect.provide(layer())),
-    );
-    expect(error).toMatchObject({ _tag: "ExtensionNotOfferedError", names: ["nope"] });
-  });
+  it.live("refuses an extension the cluster can't enable", () =>
+    Effect.gen(function* () {
+      const { layer } = cluster([]);
+      const error = yield* Effect.flip(ClusterExtensions.enable(ref, ["pg_cron", "nope"])).pipe(
+        Effect.provide(layer()),
+      );
+      expect(error).toMatchObject({ _tag: "ExtensionNotOfferedError", names: ["nope"] });
+    }),
+  );
 });

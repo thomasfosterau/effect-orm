@@ -25,6 +25,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import type * as Statement from "effect/sql/Statement";
+import * as Option from "effect/Option";
 
 /** A statement `explain` accepts. */
 export type Explainable<E = never> =
@@ -57,21 +58,21 @@ export interface Options {
 export interface PlanNode {
   /** `Seq Scan`, `Index Scan`, `Hash Join`, `Aggregate`... */
   readonly nodeType: string;
-  readonly relationName?: string | undefined;
-  readonly alias?: string | undefined;
-  readonly indexName?: string | undefined;
+  readonly relationName: Option.Option<string>;
+  readonly alias: Option.Option<string>;
+  readonly indexName: Option.Option<string>;
   /** `Inner`, `Left`... for joins. */
-  readonly joinType?: string | undefined;
+  readonly joinType: Option.Option<string>;
   /** `Outer`, `Inner`, `Subquery`, `InitPlan`... below a parent. */
-  readonly parentRelationship?: string | undefined;
-  readonly startupCost?: number | undefined;
-  readonly totalCost?: number | undefined;
-  readonly planRows?: number | undefined;
-  readonly planWidth?: number | undefined;
-  readonly actualStartupTime?: number | undefined;
-  readonly actualTotalTime?: number | undefined;
-  readonly actualRows?: number | undefined;
-  readonly actualLoops?: number | undefined;
+  readonly parentRelationship: Option.Option<string>;
+  readonly startupCost: Option.Option<number>;
+  readonly totalCost: Option.Option<number>;
+  readonly planRows: Option.Option<number>;
+  readonly planWidth: Option.Option<number>;
+  readonly actualStartupTime: Option.Option<number>;
+  readonly actualTotalTime: Option.Option<number>;
+  readonly actualRows: Option.Option<number>;
+  readonly actualLoops: Option.Option<number>;
   /** The node's children. */
   readonly plans: ReadonlyArray<PlanNode>;
   /** Every field Postgres reported for the node, children excepted. */
@@ -81,9 +82,9 @@ export interface PlanNode {
 export interface Plan {
   readonly root: PlanNode;
   /** In milliseconds, with `analyze` or `summary`. */
-  readonly planningTime?: number | undefined;
+  readonly planningTime: Option.Option<number>;
   /** In milliseconds, with `analyze`. */
-  readonly executionTime?: number | undefined;
+  readonly executionTime: Option.Option<number>;
   /** Trigger timings, with `analyze`. */
   readonly triggers: ReadonlyArray<Readonly<Record<string, unknown>>>;
   /** Changed settings, with `settings: true`. */
@@ -165,19 +166,19 @@ const node = (raw: RawNode): PlanNode => {
   const { Plans: children, ...rest } = raw;
   return {
     nodeType: raw["Node Type"],
-    relationName: raw["Relation Name"],
-    alias: raw.Alias,
-    indexName: raw["Index Name"],
-    joinType: raw["Join Type"],
-    parentRelationship: raw["Parent Relationship"],
-    startupCost: raw["Startup Cost"],
-    totalCost: raw["Total Cost"],
-    planRows: raw["Plan Rows"],
-    planWidth: raw["Plan Width"],
-    actualStartupTime: raw["Actual Startup Time"],
-    actualTotalTime: raw["Actual Total Time"],
-    actualRows: raw["Actual Rows"],
-    actualLoops: raw["Actual Loops"],
+    relationName: Option.fromUndefinedOr(raw["Relation Name"]),
+    alias: Option.fromUndefinedOr(raw.Alias),
+    indexName: Option.fromUndefinedOr(raw["Index Name"]),
+    joinType: Option.fromUndefinedOr(raw["Join Type"]),
+    parentRelationship: Option.fromUndefinedOr(raw["Parent Relationship"]),
+    startupCost: Option.fromUndefinedOr(raw["Startup Cost"]),
+    totalCost: Option.fromUndefinedOr(raw["Total Cost"]),
+    planRows: Option.fromUndefinedOr(raw["Plan Rows"]),
+    planWidth: Option.fromUndefinedOr(raw["Plan Width"]),
+    actualStartupTime: Option.fromUndefinedOr(raw["Actual Startup Time"]),
+    actualTotalTime: Option.fromUndefinedOr(raw["Actual Total Time"]),
+    actualRows: Option.fromUndefinedOr(raw["Actual Rows"]),
+    actualLoops: Option.fromUndefinedOr(raw["Actual Loops"]),
     plans: (children ?? []).map(node),
     raw: rest,
   };
@@ -198,13 +199,11 @@ export const fromJson = (json: unknown): Effect.Effect<Plan, Schema.SchemaError>
     const [top] = output;
     const root = node(top.Plan);
     const nodes = flatten(root);
-    const indexes = [
-      ...new Set(nodes.flatMap((n) => (n.indexName === undefined ? [] : [n.indexName]))),
-    ];
+    const indexes = [...new Set(nodes.flatMap((n) => Option.toArray(n.indexName)))];
     return {
       root,
-      planningTime: top["Planning Time"],
-      executionTime: top["Execution Time"],
+      planningTime: Option.fromUndefinedOr(top["Planning Time"]),
+      executionTime: Option.fromUndefinedOr(top["Execution Time"]),
       triggers: top.Triggers ?? [],
       settings: top.Settings ?? {},
       nodes,

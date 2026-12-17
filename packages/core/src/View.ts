@@ -27,6 +27,8 @@ import {
 } from "./Query.ts";
 import * as SchemaObject from "./SchemaObject.ts";
 import * as Table from "./Table.ts";
+import { defined, definedKeys } from "./internal/defined.ts";
+import * as P from "effect/Predicate";
 
 export const ViewTypeId: unique symbol = Symbol.for("effect-orm/View");
 export type ViewTypeId = typeof ViewTypeId;
@@ -47,7 +49,7 @@ export type View<Name extends string, Row> = Table.Table<Name, Table.DerivedColu
 export const isView = (
   u: unknown,
 ): u is Table.AnyTable & SchemaObject.SchemaObject & { readonly [ViewTypeId]: ViewConfig } =>
-  typeof u === "object" && u !== null && ViewTypeId in u;
+  P.isObjectOrArray(u) && ViewTypeId in u;
 
 /** The view's name, query and sources (Drizzle's `getViewConfig`). Its columns: `Table.getColumns`. */
 export const getConfig = (view: { readonly [ViewTypeId]: ViewConfig }): ViewConfig =>
@@ -118,17 +120,22 @@ const makeView = (
   extra: Readonly<Record<string, unknown>> = {},
 ): any => {
   const definition = define(builders).viewDefinition();
-  const table = Table.unsafeMakeDerived(name, definition.columns, { sqlName: name, namespace });
+  const table = Table.unsafeMakeDerived(name, definition.columns, {
+    sqlName: name,
+    ...definedKeys({ namespace }),
+  });
   return {
-    ...SchemaObject.make({
-      kind,
-      name,
-      namespace,
-      snapshot: (ctx) => ({
-        dependsOn: [...new Set(definition.sources.map(ctx.relationKey))],
-        definition: { sql: definition.sql(ctx.dialect), ...extra },
+    ...SchemaObject.make(
+      defined<SchemaObject.Definition>({
+        kind,
+        name,
+        namespace,
+        snapshot: (ctx) => ({
+          dependsOn: [...new Set(definition.sources.map(ctx.relationKey))],
+          definition: { sql: definition.sql(ctx.dialect), ...extra },
+        }),
       }),
-    }),
+    ),
     ...table,
     [Table.TableTypeId]: Table.meta(table),
     [ViewTypeId]: { name, sql: definition.sql, sources: definition.sources },

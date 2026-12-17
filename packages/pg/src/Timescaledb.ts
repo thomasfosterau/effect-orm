@@ -29,6 +29,7 @@
  * TimescaleDB is loaded at server start: on PlanetScale, enable it on the
  * cluster first.
  */
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -38,7 +39,6 @@ import {
   Migration,
   type Requirement,
   SchemaObject,
-  type Snapshot,
   Table,
 } from "@thomasfosterau/effect-orm";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
@@ -50,8 +50,12 @@ import {
   param,
   raw,
   SqlNumber,
+  type OrNullable,
+  nullable,
 } from "@thomasfosterau/effect-orm/Expr";
 import * as Extension from "./Extension.ts";
+import * as P from "effect/Predicate";
+import { numericLiteral } from "@thomasfosterau/effect-orm/internal/numeric";
 
 const pg = Dialect.postgres;
 const lit = (v: string) => pg.literal(v);
@@ -140,20 +144,20 @@ const createHypertable = (d: HypertableDefinition): Array<string> => [
   `SELECT create_hypertable(${relation(d)}, by_range(${lit(d.timeColumn)}${d.chunkInterval !== undefined ? `, INTERVAL ${lit(d.chunkInterval)}` : ""})${d.createDefaultIndexes === false ? ", create_default_indexes => false" : ""}${d.migrateData ? ", migrate_data => true" : ""}, if_not_exists => true)`,
   ...(d.hash
     ? [
-        `SELECT add_dimension(${relation(d)}, by_hash(${lit(d.hash.column)}, ${Number(d.hash.partitions)}), if_not_exists => true)`,
+        `SELECT add_dimension(${relation(d)}, by_hash(${lit(d.hash.column)}, ${numericLiteral(d.hash.partitions)}), if_not_exists => true)`,
       ]
     : []),
 ];
 
 /** The migrator's renderer for `hypertable` objects. */
 export const kinds: Record<string, Migration.KindRenderer> = {
-  hypertable: {
-    create: (o: Snapshot.ObjectSnapshot) => createHypertable(o.definition as HypertableDefinition),
+  hypertable: Migration.kind<HypertableDefinition>({
+    create: (o) => createHypertable(o.definition),
     // A hypertable can't become a plain table again; dropping its table drops it.
     drop: () => [],
     replace: (before, after) => {
-      const b = before.definition as HypertableDefinition;
-      const a = after.definition as HypertableDefinition;
+      const b = before.definition;
+      const a = after.definition;
       if (
         a.timeColumn !== b.timeColumn ||
         JSON.stringify(a.hash) !== JSON.stringify(b.hash) ||
@@ -169,7 +173,7 @@ export const kinds: Record<string, Migration.KindRenderer> = {
             `SELECT set_chunk_time_interval(${relation(a)}, INTERVAL ${lit(a.chunkInterval ?? "7 days")})`,
           ];
     },
-  },
+  }),
 };
 
 // ---------------------------------------------------------------------------
@@ -224,9 +228,9 @@ export const timeBucket = <T, L extends string>(
 export const first = <T, L extends string, L2 extends string>(
   value: Expr<T, L>,
   time: Expr<unknown, L2>,
-): Aggregate<T | null, L | L2 | PostgresOnly> =>
-  make(call("first", [value.node, time.node]), Schema.NullOr(value.schema), false) as Aggregate<
-    T | null,
+): Aggregate<Option.Option<T>, L | L2 | PostgresOnly> =>
+  make(call("first", [value.node, time.node]), nullable(value.schema), false) as Aggregate<
+    Option.Option<T>,
     L | L2 | PostgresOnly
   >;
 
@@ -234,9 +238,9 @@ export const first = <T, L extends string, L2 extends string>(
 export const last = <T, L extends string, L2 extends string>(
   value: Expr<T, L>,
   time: Expr<unknown, L2>,
-): Aggregate<T | null, L | L2 | PostgresOnly> =>
-  make(call("last", [value.node, time.node]), Schema.NullOr(value.schema), false) as Aggregate<
-    T | null,
+): Aggregate<Option.Option<T>, L | L2 | PostgresOnly> =>
+  make(call("last", [value.node, time.node]), nullable(value.schema), false) as Aggregate<
+    Option.Option<T>,
     L | L2 | PostgresOnly
   >;
 
@@ -245,21 +249,21 @@ export const last = <T, L extends string, L2 extends string>(
  * equal buckets between `min` and `max`, plus one below and one above.
  */
 export const histogram = <L extends string>(
-  value: Expr<number | null, L>,
+  value: Expr<OrNullable<number>, L>,
   min: number,
   max: number,
   buckets: number,
-): Aggregate<ReadonlyArray<number> | null, L | PostgresOnly> =>
+): Aggregate<Option.Option<ReadonlyArray<number>>, L | PostgresOnly> =>
   make(
     call("histogram", [
       value.node,
-      param(min, Schema.Number),
-      param(max, Schema.Number),
-      raw(param(buckets, Schema.Number), "::integer"),
+      param(min, Schema.Finite),
+      param(max, Schema.Finite),
+      raw(param(buckets, Schema.Int), "::integer"),
     ]),
-    Schema.NullOr(Schema.Array(SqlNumber)),
+    nullable(Schema.Array(SqlNumber)),
     false,
-  ) as Aggregate<ReadonlyArray<number> | null, L | PostgresOnly>;
+  ) as Aggregate<Option.Option<ReadonlyArray<number>>, L | PostgresOnly>;
 
 // ---------------------------------------------------------------------------
 // Chunks
@@ -271,7 +275,7 @@ const relationOf = (table: Table.AnyTable) => {
 };
 
 const before = (older: Interval | Date): string =>
-  typeof older === "string"
+  P.isString(older)
     ? `older_than => INTERVAL ${lit(older)}`
     : `older_than => ${lit(older.toISOString())}::timestamptz`;
 

@@ -21,6 +21,8 @@
  */
 import { Dialect, type Expr, SchemaObject, Table } from "@thomasfosterau/effect-orm";
 import * as Function from "./Function.ts";
+import { defined } from "@thomasfosterau/effect-orm/internal/defined";
+import * as P from "effect/Predicate";
 
 type Event = Function.TriggerEvent;
 
@@ -72,7 +74,7 @@ export interface InlineOptions<
   /** The function's name, if not the trigger's. */
   readonly functionName?: string;
   /** The Postgres schema of the function, if not the default one. */
-  readonly functionNamespace?: string | undefined;
+  readonly functionNamespace?: string;
 }
 
 const makeTrigger = (
@@ -81,8 +83,8 @@ const makeTrigger = (
     readonly table: Table.AnyTable;
     readonly timing: string;
     readonly events: ReadonlyArray<string>;
-    readonly forEach?: string | undefined;
-    readonly when?: string | ((dialect: Dialect.Dialect) => string) | undefined;
+    readonly forEach?: string;
+    readonly when?: string | ((dialect: Dialect.Dialect) => string);
     readonly function: Function.PgFunction;
   },
 ): SchemaObject.SchemaObject =>
@@ -92,7 +94,7 @@ const makeTrigger = (
     snapshot: (ctx) => {
       const m = Table.meta(options.table);
       const fn = SchemaObject.get(options.function);
-      const when = typeof options.when === "function" ? options.when(ctx.dialect) : options.when;
+      const when = P.isFunction(options.when) ? options.when(ctx.dialect) : options.when;
       return {
         dependsOn: [
           ctx.relationKey(Table.qualifiedName(options.table)),
@@ -180,18 +182,20 @@ export function make(
     body as any,
   );
   const when = o.when;
-  const trigger = makeTrigger(name, {
-    table: o.table,
-    timing: o.timing,
-    events: o.events,
-    forEach,
-    when:
-      typeof when === "function"
+  const trigger = makeTrigger(
+    name,
+    defined<Parameters<typeof makeTrigger>[1]>({
+      table: o.table,
+      timing: o.timing,
+      events: o.events,
+      forEach,
+      when: P.isFunction(when)
         ? (dialect) =>
             renderWhen(dialect, when(Function.triggerContext(o.table, o.events, forEach)).node)
         : when,
-    function: fn,
-  });
+      function: fn,
+    }),
+  );
   return Object.assign(trigger, { function: fn });
 }
 
