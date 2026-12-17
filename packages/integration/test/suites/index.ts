@@ -32,6 +32,7 @@ import { writesFrom } from "./writesFrom.ts";
 import { conflicts } from "./conflicts.ts";
 import { sources } from "./sources.ts";
 import { merge } from "./merge.ts";
+import { properties } from "./properties.ts";
 
 /** Every shared suite. Each one is a function of the harness it runs against. */
 export const suites: ReadonlyArray<(h: Harness) => void> = [
@@ -68,4 +69,5 @@ export const suites: ReadonlyArray<(h: Harness) => void> = [
   repository,
   migrations,
   reactivity,
+  properties,
 ];
