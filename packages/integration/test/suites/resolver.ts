@@ -66,9 +66,9 @@ export const resolver = (h: Harness) => {
   const { test, seeded, ...s } = fixture(h);
 
   describe("resolver", () => {
-    seeded("findById: concurrent lookups share one query", (db, s, { ada, bob, cy }) =>
+    seeded("findById: concurrent lookups share one query", (db, defs, { ada, bob, cy }) =>
       Effect.gen(function* () {
-        const userById = Resolver.findById(db, s.users);
+        const userById = Resolver.findById(db, defs.users);
         const { result, selects } = yield* countingSelects(
           Effect.all([cy.id, ada.id, bob.id].map(userById.execute), unbounded),
         );
@@ -78,22 +78,24 @@ export const resolver = (h: Harness) => {
       }),
     );
 
-    seeded("findById: a repeated id is fetched once and answers every caller", (db, s, { ada }) =>
-      Effect.gen(function* () {
-        const userById = Resolver.findById(db, s.users);
-        const { result, selects } = yield* countingSelects(
-          Effect.all([ada.id, ada.id, ada.id].map(userById.execute), unbounded),
-        );
-        expect(result.map((u) => u.name)).toEqual(["Ada", "Ada", "Ada"]);
-        expect(selects).toBe(1);
-      }),
+    seeded(
+      "findById: a repeated id is fetched once and answers every caller",
+      (db, defs, { ada }) =>
+        Effect.gen(function* () {
+          const userById = Resolver.findById(db, defs.users);
+          const { result, selects } = yield* countingSelects(
+            Effect.all([ada.id, ada.id, ada.id].map(userById.execute), unbounded),
+          );
+          expect(result.map((u) => u.name)).toEqual(["Ada", "Ada", "Ada"]);
+          expect(selects).toBe(1);
+        }),
     );
 
     seeded(
       "findById: a missing id fails with NoSuchElementError, others succeed",
-      (db, s, { ada }) =>
+      (db, defs, { ada }) =>
         Effect.gen(function* () {
-          const userById = Resolver.findById(db, s.users);
+          const userById = Resolver.findById(db, defs.users);
           const [found, missing] = yield* Effect.all(
             [userById.execute(ada.id), Effect.flip(userById.execute(999))],
             unbounded,
@@ -108,9 +110,9 @@ export const resolver = (h: Harness) => {
         }),
     );
 
-    seeded("findById: sequential lookups each run their own query", (db, s, { ada, bob }) =>
+    seeded("findById: sequential lookups each run their own query", (db, defs, { ada, bob }) =>
       Effect.gen(function* () {
-        const userById = Resolver.findById(db, s.users);
+        const userById = Resolver.findById(db, defs.users);
         const { selects } = yield* countingSelects(
           Effect.forEach([ada.id, bob.id], userById.execute),
         );
@@ -118,9 +120,9 @@ export const resolver = (h: Harness) => {
       }),
     );
 
-    seeded("batchSize splits a large batch over several queries", (db, s, people) =>
+    seeded("batchSize splits a large batch over several queries", (db, defs, people) =>
       Effect.gen(function* () {
-        const userById = Resolver.findById(db, s.users, { batchSize: 2 });
+        const userById = Resolver.findById(db, defs.users, { batchSize: 2 });
         const ids = R.values(people).map((p) => p.id);
         const { result, selects } = yield* countingSelects(
           Effect.forEach(ids, userById.execute, unbounded),
@@ -130,9 +132,9 @@ export const resolver = (h: Harness) => {
       }),
     );
 
-    seeded("findById: a batch of any size binds its keys as one parameter", (db, s, { ada }) =>
+    seeded("findById: a batch of any size binds its keys as one parameter", (db, defs, { ada }) =>
       Effect.gen(function* () {
-        const userById = Resolver.findById(db, s.users);
+        const userById = Resolver.findById(db, defs.users);
         const ids = Arr.range(1, 150);
         const many = yield* parametersPerStatement(
           Effect.forEach(ids, userById.executeOption, unbounded),
@@ -148,10 +150,10 @@ export const resolver = (h: Harness) => {
       }),
     );
 
-    seeded("grouped: keys bound one by one stay within 100 parameters per statement", (db, s) =>
+    seeded("grouped: keys bound one by one stay within 100 parameters per statement", (db, defs) =>
       Effect.gen(function* () {
         // Fractional numbers are listed in IN (...), not bound as one parameter.
-        const byRating = Resolver.grouped(db, s.posts, s.posts.rating);
+        const byRating = Resolver.grouped(db, defs.posts, defs.posts.rating);
         const ratings = [4.5, ...Arr.range(1, 149).map((i) => i + 0.25)];
         const { result, parameters } = yield* parametersPerStatement(
           Effect.forEach(ratings, byRating.execute, unbounded),
@@ -162,9 +164,9 @@ export const resolver = (h: Harness) => {
       }),
     );
 
-    seeded("findBy looks rows up by a unique column", (db, s) =>
+    seeded("findBy looks rows up by a unique column", (db, defs) =>
       Effect.gen(function* () {
-        const userByEmail = Resolver.findBy(db, s.users, s.users.email);
+        const userByEmail = Resolver.findBy(db, defs.users, defs.users.email);
         const { result, selects } = yield* countingSelects(
           Effect.all(
             [
@@ -180,10 +182,10 @@ export const resolver = (h: Harness) => {
       }),
     );
 
-    seeded("grouped returns every row per key, and [] for a key with none", (db, s, people) =>
+    seeded("grouped returns every row per key, and [] for a key with none", (db, defs, people) =>
       Effect.gen(function* () {
-        const postsByAuthor = Resolver.grouped(db, s.posts, s.posts.authorId, {
-          orderBy: [desc(s.posts.id)],
+        const postsByAuthor = Resolver.grouped(db, defs.posts, defs.posts.authorId, {
+          orderBy: [desc(defs.posts.id)],
         });
         const { ada, bob, dee } = people;
         const { result, selects } = yield* countingSelects(
@@ -198,9 +200,9 @@ export const resolver = (h: Harness) => {
       }),
     );
 
-    seeded("grouped over a nullable column", (db, s, { bob, cy }) =>
+    seeded("grouped over a nullable column", (db, defs, { bob, cy }) =>
       Effect.gen(function* () {
-        const reviewedBy = Resolver.grouped(db, s.posts, s.posts.reviewerId);
+        const reviewedBy = Resolver.grouped(db, defs.posts, defs.posts.reviewerId);
         const [byBob, byCy] = yield* Effect.all(
           [reviewedBy.execute(bob.id), reviewedBy.execute(cy.id)],
           unbounded,
@@ -210,18 +212,18 @@ export const resolver = (h: Harness) => {
       }),
     );
 
-    seeded("lookups in a transaction see its writes and are rolled back with it", (db, s) =>
+    seeded("lookups in a transaction see its writes and are rolled back with it", (db, defs) =>
       Effect.gen(function* () {
-        const userById = Resolver.findById(db, s.users);
+        const userById = Resolver.findById(db, defs.users);
         let seen: ReadonlyArray<string> = [];
         let eveId = 0;
         yield* db
           .transaction(
             Effect.gen(function* () {
               const [eve] = yield* db
-                .insert(s.users)
+                .insert(defs.users)
                 .values({ name: "Eve", email: "eve@example.com" })
-                .returning({ id: s.users.id });
+                .returning({ id: defs.users.id });
               assert.isDefined(eve);
               eveId = eve.id;
               const found = yield* Effect.all(
@@ -238,19 +240,19 @@ export const resolver = (h: Harness) => {
       }),
     );
 
-    test("a table without a single primary key cannot use findById", (db, s) =>
+    test("a table without a single primary key cannot use findById", (db, defs) =>
       Effect.sync(() => {
         const tags = Table.make("tags", { name: h.columns.text() });
         const noKey: [Resolver.PrimaryKey<typeof tags>] extends [never] ? true : false = true;
         expect(noKey).toBe(true);
         expect(() => Resolver.findById(db, tags as any)).toThrow(/exactly one primary key/);
-        const userById = Resolver.findById(db, s.users);
+        const userById = Resolver.findById(db, defs.users);
         // @ts-expect-error ids of users are numbers
         expect(() => userById.execute("1")).not.toThrow();
         // @ts-expect-error tags is not part of this client's database
         expect(() => Resolver.findById(db, tags)).toThrow();
         // @ts-expect-error posts.title is not a column of users
-        expect(() => Resolver.findBy(db, s.users, s.posts.title)).toThrow(/not a column/);
+        expect(() => Resolver.findBy(db, defs.users, defs.posts.title)).toThrow(/not a column/);
       }));
   });
 

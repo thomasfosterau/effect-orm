@@ -281,14 +281,17 @@ export const relations = (h: Harness) => {
         const ada = Arr.getUnsafe(result, 0);
         expectTypeOf(Arr.getUnsafe(ada.posts, 0).comments[0]!.author.name).toEqualTypeOf<string>();
         expect(
-          ada.posts.map((p) => [p.title, p.comments.map((c) => `${c.author.name}: ${c.body}`)]),
+          ada.posts.map((p) => [
+            p.title,
+            p.comments.map((comment) => `${comment.author.name}: ${comment.body}`),
+          ]),
         ).toEqual([
           ["Effect", ["Bob: Nice", "Cy: +1"]],
           ["Drizzle", []],
         ]);
-        expect(Arr.getUnsafe(result, 1).posts[0]!.comments.map((c) => c.author.name)).toEqual([
-          "Ada",
-        ]);
+        expect(
+          Arr.getUnsafe(result, 1).posts[0]!.comments.map((comment) => comment.author.name),
+        ).toEqual(["Ada"]);
         // users, posts, comments, authors.
         expect(selects).toBe(4);
       }),
@@ -430,7 +433,7 @@ export const relations = (h: Harness) => {
             Option.getOrNull(Option.map(p.publishedAt, DateTime.formatIso)),
             Option.getOrNull(Option.map(p.reviewer, (r) => r.name)),
             p.tags.map((t) => t.label),
-            p.comments.map((c) => `${c.author.name}: ${c.body}`),
+            p.comments.map((comment) => `${comment.author.name}: ${comment.body}`),
           ]),
         ).toEqual([
           [
@@ -444,7 +447,9 @@ export const relations = (h: Harness) => {
           ["Drizzle", false, null, "Bob", ["orm", "sql", "ts"], []],
         ]);
         expect(
-          Arr.getUnsafe(result, 1).posts.map((p) => p.comments.map((c) => c.author.name)),
+          Arr.getUnsafe(result, 1).posts.map((p) =>
+            p.comments.map((comment) => comment.author.name),
+          ),
         ).toEqual([["Ada"]]);
         expect(Arr.getUnsafe(result, 2).posts).toEqual([]);
       }),

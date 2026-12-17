@@ -351,7 +351,7 @@ export const index = <const N extends string, T extends Table.AnyTable>(
  * would count, with their weights, after stop words and dense terms.
  */
 export const scoreInspect = (
-  index: { readonly name: string } | string,
+  indexRef: { readonly name: string } | string,
   query: Tinql.Query | string,
   options: Pick<ScoreOptions, "denseRatio" | "termAdd" | "termReplace"> = {},
 ): Effect.Effect<
@@ -360,7 +360,7 @@ export const scoreInspect = (
   SqlClient.SqlClient
 > =>
   Effect.flatMap(SqlClient.SqlClient, (sql) => {
-    const name = P.isString(index) ? index : index.name;
+    const name = P.isString(indexRef) ? indexRef : indexRef.name;
     const text = Tinql.isQuery(query) ? query.text : query;
     const args = [
       sql`${name}::regclass`,

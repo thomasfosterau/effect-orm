@@ -171,8 +171,8 @@ const option = <A>(table: Table.AnyTable, key: string): A | undefined =>
  */
 export const unlogged = <T extends Table.AnyTable>(
   table: T & Postgresable<T>,
-  unlogged: boolean = true,
-): Of<T> => withOption(table, "unlogged", unlogged ? true : undefined);
+  enabled: boolean = true,
+): Of<T> => withOption(table, "unlogged", enabled ? true : undefined);
 
 /** Whether a table is unlogged (see `unlogged`). */
 export const isUnlogged = (table: Table.AnyTable): boolean =>

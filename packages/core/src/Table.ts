@@ -104,11 +104,11 @@ export type ColumnType<C> = C extends Expr<infer T, any> ? T : never;
 // Tables
 // ---------------------------------------------------------------------------
 
-export interface TableMeta<Name extends string, Cols, SqlName extends string = Name> {
+export interface TableMeta<TName extends string, Cols, TSqlName extends string = TName> {
   /** The name used to qualify columns: the table name, or its alias. */
-  readonly name: Name;
+  readonly name: TName;
   /** The table's real name in the database (the same for an alias). */
-  readonly sqlName: SqlName;
+  readonly sqlName: TSqlName;
   /** The Postgres schema the table lives in, if not the default one. */
   readonly namespace?: string;
   readonly columns: Cols;
@@ -146,8 +146,8 @@ export interface TableMeta<Name extends string, Cols, SqlName extends string = N
   readonly comment?: string;
 }
 
-export type Table<Name extends string, Cols, SqlName extends string = Name> = Cols & {
-  readonly [TableTypeId]: TableMeta<Name, Cols, SqlName>;
+export type Table<TName extends string, Cols, TSqlName extends string = TName> = Cols & {
+  readonly [TableTypeId]: TableMeta<TName, Cols, TSqlName>;
 };
 
 export interface AnyTable {
@@ -765,13 +765,13 @@ export const qualifiedName = (table: AnyTable): string => {
  */
 export const alias = <T extends AnyTable, const A extends string>(
   table: T,
-  alias: A,
+  aliasName: A,
 ): Table<A, RebindColumns<A, Columns<T>>, SqlName<T>> & DialectOf<T> => {
   const m = meta(table);
   const defs: Record<string, { schema: AnyCodec; config: ColumnConfig }> = {};
   for (const [key, col] of R.toEntries(m.columns))
     defs[key] = { schema: col.codec, config: col.config };
-  return build(alias, m.sqlName, defs, undefined, m.namespace) as any;
+  return build(aliasName, m.sqlName, defs, undefined, m.namespace) as any;
 };
 
 // ---------------------------------------------------------------------------
@@ -1114,8 +1114,8 @@ export const primaryKey = (table: AnyTable): AnyColumn | undefined => {
 };
 
 /** The columns of a relation derived from a query (a view or a subquery), typed by its row. */
-export type DerivedColumns<Name extends string, Row> = {
-  readonly [K in keyof Row]: Column<Name, Schema.Codec<Row[K], any, never, never>, true, false>;
+export type DerivedColumns<TName extends string, Row> = {
+  readonly [K in keyof Row]: Column<TName, Schema.Codec<Row[K], any, never, never>, true, false>;
 };
 
 const derivedConfig = (name: string): ColumnConfig => ({

@@ -77,8 +77,8 @@ const withOption = <T extends Table.AnyTable>(table: T, key: string, on: boolean
  */
 export const strict = <T extends Table.AnyTable>(
   table: T & Sqliteable<T>,
-  strict: boolean = true,
-): Of<T> => withOption(table, "strict", strict);
+  enabled: boolean = true,
+): Of<T> => withOption(table, "strict", enabled);
 
 /**
  * Declare a table `WITHOUT ROWID`: rows are stored in the primary key's
@@ -89,8 +89,8 @@ export const strict = <T extends Table.AnyTable>(
  */
 export const withoutRowid = <T extends Table.AnyTable>(
   table: T & Sqliteable<T>,
-  withoutRowid: boolean = true,
-): Of<T> => withOption(table, "withoutRowid", withoutRowid);
+  enabled: boolean = true,
+): Of<T> => withOption(table, "withoutRowid", enabled);
 
 /** Whether a table is `STRICT` (see `strict`). */
 export const isStrict = (table: Table.AnyTable): boolean =>

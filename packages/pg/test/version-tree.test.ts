@@ -133,9 +133,9 @@ describe("VersionTree", () => {
         const books = yield* db.select().from(views.leaves.book);
         expect(
           plain(
-            books.map(({ id, version, action, title, pages, slug }) => ({
-              id,
-              version,
+            books.map(({ id: bookId, version: ver, action, title, pages, slug }) => ({
+              id: bookId,
+              version: ver,
               action,
               title,
               pages,

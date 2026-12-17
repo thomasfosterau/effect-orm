@@ -123,12 +123,12 @@ describe("Postgres constraints", () => {
             onDelete: "restrict",
           }),
         ]);
-        const plain = Table.make("notes", notesColumns(), (t) => [
+        const plainNotes = Table.make("notes", notesColumns(), (t) => [
           Constraint.primaryKey({ columns: [t.id, t.version] }),
           Constraint.unique("notes_owner_slug_key").on(t.ownerId, t.slug),
         ]);
         const changed = yield* Catalog.verify(
-          Database.make("app", { revisions: restrict, notes: plain, owners }),
+          Database.make("app", { revisions: restrict, notes: plainNotes, owners }),
         );
         expect(changed.differences).toEqual([
           "unique notes(owner_id, slug): declared as is, but the database has nulls not distinct",

@@ -194,7 +194,7 @@ export const render = (
   changes: ReadonlyArray<Snapshot.Change>,
 ): { readonly statements: ReadonlyArray<string>; readonly recreated: ReadonlyArray<string> } => {
   const kinds = { ...defaultKinds(renderer.dialect), ...renderer.kinds };
-  const kind = (o: ObjectSnapshot): KindRenderer => {
+  const renderKind = (o: ObjectSnapshot): KindRenderer => {
     const k = kinds[o.kind];
     if (!k) return unsupported(`${renderer.dialect.name} has no ${o.kind} objects (${o.name})`);
     return k;
@@ -202,14 +202,14 @@ export const render = (
   const commentOn = (o: ObjectSnapshot, text: string | undefined) =>
     renderer.comment?.(o, text) ?? [];
   const create = (o: ObjectSnapshot) => [
-    ...(Snapshot.isTable(o) ? renderer.table.create(o) : kind(o).create(o)),
+    ...(Snapshot.isTable(o) ? renderer.table.create(o) : renderKind(o).create(o)),
     ...(o.comment !== undefined ? commentOn(o, o.comment) : []),
   ];
   const commentChange = (before: ObjectSnapshot, after: ObjectSnapshot) =>
     before.comment === after.comment ? [] : commentOn(after, after.comment);
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
   const drop = (o: ObjectSnapshot) =>
-    Snapshot.isTable(o) ? renderer.table.drop(o) : kind(o).drop(o);
+    Snapshot.isTable(o) ? renderer.table.drop(o) : renderKind(o).drop(o);
 
   const key = Snapshot.keyOf;
   const dependents = new Map<string, Array<ObjectSnapshot>>();
@@ -260,7 +260,7 @@ export const render = (
           inPlace.set(key(ch.after), commentChange(ch.before, ch.after));
           return;
         }
-        const replaced = kind(ch.after).replace?.(ch.before, ch.after);
+        const replaced = renderKind(ch.after).replace?.(ch.before, ch.after);
         const statements = replaced && [...replaced, ...commentChange(ch.before, ch.after)];
         if (statements) inPlace.set(key(ch.after), statements);
         else {

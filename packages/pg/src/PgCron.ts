@@ -232,7 +232,7 @@ export interface RunInfo {
 
 /** A job's latest runs, newest first. */
 export const runs = (
-  job: Job | string,
+  jobRef: Job | string,
   options: { readonly limit?: number } = {},
 ): Effect.Effect<ReadonlyArray<RunInfo>, SqlError, SqlClient.SqlClient> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
@@ -244,7 +244,7 @@ export const runs = (
       end_time: Date | string | null;
     }>`SELECT d.runid, d.status, d.return_message, d.start_time, d.end_time
       FROM cron.job_run_details d JOIN cron.job j ON j.jobid = d.jobid
-      WHERE j.jobname = ${P.isString(job) ? job : job.name}
+      WHERE j.jobname = ${P.isString(jobRef) ? jobRef : jobRef.name}
       ORDER BY d.runid DESC LIMIT ${options.limit ?? 20}`.pipe(
       Effect.map((rows) =>
         rows.map((r) => ({
@@ -261,13 +261,13 @@ export const runs = (
 /** Schedule a job now, outside migrations (`cron.schedule`). Returns its id. */
 export const schedule = (
   name: string,
-  schedule: Schedule,
+  cron: Schedule,
   command: string | Expr<unknown, string>,
 ): Effect.Effect<number, SqlError, SqlClient.SqlClient> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     sql<{
       id: number | string | bigint;
-    }>`SELECT cron.schedule(${name}, ${schedule}, ${commandSql(command)}) AS id`.pipe(
+    }>`SELECT cron.schedule(${name}, ${cron}, ${commandSql(command)}) AS id`.pipe(
       Effect.map((rows) => Number(Arr.getUnsafe(rows, 0).id)),
     ),
   );

@@ -304,20 +304,24 @@ export const reactivity = (h: Harness) => {
           expect(yield* Queue.take(results)).toEqual([{ n: 1 }]);
         }),
     );
-    test("a RETURNING write invalidates the returned rows' keys", (db, s) =>
+    test("a RETURNING write invalidates the returned rows' keys", (db, defs) =>
       Effect.gen(function* () {
         const counts = yield* listen("users", "users:1", "users:2");
         // The id is generated, so only the returned row names it.
-        yield* db.insert(s.users).values({ name: "Ada", email: "a@x" }).returning();
+        yield* db.insert(defs.users).values({ name: "Ada", email: "a@x" }).returning();
         expect(counts).toEqual({ users: 1, "users:1": 1, "users:2": 0 });
         // Without the whole row there is no id to go on: table only.
         yield* db
-          .insert(s.users)
+          .insert(defs.users)
           .values({ name: "Bob", email: "b@x" })
-          .returning({ n: s.users.name });
+          .returning({ n: defs.users.name });
         expect(counts).toEqual({ users: 2, "users:1": 1, "users:2": 0 });
         // An update by another column names the rows it returns.
-        yield* db.update(s.users).set({ bio: "hi" }).where(eq(s.users.name, "Bob")).returning();
+        yield* db
+          .update(defs.users)
+          .set({ bio: "hi" })
+          .where(eq(defs.users.name, "Bob"))
+          .returning();
         expect(counts).toEqual({ users: 3, "users:1": 1, "users:2": 1 });
       }));
   });

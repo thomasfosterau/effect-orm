@@ -332,13 +332,15 @@ describe("DrizzleKit.compare over what Postgres stores", () => {
     };
     const core = PgSchema.make("core");
     const mood = core.enum("mood", ["a", "b"]);
-    const users = core.table("users", { mood: Column.enumOf(mood).default("a") });
+    const coreUsers = core.table("users", { mood: Column.enumOf(mood).default("a") });
     const result = DrizzleKit.compare(
       declared(
         Database.make("app", {
           mood,
-          users,
-          byA: Index.make("users_a_idx", users, [users.mood], { where: eq(users.mood, "a") }),
+          users: coreUsers,
+          byA: Index.make("users_a_idx", coreUsers, [coreUsers.mood], {
+            where: eq(coreUsers.mood, "a"),
+          }),
           check: SchemaObject.raw("users_mood_set", {
             create: `ALTER TABLE core.users ADD CONSTRAINT users_mood_set CHECK (mood IS NOT NULL)`,
             drop: `ALTER TABLE core.users DROP CONSTRAINT users_mood_set`,

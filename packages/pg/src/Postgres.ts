@@ -369,9 +369,9 @@ export function arrayAgg(
   e: Expr<unknown, string>,
   options?: AggregateOrder<string>,
 ): Windowable<unknown, string> | FilterableAggregate<unknown, string> {
-  const call = raw("array_agg(", e.node, ...aggregateOrder(options), ")");
+  const callNode = raw("array_agg(", e.node, ...aggregateOrder(options), ")");
   const schema = nullable(Schema.Array(e.schema));
-  return options ? filterableAggregate(call, schema) : aggregate(call, schema);
+  return options ? filterableAggregate(callNode, schema) : aggregate(callNode, schema);
 }
 
 /** `bool_and(p)`: whether `p` holds on every row (NULLs skipped), or NULL over none. */
@@ -573,7 +573,7 @@ export const generateSeries = <const A extends string>(
 ): Derived<A, { readonly value: number }, never, "postgres"> => {
   // One type for every argument: generate_series has no mixed versions.
   const type = [start, stop, step ?? 1].every(Number.isSafeInteger) ? "bigint" : "numeric";
-  const call = raw(
+  const callNode = raw(
     "generate_series(",
     seriesNumber(start, type),
     ", ",
@@ -586,11 +586,11 @@ export const generateSeries = <const A extends string>(
     { value: SqlNumber },
     {
       sqlName: "",
-      source: variant({ postgres: raw(call, ` AS ${quoteId(alias)}("value")`) }),
+      source: variant({ postgres: raw(callNode, ` AS ${quoteId(alias)}("value")`) }),
     },
   );
   srfCalls.set(table, {
-    calls: [call],
+    calls: [callNode],
     columns: ["value"],
     fields: { value: SqlNumber },
     ordinality: false,
@@ -740,7 +740,7 @@ export const rowsFrom = <
     source: variant({
       postgres: raw(
         "ROWS FROM (",
-        ...calls.flatMap((call, i) => (i ? [", ", call] : [call])),
+        ...calls.flatMap((callNode, i) => (i ? [", ", callNode] : [callNode])),
         `)${ordinality ? " WITH ORDINALITY" : ""} AS ${quoteId(alias)}(${names})`,
       ),
     }),
@@ -919,10 +919,10 @@ export const at = <
   L extends string,
   const I extends Arg<number>,
 >(
-  array: Expr<A, L>,
+  arr: Expr<A, L>,
   index: I,
 ): Result<Option.Option<Element<A>>, L | ArgTables<I>> =>
-  make(raw("(", array.node, ")[", arg(index, SqlInt), "]"), nullable(elementCodec(array.schema)));
+  make(raw("(", arr.node, ")[", arg(index, SqlInt), "]"), nullable(elementCodec(arr.schema)));
 
 /**
  * `array[from:to]`: the elements from `from` to `to` (inclusive, from 1);
@@ -934,21 +934,21 @@ export const slice = <
   const F extends Arg<number> = never,
   const T extends Arg<number> = never,
 >(
-  array: Expr<A, L>,
+  arr: Expr<A, L>,
   from?: F,
   to?: T,
 ): Result<A, L | ArgTables<F> | ArgTables<T>> =>
   make(
     raw(
       "(",
-      array.node,
+      arr.node,
       ")[",
       ...(from === undefined ? [] : [arg(from, SqlInt)]),
       ":",
       ...(to === undefined ? [] : [arg(to, SqlInt)]),
       "]",
     ),
-    array.schema,
+    arr.schema,
   );
 
 /**
@@ -956,15 +956,15 @@ export const slice = <
  * default). NULL for an empty array, as Postgres has it.
  */
 export const arrayLength = <A extends OrNullable<ReadonlyArray<unknown>>, L extends string>(
-  array: Expr<A, L>,
+  arr: Expr<A, L>,
   dimension = 1,
 ): Result<Option.Option<number>, L> =>
-  make(call("array_length", [array.node, param(dimension, SqlInt)]), nullable(SqlInt));
+  make(call("array_length", [arr.node, param(dimension, SqlInt)]), nullable(SqlInt));
 
 /** `cardinality(array)`: how many elements it has in all, 0 when empty. */
 export const cardinality = <A extends OrNullable<ReadonlyArray<unknown>>, L extends string>(
-  array: Expr<A, L>,
-): Result<Nullable<A, number>, L> => make(call("cardinality", [array.node]), int(array));
+  arr: Expr<A, L>,
+): Result<Nullable<A, number>, L> => make(call("cardinality", [arr.node]), int(arr));
 
 /** `array_position(array, value)`: the first index of `value` (from 1), or NULL. */
 export const arrayPosition = <
@@ -972,13 +972,10 @@ export const arrayPosition = <
   L extends string,
   const V extends Arg<NoInfer<Element<A>>>,
 >(
-  array: Expr<A, L>,
+  arr: Expr<A, L>,
   value: V,
 ): Result<Option.Option<number>, L | ArgTables<V>> =>
-  make(
-    call("array_position", [array.node, arg(value, elementCodec(array.schema))]),
-    nullable(SqlInt),
-  );
+  make(call("array_position", [arr.node, arg(value, elementCodec(arr.schema))]), nullable(SqlInt));
 
 /** `array_append(array, value)`: `array` with `value` added at the end. */
 export const arrayAppend = <
@@ -986,12 +983,12 @@ export const arrayAppend = <
   L extends string,
   const V extends Arg<NoInfer<Element<A>>>,
 >(
-  array: Expr<A, L>,
+  arr: Expr<A, L>,
   value: V,
 ): Result<ReadonlyArray<Element<A>>, L | ArgTables<V>> =>
   make(
-    call("array_append", [array.node, arg(value, elementCodec(array.schema))]),
-    Schema.Array(elementCodec(array.schema)),
+    call("array_append", [arr.node, arg(value, elementCodec(arr.schema))]),
+    Schema.Array(elementCodec(arr.schema)),
     false,
   );
 
@@ -1002,11 +999,11 @@ export const arrayPrepend = <
   const V extends Arg<NoInfer<Element<A>>>,
 >(
   value: V,
-  array: Expr<A, L>,
+  arr: Expr<A, L>,
 ): Result<ReadonlyArray<Element<A>>, L | ArgTables<V>> =>
   make(
-    call("array_prepend", [arg(value, elementCodec(array.schema)), array.node]),
-    Schema.Array(elementCodec(array.schema)),
+    call("array_prepend", [arg(value, elementCodec(arr.schema)), arr.node]),
+    Schema.Array(elementCodec(arr.schema)),
     false,
   );
 
@@ -1028,27 +1025,27 @@ export const arrayRemove = <
   L extends string,
   const V extends Arg<NoInfer<Element<A>>>,
 >(
-  array: Expr<A, L>,
+  arr: Expr<A, L>,
   value: V,
 ): Result<A, L | ArgTables<V>> =>
-  make(call("array_remove", [array.node, arg(value, elementCodec(array.schema))]), array.schema);
+  make(call("array_remove", [arr.node, arg(value, elementCodec(arr.schema))]), arr.schema);
 
 /**
  * `array_to_string(array, separator, nullString)`: the elements joined
  * with `separator`; NULL elements are left out unless `nullString` is given.
  */
 export const arrayToString = <A extends OrNullable<ReadonlyArray<unknown>>, L extends string>(
-  array: Expr<A, L>,
+  arr: Expr<A, L>,
   separator: string,
   nullString?: string,
 ): Result<Nullable<A, string>, L> =>
   make(
     call("array_to_string", [
-      array.node,
+      arr.node,
       param(separator, Schema.String),
       ...(nullString === undefined ? [] : [param(nullString, Schema.String)]),
     ]),
-    text(array, separator, nullString),
+    text(arr, separator, nullString),
   );
 
 // ---------------------------------------------------------------------------
@@ -1253,14 +1250,14 @@ export const range = <
 ): Result<Range.Range<Range.ElementOf<T>>, ArgTables<Lo> | ArgTables<Hi>> => {
   const element = Range.elementCodec(type);
   const info = Range.infoOf(Range.rangeCodec(type))!;
-  const bound = (x: unknown): Node =>
+  const renderBound = (x: unknown): Node =>
     Option.isOption(x)
-      ? Option.match(x, { onNone: () => raw(`CAST(NULL AS ${info.element})`), onSome: bound })
+      ? Option.match(x, { onNone: () => raw(`CAST(NULL AS ${info.element})`), onSome: renderBound })
       : isExpr(x)
         ? x.node
         : raw("CAST(", param(x, element), ` AS ${info.element})`);
   return rangeValued(
-    call(type, [bound(lower), bound(upper), param(bounds, Schema.String)]),
+    call(type, [renderBound(lower), renderBound(upper), param(bounds, Schema.String)]),
     Range.rangeCodec(type),
   );
 };

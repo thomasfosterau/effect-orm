@@ -91,27 +91,27 @@ export const preview = <D extends Database.AnyDatabase>(
   options: PreviewOptions = {},
 ) =>
   Effect.gen(function* () {
-    const { roles, inherit, allowDestructive, admin, ...create } = options;
-    const info = yield* scoped(branch.database, { ...create, name: branch.name });
+    const { roles, inherit, allowDestructive, admin, ...createOptions } = options;
+    const info = yield* scoped(branch.database, { ...createOptions, name: branch.name });
     const ref = { database: branch.database, branch: branch.name };
     const { plan, credentials } = yield* Effect.acquireRelease(
       Effect.scoped(
         Effect.gen(function* () {
           const connection = Effect.succeed(yield* admin ?? Credentials.admin(ref));
-          const plan = yield* migrate(ref, declared, {
+          const migration = yield* migrate(ref, declared, {
             ...(allowDestructive !== undefined ? { allowDestructive } : {}),
             admin: connection,
           });
-          const credentials = yield* Credentials.create(ref, {
+          const creds = yield* Credentials.create(ref, {
             ...(roles !== undefined ? { roles } : {}),
             ...(inherit !== undefined ? { inherit } : {}),
             admin: connection,
           });
-          return { plan, credentials };
+          return { plan: migration, credentials: creds };
         }),
       ),
-      ({ credentials }) =>
-        Effect.ignore(Credentials.remove(ref, credentials, { successor: "postgres" })),
+      ({ credentials: creds }) =>
+        Effect.ignore(Credentials.remove(ref, creds, { successor: "postgres" })),
     );
     return { branch: info, plan, credentials };
   });

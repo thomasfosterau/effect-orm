@@ -97,8 +97,8 @@ export interface Entry {
 }
 
 /** One version, reconstructed: its entry, every level's columns, and the keyed level. */
-export interface Snapshot<State, Keyed> extends Entry {
-  readonly state: State;
+export interface Snapshot<StateT, Keyed> extends Entry {
+  readonly state: StateT;
   /** Each key the version carries, and its columns; `{}` for none. */
   readonly keyed: Keyed;
 }
@@ -205,10 +205,10 @@ export interface Precondition {
   readonly expectedVersion?: bigint;
 }
 
-export interface CreateInput<State, IE, VE, KL, ST> extends Actor<VE> {
+export interface CreateInput<StateT, IE, VE, KL, ST> extends Actor<VE> {
   /** The node's id; minted (`gen_random_uuid()`) when absent. */
   readonly id?: string;
-  readonly state: State;
+  readonly state: StateT;
   /** The keyed level at version 0; none when absent. */
   readonly keyed?: KL;
   /** The identity table's extras. */
@@ -217,9 +217,9 @@ export interface CreateInput<State, IE, VE, KL, ST> extends Actor<VE> {
   readonly stable?: ST;
 }
 
-export interface UpdateInput<Patch, VE, KP> extends Actor<VE>, Precondition {
+export interface UpdateInput<PatchT, VE, KP> extends Actor<VE>, Precondition {
   readonly id: string;
-  readonly patch: Patch;
+  readonly patch: PatchT;
   /** A per-key patch; absent, every key carries forward. */
   readonly keyed?: KP;
 }
@@ -247,9 +247,9 @@ export type ChainError = WriteError | SqlError;
 
 /** One leaf's operations. `I` is the client service's identifier. */
 export interface LeafChain<
-  State,
-  CreateState,
-  Patch,
+  StateT,
+  CreateStateT,
+  PatchT,
   IE,
   VE,
   KL,
@@ -264,7 +264,7 @@ export interface LeafChain<
    * Fails `NodeAlreadyExists` for an id a node already has.
    */
   readonly create: (
-    input: CreateInput<CreateState, IE, VE, KC, ST>,
+    input: CreateInput<CreateStateT, IE, VE, KC, ST>,
   ) => Effect.Effect<Write, ChainError | NodeAlreadyExists | VersionConflict, I>;
   /**
    * Append an `update` carrying the patch over the head. Fails `NodeNotFound`
@@ -272,11 +272,11 @@ export interface LeafChain<
    * `expectedVersion` is not the head.
    */
   readonly update: (
-    input: UpdateInput<Patch, VE, KP>,
+    input: UpdateInput<PatchT, VE, KP>,
   ) => Effect.Effect<Write, ChainError | NodeNotFound | StaleVersion | VersionConflict, I>;
   /** `update`, over a tombstone too: the explicit way back. */
   readonly restore: (
-    input: UpdateInput<Patch, VE, KP>,
+    input: UpdateInput<PatchT, VE, KP>,
   ) => Effect.Effect<Write, ChainError | NodeNotFound | StaleVersion | VersionConflict, I>;
   /**
    * Append a `delete` carrying every column forward. On a tombstone it
@@ -303,12 +303,12 @@ export interface LeafChain<
   /** The head entry, `Option.none()` for an id with no versions of this leaf. */
   readonly head: (id: string) => Effect.Effect<Option.Option<Entry>, ChainError, I>;
   /** The head version, reconstructed and read in one statement. */
-  readonly load: (id: string) => Effect.Effect<Option.Option<Snapshot<State, KL>>, ChainError, I>;
+  readonly load: (id: string) => Effect.Effect<Option.Option<Snapshot<StateT, KL>>, ChainError, I>;
   /** A version, reconstructed. Fails `VersionNotFound`. */
   readonly getVersion: (
     id: string,
     version: bigint,
-  ) => Effect.Effect<Snapshot<State, KL>, ChainError | VersionNotFound, I>;
+  ) => Effect.Effect<Snapshot<StateT, KL>, ChainError | VersionNotFound, I>;
   /** The chain, oldest first, at most `limit` entries (`MAX_HISTORY_LIMIT`). Fails `NodeNotFound`. */
   readonly history: (
     id: string,

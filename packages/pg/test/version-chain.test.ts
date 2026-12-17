@@ -63,8 +63,8 @@ describe("VersionChain", () => {
         const head = yield* chain.book.load(id);
         expect(
           plain(
-            Option.map(head, ({ version, action, state, keyed }) => ({
-              version,
+            Option.map(head, ({ version: ver, action, state, keyed }) => ({
+              version: ver,
               action,
               state,
               keyed,
@@ -106,7 +106,7 @@ describe("VersionChain", () => {
         });
 
         const history = yield* chain.book.history(id);
-        expect(history.map(({ version, action }) => [version, action])).toEqual([
+        expect(history.map(({ version: ver, action }) => [ver, action])).toEqual([
           [0n, "create"],
           [1n, "update"],
           [2n, "delete"],

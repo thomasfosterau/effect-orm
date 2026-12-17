@@ -108,9 +108,9 @@ export const variant = (variants: Readonly<Record<string, Node>>): VariantNode =
 });
 
 export const raw = (...parts: ReadonlyArray<string | Node>): RawNode => ({ _tag: "Raw", parts });
-export const fragment = (fragment: Statement.Fragment): FragmentNode => ({
+export const fragment = (frag: Statement.Fragment): FragmentNode => ({
   _tag: "Fragment",
-  fragment,
+  fragment: frag,
 });
 /**
  * A bound parameter. A plain value bound against a nullable codec is encoded

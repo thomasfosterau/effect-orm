@@ -404,8 +404,8 @@ const alterTable: Migration.TableRenderer["alter"] = (
       if (!P.isTagged(c, "DropConstraint") || !c.constraint.notValid) return [];
       const next = added.get(c.constraint.name);
       if (!next || next.notValid) return [];
-      const { notValid: _b, ...before } = c.constraint;
-      return JSON.stringify(before) === JSON.stringify(next) ? [c.constraint.name] : [];
+      const { notValid: _b, ...rest } = c.constraint;
+      return JSON.stringify(rest) === JSON.stringify(next) ? [c.constraint.name] : [];
     }),
   );
   const validates = (c: Snapshot.ConstraintSnapshot) => validated.has(c.name);

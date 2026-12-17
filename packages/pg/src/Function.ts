@@ -583,9 +583,9 @@ export const call = <A extends Args>(
   proc: Procedure<A>,
   ...args: {} extends CallArgs<A> ? [args?: CallArgs<A>] : [args: CallArgs<A>]
 ): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
-  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+  Effect.flatMap(SqlClient.SqlClient, (client) =>
     Effect.asVoid(
-      sql.unsafe(
+      client.unsafe(
         `CALL ${new Dialect.Compiler(Dialect.postgres, true).node(
           callNode(
             proc.name,
@@ -681,11 +681,11 @@ export type AnyTriggerContext = TriggerContext<Table.AnyTable, TriggerEvent, For
 /** What a trigger body returns: a row (`NEW`, `OLD`), or NULL to skip the row. */
 export type TriggerResult<T extends Table.AnyTable> = RowRef<T> | Option.Option<never> | void;
 
-const rowRef = (table: Table.AnyTable, name: "new" | "old", assignable: boolean) => {
+const rowRef = (target: Table.AnyTable, name: "new" | "old", assignable: boolean) => {
   const fields: Record<string | symbol, unknown> = {
-    [RowRefTypeId]: { table, node: Expr.identifier(name) },
+    [RowRefTypeId]: { table: target, node: Expr.identifier(name) },
   };
-  for (const col of R.values(Table.meta(table).columns)) {
+  for (const col of R.values(Table.meta(target).columns)) {
     const node = Expr.raw(Expr.identifier(name), ".", Expr.identifier(col.name));
     fields[col.key] = assignable ? makeVar(node, col.schema) : Expr.make(node, col.schema);
   }
@@ -696,12 +696,12 @@ const special = <T>(name: string) => Expr.make<T>(Expr.raw(name), Schema.String 
 
 /** @internal The context a trigger body gets. */
 export const triggerContext = (
-  table: Table.AnyTable,
+  target: Table.AnyTable,
   events: ReadonlyArray<TriggerEvent>,
   forEach: ForEach,
 ): AnyTriggerContext =>
   ({
-    table,
+    table: target,
     events,
     forEach,
     TG_OP: special("TG_OP"),
@@ -710,7 +710,7 @@ export const triggerContext = (
     TG_TABLE_SCHEMA: special("TG_TABLE_SCHEMA"),
     TG_NAME: special("TG_NAME"),
     ...(forEach === "ROW"
-      ? { NEW: rowRef(table, "new", true), OLD: rowRef(table, "old", false) }
+      ? { NEW: rowRef(target, "new", true), OLD: rowRef(target, "old", false) }
       : {}),
   }) as any;
 

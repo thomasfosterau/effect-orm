@@ -135,13 +135,13 @@ describe("SQLite constraints", () => {
             ),
           ],
         );
-        const app = Database.make("pets", { owners, pets });
-        const plan = yield* Migrator.apply(app);
+        const petsDb = Database.make("pets", { owners, pets });
+        const plan = yield* Migrator.apply(petsDb);
         expect(plan.statements.join("\n")).toContain(
           `CONSTRAINT "pets_name_key" UNIQUE ("name") ON CONFLICT REPLACE`,
         );
         expect(plan.statements.join("\n")).toContain("DEFERRABLE INITIALLY DEFERRED");
-        const db = yield* Client.make(app);
+        const db = yield* Client.make(petsDb);
         // The pet before its owner: checked at commit.
         yield* db.transaction(
           Effect.gen(function* () {
@@ -159,8 +159,8 @@ describe("SQLite constraints", () => {
   it.effect("refuses NULLS NOT DISTINCT", () =>
     run(
       Effect.gen(function* () {
-        const t = Table.make("t", { a: Column.integer().nullable() }, (t) => [
-          Constraint.unique().on(t.a).nullsNotDistinct(),
+        const t = Table.make("t", { a: Column.integer().nullable() }, (tb) => [
+          Constraint.unique().on(tb.a).nullsNotDistinct(),
         ]);
         const error = yield* Migrator.apply(Database.make("x", { t })).pipe(Effect.flip);
         expect(error._tag).toBe("UnsupportedChangeError");

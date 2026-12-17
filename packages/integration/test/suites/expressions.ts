@@ -220,12 +220,12 @@ export const expressions = (h: Harness) => {
 
     seeded("sumDistinct and avgDistinct", (db, s) =>
       Effect.gen(function* () {
-        const row = yield* db
+        const result = yield* db
           .select({ sum: sumDistinct(s.posts.authorId), avg: avgDistinct(s.posts.authorId) })
           .from(s.posts)
           .one();
-        expect(row.sum).toEqual(Option.some(6));
-        expect(Option.getOrThrow(row.avg)).toBeCloseTo(2, 5);
+        expect(result.sum).toEqual(Option.some(6));
+        expect(Option.getOrThrow(result.avg)).toBeCloseTo(2, 5);
       }),
     );
 

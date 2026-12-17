@@ -333,8 +333,9 @@ describe("sqlite-vec", () => {
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(app);
-        const sql = yield* SqlClient.SqlClient;
-        const rows = yield* sql.unsafe<{ v: string }>("select vec_version() as v").withoutTransform;
+        const client = yield* SqlClient.SqlClient;
+        const rows = yield* client.unsafe<{ v: string }>("select vec_version() as v")
+          .withoutTransform;
         expect(Arr.getUnsafe(rows, 0).v).toMatch(/^v0\./);
       }),
     ),

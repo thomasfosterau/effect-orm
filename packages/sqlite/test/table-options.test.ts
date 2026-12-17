@@ -19,7 +19,7 @@ const tags = (options: { strict?: boolean; withoutRowid?: boolean }) => {
       featured: Column.boolean().default(false),
       weight: Column.numeric().nullable(),
     },
-    (t) => [Constraint.primaryKey({ columns: [t.name, t.kind] })],
+    (tb) => [Constraint.primaryKey({ columns: [tb.name, tb.kind] })],
   );
   return Table.withoutRowid(
     Table.strict(t, options.strict ?? false),

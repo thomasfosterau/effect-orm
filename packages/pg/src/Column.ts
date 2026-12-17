@@ -398,10 +398,10 @@ const BigDecimalFromNumeric: Schema.Codec<BigDecimal.BigDecimal, string | number
     Schema.decodeTo(
       Schema.BigDecimal,
       SchemaTransformation.transformEffect({
-        decode: (text) =>
-          Option.match(BigDecimal.fromString(text), {
+        decode: (str) =>
+          Option.match(BigDecimal.fromString(str), {
             onNone: () =>
-              Effect.fail(new SchemaIssue.InvalidValue({ message: "Expected a numeric" }, text)),
+              Effect.fail(new SchemaIssue.InvalidValue({ message: "Expected a numeric" }, str)),
             onSome: Effect.succeed,
           }),
         encode: (value) => Effect.succeed(BigDecimal.format(value)),
@@ -459,11 +459,11 @@ export function numeric(
 // bytea, tsvector
 // ---------------------------------------------------------------------------
 
-const hexBytes = (text: string): Option.Option<Uint8Array> => {
-  if (!/^\\x([0-9a-fA-F]{2})*$/.test(text)) return Option.none();
-  const out = new Uint8Array((text.length - 2) / 2);
+const hexBytes = (str: string): Option.Option<Uint8Array> => {
+  if (!/^\\x([0-9a-fA-F]{2})*$/.test(str)) return Option.none();
+  const out = new Uint8Array((str.length - 2) / 2);
   for (let i = 0; i < out.length; i++)
-    out[i] = Number.parseInt(text.slice(2 + i * 2, 4 + i * 2), 16);
+    out[i] = Number.parseInt(str.slice(2 + i * 2, 4 + i * 2), 16);
   return Option.some(out);
 };
 
@@ -566,8 +566,8 @@ export const citext = (): ColumnBuilder<
   Dialect.With<Requirement.With<typeof Schema.String, "citext">, "postgres">
 > => Extensions.citext.type("citext", Schema.String);
 
-const unquote = (text: string) => text.replace(/\\(.)/g, "$1");
-const quote = (text: string) => `"${text.replace(/["\\]/g, "\\$&")}"`;
+const unquote = (str: string) => str.replace(/\\(.)/g, "$1");
+const quote = (str: string) => `"${str.replace(/["\\]/g, "\\$&")}"`;
 const hstorePair = /"((?:[^"\\]|\\.)*)"\s*=>\s*(?:NULL|"((?:[^"\\]|\\.)*)")/g;
 
 /** `hstore`'s text form, `"a"=>"1", "b"=>NULL`. */
@@ -578,9 +578,9 @@ const HstoreFromText: Schema.Codec<
   Schema.decodeTo(
     Schema.Record(Schema.String, Schema.Option(Schema.String)),
     SchemaTransformation.transform({
-      decode: (text) =>
+      decode: (str) =>
         R.fromEntries(
-          [...text.matchAll(hstorePair)].map((m) => [
+          [...str.matchAll(hstorePair)].map((m) => [
             unquote(m[1]!),
             Option.map(Option.fromUndefinedOr(m[2]), unquote),
           ]),

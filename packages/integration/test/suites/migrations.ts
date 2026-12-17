@@ -596,8 +596,8 @@ export const migrations = (h: Harness) => {
         const migration = (name: string) =>
           Effect.gen(function* () {
             ran.push(name);
-            const sql = yield* SqlClient.SqlClient;
-            yield* sql.unsafe(`UPDATE books SET pages = 0 WHERE pages IS NULL`);
+            const client = yield* SqlClient.SqlClient;
+            yield* client.unsafe(`UPDATE books SET pages = 0 WHERE pages IS NULL`);
           });
         yield* m.apply(v1);
         yield* seedV1;

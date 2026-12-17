@@ -689,10 +689,10 @@ export const composeStorage = (storage: AnyCodec, field: AnyCodec): AnyCodec =>
   storage.pipe(Schema.decodeTo(field as Schema.Codec<unknown, unknown>));
 
 const literalKind = (ast: SchemaAST.AST): "string" | "number" | "boolean" | undefined => {
-  const literals = SchemaAST.isLiteral(ast) ? [ast] : SchemaAST.isUnion(ast) ? ast.types : [];
-  if (Arr.isReadonlyArrayEmpty(literals) || !literals.every((t) => SchemaAST.isLiteral(t)))
+  const members = SchemaAST.isLiteral(ast) ? [ast] : SchemaAST.isUnion(ast) ? ast.types : [];
+  if (Arr.isReadonlyArrayEmpty(members) || !members.every((t) => SchemaAST.isLiteral(t)))
     return undefined;
-  const kinds = new Set(literals.map((t) => typeof t.literal));
+  const kinds = new Set(members.map((t) => typeof t.literal));
   if (kinds.size !== 1) return undefined;
   const [kind] = kinds;
   return kind === "string" || kind === "number" || kind === "boolean" ? kind : undefined;

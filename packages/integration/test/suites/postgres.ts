@@ -256,10 +256,10 @@ END`,
         // One transaction, so the setting applies to the connection the queries use.
         const row = yield* db.transaction(
           Effect.gen(function* () {
-            const sql = yield* SqlClient.SqlClient;
-            yield* sql.unsafe(`SET LOCAL TIME ZONE 'Australia/Sydney'`);
+            const client = yield* SqlClient.SqlClient;
+            yield* client.unsafe(`SET LOCAL TIME ZONE 'Australia/Sydney'`);
             yield* db.insert(tickets).values({ code: "Z-1", reporter: "a@x.io", createdAt: at });
-            const zone = yield* sql.unsafe<{ tz: string }>(
+            const zone = yield* client.unsafe<{ tz: string }>(
               `SELECT current_setting('TimeZone') AS tz`,
             );
             expect(Arr.getUnsafe(zone, 0).tz).toBe("Australia/Sydney");

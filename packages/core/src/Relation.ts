@@ -84,15 +84,15 @@ export type Cardinality = "one" | "optional" | "many";
  * of each related row, nested relations included.
  */
 export interface Relation<
-  out Source extends Table.AnyTable,
+  out SourceTable extends Table.AnyTable,
   out Target extends Table.AnyTable,
-  out Row,
+  out RowType,
   out Card extends Cardinality,
 > {
   readonly [TypeId]: {
-    readonly _Source: Source;
+    readonly _Source: SourceTable;
     readonly _Target: Target;
-    readonly _Row: Row;
+    readonly _Row: RowType;
     readonly _Card: Card;
   };
   readonly cardinality: Card;
@@ -121,7 +121,9 @@ export interface Relation<
    *
    *     Relation.many(posts.authorId).with({ comments: Relation.many(comments.postId) })
    */
-  with<const S extends Spec>(spec: S): Relation<Source, Target, Simplify<Row & Loaded<S>>, Card>;
+  with<const S extends Spec>(
+    spec: S,
+  ): Relation<SourceTable, Target, Simplify<RowType & Loaded<S>>, Card>;
 }
 
 export type AnyRelation = Relation<any, any, any, Cardinality>;
@@ -131,12 +133,12 @@ export type Spec = { readonly [name: string]: AnyRelation };
 
 /** What a relation adds to each parent row. */
 export type Value<R> =
-  R extends Relation<any, any, infer Row, infer Card>
+  R extends Relation<any, any, infer RowType, infer Card>
     ? Card extends "many"
-      ? ReadonlyArray<Row>
+      ? ReadonlyArray<RowType>
       : Card extends "optional"
-        ? Option.Option<Row>
-        : Row
+        ? Option.Option<RowType>
+        : RowType
     : never;
 
 /** What a spec adds to each parent row. */
@@ -396,11 +398,11 @@ const unbounded = { concurrency: "unbounded" } as const;
  * once and reused keeps its resolvers; one built inline gets fresh ones.
  */
 const resolvers = new WeakMap<AnyRelation, WeakMap<object, unknown>>();
-const cached = <A>(relation: AnyRelation, db: object, make: () => A): A => {
+const cached = <A>(relation: AnyRelation, db: object, build: () => A): A => {
   let byDb = resolvers.get(relation);
   if (byDb === undefined) resolvers.set(relation, (byDb = new WeakMap()));
   let found = byDb.get(db) as A | undefined;
-  if (found === undefined) byDb.set(db, (found = make()));
+  if (found === undefined) byDb.set(db, (found = build()));
   return found;
 };
 

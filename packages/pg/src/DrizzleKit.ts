@@ -481,10 +481,10 @@ const columnFact = (
   type: string,
   notNull: boolean,
   def: string | undefined,
-  identity: false | "byDefault" | "always",
+  identityKind: false | "byDefault" | "always",
   generated?: string,
 ) =>
-  `${normalizeType(type)}${notNull ? " not null" : ""}${def === undefined ? "" : ` default ${normalizeDefault(def)}`}${identity === "always" ? " identity always" : identity ? " identity" : ""}${generated ? ` generated ${generated}` : ""}`;
+  `${normalizeType(type)}${notNull ? " not null" : ""}${def === undefined ? "" : ` default ${normalizeDefault(def)}`}${identityKind === "always" ? " identity always" : identityKind ? " identity" : ""}${generated ? ` generated ${generated}` : ""}`;
 
 const cols = (names: ReadonlyArray<unknown>) => `(${names.join(", ")})`;
 
@@ -688,7 +688,7 @@ const stateFacts = (state: State, unchecked: Array<string>): Facts => {
   for (const c of of("columns")) {
     const table = tableOf(c);
     const type = `${c.typeSchema === null || c.typeSchema === undefined ? "" : qualified(c.typeSchema, "")}${String(c.type)}${"[]".repeat(Number(c.dimensions ?? 0))}`;
-    const identity = !isRecord(c.identity)
+    const identityKind = !isRecord(c.identity)
       ? false
       : (c.identity as { type?: string }).type === "always"
         ? "always"
@@ -700,7 +700,7 @@ const stateFacts = (state: State, unchecked: Array<string>): Facts => {
       .get(table)
       ?.set(
         c.name as string,
-        columnFact(type, c.notNull === true, def, identity, generated?.type ?? undefined),
+        columnFact(type, c.notNull === true, def, identityKind, generated?.type ?? undefined),
       );
   }
   for (const pk of of("pks")) {

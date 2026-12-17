@@ -286,24 +286,27 @@ const stepAst = (ast: AST.AST, key: Key, path: ReadonlyArray<Key>): Located => {
     }),
     Match.tag("Union", (x) => {
       const found: Array<AST.AST> = [];
-      let nullable = false;
+      let canBeNull = false;
       for (const member of x.types) {
         const m = structural(member);
         if (AST.isNull(m) || AST.isUndefined(m)) {
-          nullable = true;
+          canBeNull = true;
           continue;
         }
         try {
           const r = stepAst(member, key, path);
           found.push(r.ast);
-          nullable ||= r.nullable;
+          canBeNull ||= r.nullable;
         } catch (e) {
           if (!(e instanceof PathError)) throw e;
-          nullable = true;
+          canBeNull = true;
         }
       }
       if (Arr.isReadonlyArrayEmpty(found)) return fail();
-      return { ast: found.length === 1 ? Arr.getUnsafe(found, 0) : new AST.Union(found), nullable };
+      return {
+        ast: found.length === 1 ? Arr.getUnsafe(found, 0) : new AST.Union(found),
+        nullable: canBeNull,
+      };
     }),
     Match.tag("Unknown", "Any", (x) => {
       return { ast: x, nullable: true };
@@ -316,13 +319,13 @@ const stepAst = (ast: AST.AST, key: Key, path: ReadonlyArray<Key>): Located => {
 
 const locate = (info: JsonInfo, path: ReadonlyArray<Key>): Located => {
   let ast: AST.AST = info.schema.ast;
-  let nullable = info.nullable;
+  let canBeNull = info.nullable;
   for (const key of path) {
     const r = stepAst(ast, key, path);
     ast = r.ast;
-    nullable ||= r.nullable;
+    canBeNull ||= r.nullable;
   }
-  return { ast, nullable };
+  return { ast, nullable: canBeNull };
 };
 
 const schemaOf = (ast: AST.AST): AnyCodec => Schema.make(ast) as unknown as AnyCodec;
@@ -414,14 +417,14 @@ export const make = <T, Tables extends string = never, K extends Kind = Kind>(
   node: Node,
   kind: K,
   schema: AnyCodec,
-  nullable: boolean,
+  canBeNull: boolean,
   propagatesNull = true,
 ): JsonExpr<T, Tables, K> => {
-  const json: JsonInfo = { kind, schema, nullable };
+  const json: JsonInfo = { kind, schema, nullable: canBeNull };
   return {
     [ExprTypeId]: phantom,
     node,
-    schema: jsonText(schema, nullable),
+    schema: jsonText(schema, canBeNull),
     propagatesNull,
     selectNode: variant({ postgres: raw("(", node, ")::text"), sqlite: node }),
     bind: (value) => bindJson(kind, value, schema),
@@ -635,11 +638,11 @@ export const arrayLength = <J extends JsonInput, const P extends ArrayPath<ExprT
 export const set = <J extends JsonInput, const P extends Path<ExprType<J>>>(
   json: J,
   path: P,
-  value: Get<Present<ExprType<J>>, P>,
+  val: Get<Present<ExprType<J>>, P>,
 ): JsonExpr<ExprType<J>, ExprTables<J>, KindOf<J>> => {
   const i = info(json);
   const at = locate(i, path);
-  const v = jsonParam("jsonb", value, schemaOf(at.ast));
+  const v = jsonParam("jsonb", val, schemaOf(at.ast));
   const node = variant({
     postgres: fromJsonb(
       i.kind,
@@ -761,9 +764,9 @@ export const array = <const E extends ReadonlyArray<AnyExpr>>(
 /** A typed JSON literal, encoded with `schema`. */
 export const literal = <S extends AnyCodec>(
   schema: S,
-  value: S["Type"],
+  val: S["Type"],
 ): JsonExpr<S["Type"], never, "jsonb"> =>
-  make(jsonParam("jsonb", value, schema), "jsonb", schema, false);
+  make(jsonParam("jsonb", val, schema), "jsonb", schema, false);
 
 // ---------------------------------------------------------------------------
 // Aggregates
@@ -821,7 +824,7 @@ export const objectAgg = <
   Tables extends string = never,
 >(
   key: K,
-  value: V,
+  val: V,
   options?: AggOptions<Tables>,
 ): JsonAggregate<
   { readonly [k: string]: ExprType<V> },
@@ -834,18 +837,18 @@ export const objectAgg = <
       "coalesce(jsonb_object_agg(",
       key.node,
       ", ",
-      value.node,
+      val.node,
       order,
       ")",
       filter,
       ", '{}'::jsonb)",
     ),
-    sqlite: raw("json_group_object(", key.node, ", ", jsonArg(value), order, ")", filter),
+    sqlite: raw("json_group_object(", key.node, ", ", jsonArg(val), order, ")", filter),
   });
   return make(
     node,
     "jsonb",
-    Schema.Record(Schema.String, elementSchema(value)) as unknown as AnyCodec,
+    Schema.Record(Schema.String, elementSchema(val)) as unknown as AnyCodec,
     false,
     false,
   ) as any;
@@ -917,7 +920,7 @@ export const elements = <
   const el = locate({ ...i, nullable: false }, [0]);
   const sub = schemaOf(el.ast);
   const elNullable = structural(el.ast)._tag === "Null";
-  const value = make(
+  const val = make(
     variant({ postgres: columnOf(alias, "value"), sqlite: sqliteEachValue(json.node, alias) }),
     i.kind,
     sub,
@@ -940,7 +943,7 @@ export const elements = <
     ),
     sqlite: raw("json_each(", json.node, `) AS ${quoteId(alias)}`),
   });
-  return sourceTable(alias, { value, index }, source);
+  return sourceTable(alias, { value: val, index }, source);
 };
 
 /**
@@ -969,7 +972,7 @@ export const entries = <J extends JsonInput, const A extends string>(
     ];
     valueAst = types.length === 1 ? Arr.getUnsafe(types, 0) : new AST.Union(types);
   } else valueAst = AST.unknown;
-  const value = make(
+  const val = make(
     variant({ postgres: columnOf(alias, "value"), sqlite: sqliteEachValue(json.node, alias) }),
     i.kind,
     schemaOf(valueAst),
@@ -985,7 +988,7 @@ export const entries = <J extends JsonInput, const A extends string>(
     postgres: raw(`${fn(i.kind, "each")}(`, json.node, `) AS ${quoteId(alias)}("key", "value")`),
     sqlite: raw("json_each(", json.node, `) AS ${quoteId(alias)}`),
   });
-  return sourceTable(alias, { key, value }, source);
+  return sourceTable(alias, { key, value: val }, source);
 };
 
 /** @internal */

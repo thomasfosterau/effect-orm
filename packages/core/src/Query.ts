@@ -279,15 +279,15 @@ export interface TableNotInQuery<out Name extends string> {
  * provide them; a query run on its own cannot.
  */
 /** A selection's tables that the query lacks. Window functions are allowed in a selection. */
-type FreeTables<Sel, Sources extends string, Outer extends string> = Exclude<
+type FreeTables<Sel, InQuery extends string, Outer extends string> = Exclude<
   (Sel extends Selection ? SelectionTables<Sel> : never) | Outer,
-  Sources | WindowMarker
+  InQuery | WindowMarker
 >;
-type Requirements<Sel, Sources extends string, Outer extends string = never> = [
-  FreeTables<Sel, Sources, Outer>,
+type Requirements<Sel, InQuery extends string, Outer extends string = never> = [
+  FreeTables<Sel, InQuery, Outer>,
 ] extends [never]
   ? never
-  : TableNotInQuery<FreeTables<Sel, Sources, Outer>>;
+  : TableNotInQuery<FreeTables<Sel, InQuery, Outer>>;
 
 // ---------------------------------------------------------------------------
 // Selection plans: aliasing, row reshaping and decoding
@@ -399,13 +399,13 @@ const buildPlan = (
           return { key: c.key, alias };
         });
         const isNullable = nullable.has(m.name);
-        shapers.push((raw, out) => {
-          if (isNullable && cols.every((c) => raw[c.alias] === null)) {
+        shapers.push((record, out) => {
+          if (isNullable && cols.every((c) => record[c.alias] === null)) {
             out[key] = null;
             return;
           }
           const obj: Record<string, unknown> = {};
-          for (const c of cols) obj[c.key] = raw[c.alias];
+          for (const c of cols) obj[c.key] = record[c.alias];
           out[key] = obj;
         });
         const s = Table.selectSchema(field);
@@ -413,15 +413,15 @@ const buildPlan = (
       } else if (isNested(field)) {
         // Always an object: its fields are nullable as they would be at the top.
         const inner = level(field, [...path, key]);
-        shapers.push((raw, out) => {
-          out[key] = inner.shape(raw);
+        shapers.push((record, out) => {
+          out[key] = inner.shape(record);
         });
         schemaFields[key] = Schema.Struct(inner.schema);
       } else {
         const alias = aliasFor ? aliasFor([...path, key]) : nextAlias();
         fields.push({ alias, node: field.selectNode ?? field.node });
-        shapers.push((raw, out) => {
-          out[key] = raw[alias];
+        shapers.push((record, out) => {
+          out[key] = record[alias];
         });
         const isNullable =
           field.propagatesNull && [...tablesOf(field.node)].some((t) => nullable.has(t));
@@ -429,9 +429,9 @@ const buildPlan = (
       }
     }
     return {
-      shape: (raw) => {
+      shape: (record) => {
         const out: Record<string, unknown> = {};
-        for (const shape of shapers) shape(raw, out);
+        for (const shape of shapers) shape(record, out);
         return out;
       },
       schema: schemaFields,
@@ -534,8 +534,8 @@ const valueNodes = (values: Record<string, unknown>): Array<Node> =>
  * The rows a write returns. `D` is the dialects of the written table, which a
  * data-modifying CTE made from it (`.as(name)`) carries.
  */
-export class ReturningQuery<Row, D extends string = never> extends Effectable.Class<
-  ReadonlyArray<Row>,
+export class ReturningQuery<RowType, D extends string = never> extends Effectable.Class<
+  ReadonlyArray<RowType>,
   WriteError,
   never
 > {
@@ -570,11 +570,11 @@ export class ReturningQuery<Row, D extends string = never> extends Effectable.Cl
    */
   as<const A extends string>(
     this: "postgres" extends D
-      ? ReturningQuery<Row, D>
+      ? ReturningQuery<RowType, D>
       : { readonly "Data-modifying CTEs are Postgres only": never },
     alias: A,
-  ): Derived<A, Row, never, D> {
-    const self = this as ReturningQuery<Row, D>;
+  ): Derived<A, RowType, never, D> {
+    const self = this as ReturningQuery<RowType, D>;
     const plan = self.makePlan(([key]) => key!);
     const body: SubqueryNode = {
       _tag: "Subquery",
@@ -604,7 +604,7 @@ export class ReturningQuery<Row, D extends string = never> extends Effectable.Cl
       sources: this.sources,
     };
   }
-  asEffect(): Effect.Effect<ReadonlyArray<Row>, WriteError, never> {
+  asEffect(): Effect.Effect<ReadonlyArray<RowType>, WriteError, never> {
     const plan = this.makePlan();
     return Effect.tap(
       executeDecoded(
@@ -631,12 +631,12 @@ export class ReturningQuery<Row, D extends string = never> extends Effectable.Cl
     return toFragment(this.compileWith_(this.makePlan(namedAliases))(this.conn.dialect));
   }
   /** @internal One statement of `db.batch`. */
-  [BatchStepId](): BatchStep<ReadonlyArray<Row>> {
+  [BatchStepId](): BatchStep<ReadonlyArray<RowType>> {
     const plan = this.makePlan();
     return definedKeys({
       conn: this.conn,
       compiled: this.compileWith_(plan)(this.conn.dialect),
-      decode: plan.decode as BatchStep<ReadonlyArray<Row>>["decode"],
+      decode: plan.decode as BatchStep<ReadonlyArray<RowType>>["decode"],
       keys: this.keys as BatchStep<unknown>["keys"],
       table: this.table,
       writes: P.isTagged(this.access, "write") ? this.access.table : undefined,
@@ -1048,12 +1048,12 @@ type NotInDatabaseError<N extends string> = `Table "${N}" is not part of this qu
 type MissingSourceError<N extends string> =
   `This source reads table "${N}": join it before this source.`;
 /** A table-valued source (e.g. `Json.elements`) reads tables that must already be in the query. */
-type SourceDeps<T, Sources extends string> = T extends {
+type SourceDeps<T, InQuery extends string> = T extends {
   readonly [Json.SourceDepsTypeId]: (_: never) => infer D extends string;
 }
-  ? [Exclude<D, Sources>] extends [never]
+  ? [Exclude<D, InQuery>] extends [never]
     ? T
-    : MissingSourceError<Exclude<D, Sources>>
+    : MissingSourceError<Exclude<D, InQuery>>
   : T;
 export const LateralTypeId: unique symbol = Symbol.for("effect-orm/Lateral");
 export type LateralTypeId = typeof LateralTypeId;
@@ -1065,10 +1065,10 @@ export type LateralTypeId = typeof LateralTypeId;
  */
 export type Derived<
   A extends string,
-  Row,
+  RowType,
   Deps extends string = never,
   D extends string = never,
-> = Table.Table<A, Table.DerivedColumns<A, Row>, never> & {
+> = Table.Table<A, Table.DerivedColumns<A, RowType>, never> & {
   readonly [LateralTypeId]: (_: never) => Deps;
   /** The dialects of the subquery's tables (see `Table.Dialects`). */
   readonly [Table.DialectTypeId]: (_: never) => D;
@@ -1114,32 +1114,32 @@ type LateralDeps<T> = T extends { readonly [LateralTypeId]: (_: never) => infer 
 type NeedsLateralError =
   "This subquery is correlated: join it with innerJoinLateral, leftJoinLateral or crossJoinLateral.";
 
-type JoinTarget<T extends Table.AnyTable, Sources extends string, DB extends string> = [
+type JoinTarget<T extends Table.AnyTable, InQuery extends string, DB extends string> = [
   LateralDeps<T>,
 ] extends [never]
-  ? JoinTable<T, Sources, DB>
+  ? JoinTable<T, InQuery, DB>
   : NeedsLateralError;
-type JoinTable<T extends Table.AnyTable, Sources extends string, DB extends string> =
+type JoinTable<T extends Table.AnyTable, InQuery extends string, DB extends string> =
   Table.SqlName<T> extends DB
-    ? Table.Name<T> extends Sources
+    ? Table.Name<T> extends InQuery
       ? DuplicateTableError<Table.Name<T>>
-      : SourceDeps<T, Sources>
+      : SourceDeps<T, InQuery>
     : NotInDatabaseError<Table.SqlName<T>>;
 
 /** A LATERAL join target: a subquery (or table-valued function) that may read the tables before it. */
-type LateralTarget<T extends Table.AnyTable, Sources extends string> = [
+type LateralTarget<T extends Table.AnyTable, InQuery extends string> = [
   DialectTypes.PostgresOnly,
-] extends [Sources]
-  ? LateralSubquery<T, Sources>
+] extends [InQuery]
+  ? LateralSubquery<T, InQuery>
   : "LATERAL joins are Postgres only";
-type LateralSubquery<T extends Table.AnyTable, Sources extends string> = [
+type LateralSubquery<T extends Table.AnyTable, InQuery extends string> = [
   Table.SqlName<T>,
 ] extends [never]
-  ? Table.Name<T> extends Sources
+  ? Table.Name<T> extends InQuery
     ? DuplicateTableError<Table.Name<T>>
-    : [Exclude<LateralDeps<T>, Sources>] extends [never]
-      ? SourceDeps<T, Sources>
-      : MissingSourceError<Exclude<LateralDeps<T>, Sources>>
+    : [Exclude<LateralDeps<T>, InQuery>] extends [never]
+      ? SourceDeps<T, InQuery>
+      : MissingSourceError<Exclude<LateralDeps<T>, InQuery>>
   : "A LATERAL join takes a subquery: query.as(alias).";
 
 type SelectSetOperations<
@@ -1840,9 +1840,9 @@ type OperandDialects<Q> =
 type OperandOuter<Q> = Q extends Subquery<any, infer O> ? O : never;
 
 /** Fails to type check unless `Other` has the same fields as `Row`, each assignable to `Row`'s. */
-export type SameShape<Row, Other> = [keyof Row] extends [keyof Other]
-  ? [keyof Other] extends [keyof Row]
-    ? [Other] extends [Row]
+export type SameShape<RowType, Other> = [keyof RowType] extends [keyof Other]
+  ? [keyof Other] extends [keyof RowType]
+    ? [Other] extends [RowType]
       ? unknown
       : "Both queries must select the same fields: a field's type differs"
     : "Both queries must select the same fields"
@@ -1976,36 +1976,36 @@ const combine = (left: Operand, op: SetOperator, right: AnySetOperand): Compound
  * Methods shared by selects and compound queries. Each combines this query
  * with `other`, which must select the same fields (types may only narrow).
  */
-interface SetOperations<Row, Outer extends string, A extends string = AnyMarker> {
+interface SetOperations<RowType, Outer extends string, A extends string = AnyMarker> {
   /** `UNION`: rows of either query, without duplicates. */
   readonly union: <Q extends AnySetOperand>(
-    other: Q & SameShape<Row, OperandRow<Q>>,
-  ) => CompoundQuery<Row, Outer | OperandOuter<Q>, Extract<A, OperandAllowed<Q>>>;
+    other: Q & SameShape<RowType, OperandRow<Q>>,
+  ) => CompoundQuery<RowType, Outer | OperandOuter<Q>, Extract<A, OperandAllowed<Q>>>;
   /** `UNION ALL`: rows of either query, duplicates kept. */
   readonly unionAll: <Q extends AnySetOperand>(
-    other: Q & SameShape<Row, OperandRow<Q>>,
-  ) => CompoundQuery<Row, Outer | OperandOuter<Q>, Extract<A, OperandAllowed<Q>>>;
+    other: Q & SameShape<RowType, OperandRow<Q>>,
+  ) => CompoundQuery<RowType, Outer | OperandOuter<Q>, Extract<A, OperandAllowed<Q>>>;
   /** `INTERSECT`: rows in both. */
   readonly intersect: <Q extends AnySetOperand>(
-    other: Q & SameShape<Row, OperandRow<Q>>,
-  ) => CompoundQuery<Row, Outer | OperandOuter<Q>, Extract<A, OperandAllowed<Q>>>;
+    other: Q & SameShape<RowType, OperandRow<Q>>,
+  ) => CompoundQuery<RowType, Outer | OperandOuter<Q>, Extract<A, OperandAllowed<Q>>>;
   /** `INTERSECT ALL` (Postgres). */
   readonly intersectAll: <Q extends AnySetOperand>(
-    other: Q & SameShape<Row, OperandRow<Q>>,
+    other: Q & SameShape<RowType, OperandRow<Q>>,
   ) => CompoundQuery<
-    Row,
+    RowType,
     Outer | OperandOuter<Q> | PostgresOnlyClause<Extract<A, OperandAllowed<Q>>>,
     Extract<A, OperandAllowed<Q>>
   >;
   /** `EXCEPT`: rows of this query that `other` does not return. */
   readonly except: <Q extends AnySetOperand>(
-    other: Q & SameShape<Row, OperandRow<Q>>,
-  ) => CompoundQuery<Row, Outer | OperandOuter<Q>, Extract<A, OperandAllowed<Q>>>;
+    other: Q & SameShape<RowType, OperandRow<Q>>,
+  ) => CompoundQuery<RowType, Outer | OperandOuter<Q>, Extract<A, OperandAllowed<Q>>>;
   /** `EXCEPT ALL` (Postgres). */
   readonly exceptAll: <Q extends AnySetOperand>(
-    other: Q & SameShape<Row, OperandRow<Q>>,
+    other: Q & SameShape<RowType, OperandRow<Q>>,
   ) => CompoundQuery<
-    Row,
+    RowType,
     Outer | OperandOuter<Q> | PostgresOnlyClause<Extract<A, OperandAllowed<Q>>>,
     Extract<A, OperandAllowed<Q>>
   >;
@@ -2130,7 +2130,7 @@ export type CyclePath = unknown;
 
 /** Options of `Query.recursive`. */
 export type RecursiveOptions<
-  Row,
+  RowType,
   D extends string,
   Seq extends string,
   Mark extends string,
@@ -2148,8 +2148,8 @@ export type RecursiveOptions<
          */
         readonly search?: {
           readonly first: "depth" | "breadth";
-          readonly by: ReadonlyArray<keyof Row & string>;
-          readonly set: Seq & Fresh<Seq, Row>;
+          readonly by: ReadonlyArray<keyof RowType & string>;
+          readonly set: Seq & Fresh<Seq, RowType>;
         };
         /**
          * `CYCLE cols SET mark USING path` (Postgres): stops when a row's
@@ -2157,14 +2157,16 @@ export type RecursiveOptions<
          * row that closed a cycle) and `using` (the path).
          */
         readonly cycle?: {
-          readonly by: ReadonlyArray<keyof Row & string>;
-          readonly set: Mark & Fresh<Mark, Row>;
-          readonly using: Path & Fresh<Path, Row>;
+          readonly by: ReadonlyArray<keyof RowType & string>;
+          readonly set: Mark & Fresh<Mark, RowType>;
+          readonly using: Path & Fresh<Path, RowType>;
         };
       }
   : {});
 
-type Fresh<K extends string, Row> = K extends keyof Row ? `${K} is already a field` : unknown;
+type Fresh<K extends string, RowType> = K extends keyof RowType
+  ? `${K} is already a field`
+  : unknown;
 
 /**
  * A recursive common table expression, `WITH RECURSIVE name AS (base UNION
@@ -2257,9 +2259,9 @@ export const recursive = <
 };
 
 /** An ORDER BY term over a compound query's output fields: a key, or `[key, "desc"]`. */
-export type CompoundOrder<Row> =
-  | (keyof Row & string)
-  | readonly [keyof Row & string, "asc" | "desc"];
+export type CompoundOrder<RowType> =
+  | (keyof RowType & string)
+  | readonly [keyof RowType & string, "asc" | "desc"];
 
 /**
  * Selects combined with `union`, `unionAll`, `intersect` or `except`. Its
@@ -2270,13 +2272,13 @@ export type CompoundOrder<Row> =
  *       .unionAll(db.select({ name: authors.name }).from(authors))
  *       .orderBy("name")
  */
-export class CompoundQuery<Row, Outer extends string, A extends string = AnyMarker>
+export class CompoundQuery<RowType, Outer extends string, A extends string = AnyMarker>
   extends Effectable.Class<
-    ReadonlyArray<Row>,
+    ReadonlyArray<RowType>,
     QueryError,
     [Outer] extends [never] ? never : TableNotInQuery<Outer>
   >
-  implements Subquery<Row, Outer>, SetOperations<Row, Outer, A>
+  implements Subquery<RowType, Outer>, SetOperations<RowType, Outer, A>
 {
   /** The dialect-only markers its clauses accept (a phantom: see `Dialect.Allowed`). */
   declare readonly _Allowed: (_: never) => A;
@@ -2286,14 +2288,14 @@ export class CompoundQuery<Row, Outer extends string, A extends string = AnyMark
   }
 
   private ops = setOperations(() => ({ _tag: "Compound", state: this.state }));
-  union: SetOperations<Row, Outer, A>["union"] = this.ops.union as any;
-  unionAll: SetOperations<Row, Outer, A>["unionAll"] = this.ops.unionAll as any;
-  intersect: SetOperations<Row, Outer, A>["intersect"] = this.ops.intersect as any;
-  intersectAll: SetOperations<Row, Outer, A>["intersectAll"] = this.ops.intersectAll as any;
-  except: SetOperations<Row, Outer, A>["except"] = this.ops.except as any;
-  exceptAll: SetOperations<Row, Outer, A>["exceptAll"] = this.ops.exceptAll as any;
+  union: SetOperations<RowType, Outer, A>["union"] = this.ops.union as any;
+  unionAll: SetOperations<RowType, Outer, A>["unionAll"] = this.ops.unionAll as any;
+  intersect: SetOperations<RowType, Outer, A>["intersect"] = this.ops.intersect as any;
+  intersectAll: SetOperations<RowType, Outer, A>["intersectAll"] = this.ops.intersectAll as any;
+  except: SetOperations<RowType, Outer, A>["except"] = this.ops.except as any;
+  exceptAll: SetOperations<RowType, Outer, A>["exceptAll"] = this.ops.exceptAll as any;
 
-  orderBy(...terms: ReadonlyArray<CompoundOrder<Row>>): CompoundQuery<Row, Outer, A> {
+  orderBy(...terms: ReadonlyArray<CompoundOrder<RowType>>): CompoundQuery<RowType, Outer, A> {
     const order = terms.map((t) =>
       P.isString(t)
         ? { key: t, direction: "ASC" as const }
@@ -2302,16 +2304,19 @@ export class CompoundQuery<Row, Outer extends string, A extends string = AnyMark
     return new CompoundQuery({ ...this.state, orderBy: [...this.state.orderBy, ...order] });
   }
 
-  limit(n: number): CompoundQuery<Row, Outer, A> {
+  limit(n: number): CompoundQuery<RowType, Outer, A> {
     return new CompoundQuery({ ...this.state, limit: n });
   }
 
-  offset(n: number): CompoundQuery<Row, Outer, A> {
+  offset(n: number): CompoundQuery<RowType, Outer, A> {
     return new CompoundQuery({ ...this.state, offset: n });
   }
 
   /** The combined rows as a source for FROM or a join, under `alias`. */
-  as<const A extends string>(alias: A, options?: CteOptions): Derived<A, Row, Outer> {
+  as<const Alias extends string>(
+    alias: Alias,
+    options?: CteOptions,
+  ): Derived<Alias, RowType, Outer> {
     const body = compoundNode(this.state);
     const source = raw("(", body, ") AS ", identifier(alias));
     const table = Table.unsafeMakeDerived(alias, this.state.plan.fieldSchemas, {
@@ -2338,7 +2343,7 @@ export class CompoundQuery<Row, Outer extends string, A extends string = AnyMark
   }
 
   /** @internal */
-  get [SubqueryTypeId](): Subquery<Row, Outer>[SubqueryTypeId] {
+  get [SubqueryTypeId](): Subquery<RowType, Outer>[SubqueryTypeId] {
     return {
       node: compoundNode(this.state),
       columns: R.values(this.state.plan.fieldSchemas),
@@ -2346,7 +2351,7 @@ export class CompoundQuery<Row, Outer extends string, A extends string = AnyMark
   }
 
   asEffect(): Effect.Effect<
-    ReadonlyArray<Row>,
+    ReadonlyArray<RowType>,
     QueryError,
     [Outer] extends [never] ? never : TableNotInQuery<Outer>
   > {
@@ -2578,12 +2583,12 @@ const renderInsertSelect = (c: Compiler, s: InsertState, select: SelectState): s
 const renderSet = (
   c: Compiler,
   table: Table.AnyTable,
-  values: Record<string, unknown>,
+  input: Record<string, unknown>,
   qualify = false,
 ) => {
   const cols = Table.meta(table).columns;
   const parts: Array<string> = [];
-  for (const [key, value] of R.toEntries(values)) {
+  for (const [key, value] of R.toEntries(input)) {
     const col = cols[key];
     if (!col || value === undefined) continue;
     const rhs = isExpr(value) ? value.node : bindTo(col, value);
@@ -2642,7 +2647,7 @@ const insertValues = (c: Compiler, s: InsertState): string => {
     if (col.config.defaultSql) return col.config.defaultSql;
     return "NULL";
   };
-  const values = rows.map(
+  const input = rows.map(
     (row) =>
       `(${columns
         .map((col) => {
@@ -2653,7 +2658,7 @@ const insertValues = (c: Compiler, s: InsertState): string => {
   );
   return Arr.isReadonlyArrayEmpty(columns)
     ? `${insertInto(c, s)} DEFAULT VALUES`
-    : `${insertInto(c, s)} (${columns.map((col) => c.quote(col.name)).join(", ")}) VALUES ${values.join(", ")}`;
+    : `${insertInto(c, s)} (${columns.map((col) => c.quote(col.name)).join(", ")}) VALUES ${input.join(", ")}`;
 };
 
 type ColumnOf<T extends Table.AnyTable> = ColumnsOf<T>[keyof ColumnsOf<T>];
@@ -3017,14 +3022,14 @@ export class UpdateSet<T extends Table.AnyTable, S extends string = never> {
   constructor(
     private readonly conn: Connection,
     private readonly table: T,
-    private readonly values: UpdateWith<T, S>,
+    private readonly input: UpdateWith<T, S>,
     private readonly from: ReadonlyArray<Table.AnyTable> = [],
   ) {}
   where(predicate: Predicate<Table.Scope<T> | S>): UpdateQuery<T, S> {
     return new UpdateQuery({
       conn: this.conn,
       table: this.table,
-      set: this.values,
+      set: this.input,
       where: [predicate.node],
       from: this.from,
     });
@@ -3034,7 +3039,7 @@ export class UpdateSet<T extends Table.AnyTable, S extends string = never> {
     return new UpdateQuery({
       conn: this.conn,
       table: this.table,
-      set: this.values,
+      set: this.input,
       where: [],
       from: this.from,
     });
@@ -3062,8 +3067,8 @@ export class UpdateBuilder<T extends Table.AnyTable, S extends string = never> {
   ): UpdateBuilder<T, S | Table.Scope<F>> {
     return new UpdateBuilder(this.conn, this.table, [...this.from_, table]);
   }
-  set(values: UpdateWith<T, S>): UpdateSet<T, S> {
-    return new UpdateSet(this.conn, this.table, values, this.from_);
+  set(input: UpdateWith<T, S>): UpdateSet<T, S> {
+    return new UpdateSet(this.conn, this.table, input, this.from_);
   }
 }
 
@@ -3266,9 +3271,9 @@ interface MergeState {
 }
 
 /** `INSERT (a, b) VALUES (x, y)`, with application-side defaults applied. */
-const renderMergeInsert = (c: Compiler, table: Table.AnyTable, values: Record<string, unknown>) => {
+const renderMergeInsert = (c: Compiler, table: Table.AnyTable, input: Record<string, unknown>) => {
   const m = Table.meta(table);
-  const row: Record<string, unknown> = { ...values };
+  const row: Record<string, unknown> = { ...input };
   for (const col of R.values(m.columns)) {
     if (row[col.key] === undefined && col.config.defaultFn) row[col.key] = col.config.defaultFn();
   }
@@ -3380,11 +3385,11 @@ export class MergeMatched<T extends Table.AnyTable, S extends string, V extends 
     private readonly and: Node | undefined,
   ) {}
   /** `THEN UPDATE SET ...`: values, or expressions over the target and the source. */
-  update(values: UpdateWith<T, V>): MergeQuery<T, S> {
+  update(input: UpdateWith<T, V>): MergeQuery<T, S> {
     return addClause(this.state, {
       when: this.when,
       and: this.and,
-      act: { _tag: "Update", set: values },
+      act: { _tag: "Update", set: input },
     });
   }
   /** `THEN DELETE`. */
@@ -3407,11 +3412,11 @@ export class MergeNotMatched<T extends Table.AnyTable, S extends string> {
    * `THEN INSERT (...) VALUES (...)`: values, or expressions over the
    * source. With no columns given, `INSERT DEFAULT VALUES`.
    */
-  insert(values: MergeInsert<T, S>): MergeQuery<T, S> {
+  insert(input: MergeInsert<T, S>): MergeQuery<T, S> {
     return addClause(this.state, {
       when: "NOT MATCHED",
       and: this.and,
-      act: { _tag: "Insert", values },
+      act: { _tag: "Insert", values: input },
     });
   }
   /** `THEN DO NOTHING`. */

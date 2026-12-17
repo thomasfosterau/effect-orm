@@ -124,16 +124,16 @@ export const substr = <
 >(
   s: Expr<T, L>,
   start: S,
-  length?: N,
+  len?: N,
 ): Result<Nullable<T | ArgType<S> | ArgType<N>, string>, L | ArgTables<S> | ArgTables<N>> =>
   make(
     call(
       "substr",
-      length === undefined
+      len === undefined
         ? [s.node, arg(start, Schema.Int)]
-        : [s.node, arg(start, Schema.Int), arg(length, Schema.Int)],
+        : [s.node, arg(start, Schema.Int), arg(len, Schema.Int)],
     ),
-    text(s, start, length),
+    text(s, start, len),
   );
 
 /** Every occurrence of `from` replaced with `to`. */
