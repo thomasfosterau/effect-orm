@@ -146,7 +146,7 @@ export const postgresRoutines = (h: Harness) => {
         expect(plan.statements.join("\n")).toContain(
           `CREATE OR REPLACE PROCEDURE "bump_views"("post" integer, "by" integer DEFAULT 1) LANGUAGE plpgsql`,
         );
-        const db = yield* setup(h, app);
+        yield* setup(h, app);
         yield* seed;
         yield* Function.call(bump, { post: 2, by: 10 });
         yield* Function.call(bump, { post: 2 });

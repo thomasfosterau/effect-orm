@@ -199,7 +199,7 @@ describe("Generate", () => {
 
         const second = yield* Generate.generate(options(pgV2, "postgres", out));
         expect(second.migrations).toEqual([first.written, second.written]);
-        expect(second.written! > first.written!).toBe(true);
+        expect((second.written ?? "") > (first.written ?? "")).toBe(true);
         expect(yield* readFile(`${out}/${second.written}/migration.sql`)).toBe(
           `ALTER TABLE "users" ADD COLUMN "email" text;\n`,
         );
@@ -487,7 +487,7 @@ describe("Generate.check", () => {
         yield* fs.remove(`${out}/${a.written}`, { recursive: true });
         const b = yield* Generate.generate(options(pgV3, "postgres", out));
         // Merging both branches: a's folder comes back, ordered before b's.
-        const aDir = `${b.written!.slice(0, 14)}_a`;
+        const aDir = `${(b.written ?? "").slice(0, 14)}_a`;
         yield* fs.makeDirectory(`${out}/${aDir}`);
         yield* fs.writeFileString(`${out}/${aDir}/migration.sql`, aFiles.sql);
         yield* fs.writeFileString(`${out}/${aDir}/snapshot.json`, aFiles.snapshot);
@@ -530,7 +530,7 @@ describe("Generate.custom", () => {
           const first = yield* Generate.generate(options(pgV1, "postgres", out));
           const seed = yield* Generate.custom({ out, name: "seed-users" });
           expect(seed).toMatch(/^\d{14}_seed-users$/);
-          expect(seed > first.written!).toBe(true);
+          expect(seed > (first.written ?? "")).toBe(true);
           const fs = yield* FileSystem.FileSystem;
           yield* fs.writeFileString(
             `${out}/${seed}/migration.sql`,
@@ -583,10 +583,14 @@ describe("EffectOrm.Schema provider", () => {
           expect(created.out).toBe(relativeOut);
           expect(created.migrations).toHaveLength(1);
 
-          const read = yield* provider.read!({ ...base, olds: props(pgV1), output: created });
+          const read = yield* (yield* Effect.fromNullishOr(provider.read))({
+            ...base,
+            olds: props(pgV1),
+            output: created,
+          });
           expect(read).toEqual(created);
 
-          const unchanged = yield* provider.diff!({
+          const unchanged = yield* (yield* Effect.fromNullishOr(provider.diff))({
             ...base,
             olds: props(pgV1),
             news: props(pgV1),
@@ -596,7 +600,7 @@ describe("EffectOrm.Schema provider", () => {
           });
           expect(unchanged).toBeUndefined();
 
-          const changed = yield* provider.diff!({
+          const changed = yield* (yield* Effect.fromNullishOr(provider.diff))({
             ...base,
             olds: props(pgV1),
             news: props(pgV2),
@@ -634,7 +638,9 @@ describe("EffectOrm.Schema provider", () => {
             ...(baseline === undefined ? {} : { baseline }),
           });
           const diff = (news: SchemaProps, output: any) =>
-            provider.diff!({ ...base, olds: news, news, output, oldBindings: [], newBindings: [] });
+            Effect.flatMap(Effect.fromNullishOr(provider.diff), (diff) =>
+              diff({ ...base, olds: news, news, output, oldBindings: [], newBindings: [] }),
+            );
 
           const refused = yield* Effect.flip(
             provider.reconcile({

@@ -279,7 +279,9 @@ export const relations = (h: Harness) => {
             ),
         );
         const ada = Arr.getUnsafe(result, 0);
-        expectTypeOf(Arr.getUnsafe(ada.posts, 0).comments[0]!.author.name).toEqualTypeOf<string>();
+        expectTypeOf(
+          Arr.getUnsafe(Arr.getUnsafe(ada.posts, 0).comments, 0).author.name,
+        ).toEqualTypeOf<string>();
         expect(
           ada.posts.map((p) => [
             p.title,
@@ -290,7 +292,9 @@ export const relations = (h: Harness) => {
           ["Drizzle", []],
         ]);
         expect(
-          Arr.getUnsafe(result, 1).posts[0]!.comments.map((comment) => comment.author.name),
+          Arr.getUnsafe(result, 1)
+            .posts.at(0)
+            ?.comments.map((comment) => comment.author.name),
         ).toEqual(["Ada"]);
         // users, posts, comments, authors.
         expect(selects).toBe(4);
@@ -419,7 +423,9 @@ export const relations = (h: Harness) => {
         );
         expect(selects).toBe(1);
         const ada = Arr.getUnsafe(result, 0);
-        expectTypeOf(Arr.getUnsafe(ada.posts, 0).comments[0]!.author.name).toEqualTypeOf<string>();
+        expectTypeOf(
+          Arr.getUnsafe(Arr.getUnsafe(ada.posts, 0).comments, 0).author.name,
+        ).toEqualTypeOf<string>();
         expectTypeOf(Arr.getUnsafe(ada.posts, 0).reviewer).toEqualTypeOf<
           Option.Option<Table.Select<typeof users>>
         >();

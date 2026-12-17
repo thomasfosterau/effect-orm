@@ -12,6 +12,6 @@ const users = Table.make("users", {
 export default defineConfig({
   database: Database.make("app", { users }),
   dialect: Migrator.dialect,
-  out: process.env.EFFECT_ORM_TEST_OUT!,
-  connection: PgliteClient.layer({ dataDir: process.env.EFFECT_ORM_TEST_DB! }),
+  out: process.env.EFFECT_ORM_TEST_OUT ?? "",
+  connection: PgliteClient.layer({ dataDir: process.env.EFFECT_ORM_TEST_DB ?? "" }),
 });

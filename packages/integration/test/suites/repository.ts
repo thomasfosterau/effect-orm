@@ -1,3 +1,4 @@
+import * as Arr from "effect/Array";
 /**
  * Repositories (`Repository.make`): CRUD by primary key, soft deletes,
  * joining transactions, and routing to replicas and the right database.
@@ -171,7 +172,9 @@ export const repository = (h: Harness) => {
         );
         // Deleting again leaves the first timestamp alone.
         yield* Accounts.delete(ada.id);
-        expect((yield* db.select().from(accounts))[0]!.deletedAt).toEqual(row.deletedAt);
+        expect(Arr.getUnsafe(yield* db.select().from(accounts), 0).deletedAt).toEqual(
+          row.deletedAt,
+        );
       }));
 
     test("unique violations surface as UniqueViolation", (db) =>

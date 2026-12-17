@@ -1,3 +1,4 @@
+import * as Arr from "effect/Array";
 /**
  * Type mapping: every column type round-trips through the driver, as
  * written, as NULL, and at its edges.
@@ -169,7 +170,10 @@ export const types = (h: Harness) => {
 
     test("column defaults of every type", (db, s) =>
       Effect.gen(function* () {
-        const [row] = yield* db.insert(s.defaults).values({ maybe: "set" }).returning();
+        const row = Arr.getUnsafe(
+          yield* db.insert(s.defaults).values({ maybe: "set" }).returning(),
+          0,
+        );
         expect(row).toMatchObject({
           int: 7,
           text: "it's",
@@ -177,7 +181,7 @@ export const types = (h: Harness) => {
           real: 1.5,
           maybe: Option.some("set"),
         });
-        expect(DateTime.isDateTime(row!.sqlTs)).toBe(true);
+        expect(DateTime.isDateTime(row.sqlTs)).toBe(true);
       }));
   });
 

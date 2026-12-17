@@ -163,7 +163,9 @@ const created = (name: string) =>
   run(
     Effect.gen(function* () {
       const plan = yield* Migrator.plan(app);
-      return plan.statements.find((s) => s.startsWith(`CREATE OR REPLACE FUNCTION "${name}"`))!;
+      return (
+        plan.statements.find((s) => s.startsWith(`CREATE OR REPLACE FUNCTION "${name}"`)) ?? ""
+      );
     }),
   );
 

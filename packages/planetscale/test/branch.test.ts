@@ -95,7 +95,7 @@ describe("Credentials", () => {
         expect(yield* isMember("api", "app_reader")).toBe(true);
         expect(yield* isMember("api", "app_writer")).toBe(false);
         // The login role itself has none of PlanetScale's built-in roles.
-        expect([...fake.roles.values()].find((r) => r.name === "api")!.inherited).toEqual([]);
+        expect([...fake.roles.values()].find((r) => r.name === "api")?.inherited).toEqual([]);
         // Each admin connection is short-lived and inherits `postgres`, and is deleted after.
         const admins = fake.calls.filter(
           (c) => c.method === "POST" && (c.body as any).inherited_roles?.[0] === "postgres",
@@ -135,7 +135,7 @@ describe("Branch.preview", () => {
             true,
           );
           expect(preview.credentials.username).toBe(`${preview.credentials.role}.pr-7id`);
-          expect(yield* isMember(preview.credentials.role!, "app_writer")).toBe(true);
+          expect(yield* isMember(preview.credentials.role ?? "", "app_writer")).toBe(true);
 
           // One admin connection migrated and granted.
           const roleCalls = log().filter((l) => l.includes("/roles"));
@@ -176,7 +176,7 @@ describe("Connection.config", () => {
       });
       expect(config.replicas).toHaveLength(2);
       yield* Effect.gen(function* () {
-        for (const layer of [config.primary, ...config.replicas!]) {
+        for (const layer of [config.primary, ...(config.replicas ?? [])]) {
           yield* Effect.scoped(Layer.build(layer));
         }
       }).pipe(

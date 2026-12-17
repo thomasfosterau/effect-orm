@@ -207,7 +207,7 @@ export const crud = (h: Harness) => {
         // The conflicting row may use up a sequence value, so the id of Eve is only "new".
         expect(rows[0]).toEqual({ id: 1, name: "Ada Lovelace", age: Option.some(37) });
         expect(rows[1]).toMatchObject({ name: "Eve", age: Option.none() });
-        expect(rows[1]!.id).toBeGreaterThan(4);
+        expect(Arr.getUnsafe(rows, 1).id).toBeGreaterThan(4);
       }),
     );
 

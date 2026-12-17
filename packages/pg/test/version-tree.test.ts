@@ -36,7 +36,9 @@ const views = VersionTree.views(tree, tables, {
   branches: {
     work: {
       project: (_leaf, columns) => ({
-        search: sql`to_tsvector('simple', coalesce(${columns["title"]!}, ''))`.as(Schema.String),
+        search: sql`to_tsvector('simple', coalesce(${columns["title"] ?? sql`NULL`}, ''))`.as(
+          Schema.String,
+        ),
       }),
     },
   },

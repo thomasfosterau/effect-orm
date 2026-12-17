@@ -194,7 +194,7 @@ export const postgres: Harness = {
   migrator: Pg.Migrator,
   available: postgresUrl !== undefined && postgresUrl !== "",
   connect: Effect.gen(function* () {
-    const url = Redacted.make(postgresUrl!);
+    const url = Redacted.make(postgresUrl ?? "");
     const schema = `t_${process.pid}_${Date.now().toString(36)}_${schemaCounter++}`;
     const admin = yield* PgClient.make({ url, maxConnections: 1 });
     yield* Effect.acquireRelease(admin.unsafe(`CREATE SCHEMA "${schema}"`), () =>

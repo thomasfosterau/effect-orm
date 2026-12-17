@@ -1,3 +1,4 @@
+import * as Arr from "effect/Array";
 /**
  * pnpm --filter @thomasfosterau/effect-orm-sqlite example   (or: vpx packages/sqlite/examples/basic.ts)
  */
@@ -66,18 +67,20 @@ class Db extends Context.Service<Db, Client.Client<typeof app>>()("example/Db") 
 const program = Effect.gen(function* () {
   const db = yield* Db;
 
-  const [ada, bob] = yield* db
+  const inserted = yield* db
     .insert(users)
     .values([
       { name: "Ada", email: "ada@example.com", isAdmin: true },
       { name: "Bob", email: "bob@example.com" },
     ])
     .returning();
+  const ada = Arr.getUnsafe(inserted, 0);
+  const bob = Arr.getUnsafe(inserted, 1);
 
   yield* db.insert(posts).values([
-    { authorId: ada!.id, title: "Notes on the Analytical Engine", tags: ["math"], views: 120 },
-    { authorId: ada!.id, title: "On Bernoulli numbers", views: 30 },
-    { authorId: bob!.id, title: "Hello", views: 3 },
+    { authorId: ada.id, title: "Notes on the Analytical Engine", tags: ["math"], views: 120 },
+    { authorId: ada.id, title: "On Bernoulli numbers", views: 30 },
+    { authorId: bob.id, title: "Hello", views: 3 },
   ]);
 
   const popular = yield* db.select().from(popularPosts).orderBy(desc(popularPosts.views));
@@ -93,7 +96,7 @@ const program = Effect.gen(function* () {
   yield* db
     .update(posts)
     .set({ views: sql`${posts.views} + 1`.as(Schema.Int) })
-    .where(eq(posts.authorId, bob!.id));
+    .where(eq(posts.authorId, bob.id));
 
   // Typed constraint errors from effect/sql.
   yield* db

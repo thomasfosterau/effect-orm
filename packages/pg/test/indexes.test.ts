@@ -1,3 +1,4 @@
+import * as Arr from "effect/Array";
 import * as TestPglite from "./pglite.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -104,7 +105,9 @@ describe("Postgres materialized views", () => {
       Effect.gen(function* () {
         const app = Database.make("app", { tagged, taggedById, docs });
         const plan = yield* Migrator.apply(app);
-        expect(plan.statements.map((s) => s.split(" AS ")[0]!.split(" (")[0])).toEqual([
+        expect(
+          plan.statements.map((s) => Arr.getUnsafe(s.split(" AS "), 0).split(" (")[0]),
+        ).toEqual([
           `CREATE TABLE "docs"`,
           `CREATE MATERIALIZED VIEW "tagged_docs"`,
           `CREATE UNIQUE INDEX "tagged_docs_id_idx" ON "tagged_docs"`,
@@ -159,7 +162,9 @@ describe("Postgres materialized views", () => {
         const plan = yield* Migrator.apply(
           Database.make("app", { sales: sales2, totals: totals2, totalsById: totals2ById }),
         );
-        expect(plan.statements.map((s) => s.split(" AS ")[0]!.split(" (")[0])).toEqual([
+        expect(
+          plan.statements.map((s) => Arr.getUnsafe(s.split(" AS "), 0).split(" (")[0]),
+        ).toEqual([
           `DROP INDEX IF EXISTS "sales_totals_idx"`,
           `DROP MATERIALIZED VIEW IF EXISTS "sales_totals"`,
           `ALTER TABLE "sales" ALTER COLUMN "amount" TYPE bigint USING "amount"::bigint`,

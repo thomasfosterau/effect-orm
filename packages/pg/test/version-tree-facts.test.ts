@@ -28,7 +28,9 @@ const views = VersionTree.views(tree, tables, {
   branches: {
     manifestation: {
       project: (_leaf, columns) => ({
-        label: sql`coalesce(${columns["isbn"]!}, ${columns["title"]!})`.as(Schema.String),
+        label: sql`coalesce(${columns["isbn"] ?? sql`NULL`}, ${columns["title"] ?? sql`NULL`})`.as(
+          Schema.String,
+        ),
       }),
     },
   },

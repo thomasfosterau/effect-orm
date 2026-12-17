@@ -26,7 +26,7 @@ const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
   }).pipe(
     Effect.provide(
       PgClient.layer({
-        url: Redacted.make(url!),
+        url: Redacted.make(url ?? ""),
         maxConnections: 1,
         startupParameters: { search_path: schema },
       }),

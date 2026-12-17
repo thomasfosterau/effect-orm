@@ -57,7 +57,7 @@ describe("PlanetScale API", () => {
         return yield* Api.waitForBranch("app", "dev", { interval: "1 millis" });
       }).pipe(Effect.provide(layer()));
       expect(branch.ready).toBe(true);
-      expect(fake.branches.get("dev")!.polls).toBe(3);
+      expect(fake.branches.get("dev")?.polls).toBe(3);
     }),
   );
 

@@ -168,7 +168,7 @@ describe("DrizzleKit custom migrations", () => {
           path.join(out, file.folder, "snapshot.json"),
           JSON.stringify(file.snapshot),
         );
-        yield* fs.writeFileString(path.join(out, file.folder, "migration.sql"), file.sql!);
+        yield* fs.writeFileString(path.join(out, file.folder, "migration.sql"), file.sql ?? "");
       }
       const result = yield* MigrationFiles.baseline({
         database: "website",

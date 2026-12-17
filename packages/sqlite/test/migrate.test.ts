@@ -1,3 +1,4 @@
+import * as Arr from "effect/Array";
 import { plain } from "./plain.ts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -54,7 +55,7 @@ describe("Migrator", () => {
       Effect.gen(function* () {
         const plan = yield* Migrator.apply(v1);
         // books references authors, so authors is created first despite the declaration order.
-        expect(plan.statements.map((s) => s.split("(")[0]!.trim())).toEqual([
+        expect(plan.statements.map((s) => Arr.getUnsafe(s.split("("), 0).trim())).toEqual([
           `CREATE TABLE "authors"`,
           `CREATE TABLE "books"`,
         ]);

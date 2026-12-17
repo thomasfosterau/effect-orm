@@ -405,9 +405,12 @@ describe("toSQL", () => {
   );
 
   it("renders DDL from the declaration", () => {
-    const table = Snapshot.fromDatabase(app, Dialect.sqlite).objects.find(
-      (o): o is Snapshot.TableSnapshot => o.name === "posts",
-    )!;
+    const table = Arr.getUnsafe(
+      Snapshot.fromDatabase(app, Dialect.sqlite).objects.filter(
+        (o): o is Snapshot.TableSnapshot => o.name === "posts",
+      ),
+      0,
+    );
     expect(Ddl.createTable(table)).toMatchInlineSnapshot(`
       "CREATE TABLE "posts" (
         "id" INTEGER PRIMARY KEY AUTOINCREMENT,

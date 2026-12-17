@@ -68,7 +68,8 @@ const cluster = (enabled: ReadonlyArray<string>, polls = 1) => {
     }
     const m = call.path.match(/\/changes\/([^/]+)$/);
     if (call.method === "GET" && m) {
-      const change = state.changes.get(Arr.getUnsafe(m, 1))!;
+      const change = state.changes.get(Arr.getUnsafe(m, 1));
+      if (change === undefined) return [404, { code: "not_found", message: "No such change" }];
       change.polls++;
       if (change.polls > polls) state.enabled = change.extensions;
       return [200, { id: m[1], state: change.polls > polls ? "completed" : "resizing" }];

@@ -51,8 +51,9 @@ export const make = (options: FakeOptions = {}) => {
     if (!isRoles && branch === undefined && call.method === "POST") {
       const { name } = call.body as { name: string };
       if (fake.branches.has(name)) return [409, { code: "conflict", message: "Name taken" }];
-      fake.branches.set(name, { id: `b${fake.branches.size + 1}`, name, polls: 0 });
-      return [201, { id: fake.branches.get(name)!.id, name, ready: false, production: false }];
+      const created = { id: `b${fake.branches.size + 1}`, name, polls: 0 };
+      fake.branches.set(name, created);
+      return [201, { id: created.id, name, ready: false, production: false }];
     }
     if (!isRoles && branch !== undefined) {
       const b = fake.branches.get(branch);
