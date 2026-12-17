@@ -15,7 +15,7 @@ pmOnFail: ignore
 
 catalog:
   "@effect/sql-pglite": ^4.2.1
-  "@electric-sql/pglite": ^0.5.17
+  "@electric-sql/pglite": ^0.6.3
   "@electric-sql/pglite-postgis": ~0.2.17
   "@effect/sql-sqlite-node": ^4.2.1
   "@types/node": ^26.6.12
