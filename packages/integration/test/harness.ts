@@ -20,7 +20,6 @@ import { PGlite } from "@electric-sql/pglite";
 import { SqliteClient } from "@effect/sql-sqlite-node";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -37,7 +36,7 @@ import {
 } from "@thomasfosterau/effect-orm";
 import type { AnyCodec, ColumnBuilder } from "@thomasfosterau/effect-orm/Column";
 import * as Pg from "@thomasfosterau/effect-orm-pg";
-import { it } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import { affecting, type BugId } from "./bugs.ts";
 import * as Sqlite from "@thomasfosterau/effect-orm-sqlite";
 import * as Arr from "effect/Array";
@@ -226,23 +225,19 @@ const withSafeIntegers = <A, E, R>(h: Harness, effect: Effect.Effect<A, E, R>) =
   Effect.provideService(effect, SqlClient.SafeIntegers, h.safeIntegers ?? false);
 
 /** Run `effect` against a fresh database from `h`. */
-export const run = <A, E>(h: Harness, effect: Effect.Effect<A, E, Env>): Promise<A> =>
-  Effect.runPromise<A, unknown>(
-    withSafeIntegers(h, effect).pipe(
-      Effect.provide(Layer.fresh(layer(h))),
-      Effect.scoped,
-      Effect.provide(Reactivity.layer),
-    ),
+export const run = <A, E>(h: Harness, effect: Effect.Effect<A, E, Env>) =>
+  withSafeIntegers(h, effect).pipe(
+    Effect.provide(Layer.fresh(layer(h))),
+    Effect.scoped,
+    Effect.provide(Reactivity.layer),
   );
 
 /** Like `run`, but returns the `Exit`. */
 export const runExit = <A, E>(h: Harness, effect: Effect.Effect<A, E, Env>) =>
-  Effect.runPromise<Exit.Exit<A, E>, unknown>(
-    Effect.exit(withSafeIntegers(h, effect)).pipe(
-      Effect.provide(Layer.fresh(layer(h))),
-      Effect.scoped,
-      Effect.provide(Reactivity.layer),
-    ),
+  Effect.exit(withSafeIntegers(h, effect)).pipe(
+    Effect.provide(Layer.fresh(layer(h))),
+    Effect.scoped,
+    Effect.provide(Reactivity.layer),
   );
 
 /** Migrate `database` on the current connection and return a client for it. */
@@ -300,18 +295,18 @@ export const TIMEOUT = 60_000;
  * Register a test. When one of `bugs` affects `h`, it is an expected
  * failure, labelled with the bug ids (see bugs.ts).
  */
-export const register = (
+export const register = <A, E>(
   h: Harness,
   name: string,
-  body: () => Promise<unknown>,
+  body: () => Effect.Effect<A, E>,
   bugs?: ReadonlyArray<BugId>,
 ) => {
   const open = affecting(h, bugs);
-  if (Arr.isReadonlyArrayEmpty(open)) return it(name, body, TIMEOUT);
+  if (Arr.isReadonlyArrayEmpty(open)) return it.live(name, body, TIMEOUT);
   // KNOWN_BUGS=show runs them as ordinary tests, to see how they fail.
   if (process.env.KNOWN_BUGS === "show")
-    return it(`${name} [known bug ${open.join(", ")}]`, body, TIMEOUT);
-  return it.fails(`${name} [known bug ${open.join(", ")}]`, body, TIMEOUT);
+    return it.live(`${name} [known bug ${open.join(", ")}]`, body, TIMEOUT);
+  return it.live.fails(`${name} [known bug ${open.join(", ")}]`, body, TIMEOUT);
 };
 
 /** Register a test that runs `effect` on a fresh database from `h`. */

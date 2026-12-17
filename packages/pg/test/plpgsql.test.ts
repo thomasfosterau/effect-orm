@@ -3,7 +3,8 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { describe, expect } from "vite-plus/test";
 import {
   Client,
   Database,
@@ -20,7 +21,7 @@ import { Column, Function, Migrator, Plpgsql, Trigger } from "../src/index.ts";
 const q = Query.unbound;
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(TestPglite.layer())));
+  effect.pipe(Effect.provide(TestPglite.layer()));
 
 const now = sql`now()`.as(Schema.DateTimeUtcFromDate);
 
@@ -167,9 +168,10 @@ const created = (name: string) =>
   );
 
 describe("PL/pgSQL", () => {
-  it("renders typed statements, qualifying arguments and variables", async () => {
-    expect(await created("reserve"))
-      .toBe(`CREATE OR REPLACE FUNCTION "reserve"("item" integer, "wanted" integer DEFAULT 1) RETURNS integer LANGUAGE plpgsql VOLATILE AS $fn$
+  it.effect("renders typed statements, qualifying arguments and variables", () =>
+    Effect.gen(function* () {
+      expect(yield* created("reserve"))
+        .toBe(`CREATE OR REPLACE FUNCTION "reserve"("item" integer, "wanted" integer DEFAULT 1) RETURNS integer LANGUAGE plpgsql VOLATILE AS $fn$
 #variable_conflict use_column
 <<_b1>>
 DECLARE
@@ -186,31 +188,36 @@ BEGIN
   RETURN "reserve"."wanted";
 END
 $fn$`);
-  });
+    }),
+  );
 
-  it("renders loops with numbered labels and records", async () => {
-    expect(await created("sum_to")).toContain(`  <<_b2>>
+  it.effect("renders loops with numbered labels and records", () =>
+    Effect.gen(function* () {
+      expect(yield* created("sum_to")).toContain(`  <<_b2>>
   FOR "i" IN 1.."sum_to"."n" LOOP
     CONTINUE WHEN "_b2"."i" % 2 = 0;
     "_b1"."total" := "_b1"."total" + "_b2"."i";
   END LOOP _b2;`);
-    expect(await created("total_edits")).toContain(`  DECLARE
+      expect(yield* created("total_edits")).toContain(`  DECLARE
     "_r1" record;
   BEGIN
     FOR "_r1" IN SELECT "posts"."edits" AS "edits", "posts"."id" AS "id" FROM "posts" LOOP
       "_b1"."total" := "_b1"."total" + "_r1"."edits";
     END LOOP;
   END;`);
-  });
+    }),
+  );
 
-  it("renders SQL bodies and function options", async () => {
-    expect(await created("slugify"))
-      .toBe(`CREATE OR REPLACE FUNCTION "slugify"("input" text) RETURNS text LANGUAGE sql IMMUTABLE STRICT AS $fn$
+  it.effect("renders SQL bodies and function options", () =>
+    Effect.gen(function* () {
+      expect(yield* created("slugify"))
+        .toBe(`CREATE OR REPLACE FUNCTION "slugify"("input" text) RETURNS text LANGUAGE sql IMMUTABLE STRICT AS $fn$
 SELECT lower(regexp_replace("slugify"."input", '[^a-zA-Z0-9]+', '-', 'g'))
 $fn$`);
-  });
+    }),
+  );
 
-  it("orders functions after the tables their bodies use", () =>
+  it.effect("orders functions after the tables their bodies use", () =>
     run(
       Effect.gen(function* () {
         const plan = yield* Migrator.plan(app);
@@ -222,7 +229,8 @@ $fn$`);
           at(`CREATE OR REPLACE FUNCTION "posts_touch"`),
         );
       }),
-    ));
+    ),
+  );
 
   it("rejects a trigger function attached to another table or event", () => {
     expect(() =>
@@ -244,7 +252,7 @@ $fn$`);
     ).toThrow(/not written for DELETE/);
   });
 
-  it("runs on PGlite", () =>
+  it.effect("runs on PGlite", () =>
     run(
       Effect.gen(function* () {
         const db = yield* setup;
@@ -263,5 +271,6 @@ $fn$`);
           .one();
         expect(got).toEqual({ a: 2, s: "a-b", n: 9, t: 1 });
       }),
-    ));
+    ),
+  );
 });

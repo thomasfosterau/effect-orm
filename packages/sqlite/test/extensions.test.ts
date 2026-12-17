@@ -1,9 +1,11 @@
 import * as Arr from "effect/Array";
 import { plain as plainValues } from "./plain.ts";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
-import { assert, describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { assert, describe, expect } from "vite-plus/test";
 import { and, Client, Database, eq, sql, Table } from "@thomasfosterau/effect-orm";
 import {
   Column,
@@ -20,7 +22,7 @@ import {
 const run = <A, E>(
   effect: Effect.Effect<A, E, SqlClient.SqlClient>,
   extensions: Parameters<typeof layer>[0]["extensions"] = [],
-) => Effect.runPromise(effect.pipe(Effect.provide(layer({ filename: ":memory:", extensions }))));
+) => effect.pipe(Effect.provide(layer({ filename: ":memory:", extensions })));
 
 describe("R*Tree", () => {
   const boxes = Rtree.table(
@@ -37,7 +39,7 @@ describe("R*Tree", () => {
   );
   const app = Database.make("app", Rtree.extension, boxes);
 
-  it("creates the table and queries boxes", () =>
+  it.effect("creates the table and queries boxes", () =>
     run(
       Effect.gen(function* () {
         const plan = yield* Migrator.plan(app);
@@ -67,9 +69,10 @@ describe("R*Tree", () => {
           .where(Rtree.contains(boxes, { minX: 6, maxX: 7, minY: 6, maxY: 7 }));
         expect(around).toEqual([{ label: "big" }]);
       }),
-    ));
+    ),
+  );
 
-  it("keeps rows when the table changes", () =>
+  it.effect("keeps rows when the table changes", () =>
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(app);
@@ -99,7 +102,8 @@ describe("R*Tree", () => {
           ),
         ).toEqual([{ id: 3, label: "x", color: null }]);
       }),
-    ));
+    ),
+  );
 
   it("checks its columns", () => {
     expect(() => Rtree.table("bad", { id: Column.integer(), x: Column.real() })).toThrow(
@@ -112,7 +116,7 @@ describe("Geopoly", () => {
   const zones = Geopoly.table("zones", { name: Column.text() });
   const app = Database.make("app", Geopoly.extension, zones);
 
-  it("stores and queries polygons", () =>
+  it.effect("stores and queries polygons", () =>
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(app);
@@ -185,11 +189,12 @@ describe("Geopoly", () => {
         assert.isDefined(group);
         expect(Option.getOrThrow(group.box)[0]).toEqual([0, 0]);
       }),
-    ));
+    ),
+  );
 });
 
 describe("math functions", () => {
-  it("are typed calls", () =>
+  it.effect("are typed calls", () =>
     run(
       Effect.gen(function* () {
         const t = Table.make("nums", { x: Column.real(), y: Column.real().nullable() });
@@ -216,7 +221,8 @@ describe("math functions", () => {
           { sqrt: 2, pow: 16, floor: 3, atan2: Math.PI / 4, y: null, log: 3 },
         ]);
       }),
-    ));
+    ),
+  );
 });
 
 describe("sqlite-vec", () => {
@@ -236,7 +242,7 @@ describe("sqlite-vec", () => {
   });
   const app = Database.make("app", SqliteVec.extension, items, plain);
 
-  it("loads the extension with the layer, and runs KNN queries", () =>
+  it.effect("loads the extension with the layer, and runs KNN queries", () =>
     run(
       Effect.gen(function* () {
         const plan = yield* Migrator.plan(app);
@@ -288,9 +294,10 @@ describe("sqlite-vec", () => {
         expect(row.version).toMatch(/^v0\./);
       }),
       [app],
-    ));
+    ),
+  );
 
-  it("keeps rowids, partitions and integer metadata", () =>
+  it.effect("keeps rowids, partitions and integer metadata", () =>
     run(
       Effect.gen(function* () {
         const chunks = SqliteVec.table(
@@ -319,9 +326,10 @@ describe("sqlite-vec", () => {
         expect(rows).toEqual([{ id: 2, page: 2 }]);
       }),
       [SqliteVec.extension],
-    ));
+    ),
+  );
 
-  it("is loaded by the migrator", () =>
+  it.effect("is loaded by the migrator", () =>
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(app);
@@ -329,12 +337,17 @@ describe("sqlite-vec", () => {
         const rows = yield* sql.unsafe<{ v: string }>("select vec_version() as v").withoutTransform;
         expect(Arr.getUnsafe(rows, 0).v).toMatch(/^v0\./);
       }),
-    ));
+    ),
+  );
 
-  it("reports a missing library", () =>
-    expect(
-      run(Effect.void, [Extension.make("nope", { load: "/nonexistent/nope" })]),
-    ).rejects.toThrow());
+  it.effect("reports a missing library", () =>
+    Effect.gen(function* () {
+      const exit = yield* Effect.exit(
+        run(Effect.void, [Extension.make("nope", { load: "/nonexistent/nope" })]),
+      );
+      expect(Exit.isFailure(exit)).toBe(true);
+    }),
+  );
 });
 
 describe("Extension", () => {

@@ -1,6 +1,7 @@
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
-import { describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { describe, expect } from "vite-plus/test";
 import { Database, Table } from "@thomasfosterau/effect-orm";
 import {
   Column,
@@ -117,53 +118,54 @@ describe("ClusterExtensions", () => {
     ]);
   });
 
-  it("enables what is missing, keeps what is enabled, and waits for the change", async () => {
-    const { layer, log, state, fake } = cluster(["pg_stat_statements"]);
-    const app = Database.make("app", PgCron.extension, PgSqueeze.extension, Pgvector.extension);
-    const change = await Effect.runPromise(
-      ClusterExtensions.ensure(ref, app, {
+  it.live("enables what is missing, keeps what is enabled, and waits for the change", () =>
+    Effect.gen(function* () {
+      const { layer, log, state, fake } = cluster(["pg_stat_statements"]);
+      const app = Database.make("app", PgCron.extension, PgSqueeze.extension, Pgvector.extension);
+      const change = yield* ClusterExtensions.ensure(ref, app, {
         parameters: { pgconf: { "cron.database_name": "postgres" } },
         wait: { interval: "1 millis" },
-      }).pipe(Effect.provide(layer())),
-    );
-    expect(change).toMatchObject({ id: "c1", state: "completed" });
-    expect(log()).toEqual([
-      "GET /databases/app/branches/main/extensions",
-      "PATCH /databases/app/branches/main/changes",
-      "GET /databases/app/branches/main/changes/c1",
-      "GET /databases/app/branches/main/changes/c1",
-    ]);
-    expect(Arr.getUnsafe(fake.calls, 1).body).toEqual({
-      extensions: ["pg_cron", "pg_squeeze", "pg_stat_statements"],
-      parameters: { pgconf: { "cron.database_name": "postgres" } },
-    });
-    expect(state.enabled).toEqual(["pg_cron", "pg_squeeze", "pg_stat_statements"]);
-  });
+      }).pipe(Effect.provide(layer()));
+      expect(change).toMatchObject({ id: "c1", state: "completed" });
+      expect(log()).toEqual([
+        "GET /databases/app/branches/main/extensions",
+        "PATCH /databases/app/branches/main/changes",
+        "GET /databases/app/branches/main/changes/c1",
+        "GET /databases/app/branches/main/changes/c1",
+      ]);
+      expect(Arr.getUnsafe(fake.calls, 1).body).toEqual({
+        extensions: ["pg_cron", "pg_squeeze", "pg_stat_statements"],
+        parameters: { pgconf: { "cron.database_name": "postgres" } },
+      });
+      expect(state.enabled).toEqual(["pg_cron", "pg_squeeze", "pg_stat_statements"]);
+    }),
+  );
 
-  it("makes no change when everything is enabled", async () => {
-    const { layer, log } = cluster(["pg_cron"]);
-    const change = await Effect.runPromise(
-      ClusterExtensions.ensure(ref, Database.make("app", PgCron.extension)).pipe(
-        Effect.provide(layer()),
-      ),
-    );
-    expect(change).toBeUndefined();
-    expect(log()).toEqual(["GET /databases/app/branches/main/extensions"]);
-    // Nothing to enable: not even a request.
-    const { layer: layer2, log: log2 } = cluster([]);
-    await Effect.runPromise(
-      ClusterExtensions.ensure(ref, Database.make("app", Pgvector.extension)).pipe(
+  it.live("makes no change when everything is enabled", () =>
+    Effect.gen(function* () {
+      const { layer, log } = cluster(["pg_cron"]);
+      const change = yield* ClusterExtensions.ensure(
+        ref,
+        Database.make("app", PgCron.extension),
+      ).pipe(Effect.provide(layer()));
+      expect(change).toBeUndefined();
+      expect(log()).toEqual(["GET /databases/app/branches/main/extensions"]);
+      // Nothing to enable: not even a request.
+      const { layer: layer2, log: log2 } = cluster([]);
+      yield* ClusterExtensions.ensure(ref, Database.make("app", Pgvector.extension)).pipe(
         Effect.provide(layer2()),
-      ),
-    );
-    expect(log2()).toEqual([]);
-  });
+      );
+      expect(log2()).toEqual([]);
+    }),
+  );
 
-  it("refuses an extension the cluster can't enable", async () => {
-    const { layer } = cluster([]);
-    const error = await Effect.runPromise(
-      Effect.flip(ClusterExtensions.enable(ref, ["pg_cron", "nope"])).pipe(Effect.provide(layer())),
-    );
-    expect(error).toMatchObject({ _tag: "ExtensionNotOfferedError", names: ["nope"] });
-  });
+  it.live("refuses an extension the cluster can't enable", () =>
+    Effect.gen(function* () {
+      const { layer } = cluster([]);
+      const error = yield* Effect.flip(ClusterExtensions.enable(ref, ["pg_cron", "nope"])).pipe(
+        Effect.provide(layer()),
+      );
+      expect(error).toMatchObject({ _tag: "ExtensionNotOfferedError", names: ["nope"] });
+    }),
+  );
 });

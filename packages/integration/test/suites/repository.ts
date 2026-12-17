@@ -67,12 +67,7 @@ export const repository = (h: Harness) => {
   const testOwn = <A, E>(
     name: string,
     f: Effect.Effect<A, E, Scope.Scope | Reactivity.Reactivity>,
-  ) =>
-    register(h, name, () =>
-      Effect.runPromise(
-        Effect.scoped(f).pipe(Effect.provide(Reactivity.layer)) as Effect.Effect<A, unknown>,
-      ),
-    );
+  ) => register(h, name, () => Effect.scoped(f).pipe(Effect.provide(Reactivity.layer)));
 
   const open = (database: Database.AnyDatabase) =>
     Effect.gen(function* () {

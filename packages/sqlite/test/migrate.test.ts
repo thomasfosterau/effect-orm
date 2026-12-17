@@ -1,13 +1,14 @@
 import { plain } from "./plain.ts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
-import { assert, describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { assert, describe, expect } from "vite-plus/test";
 import { Client, Database, Table } from "@thomasfosterau/effect-orm";
 import { Column, layer, Migrator } from "../src/index.ts";
 import { analytics, app } from "./schema.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(layer({ filename: ":memory:" }))));
+  effect.pipe(Effect.provide(layer({ filename: ":memory:" })));
 
 const columnsOf = (table: string) =>
   Effect.flatMap(
@@ -48,7 +49,7 @@ const seed = Effect.gen(function* () {
 });
 
 describe("Migrator", () => {
-  it("creates tables in dependency order and records the state", () =>
+  it.effect("creates tables in dependency order and records the state", () =>
     run(
       Effect.gen(function* () {
         const plan = yield* Migrator.apply(v1);
@@ -62,9 +63,10 @@ describe("Migrator", () => {
         expect(again.changes).toEqual([]);
         expect((yield* Migrator.history(v1)).length).toBe(1);
       }),
-    ));
+    ),
+  );
 
-  it("adds nullable or defaulted columns in place", () =>
+  it.effect("adds nullable or defaulted columns in place", () =>
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(v1);
@@ -91,9 +93,10 @@ describe("Migrator", () => {
         const [book] = yield* db.select().from(v2.tables.books);
         expect(plain(book)).toMatchObject({ title: "Notes", pages: null, rating: 0 });
       }),
-    ));
+    ),
+  );
 
-  it("rebuilds a table to change a column, keeping its rows", () =>
+  it.effect("rebuilds a table to change a column, keeping its rows", () =>
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(v1);
@@ -112,9 +115,10 @@ describe("Migrator", () => {
         const dup = yield* db.insert(authors2).values({ name: "Ada" }).pipe(Effect.flip);
         expect(dup._tag).toBe("UniqueViolation");
       }),
-    ));
+    ),
+  );
 
-  it("refuses to drop columns or tables unless allowed", () =>
+  it.effect("refuses to drop columns or tables unless allowed", () =>
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(v1);
@@ -148,18 +152,20 @@ describe("Migrator", () => {
         yield* Migrator.apply(v3, { allowDestructive: true });
         expect(yield* tableNames).toEqual(["_effect_orm_schema", "authors"]);
       }),
-    ));
+    ),
+  );
 
-  it("plan is a dry run", () =>
+  it.effect("plan is a dry run", () =>
     run(
       Effect.gen(function* () {
         const plan = yield* Migrator.plan(v1);
         expect(plan.changes.length).toBe(2);
         expect(yield* tableNames).toEqual(["_effect_orm_schema"]);
       }),
-    ));
+    ),
+  );
 
-  it("rolls back the schema and the state when a statement fails", () =>
+  it.effect("rolls back the schema and the state when a statement fails", () =>
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(v1);
@@ -179,9 +185,10 @@ describe("Migrator", () => {
         expect((yield* Migrator.history(v1)).length).toBe(1);
         expect((yield* Migrator.plan(v2)).changes.length).toBe(1);
       }),
-    ));
+    ),
+  );
 
-  it("tracks each declared database separately", () =>
+  it.effect("tracks each declared database separately", () =>
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(app);
@@ -190,5 +197,6 @@ describe("Migrator", () => {
         expect((yield* Migrator.plan(app)).changes).toEqual([]);
         expect(yield* tableNames).toEqual(["_effect_orm_schema", "events", "posts", "users"]);
       }),
-    ));
+    ),
+  );
 });

@@ -1,11 +1,12 @@
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
-import { describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { describe, expect } from "vite-plus/test";
 import { Client, Database, eq, Index, Table } from "@thomasfosterau/effect-orm";
 import { Column, Explain, layer, Migrator } from "../src/index.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(layer({ filename: ":memory:" }))));
+  effect.pipe(Effect.provide(layer({ filename: ":memory:" })));
 
 const posts = Table.make("posts", {
   id: Column.integer().primaryKey(),
@@ -16,7 +17,7 @@ const byAuthor = Index.make("posts_by_author", posts, [posts.author]);
 const app = Database.make("x", { posts, byAuthor });
 
 describe("SQLite EXPLAIN QUERY PLAN", () => {
-  it("reads the steps, the indexes used and full scans", () =>
+  it.effect("reads the steps, the indexes used and full scans", () =>
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(app);
@@ -42,7 +43,8 @@ describe("SQLite EXPLAIN QUERY PLAN", () => {
         expect(scan.fullScans).toEqual(["posts"]);
         expect(scan.all.map((s) => s.operation)).toContain("USE TEMP B-TREE FOR ORDER BY");
       }),
-    ));
+    ),
+  );
 
   it("nests steps under their parents", () => {
     const plan = Explain.fromRows([

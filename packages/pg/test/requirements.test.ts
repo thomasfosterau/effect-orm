@@ -4,7 +4,8 @@ import * as TestPglite from "./pglite.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { describe, expect, expectTypeOf, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { describe, expect, expectTypeOf } from "vite-plus/test";
 import { Client, Database, Index, Table } from "@thomasfosterau/effect-orm";
 import { Column, Extensions, Migrator, Pgvector, Postgis } from "../src/index.ts";
 import * as R from "effect/Record";
@@ -12,9 +13,7 @@ import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
-  Effect.runPromise(
-    effect.pipe(Effect.provide(TestPglite.layer({ extensions: { citext, pg_trgm } }))),
-  );
+  effect.pipe(Effect.provide(TestPglite.layer({ extensions: { citext, pg_trgm } })));
 
 const postgis = Postgis.extension;
 const ci = Extensions.citext;
@@ -72,7 +71,7 @@ describe("extension requirements", () => {
     >().toEqualTypeOf<unknown>();
   });
 
-  it("checks needs added with Table.requires, and creates them first", () =>
+  it.effect("checks needs added with Table.requires, and creates them first", () =>
     run(
       Effect.gen(function* () {
         const notes = Table.requires(
@@ -90,9 +89,10 @@ describe("extension requirements", () => {
         expect(plan.statements[0]).toBe(`CREATE EXTENSION IF NOT EXISTS "pg_trgm"`);
         expect(plan.statements[1]).toMatch(/^CREATE TABLE "notes"/);
       }),
-    ));
+    ),
+  );
 
-  it("checks an index's needs, and creates them before the index", () =>
+  it.effect("checks an index's needs, and creates them before the index", () =>
     run(
       Effect.gen(function* () {
         const notes = Table.make("notes", {
@@ -121,7 +121,8 @@ describe("extension requirements", () => {
           plan.statements.findIndex((s) => s.startsWith("CREATE INDEX")),
         );
       }),
-    ));
+    ),
+  );
 
   it("checks every version of a version chain", () => {
     const v1 = Database.make("app", { postgis, ci, places });
@@ -164,7 +165,7 @@ describe("variadic Database.make and groups", () => {
     expectTypeOf<Database.TableNames<typeof empty>>().toEqualTypeOf<never>();
   });
 
-  it("routes queries by the tables a variadic database declares", () =>
+  it.effect("routes queries by the tables a variadic database declares", () =>
     run(
       Effect.gen(function* () {
         const app = Database.make("app", notes);
@@ -175,7 +176,8 @@ describe("variadic Database.make and groups", () => {
         // @ts-expect-error: places is not part of app
         const _rejected = () => db.insert(places);
       }),
-    ));
+    ),
+  );
 
   it("rejects the argument that needs an undeclared extension", () => {
     Database.make("app", postgis, ci, places);
@@ -197,7 +199,7 @@ describe("variadic Database.make and groups", () => {
     expect(() => Database.make("app", notes, Database.group(notes))).toThrow(/declared twice/);
   });
 
-  it("migrates a variadic database, and chains versions", () =>
+  it.effect("migrates a variadic database, and chains versions", () =>
     run(
       Effect.gen(function* () {
         const v1 = Database.make("app", notes);
@@ -208,5 +210,6 @@ describe("variadic Database.make and groups", () => {
           Database.add(v1, Database.make("other", notes) as never, () => Effect.void),
         ).toThrow(/not a version of/);
       }),
-    ));
+    ),
+  );
 });

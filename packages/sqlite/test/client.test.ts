@@ -3,7 +3,8 @@ import * as Layer from "effect/Layer";
 import * as Reactivity from "effect/reactivity/Reactivity";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
-import { describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { describe, expect } from "vite-plus/test";
 import { Client, Dialect, eq } from "@thomasfosterau/effect-orm";
 import { Migrator, SqliteClient } from "../src/index.ts";
 import { analytics, app, events, users } from "./schema.ts";
@@ -12,13 +13,13 @@ const memory = () => SqliteClient.make({ filename: ":memory:" });
 
 const run = <A, E>(
   effect: Effect.Effect<A, E, Reactivity.Reactivity | import("effect/Scope").Scope>,
-) => Effect.runPromise(Effect.scoped(effect).pipe(Effect.provide(Reactivity.layer)));
+) => Effect.scoped(effect).pipe(Effect.provide(Reactivity.layer));
 
 const migrate = (database: typeof app | typeof analytics, sql: SqlClient.SqlClient) =>
   Migrator.apply(database).pipe(Effect.provideService(SqlClient.SqlClient, sql));
 
 describe("Client", () => {
-  it("routes each query to the database that declares its table", () =>
+  it.live("routes each query to the database that declares its table", () =>
     run(
       Effect.gen(function* () {
         const appSql = yield* memory();
@@ -57,9 +58,10 @@ describe("Client", () => {
           { name: "Ada" },
         ]);
       }),
-    ));
+    ),
+  );
 
-  it("reads from replicas, except in transactions and under Client.primary", () =>
+  it.live("reads from replicas, except in transactions and under Client.primary", () =>
     run(
       Effect.gen(function* () {
         // Two separate in-memory databases stand in for a primary and a lagging replica.
@@ -88,9 +90,10 @@ describe("Client", () => {
           .returning({ name: users.name });
         expect(renamed).toEqual([{ name: "Ada L." }]);
       }),
-    ));
+    ),
+  );
 
-  it("spreads reads over replicas, round robin", () =>
+  it.live("spreads reads over replicas, round robin", () =>
     run(
       Effect.gen(function* () {
         const primary = yield* memory();
@@ -111,17 +114,17 @@ describe("Client", () => {
         const seen = [yield* name, yield* name, yield* name].map((r) => r.name);
         expect(seen).toEqual(["replica 0", "replica 1", "replica 0"]);
       }),
-    ));
+    ),
+  );
 
-  it("uses the SqlClient in the environment by default", () =>
-    Effect.runPromise(
-      Effect.gen(function* () {
-        yield* Migrator.apply(app);
-        const db = yield* Client.make(app);
-        yield* db.insert(users).values({ name: "Ada", email: "ada@example.com" });
-        expect(yield* db.select({ n: users.id }).from(users)).toEqual([{ n: 1 }]);
-      }).pipe(Effect.provide(Layer.fresh(SqliteClient.layer({ filename: ":memory:" })))),
-    ));
+  it.live("uses the SqlClient in the environment by default", () =>
+    Effect.gen(function* () {
+      yield* Migrator.apply(app);
+      const db = yield* Client.make(app);
+      yield* db.insert(users).values({ name: "Ada", email: "ada@example.com" });
+      expect(yield* db.select({ n: users.id }).from(users)).toEqual([{ n: 1 }]);
+    }).pipe(Effect.provide(Layer.fresh(SqliteClient.layer({ filename: ":memory:" })))),
+  );
 });
 
 describe("Client dialect detection", () => {
@@ -141,39 +144,41 @@ describe("Client dialect detection", () => {
     }).pipe(Effect.provide(Reactivity.layer));
 
   const dialectOf = (dialect: Statement.Dialect, driver: string) =>
-    Effect.runPromise(
-      Client.make(Client.connect(app, { primary: fake(dialect, driver) })).pipe(
-        Effect.map((db) => db.dialect.name),
-      ),
+    Client.make(Client.connect(app, { primary: fake(dialect, driver) })).pipe(
+      Effect.map((db) => db.dialect.name),
     );
 
-  it("reads the dialect from the compiler, not the driver name", async () => {
-    expect(await dialectOf("pg", "acme-postgresql-lookalike")).toBe("postgres");
-    expect(await dialectOf("pg", "neon-serverless")).toBe("postgres");
-    expect(await dialectOf("sqlite", "pg-lite-but-sqlite")).toBe("sqlite");
-  });
+  it.live("reads the dialect from the compiler, not the driver name", () =>
+    Effect.gen(function* () {
+      expect(yield* dialectOf("pg", "acme-postgresql-lookalike")).toBe("postgres");
+      expect(yield* dialectOf("pg", "neon-serverless")).toBe("postgres");
+      expect(yield* dialectOf("sqlite", "pg-lite-but-sqlite")).toBe("sqlite");
+    }),
+  );
 
-  it("fails clearly on a dialect effect-orm does not support", async () => {
-    for (const [dialect, driver] of [
-      ["mysql", "mysql2"],
-      ["mssql", "mssql"],
-      ["clickhouse", "clickhouse"],
-    ] as const) {
-      const error = await Effect.runPromise(
-        Client.make(Client.connect(app, { primary: fake(dialect, driver) })).pipe(Effect.flip),
-      );
-      expect(error).toBeInstanceOf(Client.UnsupportedDialectError);
-      expect(error).toMatchObject({ _tag: "UnsupportedDialectError", driver });
-      expect(error.message).toContain(driver);
-    }
-  });
+  it.live("fails clearly on a dialect effect-orm does not support", () =>
+    Effect.gen(function* () {
+      for (const [dialect, driver] of [
+        ["mysql", "mysql2"],
+        ["mssql", "mssql"],
+        ["clickhouse", "clickhouse"],
+      ] as const) {
+        const error = yield* Client.make(
+          Client.connect(app, { primary: fake(dialect, driver) }),
+        ).pipe(Effect.flip);
+        expect(error).toBeInstanceOf(Client.UnsupportedDialectError);
+        expect(error).toMatchObject({ _tag: "UnsupportedDialectError", driver });
+        expect(error.message).toContain(driver);
+      }
+    }),
+  );
 
-  it("uses an explicit dialect without detecting one", async () => {
-    const db = await Effect.runPromise(
-      Client.make(
+  it.live("uses an explicit dialect without detecting one", () =>
+    Effect.gen(function* () {
+      const db = yield* Client.make(
         Client.connect(app, { primary: fake("mysql", "mysql2"), dialect: Dialect.postgres }),
-      ),
-    );
-    expect(db.dialect.name).toBe("postgres");
-  });
+      );
+      expect(db.dialect.name).toBe("postgres");
+    }),
+  );
 });

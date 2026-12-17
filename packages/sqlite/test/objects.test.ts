@@ -1,7 +1,8 @@
 import { plain } from "./plain.ts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
-import { assert, describe, expect, expectTypeOf, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { assert, describe, expect, expectTypeOf } from "vite-plus/test";
 import {
   Client,
   Database,
@@ -17,7 +18,7 @@ import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(layer({ filename: ":memory:" }))));
+  effect.pipe(Effect.provide(layer({ filename: ":memory:" })));
 
 const schemaObjects = Effect.flatMap(
   SqlClient.SqlClient,
@@ -86,7 +87,7 @@ const declare = (books: ReturnType<typeof makeBooks>, options?: { viewStatus?: s
 };
 
 describe("schema objects", () => {
-  it("creates views, indexes, triggers and raw objects after what they depend on", () =>
+  it.effect("creates views, indexes, triggers and raw objects after what they depend on", () =>
     run(
       Effect.gen(function* () {
         const { database, published } = declare(makeBooks(false));
@@ -135,50 +136,54 @@ describe("schema objects", () => {
           .from(makeBooks(false));
         expect(plain(touched)).toEqual({ at: 42 });
       }),
-    ));
+    ),
+  );
 
-  it("recreates dependents around a table rebuild, and keeps them for in-place changes", () =>
-    run(
-      Effect.gen(function* () {
-        yield* Migrator.apply(declare(makeBooks(false)).database);
-        const db = yield* Client.make(declare(makeBooks(false)).database);
-        const [ada] = yield* db.insert(authors).values({ name: "Ada" }).returning();
-        assert.isDefined(ada);
-        yield* db
-          .insert(makeBooks(false))
-          .values({ authorId: ada.id, title: "Notes", status: "published" });
+  it.effect(
+    "recreates dependents around a table rebuild, and keeps them for in-place changes",
+    () =>
+      run(
+        Effect.gen(function* () {
+          yield* Migrator.apply(declare(makeBooks(false)).database);
+          const db = yield* Client.make(declare(makeBooks(false)).database);
+          const [ada] = yield* db.insert(authors).values({ name: "Ada" }).returning();
+          assert.isDefined(ada);
+          yield* db
+            .insert(makeBooks(false))
+            .values({ authorId: ada.id, title: "Notes", status: "published" });
 
-        // A UNIQUE column cannot be added in place: books is rebuilt.
-        const v2 = declare(makeBooks(true));
-        const plan = yield* Migrator.apply(v2.database);
-        expect(Arr.sort(plan.recreated, Order.String)).toEqual([
-          "index:books_author_idx",
-          "index:books_drafts_idx",
-          "trigger:books_touch",
-          "view:published_books",
-        ]);
-        expect(plan.statements[0]).toBe(`DROP TRIGGER IF EXISTS "books_touch"`);
-        expect(plan.statements.at(-1)).toMatch(/^CREATE TRIGGER "books_touch"/);
-        const db2 = yield* Client.make(v2.database);
-        expect(yield* db2.select().from(v2.published)).toEqual([
-          { id: 1, title: "Notes", author: "Ada" },
-        ]);
-        expect((yield* schemaObjects).length).toBe(7);
+          // A UNIQUE column cannot be added in place: books is rebuilt.
+          const v2 = declare(makeBooks(true));
+          const plan = yield* Migrator.apply(v2.database);
+          expect(Arr.sort(plan.recreated, Order.String)).toEqual([
+            "index:books_author_idx",
+            "index:books_drafts_idx",
+            "trigger:books_touch",
+            "view:published_books",
+          ]);
+          expect(plan.statements[0]).toBe(`DROP TRIGGER IF EXISTS "books_touch"`);
+          expect(plan.statements.at(-1)).toMatch(/^CREATE TRIGGER "books_touch"/);
+          const db2 = yield* Client.make(v2.database);
+          expect(yield* db2.select().from(v2.published)).toEqual([
+            { id: 1, title: "Notes", author: "Ada" },
+          ]);
+          expect((yield* schemaObjects).length).toBe(7);
 
-        // Changing only the view replaces only the view.
-        const v3 = declare(makeBooks(true), { viewStatus: "draft" });
-        const plan3 = yield* Migrator.apply(v3.database);
-        expect(plan3.changes.map((c) => c._tag)).toEqual(["Replace"]);
-        expect(plan3.statements).toEqual([
-          `DROP VIEW IF EXISTS "published_books"`,
-          expect.stringMatching(
-            /^CREATE VIEW "published_books" AS SELECT .* WHERE "books"."status" = 'draft'$/,
-          ),
-        ]);
-      }),
-    ));
+          // Changing only the view replaces only the view.
+          const v3 = declare(makeBooks(true), { viewStatus: "draft" });
+          const plan3 = yield* Migrator.apply(v3.database);
+          expect(plan3.changes.map((c) => c._tag)).toEqual(["Replace"]);
+          expect(plan3.statements).toEqual([
+            `DROP VIEW IF EXISTS "published_books"`,
+            expect.stringMatching(
+              /^CREATE VIEW "published_books" AS SELECT .* WHERE "books"."status" = 'draft'$/,
+            ),
+          ]);
+        }),
+      ),
+  );
 
-  it("drops objects that are no longer declared, without needing allowDestructive", () =>
+  it.effect("drops objects that are no longer declared, without needing allowDestructive", () =>
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(declare(makeBooks(false)).database);
@@ -194,5 +199,6 @@ describe("schema objects", () => {
         ]);
         expect(yield* schemaObjects).toEqual(["table:authors", "table:books"]);
       }),
-    ));
+    ),
+  );
 });

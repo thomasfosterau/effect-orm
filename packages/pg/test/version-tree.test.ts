@@ -3,7 +3,8 @@ import { PgliteClient } from "@effect/sql-pglite";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { describe, expect } from "vite-plus/test";
 import { Client, Database, sql, Table, View } from "@thomasfosterau/effect-orm";
 import { Column, Migrator, PgSchema, VersionTree } from "../src/index.ts";
 import * as R from "effect/Record";
@@ -44,7 +45,7 @@ const views = VersionTree.views(tree, tables, {
 const app = Database.make("app", catalogue, VersionTree.group(tables, views));
 
 const run = <A, E>(effect: Effect.Effect<A, E, any>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(PgliteClient.layer())) as Effect.Effect<A, E>);
+  effect.pipe(Effect.provide(PgliteClient.layer())) as Effect.Effect<A, E>;
 
 const id = "6d4a8a5c-0b0e-4f5a-9b67-1f6f0f0c1d2e";
 const other = "7e5b9b6d-1c1f-4a6b-8c78-2a7a1a1d2e3f";
@@ -93,7 +94,7 @@ describe("VersionTree", () => {
     ).toThrow(/collides/);
   });
 
-  it("migrates, and its views fail closed at the head", () =>
+  it.effect("migrates, and its views fail closed at the head", () =>
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(app);
@@ -183,5 +184,6 @@ describe("VersionTree", () => {
         const head = yield* db.select({ action: views.leaves.book.action }).from(views.leaves.book);
         expect(head).toEqual([{ action: "delete" }]);
       }),
-    ));
+    ),
+  );
 });

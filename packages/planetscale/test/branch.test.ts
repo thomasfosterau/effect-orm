@@ -5,10 +5,12 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
-import { describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import * as Redacted from "effect/Redacted";
+import { describe, expect } from "vite-plus/test";
 import { Database, Table } from "@thomasfosterau/effect-orm";
 import { Column, Role } from "@thomasfosterau/effect-orm-pg";
-import { Branch, Connector, Credentials } from "../src/index.ts";
+import { Branch, Connection, Connector, Credentials } from "../src/index.ts";
 import * as Fake from "./fake.ts";
 
 const users = Table.make("users", {
@@ -31,20 +33,17 @@ const run = <A, E>(
   effect: (fake: ReturnType<typeof Fake.make>) => Effect.Effect<A, E, any>,
   options: Fake.FakeOptions = {},
 ) =>
-  Effect.runPromise(
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      const fake = Fake.make({
-        ...options,
-        onRole: (name) =>
-          Effect.runPromise(Effect.asVoid(sql.unsafe(`CREATE ROLE "${name}" LOGIN`))),
-      });
-      return yield* effect(fake).pipe(
-        Effect.provide(fake.layer()),
-        Effect.provideService(Connector.Connector, () => Effect.succeed(sql)),
-      ) as Effect.Effect<A, E>;
-    }).pipe(Effect.provide(PgliteClient.layer({}))),
-  );
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const fake = Fake.make({
+      ...options,
+      onRole: (name) => sql.unsafe(`CREATE ROLE "${name}" LOGIN`).pipe(Effect.asVoid, Effect.orDie),
+    });
+    return yield* effect(fake).pipe(
+      Effect.provide(fake.layer()),
+      Effect.provideService(Connector.Connector, () => Effect.succeed(sql)),
+    ) as Effect.Effect<A, E>;
+  }).pipe(Effect.provide(PgliteClient.layer({})));
 
 const isMember = (role: string, group: string) =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
@@ -69,8 +68,7 @@ describe("Credentials", () => {
     expect(() => Credentials.port({ pooled: true, target: "replica" })).toThrow(/PgBouncer/);
   });
 
-  it("encodes the replica suffix and password in URLs", async () => {
-    const { Redacted } = await import("effect");
+  it("encodes the replica suffix and password in URLs", () => {
     const url = Credentials.url(
       {
         host: "abc.horizon.psdb.cloud",
@@ -85,7 +83,7 @@ describe("Credentials", () => {
     );
   });
 
-  it("creates credentials and grants them declared roles", () =>
+  it.live("creates credentials and grants them declared roles", () =>
     run(({ fake, log }) =>
       Effect.gen(function* () {
         yield* Branch.migrate({ database: "app" }, app);
@@ -105,9 +103,10 @@ describe("Credentials", () => {
         expect(admins.map((c) => (c.body as any).ttl)).toEqual([600, 600]);
         expect(log().filter((l) => l.startsWith("DELETE"))).toHaveLength(2);
       }),
-    ));
+    ),
+  );
 
-  it("deletes the credentials again when granting fails", () =>
+  it.live("deletes the credentials again when granting fails", () =>
     run(({ fake }) =>
       Effect.gen(function* () {
         const exit = yield* Effect.exit(
@@ -116,11 +115,12 @@ describe("Credentials", () => {
         expect(Exit.isFailure(exit)).toBe(true);
         expect([...fake.roles.values()].map((r) => r.name)).toEqual([]);
       }),
-    ));
+    ),
+  );
 });
 
 describe("Branch.preview", () => {
-  it("creates, migrates and hands out credentials, then cleans everything up", () =>
+  it.live("creates, migrates and hands out credentials, then cleans everything up", () =>
     run(
       ({ fake, log }) =>
         Effect.gen(function* () {
@@ -155,28 +155,27 @@ describe("Branch.preview", () => {
           ]);
         }),
       { pollsUntilReady: 1 },
-    ));
+    ),
+  );
 });
 
 describe("Connection.config", () => {
-  it("connects replicas directly and the primary through PgBouncer when pooled", async () => {
-    const { Connection } = await import("../src/index.ts");
-    const { Redacted } = await import("effect");
-    const seen: Array<unknown> = [];
-    const creds = {
-      host: "abc.horizon.psdb.cloud",
-      username: "svc.b1",
-      password: Redacted.make("pw"),
-      database: "postgres",
-    };
-    const config = Connection.config(creds, {
-      replicas: ["r-1", "r-2"],
-      pooled: true,
-      client: { applicationName: "api" },
-    });
-    expect(config.replicas).toHaveLength(2);
-    await Effect.runPromise(
-      Effect.gen(function* () {
+  it.live("connects replicas directly and the primary through PgBouncer when pooled", () =>
+    Effect.gen(function* () {
+      const seen: Array<unknown> = [];
+      const creds = {
+        host: "abc.horizon.psdb.cloud",
+        username: "svc.b1",
+        password: Redacted.make("pw"),
+        database: "postgres",
+      };
+      const config = Connection.config(creds, {
+        replicas: ["r-1", "r-2"],
+        pooled: true,
+        client: { applicationName: "api" },
+      });
+      expect(config.replicas).toHaveLength(2);
+      yield* Effect.gen(function* () {
         for (const layer of [config.primary, ...config.replicas!]) {
           yield* Effect.scoped(Layer.build(layer));
         }
@@ -185,13 +184,13 @@ describe("Connection.config", () => {
           seen.push(Connector.pgConfig(credentials, options));
           return Effect.succeed({} as SqlClient.SqlClient);
         }),
-      ),
-    );
-    expect(seen).toMatchObject([
-      { port: 6432, username: "svc.b1", prepare: false, ssl: true, applicationName: "api" },
-      { port: 5432, username: "svc.b1|r-1", ssl: true, applicationName: "api" },
-      { port: 5432, username: "svc.b1|r-2", ssl: true, applicationName: "api" },
-    ]);
-    expect(seen[1]).not.toHaveProperty("prepare");
-  });
+      );
+      expect(seen).toMatchObject([
+        { port: 6432, username: "svc.b1", prepare: false, ssl: true, applicationName: "api" },
+        { port: 5432, username: "svc.b1|r-1", ssl: true, applicationName: "api" },
+        { port: 5432, username: "svc.b1|r-2", ssl: true, applicationName: "api" },
+      ]);
+      expect(seen[1]).not.toHaveProperty("prepare");
+    }),
+  );
 });

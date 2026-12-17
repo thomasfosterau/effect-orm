@@ -19,7 +19,8 @@
         "name": "@effect/language-service",
         // effect-orm is built on these: the SQL client, its drivers and
         // Reactivity, Model, and the CLI, HTTP and platform modules the bin,
-        // middleware and migration files use. The pinned Effect marks them
+        // middleware and migration files use, and @effect/vitest for the tests.
+        // The pinned Effect marks them
         // unstable, and the catalog moves them together with `effect`.
         "allowedUnstableApis": [
           "effect/sql",
@@ -33,7 +34,8 @@
           "@effect/sql-pg",
           "@effect/sql-pglite",
           "@effect/sql-sqlite-node",
-          "@effect/platform-node"
+          "@effect/platform-node",
+          "@effect/vitest"
         ],
         // `@enfect/oxlint`, which vite.config.ts loads, ships its own `effect`.
         "allowedDuplicatedPackages": ["effect"],

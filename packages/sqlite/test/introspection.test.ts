@@ -4,7 +4,8 @@
  */
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
-import { describe, expect, expectTypeOf, it } from "vite-plus/test";
+import { describe, expect, expectTypeOf } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import {
   asc,
   Constraint,
@@ -120,7 +121,7 @@ describe("introspection", () => {
     expect(View.isView(users)).toBe(false);
   });
 
-  it("generic helpers keep the query's row type and run", () =>
+  it.effect("generic helpers keep the query's row type and run", () =>
     run((db) =>
       Effect.gen(function* () {
         yield* db.insert(users).values([
@@ -141,5 +142,6 @@ describe("introspection", () => {
           `SELECT "users"."name" AS "c0" FROM "users" ORDER BY "users"."name" DESC LIMIT ? OFFSET ?`,
         );
       }),
-    ));
+    ),
+  );
 });

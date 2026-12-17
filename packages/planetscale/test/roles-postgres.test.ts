@@ -7,7 +7,8 @@ import { PgClient } from "@effect/sql-pg";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as SqlClient from "effect/sql/SqlClient";
-import { describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { describe, expect } from "vite-plus/test";
 import { Database, Table } from "@thomasfosterau/effect-orm";
 import { Column, Migrator, Role } from "@thomasfosterau/effect-orm-pg";
 
@@ -16,26 +17,24 @@ const id = `${process.pid}_${Date.now().toString(36)}`;
 const schema = `roles_${id}`;
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
-  Effect.runPromise(
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* sql.unsafe(`CREATE SCHEMA "${schema}"`);
-      return yield* effect.pipe(
-        Effect.ensuring(Effect.ignore(sql.unsafe(`DROP SCHEMA "${schema}" CASCADE`))),
-      );
-    }).pipe(
-      Effect.provide(
-        PgClient.layer({
-          url: Redacted.make(url!),
-          maxConnections: 1,
-          startupParameters: { search_path: schema },
-        }),
-      ),
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql.unsafe(`CREATE SCHEMA "${schema}"`);
+    return yield* effect.pipe(
+      Effect.ensuring(Effect.ignore(sql.unsafe(`DROP SCHEMA "${schema}" CASCADE`))),
+    );
+  }).pipe(
+    Effect.provide(
+      PgClient.layer({
+        url: Redacted.make(url!),
+        maxConnections: 1,
+        startupParameters: { search_path: schema },
+      }),
     ),
   );
 
 describe.skipIf(url === undefined)("Postgres roles and grants (real Postgres)", () => {
-  it("enforces the declared grants on a member login role", () =>
+  it.effect("enforces the declared grants on a member login role", () =>
     run(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
@@ -75,5 +74,6 @@ describe.skipIf(url === undefined)("Postgres roles and grants (real Postgres)", 
         yield* sql.unsafe(`REVOKE USAGE ON SCHEMA "${schema}" FROM "${login}"`);
         yield* sql.unsafe(`DROP ROLE "${login}"`);
       }),
-    ));
+    ),
+  );
 });

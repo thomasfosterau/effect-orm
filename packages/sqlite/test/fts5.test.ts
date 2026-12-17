@@ -3,7 +3,8 @@ import * as Option from "effect/Option";
 import { plain } from "./plain.ts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
-import { describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { describe, expect } from "vite-plus/test";
 import { Client, Database, eq, Table } from "@thomasfosterau/effect-orm";
 import { Column, Fts5, layer, Migrator } from "../src/index.ts";
 
@@ -29,10 +30,10 @@ const notes = Fts5.table(
 const app = Database.make("app", Fts5.extension, articles, articlesSearch, notes);
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(layer({ filename: ":memory:" }))));
+  effect.pipe(Effect.provide(layer({ filename: ":memory:" })));
 
 describe("FTS5", () => {
-  it("renders the virtual table and its sync triggers", () =>
+  it.effect("renders the virtual table and its sync triggers", () =>
     run(
       Effect.gen(function* () {
         const plan = yield* Migrator.plan(app);
@@ -43,9 +44,10 @@ describe("FTS5", () => {
           `CREATE VIRTUAL TABLE "notes" USING fts5("text", "tag" UNINDEXED, prefix='2 3')`,
         );
       }),
-    ));
+    ),
+  );
 
-  it("indexes an external content table and searches it", () =>
+  it.effect("indexes an external content table and searches it", () =>
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(app);
@@ -93,9 +95,10 @@ describe("FTS5", () => {
           .where(Fts5.match(articlesSearch, "fts5"));
         expect(after).toEqual([]);
       }),
-    ));
+    ),
+  );
 
-  it("works through an alias, and with user input", () =>
+  it.effect("works through an alias, and with user input", () =>
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(app);
@@ -122,9 +125,10 @@ describe("FTS5", () => {
           .where(Fts5.match(notes, Fts5.terms("good", { prefix: true })));
         expect(prefixed).toEqual([{ tag: "b" }]);
       }),
-    ));
+    ),
+  );
 
-  it("keeps rows when the table changes", () =>
+  it.effect("keeps rows when the table changes", () =>
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(app);
@@ -155,5 +159,6 @@ describe("FTS5", () => {
         ).toEqual([{ id: 1 }]);
         void db;
       }),
-    ));
+    ),
+  );
 });

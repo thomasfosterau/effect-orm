@@ -1,17 +1,16 @@
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
-import { describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { describe, expect } from "vite-plus/test";
 import { Client, Constraint, Database, eq, gte, Table } from "@thomasfosterau/effect-orm";
 import { Column, layer, Migrator } from "../src/index.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
-  Effect.runPromise(
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* sql.unsafe("PRAGMA foreign_keys = ON");
-      return yield* effect;
-    }).pipe(Effect.provide(layer({ filename: ":memory:" }))),
-  );
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql.unsafe("PRAGMA foreign_keys = ON");
+    return yield* effect;
+  }).pipe(Effect.provide(layer({ filename: ":memory:" })));
 
 const failed = <A, E extends { readonly _tag: string }, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(
@@ -50,7 +49,7 @@ const links = Table.make(
 const app = Database.make("app", { links, versions });
 
 describe("SQLite constraints", () => {
-  it("creates and enforces table-level constraints", () =>
+  it.effect("creates and enforces table-level constraints", () =>
     run(
       Effect.gen(function* () {
         const plan = yield* Migrator.apply(app);
@@ -88,9 +87,10 @@ describe("SQLite constraints", () => {
         yield* db.deleteFrom(versions).where(eq(versions.id, 1));
         expect(yield* db.select().from(links)).toEqual([]);
       }),
-    ));
+    ),
+  );
 
-  it("rebuilds the table when a constraint changes, keeping its rows", () =>
+  it.effect("rebuilds the table when a constraint changes, keeping its rows", () =>
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(app);
@@ -112,9 +112,10 @@ describe("SQLite constraints", () => {
         );
         expect((yield* Migrator.apply(v2)).changes).toEqual([]);
       }),
-    ));
+    ),
+  );
 
-  it("ON CONFLICT REPLACE on a unique constraint, and deferred foreign keys", () =>
+  it.effect("ON CONFLICT REPLACE on a unique constraint, and deferred foreign keys", () =>
     run(
       Effect.gen(function* () {
         const owners = Table.make("owners", { id: Column.integer().primaryKey() });
@@ -152,9 +153,10 @@ describe("SQLite constraints", () => {
         yield* db.insert(pets).values({ id: 2, name: "Rex", ownerId: 7 });
         expect(yield* db.select({ id: pets.id }).from(pets)).toEqual([{ id: 2 }]);
       }),
-    ));
+    ),
+  );
 
-  it("refuses NULLS NOT DISTINCT", () =>
+  it.effect("refuses NULLS NOT DISTINCT", () =>
     run(
       Effect.gen(function* () {
         const t = Table.make("t", { a: Column.integer().nullable() }, (t) => [
@@ -163,9 +165,10 @@ describe("SQLite constraints", () => {
         const error = yield* Migrator.apply(Database.make("x", { t })).pipe(Effect.flip);
         expect(error._tag).toBe("UnsupportedChangeError");
       }),
-    ));
+    ),
+  );
 
-  it("refuses tables in a namespace (a Postgres schema)", () =>
+  it.effect("refuses tables in a namespace (a Postgres schema)", () =>
     run(
       Effect.gen(function* () {
         const t = Table.makeIn("core")("t", { a: Column.integer() });
@@ -173,9 +176,10 @@ describe("SQLite constraints", () => {
         expect(error._tag).toBe("UnsupportedChangeError");
         expect(error.message).toContain("schema");
       }),
-    ));
+    ),
+  );
 
-  it("refuses array columns", () =>
+  it.effect("refuses array columns", () =>
     run(
       Effect.gen(function* () {
         const t = Table.make("t", { a: Column.text().array() });
@@ -183,5 +187,6 @@ describe("SQLite constraints", () => {
         expect(error._tag).toBe("UnsupportedChangeError");
         expect(error.message).toContain("array");
       }),
-    ));
+    ),
+  );
 });

@@ -4,7 +4,8 @@ import { postgis } from "@electric-sql/pglite-postgis";
 import * as TestPglite from "./pglite.ts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
-import { describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { describe, expect } from "vite-plus/test";
 import { asc, Client, Database, Table } from "@thomasfosterau/effect-orm";
 import { Column, Migrator, Postgis } from "../src/index.ts";
 
@@ -18,11 +19,11 @@ const places = Table.make("places", {
 const app = Database.make("app", Postgis.extension, places);
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(TestPglite.layer({ extensions: { postgis } }))));
+  effect.pipe(Effect.provide(TestPglite.layer({ extensions: { postgis } })));
 
 // Loading PostGIS into PGlite takes several seconds.
 describe("PostGIS", () => {
-  it(
+  it.effect(
     "creates the extension first, then stores, decodes and queries points",
     () =>
       run(

@@ -2,7 +2,8 @@ import { plain } from "./plain.ts";
 import * as TestPglite from "./pglite.ts";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
-import { describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { describe, expect } from "vite-plus/test";
 import {
   arrayContained,
   arrayContains,
@@ -15,7 +16,7 @@ import {
 import { Column, Migrator } from "../src/index.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(TestPglite.layer())));
+  effect.pipe(Effect.provide(TestPglite.layer()));
 
 const plants = Table.make("plants", {
   id: Column.integer().primaryKey(),
@@ -27,7 +28,7 @@ const plants = Table.make("plants", {
 const app = Database.make("app", { plants });
 
 describe("Array columns (Postgres)", () => {
-  it("declares, defaults, decodes and queries arrays", () =>
+  it.effect("declares, defaults, decodes and queries arrays", () =>
     run(
       Effect.gen(function* () {
         const plan = yield* Migrator.apply(app);
@@ -98,7 +99,8 @@ describe("Array columns (Postgres)", () => {
           yield* db.select({ s: plants.synonyms }).from(plants).where(eq(plants.id, 2)),
         ).toEqual([{ s: ["thai basil"] }]);
       }),
-    ));
+    ),
+  );
 });
 
 // Never called: type checked only.

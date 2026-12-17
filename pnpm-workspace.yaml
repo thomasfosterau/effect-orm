@@ -33,6 +33,8 @@ catalog:
   # `effect-tsgo patch` supports only the TypeScript, oxlint and tsrs versions
   # in its `components` table; move it together with vite-plus and typescript.
   "@effect/tsgo": 0.78.0
+  # Moves with `effect`.
+  "@effect/vitest": ^4.2.1
   "@enfect/oxlint": ^0.11.0
   fallow: 3.58.0
   vite-plus: ^1.10.0

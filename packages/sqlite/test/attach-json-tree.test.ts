@@ -2,12 +2,13 @@ import { plain } from "./plain.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { describe, expect } from "vite-plus/test";
 import { asc, Client, Database, eq } from "@thomasfosterau/effect-orm";
 import { Attach, Column, Json, layer, Migrator, Table } from "../src/index.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(layer({ filename: ":memory:" }))));
+  effect.pipe(Effect.provide(layer({ filename: ":memory:" })));
 
 const Meta = Schema.Struct({
   title: Schema.String,
@@ -20,7 +21,7 @@ const posts = Table.make("posts", {
 });
 
 describe("SQLite json_tree", () => {
-  it("walks every node of a document", () =>
+  it.effect("walks every node of a document", () =>
     run(
       Effect.gen(function* () {
         const app = Database.make("x", { posts });
@@ -46,11 +47,12 @@ describe("SQLite json_tree", () => {
           { key: "views", path: "$.stats.views", type: "integer", atom: 3 },
         ]);
       }),
-    ));
+    ),
+  );
 });
 
 describe("SQLite ATTACH DATABASE", () => {
-  it("queries tables of an attached database by schema name", () =>
+  it.effect("queries tables of an attached database by schema name", () =>
     run(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
@@ -72,5 +74,6 @@ describe("SQLite ATTACH DATABASE", () => {
         expect((yield* Attach.list).map((d) => d.name)).not.toContain("archive");
         expect(() => Attach.make("main")).toThrow(/own schema name/);
       }),
-    ));
+    ),
+  );
 });

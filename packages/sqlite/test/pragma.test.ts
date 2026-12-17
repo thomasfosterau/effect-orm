@@ -5,12 +5,13 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { mkdtempSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { describe, expect } from "vite-plus/test";
 import { Constraint, Database, Index, Table } from "@thomasfosterau/effect-orm";
 import { Column, layer, Migrator, Pragma } from "../src/index.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(layer({ filename: ":memory:" }))));
+  effect.pipe(Effect.provide(layer({ filename: ":memory:" })));
 
 const authors = Table.make("authors", { id: Column.integer().primaryKey() });
 const posts = Table.make(
@@ -26,7 +27,7 @@ const byAuthor = Index.make("posts_by_author", posts, [posts.author]);
 const app = Database.make("x", { authors, posts, byAuthor });
 
 describe("SQLite pragmas", () => {
-  it("reads and sets connection pragmas and the user version", () =>
+  it.effect("reads and sets connection pragmas and the user version", () =>
     run(
       Effect.gen(function* () {
         yield* Pragma.setForeignKeys(false);
@@ -40,9 +41,10 @@ describe("SQLite pragmas", () => {
         yield* Pragma.setUserVersion(7);
         expect(yield* Pragma.userVersion).toBe(7);
       }),
-    ));
+    ),
+  );
 
-  it("describes tables, checks integrity and runs maintenance", () =>
+  it.effect("describes tables, checks integrity and runs maintenance", () =>
     run(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
@@ -74,5 +76,6 @@ describe("SQLite pragmas", () => {
         expect(existsSync(copy)).toBe(true);
         rmSync(dir, { recursive: true });
       }),
-    ));
+    ),
+  );
 });

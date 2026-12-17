@@ -6,7 +6,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
-import { assert, describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import {
   and,
   Client,
@@ -49,7 +50,7 @@ const seed = (db: Db) =>
   });
 
 describe("insert", () => {
-  it("returns decoded rows, applying defaults", () =>
+  it.effect("returns decoded rows, applying defaults", () =>
     run((db) =>
       Effect.gen(function* () {
         const [row] = yield* db
@@ -60,9 +61,10 @@ describe("insert", () => {
         expect(plain(row)).toMatchObject({ id: 1, name: "Ada", isAdmin: false, bio: null });
         expect(DateTime.isDateTime(row.createdAt)).toBe(true);
       }),
-    ));
+    ),
+  );
 
-  it("encodes values through column schemas", () =>
+  it.effect("encodes values through column schemas", () =>
     run((db) =>
       Effect.gen(function* () {
         yield* seed(db);
@@ -71,9 +73,10 @@ describe("insert", () => {
         );
         expect(stored[0]).toEqual({ isAdmin: 1, meta: '{"tags":["fp","ts"]}' });
       }),
-    ));
+    ),
+  );
 
-  it("supports upserts with excluded()", () =>
+  it.effect("supports upserts with excluded()", () =>
     run((db) =>
       Effect.gen(function* () {
         yield* seed(db);
@@ -89,32 +92,37 @@ describe("insert", () => {
           .onConflictDoNothing();
         expect(yield* db.select({ n: count() }).from(users).one()).toEqual({ n: 2 });
       }),
-    ));
+    ),
+  );
 
-  it("fails with a typed SqlError on constraint violations", async () => {
-    const exit = await runExit((db) =>
-      Effect.gen(function* () {
-        yield* seed(db);
-        yield* db.insert(users).values({ name: "Ada 2", email: "ada@example.com" });
-      }),
-    );
-    assert(Exit.isFailure(exit));
-    expect(String(exit.cause)).toMatch(/SqlError|UniqueViolation|UNIQUE/);
-  });
+  it.effect("fails with a typed SqlError on constraint violations", () =>
+    Effect.gen(function* () {
+      const exit = yield* runExit((db) =>
+        Effect.gen(function* () {
+          yield* seed(db);
+          yield* db.insert(users).values({ name: "Ada 2", email: "ada@example.com" });
+        }),
+      );
+      assert(Exit.isFailure(exit));
+      expect(String(exit.cause)).toMatch(/SqlError|UniqueViolation|UNIQUE/);
+    }),
+  );
 
-  it("fails with an EncodeError when a value violates the column schema", async () => {
-    const exit = await runExit((db) =>
-      db
-        .insert(posts)
-        .values({ authorId: 1.5, title: "bad" })
-        .pipe(Effect.catchTag("EncodeError", (e) => Effect.succeed(`encode: ${e.message}`))),
-    );
-    expect(Exit.isSuccess(exit) && String(exit.value)).toMatch(/^encode:/);
-  });
+  it.effect("fails with an EncodeError when a value violates the column schema", () =>
+    Effect.gen(function* () {
+      const exit = yield* runExit((db) =>
+        db
+          .insert(posts)
+          .values({ authorId: 1.5, title: "bad" })
+          .pipe(Effect.catchTag("EncodeError", (e) => Effect.succeed(`encode: ${e.message}`))),
+      );
+      expect(Exit.isSuccess(exit) && String(exit.value)).toMatch(/^encode:/);
+    }),
+  );
 });
 
 describe("select", () => {
-  it("selects whole rows", () =>
+  it.effect("selects whole rows", () =>
     run((db) =>
       Effect.gen(function* () {
         yield* seed(db);
@@ -125,9 +133,10 @@ describe("select", () => {
           ["Hello", "draft", []],
         ]);
       }),
-    ));
+    ),
+  );
 
-  it("selects partial fields with where / orderBy / limit", () =>
+  it.effect("selects partial fields with where / orderBy / limit", () =>
     run((db) =>
       Effect.gen(function* () {
         yield* seed(db);
@@ -142,9 +151,10 @@ describe("select", () => {
           { id: 1, title: "Effect" },
         ]);
       }),
-    ));
+    ),
+  );
 
-  it("decodes booleans, json and nullable columns", () =>
+  it.effect("decodes booleans, json and nullable columns", () =>
     run((db) =>
       Effect.gen(function* () {
         yield* seed(db);
@@ -154,14 +164,17 @@ describe("select", () => {
         const none = yield* db.select().from(users).where(eq(users.name, "Nobody")).first();
         expect(Option.isNone(none)).toBe(true);
       }),
-    ));
+    ),
+  );
 
-  it("one() fails with NoSuchElementError", async () => {
-    const exit = await runExit((db) => db.select().from(users).where(eq(users.id, 42)).one());
-    expect(Exit.isFailure(exit) && String(exit.cause)).toMatch(/NoSuchElementError/);
-  });
+  it.effect("one() fails with NoSuchElementError", () =>
+    Effect.gen(function* () {
+      const exit = yield* runExit((db) => db.select().from(users).where(eq(users.id, 42)).one());
+      expect(Exit.isFailure(exit) && String(exit.cause)).toMatch(/NoSuchElementError/);
+    }),
+  );
 
-  it("inner join nests whole tables by name", () =>
+  it.effect("inner join nests whole tables by name", () =>
     run((db) =>
       Effect.gen(function* () {
         yield* seed(db);
@@ -173,9 +186,10 @@ describe("select", () => {
         expect(Arr.getUnsafe(rows, 0).users.name).toBe("Ada");
         expect(Arr.getUnsafe(rows, 0).posts.title).toBe("Effect");
       }),
-    ));
+    ),
+  );
 
-  it("left join yields null for missing rows", () =>
+  it.effect("left join yields null for missing rows", () =>
     run((db) =>
       Effect.gen(function* () {
         yield* seed(db);
@@ -192,9 +206,10 @@ describe("select", () => {
           ["Hello", "Bob", null],
         ]);
       }),
-    ));
+    ),
+  );
 
-  it("nested left-joined table is null when unmatched", () =>
+  it.effect("nested left-joined table is null when unmatched", () =>
     run((db) =>
       Effect.gen(function* () {
         yield* seed(db);
@@ -204,9 +219,10 @@ describe("select", () => {
           .leftJoin(posts, and(eq(posts.authorId, users.id), eq(posts.views, 999)));
         expect(rows.every((r) => Option.isNone(r.post))).toBe(true);
       }),
-    ));
+    ),
+  );
 
-  it("aggregates with groupBy / having", () =>
+  it.effect("aggregates with groupBy / having", () =>
     run((db) =>
       Effect.gen(function* () {
         yield* seed(db);
@@ -218,9 +234,10 @@ describe("select", () => {
           .having(gt(count(posts.id), 1));
         expect(rows).toEqual([{ author: "Ada", posts: 2 }]);
       }),
-    ));
+    ),
+  );
 
-  it("raw sql with a schema", () =>
+  it.effect("raw sql with a schema", () =>
     run((db) =>
       Effect.gen(function* () {
         yield* seed(db);
@@ -230,25 +247,28 @@ describe("select", () => {
           .where(inArray(users.name, ["Ada"]));
         expect(rows).toEqual([{ len: 3 }]);
       }),
-    ));
+    ),
+  );
 
-  it("surfaces bad data as a DecodeError", async () => {
-    const exit = await runExit((db) =>
-      Effect.gen(function* () {
-        yield* seed(db);
-        yield* db.sql.unsafe(`UPDATE "posts" SET "status" = 'archived' WHERE "id" = 1`);
-        return yield* db
-          .select({ status: posts.status })
-          .from(posts)
-          .pipe(Effect.catchTag("DecodeError", () => Effect.succeed("decode-error" as const)));
-      }),
-    );
-    expect(Exit.isSuccess(exit) && exit.value).toBe("decode-error");
-  });
+  it.effect("surfaces bad data as a DecodeError", () =>
+    Effect.gen(function* () {
+      const exit = yield* runExit((db) =>
+        Effect.gen(function* () {
+          yield* seed(db);
+          yield* db.sql.unsafe(`UPDATE "posts" SET "status" = 'archived' WHERE "id" = 1`);
+          return yield* db
+            .select({ status: posts.status })
+            .from(posts)
+            .pipe(Effect.catchTag("DecodeError", () => Effect.succeed("decode-error" as const)));
+        }),
+      );
+      expect(Exit.isSuccess(exit) && exit.value).toBe("decode-error");
+    }),
+  );
 });
 
 describe("update / delete", () => {
-  it("updates with values and expressions", () =>
+  it.effect("updates with values and expressions", () =>
     run((db) =>
       Effect.gen(function* () {
         yield* seed(db);
@@ -259,9 +279,10 @@ describe("update / delete", () => {
           .returning({ views: posts.views, status: posts.status });
         expect(rows).toEqual([{ views: 11, status: "published" }]);
       }),
-    ));
+    ),
+  );
 
-  it("deletes with returning", () =>
+  it.effect("deletes with returning", () =>
     run((db) =>
       Effect.gen(function* () {
         yield* seed(db);
@@ -278,9 +299,10 @@ describe("update / delete", () => {
         yield* db.deleteFrom(posts).all();
         expect(yield* db.select({ n: count() }).from(posts).one()).toEqual({ n: 0 });
       }),
-    ));
+    ),
+  );
 
-  it("runs in a transaction and rolls back on failure", () =>
+  it.effect("runs in a transaction and rolls back on failure", () =>
     run((db) =>
       Effect.gen(function* () {
         yield* seed(db);
@@ -296,80 +318,91 @@ describe("update / delete", () => {
         const names = yield* db.select({ name: users.name }).from(users).orderBy(users.id);
         expect(names).toEqual([{ name: "Ada" }, { name: "Bob" }]);
       }),
-    ));
+    ),
+  );
 });
 
 describe("toSQL", () => {
-  it("renders sqlite and postgres", () => {
-    const fake = { driver: "sqlite" } as SqlClient.SqlClient;
-    const db = Effect.runSync(
-      Client.make(Client.connect(app, { primary: Effect.succeed(fake), dialect: Dialect.sqlite })),
-    );
-    const q = db
-      .select({ id: users.id })
-      .from(users)
-      .where(and(eq(users.name, "Ada"), eq(users.isAdmin, true)))
-      .limit(5);
-    expect(q.toSQL()).toEqual({
-      sql: `SELECT "users"."id" AS "c0" FROM "users" WHERE ("users"."name" = ? AND "users"."isAdmin" = ?) LIMIT ?`,
-      params: ["Ada", true, 5],
-    });
-    expect(q.toSQL(Dialect.postgres).sql).toContain(
-      `"users"."name" = $1 AND "users"."isAdmin" = $2) LIMIT $3`,
-    );
-  });
+  it.effect("renders sqlite and postgres", () =>
+    Effect.gen(function* () {
+      const fake = { driver: "sqlite" } as SqlClient.SqlClient;
+      const db = yield* Client.make(
+        Client.connect(app, { primary: Effect.succeed(fake), dialect: Dialect.sqlite }),
+      );
+      const q = db
+        .select({ id: users.id })
+        .from(users)
+        .where(and(eq(users.name, "Ada"), eq(users.isAdmin, true)))
+        .limit(5);
+      expect(q.toSQL()).toEqual({
+        sql: `SELECT "users"."id" AS "c0" FROM "users" WHERE ("users"."name" = ? AND "users"."isAdmin" = ?) LIMIT ?`,
+        params: ["Ada", true, 5],
+      });
+      expect(q.toSQL(Dialect.postgres).sql).toContain(
+        `"users"."name" = $1 AND "users"."isAdmin" = $2) LIMIT $3`,
+      );
+    }),
+  );
 
-  it("previews an embedded effect/sql fragment, numbering its parameters", () => {
-    const fake = { driver: "sqlite" } as SqlClient.SqlClient;
-    const db = Effect.runSync(
-      Client.make(Client.connect(app, { primary: Effect.succeed(fake), dialect: Dialect.sqlite })),
-    );
-    const inner = Statement.fragment([
-      Statement.literal("lower("),
-      Statement.identifier("email"),
-      Statement.literal(") = "),
-      Statement.parameter("ada@example.com"),
-    ]);
-    const q = db
-      .select({ id: users.id })
-      .from(users)
-      .where(and(eq(users.name, "Ada"), sql`${inner}`.as(Schema.Boolean), eq(users.isAdmin, true)));
-    expect(q.toSQL(Dialect.postgres)).toEqual({
-      sql: `SELECT "users"."id" AS "c0" FROM "users" WHERE ("users"."name" = $1 AND lower("email") = $2 AND "users"."isAdmin" = $3)`,
-      params: ["Ada", "ada@example.com", true],
-    });
-  });
+  it.effect("previews an embedded effect/sql fragment, numbering its parameters", () =>
+    Effect.gen(function* () {
+      const fake = { driver: "sqlite" } as SqlClient.SqlClient;
+      const db = yield* Client.make(
+        Client.connect(app, { primary: Effect.succeed(fake), dialect: Dialect.sqlite }),
+      );
+      const inner = Statement.fragment([
+        Statement.literal("lower("),
+        Statement.identifier("email"),
+        Statement.literal(") = "),
+        Statement.parameter("ada@example.com"),
+      ]);
+      const q = db
+        .select({ id: users.id })
+        .from(users)
+        .where(
+          and(eq(users.name, "Ada"), sql`${inner}`.as(Schema.Boolean), eq(users.isAdmin, true)),
+        );
+      expect(q.toSQL(Dialect.postgres)).toEqual({
+        sql: `SELECT "users"."id" AS "c0" FROM "users" WHERE ("users"."name" = $1 AND lower("email") = $2 AND "users"."isAdmin" = $3)`,
+        params: ["Ada", "ada@example.com", true],
+      });
+    }),
+  );
 
-  it("toFragment encodes parameters and names columns by selection key", () => {
-    const fake = { driver: "sqlite" } as SqlClient.SqlClient;
-    const db = Effect.runSync(
-      Client.make(Client.connect(app, { primary: Effect.succeed(fake), dialect: Dialect.sqlite })),
-    );
-    const fragment = Effect.runSync(
-      db.select({ id: users.id }).from(users).where(eq(users.isAdmin, true)).toFragment(),
-    );
-    // A Postgres-style compiler, to check that the driver renumbers placeholders.
-    const pg = Statement.makeCompiler({
-      dialect: "pg",
-      placeholder: (n) => "$" + n,
-      onIdentifier: (id) => `"${id}"`,
-      onRecordUpdate: () => ["", []],
-      onCustom: () => ["", []],
-    });
-    const outer = Statement.fragment([
-      Statement.literal("SELECT * FROM t WHERE a = "),
-      Statement.parameter("before"),
-      Statement.literal(" AND id IN ("),
-      ...fragment.segments,
-      Statement.literal(") AND b = "),
-      Statement.parameter("after"),
-    ]);
-    expect(pg.compile(outer, true)).toEqual([
-      `SELECT * FROM t WHERE a = $1 AND id IN (SELECT "users"."id" AS "id" FROM "users" WHERE "users"."isAdmin" = $2) AND b = $3`,
-      // The boolean column encodes `true` as 1 on SQLite.
-      ["before", 1, "after"],
-    ]);
-  });
+  it.effect("toFragment encodes parameters and names columns by selection key", () =>
+    Effect.gen(function* () {
+      const fake = { driver: "sqlite" } as SqlClient.SqlClient;
+      const db = yield* Client.make(
+        Client.connect(app, { primary: Effect.succeed(fake), dialect: Dialect.sqlite }),
+      );
+      const fragment = yield* db
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.isAdmin, true))
+        .toFragment();
+      // A Postgres-style compiler, to check that the driver renumbers placeholders.
+      const pg = Statement.makeCompiler({
+        dialect: "pg",
+        placeholder: (n) => "$" + n,
+        onIdentifier: (id) => `"${id}"`,
+        onRecordUpdate: () => ["", []],
+        onCustom: () => ["", []],
+      });
+      const outer = Statement.fragment([
+        Statement.literal("SELECT * FROM t WHERE a = "),
+        Statement.parameter("before"),
+        Statement.literal(" AND id IN ("),
+        ...fragment.segments,
+        Statement.literal(") AND b = "),
+        Statement.parameter("after"),
+      ]);
+      expect(pg.compile(outer, true)).toEqual([
+        `SELECT * FROM t WHERE a = $1 AND id IN (SELECT "users"."id" AS "id" FROM "users" WHERE "users"."isAdmin" = $2) AND b = $3`,
+        // The boolean column encodes `true` as 1 on SQLite.
+        ["before", 1, "after"],
+      ]);
+    }),
+  );
 
   it("renders DDL from the declaration", () => {
     const table = Snapshot.fromDatabase(app, Dialect.sqlite).objects.find(

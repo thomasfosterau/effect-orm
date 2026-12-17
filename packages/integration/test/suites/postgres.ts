@@ -7,7 +7,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { assert, describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { assert, describe, expect } from "vite-plus/test";
 import { Client, Database, eq, inArray, like, min, sql, Table } from "@thomasfosterau/effect-orm";
 import { Catalog, Column, Function, Migrator, Trigger, Type } from "@thomasfosterau/effect-orm-pg";
 import type { BugId } from "../bugs.ts";
@@ -271,7 +272,7 @@ END`,
 
   describe.runIf(h.name === "postgres")("on Postgres", () => {
     describe("postgres server", () => {
-      it(
+      it.live(
         "concurrent migrators serialise on the advisory lock: one applies, the other has nothing to do",
         () =>
           run(

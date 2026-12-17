@@ -2,7 +2,8 @@ import { plain } from "./plain.ts";
 import * as TestPglite from "./pglite.ts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
-import { describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { describe, expect } from "vite-plus/test";
 import {
   between,
   Client,
@@ -19,7 +20,7 @@ import {
 import { Catalog, Column, Migrator } from "../src/index.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(TestPglite.layer())));
+  effect.pipe(Effect.provide(TestPglite.layer()));
 
 const constraintsOf = (table: string) =>
   Effect.flatMap(
@@ -72,7 +73,7 @@ const revisions = Table.make("revisions", revisionsColumns(), (t) => [
 const app = Database.make("app", { revisions, notes, owners });
 
 describe("Postgres constraints", () => {
-  it("creates composite keys, unique, check and foreign key constraints", () =>
+  it.effect("creates composite keys, unique, check and foreign key constraints", () =>
     run(
       Effect.gen(function* () {
         const plan = yield* Migrator.apply(app);
@@ -104,9 +105,10 @@ describe("Postgres constraints", () => {
         expect(Table.primaryKey(notes)).toBeUndefined();
         expect(Table.primaryKey(owners)?.name).toBe("id");
       }),
-    ));
+    ),
+  );
 
-  it("verifies them against the catalogs, and finds an action that differs", () =>
+  it.effect("verifies them against the catalogs, and finds an action that differs", () =>
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(app);
@@ -134,9 +136,10 @@ describe("Postgres constraints", () => {
           "check notes_words_check on notes: in the database, but not declared",
         ]);
       }),
-    ));
+    ),
+  );
 
-  it("enforces them", () =>
+  it.effect("enforces them", () =>
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(app);
@@ -196,9 +199,10 @@ describe("Postgres constraints", () => {
         yield* db.deleteFrom(notes).where(eq(notes.id, 1));
         expect(yield* db.select().from(revisions)).toEqual([]);
       }),
-    ));
+    ),
+  );
 
-  it("drops and adds constraints whose definition changes, by name", () =>
+  it.effect("drops and adds constraints whose definition changes, by name", () =>
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(app);
@@ -254,9 +258,10 @@ describe("Postgres constraints", () => {
         ]);
         expect((yield* Migrator.apply(v2)).changes).toEqual([]);
       }),
-    ));
+    ),
+  );
 
-  it("moves a primary key from a column to a composite constraint", () =>
+  it.effect("moves a primary key from a column to a composite constraint", () =>
     run(
       Effect.gen(function* () {
         const tags1 = Table.make("tags", {
@@ -279,7 +284,8 @@ describe("Postgres constraints", () => {
           { name: "tags_pkey", def: "PRIMARY KEY (id, lang)" },
         ]);
       }),
-    ));
+    ),
+  );
 
   it("rejects constraints that cannot be right", () => {
     const snapshot = (objects: Database.Objects) =>

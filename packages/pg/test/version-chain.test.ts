@@ -4,7 +4,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { describe, expect } from "vite-plus/test";
 import { Client, Database } from "@thomasfosterau/effect-orm";
 import { Column, Migrator, PgSchema, VersionChain, VersionTree } from "../src/index.ts";
 
@@ -33,15 +34,13 @@ class Db extends Client.Service<Db>()("test/Db", [app]) {}
 const chain = VersionChain.make({ tree, tables, client: Db });
 
 const run = <A, E>(effect: Effect.Effect<A, E, Db>) =>
-  Effect.runPromise(
-    Effect.gen(function* () {
-      yield* Migrator.apply(app);
-      return yield* effect;
-    }).pipe(Effect.provide(Db.layerFromEnv.pipe(Layer.provideMerge(PgliteClient.layer())))),
-  );
+  Effect.gen(function* () {
+    yield* Migrator.apply(app);
+    return yield* effect;
+  }).pipe(Effect.provide(Db.layerFromEnv.pipe(Layer.provideMerge(PgliteClient.layer()))));
 
 describe("VersionChain", () => {
-  it("creates, appends, reads back and keeps its history", () =>
+  it.effect("creates, appends, reads back and keeps its history", () =>
     run(
       Effect.gen(function* () {
         const { id, version } = yield* chain.book.create({
@@ -122,9 +121,10 @@ describe("VersionChain", () => {
         );
         expect(yield* chain.book.head("not-a-uuid")).toEqual(Option.none());
       }),
-    ));
+    ),
+  );
 
-  it("refuses a taken id, keeps the caller's transaction usable, and moves pointers", () =>
+  it.effect("refuses a taken id, keeps the caller's transaction usable, and moves pointers", () =>
     run(
       Effect.gen(function* () {
         const db = yield* Db;
@@ -168,7 +168,8 @@ describe("VersionChain", () => {
           ),
         ).toEqual(new VersionChain.VersionNotFound({ type: "book", id: book.id, version: 5n }));
       }),
-    ));
+    ),
+  );
 });
 
 describe("VersionChain with generated columns", () => {
@@ -208,29 +209,26 @@ describe("VersionChain with generated columns", () => {
     client: ArchiveDb,
   });
 
-  it("reads generated columns back and leaves them out of every write", () =>
-    Effect.runPromise(
-      Effect.gen(function* () {
-        yield* Migrator.apply(generatedApp);
-        const { id } = yield* generatedChain.memo.create({
-          state: { title: "Spice", body: "a" },
-          keyed: { en: { blurb: "melange" } },
-          actor: undefined,
-        });
-        // The update carries the head forward, generated values included.
-        yield* generatedChain.memo.update({ id, patch: { body: "b" }, actor: undefined });
-        yield* generatedChain.memo.delete(id, { actor: undefined });
-        yield* generatedChain.memo.restoreVersion(id, 0n, { actor: undefined });
-        const head = yield* generatedChain.memo.load(id);
-        expect(
-          plain(Option.map(head, ({ version, state, keyed }) => ({ version, state, keyed }))),
-        ).toEqual({
-          version: 3n,
-          state: { title: "Spice", shout: "SPICE", body: "a" },
-          keyed: { en: { blurb: "melange", blurbLength: 7 } },
-        });
-      }).pipe(
-        Effect.provide(ArchiveDb.layerFromEnv.pipe(Layer.provideMerge(PgliteClient.layer()))),
-      ),
-    ));
+  it.live("reads generated columns back and leaves them out of every write", () =>
+    Effect.gen(function* () {
+      yield* Migrator.apply(generatedApp);
+      const { id } = yield* generatedChain.memo.create({
+        state: { title: "Spice", body: "a" },
+        keyed: { en: { blurb: "melange" } },
+        actor: undefined,
+      });
+      // The update carries the head forward, generated values included.
+      yield* generatedChain.memo.update({ id, patch: { body: "b" }, actor: undefined });
+      yield* generatedChain.memo.delete(id, { actor: undefined });
+      yield* generatedChain.memo.restoreVersion(id, 0n, { actor: undefined });
+      const head = yield* generatedChain.memo.load(id);
+      expect(
+        plain(Option.map(head, ({ version, state, keyed }) => ({ version, state, keyed }))),
+      ).toEqual({
+        version: 3n,
+        state: { title: "Spice", shout: "SPICE", body: "a" },
+        keyed: { en: { blurb: "melange", blurbLength: 7 } },
+      });
+    }).pipe(Effect.provide(ArchiveDb.layerFromEnv.pipe(Layer.provideMerge(PgliteClient.layer())))),
+  );
 });

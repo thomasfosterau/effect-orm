@@ -3,7 +3,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import { describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { describe, expect } from "vite-plus/test";
 import {
   Constraint,
   Database,
@@ -156,28 +157,27 @@ describe("DrizzleKit custom migrations", () => {
     expect(DrizzleKit.compare(declared, state).differences).toEqual([]);
   });
 
-  it("is read from migration.sql when baselining a folder", () =>
-    Effect.runPromise(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const out = yield* fs.makeTempDirectoryScoped({ prefix: "effect-orm-custom-" });
-        for (const file of files) {
-          yield* fs.makeDirectory(path.join(out, file.folder));
-          yield* fs.writeFileString(
-            path.join(out, file.folder, "snapshot.json"),
-            JSON.stringify(file.snapshot),
-          );
-          yield* fs.writeFileString(path.join(out, file.folder, "migration.sql"), file.sql!);
-        }
-        const result = yield* MigrationFiles.baseline({
-          database: "website",
-          dialect: Migrator.dialect,
-          snapshot: declared,
-          out,
-        });
-        expect(result.written).toMatch(/_website_baseline$/);
-        expect(result.comparison?.unchecked).toHaveLength(2);
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-    ));
+  it.live("is read from migration.sql when baselining a folder", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const out = yield* fs.makeTempDirectoryScoped({ prefix: "effect-orm-custom-" });
+      for (const file of files) {
+        yield* fs.makeDirectory(path.join(out, file.folder));
+        yield* fs.writeFileString(
+          path.join(out, file.folder, "snapshot.json"),
+          JSON.stringify(file.snapshot),
+        );
+        yield* fs.writeFileString(path.join(out, file.folder, "migration.sql"), file.sql!);
+      }
+      const result = yield* MigrationFiles.baseline({
+        database: "website",
+        dialect: Migrator.dialect,
+        snapshot: declared,
+        out,
+      });
+      expect(result.written).toMatch(/_website_baseline$/);
+      expect(result.comparison?.unchecked).toHaveLength(2);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });

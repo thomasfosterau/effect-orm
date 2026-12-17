@@ -8,14 +8,15 @@ import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Tracer from "effect/Tracer";
-import { describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { describe, expect } from "vite-plus/test";
 import { Dialect, eq, Table } from "@thomasfosterau/effect-orm";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
 import { Column, Policy, Postgres, Table as PgTable } from "../src/index.ts";
 import * as P from "effect/Predicate";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(TestPglite.layer({}))));
+  effect.pipe(Effect.provide(TestPglite.layer({})));
 
 const sqlOf = (e: Expr<unknown, string>) =>
   new Dialect.Compiler(Dialect.postgres, true).node(e.node);
@@ -37,7 +38,7 @@ describe("settings", () => {
     );
   });
 
-  it("withSettings sets every parameter in one statement", () =>
+  it.effect("withSettings sets every parameter in one statement", () =>
     run(
       Effect.gen(function* () {
         const spans: Array<Tracer.Span> = [];
@@ -70,9 +71,10 @@ describe("settings", () => {
         expect(statements).toHaveLength(2);
         expect(statements[0]).toBe("SELECT set_config($1, $2, true), set_config($3, $4, true)");
       }),
-    ));
+    ),
+  );
 
-  it("withSettings sets parameters for its transaction only", () =>
+  it.effect("withSettings sets parameters for its transaction only", () =>
     run(
       Effect.gen(function* () {
         const inside = yield* Postgres.withSettings(appUser, { "app.user": "ann" });
@@ -80,7 +82,8 @@ describe("settings", () => {
         // Once the transaction ends, the next statement on the connection doesn't see it.
         expect(yield* appUser).not.toBe("ann");
       }),
-    ));
+    ),
+  );
 });
 
 describe("policies", () => {

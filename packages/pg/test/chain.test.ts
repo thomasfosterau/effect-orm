@@ -2,12 +2,13 @@ import * as TestPglite from "./pglite.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { describe, expect } from "vite-plus/test";
 import { Client, Constraint, Database, gte, sql, Table } from "@thomasfosterau/effect-orm";
 import { Column, Migrator } from "../src/index.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(TestPglite.layer())));
+  effect.pipe(Effect.provide(TestPglite.layer()));
 
 const users1 = Table.make("users", {
   id: Column.integer().autoIncrement().primaryKey(),
@@ -47,7 +48,7 @@ const app = Database.add(v2, { users: users3, settings }, (_, to) =>
 );
 
 describe("Database.add on Postgres", () => {
-  it("expands, runs the step and contracts, step by step", () =>
+  it.effect("expands, runs the step and contracts, step by step", () =>
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(v1);
@@ -90,17 +91,21 @@ describe("Database.add on Postgres", () => {
         ]);
         expect(yield* Migrator.plan(app)).toMatchObject({ steps: [], statements: [] });
       }),
-    ));
+    ),
+  );
 
-  it("finds where a database migrated before its chain stands, and runs only what is left", () =>
-    run(
-      Effect.gen(function* () {
-        // At version 2 already, with no steps recorded.
-        yield* Migrator.apply(Database.make("app", { users: users2 }));
-        const plan = yield* Migrator.plan(app);
-        expect(plan.steps.map((s) => s.step)).toEqual([2]);
-        yield* Migrator.apply(app);
-        expect((yield* (yield* Client.make(app)).select().from(settings)).length).toBe(1);
-      }),
-    ));
+  it.effect(
+    "finds where a database migrated before its chain stands, and runs only what is left",
+    () =>
+      run(
+        Effect.gen(function* () {
+          // At version 2 already, with no steps recorded.
+          yield* Migrator.apply(Database.make("app", { users: users2 }));
+          const plan = yield* Migrator.plan(app);
+          expect(plan.steps.map((s) => s.step)).toEqual([2]);
+          yield* Migrator.apply(app);
+          expect((yield* (yield* Client.make(app)).select().from(settings)).length).toBe(1);
+        }),
+      ),
+  );
 });

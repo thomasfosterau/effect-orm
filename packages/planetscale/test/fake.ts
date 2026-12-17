@@ -31,13 +31,15 @@ export interface FakeOptions {
   /** How many polls a new branch stays not ready for. */
   readonly pollsUntilReady?: number;
   /** Called with each role's Postgres name when it is created. */
-  readonly onRole?: (name: string) => Promise<void>;
+  readonly onRole?: (name: string) => Effect.Effect<void>;
 }
 
 export const make = (options: FakeOptions = {}) => {
   const fake: Fake = { calls: [], branches: new Map(), roles: new Map() };
   let nextRole = 1;
-  const handle = async (call: Call): Promise<readonly [number, unknown]> => {
+  const handle = Effect.fnUntraced(function* (
+    call: Call,
+  ): Effect.fn.Return<readonly [number, unknown]> {
     const overridden = fake.override?.(call);
     if (overridden) return overridden;
     const m = call.path.match(
@@ -66,7 +68,7 @@ export const make = (options: FakeOptions = {}) => {
       const body = call.body as { name?: string; inherited_roles: ReadonlyArray<string> };
       const name = body.name ?? `pscale_api_${nextRole}`;
       const id = `r${nextRole++}`;
-      await options.onRole?.(name);
+      if (options.onRole) yield* options.onRole(name);
       fake.roles.set(id, { id, name, inherited: body.inherited_roles });
       return [
         200,
@@ -88,10 +90,10 @@ export const make = (options: FakeOptions = {}) => {
       return [204, undefined];
     }
     return [405, { code: "method_not_allowed", message: call.method }];
-  };
+  });
 
   const client = HttpClient.make((request, url) =>
-    Effect.promise(async () => {
+    Effect.gen(function* () {
       const body =
         request.body._tag === "Uint8Array"
           ? JSON.parse(new TextDecoder().decode(request.body.body))
@@ -104,7 +106,7 @@ export const make = (options: FakeOptions = {}) => {
         authorization: request.headers["authorization"],
       };
       fake.calls.push(call);
-      const [status, json] = await handle(call);
+      const [status, json] = yield* handle(call);
       return HttpClientResponse.fromWeb(
         request,
         new Response(json === undefined ? null : JSON.stringify(json), {

@@ -11,7 +11,8 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { assert, describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { assert, describe, expect } from "vite-plus/test";
 import { Client, Constraint, Database, Dialect, eq, Table } from "@thomasfosterau/effect-orm";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
 import {
@@ -33,7 +34,7 @@ import {
 } from "../src/index.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(TestPglite.layer({}))));
+  effect.pipe(Effect.provide(TestPglite.layer({})));
 
 /** An expression's SQL, with parameters inlined. */
 const sqlOf = (e: Expr<unknown, string>) =>
@@ -93,7 +94,7 @@ describe("TIN", () => {
     expect(sqlOf(Tin.score(docs))).toMatch(/^tin\.score\("docs"\."ctid"/);
   });
 
-  it("indexes a text column USING tin", () =>
+  it.effect("indexes a text column USING tin", () =>
     run(
       Effect.gen(function* () {
         const byBody = Tin.index("docs_body", docs, docs.body, { stemmer: "en", k1: 1.2 });
@@ -112,7 +113,8 @@ describe("TIN", () => {
           `CREATE INDEX "docs_body" ON "docs" USING tin ("body") WITH (k1 = 1.2, stemmer = 'en')`,
         );
       }),
-    ));
+    ),
+  );
 });
 
 describe("roaringbitmap", () => {
@@ -168,7 +170,7 @@ describe("roaringbitmap", () => {
 });
 
 describe("pgvector", () => {
-  it("writes HNSW and IVFFlat indexes with the right operator class", () =>
+  it.effect("writes HNSW and IVFFlat indexes with the right operator class", () =>
     run(
       Effect.gen(function* () {
         const items = Table.make("items", {
@@ -194,7 +196,8 @@ describe("pgvector", () => {
         expect(sql).toContain(`USING hnsw ("half" halfvec_l2_ops) WITH (ef_construction = 100)`);
         expect(sql).toContain(`USING ivfflat ("sparse" sparsevec_ip_ops) WITH (lists = 10)`);
       }),
-    ));
+    ),
+  );
 
   it("encodes sparse vectors as pgvector's text", () => {
     const codec = Pgvector.sparseCodec(5);
@@ -207,7 +210,7 @@ describe("pgvector", () => {
     });
   });
 
-  it("pgvectorscale: a DiskANN index", () =>
+  it.effect("pgvectorscale: a DiskANN index", () =>
     run(
       Effect.gen(function* () {
         const plan = yield* Migrator.plan(
@@ -228,11 +231,12 @@ describe("pgvector", () => {
           `USING diskann ("embedding" vector_cosine_ops) WITH (num_neighbors = 50)`,
         );
       }),
-    ));
+    ),
+  );
 });
 
 describe("PARTITION BY", () => {
-  it("creates a partitioned table that takes rows through its partitions", () =>
+  it.effect("creates a partitioned table that takes rows through its partitions", () =>
     run(
       Effect.gen(function* () {
         const app = Database.make("app", events);
@@ -264,11 +268,12 @@ describe("PARTITION BY", () => {
         const refused = yield* Effect.flip(Migrator.plan(Database.make("app", repartitioned)));
         expect(String(refused)).toMatch(/partition/i);
       }),
-    ));
+    ),
+  );
 });
 
 describe("pg_partman", () => {
-  it("creates the parent and its settings", () =>
+  it.effect("creates the parent and its settings", () =>
     run(
       Effect.gen(function* () {
         const plan = yield* Migrator.plan(
@@ -290,7 +295,8 @@ describe("pg_partman", () => {
           /^UPDATE "partman"\.part_config SET premake = 7, .*retention = '90 days'/,
         );
       }),
-    ));
+    ),
+  );
 
   it("needs a partitioned table", () => {
     expect(() => PgPartman.parent(docs, docs.id, 1000)).toThrow(/partitioned first/);
@@ -298,7 +304,7 @@ describe("pg_partman", () => {
 });
 
 describe("TimescaleDB", () => {
-  it("makes a hypertable after its table", () =>
+  it.effect("makes a hypertable after its table", () =>
     run(
       Effect.gen(function* () {
         const metrics = Table.make("metrics", {
@@ -325,11 +331,12 @@ describe("TimescaleDB", () => {
           `time_bucket('15 minutes'::interval, "metrics"."at")`,
         );
       }),
-    ));
+    ),
+  );
 });
 
 describe("pg_cron", () => {
-  it("schedules a job, and checks its schedule", () =>
+  it.effect("schedules a job, and checks its schedule", () =>
     run(
       Effect.gen(function* () {
         const plan = yield* Migrator.plan(
@@ -348,11 +355,12 @@ describe("pg_cron", () => {
         );
         expect(() => PgCron.job("bad", "every day", "SELECT 1")).toThrow();
       }),
-    ));
+    ),
+  );
 });
 
 describe("pg_squeeze", () => {
-  it("registers a table's schedule", () =>
+  it.effect("registers a table's schedule", () =>
     run(
       Effect.gen(function* () {
         const plan = yield* Migrator.plan(
@@ -369,11 +377,12 @@ describe("pg_squeeze", () => {
           `INSERT INTO squeeze.tables (tabschema, tabname, schedule, min_size) VALUES (current_schema(), 'docs', ROW('{0}', '{2}', NULL, NULL, NULL)::squeeze.schedule, 64)`,
         );
       }),
-    ));
+    ),
+  );
 });
 
 describe("pg_hint_plan", () => {
-  it("writes hints and prepends them to queries", () =>
+  it.effect("writes hints and prepends them to queries", () =>
     run(
       Effect.gen(function* () {
         expect(
@@ -393,7 +402,8 @@ describe("pg_hint_plan", () => {
         assert.isDefined(row);
         expect(row.q).toMatch(/^\/\*\+ SeqScan\(docs\) \*\/ SELECT current_query\(\)/);
       }),
-    ));
+    ),
+  );
 
   it("refuses text that could leave the hint comment", () => {
     // Quoting doesn't help inside a comment, and stripping "*/" once turns "**//" into one.
@@ -410,7 +420,7 @@ describe("pg_hint_plan", () => {
 });
 
 describe("pg_duckdb", () => {
-  it("selects from a Parquet file as a typed table", () =>
+  it.effect("selects from a Parquet file as a typed table", () =>
     run(
       Effect.gen(function* () {
         const trips = PgDuckdb.readParquet("s3://bucket/trips/*.parquet", "t", {
@@ -424,7 +434,8 @@ describe("pg_duckdb", () => {
           `SELECT ("t"['vendor'])::text AS "c0", ("t"['fare'])::double precision AS "c1" FROM read_parquet('s3://bucket/trips/*.parquet') AS "t"`,
         );
       }),
-    ));
+    ),
+  );
 });
 
 describe("wal2json", () => {
