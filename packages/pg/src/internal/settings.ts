@@ -4,7 +4,8 @@ import type { SqlError } from "effect/sql/SqlError";
 
 /**
  * Run `effect` in a transaction with configuration parameters set for that
- * transaction only (`set_config(name, value, true)`, as `SET LOCAL`).
+ * transaction only (`set_config(name, value, true)`, as `SET LOCAL`). Every
+ * setting goes in one statement, before `effect`.
  */
 export const withLocalSettings = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
@@ -12,15 +13,14 @@ export const withLocalSettings = <A, E, R>(
 ): Effect.Effect<A, E | SqlError, R | SqlClient.SqlClient> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     sql.withTransaction(
-      Effect.flatMap(
-        Effect.forEach(
-          settings,
-          ([name, value]) => sql`SELECT set_config(${name}, ${value}, true)`,
-          {
-            discard: true,
-          },
-        ),
-        () => effect,
-      ),
+      settings.length === 0
+        ? effect
+        : Effect.flatMap(
+            sql`SELECT ${sql.join(
+              ", ",
+              false,
+            )(settings.map(([name, value]) => sql`set_config(${name}, ${value}, true)`))}`,
+            () => effect,
+          ),
     ),
   );
