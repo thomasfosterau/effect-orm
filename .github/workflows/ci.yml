@@ -121,3 +121,24 @@ jobs:
           packages/integration/test/postgres.test.ts
           packages/planetscale/test/roles-postgres.test.ts
           ${{ matrix.filter }}
+
+  # The one check rulesets require: it fails when any job it needs failed or
+  # was cancelled, so adding a job never means editing a ruleset.
+  ci:
+    name: ci
+    if: ${{ always() }}
+    needs: [check, test, postgres]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require every job to pass
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          for result in $RESULTS; do
+            if [ "$result" != success ] && [ "$result" != skipped ]; then
+              echo "A required job ended with: $result"
+              exit 1
+            fi
+          done
