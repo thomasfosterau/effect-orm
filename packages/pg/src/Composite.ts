@@ -24,7 +24,7 @@ import * as SchemaParser from "effect/SchemaParser";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import { Dialect, Expr, SchemaObject } from "@thomasfosterau/effect-orm";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
-import type { Migration, Snapshot } from "@thomasfosterau/effect-orm";
+import { Migration, type Snapshot } from "@thomasfosterau/effect-orm";
 import type { AnyCodec, ColumnBuilder } from "@thomasfosterau/effect-orm/Column";
 import { nullable } from "@thomasfosterau/effect-orm/Expr";
 import { defined } from "@thomasfosterau/effect-orm/internal/defined";
@@ -235,17 +235,15 @@ const qn = (o: Snapshot.ObjectSnapshot) =>
 
 /** The migrator's renderer for `composite` objects. */
 export const kinds: Record<string, Migration.KindRenderer> = {
-  composite: {
+  composite: Migration.kind<CompositeDefinition>({
     create: (o) => [
-      `CREATE TYPE ${qn(o)} AS (${(o.definition as CompositeDefinition).fields
-        .map(([k, t]) => `${q(k)} ${t}`)
-        .join(", ")})`,
+      `CREATE TYPE ${qn(o)} AS (${o.definition.fields.map(([k, t]) => `${q(k)} ${t}`).join(", ")})`,
     ],
     drop: (o) => [`DROP TYPE IF EXISTS ${qn(o)}`],
     // Fields are changed in place, so the columns of this type stay.
     replace: (before, after) => {
-      const b = new Map((before.definition as CompositeDefinition).fields);
-      const a = (after.definition as CompositeDefinition).fields;
+      const b = new Map(before.definition.fields);
+      const a = after.definition.fields;
       const names = new Set(a.map(([k]) => k));
       const actions = [
         ...[...b.keys()].filter((k) => !names.has(k)).map((k) => `DROP ATTRIBUTE ${q(k)}`),
@@ -261,5 +259,5 @@ export const kinds: Record<string, Migration.KindRenderer> = {
         ? [`ALTER TYPE ${qn(after)} ${actions.join(", ")} CASCADE`]
         : [];
     },
-  },
+  }),
 };

@@ -12,7 +12,7 @@
  * anything else.
  */
 import { Dialect, SchemaObject, Table } from "@thomasfosterau/effect-orm";
-import type { Migration, Snapshot } from "@thomasfosterau/effect-orm";
+import { Migration, type Snapshot } from "@thomasfosterau/effect-orm";
 import { Compiler } from "@thomasfosterau/effect-orm/Dialect";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
 import { defined } from "@thomasfosterau/effect-orm/internal/defined";
@@ -86,9 +86,9 @@ const qn = (o: Snapshot.ObjectSnapshot) =>
 
 /** The migrator's renderer for `statistics` objects. */
 export const kinds: Record<string, Migration.KindRenderer> = {
-  statistics: {
+  statistics: Migration.kind<StatisticsDefinition>({
     create: (o) => {
-      const d = o.definition as StatisticsDefinition;
+      const d = o.definition;
       return [
         `CREATE STATISTICS ${qn(o)}${d.kinds ? ` (${d.kinds.join(", ")})` : ""} ON ${d.on.join(", ")} FROM ${Dialect.quoteQualified(Dialect.postgres, d.tableNamespace, d.table)}`,
         ...(d.target !== undefined ? [`ALTER STATISTICS ${qn(o)} SET STATISTICS ${d.target}`] : []),
@@ -96,10 +96,10 @@ export const kinds: Record<string, Migration.KindRenderer> = {
     },
     drop: (o) => [`DROP STATISTICS IF EXISTS ${qn(o)}`],
     replace: (before, after) => {
-      const { target: tb, ...b } = before.definition as StatisticsDefinition;
-      const { target: ta, ...a } = after.definition as StatisticsDefinition;
+      const { target: tb, ...b } = before.definition;
+      const { target: ta, ...a } = after.definition;
       if (JSON.stringify(a) !== JSON.stringify(b)) return undefined;
       return tb === ta ? [] : [`ALTER STATISTICS ${qn(after)} SET STATISTICS ${ta ?? -1}`];
     },
-  },
+  }),
 };

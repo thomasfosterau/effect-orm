@@ -269,6 +269,9 @@ importers:
       '@vitest/coverage-v8':
         specifier: 'catalog:'
         version: 5.1.2(@vitest/browser@5.1.2)(vitest@5.1.2)
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.1
       fallow:
         specifier: 'catalog:'
         version: 3.58.0

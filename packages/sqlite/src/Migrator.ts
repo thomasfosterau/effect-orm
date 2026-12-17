@@ -100,15 +100,15 @@ const alterTable = (
   };
 };
 
-const trigger: Migration.KindRenderer = {
+const trigger = Migration.kind<TriggerDefinition>({
   create: (o) => {
-    const d = o.definition as TriggerDefinition;
+    const d = o.definition;
     return [
       `CREATE TRIGGER ${quote(o.name)} ${d.timing} ${d.event} ON ${quote(d.table)} FOR EACH ROW${d.when ? ` WHEN ${d.when}` : ""}\nBEGIN\n  ${d.body.map((s) => `${s.replace(/;\s*$/, "")};`).join("\n  ")}\nEND`,
     ];
   },
   drop: (o) => [`DROP TRIGGER IF EXISTS ${quote(o.name)}`],
-};
+});
 
 // Extensions are loaded per connection, not created: nothing to render.
 const extension: Migration.KindRenderer = { create: () => [], drop: () => [] };
@@ -126,13 +126,13 @@ const dropVirtual = (o: Snapshot.ObjectSnapshot): Array<string> => [
   `DROP TABLE IF EXISTS ${quote(o.name)}`,
 ];
 
-const virtualTable: Migration.KindRenderer = {
+const virtualTable = Migration.kind<VirtualTableDefinition>({
   create: createVirtual,
   drop: dropVirtual,
   // A changed virtual table is recreated, keeping its rows.
   replace: (before, after) => {
-    const b = before.definition as VirtualTableDefinition;
-    const a = after.definition as VirtualTableDefinition;
+    const b = before.definition;
+    const a = after.definition;
     const name = quote(after.name);
     if (a.copy === "none") return undefined;
     if (a.copy === "rebuild") {
@@ -154,7 +154,7 @@ const virtualTable: Migration.KindRenderer = {
       `DROP TABLE ${copy}`,
     ];
   },
-};
+});
 
 export const renderer: Migration.Renderer = {
   dialect: Dialect.sqlite,

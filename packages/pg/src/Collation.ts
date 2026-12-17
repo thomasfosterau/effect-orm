@@ -92,9 +92,9 @@ const lit = Dialect.postgres.literal;
 
 /** The migrator's renderer for `collation` objects. */
 export const kinds: Record<string, Migration.KindRenderer> = {
-  collation: {
-    create: (o: Snapshot.ObjectSnapshot) => {
-      const d = o.definition as CollationDefinition;
+  collation: Migration.kind<CollationDefinition>({
+    create: (o) => {
+      const d = o.definition;
       const name = Dialect.quoteQualified(Dialect.postgres, o.namespace, o.name);
       if (d.from !== undefined) return [`CREATE COLLATION ${name} FROM ${d.from}`];
       const options = [
@@ -107,12 +107,12 @@ export const kinds: Record<string, Migration.KindRenderer> = {
       ].filter((x) => x !== undefined);
       return [`CREATE COLLATION ${name} (${options.join(", ")})`];
     },
-    drop: (o: Snapshot.ObjectSnapshot) => [
+    drop: (o) => [
       `DROP COLLATION IF EXISTS ${Dialect.quoteQualified(Dialect.postgres, o.namespace, o.name)}`,
     ],
     replace: (_before, after) =>
       Migration.unsupported(
         `Collation ${after.name}: changing a collation needs a hand-written migration (the columns and indexes that use it must be rebuilt)`,
       ),
-  },
+  }),
 };

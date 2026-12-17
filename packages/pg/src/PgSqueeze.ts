@@ -23,7 +23,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import {
   Dialect,
-  type Migration,
+  Migration,
   type Requirement,
   SchemaObject,
   type Snapshot,
@@ -183,14 +183,11 @@ const remove = (d: ScheduledDefinition): string =>
 
 /** The migrator's renderer for `squeezeTable` objects. */
 export const kinds: Record<string, Migration.KindRenderer> = {
-  squeezeTable: {
-    create: (o: Snapshot.ObjectSnapshot) => [insert(o.definition as ScheduledDefinition)],
-    drop: (o: Snapshot.ObjectSnapshot) => [remove(o.definition as ScheduledDefinition)],
-    replace: (before, after) => [
-      remove(before.definition as ScheduledDefinition),
-      insert(after.definition as ScheduledDefinition),
-    ],
-  },
+  squeezeTable: Migration.kind<ScheduledDefinition>({
+    create: (o) => [insert(o.definition)],
+    drop: (o) => [remove(o.definition)],
+    replace: (before, after) => [remove(before.definition), insert(after.definition)],
+  }),
 };
 
 /**

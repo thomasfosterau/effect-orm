@@ -152,13 +152,13 @@ const createHypertable = (d: HypertableDefinition): Array<string> => [
 
 /** The migrator's renderer for `hypertable` objects. */
 export const kinds: Record<string, Migration.KindRenderer> = {
-  hypertable: {
-    create: (o: Snapshot.ObjectSnapshot) => createHypertable(o.definition as HypertableDefinition),
+  hypertable: Migration.kind<HypertableDefinition>({
+    create: (o) => createHypertable(o.definition),
     // A hypertable can't become a plain table again; dropping its table drops it.
     drop: () => [],
     replace: (before, after) => {
-      const b = before.definition as HypertableDefinition;
-      const a = after.definition as HypertableDefinition;
+      const b = before.definition;
+      const a = after.definition;
       if (
         a.timeColumn !== b.timeColumn ||
         JSON.stringify(a.hash) !== JSON.stringify(b.hash) ||
@@ -174,7 +174,7 @@ export const kinds: Record<string, Migration.KindRenderer> = {
             `SELECT set_chunk_time_interval(${relation(a)}, INTERVAL ${lit(a.chunkInterval ?? "7 days")})`,
           ];
     },
-  },
+  }),
 };
 
 // ---------------------------------------------------------------------------

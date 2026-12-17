@@ -52,6 +52,26 @@ export interface KindRenderer {
   ) => ReadonlyArray<string> | undefined;
 }
 
+/** A renderer for a kind whose snapshots all hold a `D` definition. */
+export interface TypedKindRenderer<D> {
+  readonly create: (object: ObjectSnapshot & { readonly definition: D }) => ReadonlyArray<string>;
+  readonly drop: (object: ObjectSnapshot & { readonly definition: D }) => ReadonlyArray<string>;
+  readonly replace?: (
+    before: ObjectSnapshot & { readonly definition: D },
+    after: ObjectSnapshot & { readonly definition: D },
+  ) => ReadonlyArray<string> | undefined;
+}
+
+/**
+ * A kind's renderer, typed by the definition its objects' `snapshot` writes.
+ * The engine only hands a renderer snapshots of its own kind, stored by that
+ * kind's `snapshot`.
+ */
+export const kind = <D>(renderer: TypedKindRenderer<D>): KindRenderer =>
+  // SAFETY: snapshots reach a renderer only through their own `kind`, and every
+  // snapshot of a kind was written by that kind's `snapshot`, which returns a `D`.
+  renderer as KindRenderer;
+
 export interface TableRenderer {
   readonly create: (table: Snapshot.TableSnapshot) => ReadonlyArray<string>;
   readonly drop: (table: Snapshot.TableSnapshot) => ReadonlyArray<string>;

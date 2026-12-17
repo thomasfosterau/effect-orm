@@ -28,7 +28,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import {
   Dialect,
-  type Migration,
+  Migration,
   type Requirement,
   SchemaObject,
   type Snapshot,
@@ -137,22 +137,20 @@ const scheduleSql = (name: string, d: JobDefinition): Array<string> => {
 
 /** The migrator's renderer for `cronJob` objects. */
 export const kinds: Record<string, Migration.KindRenderer> = {
-  cronJob: {
-    create: (o: Snapshot.ObjectSnapshot) => scheduleSql(o.name, o.definition as JobDefinition),
-    drop: (o: Snapshot.ObjectSnapshot) => [
-      `SELECT cron.unschedule(jobid) FROM cron.job WHERE jobname = ${lit(o.name)}`,
-    ],
+  cronJob: Migration.kind<JobDefinition>({
+    create: (o) => scheduleSql(o.name, o.definition),
+    drop: (o) => [`SELECT cron.unschedule(jobid) FROM cron.job WHERE jobname = ${lit(o.name)}`],
     // Scheduling a name again updates that job, keeping its id and history.
     replace: (before, after) => {
-      const b = before.definition as JobDefinition;
-      const a = after.definition as JobDefinition;
+      const b = before.definition;
+      const a = after.definition;
       if (a.database !== b.database || a.username !== b.username) return undefined;
       const out = scheduleSql(after.name, a);
       return b.active === false && a.active !== false
         ? [...out, `SELECT cron.alter_job(${jobId(after.name)}, active => true)`]
         : out;
     },
-  },
+  }),
 };
 
 // ---------------------------------------------------------------------------

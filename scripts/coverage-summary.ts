@@ -6,6 +6,8 @@
  */
 import { readFileSync } from "node:fs";
 import { relative } from "node:path";
+import * as Arr from "effect/Array";
+import * as Order from "effect/Order";
 
 interface Metric {
   readonly total: number;
@@ -48,9 +50,10 @@ console.log(
     "",
     "| Package | Lines | Statements | Functions | Branches |",
     "| --- | --: | --: | --: | --: |",
-    ...[...packages.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([name, metrics]) => row(name, metrics)),
+    ...Arr.sort(
+      packages.entries(),
+      Order.mapInput(Order.String, ([name]: readonly [string, unknown]) => name),
+    ).map(([name, metrics]) => row(name, metrics)),
     row("**All**", summary.total!),
     "",
     "The full HTML report is in this run's `coverage` artifact.",

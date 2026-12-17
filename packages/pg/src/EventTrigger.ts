@@ -16,7 +16,7 @@
  * disables it in place.
  */
 import { Dialect, SchemaObject } from "@thomasfosterau/effect-orm";
-import type { Migration, Snapshot } from "@thomasfosterau/effect-orm";
+import { Migration, type Snapshot } from "@thomasfosterau/effect-orm";
 import type { PgFunction } from "./Function.ts";
 import * as Arr from "effect/Array";
 
@@ -77,9 +77,9 @@ const q = Dialect.postgres.quote;
 
 /** The migrator's renderer for `eventTrigger` objects. */
 export const kinds: Record<string, Migration.KindRenderer> = {
-  eventTrigger: {
-    create: (o: Snapshot.ObjectSnapshot) => {
-      const d = o.definition as EventTriggerDefinition;
+  eventTrigger: Migration.kind<EventTriggerDefinition>({
+    create: (o) => {
+      const d = o.definition;
       return [
         `CREATE EVENT TRIGGER ${q(o.name)} ON ${d.on}${
           d.tags ? ` WHEN TAG IN (${d.tags.map(Dialect.postgres.literal).join(", ")})` : ""
@@ -87,12 +87,12 @@ export const kinds: Record<string, Migration.KindRenderer> = {
         ...(d.enabled ? [] : [`ALTER EVENT TRIGGER ${q(o.name)} DISABLE`]),
       ];
     },
-    drop: (o: Snapshot.ObjectSnapshot) => [`DROP EVENT TRIGGER IF EXISTS ${q(o.name)}`],
+    drop: (o) => [`DROP EVENT TRIGGER IF EXISTS ${q(o.name)}`],
     replace: (before, after) => {
-      const { enabled: eb, ...b } = before.definition as EventTriggerDefinition;
-      const { enabled: ea, ...a } = after.definition as EventTriggerDefinition;
+      const { enabled: eb, ...b } = before.definition;
+      const { enabled: ea, ...a } = after.definition;
       if (JSON.stringify(a) !== JSON.stringify(b)) return undefined;
       return eb === ea ? [] : [`ALTER EVENT TRIGGER ${q(after.name)} ${ea ? "ENABLE" : "DISABLE"}`];
     },
-  },
+  }),
 };

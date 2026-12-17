@@ -21,7 +21,7 @@
  * written `OPERATOR(schema.~~~)`. A changed operator is recreated.
  */
 import { Dialect, Expr, SchemaObject } from "@thomasfosterau/effect-orm";
-import type { Migration, Snapshot } from "@thomasfosterau/effect-orm";
+import { Migration, type Snapshot } from "@thomasfosterau/effect-orm";
 import type { AnyCodec } from "@thomasfosterau/effect-orm/Column";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import type { AnyBuilder, PgFunction, TypeOf } from "./Function.ts";
@@ -153,9 +153,9 @@ const name = (o: Snapshot.ObjectSnapshot) => {
 
 /** The migrator's renderer for `operator` objects. */
 export const kinds: Record<string, Migration.KindRenderer> = {
-  operator: {
+  operator: Migration.kind<OperatorDefinition>({
     create: (o) => {
-      const d = o.definition as OperatorDefinition;
+      const d = o.definition;
       const options = [
         `FUNCTION = ${d.function}`,
         ...(d.left ? [`LEFTARG = ${d.left}`] : []),
@@ -170,8 +170,8 @@ export const kinds: Record<string, Migration.KindRenderer> = {
       return [`CREATE OPERATOR ${name(o)} (${options.join(", ")})`];
     },
     drop: (o) => {
-      const d = o.definition as OperatorDefinition;
+      const d = o.definition;
       return [`DROP OPERATOR IF EXISTS ${name(o)} (${d.left ?? "NONE"}, ${d.right})`];
     },
-  },
+  }),
 };

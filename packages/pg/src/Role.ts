@@ -33,13 +33,7 @@
  * role creates there later (`ALTER DEFAULT PRIVILEGES`). Identity columns
  * need no sequence privileges; `serial` columns' sequences are not covered.
  */
-import {
-  Dialect,
-  type Migration,
-  SchemaObject,
-  type Snapshot,
-  Table,
-} from "@thomasfosterau/effect-orm";
+import { Dialect, Migration, SchemaObject, type Snapshot, Table } from "@thomasfosterau/effect-orm";
 import type { PgSchema } from "./PgSchema.ts";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
@@ -202,14 +196,14 @@ export const kinds: Record<string, Migration.KindRenderer> = {
     drop: (o: Snapshot.ObjectSnapshot) => [`DROP ROLE IF EXISTS ${q(o.name)}`],
     replace: () => [],
   },
-  grant: {
-    create: (o) => grantStatements(o.definition as GrantDefinition),
-    drop: (o) => revokeStatements(o.definition as GrantDefinition),
+  grant: Migration.kind<GrantDefinition>({
+    create: (o) => grantStatements(o.definition),
+    drop: (o) => revokeStatements(o.definition),
     replace: (before, after) => [
-      ...revokeStatements(before.definition as GrantDefinition),
-      ...grantStatements(after.definition as GrantDefinition),
+      ...revokeStatements(before.definition),
+      ...grantStatements(after.definition),
     ],
-  },
+  }),
 };
 
 /** `GRANT <roles> TO <member>`: make a login role a member of declared roles. */

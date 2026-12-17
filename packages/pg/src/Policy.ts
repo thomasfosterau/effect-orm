@@ -28,7 +28,7 @@
  * drops and recreates it.
  */
 import { Dialect, SchemaObject, Table } from "@thomasfosterau/effect-orm";
-import type { Migration, Snapshot } from "@thomasfosterau/effect-orm";
+import { Migration, type Snapshot } from "@thomasfosterau/effect-orm";
 import { Compiler } from "@thomasfosterau/effect-orm/Dialect";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
 import type { Role } from "./Role.ts";
@@ -158,21 +158,19 @@ const on = (d: PolicyDefinition) =>
 
 /** The migrator's renderer for `policy` objects. */
 export const kinds: Record<string, Migration.KindRenderer> = {
-  policy: {
-    create: (o: Snapshot.ObjectSnapshot) => {
-      const d = o.definition as PolicyDefinition;
+  policy: Migration.kind<PolicyDefinition>({
+    create: (o) => {
+      const d = o.definition;
       return [
         `CREATE POLICY ${on(d)} AS ${d.as} FOR ${d.for} TO ${d.to.join(", ")}${d.using !== undefined ? ` USING (${d.using})` : ""}${d.withCheck !== undefined ? ` WITH CHECK (${d.withCheck})` : ""}`,
       ];
     },
-    drop: (o: Snapshot.ObjectSnapshot) => [
-      `DROP POLICY IF EXISTS ${on(o.definition as PolicyDefinition)}`,
-    ],
+    drop: (o) => [`DROP POLICY IF EXISTS ${on(o.definition)}`],
     // ALTER POLICY changes roles and conditions; a condition can't be
     // removed, and the command and kind can't change: recreate for those.
     replace: (before, after) => {
-      const b = before.definition as PolicyDefinition;
-      const a = after.definition as PolicyDefinition;
+      const b = before.definition;
+      const a = after.definition;
       if (
         a.as !== b.as ||
         a.for !== b.for ||
@@ -188,5 +186,5 @@ export const kinds: Record<string, Migration.KindRenderer> = {
       ];
       return Arr.isReadonlyArrayEmpty(parts) ? [] : [`ALTER POLICY ${on(a)} ${parts.join(" ")}`];
     },
-  },
+  }),
 };

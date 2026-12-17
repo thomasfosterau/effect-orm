@@ -460,14 +460,12 @@ const alterTable: Migration.TableRenderer["alter"] = (
 // Other kinds
 // ---------------------------------------------------------------------------
 
-const enumKind: Migration.KindRenderer = {
-  create: (o) => [
-    `CREATE TYPE ${qn(o)} AS ENUM (${(o.definition as EnumDefinition).values.map(lit).join(", ")})`,
-  ],
+const enumKind = Migration.kind<EnumDefinition>({
+  create: (o) => [`CREATE TYPE ${qn(o)} AS ENUM (${o.definition.values.map(lit).join(", ")})`],
   drop: (o) => [`DROP TYPE IF EXISTS ${qn(o)}`],
   replace: (before, after) => {
-    const old = (before.definition as EnumDefinition).values;
-    const next = (after.definition as EnumDefinition).values;
+    const old = before.definition.values;
+    const next = after.definition.values;
     const kept = next.filter((v) => old.includes(v));
     if (kept.length !== old.length || kept.some((v, i) => v !== old[i])) {
       return Migration.unsupported(
@@ -482,19 +480,19 @@ const enumKind: Migration.KindRenderer = {
       ];
     });
   },
-};
+});
 
-const domainKind: Migration.KindRenderer = {
+const domainKind = Migration.kind<DomainDefinition>({
   create: (o) => {
-    const d = o.definition as DomainDefinition;
+    const d = o.definition;
     return [
       `CREATE DOMAIN ${qn(o)} AS ${d.baseType}${d.notNull ? " NOT NULL" : ""}${d.defaultSql ? ` DEFAULT ${d.defaultSql}` : ""}${d.check ? ` CONSTRAINT ${q(`${o.name}_check`)} CHECK (${d.check})` : ""}`,
     ];
   },
   drop: (o) => [`DROP DOMAIN IF EXISTS ${qn(o)}`],
   replace: (before, after) => {
-    const b = before.definition as DomainDefinition;
-    const a = after.definition as DomainDefinition;
+    const b = before.definition;
+    const a = after.definition;
     if (a.baseType !== b.baseType) {
       return Migration.unsupported(
         `Domain ${after.name}: changing the base type needs a hand-written migration`,
@@ -511,11 +509,11 @@ const domainKind: Migration.KindRenderer = {
       out.push(a.defaultSql ? `${t} SET DEFAULT ${a.defaultSql}` : `${t} DROP DEFAULT`);
     return out;
   },
-};
+});
 
-const rangeKind: Migration.KindRenderer = {
+const rangeKind = Migration.kind<RangeDefinition>({
   create: (o) => {
-    const d = o.definition as RangeDefinition;
+    const d = o.definition;
     const options = [
       `SUBTYPE = ${d.subtype}`,
       ...(d.subtypeOpclass ? [`SUBTYPE_OPCLASS = ${d.subtypeOpclass}`] : []),
@@ -531,7 +529,7 @@ const rangeKind: Migration.KindRenderer = {
     Migration.unsupported(
       `Range type ${after.name}: Postgres cannot alter a range type; changing it needs a hand-written migration`,
     ),
-};
+});
 
 const functionOptions = (d: FunctionDefinition): string =>
   [
@@ -567,36 +565,36 @@ const createProcedure = (o: Snapshot.ObjectSnapshot, d: ProcedureDefinition) => 
   return `CREATE OR REPLACE PROCEDURE ${qn(o)}(${d.args}) LANGUAGE ${d.language}${options} AS ${dq}\n${d.body}\n${dq}`;
 };
 
-const procedureKind: Migration.KindRenderer = {
-  create: (o) => [createProcedure(o, o.definition as ProcedureDefinition)],
+const procedureKind = Migration.kind<ProcedureDefinition>({
+  create: (o) => [createProcedure(o, o.definition)],
   drop: (o) => {
-    const d = o.definition as ProcedureDefinition;
+    const d = o.definition;
     return [`DROP PROCEDURE IF EXISTS ${qn(o)}(${d.signature ?? d.args})`];
   },
   replace: (before, after) => {
-    const b = before.definition as ProcedureDefinition;
-    const a = after.definition as ProcedureDefinition;
+    const b = before.definition;
+    const a = after.definition;
     return a.args === b.args ? [createProcedure(after, a)] : undefined;
   },
-};
+});
 
-const functionKind: Migration.KindRenderer = {
-  create: (o) => [createFunction(o, o.definition as FunctionDefinition)],
+const functionKind = Migration.kind<FunctionDefinition>({
+  create: (o) => [createFunction(o, o.definition)],
   drop: (o) => {
-    const d = o.definition as FunctionDefinition;
+    const d = o.definition;
     return [`DROP FUNCTION IF EXISTS ${qn(o)}(${d.signature ?? d.args})`];
   },
   replace: (before, after) => {
-    const b = before.definition as FunctionDefinition;
-    const a = after.definition as FunctionDefinition;
+    const b = before.definition;
+    const a = after.definition;
     // CREATE OR REPLACE keeps dependents, but only for the same signature.
     return a.args === b.args && a.returns === b.returns ? [createFunction(after, a)] : undefined;
   },
-};
+});
 
-const triggerKind: Migration.KindRenderer = {
+const triggerKind = Migration.kind<TriggerDefinition>({
   create: (o) => {
-    const d = o.definition as TriggerDefinition;
+    const d = o.definition;
     return [
       `CREATE TRIGGER ${q(o.name)} ${d.timing} ${d.events.join(" OR ")} ON ${qn(definedKeys({ name: d.table, namespace: d.tableNamespace }))} FOR EACH ${d.forEach}${d.when ? ` WHEN (${d.when})` : ""} EXECUTE FUNCTION ${qn(definedKeys({ name: d.function, namespace: d.functionNamespace }))}()`,
     ];
@@ -604,16 +602,16 @@ const triggerKind: Migration.KindRenderer = {
   drop: (o) => [
     `DROP TRIGGER IF EXISTS ${q(o.name)} ON ${qn(
       definedKeys({
-        name: (o.definition as TriggerDefinition).table,
-        namespace: (o.definition as TriggerDefinition).tableNamespace,
+        name: o.definition.table,
+        namespace: o.definition.tableNamespace,
       }),
     )}`,
   ],
-};
+});
 
-const extensionKind: Migration.KindRenderer = {
+const extensionKind = Migration.kind<ExtensionDefinition>({
   create: (o) => {
-    const d = o.definition as ExtensionDefinition;
+    const d = o.definition;
     return [
       // The schema an extension goes in (pg_partman's `partman`) need not be declared.
       ...(d.schema ? [`CREATE SCHEMA IF NOT EXISTS ${q(d.schema)}`] : []),
@@ -623,8 +621,8 @@ const extensionKind: Migration.KindRenderer = {
   drop: (o) => [`DROP EXTENSION IF EXISTS ${q(o.name)}`],
   // In place, so the columns, indexes and functions that use it stay.
   replace: (before, after) => {
-    const b = before.definition as ExtensionDefinition;
-    const a = after.definition as ExtensionDefinition;
+    const b = before.definition;
+    const a = after.definition;
     const t = `ALTER EXTENSION ${q(after.name)}`;
     const out: Array<string> = [];
     if (a.version !== b.version)
@@ -639,7 +637,7 @@ const extensionKind: Migration.KindRenderer = {
     }
     return out;
   },
-};
+});
 
 /**
  * `COMMENT ON` an object: its target is what its kind's `DROP` names
@@ -683,30 +681,27 @@ export const renderer: Migration.Renderer = {
       // Not CASCADE: whatever is left in it, the migrator did not create.
       drop: (o) => [`DROP SCHEMA IF EXISTS ${q(o.name)}`],
     },
-    materializedView: {
+    materializedView: Migration.kind<MaterializedViewDefinition>({
       create: (o) => {
-        const d = o.definition as MaterializedViewDefinition;
+        const d = o.definition;
         return [
           `CREATE MATERIALIZED VIEW ${qn(o)} AS ${d.sql}${d.withNoData ? " WITH NO DATA" : ""}`,
         ];
       },
       drop: (o) => [`DROP MATERIALIZED VIEW IF EXISTS ${qn(o)}`],
-    },
-    sequence: {
+    }),
+    sequence: Migration.kind<Sequence.SequenceDefinition>({
       create: (o) => {
-        const options = Sequence.optionsSql(o.definition as Sequence.SequenceDefinition);
+        const options = Sequence.optionsSql(o.definition);
         return [`CREATE SEQUENCE ${qn(o)}${options ? ` ${options}` : ""}`];
       },
       drop: (o) => [`DROP SEQUENCE IF EXISTS ${qn(o)}`],
       // In place, so the defaults that use it stay.
       replace: (before, after) => {
-        const options = Sequence.optionsSql(
-          after.definition as Sequence.SequenceDefinition,
-          before.definition as Sequence.SequenceDefinition,
-        );
+        const options = Sequence.optionsSql(after.definition, before.definition);
         return options ? [`ALTER SEQUENCE ${qn(after)} ${options}`] : [];
       },
-    },
+    }),
     enum: enumKind,
     domain: domainKind,
     range: rangeKind,

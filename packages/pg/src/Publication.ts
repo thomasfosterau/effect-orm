@@ -19,7 +19,7 @@
  * ... SET`).
  */
 import { Dialect, SchemaObject, Table } from "@thomasfosterau/effect-orm";
-import type { Migration, Snapshot } from "@thomasfosterau/effect-orm";
+import { Migration, type Snapshot } from "@thomasfosterau/effect-orm";
 import { Compiler } from "@thomasfosterau/effect-orm/Dialect";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
 import { type OrNullable } from "@thomasfosterau/effect-orm/Expr";
@@ -125,16 +125,16 @@ const target = (d: PublicationDefinition) =>
 
 /** The migrator's renderer for `publication` objects. */
 export const kinds: Record<string, Migration.KindRenderer> = {
-  publication: {
-    create: (o: Snapshot.ObjectSnapshot) => {
-      const d = o.definition as PublicationDefinition;
+  publication: Migration.kind<PublicationDefinition>({
+    create: (o) => {
+      const d = o.definition;
       const t = target(d);
       return [`CREATE PUBLICATION ${q(o.name)}${t ? ` ${t}` : ""}${withClause(d, false)}`];
     },
-    drop: (o: Snapshot.ObjectSnapshot) => [`DROP PUBLICATION IF EXISTS ${q(o.name)}`],
+    drop: (o) => [`DROP PUBLICATION IF EXISTS ${q(o.name)}`],
     replace: (before, after) => {
-      const b = before.definition as PublicationDefinition;
-      const a = after.definition as PublicationDefinition;
+      const b = before.definition;
+      const a = after.definition;
       // FOR ALL TABLES can't be changed in place, nor every table removed.
       if (a.tables === "ALL TABLES" || b.tables === "ALL TABLES") {
         if (a.tables !== b.tables) return undefined;
@@ -153,5 +153,5 @@ export const kinds: Record<string, Migration.KindRenderer> = {
       }
       return out;
     },
-  },
+  }),
 };

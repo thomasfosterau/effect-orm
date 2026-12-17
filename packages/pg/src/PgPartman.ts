@@ -208,16 +208,16 @@ const createParent = (d: ParentDefinition): Array<string> => {
 
 /** The migrator's renderer for `partmanParent` objects. */
 export const kinds: Record<string, Migration.KindRenderer> = {
-  partmanParent: {
-    create: (o: Snapshot.ObjectSnapshot) => createParent(o.definition as ParentDefinition),
+  partmanParent: Migration.kind<ParentDefinition>({
+    create: (o) => createParent(o.definition),
     // Stops managing the table; its partitions stay (dropping the table drops them).
-    drop: (o: Snapshot.ObjectSnapshot) => {
-      const d = o.definition as ParentDefinition;
+    drop: (o) => {
+      const d = o.definition;
       return [`DELETE FROM ${configTable(d)} WHERE parent_table = ${parentName(d)}`];
     },
     replace: (before, after) => {
-      const b = before.definition as ParentDefinition;
-      const a = after.definition as ParentDefinition;
+      const b = before.definition;
+      const a = after.definition;
       if (
         a.control !== b.control ||
         a.interval !== b.interval ||
@@ -230,7 +230,7 @@ export const kinds: Record<string, Migration.KindRenderer> = {
       }
       return [`UPDATE ${configTable(a)} SET ${configSet(a)} WHERE parent_table = ${parentName(a)}`];
     },
-  },
+  }),
 };
 
 // ---------------------------------------------------------------------------

@@ -23,7 +23,7 @@
  */
 import * as Option from "effect/Option";
 import { Dialect, Expr, SchemaObject } from "@thomasfosterau/effect-orm";
-import type { Migration, Snapshot } from "@thomasfosterau/effect-orm";
+import { Migration, type Snapshot } from "@thomasfosterau/effect-orm";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import type { AnyCodec } from "@thomasfosterau/effect-orm/Column";
 import type { AnyBuilder, Args, CallArgs, PgFunction, TypeOf } from "./Function.ts";
@@ -142,9 +142,9 @@ const qn = (o: Snapshot.ObjectSnapshot) =>
 
 /** The migrator's renderer for `aggregate` objects. */
 export const kinds: Record<string, Migration.KindRenderer> = {
-  aggregate: {
+  aggregate: Migration.kind<AggregateDefinition>({
     create: (o) => {
-      const d = o.definition as AggregateDefinition;
+      const d = o.definition;
       const options = [
         `SFUNC = ${d.sfunc}`,
         `STYPE = ${d.stype}`,
@@ -155,8 +155,6 @@ export const kinds: Record<string, Migration.KindRenderer> = {
       ];
       return [`CREATE AGGREGATE ${qn(o)}(${d.args}) (${options.join(", ")})`];
     },
-    drop: (o) => [
-      `DROP AGGREGATE IF EXISTS ${qn(o)}(${(o.definition as AggregateDefinition).args || "*"})`,
-    ],
-  },
+    drop: (o) => [`DROP AGGREGATE IF EXISTS ${qn(o)}(${o.definition.args || "*"})`],
+  }),
 };
