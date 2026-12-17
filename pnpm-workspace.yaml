@@ -28,7 +28,7 @@ catalog:
   sqlite-vec: 0.1.9
   typescript: ^7.0.2
   "@changesets/cli": ^3.0.3
-  vite-plus: ^1.10.0
+  vite-plus: ^1.11.0
   # Must match the Vitest that vite-plus bundles exactly.
   "@vitest/coverage-v8": 5.1.2
   "@alchemy.run/cloudflare": 2.0.0-beta.88
