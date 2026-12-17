@@ -377,3 +377,10 @@ describe("toSQL", () => {
     `);
   });
 });
+
+describe("literals", () => {
+  it("renders the infinities as overflowing reals and refuses NaN", () => {
+    expect([Infinity, -Infinity].map(Dialect.sqlite.literal)).toEqual(["9e999", "-9e999"]);
+    expect(() => Dialect.sqlite.literal(NaN)).toThrow(/NaN/);
+  });
+});

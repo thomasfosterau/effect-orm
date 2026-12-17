@@ -345,6 +345,22 @@ export const migrations = (h: Harness) => {
         expect(rows.map((r) => Number(r.n))).toEqual([1, 2]);
       }));
 
+    test("non-finite number defaults", () =>
+      Effect.gen(function* () {
+        const limits = Table.make("limits", {
+          id: c.integer().autoIncrement(),
+          hi: c.real().default(Infinity),
+          lo: c.real().default(-Infinity),
+          ...(h.dialect.name === "postgres" ? { nan: c.real().default(NaN) } : {}),
+        });
+        const lib = Database.make("lib", { limits });
+        yield* m.apply(lib);
+        const db = yield* Client.make(lib);
+        const [row] = yield* db.insert(limits).values({}).returning();
+        expect(row).toMatchObject({ hi: Infinity, lo: -Infinity });
+        if (h.dialect.name === "postgres") expect(row).toHaveProperty("nan", NaN);
+      }));
+
     test("adds a foreign key to an existing table", () =>
       Effect.gen(function* () {
         yield* m.apply(v1);

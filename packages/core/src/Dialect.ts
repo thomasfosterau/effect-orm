@@ -108,15 +108,26 @@ const hex = (bytes: Uint8Array) =>
   Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 
 const literalWith =
-  (bool: (b: boolean) => string, bytes: (b: Uint8Array) => string) =>
+  (
+    bool: (b: boolean) => string,
+    bytes: (b: Uint8Array) => string,
+    nonFinite: (n: number) => string,
+  ) =>
   (value: unknown): string => {
     if (value === null || value === undefined) return "NULL";
-    if (typeof value === "number" || typeof value === "bigint") return String(value);
+    if (typeof value === "number") return Number.isFinite(value) ? String(value) : nonFinite(value);
+    if (typeof value === "bigint") return String(value);
     if (typeof value === "boolean") return bool(value);
     if (value instanceof Date) return quoteString(value.toISOString());
     if (value instanceof Uint8Array) return bytes(value);
     return quoteString(typeof value === "string" ? value : JSON.stringify(value));
   };
+
+/** SQLite reads an overflowing REAL literal as ±Inf, and has no NaN (it stores NULL). */
+const sqliteNonFinite = (n: number): string => {
+  if (Number.isNaN(n)) throw new Error("SQLite has no NaN literal");
+  return n > 0 ? "9e999" : "-9e999";
+};
 
 export const sqlite: Dialect = {
   name: "sqlite",
@@ -130,6 +141,7 @@ export const sqlite: Dialect = {
       : literalWith(
           (b) => (b ? "1" : "0"),
           (b) => `X'${hex(b)}'`,
+          sqliteNonFinite,
         )(value),
   noLimit: "-1",
   defaultInValues: false,
@@ -166,6 +178,7 @@ const pgArrayText = (values: ReadonlyArray<unknown>): string =>
 const pgLiteral = literalWith(
   (b) => (b ? "TRUE" : "FALSE"),
   (b) => `'\\x${hex(b)}'::bytea`,
+  (n) => `'${String(n)}'::float8`,
 );
 
 export const postgres: Dialect = {
