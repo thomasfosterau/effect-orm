@@ -1,5 +1,6 @@
 export * as Column from "./Column.ts";
 export * as Ddl from "./Ddl.ts";
+export * as Explain from "./Explain.ts";
 export * as Extension from "./Extension.ts";
 export * as Extensions from "./Extensions.ts";
 export * as Fts5 from "./Fts5.ts";

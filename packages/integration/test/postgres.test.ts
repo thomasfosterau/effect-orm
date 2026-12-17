@@ -14,6 +14,8 @@ import { postgresArrays } from "./suites/pg-arrays.ts";
 import { postgresCollations } from "./suites/pg-collations.ts";
 import { postgresConstraints } from "./suites/pg-constraints.ts";
 import { postgresComposites } from "./suites/pg-composites.ts";
+import { postgresExplain } from "./suites/pg-explain.ts";
+import { postgresChannels } from "./suites/pg-channels.ts";
 import { postgresTableOptions } from "./suites/pg-table-options.ts";
 import { postgresComments } from "./suites/pg-comments.ts";
 import { postgresIndexes } from "./suites/pg-indexes.ts";
@@ -40,6 +42,8 @@ describe.skipIf(!h.available)(h.name, () => {
   postgresSession(h);
   postgresConstraints(h);
   postgresComposites(h);
+  postgresExplain(h);
+  postgresChannels(h);
   postgresTableOptions(h);
   postgresComments(h);
   postgresIndexes(h);
