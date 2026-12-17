@@ -71,6 +71,27 @@ export const writesFrom = (h: Harness) => {
       }),
     );
 
+    seeded("update(...).from(...).returning() returns the target's columns", (db, s) =>
+      Effect.gen(function* () {
+        // posts and users share `id`, which must not be ambiguous in RETURNING.
+        const rows = yield* db
+          .update(s.posts)
+          .from(s.users)
+          .set({ title: s.users.name })
+          .where(and(eq(s.posts.authorId, s.users.id), eq(s.posts.status, "draft")))
+          .returning();
+        expect(rows.map((r) => r.title).sort()).toEqual(["Ada", "Cy"]);
+        const ids = yield* db
+          .update(s.posts)
+          .from(s.users)
+          .set({ views: 1 })
+          .where(and(eq(s.posts.authorId, s.users.id), eq(s.users.name, "Bob")))
+          .returning({ id: s.posts.id });
+        const bobs = yield* db.select({ id: s.posts.id }).from(s.posts).where(eq(s.posts.views, 1));
+        expect(ids).toEqual(bobs);
+      }),
+    );
+
     seeded("update(...).from(subquery) reads an aggregate per row", (db, s) =>
       Effect.gen(function* () {
         const totals = db
@@ -110,6 +131,28 @@ export const writesFrom = (h: Harness) => {
           const left = yield* db.select({ n: count() }).from(comments).one();
           expect(left.n).toBe(2);
         }),
+      );
+
+      seeded(
+        "deleteFrom(...).using(...).returning() returns the target's columns (Postgres)",
+        (db, s) =>
+          Effect.gen(function* () {
+            const comments = Pg.Table.of(s.comments);
+            const users = Pg.Table.of(s.users);
+            const where = and(eq(comments.authorId, users.id), eq(users.name, "Bob"));
+            const ids = yield* db
+              .deleteFrom(comments)
+              .using(users)
+              .where(where)
+              .returning({ id: comments.id });
+            expect(ids).toHaveLength(1);
+            const rest = yield* db
+              .deleteFrom(comments)
+              .using(users)
+              .where(eq(comments.authorId, users.id))
+              .returning();
+            expect(rest.map((r) => r.body).sort()).toEqual(["+1", "Welcome"]);
+          }),
       );
     }
   });
