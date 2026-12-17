@@ -351,6 +351,12 @@ The migrator changes a statistics target, a publication's tables and actions, an
 
 `.collate(name)` sets a column's collation, and `collate(expr, name)` (both dialects) compares or sorts one expression by another: `asc(collate(users.name, "C"))` on Postgres, `"NOCASE"` or `"BINARY"` on SQLite. On Postgres, `Collation.make(name, { provider: "icu", locale, deterministic })` (or `Collation.copy(name, "C")`) declares a collation; columns and expressions that use the object make the migrator create it first. The migrator changes a column's collation in place.
 
+## Composite types
+
+On Postgres, `Composite.make(name, { street: Column.text(), postcode: Column.integer().nullable() })` declares a composite type (`CREATE TYPE ... AS (...)`), and `Column.compositeOf(type)` a column of it, which reads and writes a plain object typed by the fields. `Composite.value(type, v)` passes one as a parameter, for comparisons. The migrator adds and drops fields in place (`ALTER TYPE ... ADD / DROP ATTRIBUTE ... CASCADE`); Postgres refuses to retype a field that a column uses, so that needs a hand-written migration.
+
+`Type.range(name, subtype, { subtypeDiff, canonical, collation })` declares a range type (`CREATE TYPE ... AS RANGE`) over `integer`, `bigint`, `numeric`, `date`, `timestamp`, `timestamptz` or `double precision`. `Column.rangeOf(type)` and `Column.multirangeOf(type)` read and write `Range` values like the built-in ranges, and the `Postgres.range*` operators take them.
+
 ## Array columns
 
 `.array()` makes a Postgres array of any column type; call it again for more dimensions. `arrayContains` (`@>`), `arrayContained` (`<@`) and `arrayOverlaps` (`&&`) compare an array column with another array. SQLite has no arrays and refuses them. `Postgres.array(a, b)` builds one (`ARRAY[a, b]`), `Postgres.at(tags, 1)` reads an element (from 1; NULL past the end) and `Postgres.slice(tags, 2, 3)` a slice. `arrayLength`, `cardinality`, `arrayPosition`, `arrayAppend`, `arrayPrepend`, `arrayCat`, `arrayRemove` and `arrayToString` are typed by the array's element type.
@@ -560,6 +566,8 @@ const bump = Function.procedure("bump_views", { args: { post: Column.integer() }
 );
 yield * Function.call(bump, { post: 2 });
 ```
+
+`Aggregate.make(name, { args, state, step, final, initial })` declares an aggregate, called like a built-in one (with `.filter` and `.over`). `Operator.make(symbol, { left, right, returns, function })` declares an operator, called as `op(left, right)` with typed operands. `Cast.make(source, target, { function, context })` declares a cast, used through `cast(expr, Column...)`.
 
 SQLite triggers take the same kind of typed body: statements from `Query.unbound` over typed `NEW` / `OLD`, a typed `when`, and `Trigger.raise("abort", message, { when })`.
 

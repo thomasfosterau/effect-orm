@@ -5,8 +5,16 @@
 import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";
 import * as Schema from "effect/Schema";
-import { asc, Database, eq, gt, Query, sql, Table } from "@thomasfosterau/effect-orm";
-import { Column, Function, Plpgsql } from "@thomasfosterau/effect-orm-pg";
+import { asc, cast, Database, eq, gt, Query, sql, Table } from "@thomasfosterau/effect-orm";
+import {
+  Aggregate,
+  Cast,
+  Column,
+  Function,
+  Operator,
+  Plpgsql,
+  Type,
+} from "@thomasfosterau/effect-orm-pg";
 import { type Harness, rawQuery, setup, test } from "../harness.ts";
 
 const q = Query.unbound;
@@ -135,6 +143,94 @@ export const postgresRoutines = (h: Harness) => {
         yield* Function.call(bump, { post: 2 });
         const [row] = yield* rawQuery<{ views: number }>(`SELECT views FROM posts WHERE id = 2`);
         expect(Number(row?.views)).toBe(16);
+      }),
+    );
+
+    test(h, "aggregates, operators and casts", () =>
+      Effect.gen(function* () {
+        const addViews = Function.make(
+          "add_views",
+          {
+            args: { state: Column.bigint(), v: Column.integer() },
+            returns: Column.bigint(),
+            volatility: "immutable",
+          },
+          ({ state, v }) => Function.sql(sql`${state} + ${v}`.as(Schema.BigInt)),
+        );
+        const totalViews = Aggregate.make("total_views", {
+          args: { v: Column.integer() },
+          state: Column.bigint(),
+          step: addViews,
+          initial: "0",
+        });
+        const nearFn = Function.make(
+          "near",
+          {
+            args: { a: Column.integer(), b: Column.integer() },
+            returns: Column.boolean(),
+            volatility: "immutable",
+          },
+          ({ a, b }) => Function.sql(sql`abs(${a} - ${b}) <= 5`.as(Schema.Boolean)),
+        );
+        const near = Operator.make("~~~", {
+          left: Column.integer(),
+          right: Column.integer(),
+          returns: Column.boolean(),
+          function: nearFn,
+          commutator: "~~~",
+        });
+        const level = Type.enum("level", ["low", "high"]);
+        const levelRank = Function.make(
+          "level_rank",
+          { args: { l: Column.enumOf(level) }, returns: Column.integer(), volatility: "immutable" },
+          ({ l }) => Function.sql(sql`CASE ${l} WHEN 'low' THEN 1 ELSE 2 END`.as(Schema.Number)),
+        );
+        const rank = Cast.make(Column.enumOf(level), Column.integer(), { function: levelRank });
+        const tagged = Table.make("tagged", {
+          id: Column.integer().primaryKey(),
+          level: Column.enumOf(level),
+        });
+        const extras = Database.make("pgroutines2", {
+          authors,
+          posts,
+          addViews,
+          totalViews,
+          nearFn,
+          near,
+          level,
+          levelRank,
+          rank,
+          tagged,
+        });
+        const plan = yield* h.migrator.plan(extras);
+        expect(plan.statements).toContain(
+          `CREATE AGGREGATE "total_views"(integer) (SFUNC = "add_views", STYPE = bigint, INITCOND = '0')`,
+        );
+        expect(plan.statements).toContain(
+          `CREATE OPERATOR ~~~ (FUNCTION = "near", LEFTARG = integer, RIGHTARG = integer, COMMUTATOR = ~~~)`,
+        );
+        expect(plan.statements).toContain(
+          `CREATE CAST ("level" AS integer) WITH FUNCTION "level_rank"("level")`,
+        );
+        const db = yield* setup(h, extras);
+        yield* seed(db);
+        const [sum] = yield* db.select({ n: totalViews({ v: posts.views }) }).from(posts);
+        expect(sum?.n).toBe(75n);
+        const close = yield* db
+          .select({ id: posts.id })
+          .from(posts)
+          .where(near(posts.views, 18))
+          .orderBy(asc(posts.id));
+        expect(close).toEqual([{ id: 3 }]);
+        yield* db.insert(tagged).values([
+          { id: 1, level: "high" },
+          { id: 2, level: "low" },
+        ]);
+        const ranks = yield* db
+          .select({ r: cast(tagged.level, Column.integer()) })
+          .from(tagged)
+          .orderBy(asc(tagged.id));
+        expect(ranks).toEqual([{ r: 2 }, { r: 1 }]);
       }),
     );
   });

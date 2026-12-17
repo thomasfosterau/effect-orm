@@ -200,6 +200,37 @@ const elements = {
   }),
 };
 
+/**
+ * The element types a custom range type (`Type.range`) can have, by SQL
+ * type: those of the built-in ranges, plus `double precision`.
+ */
+const subtypes = {
+  integer: elements.int4range,
+  bigint: elements.int8range,
+  numeric: elements.numrange,
+  date: elements.daterange,
+  timestamp: elements.tsrange,
+  timestamptz: elements.tstzrange,
+  "double precision": element<number>({
+    sqlType: "double precision",
+    schema: Schema.Number,
+    parse: (s) =>
+      s === "Infinity" || s === "-Infinity" || Number.isFinite(Number(s)) ? Number(s) : undefined,
+    format: String,
+  }),
+};
+
+/** A custom range type's element type. */
+export type Subtype = keyof typeof subtypes;
+
+/** The element of a custom range over `S`. */
+export type SubtypeElement<S extends Subtype> =
+  (typeof subtypes)[S] extends ElementType<infer T> ? T : never;
+
+/** A multirange type's name for a range type's, as Postgres derives it. */
+export const multirangeName = (range: string): string =>
+  range.includes("range") ? range.replace("range", "multirange") : `${range}_multirange`;
+
 /** A range type's name. */
 export type RangeType = keyof typeof elements;
 
@@ -207,46 +238,21 @@ export type RangeType = keyof typeof elements;
 export type ElementOf<R extends RangeType> =
   (typeof elements)[R] extends ElementType<infer T> ? T : never;
 
-/** A range codec's SQL types, for casts. @internal */
+/** A range codec's SQL types and codecs, for casts. @internal */
 export interface RangeInfo {
-  /** The range type: `int4range`. */
-  readonly base: RangeType;
+  /** The range type: `int4range`, or a custom one. */
+  readonly base: string;
+  /** Its multirange type. */
+  readonly multirangeType: string;
   /** The column's type: the range type, or its multirange. */
   readonly sqlType: string;
   /** The element's SQL type: `integer`. */
   readonly element: string;
   readonly multi: boolean;
+  readonly rangeCodec: AnyCodec;
+  readonly multirangeCodec: AnyCodec;
+  readonly elementCodec: AnyCodec;
 }
-
-const elementCodecs = new Map<RangeType, AnyCodec>();
-
-/**
- * An element as text, for binding (cast to its SQL type) and reading
- * (cast to text): the same format on every driver. @internal
- */
-export const elementCodec = <R extends RangeType>(
-  type: R,
-): Schema.Codec<ElementOf<R>, string, never, never> => {
-  const cached = elementCodecs.get(type);
-  if (cached) return cached as never;
-  const e = elements[type] as unknown as ElementType<ElementOf<R>>;
-  const codec = Schema.String.pipe(
-    Schema.decodeTo(
-      e.schema,
-      SchemaTransformation.transformEffect({
-        decode: (text: string) => {
-          const v = e.parse(text);
-          return v === undefined
-            ? Effect.fail(invalid(`Expected a ${e.sqlType}`, text))
-            : Effect.succeed(v);
-        },
-        encode: (v: ElementOf<R>) => Effect.succeed(e.format(v)),
-      }),
-    ),
-  );
-  elementCodecs.set(type, codec);
-  return codec;
-};
 
 const infos = new WeakMap<object, RangeInfo>();
 
@@ -258,9 +264,6 @@ export const infoOf = (schema: AnyCodec): RangeInfo | undefined => {
   if (members) for (const m of members) if (infos.has(m)) return infos.get(m);
   return undefined;
 };
-
-const rangeCodecs = new Map<RangeType, AnyCodec>();
-const multirangeCodecs = new Map<RangeType, AnyCodec>();
 
 const typeSchema = <T>(e: ElementType<T>) =>
   Schema.Union([
@@ -284,48 +287,55 @@ const decodeRange = <T>(e: ElementType<T>, text: string): Range<T> | undefined =
   return ok ? out : undefined;
 };
 
-/** The codec of a range type: Postgres's text format to a `Range`. @internal */
-export const rangeCodec = <R extends RangeType>(
-  type: R,
-): Schema.Codec<Range<ElementOf<R>>, string, never, never> => {
-  const cached = rangeCodecs.get(type);
-  if (cached) return cached as never;
-  const e = elements[type] as unknown as ElementType<ElementOf<R>>;
-  const codec = Schema.String.pipe(
+interface Codecs<T> {
+  readonly element: Schema.Codec<T, string, never, never>;
+  readonly range: Schema.Codec<Range<T>, string, never, never>;
+  readonly multirange: Schema.Codec<Multirange<T>, string, never, never>;
+}
+
+const codecCache = new Map<string, Codecs<any>>();
+
+/** The codecs of the range type `name` over `e`, and its multirange's. */
+const codecsOf = <T>(name: string, e: ElementType<T>, multirangeType: string): Codecs<T> => {
+  const key = `${name}\u0000${e.sqlType}\u0000${multirangeType}`;
+  const cached = codecCache.get(key);
+  if (cached) return cached;
+  const elementCodec = Schema.String.pipe(
+    Schema.decodeTo(
+      e.schema,
+      SchemaTransformation.transformEffect({
+        decode: (text: string) => {
+          const v = e.parse(text);
+          return v === undefined
+            ? Effect.fail(invalid(`Expected a ${e.sqlType}`, text))
+            : Effect.succeed(v);
+        },
+        encode: (v: T) => Effect.succeed(e.format(v)),
+      }),
+    ),
+  );
+  const range = Schema.String.pipe(
     Schema.decodeTo(
       typeSchema(e),
       SchemaTransformation.transformEffect({
         decode: (text: string) => {
           const r = decodeRange(e, text);
           return r === undefined
-            ? Effect.fail(invalid(`Expected a ${type}`, text))
+            ? Effect.fail(invalid(`Expected a ${name}`, text))
             : Effect.succeed(r);
         },
-        encode: (r: Range<ElementOf<R>>) => Effect.succeed(formatRange(mapRange(r, e.format))),
+        encode: (r: Range<T>) => Effect.succeed(formatRange(mapRange(r, e.format))),
       }),
     ),
   );
-  infos.set(codec, { base: type, sqlType: type, element: e.sqlType, multi: false });
-  rangeCodecs.set(type, codec);
-  return codec;
-};
-
-/** The codec of a multirange type: Postgres's text format to ranges. @internal */
-export const multirangeCodec = <R extends RangeType>(
-  type: R,
-): Schema.Codec<Multirange<ElementOf<R>>, string, never, never> => {
-  const cached = multirangeCodecs.get(type);
-  if (cached) return cached as never;
-  const e = elements[type] as unknown as ElementType<ElementOf<R>>;
-  const multi = type.replace("range", "multirange");
-  const codec = Schema.String.pipe(
+  const multirange = Schema.String.pipe(
     Schema.decodeTo(
       Schema.Array(typeSchema(e)),
       SchemaTransformation.transformEffect({
         decode: (text: string) => {
-          const fail = Effect.fail(invalid(`Expected a ${multi}`, text));
+          const fail = Effect.fail(invalid(`Expected a ${multirangeType}`, text));
           if (text[0] !== "{" || text[text.length - 1] !== "}") return fail;
-          const out: Array<Range<ElementOf<R>>> = [];
+          const out: Array<Range<T>> = [];
           let i = 1;
           while (i < text.length - 1) {
             const [r, end] = readRange(text, i);
@@ -338,12 +348,51 @@ export const multirangeCodec = <R extends RangeType>(
           }
           return Effect.succeed(out);
         },
-        encode: (rs: Multirange<ElementOf<R>>) =>
+        encode: (rs: Multirange<T>) =>
           Effect.succeed(`{${rs.map((r) => formatRange(mapRange(r, e.format))).join(",")}}`),
       }),
     ),
   );
-  infos.set(codec, { base: type, sqlType: multi, element: e.sqlType, multi: true });
-  multirangeCodecs.set(type, codec);
-  return codec;
+  const shared = {
+    base: name,
+    multirangeType,
+    element: e.sqlType,
+    rangeCodec: range,
+    multirangeCodec: multirange,
+    elementCodec,
+  };
+  infos.set(range, { ...shared, sqlType: name, multi: false });
+  infos.set(multirange, { ...shared, sqlType: multirangeType, multi: true });
+  const codecs: Codecs<T> = { element: elementCodec, range, multirange };
+  codecCache.set(key, codecs);
+  return codecs;
 };
+
+const builtIn = <R extends RangeType>(type: R): Codecs<ElementOf<R>> =>
+  codecsOf(type, elements[type] as unknown as ElementType<ElementOf<R>>, multirangeName(type));
+
+/** The codecs of a custom range type over `subtype`. @internal */
+export const customCodecs = <S extends Subtype>(
+  name: string,
+  subtype: S,
+  multirangeType: string = multirangeName(name),
+): Codecs<SubtypeElement<S>> =>
+  codecsOf(name, subtypes[subtype] as unknown as ElementType<SubtypeElement<S>>, multirangeType);
+
+/**
+ * An element as text, for binding (cast to its SQL type) and reading
+ * (cast to text): the same format on every driver. @internal
+ */
+export const elementCodec = <R extends RangeType>(
+  type: R,
+): Schema.Codec<ElementOf<R>, string, never, never> => builtIn(type).element;
+
+/** The codec of a range type: Postgres's text format to a `Range`. @internal */
+export const rangeCodec = <R extends RangeType>(
+  type: R,
+): Schema.Codec<Range<ElementOf<R>>, string, never, never> => builtIn(type).range;
+
+/** The codec of a multirange type: Postgres's text format to ranges. @internal */
+export const multirangeCodec = <R extends RangeType>(
+  type: R,
+): Schema.Codec<Multirange<ElementOf<R>>, string, never, never> => builtIn(type).multirange;

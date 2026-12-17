@@ -311,6 +311,25 @@ export const dialectTypeTests = () => {
     Pg.Function.call(archive, { days: 1 });
     // @ts-expect-error a missing argument
     Pg.Function.call(archive);
+    const fn = Pg.Function.make("f", { returns: "boolean", body: "" });
+    const op = Pg.Operator.make("~~~", {
+      left: Pg.Column.integer(),
+      right: Pg.Column.integer(),
+      returns: Pg.Column.boolean(),
+      function: fn,
+    });
+    expectTypeOf(op(pgDocs.id, 1)).toEqualTypeOf<Expr<boolean, "pg_docs" | PostgresOnly>>();
+    // @ts-expect-error an operand of the wrong type
+    op(pgDocs.title, 1);
+    const agg = Pg.Aggregate.make("agg", {
+      args: { v: Pg.Column.integer() },
+      state: Pg.Column.bigint(),
+      step: fn,
+    });
+    type ValueOf<E> = E extends Expr<infer T, any> ? T : never;
+    expectTypeOf<ValueOf<ReturnType<typeof agg<{ v: typeof pgDocs.id }>>>>().toEqualTypeOf<
+      bigint | null
+    >();
   });
 
   check("Table options make the table their dialect's", () => {

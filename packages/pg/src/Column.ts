@@ -2,6 +2,7 @@
  * Column constructors for Postgres types, over the dialect-neutral
  * `ColumnBuilder` from `@thomasfosterau/effect-orm`.
  */
+import type * as Composite from "./Composite.ts";
 import * as BigDecimal from "effect/BigDecimal";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -19,7 +20,7 @@ import {
 import * as Core from "@thomasfosterau/effect-orm/Column";
 import * as Json from "@thomasfosterau/effect-orm/Json";
 import { BigIntFromInt, NumberFromBigInt, SqlInt } from "@thomasfosterau/effect-orm/Expr";
-import type { DomainType, EnumType } from "./Type.ts";
+import type { DomainType, EnumType, RangeType } from "./Type.ts";
 import type * as Extension from "./Extension.ts";
 import * as Extensions from "./Extensions.ts";
 import * as Pgvector from "./Pgvector.ts";
@@ -340,11 +341,39 @@ export const enumOf = <const Values extends ReadonlyArray<string>>(type: EnumTyp
     },
   );
 
+/**
+ * A column of a composite type (`Composite.make`), decoded field by field.
+ * Read as text: the row's text form is the same on every driver.
+ */
+export const compositeOf = <F extends Composite.Fields>(type: Composite.Composite<F>) =>
+  custom(Dialect.quoteQualified(Dialect.postgres, type.namespace, type.name), type.codec, {
+    dependsOn: [type],
+    readAs: "text",
+  });
+
 /** A column of a Postgres domain, decoded with the domain's schema. */
 export const domainOf = <S extends AnyCodec>(type: DomainType<S>) =>
   custom(Dialect.quoteQualified(Dialect.postgres, type.namespace, type.name), type.schema, {
     dependsOn: [type],
   });
+
+const customRange = <S extends Range.Subtype>(type: RangeType<S>) => {
+  const name = Dialect.quoteQualified(Dialect.postgres, type.namespace, type.name);
+  const multi = Dialect.quoteQualified(Dialect.postgres, type.namespace, type.multirangeName);
+  return { name, multi, codecs: Range.customCodecs(name, type.subtype, multi) };
+};
+
+/** A column of a custom range type (`Type.range`), decoded to a `Range`. */
+export const rangeOf = <S extends Range.Subtype>(type: RangeType<S>) => {
+  const r = customRange(type);
+  return custom(r.name, r.codecs.range, { readAs: "text", dependsOn: [type] });
+};
+
+/** A column of a custom range type's multirange, decoded to an array of `Range`s. */
+export const multirangeOf = <S extends Range.Subtype>(type: RangeType<S>) => {
+  const r = customRange(type);
+  return custom(r.multi, r.codecs.multirange, { readAs: "text", dependsOn: [type] });
+};
 
 // ---------------------------------------------------------------------------
 // numeric

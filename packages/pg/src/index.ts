@@ -1,6 +1,9 @@
+export * as Aggregate from "./Aggregate.ts";
+export * as Cast from "./Cast.ts";
 export * as Catalog from "./Catalog.ts";
 export * as Collation from "./Collation.ts";
 export * as Column from "./Column.ts";
+export * as Composite from "./Composite.ts";
 export * as DrizzleKit from "./DrizzleKit.ts";
 export * as EventTrigger from "./EventTrigger.ts";
 export * as Extension from "./Extension.ts";
@@ -13,6 +16,7 @@ export * as Interval from "./Interval.ts";
 export * as Json from "./Json.ts";
 export * as MaterializedView from "./MaterializedView.ts";
 export * as Migrator from "./Migrator.ts";
+export * as Operator from "./Operator.ts";
 export * as PgCron from "./PgCron.ts";
 export * as PgDuckdb from "./PgDuckdb.ts";
 export * as PgHintPlan from "./PgHintPlan.ts";
