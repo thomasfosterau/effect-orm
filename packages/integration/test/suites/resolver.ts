@@ -1,8 +1,9 @@
 /**
  * Batched lookups (Resolver, on effect/sql's SqlResolver): concurrent
- * lookups share one `IN (...)` query, missing keys, one-to-many groups,
+ * lookups share one query binding their keys as one parameter, missing keys, one-to-many groups,
  * batch size, transactions and replica routing.
  */
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Reactivity from "effect/reactivity/Reactivity";
@@ -27,6 +28,34 @@ const countingSelects = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     });
     const result = yield* Effect.withTracer(effect, tracer);
     return { result, selects };
+  });
+
+/**
+ * Run `effect`, recording the bound parameters of each statement the driver
+ * sends (counted from its `db.query.text`).
+ */
+export const parametersPerStatement = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const base = yield* Effect.tracer;
+    const spans: Array<Tracer.Span> = [];
+    const tracer = Tracer.make({
+      span(options) {
+        const span = base.span(options);
+        spans.push(span);
+        return span;
+      },
+      context: base.context,
+    });
+    const result = yield* Effect.withTracer(effect, tracer);
+    const statements = spans.flatMap((span) => {
+      const text = span.attributes.get("db.query.text");
+      return typeof text === "string" ? [text] : [];
+    });
+    return {
+      result,
+      statements,
+      parameters: statements.map((text) => text.match(/\?|\$\d+/g)?.length ?? 0),
+    };
   });
 
 const unbounded = { concurrency: "unbounded" } as const;
@@ -96,6 +125,38 @@ export const resolver = (h: Harness) => {
         );
         expect(result.map((u) => u.name)).toEqual(["Ada", "Bob", "Cy", "Dee"]);
         expect(selects).toBe(2);
+      }),
+    );
+
+    seeded("findById: a batch of any size binds its keys as one parameter", (db, s, { ada }) =>
+      Effect.gen(function* () {
+        const userById = Resolver.findById(db, s.users);
+        const ids = Arr.range(1, 150);
+        const many = yield* parametersPerStatement(
+          Effect.forEach(ids, userById.executeOption, unbounded),
+        );
+        expect(many.parameters).toEqual([1]);
+        expect(many.result[0]).toEqual(Option.some(ada));
+        expect(many.result.filter(Option.isSome)).toHaveLength(4);
+        const two = yield* parametersPerStatement(
+          Effect.forEach([1, 2], userById.executeOption, unbounded),
+        );
+        // The same statement text whatever the batch size.
+        expect(two.statements).toEqual(many.statements);
+      }),
+    );
+
+    seeded("grouped: keys bound one by one stay within 100 parameters per statement", (db, s) =>
+      Effect.gen(function* () {
+        // Fractional numbers are listed in IN (...), not bound as one parameter.
+        const byRating = Resolver.grouped(db, s.posts, s.posts.rating);
+        const ratings = [4.5, ...Arr.range(1, 149).map((i) => i + 0.25)];
+        const { result, parameters } = yield* parametersPerStatement(
+          Effect.forEach(ratings, byRating.execute, unbounded),
+        );
+        expect(parameters).toEqual([100, 50]);
+        expect(result[0]!.map((p) => p.title)).toEqual(["Effect"]);
+        expect(result.slice(1).every((posts) => posts.length === 0)).toBe(true);
       }),
     );
 
@@ -184,7 +245,7 @@ export const resolver = (h: Harness) => {
         // @ts-expect-error ids of users are numbers
         expect(() => userById.execute("1")).not.toThrow();
         // @ts-expect-error tags is not part of this client's database
-        expect(() => Resolver.findById(db, tags)).toThrow();
+        expect(() => Resolver.findById(db, tags)).toThrow(/primary key/);
         // @ts-expect-error posts.title is not a column of users
         expect(() => Resolver.findBy(db, s.users, s.posts.title)).toThrow(/not a column/);
       }));

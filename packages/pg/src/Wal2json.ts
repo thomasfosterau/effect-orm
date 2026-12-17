@@ -19,6 +19,7 @@
  * `max_replication_slots`.
  */
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { Table } from "@thomasfosterau/effect-orm";
@@ -27,65 +28,83 @@ import { Table } from "@thomasfosterau/effect-orm";
 export const plugin = "wal2json";
 
 /** One column of a changed row. */
-export interface Column {
-  readonly name: string;
+export const Column = Schema.Struct({
+  name: Schema.String,
   /** The column's type, such as `integer` or `character varying(30)`. */
-  readonly type?: string;
+  type: Schema.optionalKey(Schema.String),
   /** The value: numbers and booleans as JSON, everything else as text. */
-  readonly value: unknown;
-}
+  value: Schema.Unknown,
+});
+export interface Column extends Schema.Schema.Type<typeof Column> {}
 
-export interface Begin {
-  readonly action: "B";
-  readonly xid?: number;
-  readonly timestamp?: string;
-}
+const transaction = {
+  xid: Schema.optionalKey(Schema.Number),
+  timestamp: Schema.optionalKey(Schema.String),
+};
 
-export interface Commit {
-  readonly action: "C";
-  readonly xid?: number;
-  readonly timestamp?: string;
-}
+export const Begin = Schema.Struct({ action: Schema.Literal("B"), ...transaction });
+export interface Begin extends Schema.Schema.Type<typeof Begin> {}
 
-interface RowChange {
-  readonly schema: string;
-  readonly table: string;
-  readonly xid?: number;
-  readonly timestamp?: string;
+export const Commit = Schema.Struct({ action: Schema.Literal("C"), ...transaction });
+export interface Commit extends Schema.Schema.Type<typeof Commit> {}
+
+const rowChange = {
+  schema: Schema.String,
+  table: Schema.String,
+  ...transaction,
   /** The primary key's columns, with `includePk`. */
-  readonly pk?: ReadonlyArray<{ readonly name: string; readonly type: string }>;
-}
+  pk: Schema.optionalKey(Schema.Array(Schema.Struct({ name: Schema.String, type: Schema.String }))),
+};
 
-export interface Insert extends RowChange {
-  readonly action: "I";
-  readonly columns: ReadonlyArray<Column>;
-}
+export const Insert = Schema.Struct({
+  action: Schema.Literal("I"),
+  ...rowChange,
+  columns: Schema.Array(Column),
+});
+export interface Insert extends Schema.Schema.Type<typeof Insert> {}
 
-export interface Update extends RowChange {
-  readonly action: "U";
-  readonly columns: ReadonlyArray<Column>;
+export const Update = Schema.Struct({
+  action: Schema.Literal("U"),
+  ...rowChange,
+  columns: Schema.Array(Column),
   /** The old row's replica identity (its primary key, by default). */
-  readonly identity?: ReadonlyArray<Column>;
-}
+  identity: Schema.optionalKey(Schema.Array(Column)),
+});
+export interface Update extends Schema.Schema.Type<typeof Update> {}
 
-export interface Delete extends RowChange {
-  readonly action: "D";
-  readonly identity: ReadonlyArray<Column>;
-}
+export const Delete = Schema.Struct({
+  action: Schema.Literal("D"),
+  ...rowChange,
+  identity: Schema.Array(Column),
+});
+export interface Delete extends Schema.Schema.Type<typeof Delete> {}
 
-export interface Truncate extends RowChange {
-  readonly action: "T";
-}
+export const Truncate = Schema.Struct({ action: Schema.Literal("T"), ...rowChange });
+export interface Truncate extends Schema.Schema.Type<typeof Truncate> {}
 
 /** A message written with `pg_logical_emit_message`. */
-export interface Message {
-  readonly action: "M";
-  readonly transactional: boolean;
-  readonly prefix: string;
-  readonly content: string;
-}
+export const Message = Schema.Struct({
+  action: Schema.Literal("M"),
+  transactional: Schema.Boolean,
+  prefix: Schema.String,
+  content: Schema.String,
+});
+export interface Message extends Schema.Schema.Type<typeof Message> {}
 
+/** One wal2json (format version 2) record. */
+export const Change = Schema.Union([Begin, Commit, Insert, Update, Delete, Truncate, Message]);
 export type Change = Begin | Commit | Insert | Update | Delete | Truncate | Message;
+
+/** A record `data` didn't decode: another format version, or an unknown action. */
+export class ChangeDecodeError extends Schema.TaggedError<ChangeDecodeError>(
+  "effect-orm-pg/Wal2json/ChangeDecodeError",
+)("ChangeDecodeError", {
+  /** The record as wal2json wrote it. */
+  data: Schema.String,
+  cause: Schema.Defect(),
+}) {}
+
+const decodeChange = Schema.decodeUnknownEffect(Schema.fromJsonString(Change));
 
 export type Action = "insert" | "update" | "delete" | "truncate";
 
@@ -179,7 +198,7 @@ const read =
   (
     slot: string,
     options: Options = {},
-  ): Effect.Effect<ReadonlyArray<Change>, SqlError, SqlClient.SqlClient> =>
+  ): Effect.Effect<ReadonlyArray<Change>, SqlError | ChangeDecodeError, SqlClient.SqlClient> =>
     Effect.flatMap(SqlClient.SqlClient, (sql) => {
       const args = [
         sql`${slot}`,
@@ -188,11 +207,22 @@ const read =
         ...pluginOptions(options).flatMap(([k, v]) => [sql`${k}`, sql`${v}`]),
       ];
       return sql<{ data: string }>`SELECT data FROM ${sql.literal(fn)}(${sql.csv(args)})`.pipe(
-        Effect.map((rows) => rows.map((r) => JSON.parse(r.data) as Change)),
+        Effect.flatMap((rows) =>
+          Effect.forEach(rows, (r) =>
+            decodeChange(r.data).pipe(
+              Effect.mapError((cause) => new ChangeDecodeError({ data: r.data, cause })),
+            ),
+          ),
+        ),
       );
     });
 
-/** Read and consume the changes waiting in a slot. */
+/**
+ * Read and consume the changes waiting in a slot. They are gone from the
+ * slot even when one fails to decode (`ChangeDecodeError`). To lose none,
+ * `peek` them, and once they are handled move the slot past them with
+ * `pg_replication_slot_advance(slot, lsn)`.
+ */
 export const changes = read("pg_logical_slot_get_changes");
 
 /** Read the changes waiting in a slot without consuming them. */

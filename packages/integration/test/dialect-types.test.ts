@@ -11,9 +11,12 @@ import { describe, expectTypeOf, it } from "vite-plus/test";
 import {
   arrayContains,
   type Client,
+  Column,
+  Constraint,
   Database,
   eq,
   Index,
+  sql,
   Table,
   unionAll,
 } from "@thomasfosterau/effect-orm";
@@ -229,5 +232,120 @@ export const dialectTypeTests = () => {
     expectTypeOf<Row["ring"]>().toEqualTypeOf<Pg.Geometric.Circle | null>();
     expectTypeOf<Row["host"]>().toEqualTypeOf<string>();
     expectTypeOf<Table.Dialects<typeof kinds>>().toEqualTypeOf<"postgres">();
+  });
+
+  check("Identity columns and sequences are Postgres only", () => {
+    const seq = Pg.Sequence.make("n");
+    const ids = Table.make("ids", {
+      always: custom("integer", Schema.Number).identity({ always: true }),
+      byDefault: custom("integer", Schema.Number).identity({ start: 10 }),
+      next: custom("bigint", Schema.BigInt).defaultSql(Pg.Sequence.nextvalDefault(seq)),
+      name: custom("text", Schema.String),
+    });
+    expectTypeOf<Table.Dialects<typeof ids>>().toEqualTypeOf<"postgres">();
+    // GENERATED ALWAYS is never written; BY DEFAULT and the sequence default are optional.
+    expectTypeOf<keyof Table.Insert<typeof ids>>().toEqualTypeOf<"byDefault" | "next" | "name">();
+    expectTypeOf<Table.Insert<typeof ids>["byDefault"]>().toEqualTypeOf<number | undefined>();
+    const q = lite.select({ n: Pg.Postgres.nextval(seq) }).from(liteDocs);
+    expectTypeOf<Run<typeof q>>().toEqualTypeOf<TableNotInQuery<PostgresOnly>>();
+    // An identity marks a SQLite column Postgres too.
+    const mixed = Table.make("t", { id: Sqlite.Column.integer().identity() });
+    expectTypeOf<Table.Dialects<typeof mixed>>().toEqualTypeOf<"sqlite" | "postgres">();
+  });
+
+  check("Policy conditions are over the policy's own table", () => {
+    const owned = Pg.Table.rowLevelSecurity(
+      Table.make("owned", { id: Pg.Column.integer(), owner: Pg.Column.text() }),
+    );
+    Pg.Policy.make("mine", owned, {
+      using: (t) => eq(t.owner, Pg.Postgres.currentUser()),
+      withCheck: eq(owned.owner, Pg.Postgres.currentSetting("app.user")),
+    });
+    // @ts-expect-error another table's column
+    Pg.Policy.make("theirs", owned, { using: () => eq(pgDocs.title, "x") });
+    // @ts-expect-error not a boolean condition
+    Pg.Policy.make("count", owned, { using: (t) => t.id });
+    // @ts-expect-error not a command
+    Pg.Policy.make("odd", owned, { for: "truncate" });
+  });
+
+  check("Constraint options follow the table's dialect", () => {
+    Table.make("pg_slots", { a: Pg.Column.integer(), r: Pg.Column.int4range() }, (t) => [
+      Constraint.exclude().on([t.r, "&&"]),
+      Constraint.unique().on(t.a).deferrable(),
+      Constraint.check("pg_slots_a", eq(t.a, 1)).notValid(),
+    ]);
+    Table.make("lite_pets", { a: Sqlite.Column.integer(), b: Sqlite.Column.integer() }, (t) => [
+      Constraint.unique().on(t.a).onConflict("replace"),
+      Constraint.foreignKey({ columns: [t.b], foreignColumns: [liteDocs.id] }).deferrable(),
+    ]);
+    // @ts-expect-error exclusion constraints are Postgres only
+    Table.make("lite_x", { r: Sqlite.Column.integer() }, (t) => [
+      Constraint.exclude().on([t.r, "="]),
+    ]);
+    // @ts-expect-error ON CONFLICT on a constraint is SQLite only
+    Table.make("pg_x", { a: Pg.Column.integer() }, (t) => [
+      Constraint.unique().on(t.a).onConflict("ignore"),
+    ]);
+  });
+
+  check("Set-returning functions are typed sources", () => {
+    const titled = Pg.Function.table(
+      "titled",
+      {
+        args: { min: Pg.Column.integer() },
+        returns: { id: Pg.Column.integer(), title: Pg.Column.text().nullable() },
+      },
+      () => Pg.Function.sql(sql`SELECT 1, NULL`),
+    );
+    const t = titled("t", { min: 1 });
+    const q = pg.select({ id: t.id, title: t.title }).from(t);
+    expectTypeOf<Effect.Success<ReturnType<typeof q.asEffect>>>().toEqualTypeOf<
+      ReadonlyArray<{ readonly id: number; readonly title: string | null }>
+    >();
+    // @ts-expect-error a wrong argument type
+    titled("t", { min: "one" });
+    const archive = Pg.Function.procedure("archive", { args: { days: Pg.Column.integer() } }, () =>
+      Pg.Function.sql(sql`SELECT 1`),
+    );
+    Pg.Function.call(archive, { days: 1 });
+    // @ts-expect-error a missing argument
+    Pg.Function.call(archive);
+    const fn = Pg.Function.make("f", { returns: "boolean", body: "" });
+    const op = Pg.Operator.make("~~~", {
+      left: Pg.Column.integer(),
+      right: Pg.Column.integer(),
+      returns: Pg.Column.boolean(),
+      function: fn,
+    });
+    expectTypeOf(op(pgDocs.id, 1)).toEqualTypeOf<Expr<boolean, "pg_docs" | PostgresOnly>>();
+    // @ts-expect-error an operand of the wrong type
+    op(pgDocs.title, 1);
+    const agg = Pg.Aggregate.make("agg", {
+      args: { v: Pg.Column.integer() },
+      state: Pg.Column.bigint(),
+      step: fn,
+    });
+    type ValueOf<E> = E extends Expr<infer T, any> ? T : never;
+    expectTypeOf<ValueOf<ReturnType<typeof agg<{ v: typeof pgDocs.id }>>>>().toEqualTypeOf<
+      bigint | null
+    >();
+  });
+
+  check("Table options make the table their dialect's", () => {
+    const plain = Table.make("plain", { id: Column.integer() });
+    const cache = Pg.Table.storage(Pg.Table.unlogged(plain), { fillfactor: 70 });
+    expectTypeOf<Table.Dialects<typeof cache>>().toEqualTypeOf<"postgres">();
+    const strict = Sqlite.Table.withoutRowid(Sqlite.Table.strict(plain));
+    expectTypeOf<Table.Dialects<typeof strict>>().toEqualTypeOf<"sqlite">();
+    Pg.Table.inherits(Pg.Table.make("child", { id: Pg.Column.integer() }), [plain, cache]);
+    // @ts-expect-error a SQLite table is not unlogged
+    Pg.Table.unlogged(liteDocs);
+    // @ts-expect-error nor inherits
+    Pg.Table.inherits(plain, [strict]);
+    // @ts-expect-error a Postgres table is not STRICT
+    Sqlite.Table.strict(pgDocs);
+    // @ts-expect-error not a storage parameter
+    Pg.Table.storage(plain, { fillfactr: 70 });
   });
 };

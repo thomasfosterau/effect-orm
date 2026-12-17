@@ -117,6 +117,11 @@ export interface TableMeta<Name extends string, Cols, SqlName extends string = N
         readonly clauses?: Node | undefined;
       }
     | undefined;
+  /**
+   * For a subquery source: the tables and views its query reads (qualified
+   * names), so a client routes a query over it to the database that has them.
+   */
+  readonly reads?: ReadonlyArray<string> | undefined;
   /** Table-level constraints, built on first use (see `Constraint`). */
   readonly constraints?: (() => ReadonlyArray<AnyConstraint>) | undefined;
   /** Schema objects the table needs beyond its columns' (see `requires`). */
@@ -126,6 +131,8 @@ export interface TableMeta<Name extends string, Cols, SqlName extends string = N
    * JSON) for the dialect's migrator: Postgres's `partitionBy`, say.
    */
   readonly options?: Readonly<Record<string, unknown>> | undefined;
+  /** The table's comment (see `comment`). */
+  readonly comment?: string | undefined;
 }
 
 export type Table<Name extends string, Cols, SqlName extends string = Name> = Cols & {
@@ -668,7 +675,7 @@ export const fromModelWith = <D extends Target>(target: D, rule?: SchemaRule): F
         return column;
       }
       const made = insert.ast.context?.constructorDefault as Effect.Effect<unknown> | undefined;
-      return made === undefined ? column : column.defaultFn(() => Effect.runSync(made));
+      return made === undefined ? column : column.defaultEffect(Effect.orDie(made));
     });
   }) as FromModelFn<D>;
 
@@ -691,7 +698,8 @@ export const fromModelWith = <D extends Target>(target: D, rule?: SchemaRule): F
  *   and is then optional on insert.
  * - A field whose `insert` variant has a constructor default
  *   (`Model.DateTimeInsert`, `Model.UuidV4Insert`...) gets it as the
- *   column's `defaultFn`, so it is optional on insert too.
+ *   column's `defaultEffect`, so it is optional on insert too, and runs
+ *   with the services of the fiber that runs the insert.
  * - Fields with no `select` variant have no column.
  *
  * The same class then works with `SqlModel.makeRepository`.
@@ -825,24 +833,41 @@ const mapColumns = (
 ): Record<string, Schema.Top> => {
   const out: Record<string, Schema.Top> = {};
   for (const [k, c] of Object.entries(meta(table).columns)) {
-    if (writableOnly && c.config.generated) continue;
+    if (writableOnly && writtenByDatabase(c)) continue;
     out[k] = f(c);
   }
   return out;
 };
 
+/** Generated columns and `GENERATED ALWAYS` identity columns: never written. */
+const writtenByDatabase = (c: AnyColumn) =>
+  c.config.generated !== undefined || c.config.identity?.always === true;
+
 const isOptionalOnInsert = (c: AnyColumn) =>
   !c.config.notNull ||
   c.config.autoIncrement ||
+  c.config.identity !== undefined ||
   c.config.defaultValue !== undefined ||
   c.config.defaultSql !== undefined ||
-  c.config.defaultFn !== undefined;
+  c.config.defaultFn !== undefined ||
+  c.config.defaultEffect !== undefined;
 
-/** The decoded row as a Schema. Its `Encoded` side is the driver row. */
+const selectSchemas = new WeakMap<AnyTable, Schema.Top>();
+
+/**
+ * The decoded row as a Schema. Its `Encoded` side is the driver row. One
+ * schema per table, so its compiled decoder is reused.
+ */
 export const selectSchema = <T extends AnyTable>(
   table: T,
-): Schema.Struct<SelectFields<Columns<T>>> =>
-  Schema.Struct(mapColumns(table, (c) => c.schema)) as any;
+): Schema.Struct<SelectFields<Columns<T>>> => {
+  let schema = selectSchemas.get(table);
+  if (schema === undefined) {
+    schema = Schema.Struct(mapColumns(table, (c) => c.schema));
+    selectSchemas.set(table, schema);
+  }
+  return schema as any;
+};
 
 /** The insert payload as a Schema, e.g. to validate an HTTP request body. */
 export const insertSchema = <T extends AnyTable>(
@@ -921,7 +946,7 @@ export const modelFields = <T extends AnyTable>(table: T): ModelFields<T> => {
   const out: Record<string, unknown> = {};
   for (const [k, c] of Object.entries(meta(table).columns)) {
     const json = jsonOf(c.schema);
-    out[k] = c.config.generated
+    out[k] = writtenByDatabase(c)
       ? Model.Field({ select: c.schema, json })
       : Model.Field({
           select: c.schema,
@@ -1102,6 +1127,7 @@ export const unsafeMakeDerived = (
       readonly clauses?: Node | undefined;
     };
     readonly namespace?: string | undefined;
+    readonly reads?: ReadonlyArray<string>;
   } = { sqlName: name },
 ): AnyTable => {
   const defs: Record<string, { schema: AnyCodec; config: ColumnConfig }> = {};
@@ -1110,6 +1136,11 @@ export const unsafeMakeDerived = (
   const table = build(name, options.sqlName, defs, undefined, options.namespace);
   return {
     ...table,
-    [TableTypeId]: { ...(table[TableTypeId] as object), source: options.source, cte: options.cte },
+    [TableTypeId]: {
+      ...(table[TableTypeId] as object),
+      source: options.source,
+      cte: options.cte,
+      reads: options.reads,
+    },
   } as unknown as AnyTable;
 };

@@ -21,6 +21,7 @@ import {
 import type { TableNotInQuery } from "@thomasfosterau/effect-orm/Query";
 import type { AnyColumn } from "@thomasfosterau/effect-orm/Table";
 import { type Env, type Harness, setup, test as registerTest } from "../harness.ts";
+import { parametersPerStatement } from "./resolver.ts";
 
 /** Run `effect`, counting the SELECT statements it sends. */
 const countingSelects = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -215,6 +216,26 @@ export const relations = (h: Harness) => {
           ["Hello", []],
         ]);
         expect(selects).toBe(3);
+      }),
+    );
+
+    seeded("through: links and linked rows each bind their keys as one parameter", (db) =>
+      Effect.gen(function* () {
+        const { result, parameters } = yield* parametersPerStatement(
+          db
+            .select()
+            .from(posts)
+            .orderBy(asc(posts.id))
+            .pipe(
+              Relation.load(db, {
+                tags: Relation.through(postTags.postId, postTags.tagId, {
+                  orderBy: [asc(tags.label)],
+                }),
+              }),
+            ),
+        );
+        expect(result.map((p) => p.tags.length)).toEqual([2, 3, 0]);
+        expect(parameters).toEqual([0, 1, 1]);
       }),
     );
 

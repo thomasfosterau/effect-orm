@@ -16,14 +16,13 @@
  * takes folders over from drizzle-kit (`baseline`), checks them in CI
  * (`check`) and writes hand-written migrations (`custom`).
  */
-import * as crypto from "node:crypto";
 import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import type * as SqlClient from "effect/sql/SqlClient";
+import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import type * as Database from "./Database.ts";
 import * as Migration from "./Migration.ts";
@@ -163,7 +162,12 @@ export interface Generated {
   readonly snapshotHash: string;
 }
 
-export const sha256 = (text: string) => crypto.createHash("sha256").update(text).digest("hex");
+/** The hex sha256 of `text`, by Web Crypto, so this module loads on Workers as well as Node. */
+export const sha256 = (text: string): Effect.Effect<string> =>
+  Effect.map(
+    Effect.promise(() => crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))),
+    (digest) => Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join(""),
+  );
 
 const encodeSnapshot = Schema.encodeSync(Snapshot.SnapshotFromJson);
 const decodeSnapshot = Schema.decodeUnknownEffect(Snapshot.SnapshotFromJson);
@@ -193,7 +197,7 @@ const parentOf = (
     ? Effect.succeed(undefined)
     : latest.writer === "drizzle-kit"
       ? Effect.succeed(`drizzle-kit:${String((latest.json as { id: unknown }).id)}`)
-      : Effect.map(decodeStored(latest), (snapshot) => sha256(snapshotJson(snapshot)));
+      : Effect.flatMap(decodeStored(latest), (snapshot) => sha256(snapshotJson(snapshot)));
 
 /** Migration directories under `out`, oldest first. Empty when `out` does not exist. */
 export const listMigrations = Effect.fn("effect-orm.listMigrations")(function* (out: string) {
@@ -254,12 +258,12 @@ export const readLatestSnapshot = Effect.fn("effect-orm.readLatestSnapshot")(fun
 ) {
   const latest = (yield* readSnapshots(out)).at(-1);
   if (latest === undefined) {
-    return { snapshot: Snapshot.empty, hash: sha256(snapshotJson(Snapshot.empty)) };
+    return { snapshot: Snapshot.empty, hash: yield* sha256(snapshotJson(Snapshot.empty)) };
   }
   if (latest.writer === "drizzle-kit")
     return yield* new DrizzleKitFolderError({ file: latest.file });
   const snapshot = yield* decodeStored(latest);
-  return { snapshot, hash: sha256(snapshotJson(snapshot)) };
+  return { snapshot, hash: yield* sha256(snapshotJson(snapshot)) };
 });
 
 /** What the next migration would hold, without writing anything. */
@@ -353,7 +357,7 @@ export const generate = Effect.fn("effect-orm.generate")(function* (options: Gen
   return {
     migrations: yield* listMigrations(options.out),
     written,
-    snapshotHash: sha256(snapshotJson(options.snapshot)),
+    snapshotHash: yield* sha256(snapshotJson(options.snapshot)),
   } as Generated;
 });
 
@@ -572,4 +576,53 @@ export const check = Effect.fn("effect-orm.check")(function* (options: GenerateO
   if (problems.length > 0) {
     return yield* new MigrationCheckError({ database: options.database, problems });
   }
+});
+
+/** A migration in a folder failed to apply. The failed migration was rolled back. */
+export class ApplyFolderError extends Data.TaggedError("ApplyFolderError")<{
+  readonly migration: string;
+  readonly cause: unknown;
+}> {
+  override get message() {
+    return `Migration ${this.migration} failed: ${this.cause instanceof Error ? this.cause.message : String(this.cause)}`;
+  }
+}
+
+/** The statements of each migration under `out`, oldest first. */
+export const readFolder = Effect.fn("effect-orm.readFolder")(function* (out: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const migrations: Array<{ readonly dir: string; readonly statements: ReadonlyArray<string> }> =
+    [];
+  for (const dir of yield* listMigrations(out)) {
+    const file = path.join(out, dir, "migration.sql");
+    if (!(yield* fs.exists(file))) continue;
+    const statements = (yield* fs.readFileString(file))
+      .split(statementBreakpoint)
+      .map((statement) => statement.trim())
+      .filter((statement) => statement.length > 0);
+    migrations.push({ dir, statements });
+  }
+  return migrations;
+});
+
+/**
+ * Run every migration under `out` against an empty database, oldest first,
+ * each in its own transaction. Records nothing, so it is for databases made
+ * for the run, such as a test database; deploys apply the folder with their
+ * own tool (Alchemy, drizzle-kit's `migrate`). Returns how many ran.
+ */
+export const applyFolder = Effect.fn("effect-orm.applyFolder")(function* (out: string) {
+  const sql = yield* SqlClient.SqlClient;
+  const migrations = yield* readFolder(out);
+  for (const migration of migrations) {
+    yield* sql
+      .withTransaction(
+        Effect.forEach(migration.statements, (statement) => sql.unsafe(statement), {
+          discard: true,
+        }),
+      )
+      .pipe(Effect.mapError((cause) => new ApplyFolderError({ migration: migration.dir, cause })));
+  }
+  return migrations.length;
 });

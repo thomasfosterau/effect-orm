@@ -1,5 +1,62 @@
 # @thomasfosterau/effect-orm-sqlite
 
+## 0.4.0
+
+### Minor Changes
+
+- 4ef617a: The package roots now load on Cloudflare Workers (D1, Hyperdrive) without `nodejs_compat`.
+
+  - **Breaking:** `@thomasfosterau/effect-orm-sqlite` no longer exports `layer`, `SqliteClient` or `Config` from its root. Import them from `@thomasfosterau/effect-orm-sqlite/Client`. `@effect/sql-sqlite-node` is now an optional peer dependency: install it to use `/Client`.
+  - **Breaking:** `MigrationFiles.sha256` hashes with Web Crypto and returns an `Effect<string>`, so `MigrationFiles` (and the pg root, through `DrizzleKit`) no longer imports `node:crypto`.
+  - `SqliteVec` no longer imports `node:module`; `SqliteVec.loadablePath` finds the `sqlite-vec` package through `process.getBuiltinModule` when it is called.
+  - `@effect/platform-node` is now an optional peer dependency of `@thomasfosterau/effect-orm`, needed only by the `effect-orm` command.
+
+### Patch Changes
+
+- afcef6f: JSON read back from the database is decoded with Schema, so a malformed or unexpected payload fails with a typed error instead of a defect or a wrongly typed value. `Migrator.history` fails with `StateError` on a bad state row. `Wal2json.changes` and `peek` decode each change and fail with `Wal2json.ChangeDecodeError`, naming the change; the change types are now schemas. `Explain.fromJson` returns an `Effect` that fails with a `SchemaError`, and `Explain.explain` and `Hypopg.explain` can fail with one. Geopoly polygons and composite `json`/`jsonb` fields fail to decode rather than throwing.
+- Updated dependencies [869635f]
+- Updated dependencies [9d98b0b]
+- Updated dependencies [afcef6f]
+- Updated dependencies [d80cde0]
+- Updated dependencies [4a03246]
+- Updated dependencies [aea499a]
+- Updated dependencies [861cbad]
+- Updated dependencies [da7d9e5]
+- Updated dependencies [4ef617a]
+  - @thomasfosterau/effect-orm@0.4.0
+
+## 0.3.0
+
+### Minor Changes
+
+- fc5d19f: Comments: `comment(object, text)` on tables, views and every other schema object, and `.comment(text)` on columns. The Postgres migrator writes `COMMENT ON` after creating an object and changes or clears it in place; SQLite keeps no comments and leaves them out.
+- ea3ce6b: Constraint options: `Constraint.exclude(...).on([expr, op], ...).where(...)` (Postgres `EXCLUDE`), `.deferrable({ initiallyDeferred })`, `.notValid()` with the migrator running `VALIDATE CONSTRAINT` once it is dropped, and SQLite's `.onConflict(resolution)` on primary keys and unique constraints. Dialect-only options are type errors on other tables.
+- 153e74a: Typed query plans: `Explain.explain` on Postgres (`EXPLAIN (FORMAT JSON)`, with `analyze`, `buffers` and a `rollback` option for writes) and `Explain.queryPlan` on SQLite (`EXPLAIN QUERY PLAN` as a tree of steps).
+- b13cbf8: Maintenance statements: Postgres `Maintenance.vacuum`, `analyze`, `reindex` and `cluster` on declared tables and indexes; typed SQLite `Pragma`s (`foreign_keys`, `journal_mode`, `user_version`, `table_info`, `integrity_check`, `quick_check`, `foreign_key_check`, `optimize`) with `vacuum`, `analyze` and `reindex`.
+- 01dcd9e: More column types. Postgres: `interval` (as an `Interval`, or a `Duration` with `{ mode: "duration" }`), `time`, `timetz`, `localTimestamp`, `char`, `inet`, `cidr`, `macaddr`, `macaddr8`, `money` (`BigDecimal`), `bit`, `varbit`, `xml`, and the geometric types `point`, `line`, `lseg`, `box`, `path`, `polygon` and `circle` (new `Interval` and `Geometric` modules). SQLite: `blob` (`Uint8Array`).
+- 01dcd9e: Collations: `.collate(name)` on columns (both dialects, changed in place on Postgres), a flat `collate(expr, name)` for `COLLATE` in expressions, and `Pg.Collation.make` / `Collation.copy` (and `PgSchema.collation`) for `CREATE COLLATION`.
+- da4be63: `Attach.make(name)` declares an attached database (`ATTACH DATABASE`), with tables queried by schema name, and `Json.tree` is `json_tree` as a typed source.
+- 70a9eef: Table options: Postgres `Table.unlogged`, `Table.storage` (storage parameters), `Table.tablespace`, `Table.inherits` and partitions (`Table.partitionOf(table, parent, bound)` with range, list, hash and default bounds), and SQLite `Table.strict` and `Table.withoutRowid`. Each makes the table one of its dialect (a table of the other dialect is a type error). The Postgres migrator changes them in place (`SET LOGGED`, `SET (...)`/`RESET (...)`, `SET TABLESPACE`, `INHERIT`/`NO INHERIT`, `DETACH`/`ATTACH PARTITION`), and the SQLite migrator rebuilds the table.
+
+### Patch Changes
+
+- 01dcd9e: `Migrator` no longer imports `@effect/sql-sqlite-node`, so it loads on Cloudflare Workers and other runtimes without `node:sqlite`. It still loads a database's extensions first when the client is `@effect/sql-sqlite-node`'s `SqliteClient`.
+- Updated dependencies [fc5d19f]
+- Updated dependencies [ea3ce6b]
+- Updated dependencies [25021d3]
+- Updated dependencies [05c7c19]
+- Updated dependencies [030f576]
+- Updated dependencies [8d92338]
+- Updated dependencies [030f576]
+- Updated dependencies [01dcd9e]
+- Updated dependencies [01dcd9e]
+- Updated dependencies [01dcd9e]
+- Updated dependencies [bcbc21e]
+- Updated dependencies [bcbc21e]
+- Updated dependencies [8d92338]
+- Updated dependencies [86b282c]
+  - @thomasfosterau/effect-orm@0.3.0
+
 ## 0.2.0
 
 ### Patch Changes

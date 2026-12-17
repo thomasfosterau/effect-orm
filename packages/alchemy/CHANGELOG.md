@@ -1,5 +1,66 @@
 # @thomasfosterau/effect-orm-alchemy
 
+## 0.4.0
+
+### Patch Changes
+
+- Updated dependencies [869635f]
+- Updated dependencies [9d98b0b]
+- Updated dependencies [afcef6f]
+- Updated dependencies [d80cde0]
+- Updated dependencies [4a03246]
+- Updated dependencies [aea499a]
+- Updated dependencies [861cbad]
+- Updated dependencies [da7d9e5]
+- Updated dependencies [4ef617a]
+  - @thomasfosterau/effect-orm@0.4.0
+  - @thomasfosterau/effect-orm-pg@0.4.0
+  - @thomasfosterau/effect-orm-sqlite@0.4.0
+
+## 0.3.0
+
+### Patch Changes
+
+- Updated dependencies [44a422a]
+- Updated dependencies [9aad330]
+- Updated dependencies [fc5d19f]
+- Updated dependencies [9001ede]
+- Updated dependencies [ea3ce6b]
+- Updated dependencies [d578233]
+- Updated dependencies [27f9ec5]
+- Updated dependencies [153e74a]
+- Updated dependencies [25021d3]
+- Updated dependencies [8f3cecb]
+- Updated dependencies [b13cbf8]
+- Updated dependencies [05c7c19]
+- Updated dependencies [030f576]
+- Updated dependencies [8d92338]
+- Updated dependencies [030f576]
+- Updated dependencies [01dcd9e]
+- Updated dependencies [01dcd9e]
+- Updated dependencies [01dcd9e]
+- Updated dependencies [01dcd9e]
+- Updated dependencies [01dcd9e]
+- Updated dependencies [01dcd9e]
+- Updated dependencies [01dcd9e]
+- Updated dependencies [01dcd9e]
+- Updated dependencies [01dcd9e]
+- Updated dependencies [01dcd9e]
+- Updated dependencies [bcbc21e]
+- Updated dependencies [bcbc21e]
+- Updated dependencies [8d92338]
+- Updated dependencies [86b282c]
+- Updated dependencies [f2beadb]
+- Updated dependencies [bcbc21e]
+- Updated dependencies [86b282c]
+- Updated dependencies [da4be63]
+- Updated dependencies [9d4c51d]
+- Updated dependencies [70a9eef]
+- Updated dependencies [ad36a2c]
+  - @thomasfosterau/effect-orm-pg@0.3.0
+  - @thomasfosterau/effect-orm@0.3.0
+  - @thomasfosterau/effect-orm-sqlite@0.3.0
+
 ## 0.2.0
 
 ### Minor Changes

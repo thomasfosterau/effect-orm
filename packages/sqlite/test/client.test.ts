@@ -5,7 +5,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import { describe, expect, it } from "vite-plus/test";
 import { Client, Dialect, eq } from "@thomasfosterau/effect-orm";
-import { Migrator, SqliteClient } from "../src/index.ts";
+import { Migrator } from "../src/index.ts";
+import { SqliteClient } from "../src/Client.ts";
 import { analytics, app, events, users } from "./schema.ts";
 
 const memory = () => SqliteClient.make({ filename: ":memory:" });
@@ -154,14 +155,21 @@ describe("Client dialect detection", () => {
   });
 
   it("fails clearly on a dialect effect-orm does not support", async () => {
-    for (const [dialect, driver] of [
-      ["mysql", "mysql2"],
-      ["mssql", "mssql"],
-      ["clickhouse", "clickhouse"],
-    ] as const) {
-      const error = await Effect.runPromise(
-        Client.make(Client.connect(app, { primary: fake(dialect, driver) })).pipe(Effect.flip),
-      );
+    const failures = await Effect.runPromise(
+      Effect.forEach(
+        [
+          ["mysql", "mysql2"],
+          ["mssql", "mssql"],
+          ["clickhouse", "clickhouse"],
+        ] as const,
+        ([dialect, driver]) =>
+          Client.make(Client.connect(app, { primary: fake(dialect, driver) })).pipe(
+            Effect.flip,
+            Effect.map((error) => ({ error, driver })),
+          ),
+      ),
+    );
+    for (const { error, driver } of failures) {
       expect(error).toBeInstanceOf(Client.UnsupportedDialectError);
       expect(error).toMatchObject({ _tag: "UnsupportedDialectError", driver });
       expect(error.message).toContain(driver);

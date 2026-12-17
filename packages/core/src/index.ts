@@ -19,6 +19,7 @@ export * as Snapshot from "./Snapshot.ts";
 export * as Table from "./Table.ts";
 export * as View from "./View.ts";
 export { DecodeError, EncodeError, type QueryError, type WriteError } from "./Connection.ts";
+export { comment, commentOf } from "./Comment.ts";
 
 // Drizzle-style flat imports for the things you type all day.
 export {
@@ -71,6 +72,7 @@ export {
   sumDistinct,
 } from "./Expr.ts";
 export {
+  countOf,
   except,
   exceptAll,
   excluded,
@@ -85,6 +87,7 @@ export {
 export {
   abs,
   ceil,
+  collate,
   concat,
   exp,
   floor,

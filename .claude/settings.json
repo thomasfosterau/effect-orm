@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "path=$(jq -r '.tool_input.file_path'); case \"$path\" in \"$CLAUDE_PROJECT_DIR\"/*) ;; *) exit 0 ;; esac; echo \"$path\" | grep -qE '\\.(ts|js|json|md|yml|yaml)$' || exit 0; vp_bin=\"$CLAUDE_PROJECT_DIR/node_modules/.bin/vp\"; [ -x \"$vp_bin\" ] || vp_bin=vp; \"$vp_bin\" fmt \"$path\" --write --no-error-on-unmatched-pattern",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  },
+  "enabledPlugins": {
+    "mattpocock-skills@claude-plugins-official": true,
+    "typescript-lsp@claude-plugins-official": true,
+    "code-review@claude-plugins-official": true,
+    "github@claude-plugins-official": true,
+    "claude-md-management@claude-plugins-official": true,
+    "commit-commands@claude-plugins-official": true,
+    "pr-review-toolkit@claude-plugins-official": true,
+    "code-simplifier@claude-plugins-official": true
+  }
+}

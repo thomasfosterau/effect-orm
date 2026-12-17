@@ -6,6 +6,7 @@ import {
   Dialect,
   eq,
   Index,
+  SchemaObject,
   Snapshot,
   sql,
   Table,
@@ -294,6 +295,56 @@ describe("DrizzleKit.compare", () => {
   });
 });
 
+describe("DrizzleKit.compare over what Postgres stores", () => {
+  it("ignores the casts Postgres adds, and a raw object's own check", () => {
+    const state: DrizzleKit.State = {
+      id: "x",
+      rows: [
+        { entityType: "schemas", name: "core" },
+        { entityType: "enums", schema: "core", name: "mood", values: ["a", "b"] },
+        { ...table("users"), schema: "core" },
+        {
+          ...column("users", "mood", "mood", {
+            notNull: true,
+            typeSchema: "core",
+            default: "'a'::core.mood",
+          }),
+          schema: "core",
+        },
+        {
+          ...index("users", "users_a_idx", ["mood"], { where: "(mood = 'a'::core.mood)" }),
+          schema: "core",
+        },
+        {
+          entityType: "checks",
+          schema: "core",
+          table: "users",
+          name: "users_mood_set",
+          value: "mood IS NOT NULL",
+        },
+      ],
+    };
+    const core = PgSchema.make("core");
+    const mood = core.enum("mood", ["a", "b"]);
+    const users = core.table("users", { mood: Column.enumOf(mood).default("a") });
+    const result = DrizzleKit.compare(
+      declared(
+        Database.make("app", {
+          mood,
+          users,
+          byA: Index.make("users_a_idx", users, [users.mood], { where: eq(users.mood, "a") }),
+          check: SchemaObject.raw("users_mood_set", {
+            create: `ALTER TABLE core.users ADD CONSTRAINT users_mood_set CHECK (mood IS NOT NULL)`,
+            drop: `ALTER TABLE core.users DROP CONSTRAINT users_mood_set`,
+          }),
+        }),
+      ),
+      state,
+    );
+    expect(result.differences).toEqual([]);
+  });
+});
+
 describe("DrizzleKit normalization", () => {
   it("spells types and defaults one way", () => {
     expect(DrizzleKit.normalizeType("VARCHAR( 8 )")).toBe("character varying(8)");
@@ -305,6 +356,8 @@ describe("DrizzleKit normalization", () => {
     expect(DrizzleKit.normalizeDefault("('{}'::jsonb)")).toBe("'{}'");
     expect(DrizzleKit.normalizeDefault("'0.50'")).toBe("0.5");
     expect(DrizzleKit.normalizeDefault("NOW()")).toBe("now()");
+    expect(DrizzleKit.normalizeDefault("'public'::core.content_visibility")).toBe("'public'");
+    expect(DrizzleKit.normalizeDefault(`'a'::"Core"."Mood"`)).toBe("'a'");
   });
 });
 

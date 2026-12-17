@@ -5,10 +5,14 @@
  */
 import type * as Effect from "effect/Effect";
 import { describe, expectTypeOf, it } from "vite-plus/test";
+import type { QueryError } from "@thomasfosterau/effect-orm/Connection";
+import type { Expr } from "@thomasfosterau/effect-orm/Expr";
+import type { TableNotInQuery } from "@thomasfosterau/effect-orm/Query";
 import {
   type Client,
   Column,
   count,
+  countOf,
   Database,
   eq,
   max,
@@ -35,6 +39,7 @@ declare const db: Client.Client<typeof app>;
 
 type Rows<Q> = Q extends { asEffect(): Effect.Effect<infer A, any, any> } ? A : never;
 type Row<Q> = Rows<Q> extends ReadonlyArray<infer R> ? R : never;
+type Run<Q> = Q extends { asEffect(): Effect.Effect<any, any, infer R> } ? R : never;
 
 /** Type assertions only: the bodies are type-checked but never run. */
 const check = (_name: string, _body: () => void): void => {};
@@ -87,6 +92,42 @@ export const joinTypeTests = () => {
       readonly users: { readonly id: number; readonly name: string } | null;
       readonly posts: { readonly id: number; readonly authorId: number; readonly title: string };
     }>();
+  });
+
+  check("nested selections: objects of fields, nullable field by field", () => {
+    const q = db
+      .select({
+        id: users.id,
+        author: { name: users.name, latest: { title: posts.title, id: posts.id } },
+        post: posts,
+      })
+      .from(users)
+      .leftJoin(posts, eq(posts.authorId, users.id));
+    expectTypeOf<Row<typeof q>>().toEqualTypeOf<{
+      readonly id: number;
+      readonly author: {
+        readonly name: string;
+        readonly latest: { readonly title: string | null; readonly id: number | null };
+      };
+      readonly post: {
+        readonly id: number;
+        readonly authorId: number;
+        readonly title: string;
+      } | null;
+    }>();
+    // A nested field's table must be in the query too.
+    const missing = db.select({ a: { tag: tags.tag } }).from(users);
+    expectTypeOf<Run<typeof missing>>().toEqualTypeOf<TableNotInQuery<"tags">>();
+  });
+
+  check("countOf correlates with the tables of the query around it", () => {
+    const n = countOf(posts, eq(posts.authorId, users.id));
+    expectTypeOf(n).toEqualTypeOf<Expr<number, "users">>();
+    const q = db.select({ name: users.name, n }).from(users);
+    expectTypeOf<Row<typeof q>>().toEqualTypeOf<{ readonly name: string; readonly n: number }>();
+    const alone = db.select({ n }).from(tags);
+    expectTypeOf<Run<typeof alone>>().toEqualTypeOf<TableNotInQuery<"users">>();
+    expectTypeOf(db.count(posts)).toEqualTypeOf<Effect.Effect<number, QueryError>>();
   });
 
   check("aggregates: count stays non-null, max is nullable anyway", () => {

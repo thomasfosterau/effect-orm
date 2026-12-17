@@ -9,6 +9,9 @@
  *       .groupBy(Postgres.dateTrunc("day", events.at))
  */
 import type * as DateTime from "effect/DateTime";
+import type * as Effect from "effect/Effect";
+import type * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
 import * as Schema from "effect/Schema";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import {
@@ -17,6 +20,7 @@ import {
   type AggregateOrder,
   aggregateOrder,
   type AnyCodec,
+  BigIntFromInt,
   type Expr,
   type FilterableAggregate,
   filterableAggregate,
@@ -41,6 +45,8 @@ import {
 import type { Arg, Nullable } from "@thomasfosterau/effect-orm/Functions";
 import { Table } from "@thomasfosterau/effect-orm";
 import * as Range from "./Range.ts";
+import * as Sequence from "./Sequence.ts";
+import { withLocalSettings } from "./internal/settings.ts";
 import {
   type Derived,
   type GroupingSet,
@@ -1067,16 +1073,15 @@ const rangeInfo = (e: Expr<unknown, string>, fn: string): Range.RangeInfo => {
 const rangeOperand = (info: Range.RangeInfo, x: unknown): Node => {
   if (isExpr(x)) return x.node;
   if (Array.isArray(x)) {
-    const type = info.base.replace("range", "multirange");
-    return raw("CAST(", param(x, Range.multirangeCodec(info.base)), ` AS ${type})`);
+    return raw("CAST(", param(x, info.multirangeCodec), ` AS ${info.multirangeType})`);
   }
-  return raw("CAST(", param(x, Range.rangeCodec(info.base)), ` AS ${info.base})`);
+  return raw("CAST(", param(x, info.rangeCodec), ` AS ${info.base})`);
 };
 
 /** An element, a range or a multirange, cast to its type; an expression as is. */
 const elementOrRange = (info: Range.RangeInfo, x: unknown): Node => {
   if (isExpr(x) || Array.isArray(x) || Range.isRange(x)) return rangeOperand(info, x);
-  return raw("CAST(", param(x, Range.elementCodec(info.base)), ` AS ${info.element})`);
+  return raw("CAST(", param(x, info.elementCodec), ` AS ${info.element})`);
 };
 
 const rangeTest =
@@ -1160,10 +1165,7 @@ const bound =
     range: Expr<R, L>,
   ): Result<RangeElement<R> | null, L> => {
     const info = rangeInfo(range, fn);
-    return make(
-      raw(`CAST(${fn}(`, range.node, ") AS text)"),
-      Schema.NullOr(Range.elementCodec(info.base)),
-    );
+    return make(raw(`CAST(${fn}(`, range.node, ") AS text)"), Schema.NullOr(info.elementCodec));
   };
 
 /** `lower(range)`: the lower bound, NULL when unbounded or empty. */
@@ -1201,7 +1203,7 @@ export const rangeMerge = <
   const info = rangeInfo(a, "rangeMerge");
   return rangeValued(
     call("range_merge", b === undefined ? [a.node] : [a.node, rangeOperand(info, b)]),
-    Schema.NullOr(Range.rangeCodec(info.base)),
+    Schema.NullOr(info.rangeCodec),
   );
 };
 
@@ -1234,3 +1236,103 @@ export const range = <
     Range.rangeCodec(type),
   );
 };
+
+// ---------------------------------------------------------------------------
+// Sequences
+// ---------------------------------------------------------------------------
+
+/** int8 as `bigint`, whether the driver gives a string, a number or a bigint. */
+const Int8: AnyCodec = Schema.Union([Schema.BigInt, Schema.BigIntFromString, BigIntFromInt]);
+
+const sequenceCall = (name: string, sequence: Sequence.Sequence, ...rest: ReadonlyArray<Node>) =>
+  call(name, [raw(Sequence.regclass(sequence)), ...rest]);
+
+/** `nextval('sequence')`: advances the sequence and returns its new value. */
+export const nextval = (sequence: Sequence.Sequence): Result<bigint, never> =>
+  make(sequenceCall("nextval", sequence), Int8);
+
+/** `currval('sequence')`: the value `nextval` last gave in this session (an error before one). */
+export const currval = (sequence: Sequence.Sequence): Result<bigint, never> =>
+  make(sequenceCall("currval", sequence), Int8);
+
+/** `lastval()`: the value `nextval` last gave in this session, of any sequence. */
+export const lastval = (): Result<bigint, never> => make(raw("lastval()"), Int8);
+
+/**
+ * `setval('sequence', value, isCalled)`: sets the sequence's value and
+ * returns it. With `isCalled: false`, the next `nextval` returns `value`
+ * itself; by default it returns the value after.
+ */
+export const setval = <L extends string = never>(
+  sequence: Sequence.Sequence,
+  value: number | bigint | Expr<number | bigint, L>,
+  isCalled?: boolean,
+): Result<bigint, L> =>
+  make(
+    sequenceCall(
+      "setval",
+      sequence,
+      isExpr(value) ? value.node : raw("CAST(", param(String(value), Schema.String), " AS bigint)"),
+      ...(isCalled === undefined ? [] : [raw(isCalled ? "true" : "false")]),
+    ),
+    Int8,
+  );
+
+// ---------------------------------------------------------------------------
+// Session
+// ---------------------------------------------------------------------------
+
+/**
+ * `current_setting(name, missing_ok)`: a configuration parameter, or a
+ * custom one set per session or transaction (`app.user_id`). Row-level
+ * security policies use it to read who is asking. Without `missingOk`, an
+ * unset custom parameter is an error; with it, `NULL`.
+ */
+export const currentSetting = (name: string, missingOk = true): Result<string | null, never> =>
+  make(
+    call("current_setting", [param(name, Schema.String), raw(missingOk ? "true" : "false")]),
+    NullableText,
+  );
+
+/**
+ * `set_config(name, value, is_local)`: sets a parameter and returns it. It
+ * lasts until the end of the transaction (like `SET LOCAL`); `session: true`
+ * keeps it for the rest of the session instead, which on a pooled
+ * connection outlives the request that set it. For the identity row-level
+ * security policies read, use `withSettings`.
+ */
+export const setConfig = <L extends string = never>(
+  name: string,
+  value: string | Expr<string, L>,
+  options?: { readonly session?: boolean },
+): Result<string, L> =>
+  make(
+    call("set_config", [
+      param(name, Schema.String),
+      isExpr(value) ? value.node : param(value, Schema.String),
+      raw(options?.session === true ? "false" : "true"),
+    ]),
+    Schema.String,
+  );
+
+/**
+ * Run `effect` in a transaction with configuration parameters set for that
+ * transaction only (`set_config(name, value, true)`, as `SET LOCAL`): the
+ * way to tell row-level security policies who is asking.
+ *
+ *     Postgres.withSettings(db.select().from(notes), { "app.user": userId })
+ *
+ * Inside `db.transaction` it joins that transaction, and the settings last
+ * until it ends.
+ */
+export const withSettings = <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+  settings: Readonly<Record<string, string>>,
+): Effect.Effect<A, E | SqlError, R | SqlClient.SqlClient> =>
+  withLocalSettings(effect, Object.entries(settings));
+
+/** `current_user`: the role the query runs as (after `SET ROLE`). */
+export const currentUser = (): Result<string, never> => make(raw("current_user"), Schema.String);
+
+/** `session_user`: the role that connected. */
+export const sessionUser = (): Result<string, never> => make(raw("session_user"), Schema.String);

@@ -1,7 +1,12 @@
 packages:
   - packages/*
 
-catalogMode: prefer
+catalogMode: strict
+
+# A new release waits a day before it installs, matching Dependabot's cooldown.
+minimumReleaseAge: 1440
+minimumReleaseAgeExclude:
+  - "@thomasfosterau/*"
 
 # Dependency build scripts pnpm may run. workerd's postinstall only fetches a
 # binary that the alchemy tests don't use, so it stays off.
@@ -14,25 +19,26 @@ runtimeOnFail: ignore
 pmOnFail: ignore
 
 catalog:
-  "@effect/sql-pglite": ^4.2.0
-  "@electric-sql/pglite": ^0.5.17
-  "@electric-sql/pglite-postgis": ~0.2.17
-  "@effect/sql-sqlite-node": ^4.2.0
-  "@types/node": ^22.20.7
-  effect: ^4.2.0
+  "@effect/sql-pglite": ^4.2.1
+  "@electric-sql/pglite": ^0.6.3
+  "@electric-sql/pglite-postgis": ~0.3.3
+  "@effect/sql-sqlite-node": ^4.2.1
+  "@types/node": ^26.6.12
+  effect: ^4.2.1
   sqlite-vec: 0.1.9
-  typescript: ^5.9.3
-  "@changesets/cli": ^2.31.1
-  vite-plus: ^1.10.0
+  typescript: ^7.0.2
+  "@changesets/cli": ^3.0.3
+  vite-plus: ^1.11.0
   # Must match the Vitest that vite-plus bundles exactly.
   "@vitest/coverage-v8": 5.1.2
   "@alchemy.run/cloudflare": 2.0.0-beta.88
   "@alchemy.run/sql": 2.0.0-beta.88
-  "@cloudflare/workers-types": ^5.20261117.1
-  "@effect/platform-node": ^4.2.0
-  "@effect/sql-d1": ^4.2.0
-  "@effect/sql-libsql": ^4.2.0
-  "@effect/sql-pg": ^4.2.0
+  "@cloudflare/workers-types": ^5.20261214.1
+  "@effect/platform-node": ^4.2.1
+  "@effect/sql-d1": ^4.2.1
+  "@effect/sql-libsql": ^4.2.1
+  "@effect/sql-pg": ^4.2.1
   alchemy: 2.0.0-beta.88
   # The kernel whose VersionTree model effect-orm-domain stores.
   "@thomasfosterau/effect-domain": ^0.1.0
+  workerd: ^1.20261214.1

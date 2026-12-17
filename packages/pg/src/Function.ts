@@ -33,7 +33,10 @@
  * signature drops and recreates the function and everything that uses it.
  */
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
 import { Dialect, Expr, Query, SchemaObject, Table } from "@thomasfosterau/effect-orm";
 import type { AnyCodec, ColumnBuilder } from "@thomasfosterau/effect-orm/Column";
 
@@ -75,6 +78,8 @@ export interface FunctionDefinition {
   readonly cost?: number;
   /** `SET name = value` configuration, e.g. `{ search_path: "pg_catalog, public" }`. */
   readonly set?: Readonly<Record<string, string>>;
+  /** Set-returning: `ROWS n`, the planner's estimate of how many rows it returns. */
+  readonly rows?: number;
 }
 
 export interface PgFunction extends SchemaObject.SchemaObject {
@@ -374,6 +379,215 @@ export function make(
     {},
   ) as any;
 }
+
+// ---------------------------------------------------------------------------
+// Set-returning functions
+// ---------------------------------------------------------------------------
+
+/** The rows a set-returning function returns: columns by name, or a table's rows. */
+export type TableReturns = { readonly [name: string]: AnyBuilder } | Table.AnyTable;
+
+/** A set-returning function's row. */
+export type RowOf<R extends TableReturns> = R extends Table.AnyTable
+  ? Table.Select<R>
+  : { readonly [K in keyof R]: TypeOf<R[K]> };
+
+/** The tables a call's arguments read: a lateral source depends on them. */
+type CallDeps<C> = Exclude<CallTables<C>, PostgresOnly>;
+
+/**
+ * A set-returning function: a schema object, and a source for `from` and
+ * joins, called with an alias and named arguments. Arguments that read
+ * another table's columns make it a lateral source (`innerJoinLateral`).
+ */
+export type TableFunction<A extends Args, Row> = PgFunction & {
+  readonly args: A;
+} & ({} extends CallArgs<A>
+    ? {
+        <const Al extends string>(alias: Al): Query.Derived<Al, Row, never, "postgres">;
+        <const Al extends string, const C extends CallArgs<A>>(
+          alias: Al,
+          args: C,
+        ): Query.Derived<Al, Row, CallDeps<C>, "postgres">;
+      }
+    : {
+        <const Al extends string, const C extends CallArgs<A>>(
+          alias: Al,
+          args: C,
+        ): Query.Derived<Al, Row, CallDeps<C>, "postgres">;
+      });
+
+/** A set-returning function's declaration: `returns` is its row. */
+export interface TableDeclaration<A extends Args, R extends TableReturns> extends Omit<
+  Declaration<A, undefined>,
+  "returns"
+> {
+  /** `RETURNS TABLE (...)` from columns, or `RETURNS SETOF table` from a table. */
+  readonly returns: R;
+  /** `ROWS n`: how many rows the planner expects. */
+  readonly rows?: number;
+}
+
+/**
+ * Declare a set-returning function (`RETURNS TABLE (...)` or `RETURNS SETOF
+ * table`), queried as a typed source:
+ *
+ *     const postsBy = Function.table("posts_by", {
+ *       args: { author: Column.integer() },
+ *       returns: { id: Column.integer(), title: Column.text() },
+ *       volatility: "stable",
+ *     }, ({ author }) => Function.sql(
+ *       Query.unbound.select({ id: posts.id, title: posts.title }).from(posts).where(eq(posts.authorId, author)),
+ *     ))
+ *
+ *     const p = postsBy("p", { author: 1 })
+ *     db.select({ title: p.title }).from(p)   // { title: string }[]
+ *
+ * A PL/pgSQL body adds rows with `Plpgsql.returnQuery(...)`. The columns a
+ * SQL body selects must match `returns` in order; Postgres checks it when
+ * the function is created.
+ */
+export const table = <const A extends Args = {}, const R extends TableReturns = TableReturns>(
+  name: string,
+  declaration: TableDeclaration<A, R>,
+  body: (args: ArgExprs<A>) => Body<unknown>,
+): TableFunction<A, RowOf<R>> => {
+  const args = declaration.args ?? ({} as A);
+  const exprs = Object.fromEntries(
+    Object.entries(args).map(([key, b]) => [key, Expr.make(argRef(name, key), codecOf(b))]),
+  ) as ArgExprs<A>;
+  const built = body(exprs);
+  const returns = declaration.returns;
+  const fields: Record<string, AnyCodec> = {};
+  let returnsSql: (dialect: Dialect.Dialect) => string;
+  const extra: Array<object> = [];
+  if (Table.isTable(returns)) {
+    const m = Table.meta(returns);
+    for (const [k, c] of Object.entries(m.columns)) fields[k] = (c as Table.AnyColumn).schema;
+    returnsSql = (dialect) => `SETOF ${Dialect.quoteQualified(dialect, m.namespace, m.sqlName)}`;
+    extra.push(returns);
+  } else {
+    const columns = returns as Readonly<Record<string, AnyBuilder>>;
+    for (const [k, b] of Object.entries(columns)) {
+      fields[k] = codecOf(b);
+      extra.push(...b.config.dependsOn);
+    }
+    returnsSql = (dialect) =>
+      `TABLE(${Object.entries(columns)
+        .map(([k, b]) => `${dialect.quote(k)} ${b.config.sqlType}`)
+        .join(", ")})`;
+  }
+  const { returns: _, rows, ...rest } = declaration;
+  const definition = declare(name, rest, "", built, extra);
+  const withReturns: SchemaObject.Definition = {
+    ...definition,
+    snapshot: (ctx) => {
+      const s = definition.snapshot(ctx);
+      return {
+        ...s,
+        definition: {
+          ...(s.definition as FunctionDefinition),
+          returns: returnsSql(ctx.dialect),
+          ...(rows !== undefined ? { rows } : {}),
+        },
+      };
+    },
+  };
+  const columnNames = Object.keys(fields).map((k) => Expr.identifier(k));
+  const fn = (alias: string, given: Readonly<Record<string, unknown>> = {}) => {
+    const call = callNode(name, declaration.namespace, args, given);
+    const names: Array<string | Expr.Node> = [];
+    columnNames.forEach((n, i) => names.push(...(i ? [", ", n] : [n])));
+    return Table.unsafeMakeDerived(alias, fields, {
+      sqlName: "",
+      // Postgres only: compiling it for SQLite throws.
+      source: Expr.variant({
+        postgres: Expr.raw(call, " AS ", Expr.identifier(alias), "(", ...names, ")"),
+      }),
+    });
+  };
+  Object.defineProperty(fn, "name", { value: name });
+  return Object.assign(fn, {
+    namespace: declaration.namespace,
+    args,
+    [SchemaObject.TypeId]: withReturns,
+  }) as never;
+};
+
+// ---------------------------------------------------------------------------
+// Procedures
+// ---------------------------------------------------------------------------
+
+/** A procedure: a schema object, run with `Function.call`. */
+export interface Procedure<A extends Args> extends PgFunction {
+  readonly args: A;
+  readonly procedure: true;
+}
+
+/** A procedure's declaration: no return type, and no function-only options. */
+export interface ProcedureDeclaration<A extends Args> {
+  readonly args?: A;
+  readonly security?: "invoker" | "definer";
+  readonly set?: Readonly<Record<string, string>>;
+  readonly dependsOn?: ReadonlyArray<object>;
+  readonly namespace?: string | undefined;
+}
+
+/**
+ * Declare a procedure (`CREATE PROCEDURE`). Unlike a function, a procedure
+ * can `COMMIT` and `ROLLBACK` inside its body (when called outside a
+ * transaction block). Run it with `Function.call`.
+ *
+ *     const archive = Function.procedure("archive_old", { args: { days: Column.integer() } },
+ *       ({ days }) => Plpgsql.block([...]))
+ *     yield* Function.call(archive, { days: 30 })
+ */
+export const procedure = <const A extends Args = {}>(
+  name: string,
+  declaration: ProcedureDeclaration<A>,
+  body: (args: ArgExprs<A>) => Body<unknown>,
+): Procedure<A> => {
+  const args = declaration.args ?? ({} as A);
+  const exprs = Object.fromEntries(
+    Object.entries(args).map(([key, b]) => [key, Expr.make(argRef(name, key), codecOf(b))]),
+  ) as ArgExprs<A>;
+  const definition = declare(name, declaration, "", body(exprs));
+  return SchemaObject.make(
+    {
+      ...definition,
+      kind: "procedure",
+      snapshot: (ctx) => {
+        const s = definition.snapshot(ctx);
+        const { returns: _r, volatility: _v, ...d } = s.definition as FunctionDefinition;
+        return { ...s, definition: d };
+      },
+    },
+    { name, namespace: declaration.namespace, args, procedure: true as const },
+  ) as Procedure<A>;
+};
+
+/**
+ * `CALL procedure(name => value, ...)`. Values are written as literals,
+ * encoded with each argument's type.
+ */
+export const call = <A extends Args>(
+  proc: Procedure<A>,
+  ...args: {} extends CallArgs<A> ? [args?: CallArgs<A>] : [args: CallArgs<A>]
+): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    Effect.asVoid(
+      sql.unsafe(
+        `CALL ${new Dialect.Compiler(Dialect.postgres, true).node(
+          callNode(
+            proc.name,
+            proc.namespace,
+            proc.args,
+            (args[0] ?? {}) as Record<string, unknown>,
+          ),
+        )}`,
+      ).withoutTransform,
+    ),
+  );
 
 // ---------------------------------------------------------------------------
 // Assignable references (variables, NEW)

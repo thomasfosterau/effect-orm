@@ -1,0 +1,229 @@
+/**
+ * `ReturningQuery`, shared by INSERT, UPDATE, DELETE and MERGE, and how a
+ * statement embeds in a function or trigger body.
+ */
+import * as Effect from "effect/Effect";
+import * as Effectable from "effect/Effectable";
+import * as Schema from "effect/Schema";
+import type * as Statement from "effect/sql/Statement";
+import {
+  type Access,
+  type BatchStep,
+  BatchStepId,
+  type Connection,
+  type EncodeError,
+  executeDecoded,
+  invalidate,
+  type Keys,
+  type Target,
+  toFragment,
+  type WriteError,
+} from "../../Connection.ts";
+import { classify } from "../../DatabaseError.ts";
+import { type Compiled, Compiler, type Dialect, inlineSql } from "../../Dialect.ts";
+import {
+  type AnyCodec,
+  type AnyExpr,
+  identifier,
+  isExpr,
+  type Node,
+  type SubqueryNode,
+  subquerySources,
+} from "../../Expr.ts";
+import * as Table from "../../Table.ts";
+import { writeKeys } from "./keys.ts";
+import { type Plan, planSelection, postgresOnly, preview, type SqlPreview } from "./plan.ts";
+import type { Derived } from "./select.ts";
+import type { Unbound } from "./selection.ts";
+
+export const EmbedId: unique symbol = Symbol.for("effect-orm/Query/Embed");
+export type EmbedId = typeof EmbedId;
+
+/**
+ * @internal A statement rendered for a function or trigger body: its SQL
+ * with values inlined as literals, the fields it returns (in order, for
+ * `SELECT ... INTO` and loops over its rows), and the tables it reads and
+ * writes (so the function is created after them).
+ */
+export interface Embedded {
+  readonly kind: "select" | "insert" | "update" | "delete" | "merge";
+  readonly sql: (dialect: Dialect) => string;
+  readonly fields: ReadonlyArray<readonly [key: string, codec: AnyCodec]>;
+  readonly sources: ReadonlyArray<string>;
+}
+
+/** A query that can be embedded in a function or trigger body. */
+export interface Embeddable {
+  readonly [EmbedId]: () => Embedded;
+}
+
+export const isEmbeddable = (u: unknown): u is Embeddable =>
+  typeof u === "object" && u !== null && EmbedId in u;
+
+export const embedFields = (plan: Plan): Embedded["fields"] =>
+  plan.fields.map((f) => [f.alias, plan.fieldSchemas[f.alias] ?? Schema.Unknown] as const);
+
+/** The table a write targets, and the tables its expressions' subqueries read. */
+export const writeSources = (table: Table.AnyTable, nodes: ReadonlyArray<Node>) => {
+  const acc = new Set<string>([Table.qualifiedName(table)]);
+  for (const n of nodes) subquerySources(n, acc);
+  return [...acc];
+};
+
+export const valueNodes = (values: Record<string, unknown>): Array<Node> =>
+  Object.values(values).flatMap((v) => (isExpr(v) ? [v.node] : []));
+
+/**
+ * The rows a write returns. `D` is the dialects of the written table, which a
+ * data-modifying CTE made from it (`.as(name)`) carries.
+ */
+export class ReturningQuery<
+  Row,
+  D extends string = never,
+  /** `false` for a statement from `Query.unbound`, which has no database to run on. */
+  B extends boolean = true,
+> extends Effectable.Class<ReadonlyArray<Row>, WriteError, Unbound<B>> {
+  constructor(
+    private readonly conn: Connection,
+    private readonly table: Table.AnyTable,
+    private readonly target: Target,
+    private readonly renderWith: (plan: Plan) => (c: Compiler) => string,
+    private readonly makePlan: (aliasFor?: (path: ReadonlyArray<string>) => string) => Plan,
+    /** Static keys, or keys computed from the returned rows. */
+    private readonly keys: Keys | ((rows: ReadonlyArray<unknown>) => Keys),
+    private readonly access: Access,
+    /** The tables the statement touches, for `Embedded.sources`. */
+    private readonly sources: ReadonlyArray<string> = [],
+    /**
+     * Run when the statement runs, before it is rendered: `renderWith` for
+     * the statement with its application-side defaults filled in.
+     */
+    private readonly prepare: Effect.Effect<
+      (plan: Plan) => (c: Compiler) => string
+    > = Effect.succeed(renderWith),
+  ) {
+    super();
+  }
+  private compileWith_(plan: Plan, render = this.renderWith) {
+    return (dialect: Dialect): Compiled => {
+      const c = new Compiler(dialect);
+      return c.done(render(plan)(c));
+    };
+  }
+
+  /**
+   * A data-modifying common table expression (Postgres): the statement runs
+   * once, in a `WITH` before the query that reads its returned rows, typed
+   * like the rows `returning` gives. A select from it runs on the primary.
+   *
+   *     const moved = db.deleteFrom(posts).where(lt(posts.at, cutoff)).returning().as("moved")
+   *     db.insert(archive).select(db.select().from(moved))
+   */
+  as<const A extends string>(
+    this: "postgres" extends D
+      ? ReturningQuery<Row, D, B>
+      : { readonly "Data-modifying CTEs are Postgres only": never },
+    alias: A,
+  ): Derived<A, Row, never, D> {
+    const self = this as ReturningQuery<Row, D, B>;
+    const plan = self.makePlan(([key]) => key!);
+    const body: SubqueryNode = {
+      _tag: "Subquery",
+      render: (c) => {
+        postgresOnly(c, "Data-modifying CTEs");
+        return self.renderWith(plan)(c);
+      },
+      sources: self.sources,
+    };
+    const table = Table.unsafeMakeDerived(alias, plan.fieldSchemas, {
+      sqlName: "",
+      // Only valid in WITH: a query that reads it hoists it there.
+      source: identifier(alias),
+      cte: { body, recursive: false, writes: Table.qualifiedName(self.table) },
+      reads: [...new Set([Table.qualifiedName(self.table), ...self.sources])],
+    });
+    return table as any;
+  }
+
+  /** @internal */
+  [EmbedId](): Embedded {
+    const plan = this.makePlan(namedAliases);
+    return {
+      kind: this.target.operation.toLowerCase() as Embedded["kind"],
+      sql: (dialect) => inlineSql(this.compileWith_(plan)(dialect), dialect),
+      fields: embedFields(plan),
+      sources: this.sources,
+    };
+  }
+  asEffect(): Effect.Effect<ReadonlyArray<Row>, WriteError, never> {
+    const plan = this.makePlan();
+    return Effect.flatMap(this.prepare, (render) =>
+      Effect.tap(
+        executeDecoded(
+          this.conn,
+          this.target,
+          this.compileWith_(plan, render),
+          plan.prepare,
+          plan.schema,
+          this.access,
+        ).pipe(classify(this.conn.dialect, [this.table])),
+        (rows) =>
+          invalidate(this.conn, typeof this.keys === "function" ? this.keys(rows) : this.keys),
+      ),
+    );
+  }
+  toSQL(dialect: Dialect = this.conn.dialect): SqlPreview {
+    return preview(this.compileWith_(this.makePlan())(dialect));
+  }
+  /**
+   * The statement as an `effect/sql` fragment, to embed in an `SqlClient`'s
+   * `` sql`…` `` (as a subquery, a CTE, `INSERT ... SELECT`...). The driver
+   * numbers its placeholders along with the outer statement's. Effectful,
+   * because parameters are encoded with their columns' schemas.
+   */
+  toFragment(): Effect.Effect<Statement.Fragment, EncodeError> {
+    return Effect.flatMap(this.prepare, (render) =>
+      toFragment(this.compileWith_(this.makePlan(namedAliases), render)(this.conn.dialect)),
+    );
+  }
+  /** @internal One statement of `db.batch`. */
+  [BatchStepId](): Effect.Effect<BatchStep<ReadonlyArray<Row>>> {
+    const plan = this.makePlan();
+    return Effect.map(this.prepare, (render) => ({
+      conn: this.conn,
+      compiled: this.compileWith_(plan, render)(this.conn.dialect),
+      decode: plan.decode as BatchStep<ReadonlyArray<Row>>["decode"],
+      keys: this.keys as BatchStep<unknown>["keys"],
+      table: this.table,
+      writes: this.access._tag === "write" ? this.access.table : undefined,
+    }));
+  }
+}
+
+/**
+ * Aliases for a statement other code reads: the selection's keys, and
+ * `key.column` for a selected table.
+ */
+export const namedAliases = (path: ReadonlyArray<string>) => path.join(".");
+
+export const returningPlan =
+  (table: Table.AnyTable, selection?: Record<string, AnyExpr>) =>
+  (aliasFor?: (path: ReadonlyArray<string>) => string) =>
+    planSelection(selection ?? Table.meta(table).columns, new Set(), aliasFor);
+
+/**
+ * The keys a `RETURNING` write invalidates. When the write did not pin its
+ * rows' ids (an insert with a generated key, an update by another column)
+ * but returns whole rows, the returned primary keys name the rows, so
+ * row-level listeners (`["users:1"]`) hear about it too.
+ */
+export const returningKeys =
+  (table: Table.AnyTable, keys: Keys, selection: Record<string, AnyExpr> | undefined) =>
+  (rows: ReadonlyArray<unknown>): Keys => {
+    const pk = Table.primaryKey(table);
+    if (!Array.isArray(keys) || selection !== undefined || !pk) return keys;
+    return writeKeys(
+      table,
+      rows.map((r) => (r as Record<string, unknown>)[pk.key]),
+    );
+  };

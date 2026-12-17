@@ -25,8 +25,10 @@
  */
 import * as PgTable from "./Table.ts";
 import { SchemaObject, View } from "@thomasfosterau/effect-orm";
+import * as Collation from "./Collation.ts";
 import * as Function from "./Function.ts";
 import * as MaterializedView from "./MaterializedView.ts";
+import * as Sequence from "./Sequence.ts";
 import * as Type from "./Type.ts";
 
 export interface PgSchema extends SchemaObject.SchemaObject {
@@ -49,6 +51,16 @@ export interface PgSchema extends SchemaObject.SchemaObject {
     schema: S,
     options?: Omit<Type.DomainOptions, "namespace">,
   ) => Type.DomainType<S>;
+  /** `Sequence.make`, in this schema. */
+  readonly sequence: (
+    name: string,
+    options?: Omit<Sequence.Options, "namespace">,
+  ) => Sequence.Sequence;
+  /** `Collation.make`, in this schema. */
+  readonly collation: (
+    name: string,
+    options: Omit<Collation.Options, "namespace">,
+  ) => Collation.Collation;
   /** `Function.make`, in this schema. */
   readonly function: (
     name: string,
@@ -76,6 +88,9 @@ export const make = (name: string): PgSchema => {
       enum: (enumName, values) => Type.enum(enumName, values, { namespace: name }),
       domain: (domainName, baseType, schema, options) =>
         Type.domain(domainName, baseType, schema, { ...options, namespace: name }),
+      sequence: (seqName, options) => Sequence.make(seqName, { ...options, namespace: name }),
+      collation: (collationName, options) =>
+        Collation.make(collationName, { ...options, namespace: name }),
       function: (fnName, options) => Function.make(fnName, { ...options, namespace: name }),
       triggerFunction: (fnName, body, options) =>
         Function.trigger(fnName, body, { ...options, namespace: name }),

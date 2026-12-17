@@ -18,6 +18,7 @@
  * `allowDestructive` is set, and changes a dialect cannot express fail with
  * `UnsupportedChangeError` before anything runs.
  */
+import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -69,6 +70,11 @@ export interface Renderer {
   readonly table: TableRenderer;
   /** Renderers for other kinds. `view`, `index` and `raw` have defaults. */
   readonly kinds: Record<string, KindRenderer>;
+  /**
+   * `COMMENT ON` an object, or clearing it for `undefined`. Left out by a
+   * dialect that keeps no comments: they are then left out too.
+   */
+  readonly comment?: (o: ObjectSnapshot, text: string | undefined) => ReadonlyArray<string>;
 }
 
 /** A change the dialect cannot make. Nothing was applied. */
@@ -88,7 +94,8 @@ export const unsupported = (reason: string): never => {
 export const quoteName = (dialect: Dialect, object: ObjectSnapshot): string =>
   quoteQualified(dialect, object.namespace, object.name);
 
-const defaultKinds = (dialect: Dialect): Record<string, KindRenderer> => {
+/** The kinds every dialect renders the same way: `view`, `index` and `raw`. */
+export const defaultKinds = (dialect: Dialect): Record<string, KindRenderer> => {
   const q = dialect.quote;
   const qn = (o: ObjectSnapshot) => quoteName(dialect, o);
   return {
@@ -106,8 +113,16 @@ const defaultKinds = (dialect: Dialect): Record<string, KindRenderer> => {
           : "";
         // An index lives in its table's namespace: the name is not qualified here.
         return [
-          `CREATE ${d.unique ? "UNIQUE " : ""}INDEX ${q(o.name)} ON ${quoteQualified(dialect, d.namespace, d.table)}${d.using ? ` USING ${d.using}` : ""} (${d.on.join(", ")})${params}${d.where ? ` WHERE ${d.where}` : ""}`,
+          `CREATE ${d.unique ? "UNIQUE " : ""}INDEX ${d.concurrently ? "IF NOT EXISTS " : ""}${q(o.name)} ON ${quoteQualified(dialect, d.namespace, d.table)}${d.using ? ` USING ${d.using}` : ""} (${d.on.join(", ")})${
+            d.include ? ` INCLUDE (${d.include.join(", ")})` : ""
+          }${d.nullsNotDistinct ? " NULLS NOT DISTINCT" : ""}${params}${d.where ? ` WHERE ${d.where}` : ""}`,
         ];
+      },
+      // Building it concurrently or not changes how it is created, not the index.
+      replace: (before, after) => {
+        const { concurrently: _b, ...b } = before.definition as IndexDefinition;
+        const { concurrently: _a, ...a } = after.definition as IndexDefinition;
+        return JSON.stringify(a) === JSON.stringify(b) ? [] : undefined;
       },
       drop: (o) => [
         `DROP INDEX IF EXISTS ${quoteQualified(dialect, (o.definition as IndexDefinition).namespace, o.name)}`,
@@ -161,8 +176,15 @@ export const render = (
     if (!k) return unsupported(`${renderer.dialect.name} has no ${o.kind} objects (${o.name})`);
     return k;
   };
-  const create = (o: ObjectSnapshot) =>
-    Snapshot.isTable(o) ? renderer.table.create(o) : kind(o).create(o);
+  const commentOn = (o: ObjectSnapshot, text: string | undefined) =>
+    renderer.comment?.(o, text) ?? [];
+  const create = (o: ObjectSnapshot) => [
+    ...(Snapshot.isTable(o) ? renderer.table.create(o) : kind(o).create(o)),
+    ...(o.comment !== undefined ? commentOn(o, o.comment) : []),
+  ];
+  const commentChange = (before: ObjectSnapshot, after: ObjectSnapshot) =>
+    before.comment === after.comment ? [] : commentOn(after, after.comment);
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
   const drop = (o: ObjectSnapshot) =>
     Snapshot.isTable(o) ? renderer.table.drop(o) : kind(o).drop(o);
 
@@ -208,7 +230,16 @@ export const render = (
         dropFirst.add(key(c.object));
         break;
       case "Replace": {
-        const statements = kind(c.after).replace?.(c.before, c.after);
+        if (
+          same(c.before.definition, c.after.definition) &&
+          same(c.before.dependsOn, c.after.dependsOn)
+        ) {
+          // Only the comment changed.
+          inPlace.set(key(c.after), commentChange(c.before, c.after));
+          break;
+        }
+        const replaced = kind(c.after).replace?.(c.before, c.after);
+        const statements = replaced && [...replaced, ...commentChange(c.before, c.after)];
         if (statements) inPlace.set(key(c.after), statements);
         else {
           dropFirst.add(key(c.before));
@@ -218,7 +249,7 @@ export const render = (
       }
       case "AlterTable": {
         const r = renderer.table.alter(c.before, c.after, c.columns, c.constraints);
-        alters.set(key(c.after), r.statements);
+        alters.set(key(c.after), [...r.statements, ...commentChange(c.before, c.after)]);
         invalidate(key(c.after), r.invalidates);
         break;
       }
@@ -370,10 +401,14 @@ export interface Migrator {
   /** Migrations applied to a database, oldest first. */
   readonly history: (
     database: Database.AnyDatabase,
-  ) => Effect.Effect<ReadonlyArray<HistoryEntry>, SqlError, SqlClient.SqlClient>;
+  ) => Effect.Effect<ReadonlyArray<HistoryEntry>, SqlError | StateError, SqlClient.SqlClient>;
 }
 
 export const stateTable = "_effect_orm_schema";
+
+const decodeStatements = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Array(Schema.String)),
+);
 
 /** Which version steps each database has run. */
 export const stepsTable = "_effect_orm_steps";
@@ -435,9 +470,11 @@ export const make = (options: MigratorOptions): Migrator => {
     );
 
   const recordStep = (sql: SqlClient.SqlClient, database: string, step: number) =>
-    sql.unsafe(
-      `INSERT INTO ${q(stepsTable)} (${q("database")}, ${q("step")}, ${q("applied_at")}) VALUES (${[0, 1, 2].map(d.placeholder).join(", ")})`,
-      [database, step, Date.now()],
+    Effect.flatMap(Clock.currentTimeMillis, (now) =>
+      sql.unsafe(
+        `INSERT INTO ${q(stepsTable)} (${q("database")}, ${q("step")}, ${q("applied_at")}) VALUES (${[0, 1, 2].map(d.placeholder).join(", ")})`,
+        [database, step, now],
+      ),
     );
 
   const renderEffect = (from: Snapshot.Snapshot, to: Snapshot.Snapshot) =>
@@ -577,7 +614,12 @@ export const make = (options: MigratorOptions): Migrator => {
           if (options.check) yield* options.check(sql, database.name);
           yield* sql.unsafe(
             `INSERT INTO ${q(stateTable)} (${q("database")}, ${q("snapshot")}, ${q("statements")}, ${q("applied_at")}) VALUES (${[0, 1, 2, 3].map(d.placeholder).join(", ")})`,
-            [database.name, JSON.stringify(p.to), JSON.stringify(p.statements), Date.now()],
+            [
+              database.name,
+              JSON.stringify(p.to),
+              JSON.stringify(p.statements),
+              yield* Clock.currentTimeMillis,
+            ],
           );
           return p;
         }),
@@ -605,7 +647,7 @@ export const make = (options: MigratorOptions): Migrator => {
           }
           yield* sql.unsafe(
             `INSERT INTO ${q(stateTable)} (${q("database")}, ${q("snapshot")}, ${q("statements")}, ${q("applied_at")}) VALUES (${[0, 1, 2, 3].map(d.placeholder).join(", ")})`,
-            [database.name, JSON.stringify(snapshot), "[]", Date.now()],
+            [database.name, JSON.stringify(snapshot), "[]", yield* Clock.currentTimeMillis],
           );
           if (database.steps.length > 0) {
             yield* ensureStepsTable(sql);
@@ -630,11 +672,16 @@ export const make = (options: MigratorOptions): Migrator => {
         `SELECT ${q("id")}, ${q("statements")}, ${q("applied_at")} FROM ${q(stateTable)} WHERE ${q("database")} = ${d.placeholder(0)} ORDER BY ${q("id")}`,
         [database.name],
       ).withoutTransform;
-      return rows.map((r) => ({
-        id: Number(r.id),
-        statements: JSON.parse(r.statements) as ReadonlyArray<string>,
-        appliedAt: new Date(Number(r.applied_at)),
-      }));
+      return yield* Effect.forEach(rows, (r) =>
+        decodeStatements(r.statements).pipe(
+          Effect.map((statements) => ({
+            id: Number(r.id),
+            statements,
+            appliedAt: new Date(Number(r.applied_at)),
+          })),
+          Effect.mapError((cause) => new StateError({ database: database.name, cause })),
+        ),
+      );
     });
 
   return {

@@ -1,0 +1,262 @@
+/**
+ * Composite types (`CREATE TYPE name AS (...)`): a row as one value, typed
+ * field by field.
+ *
+ *     const address = Composite.make("address", {
+ *       street: Column.text(),
+ *       city: Column.text(),
+ *       postcode: Column.integer().nullable(),
+ *     })
+ *     const people = Table.make("people", { id: Column.integer(), home: Column.compositeOf(address) })
+ *     // home: { street: string; city: string; postcode: number | null }
+ *
+ * Values travel as Postgres's text form of a row (`("1 Main St",Melbourne,3000)`),
+ * each field converted with its column's codec. Compare one with
+ * `Composite.value(type, v)`, which casts the parameter. The migrator adds,
+ * drops and retypes fields in place (`ALTER TYPE ... ADD / DROP / ALTER
+ * ATTRIBUTE`); Postgres refuses to retype a field of a type a column uses.
+ */
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as SchemaIssue from "effect/SchemaIssue";
+import * as SchemaParser from "effect/SchemaParser";
+import * as SchemaTransformation from "effect/SchemaTransformation";
+import { Dialect, Expr, SchemaObject } from "@thomasfosterau/effect-orm";
+import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
+import type { Migration, Snapshot } from "@thomasfosterau/effect-orm";
+import type { AnyCodec, ColumnBuilder } from "@thomasfosterau/effect-orm/Column";
+
+type AnyBuilder = ColumnBuilder<AnyCodec, boolean, boolean, boolean, boolean>;
+
+/** The fields of a composite type, by name. */
+export type Fields = { readonly [name: string]: AnyBuilder };
+
+type FieldType<B> =
+  B extends ColumnBuilder<infer S, infer NN, any, any, any>
+    ? NN extends true
+      ? S["Type"]
+      : S["Type"] | null
+    : never;
+
+/** A composite value: its fields, decoded. */
+export type Value<F extends Fields> = { readonly [K in keyof F]: FieldType<F[K]> };
+
+export interface CompositeDefinition {
+  /** Each field: its name and SQL type, in order. */
+  readonly fields: ReadonlyArray<readonly [string, string]>;
+}
+
+export interface Composite<F extends Fields> extends SchemaObject.SchemaObject {
+  readonly name: string;
+  readonly namespace?: string | undefined;
+  readonly fields: F;
+  /** The codec of its values, from Postgres's text form. */
+  readonly codec: Schema.Codec<Value<F>, string, never, never>;
+}
+
+const invalid = (message: string, actual: unknown) =>
+  new SchemaIssue.InvalidValue({ message } as never, actual as never);
+
+/** Split a row's text form into its fields' texts (`undefined` for NULL). */
+export const parseRow = (text: string): ReadonlyArray<string | undefined> | undefined => {
+  if (text[0] !== "(" || text[text.length - 1] !== ")") return undefined;
+  const out: Array<string | undefined> = [];
+  const end = text.length - 1;
+  let i = 1;
+  for (;;) {
+    // One field starts at i and runs to the next top-level "," or the closing ")".
+    if (i === end || text[i] === ",") {
+      out.push(undefined);
+    } else {
+      let value = "";
+      if (text[i] === '"') {
+        i++;
+        for (;;) {
+          if (i >= end) return undefined;
+          const c = text[i]!;
+          if (c === "\\") {
+            value += text[i + 1] ?? "";
+            i += 2;
+          } else if (c === '"') {
+            if (text[i + 1] === '"') {
+              value += '"';
+              i += 2;
+            } else {
+              i++;
+              break;
+            }
+          } else {
+            value += c;
+            i++;
+          }
+        }
+      } else {
+        while (i < end && text[i] !== ",") value += text[i++];
+      }
+      out.push(value);
+    }
+    if (i === end) return out;
+    if (text[i] !== ",") return undefined;
+    i++;
+  }
+};
+
+/** A row's text form from its fields' texts (`undefined` for NULL). */
+export const formatRow = (fields: ReadonlyArray<string | undefined>): string =>
+  `(${fields
+    .map((f) => (f === undefined ? "" : `"${f.replaceAll("\\", "\\\\").replaceAll('"', '""')}"`))
+    .join(",")})`;
+
+const hex = (bytes: Uint8Array) =>
+  `\\x${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
+
+const isJson = (sqlType: string) => /^jsonb?$/i.test(sqlType);
+const decodeJsonText = SchemaParser.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+
+/** A field's text as a driver would give its value, by its SQL type (JSON aside). */
+const fromText = (sqlType: string, text: string): unknown => {
+  const t = sqlType.toLowerCase();
+  if (t === "boolean" || t === "bool") return text === "t" || text === "true";
+  if (/^(smallint|integer|int|int2|int4|real|float4|float8|double precision)$/.test(t))
+    return Number(text);
+  if (t === "bytea" && text.startsWith("\\x")) {
+    const out = new Uint8Array((text.length - 2) / 2);
+    for (let i = 0; i < out.length; i++) out[i] = parseInt(text.slice(2 + i * 2, 4 + i * 2), 16);
+    return out;
+  }
+  return text;
+};
+
+/** A driver value as a field's text. */
+const toText = (value: unknown): string =>
+  value instanceof Date
+    ? value.toISOString()
+    : value instanceof Uint8Array
+      ? hex(value)
+      : typeof value === "boolean"
+        ? value
+          ? "t"
+          : "f"
+        : typeof value === "object" && value !== null
+          ? JSON.stringify(value)
+          : String(value);
+
+const fieldCodec = (b: AnyBuilder): AnyCodec =>
+  b.config.notNull ? b.schema : (Schema.NullOr(b.schema) as unknown as AnyCodec);
+
+const codecFor = <F extends Fields>(name: string, fields: F) => {
+  const entries = Object.entries(fields);
+  const typeSchema = Schema.Struct(
+    Object.fromEntries(entries.map(([k, b]) => [k, Schema.toType(fieldCodec(b))])),
+  ) as unknown as Schema.Codec<Value<F>, Value<F>, never, never>;
+  return Schema.String.pipe(
+    Schema.decodeTo(
+      typeSchema,
+      SchemaTransformation.transformEffect({
+        decode: (text: string) => {
+          const parts = parseRow(text);
+          if (!parts || parts.length !== entries.length) {
+            return Effect.fail(invalid(`Expected a ${name}`, text));
+          }
+          return Effect.map(
+            Effect.forEach(entries, ([, b], i) => {
+              const part = parts[i];
+              const decode = SchemaParser.decodeUnknownEffect(fieldCodec(b));
+              if (part === undefined) return decode(null);
+              return isJson(b.config.sqlType)
+                ? Effect.flatMap(decodeJsonText(part), decode)
+                : decode(fromText(b.config.sqlType, part));
+            }),
+            (values) =>
+              Object.fromEntries(entries.map(([k], i) => [k, values[i]])) as unknown as Value<F>,
+          );
+        },
+        encode: (value: Value<F>) =>
+          Effect.map(
+            Effect.forEach(entries, ([k, b]) =>
+              SchemaParser.encodeUnknownEffect(fieldCodec(b))(
+                (value as Record<string, unknown>)[k],
+              ),
+            ),
+            (encoded) =>
+              formatRow(
+                encoded.map((v) => (v === null || v === undefined ? undefined : toText(v))),
+              ),
+          ),
+      }),
+    ),
+  ) as unknown as Schema.Codec<Value<F>, string, never, never>;
+};
+
+export const make = <const F extends Fields>(
+  name: string,
+  fields: F,
+  options?: { readonly namespace?: string | undefined },
+): Composite<F> =>
+  SchemaObject.make(
+    {
+      kind: "composite",
+      name,
+      namespace: options?.namespace,
+      snapshot: (ctx) => ({
+        dependsOn: Object.values(fields).flatMap((b) => b.config.dependsOn.map(ctx.keyOf)),
+        definition: {
+          fields: Object.entries(fields).map(([k, b]) => [k, b.config.sqlType] as const),
+        } satisfies CompositeDefinition,
+      }),
+    },
+    { name, namespace: options?.namespace, fields, codec: codecFor(name, fields) },
+  ) as Composite<F>;
+
+/**
+ * A composite value as a typed expression, `CAST($1 AS type)`: for
+ * comparisons and function arguments, where Postgres cannot tell a bare
+ * parameter's row type. Inserts and updates take plain values.
+ *
+ *     db.select().from(people).where(eq(people.home, Composite.value(address, home)))
+ */
+export const value = <F extends Fields>(
+  type: Composite<F>,
+  v: Value<F>,
+): Expr.Expr<Value<F>, PostgresOnly> =>
+  Expr.make(
+    Expr.raw(
+      "CAST(",
+      Expr.param(v, type.codec as unknown as AnyCodec),
+      ` AS ${Dialect.quoteQualified(Dialect.postgres, type.namespace, type.name)})`,
+    ),
+    type.codec as unknown as AnyCodec,
+  );
+
+const q = Dialect.postgres.quote;
+const qn = (o: Snapshot.ObjectSnapshot) =>
+  Dialect.quoteQualified(Dialect.postgres, o.namespace, o.name);
+
+/** The migrator's renderer for `composite` objects. */
+export const kinds: Record<string, Migration.KindRenderer> = {
+  composite: {
+    create: (o) => [
+      `CREATE TYPE ${qn(o)} AS (${(o.definition as CompositeDefinition).fields
+        .map(([k, t]) => `${q(k)} ${t}`)
+        .join(", ")})`,
+    ],
+    drop: (o) => [`DROP TYPE IF EXISTS ${qn(o)}`],
+    // Fields are changed in place, so the columns of this type stay.
+    replace: (before, after) => {
+      const b = new Map((before.definition as CompositeDefinition).fields);
+      const a = (after.definition as CompositeDefinition).fields;
+      const names = new Set(a.map(([k]) => k));
+      const actions = [
+        ...[...b.keys()].filter((k) => !names.has(k)).map((k) => `DROP ATTRIBUTE ${q(k)}`),
+        ...a.flatMap(([k, t]) =>
+          !b.has(k)
+            ? [`ADD ATTRIBUTE ${q(k)} ${t}`]
+            : b.get(k) !== t
+              ? [`ALTER ATTRIBUTE ${q(k)} TYPE ${t} CASCADE`]
+              : [],
+        ),
+      ];
+      return actions.length > 0 ? [`ALTER TYPE ${qn(after)} ${actions.join(", ")} CASCADE`] : [];
+    },
+  },
+};

@@ -103,3 +103,256 @@ export const partitionBy = <T extends Table.AnyTable>(
 /** How a table is partitioned, or `undefined`. */
 export const partitioning = (table: Table.AnyTable): PartitionBy | undefined =>
   Table.meta(table).options?.["partitionBy"] as PartitionBy | undefined;
+
+/** A table's row-level security, as its snapshot stores it. */
+export interface RowLevelSecurity {
+  /** `FORCE ROW LEVEL SECURITY`: the table's owner is held to the policies too. */
+  readonly force: boolean;
+}
+
+/**
+ * Turn on row-level security (`ALTER TABLE ... ENABLE ROW LEVEL SECURITY`):
+ * only rows a policy (`Policy.make`) allows are visible and writable, except
+ * to superusers and roles with `BYPASSRLS`. With no policies, nothing is.
+ *
+ * The table's owner is held to the policies too (`FORCE ROW LEVEL
+ * SECURITY`), since the migrator and often the application connect as the
+ * owner. `force: false` lets the owner bypass them, as Postgres does by
+ * default.
+ *
+ *     const posts = Table.rowLevelSecurity(Table.make("posts", { ... }))
+ */
+export const rowLevelSecurity = <T extends Table.AnyTable>(
+  table: T,
+  options?: { readonly force?: boolean | undefined },
+): T => {
+  const m = Table.meta(table);
+  const rls: RowLevelSecurity = { force: options?.force !== false };
+  return {
+    ...table,
+    [Table.TableTypeId]: { ...m, options: { ...m.options, rowLevelSecurity: rls } },
+  } as T;
+};
+
+/**
+ * `unknown` for a table that may become one of Postgres (a portable table, or
+ * one already of Postgres), `never` for a table of another dialect.
+ */
+export type Postgresable<T extends Table.AnyTable> = [
+  Exclude<Table.Dialects<T>, "postgres">,
+] extends [never]
+  ? unknown
+  : never;
+
+const withOption = <T extends Table.AnyTable>(table: T, key: string, value: unknown): Of<T> => {
+  const m = Table.meta(table);
+  const options = { ...m.options };
+  if (value === undefined) delete options[key];
+  else options[key] = value;
+  return { ...table, [Table.TableTypeId]: { ...m, options } } as Of<T>;
+};
+
+const option = <A>(table: Table.AnyTable, key: string): A | undefined =>
+  Table.meta(table).options?.[key] as A | undefined;
+
+/**
+ * Declare a table unlogged (`CREATE UNLOGGED TABLE`): writes skip the
+ * write-ahead log, so they are faster, but the table is emptied after a
+ * crash and is not replicated. For caches and staging data. The migrator
+ * switches a table that exists with `SET LOGGED` / `SET UNLOGGED`.
+ *
+ *     const cache = Table.unlogged(Table.make("cache", { ... }))
+ */
+export const unlogged = <T extends Table.AnyTable>(
+  table: T & Postgresable<T>,
+  unlogged: boolean = true,
+): Of<T> => withOption(table, "unlogged", unlogged ? true : undefined);
+
+/** Whether a table is unlogged (see `unlogged`). */
+export const isUnlogged = (table: Table.AnyTable): boolean =>
+  option<boolean>(table, "unlogged") === true;
+
+/**
+ * A table's storage parameters (`WITH (...)`), e.g. `fillfactor` or the
+ * `autovacuum_*` and `toast.*` settings. Names are Postgres's own; a value of
+ * `undefined` leaves a parameter out.
+ */
+export interface StorageParameters {
+  readonly fillfactor?: number | undefined;
+  readonly toast_tuple_target?: number | undefined;
+  readonly parallel_workers?: number | undefined;
+  readonly autovacuum_enabled?: boolean | undefined;
+  readonly autovacuum_vacuum_threshold?: number | undefined;
+  readonly autovacuum_vacuum_scale_factor?: number | undefined;
+  readonly autovacuum_analyze_threshold?: number | undefined;
+  readonly autovacuum_analyze_scale_factor?: number | undefined;
+  readonly autovacuum_vacuum_insert_threshold?: number | undefined;
+  readonly autovacuum_vacuum_insert_scale_factor?: number | undefined;
+  readonly autovacuum_vacuum_cost_delay?: number | undefined;
+  readonly autovacuum_vacuum_cost_limit?: number | undefined;
+  readonly autovacuum_freeze_min_age?: number | undefined;
+  readonly autovacuum_freeze_max_age?: number | undefined;
+  readonly autovacuum_freeze_table_age?: number | undefined;
+  readonly log_autovacuum_min_duration?: number | undefined;
+  readonly user_catalog_table?: boolean | undefined;
+  readonly vacuum_index_cleanup?: "auto" | "on" | "off" | undefined;
+  readonly vacuum_truncate?: boolean | undefined;
+  readonly "toast.autovacuum_enabled"?: boolean | undefined;
+  readonly "toast.autovacuum_vacuum_threshold"?: number | undefined;
+  readonly "toast.autovacuum_vacuum_scale_factor"?: number | undefined;
+  readonly "toast.vacuum_index_cleanup"?: "auto" | "on" | "off" | undefined;
+  readonly "toast.vacuum_truncate"?: boolean | undefined;
+}
+
+/**
+ * Set a table's storage parameters (`CREATE TABLE ... WITH (...)`). The
+ * migrator changes them on a table that exists with `SET (...)` and
+ * `RESET (...)`.
+ *
+ *     const events = Table.storage(Table.make("events", { ... }), {
+ *       fillfactor: 70,
+ *       autovacuum_vacuum_scale_factor: 0.05,
+ *     })
+ */
+export const storage = <T extends Table.AnyTable>(
+  table: T & Postgresable<T>,
+  parameters: StorageParameters,
+): Of<T> => {
+  const set = Object.fromEntries(
+    Object.entries(parameters)
+      .filter(([, v]) => v !== undefined)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, v]) => [k, String(v)]),
+  );
+  return withOption(table, "storage", Object.keys(set).length > 0 ? set : undefined);
+};
+
+/** A table's storage parameters as SQL values, by name (see `storage`). */
+export const storageOf = (table: Table.AnyTable): Readonly<Record<string, string>> =>
+  option<Record<string, string>>(table, "storage") ?? {};
+
+/**
+ * Put a table in a tablespace (`CREATE TABLE ... TABLESPACE name`). The
+ * tablespace must exist: create it by hand, since `CREATE TABLESPACE` names a
+ * directory on the server. The migrator moves a table that exists with
+ * `SET TABLESPACE`, which rewrites it under an exclusive lock.
+ */
+export const tablespace = <T extends Table.AnyTable>(
+  table: T & Postgresable<T>,
+  name: string | undefined,
+): Of<T> => withOption(table, "tablespace", name);
+
+/**
+ * Declare that a table inherits from others (`CREATE TABLE ... INHERITS`):
+ * reads of a parent also read its children's rows (`ONLY parent` reads its
+ * own). Declare the parents' columns on the child too, with the same types:
+ * Postgres merges them. The parents are created first, and the migrator
+ * changes a table that exists with `INHERIT` / `NO INHERIT`.
+ *
+ * Constraints are inherited only in part: check and not-null constraints
+ * are, primary keys, unique constraints and foreign keys are not.
+ *
+ *     const cities = Table.make("cities", { name: Column.text(), population: Column.integer() })
+ *     const capitals = Table.inherits(
+ *       Table.make("capitals", { name: Column.text(), population: Column.integer(), country: Column.text() }),
+ *       [cities],
+ *     )
+ */
+export const inherits = <T extends Table.AnyTable, const P extends ReadonlyArray<Table.AnyTable>>(
+  table: T & Postgresable<T>,
+  parents: { readonly [K in keyof P]: P[K] & Postgresable<P[K]> },
+): Of<T> => {
+  const names = parents.map((p) => {
+    const m = Table.meta(p);
+    return m.namespace === undefined ? [m.sqlName] : [m.namespace, m.sqlName];
+  });
+  const t = withOption(table, "inherits", names.length > 0 ? names : undefined);
+  return Table.requires(t, ...parents) as unknown as Of<T>;
+};
+
+/** The parents a table inherits from, each as `[namespace?, name]` (see `inherits`). */
+export const parentsOf = (table: Table.AnyTable): ReadonlyArray<ReadonlyArray<string>> =>
+  option<ReadonlyArray<ReadonlyArray<string>>>(table, "inherits") ?? [];
+
+/** `MINVALUE` in a range partition's bound: below every value. */
+export const minValue: { readonly _tag: "MinValue" } = { _tag: "MinValue" };
+/** `MAXVALUE` in a range partition's bound: above every value. */
+export const maxValue: { readonly _tag: "MaxValue" } = { _tag: "MaxValue" };
+
+/** A value in a partition's bound, as its column stores it. */
+export type BoundValue = string | number | bigint | boolean | Date | null;
+
+/**
+ * Which rows a partition holds: a range of the partition keys (`from`
+ * inclusive, `to` exclusive, one value per key), a list of values, a hash
+ * bucket, or `"default"` for every row no other partition holds.
+ */
+export type PartitionBound =
+  | {
+      readonly from: ReadonlyArray<BoundValue | typeof minValue | typeof maxValue>;
+      readonly to: ReadonlyArray<BoundValue | typeof minValue | typeof maxValue>;
+    }
+  | { readonly in: ReadonlyArray<BoundValue> }
+  | { readonly modulus: number; readonly remainder: number }
+  | "default";
+
+/** A partition, as its snapshot stores it. */
+export interface PartitionOf {
+  /** The parent, as `[namespace?, name]`. */
+  readonly parent: ReadonlyArray<string>;
+  /** `FOR VALUES ...` or `DEFAULT`. */
+  readonly bound: string;
+}
+
+const boundValue = (v: BoundValue | typeof minValue | typeof maxValue): string =>
+  v === minValue
+    ? "MINVALUE"
+    : v === maxValue
+      ? "MAXVALUE"
+      : postgres.literal(v instanceof Date ? v.toISOString() : v);
+
+const boundSql = (bound: PartitionBound): string => {
+  if (bound === "default") return "DEFAULT";
+  if ("in" in bound) return `FOR VALUES IN (${bound.in.map(boundValue).join(", ")})`;
+  if ("modulus" in bound) {
+    return `FOR VALUES WITH (MODULUS ${bound.modulus}, REMAINDER ${bound.remainder})`;
+  }
+  return `FOR VALUES FROM (${bound.from.map(boundValue).join(", ")}) TO (${bound.to.map(boundValue).join(", ")})`;
+};
+
+/**
+ * Declare a table a partition of a partitioned table (`CREATE TABLE ...
+ * PARTITION OF parent FOR VALUES ...`), holding the rows `bound` names.
+ * Declare the parent's columns on it, with no keys or constraints: those come
+ * from the parent, and the migrator refuses them here. Changes to the
+ * columns are made on the parent, which passes them on, so the migrator
+ * makes none on a partition. Querying a partition reads its rows alone.
+ *
+ * The parent is created first. A partition whose bound changes is detached
+ * and attached again; a table that becomes a partition is attached, and
+ * one that stops being one is detached and kept.
+ *
+ *     const events2026 = Table.partitionOf(
+ *       Table.make("events_2026", { id: Column.bigint(), at: Column.timestamp() }),
+ *       events,
+ *       { from: [new Date("2026-01-01")], to: [new Date("2027-01-01")] },
+ *     )
+ *
+ * Sub-partition a partition with `partitionBy`.
+ */
+export const partitionOf = <T extends Table.AnyTable, P extends Table.AnyTable>(
+  table: T & Postgresable<T>,
+  parent: P & Postgresable<P>,
+  bound: PartitionBound,
+): Of<T> => {
+  const m = Table.meta(parent);
+  const value: PartitionOf = {
+    parent: m.namespace === undefined ? [m.sqlName] : [m.namespace, m.sqlName],
+    bound: boundSql(bound),
+  };
+  return Table.requires(withOption(table, "partitionOf", value), parent) as unknown as Of<T>;
+};
+
+/** The partition a table is, or `undefined` (see `partitionOf`). */
+export const partitionOfTable = (table: Table.AnyTable): PartitionOf | undefined =>
+  option<PartitionOf>(table, "partitionOf");

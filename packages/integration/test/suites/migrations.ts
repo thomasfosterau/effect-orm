@@ -6,6 +6,7 @@
  * Each test declares successive versions of a database and applies them in
  * turn, like a deploy would.
  */
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -117,14 +118,17 @@ export const migrations = (h: Harness) => {
             isbn: c.text().nullable(),
           }),
         });
+        const before = yield* Clock.currentTimeMillis;
         yield* m.apply(v2);
+        const after = yield* Clock.currentTimeMillis;
         yield* m.apply(v2);
         const history = yield* m.history(v1);
         expect(history).toHaveLength(2);
         expect(history[0]!.statements).toHaveLength(2);
         expect(history[1]!.statements.join("\n")).toMatch(/isbn/);
         expect(history[0]!.id).toBeLessThan(history[1]!.id);
-        expect(history[1]!.appliedAt.getTime()).toBeGreaterThan(Date.now() - 60_000);
+        expect(history[1]!.appliedAt.getTime()).toBeGreaterThanOrEqual(before);
+        expect(history[1]!.appliedAt.getTime()).toBeLessThanOrEqual(after);
       }));
 
     test("adds a nullable column, keeping existing rows", () =>
@@ -345,6 +349,22 @@ export const migrations = (h: Harness) => {
         expect(rows.map((r) => Number(r.n))).toEqual([1, 2]);
       }));
 
+    test("non-finite number defaults", () =>
+      Effect.gen(function* () {
+        const limits = Table.make("limits", {
+          id: c.integer().autoIncrement(),
+          hi: c.real().default(Infinity),
+          lo: c.real().default(-Infinity),
+          ...(h.dialect.name === "postgres" ? { nan: c.real().default(NaN) } : {}),
+        });
+        const lib = Database.make("lib", { limits });
+        yield* m.apply(lib);
+        const db = yield* Client.make(lib);
+        const [row] = yield* db.insert(limits).values({}).returning();
+        expect(row).toMatchObject({ hi: Infinity, lo: -Infinity });
+        if (h.dialect.name === "postgres") expect(row).toHaveProperty("nan", NaN);
+      }));
+
     test("adds a foreign key to an existing table", () =>
       Effect.gen(function* () {
         yield* m.apply(v1);
@@ -545,9 +565,9 @@ export const migrations = (h: Harness) => {
 
     test("migrates many versions in a row", () =>
       Effect.gen(function* () {
-        let cols: Record<string, ReturnType<typeof c.text>> = {};
+        const cols: Record<string, ReturnType<typeof c.text>> = {};
         for (let i = 0; i < 8; i++) {
-          cols = { ...cols, [`c${i}`]: c.text().nullable() as never };
+          cols[`c${i}`] = c.text().nullable() as never;
           const t = Table.make("wide", { id: c.integer().autoIncrement(), ...cols });
           yield* m.apply(Database.make("lib", { wide: t }));
           yield* rawQuery(`INSERT INTO wide (c${i}) VALUES ('v${i}')`);

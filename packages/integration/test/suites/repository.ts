@@ -16,7 +16,7 @@ import * as SqlModel from "effect/sql/SqlModel";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 import { describe, expect, expectTypeOf } from "vite-plus/test";
-import { Client, Database, Repository, Table } from "@thomasfosterau/effect-orm";
+import { Client, Database, eq, Repository, Table } from "@thomasfosterau/effect-orm";
 import { type Env, type Harness, register, setup, test as registerTest } from "../harness.ts";
 
 /** Run `effect`, counting the SELECT statements it sends. */
@@ -115,9 +115,16 @@ export const repository = (h: Harness) => {
     test("update of a missing row fails with NoSuchElementError", (db) =>
       Effect.gen(function* () {
         const Accounts = Repository.make(db, accounts);
-        expect((yield* Effect.flip(Accounts.update({ id: 7, name: "x" })))._tag).toBe(
-          "NoSuchElementError",
+        // Only the UPDATE runs; the error names the SELECT that would find the row.
+        const { result: error, selects } = yield* countingSelects(
+          Effect.flip(Accounts.update({ id: 7, name: "x" })),
         );
+        expect(error._tag).toBe("NoSuchElementError");
+        expect(selects).toBe(0);
+        const viaOne = yield* Effect.flip(
+          db.select().from(accounts).where(eq(accounts.id, 7)).one(),
+        );
+        expect(error.message).toBe(viaOne.message);
         expect((yield* Effect.flip(Accounts.update({ id: 7 })))._tag).toBe("NoSuchElementError");
         yield* Accounts.updateVoid({ id: 7, name: "x" });
       }));

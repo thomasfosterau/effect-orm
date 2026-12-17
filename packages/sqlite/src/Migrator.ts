@@ -20,15 +20,21 @@
  *     const plan = yield* Migrator.plan(app)     // or look first: plan.statements
  */
 import type * as MigrationFiles from "@thomasfosterau/effect-orm/MigrationFiles";
-import { SqliteClient } from "@effect/sql-sqlite-node";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type { SqlError } from "effect/sql/SqlError";
 import { type Database, Dialect, Migration, type Snapshot } from "@thomasfosterau/effect-orm";
-import { columnDefinition, createTable, quote } from "./Ddl.ts";
+import { columnDefinition, createTable, isStrict, quote } from "./Ddl.ts";
 import * as Extension from "./Extension.ts";
 import type { TriggerDefinition } from "./Trigger.ts";
 import type { VirtualTableDefinition } from "./VirtualTable.ts";
+
+/**
+ * `SqliteClient` of `@effect/sql-sqlite-node`, found by its key rather than
+ * imported, so this module loads where `node:sqlite` doesn't (Workers, D1).
+ */
+const NodeSqliteClient = Context.Service<Extension.Loader>("@effect/sql-sqlite-node/SqliteClient");
 
 /** Whether SQLite's `ADD COLUMN` can add this column in place. */
 const canAddInPlace = (col: Snapshot.ColumnSnapshot) =>
@@ -39,21 +45,31 @@ const canAddInPlace = (col: Snapshot.ColumnSnapshot) =>
   !col.references &&
   (!col.notNull || col.default !== undefined);
 
+/** A column snapshot without its comment, which SQLite does not keep. */
+const uncommented = (column: Snapshot.ColumnSnapshot) => ({ ...column, comment: undefined });
+
 const alterTable = (
-  _before: Snapshot.TableSnapshot,
+  before: Snapshot.TableSnapshot,
   table: Snapshot.TableSnapshot,
-  changes: ReadonlyArray<Snapshot.ColumnChange>,
+  columnChanges: ReadonlyArray<Snapshot.ColumnChange>,
   constraints: ReadonlyArray<Snapshot.ConstraintChange>,
 ) => {
+  const changes = columnChanges.filter(
+    (c) =>
+      c._tag !== "AlterColumn" ||
+      JSON.stringify(uncommented(c.before)) !== JSON.stringify(uncommented(c.after)),
+  );
   // SQLite cannot add or drop a constraint in place.
   const rebuild =
     constraints.length > 0 ||
+    JSON.stringify(before.definition.options ?? {}) !==
+      JSON.stringify(table.definition.options ?? {}) ||
     changes.some((c) => c._tag !== "AddColumn" || !canAddInPlace(c.column));
   if (!rebuild) {
     return {
       statements: changes.map((c) =>
         c._tag === "AddColumn"
-          ? `ALTER TABLE ${quote(table.name)} ADD COLUMN ${columnDefinition(c.column)}`
+          ? `ALTER TABLE ${quote(table.name)} ADD COLUMN ${columnDefinition(c.column, isStrict(table))}`
           : "",
       ),
       invalidates: () => false,
@@ -186,7 +202,7 @@ const withExtensions = <A, E, R>(
   database: Database.AnyDatabase,
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E | SqlError, R> =>
-  Effect.flatMap(Effect.serviceOption(SqliteClient.SqliteClient), (client) =>
+  Effect.flatMap(Effect.serviceOption(NodeSqliteClient), (client) =>
     Option.isSome(client)
       ? Effect.andThen(Extension.loadInto(client.value, database), effect)
       : effect,

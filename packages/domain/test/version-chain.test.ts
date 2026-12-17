@@ -167,3 +167,69 @@ describe("VersionChain", () => {
       }),
     ));
 });
+
+describe("VersionChain with generated columns", () => {
+  const archive = PgSchema.make("archive");
+  const generatedTree = VersionTree.define({
+    doc: {
+      columns: {
+        title: Column.text(),
+        shout: Column.text().nullable().generatedAlwaysAs("upper(title)"),
+      },
+    },
+    memo: {
+      parent: "doc",
+      leaf: { body: Column.text().nullable() },
+      keyed: {
+        name: "locale",
+        columns: {
+          blurb: Column.text().nullable(),
+          blurbLength: Column.integer().nullable().generatedAlwaysAs("length(blurb)"),
+        },
+      },
+    },
+  });
+  const generatedTables = VersionTree.tables(generatedTree, { schema: archive });
+  const generatedApp = Database.make(
+    "archive-app",
+    archive,
+    VersionTree.group(
+      generatedTables,
+      VersionTree.views(generatedTree, generatedTables, { schema: archive }),
+    ),
+  );
+  class ArchiveDb extends Client.Service<ArchiveDb>()("test/ArchiveDb", [generatedApp]) {}
+  const generatedChain = VersionChain.make({
+    tree: generatedTree,
+    tables: generatedTables,
+    client: ArchiveDb,
+  });
+
+  it("reads generated columns back and leaves them out of every write", () =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        yield* Migrator.apply(generatedApp);
+        const { id } = yield* generatedChain.memo.create({
+          state: { title: "Spice", body: "a" },
+          keyed: { en: { blurb: "melange" } },
+          actor: undefined,
+        });
+        // The update carries the head forward, generated values included.
+        yield* generatedChain.memo.update({ id, patch: { body: "b" }, actor: undefined });
+        yield* generatedChain.memo.delete(id, { actor: undefined });
+        yield* generatedChain.memo.restoreVersion(id, 0n, { actor: undefined });
+        const head = yield* generatedChain.memo.load(id);
+        expect(
+          Option.map(head, ({ version, state, keyed }) => ({ version, state, keyed })),
+        ).toEqual(
+          Option.some({
+            version: 3n,
+            state: { title: "Spice", shout: "SPICE", body: "a" },
+            keyed: { en: { blurb: "melange", blurbLength: 7 } },
+          }),
+        );
+      }).pipe(
+        Effect.provide(ArchiveDb.layerFromEnv.pipe(Layer.provideMerge(PgliteClient.layer()))),
+      ),
+    ));
+});

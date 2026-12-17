@@ -329,16 +329,28 @@ const pgSteps = (base: Node, path: ReadonlyArray<Key>, last: "->" | "->>"): Node
 const pgPathArray = (path: ReadonlyArray<Key>): string =>
   `${quoteString(`{${path.map((k) => `"${String(k).replace(/[\\"]/g, (c) => `\\${c}`)}"`).join(",")}}`)}::text[]`;
 
-/** A SQLite JSON path, `'$.a[0]."b c"'`. */
-const sqlitePath = (path: ReadonlyArray<Key>, append = false): string => {
+/**
+ * A SQLite JSON path, `'$.a[0]."b c"'`. SQLite's path syntax has no escape for
+ * a double quote, so a key with one fails when the statement is compiled for
+ * SQLite, leaving the same expression usable on Postgres.
+ */
+const sqlitePath = (path: ReadonlyArray<Key>, append = false): Node => {
   let out = "$";
   for (const k of path) {
     if (typeof k === "number") out += `[${k}]`;
     else if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) out += `.${k}`;
-    else if (!k.includes('"')) out += `."${k}"`;
-    else throw new Error(`SQLite JSON paths cannot address the key ${JSON.stringify(k)}`);
+    // A quoted label reads JSON string escapes, so a backslash must be escaped too.
+    else if (!k.includes('"')) out += `.${JSON.stringify(k)}`;
+    else
+      return {
+        _tag: "Subquery",
+        sources: [],
+        render: () => {
+          throw new Error(`SQLite JSON paths cannot address the key ${JSON.stringify(k)}`);
+        },
+      };
   }
-  return quoteString(append ? `${out}[#]` : out);
+  return raw(quoteString(append ? `${out}[#]` : out));
 };
 
 const fn = (kind: Kind, name: string) => `${kind}_${name}`;
@@ -421,7 +433,7 @@ export const get = <J extends JsonInput, const P extends Path<ExprType<J>>>(
   const at = locate(i, path);
   const node = variant({
     postgres: pgSteps(json.node, path, "->"),
-    sqlite: raw("(", json.node, ` -> ${sqlitePath(path)})`),
+    sqlite: raw("(", json.node, ` -> `, sqlitePath(path), `)`),
   });
   return make(node, i.kind as KindOf<J>, schemaOf(at.ast), at.nullable);
 };
@@ -505,7 +517,10 @@ export const value = <J extends JsonInput, const P extends ScalarPath<ExprType<J
       : scalar === "boolean"
         ? raw("(", text, "::boolean)")
         : text;
-  const node = variant({ postgres: pg, sqlite: raw("(", json.node, ` ->> ${sqlitePath(path)})`) });
+  const node = variant({
+    postgres: pg,
+    sqlite: raw("(", json.node, ` ->> `, sqlitePath(path), `)`),
+  });
   const sub = schemaOf(at.ast);
   // SQLite returns JSON booleans as 0 / 1, and JSON integers as a `bigint`
   // under `SqlClient.SafeIntegers`.
@@ -542,9 +557,13 @@ export const typeOf = <J extends JsonInput, const P extends Path<ExprType<J>> | 
     sqlite: raw(
       "(CASE json_type(",
       json.node,
-      `, ${sqlitePath(path)}) WHEN 'integer' THEN 'number' WHEN 'real' THEN 'number' WHEN 'text' THEN 'string' WHEN 'true' THEN 'boolean' WHEN 'false' THEN 'boolean' ELSE json_type(`,
+      `, `,
+      sqlitePath(path),
+      `) WHEN 'integer' THEN 'number' WHEN 'real' THEN 'number' WHEN 'text' THEN 'string' WHEN 'true' THEN 'boolean' WHEN 'false' THEN 'boolean' ELSE json_type(`,
       json.node,
-      `, ${sqlitePath(path)}) END)`,
+      `, `,
+      sqlitePath(path),
+      `) END)`,
     ),
   });
   return {
@@ -569,7 +588,7 @@ export const arrayLength = <J extends JsonInput, const P extends ArrayPath<ExprT
     [ExprTypeId]: phantom,
     node: variant({
       postgres: raw(`${fn(i.kind, "array_length")}(`, pgTarget, ")"),
-      sqlite: raw("json_array_length(", json.node, `, ${sqlitePath(path)})`),
+      sqlite: raw("json_array_length(", json.node, `, `, sqlitePath(path), `)`),
     }),
     schema: Schema.NullOr(SqlInt),
     propagatesNull: true,
@@ -602,7 +621,7 @@ export const set = <J extends JsonInput, const P extends Path<ExprType<J>>>(
       i.kind,
       raw("jsonb_set(", asJsonb(i.kind, json.node), `, ${pgPathArray(path)}, `, v, ", true)"),
     ),
-    sqlite: raw("json_set(", json.node, `, ${sqlitePath(path)}, `, v, ")"),
+    sqlite: raw("json_set(", json.node, `, `, sqlitePath(path), `, `, v, ")"),
   });
   return make(node, i.kind as KindOf<J>, i.schema, i.nullable);
 };
@@ -633,7 +652,7 @@ export const append = <J extends JsonInput, const P extends ArrayPath<ExprType<J
           )
         : raw("(", asJsonb(i.kind, json.node), " || jsonb_build_array(", v, "))"),
     ),
-    sqlite: raw("json_insert(", json.node, `, ${sqlitePath(path, true)}, `, v, ")"),
+    sqlite: raw("json_insert(", json.node, `, `, sqlitePath(path, true), `, `, v, ")"),
   });
   return make(node, i.kind as KindOf<J>, i.schema, i.nullable);
 };
@@ -651,7 +670,7 @@ export const remove = <J extends JsonInput, const P extends RemovablePath<ExprTy
   locate(i, path);
   const node = variant({
     postgres: fromJsonb(i.kind, raw("(", asJsonb(i.kind, json.node), ` #- ${pgPathArray(path)})`)),
-    sqlite: raw("json_remove(", json.node, `, ${sqlitePath(path)})`),
+    sqlite: raw("json_remove(", json.node, `, `, sqlitePath(path), `)`),
   });
   return make(node, i.kind as KindOf<J>, i.schema, i.nullable);
 };

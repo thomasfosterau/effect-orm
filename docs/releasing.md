@@ -31,16 +31,16 @@ That writes `.changeset/<name>.md`; commit it with the PR. A PR with no user-fac
 
 ## Release
 
-The **Release** workflow (`.github/workflows/release.yml`) runs on every push to `trunk`:
+The **Release** workflow (`.github/workflows/release.yml`) runs on every push to `trunk`, and only there. A `select` job picks the mode; the `version` job opens the PR, and the `publish` job, the only one with `id-token: write`, runs in the `npm` environment. Every action is pinned to a commit SHA (Dependabot moves the pins), checkouts keep no credentials, and installs restore no cache and run no dependency lifecycle scripts (`--ignore-scripts`).
 
 1. While changesets are pending, it opens or updates a **Version Packages** PR. That PR applies them: one new version for all six packages, and their `CHANGELOG.md`s.
 2. Merging that PR runs the workflow again. With nothing pending, it runs `pnpm run release` (`scripts/release.sh`): it builds, packs each package (pnpm replaces `workspace:` and `catalog:` with real versions and applies `publishConfig`), publishes each tarball with `npm publish`, skipping a version already on npm, and pushes a git tag and GitHub release per package.
 
 A prerelease version (`0.2.0-rc.1`, from `pnpm changeset pre enter rc`) is published under the `next` dist-tag, anything else under `latest`.
 
-Publishing uses [npm trusted publishing](https://docs.npmjs.com/trusted-publishers): npm exchanges the job's GitHub OIDC token for a short-lived publish token, so no npm token is stored in GitHub. Each package's trusted publisher names this repository, `release.yml` and the `npm` environment. The job runs in the `npm` environment.
+Publishing uses [npm trusted publishing](https://docs.npmjs.com/trusted-publishers): npm exchanges the job's GitHub OIDC token for a short-lived publish token, so no npm token is stored in GitHub. Each package's trusted publisher names this repository, `release.yml` and the `npm` environment, which only the `publish` job uses. Restrict that environment to `trunk` (Settings, Environments, `npm`, Deployment branches and tags).
 
-The Version Packages PR is opened with the workflow's `GITHUB_TOKEN`, and GitHub does not run other workflows on such PRs, so CI does not run on it. It only changes versions and changelogs; CI has already run on everything it releases.
+The Version Packages PR is opened by `github-actions[bot]`, so GitHub holds CI on it for approval: its runs wait at "action required" until someone approves them in the Actions tab. CI is required by the `Trunk` ruleset, so the PR can't merge until its runs are approved and pass. It only changes versions and changelogs; CI has already run on everything it releases.
 
 ## First release
 

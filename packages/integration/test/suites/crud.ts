@@ -269,7 +269,7 @@ export const crud = (h: Harness) => {
         const at = DateTime.makeUnsafe("2020-01-02T03:04:05.678Z");
         yield* db.update(s.users).set({ isAdmin: true, createdAt: at }).all();
         const users = yield* db.select({ a: s.users.isAdmin, c: s.users.createdAt }).from(s.users);
-        expect(users.every((u) => u.a === true)).toBe(true);
+        expect(new Set(users.map((u) => u.a))).toEqual(new Set([true]));
         expect(users.every((u) => DateTime.toEpochMillis(u.c) === DateTime.toEpochMillis(at))).toBe(
           true,
         );
@@ -372,7 +372,7 @@ export const crud = (h: Harness) => {
         expect(eve).toMatchObject({ name: "Eve", isAdmin: false });
         yield* db
           .update(users)
-          .set({ bio: "new" } as Record<string, unknown>)
+          .set({ bio: "new" })
           .where(eq(column(users, "email"), "eve@example.com"));
         const row = yield* db
           .select({ bio: column(users, "bio") })

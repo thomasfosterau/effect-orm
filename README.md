@@ -4,7 +4,8 @@ A Drizzle-style ORM for **Effect 4** (`effect@4.2.x`). You define tables (and vi
 
 ```ts
 import { Client, Database, Table, count, desc, eq, gt } from "@thomasfosterau/effect-orm";
-import { Column, Migrator, layer } from "@thomasfosterau/effect-orm-sqlite";
+import { Column, Migrator } from "@thomasfosterau/effect-orm-sqlite";
+import { layer } from "@thomasfosterau/effect-orm-sqlite/Client";
 
 const users = Table.make("users", {
   id: Column.integer().autoIncrement(),
@@ -55,9 +56,8 @@ vp install   # pnpm install, with the pinned pnpm
 vp check     # format, lint and type check, including the type tests
 vp test      # unit and integration tests against in-memory SQLite and PGlite (in-process Postgres)
 POSTGRES_URL=postgres://postgres:postgres@localhost:5432/postgres vp test   # ...and a real Postgres server
-vp test --coverage   # ...with a coverage report in coverage/ (open coverage/index.html)
 vp run --filter @thomasfosterau/effect-orm-sqlite example   # or: vpx packages/sqlite/examples/basic.ts
-node packages/integration/bench/types/run.ts   # type-check a 200-table, 150-view schema against bench/types/budget.json
+vp run ci    # everything CI runs that needs no database server: check, build, type budget, audit, tests with coverage
 ```
 
 ## Declared databases
@@ -104,18 +104,18 @@ const program = Effect.gen(function* () {
 });
 ```
 
-`Client.make(...)` with `Client.connect(database, { primary, replicas })` builds the same client as a plain value, from effects instead of layers, and `Client.make(app)` on its own uses the `SqlClient` from the environment.
+`Client.make(...)` with `Client.connect(database, { primary, replicas })` builds the same client as a plain value, from effects instead of layers, and `Client.make(app)` on its own uses the `SqlClient` from the environment. A library that queries an application's tables without knowing its declaration takes a `Client.AnyDatabaseClient`: every database client is one, and its builders accept any table.
 
 - **Routing by table.** Each query runs on the database that declares its `FROM` (or `INSERT`/`UPDATE`/`DELETE`) table. Joins have to stay inside that database. A table that no database declares is a type error. So is a table declared in two databases (say, per-tenant copies); address those through `db.<name>`.
 - **One client with `effect/sql`.** `Db.layer` also provides `SqlClient.SqlClient`: the first (default) database's primary, the very client the builders use. So `sql.withTransaction(...)` from the environment covers builder queries on that database, and `db.app.sql` is the same client. A transaction on any other `SqlClient`, such as another database's or one you built yourself, does not cover builder queries: use `db.<name>.transaction`. (With `Client.make` and an explicit `primary`, the environment's `SqlClient` is a different client, so the same caveat applies.)
 - **Read replicas.** Reads go to the replicas, round robin. A replica that fails to connect sits out for `Client.ReplicaRetryAfter` (10 seconds by default), and the read that hit it runs again on the next replica, or on the primary when none is left. Writes, including `RETURNING` queries, go to the primary, and so does every read inside a transaction on that database, and every read under `.primary()` or `Client.primary(effect)` (`Db.primary`).
 - **Read your writes.** Inside a request, once you write a table, later reads of that table go to the primary, so a request always sees its own writes while other tables keep reading from replicas. Add `Client.middleware` (`Db.middleware`) to an `HttpRouter` app to make every HTTP request one, or wrap any effect in `Client.request(effect)` (`Db.request`). Forked fibers share their request. Tracking is per table and covers the builders' writes; raw SQL through `db.sql` is not tracked. Outside a request, writes are not tracked.
 - **Bound.** Queries carry their connection, so their type is `Effect<Rows, QueryError, never>`.
-- **With a single database,** the client is also that database's client: `db.sql` is the raw `effect/sql` client, and `db.transaction(effect)` is `withTransaction`, so nested calls become savepoints. `db.transaction(effect, { isolationLevel: "serializable" })` sets the isolation level and access mode (Postgres) or locking behavior (SQLite) in its `BEGIN`; retry serialization failures by retrying the outermost transaction (see its doc comment). `db.batch([...queries])` runs builder queries as one atomic `sql.batch`, in one round trip on Postgres, libSQL and D1.
+- **With a single database,** the client is also that database's client: `db.sql` is the raw `effect/sql` client, and `db.transaction(effect)` is `withTransaction`, so nested calls become savepoints. `db.transaction(effect, { isolationLevel: "serializable" })` sets the isolation level and access mode (Postgres) or locking behavior (SQLite) in its `BEGIN`; retry serialization failures by retrying the outermost transaction (see its doc comment). Only the outermost transaction takes options; `db.inTransaction` tells code that may run inside a caller's transaction, such as a library's store, whether to pass them. `db.batch([...queries])` runs builder queries as one atomic `sql.batch`, in one round trip on Postgres, libSQL and D1.
 
 ## Batched lookups
 
-`Resolver` wraps `effect/sql`'s `SqlResolver` for tables, so concurrent lookups by key share one `SELECT ... WHERE key IN (...)` query instead of N queries:
+`Resolver` wraps `effect/sql`'s `SqlResolver` for tables, so concurrent lookups by key share one query instead of N queries:
 
 ```ts
 import { desc, Resolver } from "@thomasfosterau/effect-orm";
@@ -135,7 +135,8 @@ const program = Effect.gen(function* () {
 
 - `execute(id)` fails with `Cause.NoSuchElementError` when there is no row; `executeOption(id)` returns an `Option`. `grouped(...).execute(key)` returns `[]` for a key with no rows.
 - Lookups are plain builder queries, so they route like any other read: to the table's database, to a replica outside transactions, and to the primary inside one or under `Client.primary` or after the request wrote the table. Lookups in different transactions or requests, or with different `Client.primary` settings, are never batched together.
-- Repeated keys are fetched once. `batchSize` (default 1000) caps the keys in one query.
+- Repeated keys are fetched once. `batchSize` (default 1000) caps the keys in one batch.
+- String and integer keys are bound as one parameter whatever their number (`key = ANY($1)` on Postgres, `key IN (SELECT value FROM json_each(?))` on SQLite), so every batch is the same statement. Other keys (dates, bytes, integers beyond 2^53) are listed in `IN (...)` chunks that stay within D1's 100 bound parameters.
 - Make a resolver once and share it: each one batches only its own lookups. `.resolver` is the underlying `RequestResolver`, e.g. for `RequestResolver.withCache`.
 
 ## Relations
@@ -184,7 +185,7 @@ const program = Effect.gen(function* () {
 });
 ```
 
-- `fetch` takes one parent row or an array of them. Concurrent fetches of the same relation value share one query, so `Effect.forEach(users, (u) => Relation.fetch(db, postsOf, u), { concurrency: "unbounded" })` is one `SELECT ... WHERE author_id IN (...)`.
+- `fetch` takes one parent row or an array of them. Concurrent fetches of the same relation value share one query, so `Effect.forEach(users, (u) => Relation.fetch(db, postsOf, u), { concurrency: "unbounded" })` is one `SELECT ... WHERE author_id = ANY($1)`.
 - `load` takes an effect of a row, an array of rows or an `Option` (from `findByIdOption`). The rows must be whole rows of the relation's source table; anything else, a column that isn't a foreign key, or a target table the client doesn't route to, is a type error.
 - `.references(() => users.id)` now carries the referenced column in its type, which is how `one`/`many` know both tables. A self-reference needs its usual annotation (`(): AnyColumn => emps.id`), which hides the table, so pass it: `Relation.one(emps.managerId, { to: emps })`, `Relation.many(emps.managerId, { from: emps })`.
 - `Relation.json(relation)` gives a relation's value as an expression instead: nested results in the same query, however deep, as a correlated subquery that builds JSON (`jsonb_agg` / `json_group_array`) and decodes with the related tables' column schemas.
@@ -237,6 +238,126 @@ const docs = Table.make("docs", {
 
 When the expression changes, the migrator drops the column and adds it back, recomputed. A column that stops being generated keeps its values (`DROP EXPRESSION`).
 
+## Identity columns and sequences (Postgres)
+
+`.identity()` makes a Postgres identity column: `GENERATED BY DEFAULT AS IDENTITY`, optional on insert. With `always: true` it is `GENERATED ALWAYS`, which the database always assigns, so the column drops out of `Table.Insert` and `Table.Update`. The other options set its sequence. Unlike `autoIncrement()`, it does not make the column the primary key.
+
+```ts
+const orderNo = Sequence.make("order_no", { start: 1000, increment: 10 });
+
+const orders = Table.make("orders", {
+  id: Column.bigint().identity({ always: true }).primaryKey(),
+  no: Column.bigint().defaultSql(Sequence.nextvalDefault(orderNo)),
+});
+
+db.select({ next: Postgres.nextval(orderNo) }).from(Postgres.generateSeries("one", 1, 1));
+```
+
+`Sequence.nextvalDefault` makes the table depend on the sequence, so the migrator creates it first. The migrator alters sequences and identities in place (`ALTER SEQUENCE`, `SET GENERATED`, `ADD`/`DROP IDENTITY`). `Postgres.currval`, `setval` and `lastval` read and move a sequence in queries.
+
+## Comments
+
+`comment(object, text)` comments a table, view, sequence, function or any other schema object, and `.comment(text)` a column. The migrator writes `COMMENT ON` after creating the object and changes or clears it in place (`undefined` clears it). SQLite keeps no comments, so there they are left out and changing one changes nothing.
+
+```ts
+const books = comment(
+  Table.make("books", {
+    id: Column.integer().primaryKey(),
+    title: Column.text().comment("As printed on the cover"),
+  }),
+  "One row per edition",
+);
+```
+
+## Table options
+
+Each dialect's `Table` module sets the options of that dialect's `CREATE TABLE`. An option makes the table one of its dialect, and passing a table of the other dialect is a type error. The migrator creates the table with the option and changes it on a table that exists.
+
+```ts
+// Postgres
+const cache = Pg.Table.storage(Pg.Table.unlogged(Pg.Table.make("cache", { ... })), {
+  fillfactor: 70,
+  autovacuum_enabled: false,
+});
+const capitals = Pg.Table.inherits(Pg.Table.make("capitals", { ... }), [cities]);
+
+// SQLite
+const tags = Sqlite.Table.withoutRowid(Sqlite.Table.strict(Sqlite.Table.make("tags", { ... })));
+```
+
+- `unlogged(table)` (Postgres) skips the write-ahead log. Changed in place with `SET LOGGED` / `SET UNLOGGED`.
+- `storage(table, { fillfactor, autovacuum_*, toast.* ... })` (Postgres) sets the `WITH (...)` storage parameters, changed with `SET (...)` / `RESET (...)`.
+- `tablespace(table, name)` (Postgres) puts the table in a tablespace you created, moved with `SET TABLESPACE`.
+- `inherits(table, parents)` (Postgres) declares table inheritance. Declare the parents' columns on the child too. The parents are created first, and the migrator changes the list with `INHERIT` / `NO INHERIT`.
+- `partitionBy(table, method, keys)` (Postgres) declares a partitioned table, and `partitionOf(table, parent, bound)` one of its partitions: `{ from, to }` (with `Table.minValue` / `maxValue`), `{ in }`, `{ modulus, remainder }` or `"default"`. A partition declares the parent's columns with no keys or constraints; the migrator makes column changes on the parent only, and detaches and attaches a partition whose bound changes.
+- `strict(table)` and `withoutRowid(table)` (SQLite). A strict table's column types are written as the type their affinity gives (`INTEGER`, `REAL`, `TEXT`, `BLOB`, or `ANY`). Changing either rebuilds the table.
+
+## Row-level security (Postgres)
+
+`Table.rowLevelSecurity(table)` turns on row-level security, and `Policy.make` declares a policy whose `using` and `withCheck` conditions are typed to that table's columns (another table's column is a type error):
+
+```ts
+const notes = Table.rowLevelSecurity(
+  Table.make("notes", { id: Column.integer(), owner: Column.text() }),
+);
+const author = Role.make("author");
+const me = Postgres.currentSetting("app.user");
+
+const app = Database.make("app", {
+  notes,
+  author,
+  own: Policy.make("own_notes", notes, {
+    to: [author],
+    using: (t) => eq(t.owner, me),
+    withCheck: (t) => eq(t.owner, me),
+  }),
+});
+```
+
+Policies are `permissive` unless `as: "restrictive"`, and apply to `for: "all"` commands unless narrowed. `Policy.make` throws for a table without `Table.rowLevelSecurity`, where a policy would never apply. Row-level security holds the table's owner to the policies too (`FORCE ROW LEVEL SECURITY`), since the migrator and often the application connect as the owner; `Table.rowLevelSecurity(table, { force: false })` lets the owner bypass them. The migrator alters a policy's roles and conditions in place, and recreates it when its command or kind changes.
+
+Set what the policies read for one transaction, never for the session: a pooled connection keeps a session setting for whichever request borrows it next. `Postgres.withSettings(effect, { "app.user": userId })` runs `effect` in a transaction with the settings `SET LOCAL`, and `Postgres.setConfig` is transaction-scoped unless `{ session: true }`.
+
+## Session settings and locks (Postgres)
+
+`Session` runs session statements on the current connection: `set(name, value, { local })` / `show` / `reset` for configuration parameters (built-in or custom, like the `app.user` a row-level security policy reads), `setRole` / `resetRole`, `lockTable(tables, mode, { nowait })`, and advisory locks (`advisoryXactLock`, `tryAdvisoryXactLock`, `advisoryLock` / `advisoryUnlock`, shared or exclusive, keyed by a number, a pair or a string). A pool may run statements outside a transaction on different connections, so use them inside `db.transaction`:
+
+```ts
+db.transaction(
+  Effect.gen(function* () {
+    yield* Session.set("app.user", userId, { local: true });
+    yield* Session.advisoryXactLock(["invoice", accountId].join(":"));
+    // ...
+  }),
+);
+```
+
+## Statistics, publications and event triggers (Postgres)
+
+`Statistics.make(name, table, keys, { kinds, target })` declares extended statistics over a table's columns or expressions, so the planner estimates filters on several columns well. `Publication.make(name, { tables, publish })` declares a publication for logical replication: `tables` is `"all"` or a list, where `Publication.table(t, { columns, where })` narrows a table to some columns and rows (typed to that table, Postgres 15+). `EventTrigger.make(name, { on, execute, tags, enabled })` runs a function returning `event_trigger` on DDL.
+
+```ts
+const cityZip = Statistics.make("addresses_city_zip", addresses, [addresses.city, addresses.zip], {
+  kinds: ["ndistinct", "dependencies"],
+});
+const orders = Publication.make("orders_pub", {
+  tables: [Publication.table(orderLines, { where: (t) => gt(t.quantity, 0) })],
+  publish: ["insert", "update"],
+});
+```
+
+The migrator changes a statistics target, a publication's tables and actions, and whether an event trigger is enabled in place, and recreates them for anything else.
+
+## Collations
+
+`.collate(name)` sets a column's collation, and `collate(expr, name)` (both dialects) compares or sorts one expression by another: `asc(collate(users.name, "C"))` on Postgres, `"NOCASE"` or `"BINARY"` on SQLite. On Postgres, `Collation.make(name, { provider: "icu", locale, deterministic })` (or `Collation.copy(name, "C")`) declares a collation; columns and expressions that use the object make the migrator create it first. The migrator changes a column's collation in place.
+
+## Composite types
+
+On Postgres, `Composite.make(name, { street: Column.text(), postcode: Column.integer().nullable() })` declares a composite type (`CREATE TYPE ... AS (...)`), and `Column.compositeOf(type)` a column of it, which reads and writes a plain object typed by the fields. `Composite.value(type, v)` passes one as a parameter, for comparisons. The migrator adds and drops fields in place (`ALTER TYPE ... ADD / DROP ATTRIBUTE ... CASCADE`); Postgres refuses to retype a field that a column uses, so that needs a hand-written migration.
+
+`Type.range(name, subtype, { subtypeDiff, canonical, collation })` declares a range type (`CREATE TYPE ... AS RANGE`) over `integer`, `bigint`, `numeric`, `date`, `timestamp`, `timestamptz` or `double precision`. `Column.rangeOf(type)` and `Column.multirangeOf(type)` read and write `Range` values like the built-in ranges, and the `Postgres.range*` operators take them.
+
 ## Array columns
 
 `.array()` makes a Postgres array of any column type; call it again for more dimensions. `arrayContains` (`@>`), `arrayContained` (`<@`) and `arrayOverlaps` (`&&`) compare an array column with another array. SQLite has no arrays and refuses them. `Postgres.array(a, b)` builds one (`ARRAY[a, b]`), `Postgres.at(tags, 1)` reads an element (from 1; NULL past the end) and `Postgres.slice(tags, 2, 3)` a slice. `arrayLength`, `cardinality`, `arrayPosition`, `arrayAppend`, `arrayPrepend`, `arrayCat`, `arrayRemove` and `arrayToString` are typed by the array's element type.
@@ -281,7 +402,17 @@ Index.make("works_search_idx", works, [sql`to_tsvector('english', ${works.title}
 });
 ```
 
-Expression keys are written in parentheses. `using`, `with` and operator classes are Postgres only. Materialized views (`MaterializedView.make`, typed like `View.make`) take indexes too, and are recreated with them when a table they read changes. `MaterializedView.refresh(view, { concurrently })` refreshes one.
+Expression keys are written in parentheses. `Index.key(expr).collate(name)` orders a key by a collation (both dialects). `include: [cols]` adds `INCLUDE` columns, and `nullsNotDistinct: true` lets a unique index hold one NULL (Postgres 15+). `using`, `with`, `include`, `nullsNotDistinct`, operator classes and `NULLS FIRST/LAST` are Postgres only.
+
+Postgres builds an index without blocking writes only with `CREATE INDEX CONCURRENTLY`, which cannot run in the migration's transaction. Declare the index `{ concurrently: true }` and build it first with `Pg.Index.buildConcurrently(index)`. The migration then creates it `IF NOT EXISTS`, which does nothing:
+
+```ts
+const byAuthor = Index.make("posts_author_idx", posts, [posts.authorId], { concurrently: true });
+yield * Pg.Index.buildConcurrently(byAuthor);
+yield * Migrator.apply(app);
+```
+
+Materialized views (`MaterializedView.make`, typed like `View.make`) take indexes too, and are recreated with them when a table they read changes. `MaterializedView.refresh(view, { concurrently })` refreshes one.
 
 ## Constraints
 
@@ -317,6 +448,11 @@ const noteVersions = Table.make(
 - Unnamed constraints get Postgres's names: `<table>_pkey`, `<table>_<columns>_key`, `<table>_<columns>_fkey`. A check needs a name.
 - `Table.primaryKeyColumns(table)` gives the key's columns, composite or not.
 - `nullsNotDistinct` needs Postgres 15 or later; SQLite refuses it.
+- `Constraint.exclude(name?, "gist").on([t.room, "="], [t.during, "&&"]).where(cond)` is a Postgres exclusion constraint: no two rows match on every element.
+- `.deferrable({ initiallyDeferred })` defers a foreign key (both dialects), or a primary key, unique or exclusion constraint (Postgres), to the end of the statement or the commit.
+- `.notValid()` (Postgres, checks and foreign keys) adds the constraint without checking existing rows; drop it later and the migrator runs `VALIDATE CONSTRAINT` instead of recreating it.
+- `.onConflict("replace" | "ignore" | ...)` (SQLite, primary keys and unique constraints) sets what a write that breaks it does.
+- Each of these is a type error on a table of the other dialect, or a portable one.
 
 ## Reactive queries
 
@@ -403,7 +539,38 @@ const audit = Function.trigger(
 );
 ```
 
+Statements from `Query.unbound` render, embed in bodies and serve as subqueries, but can't be run: running one requires `Query.UnboundQuery`, which nothing provides.
+
 The statements: `assign`, `if` / `elsif` / `else`, `case`, `loop`, `while`, `for` (integer range), `forEach(query, (row) => ...)` (rows typed from the selection), `exit` / `continue`, `return`, `perform`, `into` (from a select or `returning`), `raise.<level>` with `errcode` / `detail` / `hint`, nested `block`s with `declare` and `exception` handlers, `rowCount`, `found`, and `raw` as the escape hatch. Queries from `Query.unbound` are statements too; a bare select is `PERFORM`ed. Arguments and variables are written qualified (`"reserve"."item"`, `"_b1"."quantity"`) and bodies start with `#variable_conflict use_column`, so a variable never clashes with a column of the same name. The tables a body uses become dependencies, created first.
+
+`Function.table` declares a set-returning function (`RETURNS TABLE (...)` from columns, or `RETURNS SETOF table`), queried as a typed source: call it with an alias and its arguments. An argument from another table's column makes it a lateral source. A PL/pgSQL body adds rows with `Plpgsql.returnQuery(query)` or `returnNext`. `Function.procedure` declares a procedure, which `Function.call(proc, args)` runs with `CALL`:
+
+```ts
+const postsBy = Function.table(
+  "posts_by",
+  { args: { author: Column.integer() }, returns: { id: Column.integer(), title: Column.text() } },
+  ({ author }) =>
+    Function.sql(
+      q.select({ id: posts.id, title: posts.title }).from(posts).where(eq(posts.authorId, author)),
+    ),
+);
+const p = postsBy("p", { author: 1 });
+db.select({ title: p.title }).from(p); // { title: string }[]
+const mine = postsBy("mine", { author: authors.id });
+db.select({ name: authors.name, title: mine.title }).from(authors).crossJoinLateral(mine);
+
+const bump = Function.procedure("bump_views", { args: { post: Column.integer() } }, ({ post }) =>
+  Plpgsql.block([
+    q
+      .update(posts)
+      .set({ views: sql`${posts.views} + 1`.as(Schema.Number) })
+      .where(eq(posts.id, post)),
+  ]),
+);
+yield * Function.call(bump, { post: 2 });
+```
+
+`Aggregate.make(name, { args, state, step, final, initial })` declares an aggregate, called like a built-in one (with `.filter` and `.over`). `Operator.make(symbol, { left, right, returns, function })` declares an operator, called as `op(left, right)` with typed operands. `Cast.make(source, target, { function, context })` declares a cast, used through `cast(expr, Column...)`.
 
 SQLite triggers take the same kind of typed body: statements from `Query.unbound` over typed `NEW` / `OLD`, a typed `when`, and `Trigger.raise("abort", message, { when })`.
 
@@ -524,7 +691,7 @@ export default defineConfig({
 | `effect-orm verify`                               | Compare the live database's catalogs with the declaration (Postgres).       |
 | `effect-orm plan` / `apply [--allow-destructive]` | Show or run the statements `Migrator.apply` would run, without files.       |
 
-The config is a TypeScript module, so run the command on Node 22.18 or later, which strips types.
+The config is a TypeScript module, so run the command on Node 22.18 or later, which strips types. The command runs on `@effect/platform-node`, an optional peer dependency: install it beside the package to use the command.
 
 ## Alchemy
 
@@ -588,6 +755,10 @@ const db = yield * Postgres(app, hyperdrive.connectionString, { client: { prepar
 | `LibSQL`   | `Turso.Connect(db)`, or any `{ url, authToken }` | `@alchemy.run/sql` + `@effect/sql-libsql`          |
 
 Two caveats of the file-based path. The migration history is Alchemy's table, not `_effect_orm_schema`, so pick one way to migrate each database. And on SQLite the files run without the migrator's `PRAGMA foreign_keys = OFF` wrapper, so a table rebuild of a table that other tables reference can fail; additive changes are fine.
+
+### Integration tests on Postgres
+
+`MigrationFiles.applyFolder(out)` runs every migration in a folder against a fresh database, so a test database is built by the same SQL a deploy runs, custom migrations included. It records nothing: use it only for databases made for the run. `@thomasfosterau/effect-orm-pg/Testing` runs a test in a transaction that always rolls back (`Testing.rolledBack(db)(effect)`, retrying only a failure to connect), and `Testing.attempt(db)(write)` checks a write that should fail inside a savepoint, without aborting the test's transaction. Give the test client a pool of one connection, so every query runs inside the test's transaction.
 
 ## PlanetScale
 
@@ -835,7 +1006,7 @@ Keys, defaults and foreign keys stay in the overrides, where the types see them.
 
 ### From `Model.Class`
 
-`Table.fromModel` does the same for an `effect/schema` `Model.Class`, over its `select` fields, and reads what the variants say about them. A `Model.GeneratedByDb` field needs an override saying how the database fills it, and is then optional on insert. A field whose `insert` variant has a constructor default (`Model.DateTimeInsert`, `Model.UuidV4Insert`) gets that default as the column's `defaultFn`. The same class keeps working with `SqlModel.makeRepository`:
+`Table.fromModel` does the same for an `effect/schema` `Model.Class`, over its `select` fields, and reads what the variants say about them. A `Model.GeneratedByDb` field needs an override saying how the database fills it, and is then optional on insert. A field whose `insert` variant has a constructor default (`Model.DateTimeInsert`, `Model.UuidV4Insert`) gets that default as the column's `defaultEffect`, which runs when the insert runs, with the caller's services (a `TestClock` sets `createdAt`). The same class keeps working with `SqlModel.makeRepository`:
 
 ```ts
 class Article extends Model.Class<Article>("Article")({
@@ -946,6 +1117,16 @@ db.select({ month: Lite.strftime("%Y-%m", events.at), next: Lite.date(events.at,
 // typeOf, unicode, randomblob, changes, totalChanges, lastInsertRowid, version
 ```
 
+## Nested selections and counts
+
+A selection nests: `select({ id: users.id, author: { name: users.name, post: { title: posts.title } } })` returns rows shaped the same way. A nested object is always an object; after an outer join its fields are nullable as they would be at the top level.
+
+`db.count(posts, eq(posts.authorId, 1))` counts rows. `countOf(table, where?)` is the same count as an expression (a scalar subquery), whose condition may read the query around it:
+
+```ts
+db.select({ name: users.name, posts: countOf(posts, eq(posts.authorId, users.id)) }).from(users);
+```
+
 ## Subqueries, raw SQL and row locks
 
 A query is also a subquery. A correlated one names the enclosing query's tables with `correlate`, and can't be run on its own:
@@ -1002,6 +1183,8 @@ db.select()
 ```
 
 On Postgres, `Query.recursive` also takes `search: { first: "depth" | "breadth", by: [...], set: "seq" }` (`SEARCH ... FIRST BY ... SET seq`: sort by `seq` for that order) and `cycle: { by: [...], set: "looped", using: "path" }` (`CYCLE ... SET looped USING path`: stop when a row repeats one on its path). The columns they add are typed: `looped` is a boolean, while `seq` and `path` are Postgres records, there to sort by or pass along.
+
+A subquery belongs to no client: one built from `Query.unbound` or from another client runs on the client that reads it, on the database that has its tables.
 
 `query.as(name, { materialized: true })` renders `AS MATERIALIZED` (compute it once) and `{ materialized: false }` renders `AS NOT MATERIALIZED` (let the planner inline it), on both dialects.
 
@@ -1117,7 +1300,7 @@ db.deleteFrom(comments)
   .where(and(eq(comments.authorId, users.id), eq(users.banned, true)));
 ```
 
-A column with a `defaultFn` must be selected in `insert(...).select(...)`, because the database can't run the function.
+A column with a `defaultFn` or `defaultEffect` must be selected in `insert(...).select(...)`, because the database can't run the function. Both run per row when the insert runs (`yield*`), not when it is built; `defaultEffect(effect)` may be asynchronous and reads the caller's services.
 
 ## Conflict clauses
 
@@ -1167,6 +1350,8 @@ yield *
 
 On Postgres it is one statement read through the driver's `Statement.stream` (`@effect/sql-pg` uses a cursor). The SQLite drivers of `effect/sql` can't stream, so there it reads pages of `pageSize` rows (`stream({ pageSize })`, default 1000) by keyset pagination: each page seeks past the last row by the query's order plus the primary key. That works for a single table with a primary key, ordered by none or only non-null columns of it, without `groupBy`, `having` or `distinct`. Other queries are read whole and then streamed. Pages are separate statements, so outside a transaction they can see writes made meanwhile.
 
+On Postgres, `Cursor.stream(query, { batchSize })` reads a built query through a server-side cursor (`DECLARE` / `FETCH`), so the server holds the result and the client one batch at a time, on PGlite too; run it inside `db.transaction`. `Cursor.open(query, { scroll: true })` gives a scoped cursor with `fetch(direction)` and `move(direction)` (`"next"`, `"last"`, `{ absolute: n }`, `{ backward: n }`...), its rows decoded like the query's.
+
 ## Metadata and generic helpers
 
 `Table.getColumns`, `Table.getName` and `Table.getConfig` (primary key, unique constraints, foreign keys and checks, whether declared on a column or the table) read a table, alias or view; `View.getConfig` gives a view's query and the tables it reads. Clauses that keep a query's shape return the same type, so a helper over `Query.AnySelect` keeps its caller's row type:
@@ -1179,6 +1364,41 @@ const query = page(db.select({ name: users.name }).from(users), 2, 20); // still
 ```
 
 `Query.Row<Q>` is a query's row type, `Query.Sources<Q>` the tables it reads, and `Query.Scope<Q>` what its clauses accept (those tables, plus the markers of its dialect's own syntax).
+
+## Listen and notify (Postgres)
+
+`Channel.json(name, schema)` (or `Channel.text(name)`, or `Channel.make(name, codec)` for any codec to text) declares a channel with a typed payload. `Channel.notify(channel, value)` sends one with `pg_notify`, so inside `db.transaction` it is delivered on commit. `Channel.listen(channel)` is a `Stream` of decoded payloads that holds a listening connection until it ends; it needs `@effect/sql-pg` or `@effect/sql-pglite`, and fails with a `PayloadError` on a payload that does not decode. A payload sent before `LISTEN` has registered is missed; `Channel.subscribe(channel)` is a scoped effect that succeeds once it has, with the stream.
+
+```ts
+const orders = Channel.json("orders", Schema.Struct({ id: Schema.Number }));
+yield *
+  Channel.listen(orders).pipe(
+    Stream.runForEach((order) => Effect.log(order.id)),
+    Effect.forkChild,
+  );
+yield * db.transaction(Channel.notify(orders, { id: 42 }));
+```
+
+## Query plans
+
+`Explain.explain(query, { analyze, buffers, verbose, settings })` (Postgres) runs `EXPLAIN (FORMAT JSON)` on a built query, a fragment or SQL text, and returns a typed plan: `root` and `nodes` (`nodeType`, `relationName`, `indexName`, costs, and actual times and rows after `analyze`), `planningTime`, `executionTime`, and `uses(index)`. `analyze` runs the statement; add `rollback: true` to undo a write. On SQLite, `Explain.queryPlan(query)` reads `EXPLAIN QUERY PLAN` into a tree of steps, with `uses(index)` and `fullScans`.
+
+```ts
+const plan =
+  yield *
+  Explain.explain(db.select().from(posts).where(eq(posts.author, 42)), {
+    analyze: true,
+  });
+plan.uses(postsByAuthor); // true
+```
+
+## Maintenance and pragmas
+
+On Postgres, `Maintenance.vacuum(tables, { full, freeze, analyze, skipLocked, indexCleanup, parallel })`, `Maintenance.analyze(tables)`, `Maintenance.reindex(indexOrTable, { concurrently })` and `Maintenance.cluster(table, index)` run on declared tables and indexes (`VACUUM` and concurrent reindexing outside a transaction). On SQLite, `Pragma` reads and sets typed pragmas: `foreignKeys` / `setForeignKeys`, `journalMode` / `setJournalMode`, `userVersion` / `setUserVersion`, `tableInfo(table)`, `integrityCheck()`, `quickCheck`, `foreignKeyCheck(table)` and `optimize`, plus `vacuum({ into })`, `analyze` and `reindex`.
+
+## Attached databases and json_tree (SQLite)
+
+`Attach.make("archive")` declares an attached database: `archive.table(...)` declares its tables (queried as `"archive"."posts"`), and `archive.attach(file)` / `archive.detach` run `ATTACH` / `DETACH` on the connection. The migrator manages the main database, so migrate an attached file with its own `Database`. `Json.tree(column, alias)` is `json_tree` as a source to join: every node of a document with its `key`, `atom`, `type`, `id`, `parent`, `fullkey` and `path`.
 
 ## Query metrics and hooks
 
@@ -1297,16 +1517,16 @@ yield * Users.delete(ada.id); // sets deletedAt, because of softDelete
 Users.reactiveById(ada.id); // Stream<Option<row>>, re-runs on writes to the row
 ```
 
-It is built on the query builders, so it routes like them (the table's database, replicas for reads) and joins transactions: inside `db.transaction(...)`, or `sql.withTransaction` on the same `SqlClient`, its writes roll back with the rest and its reads go to the primary. Its writes invalidate `Reactivity` row keys (`{ users: [id] }`, after the commit inside a transaction), and `Users.reactiveById(id)` is a `Stream` of the row that re-runs when it changes. `insertVoid` and `updateVoid` skip reading the row back. The table needs exactly one column marked `.primaryKey()`, and `softDelete` takes a nullable timestamp column; anything else is a type error. Concurrent `findById` calls share one `WHERE id IN (...)` query (through `Resolver.findById`; tune with `batchSize`).
+It is built on the query builders, so it routes like them (the table's database, replicas for reads) and joins transactions: inside `db.transaction(...)`, or `sql.withTransaction` on the same `SqlClient`, its writes roll back with the rest and its reads go to the primary. Its writes invalidate `Reactivity` row keys (`{ users: [id] }`, after the commit inside a transaction), and `Users.reactiveById(id)` is a `Stream` of the row that re-runs when it changes. `insertVoid` and `updateVoid` skip reading the row back. The table needs exactly one column marked `.primaryKey()`, and `softDelete` takes a nullable timestamp column; anything else is a type error. Concurrent `findById` calls share one `WHERE id = ANY($1)` query (through `Resolver.findById`; tune with `batchSize`).
 
 ## Layout
 
 ```
-packages/core     @thomasfosterau/effect-orm: dialect-neutral, depends on effect (and @effect/platform-node for the bin)
+packages/core     @thomasfosterau/effect-orm: dialect-neutral, depends on effect (and optionally @effect/platform-node, for the bin)
   src/Column.ts       ColumnBuilder, custom(sqlType, codec) and the portable SQL-standard columns
   src/Table.ts        Table.make / alias, row types, derived Schemas
   src/Expr.ts         typed expressions: eq, and, like, count, sum, sql`...`.as(schema), ...
-  src/Query.ts        select / insert / update / delete builders
+  src/Query.ts        select / insert / update / delete builders, one module per statement in src/internal/query/
   src/View.ts         views typed from a query
   src/TableIndex.ts   indexes (exported as Index)
   src/SchemaObject.ts the schema object protocol, and raw objects
@@ -1315,9 +1535,9 @@ packages/core     @thomasfosterau/effect-orm: dialect-neutral, depends on effect
   src/Repository.ts   Repository.make: CRUD by primary key, transaction-aware
   src/Snapshot.ts     snapshots and diffs
   src/Migration.ts    the migration engine: ordering, dependents, state table
-  src/MigrationFiles.ts migration folders: generate, check, baseline, custom
+  src/MigrationFiles.ts migration folders: generate, check, baseline, custom, applyFolder
   src/Cli.ts          the effect-orm command and defineConfig
-packages/sqlite   @thomasfosterau/effect-orm-sqlite: SQLite columns, triggers, extensions and virtual tables, migrator, driver (@effect/sql-sqlite-node)
+packages/sqlite   @thomasfosterau/effect-orm-sqlite: SQLite columns, triggers, extensions and virtual tables, migrator; the driver (@effect/sql-sqlite-node) in /Client
 packages/pg       @thomasfosterau/effect-orm-pg: Postgres columns, enum/domain types, functions, triggers, roles and grants, migrator
                   (tests run on PGlite; use @effect/sql-pg or any Postgres SqlClient in production)
 packages/alchemy  @thomasfosterau/effect-orm-alchemy: the EffectOrm.Schema resource (migration files) and
@@ -1337,6 +1557,10 @@ packages/integration  one integration suite run against SQLite, PGlite and real 
 - **No relational query API for now.** There is no `findMany({ with })`. Joins go through the builder.
 - **Concurrent migrations.** Postgres migrators take an advisory lock. On SQLite, the write lock serialises migrations, but a second process only reads the state once it gets the lock, so a real version would `BEGIN IMMEDIATE`.
 - **Migrations run on the primary.** With several databases, provide each one's primary, e.g. `Migrator.apply(app).pipe(Effect.provideService(SqlClient.SqlClient, db.app.sql))`.
+
+## Contributing
+
+See [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md); agents also read [AGENTS.md](AGENTS.md).
 
 ## Roadmap
 

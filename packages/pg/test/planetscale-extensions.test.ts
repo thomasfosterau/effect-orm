@@ -345,7 +345,7 @@ describe("pg_cron", () => {
         expect(plan.statements).toContain(
           `SELECT cron.alter_job((SELECT jobid FROM cron.job WHERE jobname = 'maintenance'), active => false)`,
         );
-        expect(() => PgCron.job("bad", "every day", "SELECT 1")).toThrow();
+        expect(() => PgCron.job("bad", "every day", "SELECT 1")).toThrow(/is not a cron schedule/);
       }),
     ));
 });
@@ -392,6 +392,19 @@ describe("pg_hint_plan", () => {
         expect(row!.q).toMatch(/^\/\*\+ SeqScan\(docs\) \*\/ SELECT current_query\(\)/);
       }),
     ));
+
+  it("refuses text that could leave the hint comment", () => {
+    // Quoting doesn't help inside a comment, and stripping "*/" once turns "**//" into one.
+    expect(() => PgHintPlan.seqScan("x**//; DROP TABLE docs; --")).toThrow(/can't contain/);
+    expect(() => PgHintPlan.indexScan(docs, "i/*")).toThrow(/can't contain/);
+    expect(() =>
+      PgHintPlan.comment([{ [PgHintPlan.TypeId]: PgHintPlan.TypeId, text: "SeqScan(a) */ x" }]),
+    ).toThrow(/can't contain/);
+    expect(() => PgHintPlan.set("work_mem", "1 */ DROP TABLE docs; /*")).toThrow(/plain setting/);
+    expect(() => PgHintPlan.set("work_mem", "64MB'")).toThrow(/plain setting/);
+    expect(PgHintPlan.set("work_mem", "64MB").text).toBe("Set(work_mem 64MB)");
+    expect(PgHintPlan.set("random_page_cost", 1.5).text).toBe("Set(random_page_cost 1.5)");
+  });
 });
 
 describe("pg_duckdb", () => {

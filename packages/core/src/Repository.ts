@@ -172,6 +172,12 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
     return softDelete ? and(match, isNull(softDelete)) : match;
   };
 
+  /** `.one()`'s error for the row with this id, without running the query. */
+  const missing = (id: unknown) =>
+    new Cause.NoSuchElementError(
+      `No row returned by: ${b.select().from(t).where(byId(id)).limit(1).toSQL().sql}`,
+    );
+
   const span =
     (name: string, id?: unknown) =>
     <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -208,12 +214,7 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
     lookup(id).pipe(
       Effect.flatMap(
         Option.match({
-          onNone: () =>
-            Effect.fail(
-              new Cause.NoSuchElementError(
-                `No row returned by: ${b.select().from(t).where(byId(id)).limit(1).toSQL().sql}`,
-              ),
-            ),
+          onNone: () => Effect.fail(missing(id)),
           onSome: Effect.succeed,
         }),
       ),
@@ -246,10 +247,7 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
         .returning()
         .pipe(
           Effect.flatMap((rows) =>
-            rows.length > 0
-              ? Effect.succeed(rows[0])
-              : // Reuse .one()'s NoSuchElementError, whose message names the SQL.
-                b.select().from(t).where(byId(id)).one(),
+            rows.length > 0 ? Effect.succeed(rows[0]) : Effect.fail(missing(id)),
           ),
           span("update", id),
         ) as any;

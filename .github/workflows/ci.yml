@@ -4,26 +4,35 @@ on:
   push:
     branches: [trunk]
   pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+  workflow_dispatch:
 
+# A newer push supersedes a branch's run; trunk's runs all finish.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/trunk' }}
+
+permissions: {}
 
 jobs:
   check:
     name: Lint, format and type check
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: voidzero-dev/setup-vp@v1.22.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+      - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
+        with:
+          version-file: pnpm-workspace.yaml
           cache: true
           run-install: |
             - args: ["--frozen-lockfile"]
-      - run: vp check
-      - run: vp run build
-      # A 200-table, 150-view schema must stay within budget.json's instantiations and types.
-      - run: node packages/integration/bench/types/run.ts
+      # vp check, the build, the type budget and the audit (vite.config.ts).
+      - run: vp run ci:check
 
   test:
     # Everything that needs no database server: unit tests, SQLite and PGlite.
@@ -31,18 +40,24 @@ jobs:
     # coverage, instead of once per server version.
     name: Tests (SQLite, PGlite) and coverage
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: voidzero-dev/setup-vp@v1.22.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+      - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
+        with:
+          version-file: pnpm-workspace.yaml
           cache: true
           run-install: |
             - args: ["--frozen-lockfile"]
-      - run: vp test --coverage
+      - run: vp run ci:test
       - name: Coverage summary
         if: ${{ !cancelled() }}
         run: node scripts/coverage-summary.ts >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
           name: coverage
@@ -54,6 +69,9 @@ jobs:
     # integration suites plus roles and grants. Each entry is one server.
     name: Tests (Postgres ${{ matrix.name }})
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -86,14 +104,34 @@ jobs:
       POSTGRES_URL: postgres://postgres:postgres@localhost:5432/effect_orm
       REQUIRE_POSTGIS: ${{ matrix.require-postgis }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: voidzero-dev/setup-vp@v1.22.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+      - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
+        with:
+          version-file: pnpm-workspace.yaml
           cache: true
           run-install: |
             - args: ["--frozen-lockfile"]
-      - run: >-
-          vp test run
-          packages/integration/test/postgres.test.ts
-          packages/planetscale/test/roles-postgres.test.ts
-          ${{ matrix.filter }}
+      - run: vp run ci:postgres ${{ matrix.filter }}
+
+  # The one check rulesets require: it fails when any job it needs failed or
+  # was cancelled, so adding a job never means editing a ruleset.
+  ci:
+    name: ci
+    if: ${{ always() }}
+    needs: [check, test, postgres]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require every job to pass
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          for result in $RESULTS; do
+            if [ "$result" != success ] && [ "$result" != skipped ]; then
+              echo "A required job ended with: $result"
+              exit 1
+            fi
+          done

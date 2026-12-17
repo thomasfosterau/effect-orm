@@ -55,7 +55,7 @@ export const config = (
   const replicas: ReadonlyArray<Credentials.Target> =
     options.replicas === true
       ? ["replica"]
-      : Array.isArray(options.replicas)
+      : typeof options.replicas === "object"
         ? options.replicas.map((replica) => ({ replica }))
         : [];
   return {

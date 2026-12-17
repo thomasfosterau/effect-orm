@@ -1,5 +1,58 @@
 # @thomasfosterau/effect-orm
 
+## 0.4.0
+
+### Minor Changes
+
+- afcef6f: JSON read back from the database is decoded with Schema, so a malformed or unexpected payload fails with a typed error instead of a defect or a wrongly typed value. `Migrator.history` fails with `StateError` on a bad state row. `Wal2json.changes` and `peek` decode each change and fail with `Wal2json.ChangeDecodeError`, naming the change; the change types are now schemas. `Explain.fromJson` returns an `Effect` that fails with a `SchemaError`, and `Explain.explain` and `Hypopg.explain` can fail with one. Geopoly polygons and composite `json`/`jsonb` fields fail to decode rather than throwing.
+- d80cde0: Application-side defaults run when an insert runs, not when it is compiled.
+
+  - `Column.defaultEffect(effect)` is a default given as an effect: it runs per inserted row in the fiber that runs the insert, so it may be asynchronous and reads the caller's services (`Clock`, `Random`, ...).
+  - `Table.fromModel` passes a field's constructor default (`Model.DateTimeInsert`, `Model.UuidV4Insert`, ...) through as the column's `defaultEffect` instead of running it with `Effect.runSync`. Asynchronous constructor defaults no longer die, and a `TestClock` or custom `Clock` sets `createdAt`.
+  - `defaultFn` now runs when the statement runs (`yield*`, `toFragment`, `db.batch`), once per run, rather than while it is rendered. `toSQL()` previews and function bodies still run `defaultFn`s, and leave `defaultEffect` columns out.
+  - Breaking for code that reads the internal batch protocol: `[BatchStepId]()` returns an `Effect` of the step.
+
+- da7d9e5: Statements from `Query.unbound` (and view definitions) are no longer typed as runnable: running one requires `Query.UnboundQuery`, which nothing provides. They still render with `toSQL(dialect)`, embed in function and trigger bodies, and serve as subqueries. `SelectQuery`, `CompoundQuery`, `InsertQuery`, `UpdateQuery`, `DeleteQuery` and `ReturningQuery` take a new trailing type parameter for this.
+
+  A subquery (`.as(alias)`, `Query.recursive`, a data-modifying CTE) now records the tables it reads instead of the client that built it, so a query over it runs on the calling client, on the database that has those tables. Before, it ran on the client the subquery was built from, and one built from `Query.unbound` failed at run time.
+
+- 4ef617a: The package roots now load on Cloudflare Workers (D1, Hyperdrive) without `nodejs_compat`.
+
+  - **Breaking:** `@thomasfosterau/effect-orm-sqlite` no longer exports `layer`, `SqliteClient` or `Config` from its root. Import them from `@thomasfosterau/effect-orm-sqlite/Client`. `@effect/sql-sqlite-node` is now an optional peer dependency: install it to use `/Client`.
+  - **Breaking:** `MigrationFiles.sha256` hashes with Web Crypto and returns an `Effect<string>`, so `MigrationFiles` (and the pg root, through `DrizzleKit`) no longer imports `node:crypto`.
+  - `SqliteVec` no longer imports `node:module`; `SqliteVec.loadablePath` finds the `sqlite-vec` package through `process.getBuiltinModule` when it is called.
+  - `@effect/platform-node` is now an optional peer dependency of `@thomasfosterau/effect-orm`, needed only by the `effect-orm` command.
+
+### Patch Changes
+
+- 869635f: Add `Client.AnyDatabaseClient`, the client type for a library that queries an application's tables without knowing its declaration: every database client is assignable to it, and its builders accept any table.
+- 9d98b0b: Add `Channel.subscribe`, which succeeds once `LISTEN` has registered, so a notification sent after it is never missed. Migration history and step rows take their `applied_at` from Effect's `Clock` instead of `Date.now()`.
+- 4a03246: Add `inTransaction` to database clients: whether the current fiber is already inside a transaction on that database, so code that may run inside a caller's transaction (a library's store, for example) can pass transaction options only when it opens the outermost one.
+- aea499a: Fix three rendering bugs found by new property tests. A `-0` literal now keeps its sign (`-0.0`). SQLite JSON paths escape a backslash in a quoted key, which SQLite read as an escape. A JSON path with a key SQLite can't address (one holding `"`) fails only when compiled for SQLite, so the same expression works on Postgres.
+- 861cbad: Split the query builders into one module per statement under `internal/query/`. `Query` exports the same names and types as before; only the declaration files they come from have moved.
+
+## 0.3.0
+
+### Minor Changes
+
+- fc5d19f: Comments: `comment(object, text)` on tables, views and every other schema object, and `.comment(text)` on columns. The Postgres migrator writes `COMMENT ON` after creating an object and changes or clears it in place; SQLite keeps no comments and leaves them out.
+- ea3ce6b: Constraint options: `Constraint.exclude(...).on([expr, op], ...).where(...)` (Postgres `EXCLUDE`), `.deferrable({ initiallyDeferred })`, `.notValid()` with the migrator running `VALIDATE CONSTRAINT` once it is dropped, and SQLite's `.onConflict(resolution)` on primary keys and unique constraints. Dialect-only options are type errors on other tables.
+- 25021d3: Index options: `Index.key(expr).collate(name)`, `include: [cols]` (`INCLUDE`), `nullsNotDistinct`, and `concurrently: true` with `Pg.Index.buildConcurrently(index)`, which builds the index with `CREATE INDEX CONCURRENTLY` ahead of the migration (the migration then creates it `IF NOT EXISTS`). `NULLS FIRST/LAST` in an index key is now refused on SQLite, which has no such syntax there.
+- 05c7c19: Nested selections: `select({ author: { id: users.id, name: users.name } })` nests rows to any depth (fields keep their own nullability on outer joins). `db.count(table, where?)` and `countOf(table, where?)`, a count usable as a (correlated) expression.
+- 01dcd9e: Postgres sequences and identity columns: `Pg.Sequence.make` (and `PgSchema.sequence`), migrated in place; `Sequence.nextvalDefault(seq)` for column defaults, and `defaultSql(sql, { dependsOn })` for any default that needs a schema object; `Postgres.nextval`, `currval`, `setval` and `lastval`; `.identity({ always, start, increment, ... })` for `GENERATED ALWAYS | BY DEFAULT AS IDENTITY`, which the migrator adds, drops and alters in place (it used to refuse identity changes). Drizzle Kit comparisons now tell `ALWAYS` from `BY DEFAULT`.
+- 01dcd9e: `MigrationFiles.applyFolder(out)` runs a migration folder against a fresh database, for test databases. effect-orm-pg's new `Testing` module runs a test in a transaction that always rolls back (`rolledBack`, retrying connect failures), checks a failing write inside a savepoint (`attempt`), and tells a connect failure from a test's own error (`isRetryableConnectFailure`).
+- 01dcd9e: Collations: `.collate(name)` on columns (both dialects, changed in place on Postgres), a flat `collate(expr, name)` for `COLLATE` in expressions, and `Pg.Collation.make` / `Collation.copy` (and `PgSchema.collation`) for `CREATE COLLATION`.
+
+### Patch Changes
+
+- 030f576: Inlined number literals (column defaults, view and function bodies) render `NaN`, `Infinity` and `-Infinity` as `'NaN'::float8`, `'Infinity'::float8` and `'-Infinity'::float8` on Postgres, and the infinities as `9e999` and `-9e999` on SQLite, instead of bare identifiers the database rejects. SQLite has no NaN literal, so inlining NaN there throws.
+- 8d92338: The portable `Column.timestamp()` decodes epoch milliseconds, `bigint`s and ISO text without first trying to read a `Date`, about four times faster on SQLite, and `Column.boolean()` reads `0`/`1` and `0n`/`1n` in one step. Both encode as before.
+- 030f576: On Postgres, `update(...).from(...)` and `deleteFrom(...).using(...)` qualify the columns in `returning()` with their table, as they already do in SET and WHERE. A column name shared with a FROM or USING table (usually `id`) no longer fails with `column reference "id" is ambiguous`.
+- bcbc21e: `Repository.update` of a missing row fails with `NoSuchElementError` straight away, without a second `SELECT`. It could return a row inserted between the two statements as if it had been updated.
+- bcbc21e: Batched lookups (`Resolver`, `Repository.findById`, `Relation` loads) bind their keys as one parameter when they are strings or integers: `key = ANY($1)` on Postgres and `key IN (SELECT value FROM json_each(?))` on SQLite, so every batch is the same statement whatever its size. Other keys are listed in `IN (...)` chunks of at most 100 parameters, so batches of more than 100 keys no longer fail on D1. `through` relations fetch their linked rows the same way.
+- 8d92338: Queries reuse their row decoder: a query built again for each run, with the same selection and outer joins, gets the plan and compiled decoder of the last one instead of compiling a new one, and `Table.selectSchema` returns one schema per table.
+- 86b282c: Refuse text that could forge or escape SQL structure. Names, inlined literals and raw text (JSON path keys among them) containing a NUL character now throw when compiled, since compiled SQL marks its parameter slots with NUL. `PgHintPlan` throws on hint text containing `/*` or `*/` instead of stripping `*/` once (which `**//` survived), and `PgHintPlan.set` accepts only plain values (`64MB`, `off`, `0.5`), now written unquoted.
+
 ## 0.2.0
 
 ### Minor Changes

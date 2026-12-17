@@ -93,7 +93,9 @@ describe("insert", () => {
       }),
     );
     expect(Exit.isFailure(exit)).toBe(true);
-    if (Exit.isFailure(exit)) expect(String(exit.cause)).toMatch(/SqlError|UniqueViolation|UNIQUE/);
+    expect(Exit.isFailure(exit) ? String(exit.cause) : "").toMatch(
+      /SqlError|UniqueViolation|UNIQUE/,
+    );
   });
 
   it("fails with an EncodeError when a value violates the column schema", async () => {
@@ -375,5 +377,12 @@ describe("toSQL", () => {
         "reviewer_id" INTEGER REFERENCES "users"("id")
       )"
     `);
+  });
+});
+
+describe("literals", () => {
+  it("renders the infinities as overflowing reals and refuses NaN", () => {
+    expect([Infinity, -Infinity].map(Dialect.sqlite.literal)).toEqual(["9e999", "-9e999"]);
+    expect(() => Dialect.sqlite.literal(NaN)).toThrow(/NaN/);
   });
 });

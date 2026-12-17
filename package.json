@@ -6,9 +6,10 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
+    "prepare": "vp config",
     "build": "tsc -b tsconfig.build.json",
-    "ready": "vp check && vp test",
     "changeset": "changeset",
+    "version-packages": "changeset version && vp fmt --write .changeset packages",
     "release": "bash scripts/release.sh"
   },
   "devDependencies": {
