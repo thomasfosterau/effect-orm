@@ -29,8 +29,8 @@ const app = Database.make("app", {
  * Run `effect` against a fake PlanetScale whose branches are all one PGlite
  * database, and whose roles are created there as login roles.
  */
-const run = <A, E>(
-  effect: (fake: ReturnType<typeof Fake.make>) => Effect.Effect<A, E, any>,
+const run = <A, E, R>(
+  effect: (fake: ReturnType<typeof Fake.make>) => Effect.Effect<A, E, R>,
   options: Fake.FakeOptions = {},
 ) =>
   Effect.gen(function* () {
@@ -42,7 +42,7 @@ const run = <A, E>(
     return yield* effect(fake).pipe(
       Effect.provide(fake.layer()),
       Effect.provideService(Connector.Connector, () => Effect.succeed(sql)),
-    ) as Effect.Effect<A, E>;
+    );
   }).pipe(Effect.provide(PgliteClient.layer({})));
 
 const isMember = (role: string, group: string) =>

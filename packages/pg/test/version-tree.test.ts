@@ -44,8 +44,8 @@ const views = VersionTree.views(tree, tables, {
 
 const app = Database.make("app", catalogue, VersionTree.group(tables, views));
 
-const run = <A, E>(effect: Effect.Effect<A, E, any>) =>
-  effect.pipe(Effect.provide(PgliteClient.layer())) as Effect.Effect<A, E>;
+const run = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(Effect.provide(PgliteClient.layer()));
 
 const id = "6d4a8a5c-0b0e-4f5a-9b67-1f6f0f0c1d2e";
 const other = "7e5b9b6d-1c1f-4a6b-8c78-2a7a1a1d2e3f";

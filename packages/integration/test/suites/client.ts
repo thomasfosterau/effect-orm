@@ -38,7 +38,7 @@ export const client = (h: Harness) => {
   ) => register(h, name, () => Effect.scoped(f).pipe(Effect.provide(Reactivity.layer)), bugs);
 
   /** A fresh database, migrated to `database`. */
-  const open = (database: Database.AnyDatabase) =>
+  const open = <D extends Database.AnyDatabase>(database: D) =>
     Effect.gen(function* () {
       const sql = yield* h.connect;
       yield* h.migrator.apply(database).pipe(Effect.provideService(SqlClient.SqlClient, sql));
@@ -282,7 +282,7 @@ export const client = (h: Harness) => {
 
   describe("Client.Service", () => {
     class Db extends Client.Service<Db>()("test/Db", [s.app, analytics]) {}
-    const primaryOf = (database: Database.AnyDatabase) =>
+    const primaryOf = <D extends Database.AnyDatabase>(database: D) =>
       Layer.effect(SqlClient.SqlClient, open(database));
     const countUsers = Effect.gen(function* () {
       const db = yield* Db;

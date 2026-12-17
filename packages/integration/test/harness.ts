@@ -85,12 +85,11 @@ export interface Harness {
   readonly migrator: Migrator;
   /** False when the database is not available here (e.g. no `POSTGRES_URL`). */
   readonly available: boolean;
-  /** Open a fresh, empty database. Closed (and cleaned up) with the scope. */
-  readonly connect: Effect.Effect<
-    SqlClient.SqlClient,
-    unknown,
-    Scope.Scope | Reactivity.Reactivity
-  >;
+  /**
+   * Open a fresh, empty database. Closed (and cleaned up) with the scope. A
+   * database that fails to open is a broken test environment, so it dies.
+   */
+  readonly connect: Effect.Effect<SqlClient.SqlClient, never, Scope.Scope | Reactivity.Reactivity>;
 }
 
 // ---------------------------------------------------------------------------
@@ -112,7 +111,7 @@ export const sqlite: Harness = {
   },
   migrator: Sqlite.Migrator,
   available: true,
-  connect: SqliteClient.make({ filename: ":memory:" }),
+  connect: SqliteClient.make({ filename: ":memory:" }).pipe(Effect.orDie),
 };
 
 /**
@@ -183,7 +182,7 @@ export const pglite: Harness = {
         ),
     );
     return yield* PgliteClient.make({ liveClient });
-  }),
+  }).pipe(Effect.orDie),
 };
 
 export const postgresUrl = process.env.POSTGRES_URL;
@@ -207,7 +206,7 @@ export const postgres: Harness = {
       // public last, for extension types (pgvector) installed there.
       startupParameters: { search_path: `${schema}, public` },
     });
-  }),
+  }).pipe(Effect.orDie),
 };
 
 export const harnesses: ReadonlyArray<Harness> = [sqlite, sqliteSafeIntegers, pglite, postgres];
@@ -217,7 +216,7 @@ export const harnesses: ReadonlyArray<Harness> = [sqlite, sqliteSafeIntegers, pg
 // ---------------------------------------------------------------------------
 
 /** A layer with a fresh database from `h`. */
-export const layer = (h: Harness): Layer.Layer<SqlClient.SqlClient, unknown> =>
+export const layer = (h: Harness): Layer.Layer<SqlClient.SqlClient> =>
   Layer.effect(SqlClient.SqlClient, h.connect).pipe(Layer.provide(Reactivity.layer));
 
 /** `effect` with `SqlClient.SafeIntegers` set as `h` asks. */

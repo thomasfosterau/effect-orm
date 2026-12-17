@@ -17,9 +17,9 @@ export const postgresChannels = (h: Harness) => {
   const Order = Schema.Struct({ id: Schema.Finite, total: Schema.Finite });
 
   // Listen, give LISTEN time to register, then send.
-  const exchange = <A, E, R, R2>(
+  const exchange = <A, E, R, E2, R2>(
     listener: Effect.Effect<A, E, R>,
-    send: Effect.Effect<unknown, unknown, R2>,
+    send: Effect.Effect<unknown, E2, R2>,
   ) =>
     Effect.gen(function* () {
       const fiber = yield* Effect.forkChild(listener);

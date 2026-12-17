@@ -1,5 +1,6 @@
 import { Database, Dialect, Snapshot } from "@thomasfosterau/effect-orm";
 import * as Output from "alchemy/Output";
+import * as State from "alchemy/State";
 import * as Effect from "effect/Effect";
 import * as path from "node:path";
 import { it } from "@effect/vitest";
@@ -11,7 +12,8 @@ import * as fixtures from "./fixtures/databases.ts";
 const fixture = (file: string) =>
   path.relative(process.cwd(), path.join(import.meta.dirname, "fixtures", file));
 
-const evaluate = <A>(value: Output.Output<A> | A) => Output.evaluate(value, {}) as Effect.Effect<A>;
+const evaluate = <A>(value: Output.Output<A> | A) =>
+  Output.evaluate(value, {}).pipe(Effect.provide(State.inMemoryState()));
 
 describe("loadDatabase", () => {
   it.live("loads a named export of a module path", () =>

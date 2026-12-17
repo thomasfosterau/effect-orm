@@ -69,7 +69,7 @@ export const repository = (h: Harness) => {
     f: Effect.Effect<A, E, Scope.Scope | Reactivity.Reactivity>,
   ) => register(h, name, () => Effect.scoped(f).pipe(Effect.provide(Reactivity.layer)));
 
-  const open = (database: Database.AnyDatabase) =>
+  const open = <D extends Database.AnyDatabase>(database: D) =>
     Effect.gen(function* () {
       const sql = yield* h.connect;
       yield* h.migrator.apply(database).pipe(Effect.provideService(SqlClient.SqlClient, sql));

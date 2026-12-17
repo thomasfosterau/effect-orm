@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
@@ -106,21 +107,37 @@ const options = (
   ...(allowDestructive === undefined ? {} : { allowDestructive }),
 });
 
-/** Run with a fresh temporary migrations folder. */
-const run = <A, E, R>(
+const tempDir = Effect.flatMap(FileSystem.FileSystem, (fs) =>
+  fs.makeTempDirectoryScoped({ prefix: "effect-orm-alchemy-" }),
+);
+
+type Run<A, E, R> = Effect.Effect<
+  A,
+  E | Effect.Error<typeof tempDir>,
+  Exclude<R, FileSystem.FileSystem | Path.Path | Scope.Scope>
+>;
+
+/** Run with a fresh temporary migrations folder; `layer` provides what the test needs besides the file system. */
+function run<A, E, R>(f: (out: string) => Effect.Effect<A, E, R>): Run<A, E, R>;
+function run<A, E, R, ROut, LE>(
   f: (out: string) => Effect.Effect<A, E, R>,
-  /** Provides `R`, besides the file system. */
-  layer?: Layer.Layer<any, any>,
-) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
+  layer: Layer.Layer<ROut, LE>,
+): Run<A, E | LE, Exclude<R, ROut>>;
+function run<A, E, R, ROut, LE>(
+  f: (out: string) => Effect.Effect<A, E, R>,
+  layer?: Layer.Layer<ROut, LE>,
+) {
+  return Effect.gen(function* () {
     const path = yield* Path.Path;
-    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "effect-orm-alchemy-" });
+    const dir = yield* tempDir;
     return yield* f(path.join(dir, "migrations"));
   }).pipe(
     Effect.scoped,
-    Effect.provide(layer ? Layer.merge(NodeServices.layer, layer) : NodeServices.layer),
-  ) as Effect.Effect<A, E>;
+    Effect.provide(
+      layer === undefined ? NodeServices.layer : Layer.merge(NodeServices.layer, layer),
+    ),
+  );
+}
 
 const readFile = (file: string) =>
   Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(file));
