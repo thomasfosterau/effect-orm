@@ -39,4 +39,4 @@ catalog:
   "@effect/sql-libsql": ^4.2.1
   "@effect/sql-pg": ^4.2.1
   alchemy: 2.0.0-beta.88
-  workerd: ^1.20261117.1
+  workerd: ^1.20261214.1
