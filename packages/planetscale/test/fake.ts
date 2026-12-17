@@ -5,6 +5,8 @@
  */
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as MutableHashMap from "effect/MutableHashMap";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
@@ -22,8 +24,14 @@ export interface Call {
 
 export interface Fake {
   readonly calls: Array<Call>;
-  readonly branches: Map<string, { id: string; name: string; polls: number }>;
-  readonly roles: Map<string, { id: string; name: string; inherited: ReadonlyArray<string> }>;
+  readonly branches: MutableHashMap.MutableHashMap<
+    string,
+    { id: string; name: string; polls: number }
+  >;
+  readonly roles: MutableHashMap.MutableHashMap<
+    string,
+    { id: string; name: string; inherited: ReadonlyArray<string> }
+  >;
   /** Respond to a request before the fake does, e.g. to fail it. */
   override?: (call: Call) => readonly [number, unknown] | undefined;
 }
@@ -49,7 +57,11 @@ export interface FakeOptions {
 }
 
 export const make = (options: FakeOptions = {}) => {
-  const fake: Fake = { calls: [], branches: new Map(), roles: new Map() };
+  const fake: Fake = {
+    calls: [],
+    branches: MutableHashMap.empty(),
+    roles: MutableHashMap.empty(),
+  };
   let nextRole = 1;
   const handle = Effect.fnUntraced(function* (
     call: Call,
@@ -64,18 +76,20 @@ export const make = (options: FakeOptions = {}) => {
     const isRoles = call.path.includes("/roles");
     if (!isRoles && branch === undefined && call.method === "POST") {
       const { name } = yield* decode(BranchBody, call.body);
-      if (fake.branches.has(name)) return [409, { code: "conflict", message: "Name taken" }];
-      const created = { id: `b${fake.branches.size + 1}`, name, polls: 0 };
-      fake.branches.set(name, created);
+      if (MutableHashMap.has(fake.branches, name))
+        return [409, { code: "conflict", message: "Name taken" }];
+      const created = { id: `b${MutableHashMap.size(fake.branches) + 1}`, name, polls: 0 };
+      MutableHashMap.set(fake.branches, name, created);
       return [201, { id: created.id, name, ready: false, production: false }];
     }
     if (!isRoles && branch !== undefined) {
-      const b = fake.branches.get(branch);
-      if (!b) return [404, { code: "not_found", message: "Not Found" }];
+      const found = MutableHashMap.get(fake.branches, branch);
+      if (Option.isNone(found)) return [404, { code: "not_found", message: "Not Found" }];
       if (call.method === "DELETE") {
-        fake.branches.delete(branch);
+        MutableHashMap.remove(fake.branches, branch);
         return [204, undefined];
       }
+      const b = found.value;
       b.polls++;
       return [200, { id: b.id, name: b.name, ready: b.polls > (options.pollsUntilReady ?? 0) }];
     }
@@ -84,7 +98,7 @@ export const make = (options: FakeOptions = {}) => {
       const name = body.name ?? `pscale_api_${nextRole}`;
       const id = `r${nextRole++}`;
       if (options.onRole) yield* options.onRole(name);
-      fake.roles.set(id, { id, name, inherited: body.inherited_roles });
+      MutableHashMap.set(fake.roles, id, { id, name, inherited: body.inherited_roles });
       return [
         200,
         {
@@ -101,7 +115,9 @@ export const make = (options: FakeOptions = {}) => {
       ];
     }
     if (isRoles && call.method === "DELETE" && roleId !== undefined) {
-      if (!fake.roles.delete(roleId)) return [404, { code: "not_found", message: "Not Found" }];
+      if (!MutableHashMap.has(fake.roles, roleId))
+        return [404, { code: "not_found", message: "Not Found" }];
+      MutableHashMap.remove(fake.roles, roleId);
       return [204, undefined];
     }
     return [405, { code: "method_not_allowed", message: call.method }];

@@ -1,6 +1,8 @@
 import * as Arr from "effect/Array";
 import { plain } from "./plain.ts";
 import * as Effect from "effect/Effect";
+import * as MutableHashMap from "effect/MutableHashMap";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
@@ -57,7 +59,9 @@ describe("PlanetScale API", () => {
         return yield* Api.waitForBranch("app", "dev", { interval: "1 millis" });
       }).pipe(Effect.provide(layer()));
       expect(branch.ready).toBe(true);
-      expect(fake.branches.get("dev")?.polls).toBe(3);
+      expect(Option.map(MutableHashMap.get(fake.branches, "dev"), (b) => b.polls)).toEqual(
+        Option.some(3),
+      );
     }),
   );
 
@@ -93,7 +97,7 @@ describe("PlanetScale API", () => {
         path: "/v1/organizations/acme/databases/app/branches/main/roles/r1",
         query: { successor: "postgres" },
       });
-      expect(fake.roles.size).toBe(0);
+      expect(MutableHashMap.size(fake.roles)).toBe(0);
     }),
   );
 

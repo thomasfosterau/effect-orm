@@ -143,9 +143,9 @@ export const windows = (h: Harness) => {
         ]);
         expect(rows.map((r) => Option.getOrNull(r.twoBack))).toEqual([null, null, 100, 10, 0]);
         expect(rows.map((r) => r.next)).toEqual([10, 0, 50, 30, -1]);
-        expect(new Set(rows.map((r) => r.first))).toEqual(new Set(["Effect"]));
-        expect(new Set(rows.map((r) => Option.getOrNull(r.last)))).toEqual(new Set(["SQL"]));
-        expect(new Set(rows.map((r) => Option.getOrNull(r.second)))).toEqual(new Set(["Drizzle"]));
+        expect(Arr.dedupe(rows.map((r) => r.first))).toEqual(["Effect"]);
+        expect(Arr.dedupe(rows.map((r) => r.last))).toEqual([Option.some("SQL")]);
+        expect(Arr.dedupe(rows.map((r) => r.second))).toEqual([Option.some("Drizzle")]);
       }),
     );
 

@@ -6,6 +6,8 @@
  * template per set of extensions, and every `layer()` gets its own clone,
  * so tests stay as isolated as with `PgliteClient.layer()`.
  */
+import * as Option from "effect/Option";
+import * as MutableHashMap from "effect/MutableHashMap";
 import { PgliteClient } from "@effect/sql-pglite";
 import { PGlite, type Extensions } from "@electric-sql/pglite";
 import * as Effect from "effect/Effect";
@@ -13,16 +15,15 @@ import * as R from "effect/Record";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 
-const templates = new Map<string, Promise<PGlite>>();
+const templates = MutableHashMap.empty<string, Promise<PGlite>>();
 
 const template = (extensions: Extensions) => {
   const key = Arr.sort(R.keys(extensions), Order.String).join(",");
-  let instance = templates.get(key);
-  if (instance === undefined) {
-    instance = PGlite.create({ extensions });
-    templates.set(key, instance);
-  }
-  return instance;
+  return Option.getOrElse(MutableHashMap.get(templates, key), () => {
+    const instance = PGlite.create({ extensions });
+    MutableHashMap.set(templates, key, instance);
+    return instance;
+  });
 };
 
 /** Like `PgliteClient.layer({ extensions })`, from a clone of a template. */

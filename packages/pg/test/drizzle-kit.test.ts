@@ -1,3 +1,4 @@
+import * as Order from "effect/Order";
 import * as Arr from "effect/Array";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
@@ -152,8 +153,10 @@ describe("DrizzleKit.reconstruct", () => {
   it("replays deltas over the base, merging both parents of a merge", () => {
     const state = DrizzleKit.reconstruct(files);
     expect(state.id).toBe("d");
-    const columns = state.rows.filter((r) => r.entityType === "columns").map((r) => r.name);
-    expect(new Set(columns)).toEqual(new Set(["active", "handle", "id", "name"]));
+    const columns = state.rows.flatMap((r) =>
+      r.entityType === "columns" && typeof r.name === "string" ? [r.name] : [],
+    );
+    expect(Arr.sort(columns, Order.String)).toEqual(["active", "handle", "id", "name"]);
     expect(state.rows.some((r) => r.name === "users_name_idx")).toBe(true);
   });
 

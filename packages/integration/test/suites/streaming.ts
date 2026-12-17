@@ -63,7 +63,6 @@ export const streaming = (h: Harness) => {
             Order.Number,
           ),
         ).toEqual([1, 2, 3, 4, 5]);
-        expect(new Set(rows.map((r) => r.id)).size).toBe(5);
       }),
     );
 

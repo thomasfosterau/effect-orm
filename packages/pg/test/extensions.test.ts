@@ -1,3 +1,4 @@
+import * as Arr from "effect/Array";
 import { citext } from "@electric-sql/pglite/contrib/citext";
 import { cube } from "@electric-sql/pglite/contrib/cube";
 import { earthdistance } from "@electric-sql/pglite/contrib/earthdistance";
@@ -36,7 +37,7 @@ describe("Extensions", () => {
 
   it("cover every extension once", () => {
     const names = R.values(Extensions).map((extension) => extension.name);
-    expect(new Set(names).size).toBe(names.length);
+    expect(Arr.dedupe(names)).toEqual(names);
     expect(names).toEqual(expect.arrayContaining(["pg_trgm", "plpgsql", "postgres_fdw"]));
     expectTypeOf(Extensions.hstorePlpython3u).toEqualTypeOf<
       Extension.Extension<"hstore_plpython3u", "hstore" | "plpython3u">

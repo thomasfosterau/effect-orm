@@ -1,3 +1,5 @@
+import * as Option from "effect/Option";
+import * as MutableHashMap from "effect/MutableHashMap";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -31,7 +33,7 @@ const cluster = (enabled: ReadonlyArray<string>, polls = 1) => {
   const { fake, layer, log } = Fake.make();
   const state = {
     enabled: [...enabled],
-    changes: new Map<string, { polls: number; extensions: Array<string> }>(),
+    changes: MutableHashMap.empty<string, { polls: number; extensions: Array<string> }>(),
   };
   const enableable = [
     "pg_cron",
@@ -60,8 +62,8 @@ const cluster = (enabled: ReadonlyArray<string>, polls = 1) => {
       ];
     }
     if (call.method === "PATCH" && call.path === `${base}/changes`) {
-      const id = `c${state.changes.size + 1}`;
-      state.changes.set(id, {
+      const id = `c${MutableHashMap.size(state.changes) + 1}`;
+      MutableHashMap.set(state.changes, id, {
         polls: 0,
         extensions: [...Schema.decodeUnknownSync(ExtensionsBody)(call.body).extensions],
       });
@@ -69,8 +71,9 @@ const cluster = (enabled: ReadonlyArray<string>, polls = 1) => {
     }
     const m = call.path.match(/\/changes\/([^/]+)$/);
     if (call.method === "GET" && m) {
-      const change = state.changes.get(Arr.getUnsafe(m, 1));
-      if (change === undefined) return [404, { code: "not_found", message: "No such change" }];
+      const found = MutableHashMap.get(state.changes, Arr.getUnsafe(m, 1));
+      if (Option.isNone(found)) return [404, { code: "not_found", message: "No such change" }];
+      const change = found.value;
       change.polls++;
       if (change.polls > polls) state.enabled = change.extensions;
       return [200, { id: m[1], state: change.polls > polls ? "completed" : "resizing" }];
@@ -85,7 +88,7 @@ const ExtensionsBody = Schema.Struct({ extensions: Schema.Array(Schema.String) }
 
 describe("ClusterExtensions", () => {
   it("has a typed extension value for every extension PlanetScale offers", () => {
-    const typed = new Set<string>([
+    const typed: ReadonlyArray<string> = [
       ...R.values(Extensions).map((e) => e.name),
       ...[
         Postgis,
@@ -101,9 +104,9 @@ describe("ClusterExtensions", () => {
         Timescaledb,
         Tin,
       ].map((m) => m.extension.name),
-    ]);
+    ];
     const missing = R.toEntries(ClusterExtensions.catalog)
-      .filter(([name, entry]) => !("clusterOnly" in entry) && !typed.has(name))
+      .filter(([name, entry]) => !("clusterOnly" in entry) && !Arr.contains(typed, name))
       .map(([name]) => name);
     expect(missing).toEqual([]);
   });

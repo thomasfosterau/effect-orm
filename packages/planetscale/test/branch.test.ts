@@ -1,6 +1,7 @@
 import * as Arr from "effect/Array";
 import { PgliteClient } from "@effect/sql-pglite";
 import * as Effect from "effect/Effect";
+import * as MutableHashMap from "effect/MutableHashMap";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
@@ -96,7 +97,10 @@ describe("Credentials", () => {
         expect(yield* isMember("api", "app_reader")).toBe(true);
         expect(yield* isMember("api", "app_writer")).toBe(false);
         // The login role itself has none of PlanetScale's built-in roles.
-        expect([...fake.roles.values()].find((r) => r.name === "api")?.inherited).toEqual([]);
+        expect(
+          Arr.fromIterable(MutableHashMap.values(fake.roles)).find((r) => r.name === "api")
+            ?.inherited,
+        ).toEqual([]);
         // Each admin connection is short-lived and inherits `postgres`, and is deleted after.
         const admins = fake.calls
           .filter((c) => c.method === "POST")
@@ -116,7 +120,7 @@ describe("Credentials", () => {
           Credentials.create({ database: "app" }, { name: "api", roles: ["not_declared"] }),
         );
         expect(Exit.isFailure(exit)).toBe(true);
-        expect([...fake.roles.values()].map((r) => r.name)).toEqual([]);
+        expect(Arr.fromIterable(MutableHashMap.values(fake.roles)).map((r) => r.name)).toEqual([]);
       }),
     ),
   );
@@ -147,11 +151,11 @@ describe("Branch.preview", () => {
             "POST /databases/app/branches/pr-7/roles",
             "DELETE /databases/app/branches/pr-7/roles/r1",
           ]);
-          expect(fake.branches.has("pr-7")).toBe(true);
+          expect(MutableHashMap.has(fake.branches, "pr-7")).toBe(true);
 
           yield* Scope.close(scope, Exit.void);
-          expect(fake.roles.size).toBe(0);
-          expect(fake.branches.has("pr-7")).toBe(false);
+          expect(MutableHashMap.size(fake.roles)).toBe(0);
+          expect(MutableHashMap.has(fake.branches, "pr-7")).toBe(false);
           expect(log().slice(-2)).toEqual([
             "DELETE /databases/app/branches/pr-7/roles/r2",
             "DELETE /databases/app/branches/pr-7",
