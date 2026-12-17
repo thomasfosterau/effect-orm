@@ -104,7 +104,7 @@ const program = Effect.gen(function* () {
 });
 ```
 
-`Client.make(...)` with `Client.connect(database, { primary, replicas })` builds the same client as a plain value, from effects instead of layers, and `Client.make(app)` on its own uses the `SqlClient` from the environment.
+`Client.make(...)` with `Client.connect(database, { primary, replicas })` builds the same client as a plain value, from effects instead of layers, and `Client.make(app)` on its own uses the `SqlClient` from the environment. A library that queries an application's tables without knowing its declaration takes a `Client.AnyDatabaseClient`: every database client is one, and its builders accept any table.
 
 - **Routing by table.** Each query runs on the database that declares its `FROM` (or `INSERT`/`UPDATE`/`DELETE`) table. Joins have to stay inside that database. A table that no database declares is a type error. So is a table declared in two databases (say, per-tenant copies); address those through `db.<name>`.
 - **One client with `effect/sql`.** `Db.layer` also provides `SqlClient.SqlClient`: the first (default) database's primary, the very client the builders use. So `sql.withTransaction(...)` from the environment covers builder queries on that database, and `db.app.sql` is the same client. A transaction on any other `SqlClient`, such as another database's or one you built yourself, does not cover builder queries: use `db.<name>.transaction`. (With `Client.make` and an explicit `primary`, the environment's `SqlClient` is a different client, so the same caveat applies.)
