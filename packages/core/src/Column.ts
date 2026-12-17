@@ -80,6 +80,8 @@ export interface ColumnConfig {
   readonly autoIncrement: boolean;
   /** The column's collation as SQL (`collate(...)`). */
   readonly collation?: string | undefined;
+  /** The column's comment (`comment(...)`). */
+  readonly comment?: string | undefined;
   /** Set for Postgres identity columns (`identity(...)`). */
   readonly identity?: IdentityOptions | undefined;
   readonly unique: boolean;
@@ -201,6 +203,15 @@ export class ColumnBuilder<
 
   unique(): ColumnBuilder<S, NotNull, HasDefault, PrimaryKey, Generated, Ref> {
     return this.with({ unique: true });
+  }
+
+  /**
+   * A comment on the column (`COMMENT ON COLUMN` on Postgres), for the
+   * people and tools reading the schema. SQLite keeps no comments: there it
+   * is left out, and changing it changes nothing.
+   */
+  comment(text: string): ColumnBuilder<S, NotNull, HasDefault, PrimaryKey, Generated, Ref> {
+    return this.with({ comment: text });
   }
 
   /** A typed default. It is encoded with the column's schema. */

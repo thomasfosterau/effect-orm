@@ -22,6 +22,8 @@ export interface ObjectSnapshot {
   readonly dependsOn: ReadonlyArray<string>;
   /** Plain JSON. Two snapshots with the same definition are the same object. */
   readonly definition: unknown;
+  /** The object's comment (`COMMENT ON`), when it has one. */
+  readonly comment?: string;
 }
 
 export interface SnapshotContext {
@@ -37,6 +39,8 @@ export interface Definition {
   readonly name: string;
   /** The Postgres schema the object lives in, if not the default one. */
   readonly namespace?: string | undefined;
+  /** The object's comment (see `comment`). */
+  readonly comment?: string | undefined;
   readonly snapshot: (ctx: SnapshotContext) => {
     readonly dependsOn: ReadonlyArray<string>;
     readonly definition: unknown;
@@ -67,7 +71,23 @@ export const snapshot = (object: SchemaObject, ctx: SnapshotContext): ObjectSnap
     name: d.name,
     ...(d.namespace !== undefined ? { namespace: d.namespace } : {}),
     ...d.snapshot(ctx),
+    ...(d.comment !== undefined ? { comment: d.comment } : {}),
   };
+};
+
+/**
+ * The same object with a comment (`COMMENT ON ...` on Postgres), or with
+ * none for `undefined`. The migrator sets it after creating the object and
+ * changes it in place. SQLite keeps no comments: there it is left out.
+ */
+export const withComment = <O extends SchemaObject>(object: O, text: string | undefined): O => {
+  const definition: Definition = { ...get(object), comment: text };
+  if (typeof object === "function") {
+    const f = object as unknown as (...args: Array<unknown>) => unknown;
+    const copy = (...args: Array<unknown>) => f(...args);
+    return Object.assign(copy, object, { [TypeId]: definition }) as unknown as O;
+  }
+  return { ...object, [TypeId]: definition };
 };
 
 const list = (sql: string | ReadonlyArray<string>): ReadonlyArray<string> =>

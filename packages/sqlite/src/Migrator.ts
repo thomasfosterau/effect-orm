@@ -45,12 +45,20 @@ const canAddInPlace = (col: Snapshot.ColumnSnapshot) =>
   !col.references &&
   (!col.notNull || col.default !== undefined);
 
+/** A column snapshot without its comment, which SQLite does not keep. */
+const uncommented = (column: Snapshot.ColumnSnapshot) => ({ ...column, comment: undefined });
+
 const alterTable = (
   before: Snapshot.TableSnapshot,
   table: Snapshot.TableSnapshot,
-  changes: ReadonlyArray<Snapshot.ColumnChange>,
+  columnChanges: ReadonlyArray<Snapshot.ColumnChange>,
   constraints: ReadonlyArray<Snapshot.ConstraintChange>,
 ) => {
+  const changes = columnChanges.filter(
+    (c) =>
+      c._tag !== "AlterColumn" ||
+      JSON.stringify(uncommented(c.before)) !== JSON.stringify(uncommented(c.after)),
+  );
   // SQLite cannot add or drop a constraint in place.
   const rebuild =
     constraints.length > 0 ||

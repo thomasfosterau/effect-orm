@@ -254,6 +254,20 @@ db.select({ next: Postgres.nextval(orderNo) }).from(Postgres.generateSeries("one
 
 `Sequence.nextvalDefault` makes the table depend on the sequence, so the migrator creates it first. The migrator alters sequences and identities in place (`ALTER SEQUENCE`, `SET GENERATED`, `ADD`/`DROP IDENTITY`). `Postgres.currval`, `setval` and `lastval` read and move a sequence in queries.
 
+## Comments
+
+`comment(object, text)` comments a table, view, sequence, function or any other schema object, and `.comment(text)` a column. The migrator writes `COMMENT ON` after creating the object and changes or clears it in place (`undefined` clears it). SQLite keeps no comments, so there they are left out and changing one changes nothing.
+
+```ts
+const books = comment(
+  Table.make("books", {
+    id: Column.integer().primaryKey(),
+    title: Column.text().comment("As printed on the cover"),
+  }),
+  "One row per edition",
+);
+```
+
 ## Table options
 
 Each dialect's `Table` module sets the options of that dialect's `CREATE TABLE`. An option makes the table one of its dialect, and passing a table of the other dialect is a type error. The migrator creates the table with the option and changes it on a table that exists.

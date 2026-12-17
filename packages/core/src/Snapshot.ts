@@ -44,6 +44,8 @@ export interface ColumnSnapshot {
   readonly identity?: IdentitySnapshot;
   /** The column's collation, as SQL. Left out for the default. */
   readonly collation?: string;
+  /** The column's comment. Left out when it has none. */
+  readonly comment?: string;
   readonly unique: boolean;
   /** A constant default, already encoded for the database. */
   readonly default?: { readonly value: unknown };
@@ -141,6 +143,7 @@ const columnSnapshot = (col: Table.AnyColumn, dialect: Dialect): ColumnSnapshot 
       ? { identity: { always: cfg.identity.always === true, ...sequenceOptions(cfg.identity) } }
       : {}),
     ...(cfg.collation !== undefined ? { collation: cfg.collation } : {}),
+    ...(cfg.comment !== undefined ? { comment: cfg.comment } : {}),
     unique: cfg.unique,
     ...(cfg.defaultValue
       ? {
@@ -267,6 +270,7 @@ export const fromDatabase = (database: Database.AnyDatabase, dialect: Dialect): 
             ? { options: m.options }
             : {}),
         } satisfies TableDefinition,
+        ...(m.comment !== undefined ? { comment: m.comment } : {}),
       };
     }
     return SchemaObject.snapshot(o as SchemaObject.SchemaObject, ctx);
@@ -467,10 +471,15 @@ export const diff = (from: Snapshot, to: Snapshot): ReadonlyArray<Change> => {
       if (
         columns.length > 0 ||
         constraints.length > 0 ||
-        !same(old.definition.options, object.definition.options)
+        !same(old.definition.options, object.definition.options) ||
+        old.comment !== object.comment
       )
         changes.push({ _tag: "AlterTable", before: old, after: object, columns, constraints });
-    } else if (!same(old.definition, object.definition) || !same(old.dependsOn, object.dependsOn)) {
+    } else if (
+      !same(old.definition, object.definition) ||
+      !same(old.dependsOn, object.dependsOn) ||
+      old.comment !== object.comment
+    ) {
       changes.push({ _tag: "Replace", before: old, after: object });
     }
   }
@@ -523,6 +532,7 @@ export const SnapshotFromJson: Schema.Codec<Snapshot, string> = Schema.fromJsonS
         namespace: Schema.optionalKey(Schema.String),
         dependsOn: Schema.Array(Schema.String),
         definition: Schema.Unknown,
+        comment: Schema.optionalKey(Schema.String),
       }),
     ),
   }),
