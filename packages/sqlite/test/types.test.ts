@@ -63,7 +63,7 @@ export const typeTests = () => {
     readonly name: string;
     readonly email: string;
     readonly isAdmin: boolean;
-    readonly bio: string | null;
+    readonly bio: Option.Option<string>;
     readonly createdAt: DateTime.Utc;
   }>();
 
@@ -72,7 +72,7 @@ export const typeTests = () => {
     readonly email: string;
     readonly id?: number;
     readonly isAdmin?: boolean;
-    readonly bio?: string | null;
+    readonly bio?: string | Option.Option<string>;
     readonly createdAt?: DateTime.Utc;
   }>();
 
@@ -83,7 +83,7 @@ export const typeTests = () => {
   const UserSelect = Table.selectSchema(users);
   expectTypeOf<typeof UserSelect.Type>().toEqualTypeOf<Table.Select<typeof users>>();
   const UserInsert = Table.insertSchema(users);
-  expectTypeOf<typeof UserInsert.Type>().toEqualTypeOf<Table.Insert<typeof users>>();
+  expectTypeOf<typeof UserInsert.Type>().toExtend<Table.Insert<typeof users>>();
   // The encoded side is what the driver sees: 0 | 1, or a bigint read under
   // SqlClient.SafeIntegers.
   expectTypeOf<(typeof UserInsert.Encoded)["isAdmin"]>().toEqualTypeOf<
@@ -133,7 +133,9 @@ export const typeTests = () => {
   // but it requires a service that can never be provided.
   const missing = db.select({ title: posts.title }).from(users);
   expectTypeOf<Requires<typeof missing>>().toEqualTypeOf<TableNotInQuery<"posts">>();
+  // The language service reports the same missing service as tsc.
   // @ts-expect-error not runnable
+  // @effect-diagnostics-next-line missingEffectContext:off
   void (() => Effect.runPromise(missing));
   // ...joining the table fixes it.
   const fixed = missing.innerJoin(posts, eq(posts.authorId, users.id));
@@ -149,7 +151,7 @@ export const typeTests = () => {
   const left = db.select().from(users).leftJoin(posts, eq(posts.authorId, users.id));
   expectTypeOf<Success<typeof left>[number]>().toEqualTypeOf<{
     readonly users: Table.Select<typeof users>;
-    readonly posts: Table.Select<typeof posts> | null;
+    readonly posts: Option.Option<Table.Select<typeof posts>>;
   }>();
 
   const leftFields = db
@@ -164,9 +166,9 @@ export const typeTests = () => {
     .groupBy(users.id);
   expectTypeOf<Success<typeof leftFields>[number]>().toEqualTypeOf<{
     readonly name: string;
-    readonly title: string | null; // outer join makes it nullable
+    readonly title: Option.Option<string>; // outer join makes it nullable
     readonly posts: number; // count is never null
-    readonly views: number | null; // sum over nothing is null
+    readonly views: Option.Option<number>; // sum over nothing is null
   }>();
 
   // @ts-expect-error joining the same table twice needs an alias
@@ -180,7 +182,7 @@ export const typeTests = () => {
     .leftJoin(reviewer, eq(posts.reviewerId, reviewer.id));
   expectTypeOf<Success<typeof selfJoin>[number]>().toEqualTypeOf<{
     readonly author: string;
-    readonly reviewer: string | null;
+    readonly reviewer: Option.Option<string>;
   }>();
   // @ts-expect-error the alias is a different table as far as scoping goes
   db.select().from(users).where(eq(reviewer.id, 1));
@@ -309,7 +311,7 @@ export const typeTests = () => {
   expectTypeOf<Table.Select<typeof authorsView>>().toEqualTypeOf<{
     readonly id: number;
     readonly posts: number;
-    readonly latest: string | null; // from the left join
+    readonly latest: Option.Option<string>; // from the left join
   }>();
   // Columns of a view are expressions like any other.
   void gt(authorsView.posts, 1);

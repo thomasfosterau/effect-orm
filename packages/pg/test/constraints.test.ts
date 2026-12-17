@@ -1,3 +1,4 @@
+import { plain } from "./plain.ts";
 import * as TestPglite from "./pglite.ts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -185,10 +186,12 @@ describe("Postgres constraints", () => {
         // ON DELETE SET NULL, then ON DELETE CASCADE.
         yield* db.deleteFrom(owners).where(eq(owners.id, 1));
         expect(
-          yield* db
-            .select({ owner: notes.ownerId, words: notes.words })
-            .from(notes)
-            .where(eq(notes.id, 1)),
+          plain(
+            yield* db
+              .select({ owner: notes.ownerId, words: notes.words })
+              .from(notes)
+              .where(eq(notes.id, 1)),
+          ),
         ).toEqual([{ owner: null, words: 5 }]);
         yield* db.deleteFrom(notes).where(eq(notes.id, 1));
         expect(yield* db.select().from(revisions)).toEqual([]);

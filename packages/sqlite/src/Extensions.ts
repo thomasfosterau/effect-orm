@@ -20,6 +20,7 @@
  * each loads the library of its name from the system's library path, or
  * from the path given with `with`.
  */
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { SqliteOnly } from "@thomasfosterau/effect-orm/Dialect";
 import { Dialect, Table } from "@thomasfosterau/effect-orm";
@@ -32,6 +33,9 @@ import {
   SqlBoolean,
   SqlInt,
   SqlNumber,
+  type OrNullable,
+  nullable,
+  resultOf,
 } from "@thomasfosterau/effect-orm/Expr";
 import * as Extension from "./Extension.ts";
 import {
@@ -96,15 +100,15 @@ export const Uuid = {
   /** `uuid()`: a random (version 4) UUID, as text. */
   uuid: (): Expr<string, SqliteOnly> => make(call("uuid", []), Schema.String),
   /** `uuid_str(x)`: a UUID (text or blob) as canonical text; NULL if it isn't one. */
-  str: <X extends Text | Expr<Uint8Array | null, string>>(
+  str: <X extends Text | Expr<OrNullable<Uint8Array>, string>>(
     x: X,
-  ): Expr<string | null, TablesOf<X> | SqliteOnly> =>
-    make(call("uuid_str", [x]), Schema.NullOr(Schema.String)),
+  ): Expr<Option.Option<string>, TablesOf<X> | SqliteOnly> =>
+    make(call("uuid_str", [x]), nullable(Schema.String)),
   /** `uuid_blob(x)`: a UUID as its 16 bytes; NULL if it isn't one. */
-  blob: <X extends Text | Expr<Uint8Array | null, string>>(
+  blob: <X extends Text | Expr<OrNullable<Uint8Array>, string>>(
     x: X,
-  ): Expr<Uint8Array | null, TablesOf<X> | SqliteOnly> =>
-    make(call("uuid_blob", [x]), Schema.NullOr(Schema.Uint8Array as never)),
+  ): Expr<Option.Option<Uint8Array>, TablesOf<X> | SqliteOnly> =>
+    make(call("uuid_blob", [x]), nullable(Schema.Uint8Array as never)),
 };
 
 /** `uuid`: `uuid()`, `uuid_str` and `uuid_blob`. */
@@ -119,7 +123,7 @@ export const Regexp = {
     text: T,
     pattern: P,
   ): Predicate<TablesOf<T> | TablesOf<P> | SqliteOnly> =>
-    make(raw(list([text]), " REGEXP ", list([pattern])), SqlBoolean),
+    make(raw(list([text]), " REGEXP ", list([pattern])), nullable(SqlBoolean)),
 };
 
 /** `regexp`: the `REGEXP` operator. (`Sqlean.regexp` is a fuller alternative.) */
@@ -127,9 +131,9 @@ export const regexp: Extension.Extension<"regexp"> = Extension.make("regexp", {
   load: "regexp",
 });
 
-type Agg<X> = Aggregate<number | null, TablesOf<X>>;
+type Agg<X> = Aggregate<Option.Option<number>, TablesOf<X>>;
 const agg = (node: ReturnType<typeof call>) =>
-  ({ ...make(node, Schema.NullOr(SqlNumber)), propagatesNull: false }) as never;
+  ({ ...make(node, nullable(SqlNumber)), propagatesNull: false }) as never;
 
 /** The functions of `percentile`. */
 export const Percentile = {
@@ -160,35 +164,35 @@ export const Decimal = {
   decimal: <X extends Text | Num>(
     x: X,
   ): Expr<NullIf<TypeOf<X>, string>, TablesOf<X> | SqliteOnly> =>
-    make(call("decimal", [x]), Schema.NullOr(Schema.String)),
+    make(call("decimal", [x]), resultOf(Schema.String, x)),
   /** `decimal_add(a, b)`. */
   add: <A extends Text, B extends Text>(
     a: A,
     b: B,
-  ): Expr<string | null, TablesOf<A> | TablesOf<B> | SqliteOnly> =>
-    make(call("decimal_add", [a, b]), Schema.NullOr(Schema.String)),
+  ): Expr<Option.Option<string>, TablesOf<A> | TablesOf<B> | SqliteOnly> =>
+    make(call("decimal_add", [a, b]), nullable(Schema.String)),
   /** `decimal_sub(a, b)`. */
   sub: <A extends Text, B extends Text>(
     a: A,
     b: B,
-  ): Expr<string | null, TablesOf<A> | TablesOf<B> | SqliteOnly> =>
-    make(call("decimal_sub", [a, b]), Schema.NullOr(Schema.String)),
+  ): Expr<Option.Option<string>, TablesOf<A> | TablesOf<B> | SqliteOnly> =>
+    make(call("decimal_sub", [a, b]), nullable(Schema.String)),
   /** `decimal_mul(a, b)`. */
   mul: <A extends Text, B extends Text>(
     a: A,
     b: B,
-  ): Expr<string | null, TablesOf<A> | TablesOf<B> | SqliteOnly> =>
-    make(call("decimal_mul", [a, b]), Schema.NullOr(Schema.String)),
+  ): Expr<Option.Option<string>, TablesOf<A> | TablesOf<B> | SqliteOnly> =>
+    make(call("decimal_mul", [a, b]), nullable(Schema.String)),
   /** `decimal_cmp(a, b)`: -1, 0 or 1. */
   cmp: <A extends Text, B extends Text>(
     a: A,
     b: B,
-  ): Expr<number | null, TablesOf<A> | TablesOf<B> | SqliteOnly> =>
-    make(call("decimal_cmp", [a, b]), Schema.NullOr(SqlInt)),
+  ): Expr<Option.Option<number>, TablesOf<A> | TablesOf<B> | SqliteOnly> =>
+    make(call("decimal_cmp", [a, b]), nullable(SqlInt)),
   /** `decimal_sum(x)`: an exact sum. */
-  sum: <X extends Text>(x: X): Aggregate<string | null, TablesOf<X>> =>
+  sum: <X extends Text>(x: X): Aggregate<Option.Option<string>, TablesOf<X>> =>
     ({
-      ...make(call("decimal_sum", [x]), Schema.NullOr(Schema.String)),
+      ...make(call("decimal_sum", [x]), nullable(Schema.String)),
       propagatesNull: false,
     }) as never,
 };
@@ -201,11 +205,11 @@ export const decimal: Extension.Extension<"decimal"> = Extension.make("decimal",
 /** The functions of `sha3`. */
 export const Sha3 = {
   /** `sha3(x, bits)`: the SHA-3 hash (224, 256, 384 or 512 bits; 256 by default). */
-  hash: <X extends Text | Expr<Uint8Array | null, string>>(
+  hash: <X extends Text | Expr<OrNullable<Uint8Array>, string>>(
     x: X,
     bits: 224 | 256 | 384 | 512 = 256,
-  ): Expr<Uint8Array | null, TablesOf<X> | SqliteOnly> =>
-    make(call("sha3", [x, bits]), Schema.NullOr(Schema.Uint8Array as never)),
+  ): Expr<Option.Option<Uint8Array>, TablesOf<X> | SqliteOnly> =>
+    make(call("sha3", [x, bits]), nullable(Schema.Uint8Array as never)),
 };
 
 /** `sha3` (library `shathree`): the `sha3` function. */

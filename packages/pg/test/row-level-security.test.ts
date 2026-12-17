@@ -4,6 +4,7 @@
  * tables that hold their owner to their policies.
  */
 import * as TestPglite from "./pglite.ts";
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Tracer from "effect/Tracer";
@@ -20,7 +21,7 @@ const sqlOf = (e: Expr<unknown, string>) =>
 
 const appUser = Effect.flatMap(SqlClient.SqlClient, (sql) =>
   Effect.map(
-    sql<{ v: string | null }>`SELECT current_setting('app.user', true) AS v`,
+    sql<{ v: Option.Option<string> }>`SELECT current_setting('app.user', true) AS v`,
     (rows) => rows[0]?.v ?? null,
   ),
 );

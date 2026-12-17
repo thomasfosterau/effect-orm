@@ -6,6 +6,7 @@
  * Postgres `MERGE`.
  */
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { describe, expectTypeOf, it } from "vite-plus/test";
 import type { MergeAction, TableNotInQuery } from "@thomasfosterau/effect-orm/Query";
 import { and, type Client, Column, Database, eq, gt, Table } from "@thomasfosterau/effect-orm";
@@ -147,7 +148,7 @@ export const writeTypeTests = () => {
       .whenMatched(gt(stock.qty, pgUsers.id))
       .delete()
       .whenMatched()
-      .update({ qty: pgUsers.id, note: null })
+      .update({ qty: pgUsers.id, note: Option.none() })
       .whenNotMatched(gt(pgUsers.id, 0))
       .insert({ item: pgUsers.name, qty: pgUsers.id })
       .whenNotMatchedBySource(gt(stock.qty, 0))

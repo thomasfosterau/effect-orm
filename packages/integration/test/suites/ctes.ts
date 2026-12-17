@@ -6,7 +6,7 @@ import { describe, expect, expectTypeOf } from "vite-plus/test";
 import { asc, count, eq, gt, inArray, lt, Query, sql, upper } from "@thomasfosterau/effect-orm";
 import * as Pg from "@thomasfosterau/effect-orm-pg";
 import { SqlInt } from "@thomasfosterau/effect-orm/Expr";
-import type { Harness } from "../harness.ts";
+import { type Harness, plain } from "../harness.ts";
 import { fixture } from "../schema.ts";
 
 export const ctes = (h: Harness) => {
@@ -259,7 +259,7 @@ export const ctes = (h: Harness) => {
             .select({ text: samples.text, int: samples.int })
             .from(samples)
             .orderBy(asc(samples.text));
-          expect(archived).toEqual([
+          expect(plain(archived)).toEqual([
             { text: "Drizzle", int: 10 },
             { text: "Prisma", int: 50 },
           ]);

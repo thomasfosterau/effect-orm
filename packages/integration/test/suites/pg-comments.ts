@@ -2,6 +2,7 @@
  * `COMMENT ON`: comments on tables, columns, views, sequences and functions,
  * set on create and changed in place.
  */
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { describe, expect } from "vite-plus/test";
@@ -47,7 +48,7 @@ export const postgresComments = (h: Harness) => {
         );
         yield* setup(h, schema(1));
         const comments = () =>
-          rawQuery<{ name: string; comment: string | null }>(
+          rawQuery<{ name: string; comment: Option.Option<string> }>(
             `SELECT 'books' AS name, obj_description(to_regclass('books'), 'pg_class') AS comment
              UNION ALL SELECT 'title', col_description(to_regclass('books'), 2)
              UNION ALL SELECT 'titles', obj_description(to_regclass('book_titles'), 'pg_class')

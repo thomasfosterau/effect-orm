@@ -9,6 +9,7 @@ import * as Path from "effect/Path";
 import * as Data from "effect/Data";
 import * as Generate from "./Generate.ts";
 import type { Providers } from "./Providers.ts";
+import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 
 export type Dialect = Generate.Dialect;
 
@@ -27,7 +28,7 @@ export type Dialect = Generate.Dialect;
 export type DatabaseSource =
   | {
       readonly module: string;
-      readonly export?: string | undefined;
+      readonly export?: string;
     }
   | (() => Database.AnyDatabase | PromiseLike<Database.AnyDatabase>);
 
@@ -44,7 +45,7 @@ const describeSource = (source: DatabaseSource) =>
     : `${source.module}${source.export !== undefined ? `#${source.export}` : ""}`;
 
 const pickExport = (
-  source: { readonly module: string; readonly export?: string | undefined },
+  source: { readonly module: string; readonly export?: string },
   module: Record<string, unknown>,
 ): Database.AnyDatabase => {
   const fail = (message: string): never => {
@@ -122,7 +123,7 @@ export interface SchemaOptions {
    *
    * @default "postgres"
    */
-  readonly dialect?: Dialect | undefined;
+  readonly dialect?: Dialect;
   /**
    * Output directory for migrations, relative to the current working
    * directory, in drizzle-kit's v1 layout:
@@ -130,14 +131,14 @@ export interface SchemaOptions {
    *
    * @default "./migrations"
    */
-  readonly out?: string | undefined;
+  readonly out?: string;
   /**
    * Generate migrations that drop tables or columns. Renames are not
    * detected, so a renamed table or column is a drop plus a create.
    *
    * @default false
    */
-  readonly allowDestructive?: boolean | undefined;
+  readonly allowDestructive?: boolean;
   /**
    * Take `out` over from drizzle-kit (1.0, Postgres): when its newest
    * snapshot is drizzle-kit's, check the declaration against the state its
@@ -148,7 +149,7 @@ export interface SchemaOptions {
    *
    * @default false
    */
-  readonly baseline?: boolean | "force" | undefined;
+  readonly baseline?: boolean | "force";
 }
 
 /** The resource's stored props: the declaration as plain JSON. */
@@ -158,9 +159,9 @@ export interface SchemaProps {
   readonly dialect: Dialect;
   /** `Snapshot.fromDatabase(database, dialect)`. */
   readonly snapshot: Snapshot.Snapshot;
-  readonly out?: string | undefined;
-  readonly allowDestructive?: boolean | undefined;
-  readonly baseline?: boolean | "force" | undefined;
+  readonly out?: string;
+  readonly allowDestructive?: boolean;
+  readonly baseline?: boolean | "force";
 }
 
 export type Schema = Resource<
@@ -298,13 +299,14 @@ export const SchemaProvider = () =>
       // across machines and checkouts.
       const relativeOut = (abs: string) => path.relative(process.cwd(), abs);
 
-      const options = (props: SchemaProps): Generate.GenerateOptions => ({
-        database: props.database,
-        snapshot: props.snapshot,
-        dialect: props.dialect,
-        out: resolveOut(props),
-        allowDestructive: props.allowDestructive,
-      });
+      const options = (props: SchemaProps): Generate.GenerateOptions =>
+        definedKeys({
+          database: props.database,
+          snapshot: props.snapshot,
+          dialect: props.dialect,
+          out: resolveOut(props),
+          allowDestructive: props.allowDestructive,
+        });
 
       const provide = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>) =>
         effect.pipe(

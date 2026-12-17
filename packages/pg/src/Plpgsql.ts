@@ -17,7 +17,7 @@
  *             ]),
  *           ],
  *         }),
- *         Plpgsql.return(null),
+ *         Plpgsql.return(Option.none()),
  *       ]))
  *
  *     const reserve = Function.make("reserve", {
@@ -40,12 +40,14 @@
  * query. (In `Plpgsql.raw` SQL, qualify variables too: a bare name that is
  * also a column means the column.)
  */
+import * as Option from "effect/Option";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Dialect, Expr, Query, type Table } from "@thomasfosterau/effect-orm";
 import type { AnyCodec } from "@thomasfosterau/effect-orm/Column";
 import * as Function from "./Function.ts";
+import { nullable, type OrNullable } from "@thomasfosterau/effect-orm/Expr";
 
 // ---------------------------------------------------------------------------
 // Statements
@@ -111,8 +113,8 @@ const renderList = (ctx: RenderContext, list: ReadonlyArray<Stmt>): Array<string
 const operand = (value: unknown, schema: AnyCodec): Expr.Node =>
   Expr.isExpr(value) ? value.node : Expr.param(value, schema);
 
-const literalOf = (value: string | number | boolean | bigint | null): Expr.Node =>
-  Expr.param(value, Schema.Unknown as AnyCodec);
+const literalOf = (value: string | number | boolean | bigint | Option.Option<never>): Expr.Node =>
+  Option.isOption(value) ? Expr.raw("NULL") : Expr.param(value, Schema.Unknown as AnyCodec);
 
 // ---------------------------------------------------------------------------
 // Names: labels and loop variables
@@ -204,11 +206,7 @@ const makeBlock = <R>(
       lines.push("DECLARE");
       for (const [name, b] of declarations) {
         const d = b.config.defaultValue
-          ? ctx.dialect.literal(
-              Schema.encodeUnknownSync(b.config.notNull ? b.schema : Schema.NullOr(b.schema))(
-                b.config.defaultValue.value,
-              ),
-            )
+          ? ctx.dialect.literal(Schema.encodeUnknownSync(b.schema)(b.config.defaultValue.value))
           : b.config.defaultSql;
         const notNull = b.config.notNull && d !== undefined ? " NOT NULL" : "";
         lines.push(
@@ -290,7 +288,7 @@ export function block(
       name,
       Function.makeVar(
         Expr.raw(Expr.identifier(label!), ".", Expr.identifier(name)),
-        b.config.notNull ? b.schema : (Schema.NullOr(b.schema) as unknown as AnyCodec),
+        b.config.notNull ? b.schema : nullable(b.schema),
       ),
     ]),
   );
@@ -302,14 +300,19 @@ export function block(
 // ---------------------------------------------------------------------------
 
 /** `target := value`. The target is a variable or a field of `NEW`. */
-export const assign = <T>(
+export function assign<T>(target: Function.Var<T>, value: NoInfer<Table.WriteValue<T>>): Statement;
+export function assign<T>(
   target: Function.Var<T>,
-  value: Expr.Expr<NoInfer<T>, PostgresOnly> | NoInfer<T>,
-): Statement =>
-  statement((ctx) => [`${ctx.expr(target.node)} := ${ctx.expr(operand(value, target.schema))};`]);
+  value: Expr.Expr<NoInfer<Table.WriteValue<T>>, PostgresOnly>,
+): Statement;
+export function assign(target: Function.Var<unknown>, value: unknown): Statement {
+  return statement((ctx) => [
+    `${ctx.expr(target.node)} := ${ctx.expr(operand(value, target.schema))};`,
+  ]);
+}
 
 function return_(): Statement<void>;
-function return_(value: null): Statement<null>;
+function return_(value: Option.Option<never>): Statement<Option.Option<never>>;
 function return_<T extends Table.AnyTable>(row: Function.RowRef<T>): Statement<Function.RowRef<T>>;
 function return_<T>(value: Expr.Expr<T, PostgresOnly>): Statement<T>;
 function return_<const T extends string | number | boolean | bigint>(
@@ -322,7 +325,7 @@ function return_(value?: unknown): Statement<unknown> {
     if (value === undefined) return ["RETURN;"];
     if (Function.isRowRef(value)) return [`RETURN ${ctx.expr(value[Function.RowRefTypeId].node)};`];
     if (Expr.isExpr(value)) return [`RETURN ${ctx.expr(value.node)};`];
-    return [`RETURN ${ctx.expr(literalOf(value as string))};`];
+    return [`RETURN ${ctx.expr(literalOf(value as string | Option.Option<never>))};`];
   });
 }
 
@@ -644,12 +647,12 @@ export type Level = "debug" | "log" | "info" | "notice" | "warning" | "exception
 export interface RaiseOptions {
   /** A condition name (`unique_violation`) or a SQLSTATE (`P0001`). */
   readonly errcode?: string;
-  readonly detail?: string | Expr.Expr<string | null, PostgresOnly>;
-  readonly hint?: string | Expr.Expr<string | null, PostgresOnly>;
-  readonly column?: string | Expr.Expr<string | null, PostgresOnly>;
-  readonly constraint?: string | Expr.Expr<string | null, PostgresOnly>;
-  readonly table?: string | Expr.Expr<string | null, PostgresOnly>;
-  readonly schema?: string | Expr.Expr<string | null, PostgresOnly>;
+  readonly detail?: string | Expr.Expr<OrNullable<string>, PostgresOnly>;
+  readonly hint?: string | Expr.Expr<OrNullable<string>, PostgresOnly>;
+  readonly column?: string | Expr.Expr<OrNullable<string>, PostgresOnly>;
+  readonly constraint?: string | Expr.Expr<OrNullable<string>, PostgresOnly>;
+  readonly table?: string | Expr.Expr<OrNullable<string>, PostgresOnly>;
+  readonly schema?: string | Expr.Expr<OrNullable<string>, PostgresOnly>;
 }
 
 export interface Raise extends Statement {

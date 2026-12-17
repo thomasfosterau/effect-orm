@@ -32,9 +32,9 @@ export interface Options {
   /** The function to run: one returning `event_trigger`. */
   readonly execute: PgFunction;
   /** Only for these command tags, e.g. `["CREATE TABLE", "DROP TABLE"]`. */
-  readonly tags?: ReadonlyArray<string> | undefined;
+  readonly tags?: ReadonlyArray<string>;
   /** `false` creates it disabled. */
-  readonly enabled?: boolean | undefined;
+  readonly enabled?: boolean;
 }
 
 export interface EventTriggerDefinition {

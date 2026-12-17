@@ -44,11 +44,12 @@ import * as Statistics from "./Statistics.ts";
 import type { TriggerDefinition } from "./Trigger.ts";
 import type { DomainDefinition, EnumDefinition, RangeDefinition } from "./Type.ts";
 import * as Sequence from "./Sequence.ts";
+import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 
 const pg = Dialect.postgres;
 const q = pg.quote;
 /** An object's namespace-qualified name: `"core"."node"`. */
-const qn = (o: { readonly name: string; readonly namespace?: string | undefined }) =>
+const qn = (o: { readonly name: string; readonly namespace?: string }) =>
   Dialect.quoteQualified(pg, o.namespace, o.name);
 const lit = pg.literal;
 
@@ -64,10 +65,7 @@ const sameGenerated = (a: Snapshot.ColumnSnapshot, b: Snapshot.ColumnSnapshot) =
 
 const columnList = (columns: ReadonlyArray<string>) => columns.map(q).join(", ");
 
-const actions = (fk: {
-  readonly onDelete?: string | undefined;
-  readonly onUpdate?: string | undefined;
-}): string =>
+const actions = (fk: { readonly onDelete?: string; readonly onUpdate?: string }): string =>
   `${fk.onDelete ? ` ON DELETE ${fk.onDelete.toUpperCase()}` : ""}${fk.onUpdate ? ` ON UPDATE ${fk.onUpdate.toUpperCase()}` : ""}`;
 
 /** The name of a column's foreign key: declared, or Postgres's `<table>_<column>_fkey`. */
@@ -593,14 +591,16 @@ const triggerKind: Migration.KindRenderer = {
   create: (o) => {
     const d = o.definition as TriggerDefinition;
     return [
-      `CREATE TRIGGER ${q(o.name)} ${d.timing} ${d.events.join(" OR ")} ON ${qn({ name: d.table, namespace: d.tableNamespace })} FOR EACH ${d.forEach}${d.when ? ` WHEN (${d.when})` : ""} EXECUTE FUNCTION ${qn({ name: d.function, namespace: d.functionNamespace })}()`,
+      `CREATE TRIGGER ${q(o.name)} ${d.timing} ${d.events.join(" OR ")} ON ${qn(definedKeys({ name: d.table, namespace: d.tableNamespace }))} FOR EACH ${d.forEach}${d.when ? ` WHEN (${d.when})` : ""} EXECUTE FUNCTION ${qn(definedKeys({ name: d.function, namespace: d.functionNamespace }))}()`,
     ];
   },
   drop: (o) => [
-    `DROP TRIGGER IF EXISTS ${q(o.name)} ON ${qn({
-      name: (o.definition as TriggerDefinition).table,
-      namespace: (o.definition as TriggerDefinition).tableNamespace,
-    })}`,
+    `DROP TRIGGER IF EXISTS ${q(o.name)} ON ${qn(
+      definedKeys({
+        name: (o.definition as TriggerDefinition).table,
+        namespace: (o.definition as TriggerDefinition).tableNamespace,
+      }),
+    )}`,
   ],
 };
 

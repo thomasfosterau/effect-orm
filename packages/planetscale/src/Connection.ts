@@ -20,6 +20,7 @@ import type { SqlError } from "effect/sql/SqlError";
 import type { Client } from "@thomasfosterau/effect-orm";
 import * as Connector from "./Connector.ts";
 import type * as Credentials from "./Credentials.ts";
+import { defined } from "@thomasfosterau/effect-orm/internal/defined";
 
 export interface ConfigOptions {
   /**
@@ -59,11 +60,16 @@ export const config = (
         ? options.replicas.map((replica) => ({ replica }))
         : [];
   return {
-    primary: layer(credentials, {
-      target: "primary",
-      pooled: options.pooled ?? false,
-      client: options.client,
-    }),
-    replicas: replicas.map((target) => layer(credentials, { target, client: options.client })),
+    primary: layer(
+      credentials,
+      defined<Connector.ConnectOptions>({
+        target: "primary",
+        pooled: options.pooled ?? false,
+        client: options.client,
+      }),
+    ),
+    replicas: replicas.map((target) =>
+      layer(credentials, defined<Connector.ConnectOptions>({ target, client: options.client })),
+    ),
   };
 };

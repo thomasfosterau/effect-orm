@@ -1,3 +1,4 @@
+import { plain } from "./plain.ts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -51,7 +52,7 @@ describe("insert", () => {
           .insert(users)
           .values({ name: "Ada", email: "ada@example.com" })
           .returning();
-        expect(row).toMatchObject({ id: 1, name: "Ada", isAdmin: false, bio: null });
+        expect(plain(row)).toMatchObject({ id: 1, name: "Ada", isAdmin: false, bio: null });
         expect(DateTime.isDateTime(row!.createdAt)).toBe(true);
       }),
     ));
@@ -144,7 +145,7 @@ describe("select", () => {
         yield* seed(db);
         const ada = yield* db.select().from(users).where(eq(users.isAdmin, true)).one();
         expect(ada.name).toBe("Ada");
-        expect(ada.bio).toBeNull();
+        expect(plain(ada.bio)).toBeNull();
         const none = yield* db.select().from(users).where(eq(users.name, "Nobody")).first();
         expect(Option.isNone(none)).toBe(true);
       }),
@@ -180,7 +181,7 @@ describe("select", () => {
           .innerJoin(users, eq(posts.authorId, users.id))
           .leftJoin(reviewer, eq(posts.reviewerId, reviewer.id))
           .orderBy(posts.id);
-        expect(rows.map((r) => [r.title, r.author.name, r.reviewer])).toEqual([
+        expect(plain(rows.map((r) => [r.title, r.author.name, r.reviewer]))).toEqual([
           ["Effect", "Ada", null],
           ["Drizzle", "Ada", "Bob"],
           ["Hello", "Bob", null],
@@ -196,7 +197,7 @@ describe("select", () => {
           .select({ name: users.name, post: posts })
           .from(users)
           .leftJoin(posts, and(eq(posts.authorId, users.id), eq(posts.views, 999)));
-        expect(rows.every((r) => r.post === null)).toBe(true);
+        expect(rows.every((r) => Option.isNone(r.post))).toBe(true);
       }),
     ));
 

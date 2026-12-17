@@ -20,6 +20,7 @@
  * table's integer primary key. Triggers keep the index in step with the
  * table, and the migrator builds the index when it creates it.
  */
+import * as Option from "effect/Option";
 import type { SqliteOnly } from "@thomasfosterau/effect-orm/Dialect";
 import * as Schema from "effect/Schema";
 import { Dialect, Table } from "@thomasfosterau/effect-orm";
@@ -36,6 +37,8 @@ import {
   SqlBoolean,
   SqlInt,
   SqlNumber,
+  type OrNullable,
+  nullable,
 } from "@thomasfosterau/effect-orm/Expr";
 import { integer } from "./Column.ts";
 import * as Extension from "./Extension.ts";
@@ -59,23 +62,23 @@ export interface TableOptions<K extends string> {
    * them off with `sync: false`). `""` makes a contentless table, which
    * stores only the index.
    */
-  readonly content?: Table.AnyTable | "" | undefined;
+  readonly content?: Table.AnyTable | "";
   /** The content table's integer key, for `rowid`. Its primary key by default. */
-  readonly contentRowid?: AnyExpr | undefined;
+  readonly contentRowid?: AnyExpr;
   /** Keep an external content index up to date with triggers. Default `true`. */
-  readonly sync?: boolean | undefined;
+  readonly sync?: boolean;
   /** Columns stored but not indexed (`UNINDEXED`), by key. */
-  readonly unindexed?: ReadonlyArray<K> | undefined;
+  readonly unindexed?: ReadonlyArray<K>;
   /** The tokenizer, e.g. `"porter unicode61"` or `"trigram"`. */
-  readonly tokenize?: string | undefined;
+  readonly tokenize?: string;
   /** Prefix indexes, by prefix length in characters, for fast `term*` queries. */
-  readonly prefix?: number | ReadonlyArray<number> | undefined;
+  readonly prefix?: number | ReadonlyArray<number>;
   /** How much detail the index keeps: `"full"` (default), `"column"` or `"none"`. */
-  readonly detail?: "full" | "column" | "none" | undefined;
+  readonly detail?: "full" | "column" | "none";
   /** `columnsize=0`: don't store column sizes (bm25 then counts every column as one token). */
-  readonly columnsize?: boolean | undefined;
+  readonly columnsize?: boolean;
   /** `contentless_delete=1`: a contentless table that supports DELETE and UPDATE. */
-  readonly contentlessDelete?: boolean | undefined;
+  readonly contentlessDelete?: boolean;
 }
 
 /** An FTS5 table: its columns, plus `rowid`. */
@@ -190,7 +193,7 @@ type NameOf<T> = T extends Table.AnyTable ? Table.Name<T> : never;
 type TablesOf<A> = A extends Expr<any, infer L> ? L : never;
 
 /** A query: a string sent as a parameter, or an expression. */
-export type Query<L extends string = never> = string | Expr<string | null, L>;
+export type Query<L extends string = never> = string | Expr<OrNullable<string>, L>;
 
 const queryNode = (q: Query<string>): Node => (isExpr(q) ? q.node : param(q, Schema.String));
 
@@ -200,7 +203,7 @@ const queryNode = (q: Query<string>): Node => (isExpr(q) ? q.node : param(q, Sch
  * its syntax characters are searched for rather than parsed.
  */
 export const match = <
-  T extends Table.AnyTable | Expr<string | null, string>,
+  T extends Table.AnyTable | Expr<OrNullable<string>, string>,
   Q extends Query<string>,
 >(
   target: T,
@@ -244,10 +247,10 @@ const columnIndex = (table: Table.AnyTable, column: AnyExpr | undefined): Node =
 /** `highlight(table, column, open, close)`: the column's text with every match wrapped. */
 export const highlight = <T extends Table.AnyTable>(
   table: T,
-  column: Expr<string | null, NameOf<T>>,
+  column: Expr<OrNullable<string>, NameOf<T>>,
   open: string,
   close: string,
-): Expr<string | null, NameOf<T> | SqliteOnly> =>
+): Expr<Option.Option<string>, NameOf<T> | SqliteOnly> =>
   makeExpr(
     raw(
       "highlight(",
@@ -260,14 +263,14 @@ export const highlight = <T extends Table.AnyTable>(
       param(close, Schema.String),
       ")",
     ),
-    Schema.NullOr(Schema.String),
+    nullable(Schema.String),
   );
 
 export interface SnippetOptions<L extends string> {
   /** The column to take the snippet from. The one with the best match by default. */
-  readonly column?: Expr<string | null, L> | undefined;
-  readonly open?: string | undefined;
-  readonly close?: string | undefined;
+  readonly column?: Expr<OrNullable<string>, L>;
+  readonly open?: string;
+  readonly close?: string;
   /** Text marking cut text at either end. `"…"` by default. */
   readonly ellipsis?: string | undefined;
   /** The most tokens to return, 1 to 64. 16 by default. */
@@ -278,7 +281,7 @@ export interface SnippetOptions<L extends string> {
 export const snippet = <T extends Table.AnyTable>(
   table: T,
   options: SnippetOptions<NameOf<T>> = {},
-): Expr<string | null, NameOf<T> | SqliteOnly> =>
+): Expr<Option.Option<string>, NameOf<T> | SqliteOnly> =>
   makeExpr(
     raw(
       "snippet(",
@@ -295,7 +298,7 @@ export const snippet = <T extends Table.AnyTable>(
       param(options.tokens ?? 16, Schema.Number),
       ")",
     ),
-    Schema.NullOr(Schema.String),
+    nullable(Schema.String),
   );
 
 /** A phrase query for `text`: its words in order, with any FTS5 syntax in it taken literally. */

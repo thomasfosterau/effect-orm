@@ -1,3 +1,4 @@
+import { plain } from "./plain.ts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect, expectTypeOf, it } from "vite-plus/test";
@@ -129,7 +130,7 @@ describe("schema objects", () => {
         const [touched] = yield* db
           .select({ at: makeBooks(false).updatedAt })
           .from(makeBooks(false));
-        expect(touched).toEqual({ at: 42 });
+        expect(plain(touched)).toEqual({ at: 42 });
       }),
     ));
 

@@ -14,6 +14,7 @@
  * production branch), waits for the change to complete, and does nothing
  * when they all are. `catalog` lists what PlanetScale offers.
  */
+import * as Option from "effect/Option";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -162,8 +163,8 @@ export const declared = (database: Database.AnyDatabase): ReadonlyArray<string> 
 export const Parameter = Schema.Struct({
   name: Schema.String,
   namespace: Schema.optional(Schema.String),
-  value: Schema.optional(Schema.NullOr(Schema.String)),
-  default_value: Schema.optional(Schema.NullOr(Schema.String)),
+  value: Schema.OptionFromOptionalNullOr(Schema.String),
+  default_value: Schema.OptionFromOptionalNullOr(Schema.String),
   restart: Schema.optional(Schema.Boolean),
 });
 
@@ -172,8 +173,8 @@ export const ClusterExtension = Schema.Struct({
   /** Whether it can be enabled or disabled on the cluster. */
   can_enable: Schema.Boolean,
   description: Schema.optional(Schema.String),
-  /** Whether it is enabled on the cluster (`null` when that doesn't apply). */
-  enabled: Schema.NullOr(Schema.Boolean),
+  /** Whether it is enabled on the cluster (`Option.none()` when that doesn't apply). */
+  enabled: Schema.OptionFromNullOr(Schema.Boolean),
   internal: Schema.optional(Schema.Boolean),
   parameters: Schema.optional(Schema.Array(Parameter)),
 });
@@ -182,8 +183,8 @@ export type ClusterExtension = typeof ClusterExtension.Type;
 export const ChangeRequest = Schema.Struct({
   id: Schema.String,
   state: Schema.String,
-  started_at: Schema.optional(Schema.NullOr(Schema.String)),
-  completed_at: Schema.optional(Schema.NullOr(Schema.String)),
+  started_at: Schema.OptionFromOptionalNullOr(Schema.String),
+  completed_at: Schema.OptionFromOptionalNullOr(Schema.String),
 });
 export type ChangeRequest = typeof ChangeRequest.Type;
 
@@ -285,7 +286,9 @@ export const enable = (ref: BranchRef, names: ReadonlyArray<string>, options: En
     const unknown = names.filter((n) => !byName.get(n)?.can_enable);
     if (unknown.length > 0)
       return yield* Effect.fail(new ExtensionNotOfferedError({ names: unknown }));
-    const enabled = available.filter((e) => e.enabled === true).map((e) => e.name);
+    const enabled = available
+      .filter((e) => Option.getOrElse(e.enabled, () => false))
+      .map((e) => e.name);
     const missing = names.filter((n) => !enabled.includes(n));
     if (missing.length === 0 && options.parameters === undefined) return undefined;
     const api = yield* Api.Api;

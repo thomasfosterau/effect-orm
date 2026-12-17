@@ -14,6 +14,7 @@
  * Every operator is parenthesized, so nesting never depends on TINQL's
  * precedence rules.
  */
+import * as Option from "effect/Option";
 
 export const TypeId: unique symbol = Symbol.for("effect-orm-pg/Tinql");
 
@@ -96,15 +97,19 @@ export const all: Query = make("*");
 
 /**
  * `"a b c"`: the words in order, side by side. `slop` allows up to that many
- * extra words between them (`"a b"~2`). `null` in `words` is one word of
+ * extra words between them (`"a b"~2`). `Option.none()` in `words` is one word of
  * any kind (`_`), and an array is a choice of words at that position.
  */
 export const phrase = (
-  words: string | ReadonlyArray<string | null | ReadonlyArray<string>>,
+  words: string | ReadonlyArray<string | Option.Option<string> | ReadonlyArray<string>>,
   options?: { readonly slop?: number },
 ): Query => {
   const parts = (typeof words === "string" ? words.trim().split(/\s+/) : words).map((w) =>
-    w === null ? "_" : typeof w === "string" ? phraseWord(w) : `[${w.map(phraseWord).join(" ")}]`,
+    Option.isOption(w)
+      ? Option.match(w, { onNone: () => "_", onSome: phraseWord })
+      : typeof w === "string"
+        ? phraseWord(w)
+        : `[${w.map(phraseWord).join(" ")}]`,
   );
   return make(`"${parts.join(" ")}"${options?.slop !== undefined ? `~${int(options.slop)}` : ""}`);
 };
@@ -150,9 +155,12 @@ export const fuzzy = (
 /** `MATCHES regex`: a whole term matching a regular expression (not case or accent folded). */
 export const matches = (regex: string): Query => make(`MATCHES ${regex.replace(/\s/g, "\\$&")}`);
 
-/** `a TO b`: terms in the dictionary between `from` and `to`, inclusive. `null` leaves a bound open. */
-export const range = (from: string | null, to: string | null): Query =>
-  make(`(${from === null ? "*" : term(from).text} TO ${to === null ? "*" : term(to).text})`);
+/** `a TO b`: terms in the dictionary between `from` and `to`, inclusive. `Option.none()` leaves a bound open. */
+export const range = (from: Option.Option<string>, to: Option.Option<string>): Query => {
+  const end = (bound: Option.Option<string>) =>
+    Option.match(bound, { onNone: () => "*", onSome: (b) => term(b).text });
+  return make(`(${end(from)} TO ${end(to)})`);
+};
 
 /** `q^N`: weigh a query's matches by `factor` in the score (from 0 to 10000). */
 export const boost = (query: Input, factor: number): Query =>

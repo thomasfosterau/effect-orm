@@ -4,6 +4,7 @@
  * DISTINCT aggregates.
  */
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { describe, expect, expectTypeOf } from "vite-plus/test";
 import {
   asc,
@@ -43,10 +44,10 @@ export const expressions = (h: Harness) => {
           .from(s.users)
           .orderBy(s.users.id);
         expect(rows).toEqual([
-          { age: 36, about: "Mathematician", maybe: "Mathematician" },
-          { age: 25, about: "Bob", maybe: null },
-          { age: 0, about: "hi", maybe: "hi" },
-          { age: 41, about: "Dee", maybe: null },
+          { age: 36, about: "Mathematician", maybe: Option.some("Mathematician") },
+          { age: 25, about: "Bob", maybe: Option.none() },
+          { age: 0, about: "hi", maybe: Option.some("hi") },
+          { age: 41, about: "Dee", maybe: Option.none() },
         ]);
       }),
     );
@@ -72,7 +73,7 @@ export const expressions = (h: Harness) => {
           .select({ views: nullif(s.posts.views, 0) })
           .from(s.posts)
           .orderBy(s.posts.id);
-        expect(rows.map((r) => r.views)).toEqual([100, 10, null, 50, 30]);
+        expect(rows.map((r) => Option.getOrNull(r.views))).toEqual([100, 10, null, 50, 30]);
       }),
     );
 
@@ -81,7 +82,7 @@ export const expressions = (h: Harness) => {
         const noBio = yield* db
           .select({ name: s.users.name })
           .from(s.users)
-          .where(isNotDistinctFrom(s.users.bio, null))
+          .where(isNotDistinctFrom(s.users.bio, Option.none()))
           .orderBy(s.users.id);
         expect(noBio.map((r) => r.name)).toEqual(["Bob", "Dee"]);
         const notHi = yield* db
@@ -117,11 +118,11 @@ export const expressions = (h: Harness) => {
           .from(s.posts)
           .orderBy(s.posts.id);
         expect(rows).toEqual([
-          { hi: 4.5, lo: 4, both: 4.5 },
-          { hi: 4, lo: 4, both: null },
-          { hi: 4, lo: 3, both: 3 },
-          { hi: 4, lo: 4, both: 4 },
-          { hi: 5, lo: 4, both: 5 },
+          { hi: 4.5, lo: 4, both: Option.some(4.5) },
+          { hi: 4, lo: 4, both: Option.none() },
+          { hi: 4, lo: 3, both: Option.some(3) },
+          { hi: 4, lo: 4, both: Option.some(4) },
+          { hi: 5, lo: 4, both: Option.some(5) },
         ]);
       }),
     );
@@ -140,11 +141,11 @@ export const expressions = (h: Harness) => {
           .from(s.posts)
           .orderBy(s.posts.id);
         expect(rows.map((r) => [r.heat, r.score, !!r.big, r.open])).toEqual([
-          ["hot", 1, true, "yes"],
-          ["warm", 0, false, null],
-          ["cold", 0, false, null],
-          ["warm", 1, true, "yes"],
-          ["warm", 0, false, null],
+          ["hot", 1, true, Option.some("yes")],
+          ["warm", 0, false, Option.none()],
+          ["cold", 0, false, Option.none()],
+          ["warm", 1, true, Option.some("yes")],
+          ["warm", 0, false, Option.none()],
         ]);
       }),
     );
@@ -156,17 +157,17 @@ export const expressions = (h: Harness) => {
             label: caseOf(s.posts.status)
               .when("published", s.posts.title)
               .when("draft", "(draft)")
-              .else(null),
+              .else(Option.none()),
             rank: caseOf(s.posts.status).when("draft", 0).when("published", 1).else(2),
           })
           .from(s.posts)
           .orderBy(s.posts.id);
         expect(rows).toEqual([
-          { label: "Effect", rank: 1 },
-          { label: "(draft)", rank: 0 },
-          { label: "Hello world", rank: 1 },
-          { label: "(draft)", rank: 0 },
-          { label: "SQL", rank: 1 },
+          { label: Option.some("Effect"), rank: 1 },
+          { label: Option.some("(draft)"), rank: 0 },
+          { label: Option.some("Hello world"), rank: 1 },
+          { label: Option.some("(draft)"), rank: 0 },
+          { label: Option.some("SQL"), rank: 1 },
         ]);
       }),
     );
@@ -194,10 +195,10 @@ export const expressions = (h: Harness) => {
           .orderBy(s.posts.id)
           .limit(4);
         expect(rows).toEqual([
-          { views: "100", age: "36" },
-          { views: "10", age: "36" },
-          { views: "0", age: "25" },
-          { views: "50", age: null },
+          { views: "100", age: Option.some("36") },
+          { views: "10", age: Option.some("36") },
+          { views: "0", age: Option.some("25") },
+          { views: "50", age: Option.none() },
         ]);
       }),
     );
@@ -223,8 +224,8 @@ export const expressions = (h: Harness) => {
           .select({ sum: sumDistinct(s.posts.authorId), avg: avgDistinct(s.posts.authorId) })
           .from(s.posts)
           .one();
-        expect(row.sum).toBe(6);
-        expect(row.avg).toBeCloseTo(2, 5);
+        expect(row.sum).toEqual(Option.some(6));
+        expect(Option.getOrThrow(row.avg)).toBeCloseTo(2, 5);
       }),
     );
 

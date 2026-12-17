@@ -1,3 +1,4 @@
+import * as Option from "effect/Option";
 /**
  * Typed JSON functions (`Json` in core) on every database: path reads,
  * scalar extraction, updates, construction, aggregation and table-valued
@@ -18,7 +19,7 @@ import {
   Json,
   Table,
 } from "@thomasfosterau/effect-orm";
-import { type Env, type Harness, setup, test as registerTest } from "../harness.ts";
+import { type Env, type Harness, plain, setup, test as registerTest } from "../harness.ts";
 
 const Pet = Schema.Struct({ kind: Schema.Literals(["cat", "dog"]), name: Schema.String });
 const Profile = Schema.Struct({
@@ -120,24 +121,24 @@ export const json = (h: Harness) => {
           {
             name: "Ada",
             city: "London",
-            zip: "N1",
+            zip: Option.some("N1"),
             address: { city: "London", zip: "N1" },
-            firstTag: "math",
-            firstPet: { kind: "cat", name: "Tabby" },
-            math: 10,
+            firstTag: Option.some("math"),
+            firstPet: Option.some({ kind: "cat", name: "Tabby" }),
+            math: Option.some(10),
             joined: ada.joined,
-            note: "first",
+            note: Option.some("first"),
           },
           {
             name: "Bob",
             city: "Paris",
-            zip: null,
+            zip: Option.none(),
             address: { city: "Paris" },
-            firstTag: null,
-            firstPet: { kind: "dog", name: "Rex" },
-            math: null,
+            firstTag: Option.none(),
+            firstPet: Option.some({ kind: "dog", name: "Rex" }),
+            math: Option.none(),
             joined: bob.joined,
-            note: null,
+            note: Option.none(),
           },
         ]);
       }));
@@ -183,7 +184,7 @@ export const json = (h: Harness) => {
           })
           .from(people)
           .orderBy(people.id);
-        expect(rows).toEqual([
+        expect(plain(rows)).toEqual([
           {
             address: "object",
             tags: "array",

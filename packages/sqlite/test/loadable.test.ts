@@ -1,6 +1,7 @@
 /**
  * Extensions whose libraries aren't available in tests: what they render.
  */
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect, expectTypeOf, it } from "vite-plus/test";
@@ -51,12 +52,12 @@ describe("sqlean", () => {
     expectTypeOf(q).toExtend<
       Effect.Effect<
         ReadonlyArray<{
-          slug: string | null;
-          part: string | null;
+          slug: Option.Option<string>;
+          part: Option.Option<string>;
           id: string;
-          domain: string | null;
-          hash: string | null;
-          dist: number | null;
+          domain: Option.Option<string>;
+          hash: Option.Option<string>;
+          dist: Option.Option<number>;
         }>,
         any,
         any
@@ -105,7 +106,7 @@ describe("spellfix1", () => {
           `SELECT "vocabulary"."word" AS "c0", "vocabulary"."distance" AS "c1" FROM "vocabulary" WHERE ("vocabulary"."word" MATCH ? AND "vocabulary"."top" = ?)`,
         );
         expectTypeOf(Spellfix1.editdist3("a", users.name)).toEqualTypeOf<
-          Expr.Expr<number | null, "users" | SqliteOnly>
+          Expr.Expr<Option.Option<number>, "users" | SqliteOnly>
         >();
       }).pipe(Effect.provide(layer({ filename: ":memory:" }))),
     ));

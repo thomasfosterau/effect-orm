@@ -13,21 +13,28 @@
  * them.
  */
 import type { SqliteOnly } from "@thomasfosterau/effect-orm/Dialect";
-import { type Expr, make, SqlNumber } from "@thomasfosterau/effect-orm/Expr";
+import type * as Option from "effect/Option";
+import {
+  type Expr,
+  make,
+  SqlNumber,
+  type OrNullable,
+  nullable,
+} from "@thomasfosterau/effect-orm/Expr";
 import * as Schema from "effect/Schema";
 import * as Extension from "./Extension.ts";
 import { call, type NullIf, type Num, type TablesOf, type TypeOf } from "./internal/fn.ts";
 
-const number = (node: ReturnType<typeof call>) => make<any, any>(node, Schema.NullOr(SqlNumber));
+const number = (node: ReturnType<typeof call>) => make<any, any>(node, nullable(SqlNumber));
 
 /** A function defined for every number: NULL only for a NULL argument. */
 type Total = <X extends Num>(x: X) => Expr<NullIf<TypeOf<X>, number>, TablesOf<X> | SqliteOnly>;
 /** A function defined on part of the numbers: NULL outside it. */
-type Partial = <X extends Num>(x: X) => Expr<number | null, TablesOf<X> | SqliteOnly>;
+type Partial = <X extends Num>(x: X) => Expr<Option.Option<number>, TablesOf<X> | SqliteOnly>;
 type Binary = <X extends Num, Y extends Num>(
   x: X,
   y: Y,
-) => Expr<number | null, TablesOf<X> | TablesOf<Y> | SqliteOnly>;
+) => Expr<Option.Option<number>, TablesOf<X> | TablesOf<Y> | SqliteOnly>;
 
 const total =
   (name: string): Total =>

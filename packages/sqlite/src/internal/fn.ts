@@ -5,23 +5,25 @@ import {
   type Expr,
   isExpr,
   type Node,
+  type NullableIf,
+  type OrNullable,
   param,
   raw,
 } from "@thomasfosterau/effect-orm/Expr";
 
 /** A number argument: an expression, or a value sent as a parameter. */
-export type Num<L extends string = string> = Expr<number | null, L> | number;
+export type Num<L extends string = string> = Expr<OrNullable<number>, L> | number;
 /** A text argument. */
-export type Text<L extends string = string> = Expr<string | null, L> | string;
+export type Text<L extends string = string> = Expr<OrNullable<string>, L> | string;
 /** A blob argument. */
-export type Blob<L extends string = string> = Expr<Uint8Array | null, L> | Uint8Array;
+export type Blob<L extends string = string> = Expr<OrNullable<Uint8Array>, L> | Uint8Array;
 /** Any argument. */
 export type Arg = Expr<any, string> | string | number | bigint | Uint8Array | boolean;
 
 export type TablesOf<A> = A extends Expr<any, infer L> ? L : never;
 export type TypeOf<A> = A extends Expr<infer T, any> ? T : A;
-/** `T`, or NULL when any of `Inputs` can be. */
-export type NullIf<Inputs, T> = null extends Inputs ? T | null : T;
+/** `T`, or `Option<T>` when any of `Inputs` can be NULL. */
+export type NullIf<Inputs, T> = NullableIf<Inputs, T>;
 
 const Bytes: AnyCodec = Schema.Uint8Array as never;
 

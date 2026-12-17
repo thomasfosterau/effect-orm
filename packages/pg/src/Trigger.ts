@@ -21,6 +21,7 @@
  */
 import { Dialect, type Expr, SchemaObject, Table } from "@thomasfosterau/effect-orm";
 import * as Function from "./Function.ts";
+import { defined } from "@thomasfosterau/effect-orm/internal/defined";
 
 type Event = Function.TriggerEvent;
 
@@ -72,7 +73,7 @@ export interface InlineOptions<
   /** The function's name, if not the trigger's. */
   readonly functionName?: string;
   /** The Postgres schema of the function, if not the default one. */
-  readonly functionNamespace?: string | undefined;
+  readonly functionNamespace?: string;
 }
 
 const makeTrigger = (
@@ -81,8 +82,8 @@ const makeTrigger = (
     readonly table: Table.AnyTable;
     readonly timing: string;
     readonly events: ReadonlyArray<string>;
-    readonly forEach?: string | undefined;
-    readonly when?: string | ((dialect: Dialect.Dialect) => string) | undefined;
+    readonly forEach?: string;
+    readonly when?: string | ((dialect: Dialect.Dialect) => string);
     readonly function: Function.PgFunction;
   },
 ): SchemaObject.SchemaObject =>
@@ -180,18 +181,21 @@ export function make(
     body as any,
   );
   const when = o.when;
-  const trigger = makeTrigger(name, {
-    table: o.table,
-    timing: o.timing,
-    events: o.events,
-    forEach,
-    when:
-      typeof when === "function"
-        ? (dialect) =>
-            renderWhen(dialect, when(Function.triggerContext(o.table, o.events, forEach)).node)
-        : when,
-    function: fn,
-  });
+  const trigger = makeTrigger(
+    name,
+    defined<Parameters<typeof makeTrigger>[1]>({
+      table: o.table,
+      timing: o.timing,
+      events: o.events,
+      forEach,
+      when:
+        typeof when === "function"
+          ? (dialect) =>
+              renderWhen(dialect, when(Function.triggerContext(o.table, o.events, forEach)).node)
+          : when,
+      function: fn,
+    }),
+  );
   return Object.assign(trigger, { function: fn });
 }
 

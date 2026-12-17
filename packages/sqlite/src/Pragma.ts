@@ -10,6 +10,7 @@
  * Pragmas that change the connection (`foreign_keys`, `journal_mode`)
  * apply to the connection they run on.
  */
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
@@ -74,8 +75,8 @@ export interface ColumnInfo {
   /** The declared type, as written (`INTEGER`, `TEXT`...). */
   readonly type: string;
   readonly notNull: boolean;
-  /** The default's SQL text, or null. */
-  readonly defaultValue: string | null;
+  /** The default's SQL text, if any. */
+  readonly defaultValue: Option.Option<string>;
   /** The column's position in the primary key, from 1; 0 when it is not in it. */
   readonly primaryKey: number;
 }
@@ -97,7 +98,7 @@ export const tableInfo = (table: Table.AnyTable | string): Pragma<ReadonlyArray<
         name: c.name,
         type: c.type,
         notNull: Number(c.notnull) === 1,
-        defaultValue: c.dflt_value,
+        defaultValue: Option.fromNullOr(c.dflt_value),
         primaryKey: Number(c.pk),
       })),
   );
@@ -120,7 +121,7 @@ export const quickCheck: Pragma<ReadonlyArray<string>> = problems("PRAGMA quick_
 export interface ForeignKeyViolation {
   /** The table with the dangling reference. */
   readonly table: string;
-  readonly rowid: number | null;
+  readonly rowid: Option.Option<number>;
   /** The table it refers to. */
   readonly parent: string;
   /** The foreign key's id in `PRAGMA foreign_key_list`. */
@@ -140,7 +141,7 @@ export const foreignKeyCheck = (
     (r) =>
       r.map((v) => ({
         table: v.table,
-        rowid: v.rowid === null ? null : Number(v.rowid),
+        rowid: Option.map(Option.fromNullOr(v.rowid), Number),
         parent: v.parent,
         fkid: Number(v.fkid),
       })),

@@ -1,3 +1,4 @@
+import { plain } from "./plain.ts";
 import { PgliteClient } from "@effect/sql-pglite";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -53,7 +54,7 @@ describe("VersionChain", () => {
         const next = yield* chain.book.update({
           id,
           patch: { pages: 896 },
-          keyed: { en: { blurb: "Spice" }, fr: null },
+          keyed: { en: Option.some({ blurb: "Spice" }), fr: Option.none() },
           actor: "ada",
           root: { proposedBy: "bea" },
           expectedVersion: 0n,
@@ -62,23 +63,23 @@ describe("VersionChain", () => {
 
         const head = yield* chain.book.load(id);
         expect(
-          Option.map(head, ({ version, action, state, keyed }) => ({
-            version,
-            action,
-            state,
-            keyed,
-          })),
-        ).toEqual(
-          Option.some({
-            version: 1n,
-            action: "update",
-            state: { title: "Dune", pages: 896 },
-            keyed: { en: { blurb: "Spice" } },
-          }),
-        );
+          plain(
+            Option.map(head, ({ version, action, state, keyed }) => ({
+              version,
+              action,
+              state,
+              keyed,
+            })),
+          ),
+        ).toEqual({
+          version: 1n,
+          action: "update",
+          state: { title: "Dune", pages: 896 },
+          keyed: { en: { blurb: "Spice" } },
+        });
         const v0 = yield* chain.book.getVersion(id, 0n);
-        expect(v0.state).toEqual({ title: "Dune", pages: 412 });
-        expect(v0.keyed).toEqual({ fr: { blurb: "Épice" } });
+        expect(plain(v0.state)).toEqual({ title: "Dune", pages: 412 });
+        expect(plain(v0.keyed)).toEqual({ fr: { blurb: "Épice" } });
         expect(DateTime.isDateTime(v0.timestamp)).toBe(true);
 
         const stale = yield* Effect.flip(
@@ -100,7 +101,10 @@ describe("VersionChain", () => {
         );
         const restored = yield* chain.book.restoreVersion(id, 0n, { actor: "ada" });
         expect(restored.version).toBe(3n);
-        expect((yield* chain.book.getVersion(id, 3n)).state).toEqual({ title: "Dune", pages: 412 });
+        expect(plain((yield* chain.book.getVersion(id, 3n)).state)).toEqual({
+          title: "Dune",
+          pages: 412,
+        });
 
         const history = yield* chain.book.history(id);
         expect(history.map(({ version, action }) => [version, action])).toEqual([
@@ -219,14 +223,12 @@ describe("VersionChain with generated columns", () => {
         yield* generatedChain.memo.restoreVersion(id, 0n, { actor: undefined });
         const head = yield* generatedChain.memo.load(id);
         expect(
-          Option.map(head, ({ version, state, keyed }) => ({ version, state, keyed })),
-        ).toEqual(
-          Option.some({
-            version: 3n,
-            state: { title: "Spice", shout: "SPICE", body: "a" },
-            keyed: { en: { blurb: "melange", blurbLength: 7 } },
-          }),
-        );
+          plain(Option.map(head, ({ version, state, keyed }) => ({ version, state, keyed }))),
+        ).toEqual({
+          version: 3n,
+          state: { title: "Spice", shout: "SPICE", body: "a" },
+          keyed: { en: { blurb: "melange", blurbLength: 7 } },
+        });
       }).pipe(
         Effect.provide(ArchiveDb.layerFromEnv.pipe(Layer.provideMerge(PgliteClient.layer()))),
       ),

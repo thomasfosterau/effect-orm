@@ -76,7 +76,7 @@ import {
 
 export type { Batchable } from "./Connection.ts";
 export { type TransactionOptions, TransactionOptionsError } from "./Dialect.ts";
-import { type AnyExpr, count, type Expr, type ExprTables } from "./Expr.ts";
+import { type AnyExpr, count, type Expr, type ExprTables, type OrNullable } from "./Expr.ts";
 import {
   type CteSource,
   type UniqueCtes,
@@ -144,7 +144,7 @@ export interface Builders<Dbs extends Database.AnyDatabase> {
    */
   count<T extends Table.AnyTable>(
     table: T & Database.Routable<T, Dbs>,
-    where?: Expr<boolean | null, Table.Scope<T>>,
+    where?: Expr<OrNullable<boolean>, Table.Scope<T>>,
   ): Effect.Effect<number, QueryError>;
 
   /**

@@ -8,7 +8,7 @@
  *     const users = Table.make("users", { profile: Pg.Column.jsonb(Profile) })
  *
  *     Json.get(users.profile, "address", "city")   // JsonExpr<string>, ->
- *     Json.value(users.profile, "age")             // Expr<number | null>, ->>
+ *     Json.value(users.profile, "age")             // Expr<Option<number>>, ->>
  *     Json.set(users.profile, ["address", "city"], "Paris")
  *     Json.agg(Json.object({ id: users.id, city: Json.get(users.profile, "address", "city") }))
  *
@@ -16,7 +16,8 @@
  * - Results decode with the sub-schema at that path, so transformations
  *   inside JSON (e.g. `DateTimeUtcFromString`) apply.
  * - A step that may be missing (optional key, array index, record key, a
- *   union member without the key) makes the result nullable, as SQL does.
+ *   union member without the key, a JSON `null`) makes the result an
+ *   `Option`, as SQL makes it NULL.
  *
  * The functions here are portable: they render to Postgres (`->`, `jsonb_set`,
  * `jsonb_agg`, ...) or SQLite JSON1 (`->`, `json_set`, `json_group_array`, ...).
@@ -28,6 +29,7 @@
  * sub-schema. That keeps decoding identical on every driver, and a JSON
  * string scalar is never confused with JSON text.
  */
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as AST from "effect/SchemaAST";
 import {
@@ -38,6 +40,10 @@ import {
   type ExprType,
   ExprTypeId,
   isExpr,
+  type IsNullable,
+  type NonNull,
+  type Nullable,
+  nullable,
   type Node,
   type OrderTerm,
   param,
@@ -85,7 +91,7 @@ export interface JsonExpr<
   out Tables extends string = never,
   out K extends Kind = Kind,
 > extends Expr<T, Tables> {
-  readonly codec: JsonBrand<K, NonNullable<T>>;
+  readonly codec: JsonBrand<K, Present<T>>;
   readonly json: JsonInfo;
 }
 
@@ -121,6 +127,9 @@ export const column = <K extends Kind, S extends AnyCodec>(
 // ---------------------------------------------------------------------------
 
 type Depth = [unknown, unknown, unknown, unknown, unknown, unknown];
+
+/** A JSON value as it is when present: not SQL NULL (`Option.none()`), not JSON `null`. */
+type Present<T> = NonNullable<NonNull<T>>;
 type Prev<D extends ReadonlyArray<unknown>> = D extends readonly [unknown, ...infer R] ? R : [];
 
 type IsTuple<T extends ReadonlyArray<unknown>> = number extends T["length"] ? false : true;
@@ -128,7 +137,7 @@ type IsTuple<T extends ReadonlyArray<unknown>> = number extends T["length"] ? fa
 /** Every path into `T`, as a tuple of keys and indexes (depth-limited). */
 export type Path<T, D extends ReadonlyArray<unknown> = Depth> = D extends readonly []
   ? never
-  : PathOf<NonNullable<T>, D>;
+  : PathOf<Present<T>, D>;
 
 type PathOf<T, D extends ReadonlyArray<unknown>> =
   T extends ReadonlyArray<infer E>
@@ -144,7 +153,9 @@ type PathOf<T, D extends ReadonlyArray<unknown>> =
       : never;
 
 /** The declared type at `P`, without the `null` that a missing step adds. */
-export type Get<T, P> = P extends readonly [infer K, ...infer R] ? Get<StepDeclared<T, K>, R> : T;
+export type Get<T, P> = P extends readonly [infer K, ...infer R]
+  ? Get<StepDeclared<NonNull<T>, K>, R>
+  : T;
 
 type StepDeclared<T, K> = T extends null | undefined
   ? never
@@ -157,31 +168,42 @@ type StepDeclared<T, K> = T extends null | undefined
       : never;
 
 /**
- * The type of the value at `P`: `Get`, plus `null` when a step may be
+ * The type of the value at `P`: `Get`, as an `Option` when a step may be
  * missing. Like SQL, a missing key or index yields `NULL`.
  */
-export type At<T, P> = P extends readonly [infer K, ...infer R] ? At<Step<T, K>, R> : T;
+export type At<T, P> = AtFrom<NonNull<T>, P, IsNullable<T>>;
 
-type Step<T, K> = T extends null | undefined
-  ? null
-  : T extends ReadonlyArray<infer E>
-    ? IsTuple<T> extends true
-      ? K extends keyof T
-        ? T[K]
-        : null
-      : E | null
-    : K extends keyof T
-      ? string extends keyof T
-        ? T[K] | null
-        : {} extends Pick<T, K>
-          ? Exclude<T[K], undefined> | null
-          : T[K]
-      : null;
+type AtFrom<T, P, Missing extends boolean> = P extends readonly [infer K, ...infer R]
+  ? AtFrom<StepDeclared<T, K>, R, Missing extends true ? true : MayMiss<T, K>>
+  : Missing extends true
+    ? Nullable<T>
+    : T;
+
+/** `true` when the step `K` into `T` may find nothing. */
+type MayMiss<T, K> = true extends (
+  T extends null | undefined
+    ? true
+    : T extends ReadonlyArray<unknown>
+      ? IsTuple<T> extends true
+        ? K extends keyof T
+          ? false
+          : true
+        : true
+      : K extends keyof T
+        ? string extends keyof T
+          ? true
+          : {} extends Pick<T, K>
+            ? true
+            : false
+        : true
+)
+  ? true
+  : false;
 
 /** Paths that can be removed: the last step is an optional key, a record key or an array index. */
 export type RemovablePath<T, D extends ReadonlyArray<unknown> = Depth> = D extends readonly []
   ? never
-  : RemovableOf<NonNullable<T>, D>;
+  : RemovableOf<Present<T>, D>;
 
 type RemovableOf<T, D extends ReadonlyArray<unknown>> =
   T extends ReadonlyArray<infer E>
@@ -200,15 +222,15 @@ type RemovableOf<T, D extends ReadonlyArray<unknown>> =
 export type ArrayPath<T> =
   Path<T> extends infer P
     ? P extends ReadonlyArray<unknown>
-      ? NonNullable<Get<NonNullable<T>, P>> extends ReadonlyArray<unknown>
+      ? Present<Get<Present<T>, P>> extends ReadonlyArray<unknown>
         ? P
         : never
       : never
     : never;
 
-type ElementOf<T> = NonNullable<T> extends ReadonlyArray<infer E> ? E : never;
+type ElementOf<T> = Present<T> extends ReadonlyArray<infer E> ? E : never;
 type ValueOf<T> =
-  NonNullable<T> extends infer O ? (O extends ReadonlyArray<infer E> ? E : O[keyof O]) : never;
+  Present<T> extends infer O ? (O extends ReadonlyArray<infer E> ? E : O[keyof O]) : never;
 
 // ---------------------------------------------------------------------------
 // Runtime: schema navigation
@@ -366,11 +388,18 @@ const isJson = (e: AnyExpr): boolean =>
 
 const phantom = {} as Expr<any, any>[ExprTypeId];
 
-/** Decode JSON text with `schema` (`NULL` too, when nullable). */
-const jsonText = (schema: AnyCodec, nullable: boolean): AnyCodec =>
-  nullable
-    ? Schema.NullOr(Schema.fromJsonString(Schema.NullOr(schema)))
-    : Schema.fromJsonString(schema);
+/** Decode JSON text with `schema` (SQL NULL as `Option.none()`, when nullable). */
+const jsonText = (schema: AnyCodec, isNullable: boolean): AnyCodec =>
+  isNullable ? nullable(Schema.fromJsonString(schema)) : Schema.fromJsonString(schema);
+
+/** A JSON value to bind: `Option.none()` binds NULL, `Option.some(v)` binds `v`. */
+const bindJson = (kind: Kind, value: unknown, codec: AnyCodec): Node =>
+  Option.isOption(value)
+    ? Option.match(value, {
+        onNone: () => raw("NULL"),
+        onSome: (v) => jsonParam(kind, v, codec),
+      })
+    : jsonParam(kind, value, codec);
 
 /** Build a `JsonExpr` from its node and the schema of the document it yields. */
 export const make = <T, Tables extends string = never, K extends Kind = Kind>(
@@ -387,7 +416,7 @@ export const make = <T, Tables extends string = never, K extends Kind = Kind>(
     schema: jsonText(schema, nullable),
     propagatesNull,
     selectNode: variant({ postgres: raw("(", node, ")::text"), sqlite: node }),
-    bind: (value) => jsonParam(kind, value, nullable ? Schema.NullOr(schema) : schema),
+    bind: (value) => bindJson(kind, value, schema),
     codec: schema as any,
     json,
   };
@@ -397,7 +426,7 @@ export const make = <T, Tables extends string = never, K extends Kind = Kind>(
 const elementSchema = (e: AnyExpr): AnyCodec => {
   if (isJson(e)) {
     const i = info(e);
-    return i.nullable ? Schema.NullOr(i.schema) : i.schema;
+    return i.nullable ? nullable(i.schema) : i.schema;
   }
   return e.schema;
 };
@@ -411,7 +440,7 @@ const elementSchema = (e: AnyExpr): AnyCodec => {
  * sub-schema and can be read further, compared or aggregated.
  *
  *     Json.get(users.profile, "address", "city")   // JsonExpr<string, "users">
- *     Json.get(users.profile, "tags", 0)           // JsonExpr<string | null, "users">
+ *     Json.get(users.profile, "tags", 0)           // JsonExpr<Option<string>, "users">
  */
 export const get = <J extends JsonInput, const P extends Path<ExprType<J>>>(
   json: J,
@@ -471,7 +500,7 @@ type ScalarValue = string | number | boolean | null;
 type ScalarPath<T> =
   Path<T> extends infer P
     ? P extends ReadonlyArray<unknown>
-      ? Get<NonNullable<T>, P> extends ScalarValue
+      ? Get<Present<T>, P> extends ScalarValue
         ? P
         : never
       : never
@@ -513,7 +542,7 @@ export const value = <J extends JsonInput, const P extends ScalarPath<ExprType<J
   return {
     [ExprTypeId]: phantom,
     node,
-    schema: at.nullable ? Schema.NullOr(decode) : decode,
+    schema: at.nullable ? nullable(decode) : decode,
     propagatesNull: true,
     bind: (v) =>
       variant({
@@ -533,7 +562,7 @@ export type TypeName = "object" | "array" | "string" | "number" | "boolean" | "n
 export const typeOf = <J extends JsonInput, const P extends Path<ExprType<J>> | []>(
   json: J,
   ...path: P
-): Expr<TypeName | null, ExprTables<J>> => {
+): Expr<Nullable<TypeName>, ExprTables<J>> => {
   const i = info(json);
   locate(i, path);
   const pgTarget = path.length ? pgSteps(json.node, path, "->") : json.node;
@@ -550,9 +579,7 @@ export const typeOf = <J extends JsonInput, const P extends Path<ExprType<J>> | 
   return {
     [ExprTypeId]: phantom,
     node,
-    schema: Schema.NullOr(
-      Schema.Literals(["object", "array", "string", "number", "boolean", "null"]),
-    ),
+    schema: nullable(Schema.Literals(["object", "array", "string", "number", "boolean", "null"])),
     propagatesNull: true,
   };
 };
@@ -561,7 +588,7 @@ export const typeOf = <J extends JsonInput, const P extends Path<ExprType<J>> | 
 export const arrayLength = <J extends JsonInput, const P extends ArrayPath<ExprType<J>> | []>(
   json: J,
   ...path: P
-): Expr<number | null, ExprTables<J>> => {
+): Expr<Nullable<number>, ExprTables<J>> => {
   const i = info(json);
   locate(i, path);
   const pgTarget = path.length ? pgSteps(json.node, path, "->") : json.node;
@@ -571,7 +598,7 @@ export const arrayLength = <J extends JsonInput, const P extends ArrayPath<ExprT
       postgres: raw(`${fn(i.kind, "array_length")}(`, pgTarget, ")"),
       sqlite: raw("json_array_length(", json.node, `, ${sqlitePath(path)})`),
     }),
-    schema: Schema.NullOr(SqlInt),
+    schema: nullable(SqlInt),
     propagatesNull: true,
   };
 };
@@ -592,7 +619,7 @@ export const arrayLength = <J extends JsonInput, const P extends ArrayPath<ExprT
 export const set = <J extends JsonInput, const P extends Path<ExprType<J>>>(
   json: J,
   path: P,
-  value: Get<NonNullable<ExprType<J>>, P>,
+  value: Get<Present<ExprType<J>>, P>,
 ): JsonExpr<ExprType<J>, ExprTables<J>, KindOf<J>> => {
   const i = info(json);
   const at = locate(i, path);
@@ -611,7 +638,7 @@ export const set = <J extends JsonInput, const P extends Path<ExprType<J>>>(
 export const append = <J extends JsonInput, const P extends ArrayPath<ExprType<J>> | []>(
   json: J,
   path: P,
-  element: ElementOf<Get<NonNullable<ExprType<J>>, P>>,
+  element: ElementOf<Get<Present<ExprType<J>>, P>>,
 ): JsonExpr<ExprType<J>, ExprTables<J>, KindOf<J>> => {
   const i = info(json);
   const at = locate(i, [...path, 0]);

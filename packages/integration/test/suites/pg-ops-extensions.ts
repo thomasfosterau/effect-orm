@@ -6,6 +6,7 @@
  * skips (with a warning) when its extension isn't available, as on the CI
  * images, which ship only pgvector and PostGIS.
  */
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";
 import { asc, Client, Constraint, Database, eq, Table } from "@thomasfosterau/effect-orm";
@@ -34,7 +35,7 @@ const available = (name: string) =>
 
 const setting = (name: string) =>
   rawQuery<{ value: string | null }>(`SELECT current_setting($1, true) AS value`, [name]).pipe(
-    Effect.map((rows) => rows[0]?.value ?? null),
+    Effect.map((rows) => Option.fromNullishOr(rows[0]?.value)),
   );
 
 export const postgresOpsExtensions = (h: Harness) => {
@@ -44,7 +45,7 @@ export const postgresOpsExtensions = (h: Harness) => {
         if (!(yield* available("pg_cron"))) return;
         // pg_cron runs in one database (cron.database_name) and must be preloaded.
         const [db] = yield* rawQuery<{ db: string }>(`SELECT current_database() AS db`);
-        if ((yield* setting("cron.database_name")) !== db!.db) {
+        if (!Option.contains(yield* setting("cron.database_name"), db!.db)) {
           yield* Effect.logWarning("pg_cron is not loaded for this database; skipping");
           return;
         }
@@ -57,7 +58,7 @@ export const postgresOpsExtensions = (h: Harness) => {
             PgCron.job(name, "0 3 * * *", "SELECT 1"),
           );
           yield* h.migrator.apply(v1);
-          let job = (yield* PgCron.jobs).find((j) => j.name === name);
+          let job = (yield* PgCron.jobs).find((j) => Option.contains(j.name, name));
           expect(job).toMatchObject({ schedule: "0 3 * * *", command: "SELECT 1", active: true });
 
           const v2 = Database.make(
@@ -66,11 +67,11 @@ export const postgresOpsExtensions = (h: Harness) => {
             PgCron.job(name, "30 seconds", "SELECT 2", { active: false }),
           );
           yield* h.migrator.apply(v2);
-          job = (yield* PgCron.jobs).find((j) => j.name === name);
+          job = (yield* PgCron.jobs).find((j) => Option.contains(j.name, name));
           expect(job).toMatchObject({ schedule: "30 seconds", command: "SELECT 2", active: false });
 
           yield* h.migrator.apply(Database.make("cron1", PgCron.extension));
-          expect((yield* PgCron.jobs).some((j) => j.name === name)).toBe(false);
+          expect((yield* PgCron.jobs).some((j) => Option.contains(j.name, name))).toBe(false);
         }).pipe(Effect.ensuring(cleanup));
       }),
     );
@@ -193,7 +194,7 @@ export const postgresOpsExtensions = (h: Harness) => {
 
     test(h, "wal2json: reads typed row changes from a slot", () =>
       Effect.gen(function* () {
-        if ((yield* setting("wal_level")) !== "logical") {
+        if (!Option.contains(yield* setting("wal_level"), "logical")) {
           yield* Effect.logWarning("wal_level is not logical; skipping wal2json");
           return;
         }
@@ -255,7 +256,7 @@ export const postgresOpsExtensions = (h: Harness) => {
         const db = yield* Client.make(app);
         yield* db.insert(items).values([
           { id: 1, half: [1, 0, 0], sparse: { dimensions: 5, values: { 1: 1, 5: 2 } } },
-          { id: 2, half: [0, 1, 0], sparse: null },
+          { id: 2, half: [0, 1, 0], sparse: Option.none() },
           { id: 3, half: [0.9, 0.1, 0], sparse: { dimensions: 5, values: {} } },
         ]);
         const nearest = yield* Pgvector.withSearch(

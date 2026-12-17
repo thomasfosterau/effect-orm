@@ -2,6 +2,7 @@
  * Typed functions and trigger functions (issue #83): PL/pgSQL and SQL
  * bodies built from typed statements, run on PGlite and a real server.
  */
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { describe, expect } from "vite-plus/test";
@@ -20,7 +21,14 @@ import {
 } from "@thomasfosterau/effect-orm";
 import type * as Expr from "@thomasfosterau/effect-orm/Expr";
 import { Column, Function, Migrator, Plpgsql, Trigger } from "@thomasfosterau/effect-orm-pg";
-import { type Env, failure, type Harness, rawQuery, test as registerTest } from "../harness.ts";
+import {
+  type Env,
+  failure,
+  type Harness,
+  rawQuery,
+  test as registerTest,
+  plain,
+} from "../harness.ts";
 
 const q = Query.unbound;
 
@@ -127,7 +135,7 @@ export const postgresFunctions = (h: Harness) => {
           ],
           DELETE: ({ OLD }) => [q.insert(postLog).values({ postId: OLD.id, action: "deleted" })],
         }),
-        Plpgsql.return(null),
+        Plpgsql.return(Option.none()),
       ]),
   );
   const auditTrigger = Trigger.make("posts_audit", {
@@ -285,7 +293,7 @@ export const postgresFunctions = (h: Harness) => {
           .select({ slug: posts.slug, at: posts.updatedAt })
           .from(posts)
           .one();
-        expect(created.slug).toBe("hello-world");
+        expect(plain(created.slug)).toBe("hello-world");
         expect(created.at).not.toBeNull();
 
         yield* db.update(posts).set({ title: "Hello again" }).where(eq(posts.id, 1));
@@ -295,14 +303,14 @@ export const postgresFunctions = (h: Harness) => {
           .select({ slug: posts.slug, edits: posts.edits })
           .from(posts)
           .one();
-        expect(updated).toEqual({ slug: "hello-again", edits: 1 });
+        expect(plain(updated)).toEqual({ slug: "hello-again", edits: 1 });
 
         yield* db.deleteFrom(posts).where(eq(posts.id, 1));
         const log = yield* db
           .select({ action: postLog.action, detail: postLog.detail })
           .from(postLog)
           .orderBy(postLog.id);
-        expect(log).toEqual([
+        expect(plain(log)).toEqual([
           { action: "created", detail: null },
           { action: "renamed", detail: "Hello, World!" },
           { action: "deleted", detail: null },
@@ -387,7 +395,7 @@ export const postgresFunctions = (h: Harness) => {
         const rows = yield* rawQuery<{
           proname: string;
           prosecdef: boolean;
-          proconfig: ReadonlyArray<string> | null;
+          proconfig: Option.Option<ReadonlyArray<string>>;
           procost: number;
           proisstrict: boolean;
           proparallel: string;
@@ -426,7 +434,7 @@ export const postgresFunctions = (h: Harness) => {
           () =>
             Plpgsql.block([
               q.insert(postLog).values({ postId: 0, action: "changed" }),
-              Plpgsql.return(null),
+              Plpgsql.return(Option.none()),
             ]),
         );
         const app2 = Database.make(

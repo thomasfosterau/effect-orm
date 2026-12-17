@@ -8,6 +8,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import {
   type AnyExpr,
+  encoderFor,
   inArray,
   make,
   param,
@@ -34,7 +35,7 @@ const portableValue = (v: unknown): Option.Option<string | number> =>
 /** A key in the form the single-parameter test carries, if it has one. */
 const portable = (column: AnyExpr, key: unknown): Option.Option<string | number> =>
   column.bind === undefined
-    ? Option.flatMap(Schema.encodeUnknownOption(column.schema)(key), portableValue)
+    ? Option.flatMap(Schema.encodeUnknownOption(encoderFor(column.schema, key))(key), portableValue)
     : Option.none();
 
 /**

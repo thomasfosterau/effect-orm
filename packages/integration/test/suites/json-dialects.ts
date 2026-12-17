@@ -10,7 +10,7 @@ import { Client, Database, eq, Json, not, Table } from "@thomasfosterau/effect-o
 import type { Predicate } from "@thomasfosterau/effect-orm/Expr";
 import * as Pg from "@thomasfosterau/effect-orm-pg";
 import * as Sqlite from "@thomasfosterau/effect-orm-sqlite";
-import { type Env, type Harness, setup, test as registerTest } from "../harness.ts";
+import { type Env, type Harness, setup, test as registerTest, plain } from "../harness.ts";
 
 const Item = Schema.Struct({
   sku: Schema.String,
@@ -102,7 +102,7 @@ export const postgresJson = (h: Harness) => {
           })
           .from(items)
           .orderBy(items.id);
-        expect(found).toEqual([
+        expect(plain(found)).toEqual([
           { tags: ["red", "sale"], first: 1 },
           { tags: ["blue"], first: null },
           { tags: [], first: null },
@@ -143,7 +143,7 @@ export const postgresJson = (h: Harness) => {
           .from(items)
           .crossJoin(tag)
           .orderBy(items.id, tag.index);
-        expect(out).toEqual([
+        expect(plain(out)).toEqual([
           { sku: "a", tag: "red", kind: "object" },
           { sku: "a", tag: "sale", kind: "object" },
           { sku: "b", tag: "blue", kind: "object" },
@@ -153,7 +153,7 @@ export const postgresJson = (h: Harness) => {
           .select({ raw: items.raw, price: Json.value(items.raw, "price") })
           .from(items)
           .where(eq(Json.value(items.raw, "sku"), "c"));
-        expect(c2).toEqual({ raw: { ...rows[2], price: 1, tags: ["new"] }, price: 1 });
+        expect(plain(c2)).toEqual({ raw: { ...rows[2], price: 1, tags: ["new"] }, price: 1 });
       }));
   });
 };

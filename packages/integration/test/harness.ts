@@ -22,6 +22,7 @@ import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Reactivity from "effect/reactivity/Reactivity";
 import type * as Schema from "effect/Schema";
@@ -261,6 +262,22 @@ export const rawQuery = <A extends object = Record<string, unknown>>(
   params: ReadonlyArray<unknown> = [],
 ) =>
   Effect.flatMap(SqlClient.SqlClient, (sql) => sql.unsafe<A>(statement, params).withoutTransform);
+
+/**
+ * Rows with every `Option` replaced by its value or `null`, at any depth, to
+ * compare values that don't depend on how nulls are typed.
+ */
+export const plain = (value: unknown): any => {
+  if (Option.isOption(value)) return Option.isSome(value) ? plain(value.value) : null;
+  if (Array.isArray(value)) return value.map(plain);
+  if (
+    value !== null &&
+    typeof value === "object" &&
+    Object.getPrototypeOf(value) === Object.prototype
+  )
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, plain(v)]));
+  return value;
+};
 
 export const TIMEOUT = 60_000;
 

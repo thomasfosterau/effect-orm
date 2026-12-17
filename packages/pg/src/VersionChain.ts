@@ -18,14 +18,14 @@
  * one success and one `VersionConflict`.
  *
  * State is keyed by field across the leaf's whole path: a patch sets a field
- * with a value, clears it with `null`, and carries it forward when absent. A
- * fact-scoped level's field is written as a row of its fact table only when
- * it holds a value, so `null` there writes no row.
+ * with a value, clears a nullable one with `Option.none()`, and carries it
+ * forward when absent. A fact-scoped level's field is written as a row of its
+ * fact table only when it holds a value, so `Option.none()` there writes no row.
  */
 import type * as Client from "@thomasfosterau/effect-orm/Client";
 import type { WriteError } from "@thomasfosterau/effect-orm/Connection";
 import * as DatabaseError from "@thomasfosterau/effect-orm/DatabaseError";
-import { and, asc, desc, eq, max, scalar } from "@thomasfosterau/effect-orm/Expr";
+import { and, asc, desc, eq, max, scalar, type NonNull } from "@thomasfosterau/effect-orm/Expr";
 import * as Table from "@thomasfosterau/effect-orm/Table";
 import type * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
@@ -112,12 +112,14 @@ type Insert<Tb> = Tb extends Table.AnyTable ? Table.Insert<Tb> : {};
 
 type Facts<T extends AnyTables, L> = L extends keyof T["facts"] ? T["facts"][L] : {};
 type FactValue<Tb, F> = F extends keyof Select<Tb> ? Select<Tb>[F] : never;
-/** A fact-scoped level's facts: each nullable, `NULL` where a version has no row. */
+/** A fact-scoped level's facts: each an `Option`, none where a version has no row. */
 type FactState<T extends AnyTables, L> = {
-  readonly [F in keyof Facts<T, L> & string]: FactValue<Facts<T, L>[F], F> | null;
+  readonly [F in keyof Facts<T, L> & string]: Option.Option<NonNull<FactValue<Facts<T, L>[F], F>>>;
 };
 type FactCreate<T extends AnyTables, L> = {
-  readonly [F in keyof Facts<T, L> & string]?: FactValue<Facts<T, L>[F], F> | null | undefined;
+  readonly [F in keyof Facts<T, L> & string]?: Table.WriteValue<
+    Option.Option<NonNull<FactValue<Facts<T, L>[F], F>>>
+  >;
 };
 
 type PathState<T extends AnyTables, P> = P extends readonly [infer L, ...infer Rest]
@@ -136,9 +138,9 @@ export type State<S, T extends AnyTables, K> = Simplify<PathState<T, PathOf<S, K
 /** Leaf `K`'s state at version 0: its required columns, the rest optional. */
 export type CreateState<S, T extends AnyTables, K> = Simplify<PathCreate<T, PathOf<S, K>>>;
 
-/** A patch over leaf `K`'s state: a value sets, `null` clears, absent carries forward. */
+/** A patch over leaf `K`'s state: a value sets, `Option.none()` clears, absent carries forward. */
 export type Patch<S, T extends AnyTables, K> = {
-  readonly [F in keyof State<S, T, K>]?: State<S, T, K>[F] | undefined;
+  readonly [F in keyof State<S, T, K>]?: Table.WriteValue<State<S, T, K>[F]>;
 };
 
 /** The stable columns of every level on leaf `K`'s path, written once at create. */
@@ -166,12 +168,14 @@ export type KeyedCreate<S, T extends AnyTables, K> = K extends keyof T["keyed"]
     }
   : never;
 
-/** A per-key patch: a key's patch updates it (from nothing for a new key), `null` drops it, absent carries it. */
+/**
+ * A per-key patch: `Option.some(patch)` updates a key (from nothing for a new
+ * key), `Option.none()` drops it, absent carries it.
+ */
 export type KeyedPatch<S, T extends AnyTables, K> = {
-  readonly [key: string]:
-    | { readonly [F in keyof KeyedState<S, T, K>]?: KeyedState<S, T, K>[F] | undefined }
-    | null
-    | undefined;
+  readonly [key: string]: Option.Option<{
+    readonly [F in keyof KeyedState<S, T, K>]?: Table.WriteValue<KeyedState<S, T, K>[F]>;
+  }>;
 };
 
 /** The identity table's extras, written at create. */
@@ -190,32 +194,32 @@ export type VersionExtras<T extends AnyTables> = Omit<
 export interface Actor<VE> {
   readonly actor: string | undefined;
   /** The root version table's extras for this version. */
-  readonly root?: VE | undefined;
+  readonly root?: VE;
 }
 
 /** An optimistic-concurrency precondition. */
 export interface Precondition {
   /** Present: the write fails `StaleVersion` unless the head is exactly this. */
-  readonly expectedVersion?: bigint | undefined;
+  readonly expectedVersion?: bigint;
 }
 
 export interface CreateInput<State, IE, VE, KL, ST> extends Actor<VE> {
   /** The node's id; minted (`gen_random_uuid()`) when absent. */
-  readonly id?: string | undefined;
+  readonly id?: string;
   readonly state: State;
   /** The keyed level at version 0; none when absent. */
-  readonly keyed?: KL | undefined;
+  readonly keyed?: KL;
   /** The identity table's extras. */
-  readonly identity?: IE | undefined;
+  readonly identity?: IE;
   /** The stable columns of every level on the path. */
-  readonly stable?: ST | undefined;
+  readonly stable?: ST;
 }
 
 export interface UpdateInput<Patch, VE, KP> extends Actor<VE>, Precondition {
   readonly id: string;
   readonly patch: Patch;
   /** A per-key patch; absent, every key carries forward. */
-  readonly keyed?: KP | undefined;
+  readonly keyed?: KP;
 }
 
 export interface WriteOptions<VE> extends Actor<VE>, Precondition {}
@@ -226,7 +230,7 @@ export interface PointerInput<P extends string> extends Precondition {
   /** The version the pointer names from `at` on; `Option.none()` clears it. */
   readonly version: Option.Option<bigint>;
   /** When the fact takes effect; now when absent. */
-  readonly at?: DateTime.Utc | undefined;
+  readonly at?: DateTime.Utc;
   readonly actor: string | undefined;
 }
 
@@ -366,13 +370,13 @@ const present = (patch: Row): Row =>
 
 const applyKeyed = (
   level: KeyedRows,
-  patch: Readonly<Record<string, Row | null | undefined>> | undefined,
+  patch: Readonly<Record<string, Option.Option<Row> | undefined>> | undefined,
 ): KeyedRows => {
   const next: Record<string, Row> = { ...level };
   for (const [key, change] of Object.entries(patch ?? {})) {
     if (change === undefined) continue;
-    if (change === null) delete next[key];
-    else next[key] = { ...next[key], ...present(change) };
+    if (Option.isNone(change)) delete next[key];
+    else next[key] = { ...next[key], ...present(change.value) };
   }
   return next;
 };
@@ -380,7 +384,7 @@ const applyKeyed = (
 const isUniqueOn =
   (name: string) =>
   (error: unknown): boolean =>
-    error instanceof DatabaseError.UniqueViolation && error.constraint === name;
+    error instanceof DatabaseError.UniqueViolation && Option.contains(error.constraint, name);
 
 /**
  * Bind the chain to a tree's tables and the application's client service.
@@ -570,16 +574,17 @@ export const make = <S, T extends AnyTables, I>(config: {
       const db = yield* client;
       yield* db
         .insert(rootVersion)
-        .values({ ...who.root, id, version, action, actor: who.actor ?? null });
+        .values({ ...who.root, id, version, action, actor: Option.fromUndefinedOr(who.actor) });
       for (const level of levels) {
         const values = Object.fromEntries(
           Object.entries(content.state).filter(([key]) => level.writableKeys.includes(key)),
         );
         yield* db.insert(level.version).values({ ...values, id, version });
         for (const [key, fact] of level.facts) {
-          const value = content.state[key];
-          if (value !== null && value !== undefined) {
-            yield* db.insert(fact).values({ id, version, [key]: value });
+          const raw = content.state[key];
+          const value = Option.isOption(raw) ? raw : Option.fromUndefinedOr(raw);
+          if (Option.isSome(value)) {
+            yield* db.insert(fact).values({ id, version, [key]: value.value });
           }
         }
       }
@@ -685,7 +690,7 @@ export const make = <S, T extends AnyTables, I>(config: {
     });
 
     const merge = (
-      input: UpdateInput<Row, Row, Readonly<Record<string, Row | null | undefined>>>,
+      input: UpdateInput<Row, Row, Readonly<Record<string, Option.Option<Row> | undefined>>>,
       allowDeleted: boolean,
     ) =>
       Effect.gen(function* () {
@@ -706,13 +711,13 @@ export const make = <S, T extends AnyTables, I>(config: {
       });
 
     const update = Effect.fn(`${leaf}.update`)(function* (
-      input: UpdateInput<Row, Row, Readonly<Record<string, Row | null | undefined>>>,
+      input: UpdateInput<Row, Row, Readonly<Record<string, Option.Option<Row> | undefined>>>,
     ) {
       return yield* merge(input, false);
     });
 
     const restore = Effect.fn(`${leaf}.restore`)(function* (
-      input: UpdateInput<Row, Row, Readonly<Record<string, Row | null | undefined>>>,
+      input: UpdateInput<Row, Row, Readonly<Record<string, Option.Option<Row> | undefined>>>,
     ) {
       return yield* merge(input, true);
     });
@@ -788,8 +793,8 @@ export const make = <S, T extends AnyTables, I>(config: {
         .insert(log)
         .values({
           id,
-          version: Option.getOrNull(input.version),
-          actor: input.actor ?? null,
+          version: input.version,
+          actor: Option.fromUndefinedOr(input.actor),
           ...(input.at === undefined ? {} : { at: input.at }),
         })
         .returning({ seq: columnOf(log, "seq") })) as ReadonlyArray<{ readonly seq: bigint }>;

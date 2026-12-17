@@ -8,6 +8,7 @@
  */
 import * as TestPglite from "./pglite.ts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect, it } from "vite-plus/test";
@@ -62,9 +63,9 @@ describe("TINQL", () => {
     expect(Tinql.render("AND")).toBe(`"AND"`);
     expect(Tinql.render(`say "hi"`)).toBe(`"say \\"hi\\""`);
     expect(Tinql.render(Tinql.and("apple", Tinql.not("pie")))).toBe("(apple AND NOT pie)");
-    expect(Tinql.render(Tinql.or("a", Tinql.phrase(["b", null, ["c", "d"]], { slop: 2 })))).toBe(
-      `(a OR "b _ [c d]"~2)`,
-    );
+    expect(
+      Tinql.render(Tinql.or("a", Tinql.phrase(["b", Option.none(), ["c", "d"]], { slop: 2 }))),
+    ).toBe(`(a OR "b _ [c d]"~2)`);
     expect(Tinql.render(Tinql.fuzzy("aple", 1))).toBe("aple~1");
     expect(Tinql.render(Tinql.boost("apple", 2))).toBe("(apple)^2");
     expect(Tinql.render(Tinql.near(3, "a", "b"))).toBe("(a NEAR/3 b)");

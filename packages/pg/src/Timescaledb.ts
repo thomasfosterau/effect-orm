@@ -29,6 +29,7 @@
  * TimescaleDB is loaded at server start: on PlanetScale, enable it on the
  * cluster first.
  */
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -50,6 +51,8 @@ import {
   param,
   raw,
   SqlNumber,
+  type OrNullable,
+  nullable,
 } from "@thomasfosterau/effect-orm/Expr";
 import * as Extension from "./Extension.ts";
 
@@ -224,9 +227,9 @@ export const timeBucket = <T, L extends string>(
 export const first = <T, L extends string, L2 extends string>(
   value: Expr<T, L>,
   time: Expr<unknown, L2>,
-): Aggregate<T | null, L | L2 | PostgresOnly> =>
-  make(call("first", [value.node, time.node]), Schema.NullOr(value.schema), false) as Aggregate<
-    T | null,
+): Aggregate<Option.Option<T>, L | L2 | PostgresOnly> =>
+  make(call("first", [value.node, time.node]), nullable(value.schema), false) as Aggregate<
+    Option.Option<T>,
     L | L2 | PostgresOnly
   >;
 
@@ -234,9 +237,9 @@ export const first = <T, L extends string, L2 extends string>(
 export const last = <T, L extends string, L2 extends string>(
   value: Expr<T, L>,
   time: Expr<unknown, L2>,
-): Aggregate<T | null, L | L2 | PostgresOnly> =>
-  make(call("last", [value.node, time.node]), Schema.NullOr(value.schema), false) as Aggregate<
-    T | null,
+): Aggregate<Option.Option<T>, L | L2 | PostgresOnly> =>
+  make(call("last", [value.node, time.node]), nullable(value.schema), false) as Aggregate<
+    Option.Option<T>,
     L | L2 | PostgresOnly
   >;
 
@@ -245,11 +248,11 @@ export const last = <T, L extends string, L2 extends string>(
  * equal buckets between `min` and `max`, plus one below and one above.
  */
 export const histogram = <L extends string>(
-  value: Expr<number | null, L>,
+  value: Expr<OrNullable<number>, L>,
   min: number,
   max: number,
   buckets: number,
-): Aggregate<ReadonlyArray<number> | null, L | PostgresOnly> =>
+): Aggregate<Option.Option<ReadonlyArray<number>>, L | PostgresOnly> =>
   make(
     call("histogram", [
       value.node,
@@ -257,9 +260,9 @@ export const histogram = <L extends string>(
       param(max, Schema.Number),
       raw(param(buckets, Schema.Number), "::integer"),
     ]),
-    Schema.NullOr(Schema.Array(SqlNumber)),
+    nullable(Schema.Array(SqlNumber)),
     false,
-  ) as Aggregate<ReadonlyArray<number> | null, L | PostgresOnly>;
+  ) as Aggregate<Option.Option<ReadonlyArray<number>>, L | PostgresOnly>;
 
 // ---------------------------------------------------------------------------
 // Chunks

@@ -1,3 +1,5 @@
+import * as Option from "effect/Option";
+import { plain } from "./plain.ts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { mkdtempSync, existsSync, rmSync } from "node:fs";
@@ -48,15 +50,15 @@ describe("SQLite pragmas", () => {
         const info = yield* Pragma.tableInfo(posts);
         expect(info.map((c) => c.name)).toEqual(["id", "author", "title"]);
         expect(info[0]).toMatchObject({ primaryKey: 1, notNull: false });
-        expect(info[1]).toMatchObject({ notNull: true, defaultValue: null, primaryKey: 0 });
-        expect(info[2]?.defaultValue).toBe("'untitled'");
+        expect(plain(info[1])).toMatchObject({ notNull: true, defaultValue: null, primaryKey: 0 });
+        expect(info[2]?.defaultValue).toEqual(Option.some("'untitled'"));
 
         expect(yield* Pragma.integrityCheck()).toEqual([]);
         expect(yield* Pragma.quickCheck).toEqual([]);
 
         yield* Pragma.setForeignKeys(false);
         yield* sql.unsafe(`INSERT INTO posts (id, author) VALUES (1, 99)`);
-        expect(yield* Pragma.foreignKeyCheck(posts)).toEqual([
+        expect(plain(yield* Pragma.foreignKeyCheck(posts))).toEqual([
           { table: "posts", rowid: 1, parent: "authors", fkid: 0 },
         ]);
 

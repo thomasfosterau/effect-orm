@@ -18,11 +18,11 @@ import type { AnyBuilder, PgFunction } from "./Function.ts";
 
 export interface Options {
   /** The function converting the value (`WITH FUNCTION`). */
-  readonly function?: PgFunction | undefined;
+  readonly function?: PgFunction;
   /** `WITH INOUT`: through the types' text forms. */
-  readonly inout?: boolean | undefined;
+  readonly inout?: boolean;
   /** `AS IMPLICIT` or `AS ASSIGNMENT`; left out, the cast must be explicit. */
-  readonly context?: "implicit" | "assignment" | undefined;
+  readonly context?: "implicit" | "assignment";
 }
 
 export interface CastDefinition {

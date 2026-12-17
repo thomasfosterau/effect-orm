@@ -1,4 +1,6 @@
+import { plain as plainValues } from "./plain.ts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect, it } from "vite-plus/test";
 import { and, Client, Database, eq, sql, Table } from "@thomasfosterau/effect-orm";
@@ -89,9 +91,11 @@ describe("R*Tree", () => {
         yield* Migrator.apply(app2);
         const db2 = yield* Client.make(app2);
         expect(
-          yield* db2
-            .select({ id: boxes2.id, label: boxes2.label, color: boxes2.color })
-            .from(boxes2),
+          plainValues(
+            yield* db2
+              .select({ id: boxes2.id, label: boxes2.label, color: boxes2.color })
+              .from(boxes2),
+          ),
         ).toEqual([{ id: 3, label: "x", color: null }]);
       }),
     ));
@@ -135,7 +139,7 @@ describe("Geopoly", () => {
           .select({ name: zones.name, shape: zones.shape, area: Geopoly.area(zones.shape) })
           .from(zones)
           .where(Geopoly.containsPoint(zones.shape, 5, 5));
-        expect(rows).toEqual([
+        expect(plainValues(rows)).toEqual([
           {
             name: "square",
             shape: [
@@ -173,10 +177,10 @@ describe("Geopoly", () => {
           })
           .from(zones)
           .limit(1);
-        expect(hex!.p).toHaveLength(7);
-        expect(hex!.svg).toContain("<polyline");
+        expect(Option.getOrThrow(hex!.p)).toHaveLength(7);
+        expect(Option.getOrThrow(hex!.svg)).toContain("<polyline");
         const [group] = yield* db.select({ box: Geopoly.groupBbox(zones.shape) }).from(zones);
-        expect(group!.box![0]).toEqual([0, 0]);
+        expect(Option.getOrThrow(group!.box)[0]).toEqual([0, 0]);
       }),
     ));
 });
@@ -190,7 +194,7 @@ describe("math functions", () => {
         yield* Migrator.apply(app);
         const db = yield* Client.make(app);
         yield* db.insert(t).values([
-          { x: 4, y: null },
+          { x: 4, y: Option.none() },
           { x: -1, y: 2 },
         ]);
         const rows = yield* db
@@ -204,7 +208,7 @@ describe("math functions", () => {
           })
           .from(t)
           .orderBy(t.x);
-        expect(rows).toEqual([
+        expect(plainValues(rows)).toEqual([
           { sqrt: null, pow: 1, floor: 3, atan2: Math.PI / 4, y: 2, log: 3 },
           { sqrt: 2, pow: 16, floor: 3, atan2: Math.PI / 4, y: null, log: 3 },
         ]);
@@ -269,14 +273,14 @@ describe("sqlite-vec", () => {
             version: SqliteVec.version(),
           })
           .from(plain);
-        expect(row).toMatchObject({
+        expect(plainValues(row)).toMatchObject({
           v: [3, 4, 0],
           l2: 5,
           len: 3,
           json: "[3.000000,4.000000,0.000000]",
           type: "float32",
         });
-        expect(row!.n![0]).toBeCloseTo(0.6);
+        expect(Option.getOrThrow(row!.n)[0]).toBeCloseTo(0.6);
         expect(row!.version).toMatch(/^v0\./);
       }),
       [app],

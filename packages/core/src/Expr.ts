@@ -14,6 +14,7 @@
  * At runtime an expression is a small AST (`Node`) plus the Effect `Schema`
  * used to decode it when it appears in a select list.
  */
+import * as Option from "effect/Option";
 import { hasProperty } from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
@@ -107,11 +108,23 @@ export const fragment = (fragment: Statement.Fragment): FragmentNode => ({
   _tag: "Fragment",
   fragment,
 });
+/**
+ * A bound parameter. A plain value bound against a nullable codec is encoded
+ * with the codec of the value inside, so `eq(users.bio, "x")` needs no
+ * `Option.some`.
+ */
 export const param = (value: unknown, encoder: AnyCodec): ParamNode => ({
   _tag: "Param",
   value,
-  encoder,
+  encoder: encoderFor(encoder, value),
 });
+
+/**
+ * The codec that encodes `value` for a column or expression of `schema`: a
+ * plain value against a nullable codec is encoded with the codec inside it.
+ */
+export const encoderFor = (schema: AnyCodec, value: unknown): AnyCodec =>
+  Option.isOption(value) ? schema : nonNull(schema);
 
 export const identifier = (name: string): IdentifierNode => ({ _tag: "Identifier", name });
 
@@ -163,7 +176,7 @@ export interface Expr<out T, out Tables extends string = never> {
   /** Schema used to decode this expression when it is selected. */
   readonly schema: AnyCodec;
   /**
-   * When `true` (the default) the selected value becomes `T | null` if any of
+   * When `true` (the default) the selected value becomes `Option<T>` if any of
    * the referenced tables is on the nullable side of an outer join.
    * Aggregates such as `count` set this to `false`.
    */
@@ -201,6 +214,63 @@ export const make = <T, Tables extends string = never>(
 
 export const isExpr = (u: unknown): u is AnyExpr =>
   typeof u === "object" && u !== null && ExprTypeId in u;
+
+// ---------------------------------------------------------------------------
+// NULL
+// ---------------------------------------------------------------------------
+
+/**
+ * A value SQL may return as NULL: `Option<A>`, never `Option<Option<A>>`.
+ * Rows and expressions model NULL as `Option.none()`.
+ */
+export type Nullable<T> = Option.Option<NonNull<T>>;
+
+/** The value of `T` when it isn't NULL. */
+export type NonNull<T> = T extends Option.Option<infer A> ? A : T;
+
+/** `true` when SQL may return NULL for a `T` (for any member of a union). */
+export type IsNullable<T> = true extends (T extends Option.Option<any> ? true : false)
+  ? true
+  : false;
+
+/** `T`, or the same value where SQL may return NULL. */
+export type OrNullable<T> = NonNull<T> | Nullable<T>;
+
+/** A union of `A` and `Option<A>` as the one type a NULL-able result has. */
+export type Normalize<T> = NullableIf<T, T>;
+
+/** `T`, made nullable when `When` is. */
+export type NullableIf<When, T> = IsNullable<When> extends true ? Nullable<T> : T;
+
+const innerCodecs = new WeakMap<AnyCodec, AnyCodec>();
+const nullableCodecs = new WeakMap<AnyCodec, AnyCodec>();
+
+/**
+ * The codec of a value that may be NULL: `Option.none()` for NULL and
+ * `Option.some(a)` for a value `schema` decodes. A nullable codec is its own
+ * nullable codec.
+ */
+export const nullable = <S extends AnyCodec>(
+  schema: S,
+): Schema.Codec<Nullable<S["Type"]>, S["Encoded"] | null, never, never> => {
+  if (innerCodecs.has(schema)) return schema;
+  const known = nullableCodecs.get(schema);
+  if (known !== undefined) return known;
+  const codec: AnyCodec = Schema.OptionFromNullOr(schema);
+  innerCodecs.set(codec, schema);
+  nullableCodecs.set(schema, codec);
+  return codec;
+};
+
+/** `true` when `schema` decodes NULL to `Option.none()`. */
+export const isNullable = (schema: AnyCodec): boolean => innerCodecs.has(schema);
+
+/** The codec of the value inside a nullable codec, or `schema` itself. */
+export const nonNull = (schema: AnyCodec): AnyCodec => innerCodecs.get(schema) ?? schema;
+
+/** `nullable(schema)` when any of `when` is nullable, else `schema`. */
+export const nullableIf = (schema: AnyCodec, ...when: ReadonlyArray<AnyCodec>): AnyCodec =>
+  when.some(isNullable) ? nullable(schema) : schema;
 
 // ---------------------------------------------------------------------------
 // Result codecs
@@ -270,21 +340,31 @@ export const SqlInt: Schema.Codec<number, number | bigint, never, never> = orBig
  * as `boolean`, and both return NULL when an operand is NULL (three-valued
  * logic), so the decoder accepts all of these.
  */
-export const SqlBoolean: AnyCodec = Schema.NullOr(
-  Schema.Union([Schema.Boolean, orBigInt(Schema.BooleanFromBit)]),
-);
+export const SqlBoolean: Schema.Codec<boolean, boolean | number | bigint, never, never> =
+  Schema.Union([Schema.Boolean, orBigInt(Schema.BooleanFromBit)]);
+
+/**
+ * A function's result codec: `schema`, nullable when any expression among
+ * `args` may be NULL (a plain value never is), as SQL functions are.
+ */
+export const resultOf = (schema: AnyCodec, ...args: ReadonlyArray<unknown>): AnyCodec =>
+  nullableIf(schema, ...args.flatMap((a) => (isExpr(a) ? [a.schema] : [])));
+
+/** `SqlBoolean`, NULL (`Option.none()`) when any of `operands` may be NULL. */
+export const truthOf = (...operands: ReadonlyArray<unknown>): AnyCodec =>
+  resultOf(SqlBoolean, ...operands);
 
 /**
  * A condition, for `where`, `having`, join conditions... It may be NULL
  * (unknown), which filters treat like `false`.
  */
-export type Predicate<Tables extends string = never> = Expr<boolean | null, Tables>;
+export type Predicate<Tables extends string = never> = Expr<OrNullable<boolean>, Tables>;
 
 /** The result of a comparison over a `T`: NULL when `T` can be. */
-export type Truth<T> = null extends T ? boolean | null : boolean;
+export type Truth<T> = NullableIf<T, boolean>;
 
 /** A value that can stand on the right hand side of a comparison with `Expr<T>`. */
-export type Operand<T, Tables extends string> = Expr<T, Tables> | NonNullable<T>;
+export type Operand<T, Tables extends string> = Expr<T, Tables> | NonNull<T>;
 
 /** A plain value bound against `e`: a parameter, cast if `e` asks for it. */
 export const bindTo = (e: AnyExpr, value: unknown): Node =>
@@ -301,8 +381,8 @@ const operand = (left: AnyExpr, right: unknown): Node =>
  * not have.
  */
 export interface Comparison {
-  <T, L extends string>(left: Expr<T, L>, right: NoInfer<NonNullable<T>>): Expr<Truth<T>, L>;
-  <T, L extends string, R extends string, U extends NoInfer<T> | null>(
+  <T, L extends string>(left: Expr<T, L>, right: NoInfer<NonNull<T>>): Expr<Truth<T>, L>;
+  <T, L extends string, R extends string, U extends OrNullable<NoInfer<T>>>(
     left: Expr<T, L>,
     right: Expr<U, R>,
   ): Expr<Truth<T | U>, L | R>;
@@ -310,7 +390,7 @@ export interface Comparison {
 
 const binary = (op: string): Comparison =>
   ((left: AnyExpr, right: unknown) =>
-    make(raw(left.node, ` ${op} `, operand(left, right)), SqlBoolean)) as Comparison;
+    make(raw(left.node, ` ${op} `, operand(left, right)), truthOf(left, right))) as Comparison;
 
 export const eq = binary("=");
 
@@ -318,9 +398,9 @@ export const eq = binary("=");
 export interface PostgresComparison {
   <T, L extends string>(
     left: Expr<T, L>,
-    right: NoInfer<NonNullable<T>>,
+    right: NoInfer<NonNull<T>>,
   ): Expr<Truth<T>, L | PostgresOnly>;
-  <T, L extends string, R extends string, U extends NoInfer<T> | null>(
+  <T, L extends string, R extends string, U extends OrNullable<NoInfer<T>>>(
     left: Expr<T, L>,
     right: Expr<U, R>,
   ): Expr<Truth<T | U>, L | R | PostgresOnly>;
@@ -339,7 +419,7 @@ export const lt = binary("<");
 export const lte = binary("<=");
 
 /** A `LIKE` (or `ILIKE`) match against a pattern. */
-export type PatternMatch = <T extends string | null, L extends string>(
+export type PatternMatch = <T extends OrNullable<string>, L extends string>(
   left: Expr<T, L>,
   pattern: string,
 ) => Expr<Truth<T>, L>;
@@ -347,7 +427,7 @@ export type PatternMatch = <T extends string | null, L extends string>(
 const pattern =
   (render: (left: Node, pattern: Node) => Node): PatternMatch =>
   (left, p) =>
-    make(render(left.node, param(p, Schema.String)), SqlBoolean);
+    make(render(left.node, param(p, Schema.String)), truthOf(left));
 
 /** Case-sensitive on Postgres; SQLite's `LIKE` ignores ASCII case. */
 export const like: PatternMatch = pattern((l, p) => raw(l, " LIKE ", p));
@@ -448,15 +528,16 @@ export const notExists = <O extends string>(query: Subquery<unknown, O>): Expr<b
  */
 export const scalar = <Row, O extends string>(
   query: Subquery<Row, O> & SingleColumn<Row>,
-): Expr<ColumnValue<Row> | null, O> => {
+): Expr<Nullable<ColumnValue<Row>>, O> => {
   const schema = singleColumn(query);
-  return make(parenthesized(query), Schema.NullOr(schema));
+  return make(parenthesized(query), nullable(schema));
 };
 
 /** The value of a row of expressions: a tuple, NULL-able if any element is. */
-export type RowValue<Es extends ReadonlyArray<AnyExpr>> =
-  | { readonly [K in keyof Es]: ExprType<Es[K]> }
-  | (null extends ExprType<Es[number]> ? null : never);
+export type RowValue<Es extends ReadonlyArray<AnyExpr>> = NullableIf<
+  ExprType<Es[number]>,
+  { readonly [K in keyof Es]: ExprType<Es[K]> }
+>;
 
 /**
  * A row value, `(a, b, ...)`, to compare with another row or a tuple of plain
@@ -471,7 +552,7 @@ export const row = <const Es extends readonly [AnyExpr, AnyExpr, ...Array<AnyExp
   es.forEach((e, i) => parts.push(...(i ? [", "] : []), e.node));
   parts.push(")");
   return {
-    ...make(raw(...parts), Schema.Unknown),
+    ...make(raw(...parts), nullableIf(Schema.Unknown, ...es.map((e) => e.schema))),
     bind: (value: unknown) => {
       const values = value as ReadonlyArray<unknown>;
       if (!Array.isArray(values) || values.length !== es.length)
@@ -488,32 +569,32 @@ export const row = <const Es extends readonly [AnyExpr, AnyExpr, ...Array<AnyExp
 export interface Membership {
   <T, L extends string>(
     left: Expr<T, L>,
-    values: ReadonlyArray<NoInfer<NonNullable<T>>>,
+    values: ReadonlyArray<NoInfer<NonNull<T>>>,
   ): Expr<Truth<T>, L>;
   <T, L extends string, Row, O extends string>(
     left: Expr<T, L>,
     query: Subquery<Row, O> &
       SingleColumn<Row> &
-      ([NonNullable<ColumnValue<Row>>] extends [NoInfer<NonNullable<T>>]
+      ([NonNull<ColumnValue<Row>>] extends [NoInfer<NonNull<T>>]
         ? unknown
         : "The subquery's field has a different type"),
-  ): Expr<boolean | null, L | O>;
+  ): Expr<Nullable<boolean>, L | O>;
 }
 
 const membership = (op: "IN" | "NOT IN", empty: string): Membership =>
   ((left: AnyExpr, values: ReadonlyArray<unknown> | AnySubquery) => {
     if (isSubquery(values)) {
       singleColumn(values);
-      return make(raw(left.node, ` ${op} `, parenthesized(values)), SqlBoolean);
+      return make(raw(left.node, ` ${op} `, parenthesized(values)), nullable(SqlBoolean));
     }
-    if (values.length === 0) return make(raw(empty), SqlBoolean);
+    if (values.length === 0) return make(raw(empty), truthOf(left));
     const parts: Array<string | Node> = [left.node, ` ${op} (`];
     values.forEach((v, i) => {
       if (i > 0) parts.push(", ");
       parts.push(bindTo(left, v));
     });
     parts.push(")");
-    return make(raw(...parts), SqlBoolean);
+    return make(raw(...parts), truthOf(left));
   }) as Membership;
 
 /** An empty list matches nothing. */
@@ -526,17 +607,17 @@ export const notInArray: Membership = membership("NOT IN", "1 = 1");
 
 export const between = <T, L extends string>(
   e: Expr<T, L>,
-  low: NoInfer<NonNullable<T>>,
-  high: NoInfer<NonNullable<T>>,
+  low: NoInfer<NonNull<T>>,
+  high: NoInfer<NonNull<T>>,
 ): Expr<Truth<T>, L> =>
-  make(raw(e.node, " BETWEEN ", bindTo(e, low), " AND ", bindTo(e, high)), SqlBoolean);
+  make(raw(e.node, " BETWEEN ", bindTo(e, low), " AND ", bindTo(e, high)), truthOf(e));
 
 export const notBetween = <T, L extends string>(
   e: Expr<T, L>,
-  low: NoInfer<NonNullable<T>>,
-  high: NoInfer<NonNullable<T>>,
+  low: NoInfer<NonNull<T>>,
+  high: NoInfer<NonNull<T>>,
 ): Expr<Truth<T>, L> =>
-  make(raw(e.node, " NOT BETWEEN ", bindTo(e, low), " AND ", bindTo(e, high)), SqlBoolean);
+  make(raw(e.node, " NOT BETWEEN ", bindTo(e, low), " AND ", bindTo(e, high)), truthOf(e));
 
 const junction =
   (op: "AND" | "OR") =>
@@ -550,14 +631,14 @@ const junction =
       parts.push(p.node);
     });
     parts.push(")");
-    return make(raw(...parts), SqlBoolean);
+    return make(raw(...parts), truthOf(...predicates));
   };
 
 export const and = junction("AND");
 export const or = junction("OR");
 
-export const not = <T extends boolean | null, L extends string>(p: Expr<T, L>): Expr<T, L> =>
-  make(raw("NOT (", p.node, ")"), SqlBoolean);
+export const not = <T extends OrNullable<boolean>, L extends string>(p: Expr<T, L>): Expr<T, L> =>
+  make(raw("NOT (", p.node, ")"), truthOf(p));
 
 // ---------------------------------------------------------------------------
 // Conditional and null expressions
@@ -565,26 +646,22 @@ export const not = <T extends boolean | null, L extends string>(p: Expr<T, L>): 
 
 /** `a IS DISTINCT FROM b`: `<>` that treats NULL as a value. Never NULL. */
 export const isDistinctFrom: {
-  <T, L extends string>(left: Expr<T, L>, right: NoInfer<NonNullable<T>> | null): Expr<boolean, L>;
-  <T, L extends string, R extends string, U extends NoInfer<T> | null>(
+  <T, L extends string>(left: Expr<T, L>, right: NoInfer<OrNullable<T>>): Expr<boolean, L>;
+  <T, L extends string, R extends string, U extends OrNullable<NoInfer<T>>>(
     left: Expr<T, L>,
     right: Expr<U, R>,
   ): Expr<boolean, L | R>;
 } = ((left: AnyExpr, right: unknown) =>
-  make(
-    distinct(left, right, "IS DISTINCT FROM", "IS NOT"),
-    Schema.Union([Schema.Boolean, orBigInt(Schema.BooleanFromBit)]),
-  )) as any;
+  make(distinct(left, right, "IS DISTINCT FROM", "IS NOT"), SqlBoolean)) as any;
 
 /** `a IS NOT DISTINCT FROM b`: `=` that treats NULL as a value. Never NULL. */
 export const isNotDistinctFrom: typeof isDistinctFrom = ((left: AnyExpr, right: unknown) =>
-  make(
-    distinct(left, right, "IS NOT DISTINCT FROM", "IS"),
-    Schema.Union([Schema.Boolean, orBigInt(Schema.BooleanFromBit)]),
-  )) as any;
+  make(distinct(left, right, "IS NOT DISTINCT FROM", "IS"), SqlBoolean)) as any;
 
 function distinct(left: AnyExpr, right: unknown, pg: string, sqlite: string): Node {
-  const r = right === null ? raw("NULL") : operand(left, right);
+  const r = Option.isOption(right)
+    ? Option.match(right, { onNone: () => raw("NULL"), onSome: (v) => operand(left, v) })
+    : operand(left, right);
   return variant({
     postgres: raw("(", left.node, ` ${pg} `, r, ")"),
     sqlite: raw("(", left.node, ` ${sqlite} `, r, ")"),
@@ -595,7 +672,7 @@ function distinct(left: AnyExpr, right: unknown, pg: string, sqlite: string): No
 type AnyNonNull<Args extends ReadonlyArray<unknown>> = true extends (
   Args[number] extends infer A
     ? A extends Expr<infer U, any>
-      ? null extends U
+      ? IsNullable<U> extends true
         ? false
         : true
       : true
@@ -612,7 +689,7 @@ type ArgTables<Args extends ReadonlyArray<unknown>> = Args[number] extends infer
   : never;
 
 /** Expressions, or plain values of the same type. */
-type SameTypeArgs<T> = ReadonlyArray<Expr<NoInfer<T> | null, string> | NoInfer<NonNullable<T>>>;
+type SameTypeArgs<T> = ReadonlyArray<Expr<OrNullable<NoInfer<T>>, string> | NoInfer<NonNull<T>>>;
 
 /**
  * `COALESCE(a, b, ...)`: the first argument that is not NULL. NULL only when
@@ -622,25 +699,33 @@ type SameTypeArgs<T> = ReadonlyArray<Expr<NoInfer<T> | null, string> | NoInfer<N
 export const coalesce = <T, L extends string, const Rest extends SameTypeArgs<T>>(
   first: Expr<T, L>,
   ...rest: Rest
-): Expr<AnyNonNull<Rest> extends true ? NonNullable<T> : T, L | ArgTables<Rest>> => {
+): Expr<AnyNonNull<Rest> extends true ? NonNull<T> : T, L | ArgTables<Rest>> => {
   const parts: Array<string | Node> = ["COALESCE(", first.node];
   for (const a of rest) parts.push(", ", operand(first, a));
   parts.push(")");
-  return { ...make(raw(...parts), first.schema), bind: first.bind, selectNode: undefined };
+  // A plain fallback value is never NULL, even when the other arguments' table is outer-joined.
+  const propagatesNull = rest.every(isExpr);
+  return {
+    ...make(raw(...parts), firstNonNull(first, rest), propagatesNull),
+    bind: first.bind,
+  };
 };
+
+/** `first`'s codec, nullable only when every argument may be NULL. */
+const firstNonNull = (first: AnyExpr, rest: ReadonlyArray<unknown>): AnyCodec =>
+  [first, ...rest].every((a) => isExpr(a) && isNullable(a.schema))
+    ? first.schema
+    : nonNull(first.schema);
 
 /** `NULLIF(a, b)`: NULL when `a = b`, otherwise `a`. */
 export const nullif: {
-  <T, L extends string>(left: Expr<T, L>, right: NoInfer<NonNullable<T>>): Expr<T | null, L>;
+  <T, L extends string>(left: Expr<T, L>, right: NoInfer<NonNull<T>>): Expr<Nullable<T>, L>;
   <T, L extends string, R extends string>(
     left: Expr<T, L>,
-    right: Expr<NoInfer<T> | null, R>,
-  ): Expr<T | null, L | R>;
+    right: Expr<OrNullable<NoInfer<T>>, R>,
+  ): Expr<Nullable<T>, L | R>;
 } = ((left: AnyExpr, right: unknown) =>
-  make(
-    raw("NULLIF(", left.node, ", ", operand(left, right), ")"),
-    Schema.NullOr(left.schema),
-  )) as any;
+  make(raw("NULLIF(", left.node, ", ", operand(left, right), ")"), nullable(left.schema))) as any;
 
 /**
  * The largest argument, ignoring NULLs: NULL only when all are. Postgres
@@ -650,14 +735,14 @@ export const nullif: {
 export const greatest = <T, L extends string, const Rest extends SameTypeArgs<T>>(
   first: Expr<T, L>,
   ...rest: Rest
-): Expr<AnyNonNull<Rest> extends true ? NonNullable<T> : T, L | ArgTables<Rest>> =>
+): Expr<AnyNonNull<Rest> extends true ? NonNull<T> : T, L | ArgTables<Rest>> =>
   extreme("GREATEST", "max", first, rest) as any;
 
 /** The smallest argument, ignoring NULLs: NULL only when all are. See `greatest`. */
 export const least = <T, L extends string, const Rest extends SameTypeArgs<T>>(
   first: Expr<T, L>,
   ...rest: Rest
-): Expr<AnyNonNull<Rest> extends true ? NonNullable<T> : T, L | ArgTables<Rest>> =>
+): Expr<AnyNonNull<Rest> extends true ? NonNull<T> : T, L | ArgTables<Rest>> =>
   extreme("LEAST", "min", first, rest) as any;
 
 const list = (nodes: ReadonlyArray<Node>): Array<string | Node> =>
@@ -685,7 +770,7 @@ const extreme = (
   return {
     ...make(
       variant({ postgres: raw(`${pg}(`, ...list(nodes), ")"), sqlite: sqliteNode }),
-      first.schema,
+      firstNonNull(first, rest),
     ),
     bind: first.bind,
   };
@@ -694,7 +779,14 @@ const extreme = (
 /** A value that is not an expression, given a SQL type so Postgres can infer it. */
 const literalValue = (value: unknown): AnyExpr => {
   if (isExpr(value)) return value;
-  if (value === null) return make(raw("NULL"), Schema.Null);
+  if (Option.isOption(value))
+    return Option.match(value, {
+      onNone: () => make(raw("NULL"), nullable(Schema.Unknown)),
+      onSome: (v) => {
+        const e = literalValue(v);
+        return { ...e, schema: nullable(e.schema) };
+      },
+    });
   const typed = (schema: AnyCodec, pgType: string) => {
     const p = param(value, schema);
     return make(variant({ postgres: raw("CAST(", p, ` AS ${pgType})`), sqlite: p }), schema);
@@ -718,7 +810,7 @@ const literalValue = (value: unknown): AnyExpr => {
       return typed(Schema.Union([Schema.BigInt, BigIntFromInt, Schema.BigIntFromString]), "bigint");
     default:
       throw new Error(
-        `A CASE result must be an expression, a string, number, boolean, bigint or null; got ${typeof value}`,
+        `A CASE result must be an expression, a string, number, boolean, bigint or Option; got ${typeof value}`,
       );
   }
 };
@@ -732,25 +824,25 @@ type ValueType<V> = V extends Expr<infer U, any> ? U : V;
  * A `CASE` expression with no `ELSE` yet: NULL when no branch matches. Add
  * branches with `when`, finish with `else`.
  */
-export interface Case<out T, out Tables extends string> extends Expr<T | null, Tables> {
-  readonly when: <L extends string, const V extends CaseValue<NoInfer<T> | null>>(
+export interface Case<out T, out Tables extends string> extends Expr<Nullable<T>, Tables> {
+  readonly when: <L extends string, const V extends CaseValue<OrNullable<NoInfer<T>>>>(
     condition: Predicate<L>,
     then: V,
   ) => Case<T, Tables | L | ValueTables<V>>;
-  readonly else: <const V extends CaseValue<NoInfer<T> | null>>(
+  readonly else: <const V extends CaseValue<OrNullable<NoInfer<T>>>>(
     value: V,
-  ) => Expr<T | ValueType<V>, Tables | ValueTables<V>>;
+  ) => Expr<Normalize<T | ValueType<V>>, Tables | ValueTables<V>>;
 }
 
 /** A simple `CASE subject WHEN value THEN ...` with no `ELSE` yet. */
-export interface SimpleCase<S, out T, out Tables extends string> extends Expr<T | null, Tables> {
-  readonly when: <const V extends CaseValue<NoInfer<T> | null>>(
+export interface SimpleCase<S, out T, out Tables extends string> extends Expr<Nullable<T>, Tables> {
+  readonly when: <const V extends CaseValue<OrNullable<NoInfer<T>>>>(
     value: Operand<S, string>,
     then: V,
   ) => SimpleCase<S, T, Tables | ValueTables<V>>;
-  readonly else: <const V extends CaseValue<NoInfer<T> | null>>(
+  readonly else: <const V extends CaseValue<OrNullable<NoInfer<T>>>>(
     value: V,
-  ) => Expr<T | ValueType<V>, Tables | ValueTables<V>>;
+  ) => Expr<Normalize<T | ValueType<V>>, Tables | ValueTables<V>>;
 }
 
 interface CaseState {
@@ -765,10 +857,17 @@ interface CaseState {
  */
 const caseTyping = (values: ReadonlyArray<unknown>): AnyExpr | undefined =>
   values.find((v): v is AnyExpr => isExpr(v)) ??
-  values.filter((v) => v !== null).map(literalValue)[0];
+  values.filter((v) => !(Option.isOption(v) && Option.isNone(v))).map(literalValue)[0];
 
-const caseValue = (typing: AnyExpr | undefined, v: unknown): Node =>
-  isExpr(v) ? v.node : v === null ? raw("NULL") : typing ? bindTo(typing, v) : literalValue(v).node;
+const caseValue = (typing: AnyExpr | undefined, v: unknown): Node => {
+  if (isExpr(v)) return v.node;
+  if (Option.isOption(v))
+    return Option.match(v, { onNone: () => raw("NULL"), onSome: (a) => caseValue(typing, a) });
+  return typing ? bindTo(typing, v) : literalValue(v).node;
+};
+
+/** A CASE result may be NULL when a branch's value may be. */
+const mayBeNull = (v: unknown): boolean => (isExpr(v) ? isNullable(v.schema) : Option.isOption(v));
 
 const renderCase = (s: CaseState, otherwise: { readonly value: unknown } | undefined) => {
   const values = [...s.branches.map((b) => b.result), ...(otherwise ? [otherwise.value] : [])];
@@ -787,8 +886,11 @@ const renderCase = (s: CaseState, otherwise: { readonly value: unknown } | undef
   }
   if (otherwise) parts.push(" ELSE ", caseValue(typed, otherwise.value));
   parts.push(" END)");
-  const schema = typing ? typing.schema : Schema.Null;
-  return make(raw(...parts), otherwise ? schema : Schema.NullOr(schema));
+  const schema = nonNull(typing ? typing.schema : Schema.Unknown);
+  return make(
+    raw(...parts),
+    otherwise === undefined || values.some(mayBeNull) ? nullable(schema) : schema,
+  );
 };
 
 const caseExpr = (s: CaseState): any => ({
@@ -870,8 +972,8 @@ export interface CastTarget<out T> {
 export const cast = <T, L extends string, U>(
   e: Expr<T, L>,
   to: CastTarget<U>,
-): Expr<null extends T ? U | null : U, L> =>
-  make(raw("CAST(", e.node, ` AS ${to.config.sqlType})`), Schema.NullOr(to.schema));
+): Expr<NullableIf<T, U>, L> =>
+  make(raw("CAST(", e.node, ` AS ${to.config.sqlType})`), nullableIf(nonNull(to.schema), e.schema));
 
 // ---------------------------------------------------------------------------
 // Aggregates
@@ -959,7 +1061,7 @@ export interface FrameValueOver<T, Tables extends string> {
   ): NoInfer<Expr<T, Tables | L | WindowMarker>>;
   <L extends string = never>(
     spec: WindowSpec<L> & NoNestedWindow<L>,
-  ): NoInfer<Expr<T | null, Tables | L | WindowMarker>>;
+  ): NoInfer<Expr<Nullable<T>, Tables | L | WindowMarker>>;
 }
 
 /**
@@ -1057,12 +1159,16 @@ export interface FrameValueWindowFunction<out T, out Tables extends string = nev
  */
 export const windowFunction = <T, Tables extends string>(
   node: Node,
-  schema: AnyCodec,
+  schema: AnyCodec | ((spec: WindowSpec<string> | undefined) => AnyCodec),
   propagatesNull = false,
   selectNode?: Node,
 ): { readonly over: (spec?: WindowSpec<string>) => Expr<T, Tables> } => ({
   over: (spec) => ({
-    ...make<T, Tables>(overNode(node, spec), schema, propagatesNull),
+    ...make<T, Tables>(
+      overNode(node, spec),
+      Schema.isSchema(schema) ? schema : schema(spec),
+      propagatesNull,
+    ),
     selectNode: selectNode && overNode(selectNode, spec),
   }),
 });
@@ -1128,23 +1234,25 @@ export const countDistinct = <L extends string>(
 ): FilterableAggregate<number, L> =>
   filterableAggregate(raw("count(DISTINCT ", e.node, ")"), SqlNumber);
 
-/** `sum`, `avg`, `min`, `max` are `null` over an empty set. */
-export const sum = <L extends string>(e: Expr<number | null, L>): Windowable<number | null, L> =>
-  aggregate(raw("sum(", e.node, ")"), Schema.NullOr(SqlNumber));
-export const avg = <L extends string>(e: Expr<number | null, L>): Windowable<number | null, L> =>
-  aggregate(raw("avg(", e.node, ")"), Schema.NullOr(SqlNumber));
-export const min = <T, L extends string>(e: Expr<T, L>): Windowable<T | null, L> =>
-  aggregate(raw("min(", e.node, ")"), Schema.NullOr(e.schema));
-export const max = <T, L extends string>(e: Expr<T, L>): Windowable<T | null, L> =>
-  aggregate(raw("max(", e.node, ")"), Schema.NullOr(e.schema));
+/** `sum`, `avg`, `min`, `max` are NULL (`Option.none()`) over an empty set. */
+export const sum = <L extends string>(
+  e: Expr<OrNullable<number>, L>,
+): Windowable<Nullable<number>, L> => aggregate(raw("sum(", e.node, ")"), nullable(SqlNumber));
+export const avg = <L extends string>(
+  e: Expr<OrNullable<number>, L>,
+): Windowable<Nullable<number>, L> => aggregate(raw("avg(", e.node, ")"), nullable(SqlNumber));
+export const min = <T, L extends string>(e: Expr<T, L>): Windowable<Nullable<T>, L> =>
+  aggregate(raw("min(", e.node, ")"), nullable(e.schema));
+export const max = <T, L extends string>(e: Expr<T, L>): Windowable<Nullable<T>, L> =>
+  aggregate(raw("max(", e.node, ")"), nullable(e.schema));
 export const sumDistinct = <L extends string>(
-  e: Expr<number | null, L>,
-): FilterableAggregate<number | null, L> =>
-  filterableAggregate(raw("sum(DISTINCT ", e.node, ")"), Schema.NullOr(SqlNumber));
+  e: Expr<OrNullable<number>, L>,
+): FilterableAggregate<Nullable<number>, L> =>
+  filterableAggregate(raw("sum(DISTINCT ", e.node, ")"), nullable(SqlNumber));
 export const avgDistinct = <L extends string>(
-  e: Expr<number | null, L>,
-): FilterableAggregate<number | null, L> =>
-  filterableAggregate(raw("avg(DISTINCT ", e.node, ")"), Schema.NullOr(SqlNumber));
+  e: Expr<OrNullable<number>, L>,
+): FilterableAggregate<Nullable<number>, L> =>
+  filterableAggregate(raw("avg(DISTINCT ", e.node, ")"), nullable(SqlNumber));
 
 /** Options of an ordered aggregate: the order it reads its rows in. */
 export interface AggregateOrder<L extends string> {
@@ -1168,19 +1276,19 @@ export const aggregateOrder = (options: AggregateOrder<string> | undefined): Arr
  *     stringAgg(tags.name, ", ", { orderBy: [asc(tags.name)] })
  */
 export function stringAgg<L extends string, O extends string = never>(
-  e: Expr<string | null, L>,
+  e: Expr<OrNullable<string>, L>,
   separator: string,
   options: AggregateOrder<O> & NoWindowInAggregate<O>,
-): NoInfer<FilterableAggregate<string | null, L | O>>;
+): NoInfer<FilterableAggregate<Nullable<string>, L | O>>;
 export function stringAgg<L extends string>(
-  e: Expr<string | null, L>,
+  e: Expr<OrNullable<string>, L>,
   separator: string,
-): Windowable<string | null, L>;
+): Windowable<Nullable<string>, L>;
 export function stringAgg(
   e: AnyExpr,
   separator: string,
   options?: AggregateOrder<string>,
-): Windowable<string | null, string> | FilterableAggregate<string | null, string> {
+): Windowable<Nullable<string>, string> | FilterableAggregate<Nullable<string>, string> {
   const call = raw(
     "string_agg(",
     e.node,
@@ -1189,7 +1297,7 @@ export function stringAgg(
     ...aggregateOrder(options),
     ")",
   );
-  const schema = Schema.NullOr(Schema.String);
+  const schema = nullable(Schema.String);
   return options ? filterableAggregate(call, schema) : aggregate(call, schema);
 }
 

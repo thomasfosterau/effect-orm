@@ -1,3 +1,4 @@
+import * as Option from "effect/Option";
 /**
  * The portable SQL functions: strings, numbers and `now`.
  */
@@ -58,7 +59,7 @@ export const functions = (h: Harness) => {
         expect(rows).toEqual([
           {
             lower: "ada",
-            upper: "MATHEMATICIAN",
+            upper: Option.some("MATHEMATICIAN"),
             len: 3,
             trimmed: "Ada",
             stripped: "d",
@@ -67,15 +68,31 @@ export const functions = (h: Harness) => {
           },
           {
             lower: "bob",
-            upper: null,
+            upper: Option.none(),
             len: 3,
             trimmed: "Bob",
             stripped: "bob",
             l: "Bob",
             r: "Bob",
           },
-          { lower: "cy", upper: "HI", len: 2, trimmed: "Cy", stripped: "y", l: "Cy", r: "Cy" },
-          { lower: "dee", upper: null, len: 3, trimmed: "Dee", stripped: "d", l: "Dee", r: "Dee" },
+          {
+            lower: "cy",
+            upper: Option.some("HI"),
+            len: 2,
+            trimmed: "Cy",
+            stripped: "y",
+            l: "Cy",
+            r: "Cy",
+          },
+          {
+            lower: "dee",
+            upper: Option.none(),
+            len: 3,
+            trimmed: "Dee",
+            stripped: "d",
+            l: "Dee",
+            r: "Dee",
+          },
         ]);
       }),
     );
@@ -114,7 +131,12 @@ export const functions = (h: Harness) => {
           .select({ joined: concat(s.users.name, s.users.bio) })
           .from(s.users)
           .orderBy(s.users.id);
-        expect(nulls.map((r) => r.joined)).toEqual(["AdaMathematician", null, "Cyhi", null]);
+        expect(nulls.map((r) => Option.getOrNull(r.joined))).toEqual([
+          "AdaMathematician",
+          null,
+          "Cyhi",
+          null,
+        ]);
       }),
     );
 
@@ -150,14 +172,14 @@ export const functions = (h: Harness) => {
           .one();
         expect(row).toEqual({
           abs: 2,
-          round: 5,
+          round: Option.some(5),
           round1: 10,
-          ceil: 5,
-          floor: 4,
-          trunc: 4,
+          ceil: Option.some(5),
+          floor: Option.some(4),
+          trunc: Option.some(4),
           sign: 1,
           power: 10000,
-          mod: 0.5,
+          mod: Option.some(0.5),
           exp: expect.closeTo(100, 6),
           log: 2,
         });
@@ -166,7 +188,7 @@ export const functions = (h: Harness) => {
           .from(s.posts)
           .where(eq(s.posts.title, "Drizzle"))
           .one();
-        expect(nulls).toEqual({ round: null });
+        expect(nulls).toEqual({ round: Option.none() });
       }),
     );
 

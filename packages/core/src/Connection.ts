@@ -33,17 +33,18 @@ import { classify, type ConstraintViolation } from "./DatabaseError.ts";
 import { type Compiled, type Dialect, splitSlots } from "./Dialect.ts";
 import * as Observability from "./Observability.ts";
 import type * as Table from "./Table.ts";
+import { definedKeys } from "./internal/defined.ts";
 
 export interface Connection {
   readonly primary: SqlClient.SqlClient;
   readonly replicas: ReadonlyArray<SqlClient.SqlClient>;
   readonly dialect: Dialect;
   /** The declared database's name (`Database.make(name, ...)`), for spans. */
-  readonly database?: string | undefined;
+  readonly database?: string;
   /** Where writes are announced and reactive selects listen. */
   readonly reactivity: Reactivity.Reactivity;
   /** Which replica reads next, and which are resting after a connection failure. */
-  readonly replicaState?: ReplicaState | undefined;
+  readonly replicaState?: ReplicaState;
 }
 
 /**
@@ -352,9 +353,9 @@ export interface QuerySpan {
    * `db.collection.name`: the table or view the statement targets. Left
    * unset when a select reads more than one (joins) or a derived table.
    */
-  readonly collection?: string | undefined;
+  readonly collection?: string;
   /** The declared database's name (`effect_orm.database`). */
-  readonly database?: string | undefined;
+  readonly database?: string;
 }
 
 /**
@@ -461,7 +462,7 @@ export const executeRaw: (
     },
     (effect, conn, target) =>
       Effect.withFiber((fiber) => {
-        const span: QuerySpan = { ...target, database: conn.database };
+        const span: QuerySpan = definedKeys({ ...target, database: conn.database });
         return Effect.withSpan(effect, fiber.getRef(SpanNameGenerator)(span), {
           attributes: spanAttributes(span),
         });
@@ -522,11 +523,11 @@ export interface BatchStep<A> {
    * The `Reactivity` keys a write invalidates once the batch succeeds, or a
    * function of the statement's decoded result that gives them.
    */
-  readonly keys?: Keys | ((result: unknown) => Keys) | undefined;
+  readonly keys?: Keys | ((result: unknown) => Keys);
   /** The table a write changes, whose declaration names its constraints. */
-  readonly table?: Table.AnyTable | undefined;
+  readonly table?: Table.AnyTable;
   /** The table a write changes, for read-your-writes (`Client.request`). */
-  readonly writes?: string | undefined;
+  readonly writes?: string;
 }
 
 export const BatchStepId: unique symbol = Symbol.for("effect-orm/BatchStep") as any;
@@ -620,7 +621,7 @@ export const streamRaw = (
 ): Stream.Stream<Record<string, unknown>, SqlError | EncodeError> =>
   Stream.unwrap(
     Effect.withFiber((fiber) => {
-      const span: QuerySpan = { ...target, database: conn.database };
+      const span: QuerySpan = definedKeys({ ...target, database: conn.database });
       return Effect.succeed(
         Stream.unwrap(
           Effect.gen(function* () {

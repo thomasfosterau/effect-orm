@@ -3,6 +3,7 @@
  * runs against its own dialect's harnesses, over the shared tables declared
  * as that dialect's (`Table.of`).
  */
+import * as Option from "effect/Option";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { describe, expect, expectTypeOf } from "vite-plus/test";
@@ -10,7 +11,7 @@ import { count, eq, gt, isNotNull, lower, sql, upper } from "@thomasfosterau/eff
 import * as Schema from "effect/Schema";
 import * as Pg from "@thomasfosterau/effect-orm-pg";
 import * as Sqlite from "@thomasfosterau/effect-orm-sqlite";
-import type { Harness } from "../harness.ts";
+import { type Harness, plain } from "../harness.ts";
 import { fixture } from "../schema.ts";
 
 const at = DateTime.makeUnsafe("2026-03-15T13:45:30.250Z");
@@ -84,14 +85,16 @@ export const dialectFunctions = (h: Harness) => {
               type: Postgres.pgTypeof(samples.int),
             })
             .from(samples);
-          expect(row).toMatchObject({
+          expect(plain(row)).toMatchObject({
             year: 2026,
             epoch: 1773582330.25,
             text: "2026",
             type: "integer",
           });
-          expect(row && DateTime.formatIso(row.day!)).toBe("2026-03-15T00:00:00.000Z");
-          expect(row && DateTime.toEpochMillis(row.zero!)).toBe(0);
+          expect(row && DateTime.formatIso(Option.getOrThrow(row.day))).toBe(
+            "2026-03-15T00:00:00.000Z",
+          );
+          expect(row && DateTime.toEpochMillis(row.zero)).toBe(0);
           expect(row && DateTime.toEpochMillis(row.clock)).toBeGreaterThan(0);
           const [nulls] = yield* db
             .insert(s.samples)
@@ -101,7 +104,7 @@ export const dialectFunctions = (h: Harness) => {
             .select({ day: Postgres.dateTrunc("hour", samples.ts) })
             .from(samples)
             .where(eq(samples.id, nulls!.id));
-          expect(empty).toEqual({ day: null });
+          expect(plain(empty)).toEqual({ day: null });
           expect(() => Postgres.dateTrunc("fortnight" as never, samples.ts)).toThrow(
             "Unknown time unit",
           );
@@ -147,7 +150,7 @@ export const dialectFunctions = (h: Harness) => {
             })
             .from(posts)
             .one();
-          expect(row).toMatchObject({
+          expect(plain(row)).toMatchObject({
             varPop: 1256,
             variance: 1570,
             covarPop: -20,
@@ -160,12 +163,12 @@ export const dialectFunctions = (h: Harness) => {
             mode: "published",
             draftMedian: 30,
           });
-          expect(row.stddevPop).toBeCloseTo(Math.sqrt(1256));
+          expect(plain(row.stddevPop)).toBeCloseTo(Math.sqrt(1256));
           const perPost = yield* db
             .select({ sd: Postgres.stddevPop(posts.views).over({ partitionBy: [posts.authorId] }) })
             .from(posts)
             .where(eq(posts.authorId, 2));
-          expect(perPost).toEqual([{ sd: 0 }]);
+          expect(plain(perPost)).toEqual([{ sd: 0 }]);
           expect(() => Postgres.percentileCont(1.5, posts.views)).toThrow("fraction from 0 to 1");
         }),
       );
@@ -213,26 +216,36 @@ export const dialectFunctions = (h: Harness) => {
             .groupBy(Postgres.rollup(posts.authorId, posts.status));
           expectTypeOf(rows).toEqualTypeOf<
             ReadonlyArray<{
-              readonly author: number | null;
-              readonly status: "draft" | "published" | "archived" | null;
+              readonly author: Option.Option<number>;
+              readonly status: Option.Option<"draft" | "published" | "archived">;
               readonly n: number;
               readonly g: number;
             }>
           >();
           // 4 (author, status) groups, 3 author subtotals, 1 grand total.
           expect(rows).toHaveLength(8);
-          expect(rows).toContainEqual({ author: null, status: null, n: 5, g: 3 });
-          expect(rows).toContainEqual({ author: 1, status: null, n: 3, g: 1 });
-          expect(rows).toContainEqual({ author: 1, status: "published", n: 2, g: 0 });
+          expect(rows).toContainEqual({ author: Option.none(), status: Option.none(), n: 5, g: 3 });
+          expect(rows).toContainEqual({
+            author: Option.some(1),
+            status: Option.none(),
+            n: 3,
+            g: 1,
+          });
+          expect(rows).toContainEqual({
+            author: Option.some(1),
+            status: Option.some("published"),
+            n: 2,
+            g: 0,
+          });
           const sets = yield* db
             .select({ status: posts.status, n: count() })
             .from(posts)
             .groupBy(Postgres.groupingSets([posts.status], []))
             .orderBy(posts.status);
           expect(sets).toEqual([
-            { status: "draft", n: 2 },
-            { status: "published", n: 3 },
-            { status: null, n: 5 },
+            { status: Option.some("draft"), n: 2 },
+            { status: Option.some("published"), n: 3 },
+            { status: Option.none(), n: 5 },
           ]);
           const cubed = yield* db
             .select({ author: posts.authorId, status: posts.status, n: count() })
@@ -288,7 +301,7 @@ export const dialectFunctions = (h: Harness) => {
             .from(posts)
             .groupBy(posts.authorId)
             .orderBy(posts.authorId);
-          expect(rows).toEqual([
+          expect(plain(rows)).toEqual([
             {
               author: 1,
               views: [100, 10, 30],
@@ -309,7 +322,7 @@ export const dialectFunctions = (h: Harness) => {
             .select({ ids: Postgres.arrayAgg(posts.id).over({ partitionBy: [posts.id] }) })
             .from(posts)
             .orderBy(posts.id);
-          expect(windowed.map((r) => r.ids)).toEqual([[1], [2], [3], [4], [5]]);
+          expect(plain(windowed.map((r) => r.ids))).toEqual([[1], [2], [3], [4], [5]]);
         }),
       );
     });
@@ -333,7 +346,7 @@ export const dialectFunctions = (h: Harness) => {
               julian: Lite.julianday(samples.ts),
             })
             .from(samples);
-          expect(row).toMatchObject({
+          expect(plain(row)).toMatchObject({
             month: "2026-03",
             stamp: "13:45:30.250",
             date: "2026-03-15",
@@ -341,7 +354,7 @@ export const dialectFunctions = (h: Harness) => {
             start: "2026-03-01 00:00:00",
             next: "2026-03-16",
           });
-          expect(row?.julian).toBeCloseTo(2461115.073, 3);
+          expect(plain(row?.julian)).toBeCloseTo(2461115.073, 3);
         }));
 
       seeded("strings and values", (db, s) =>

@@ -2,6 +2,7 @@
  * Type-level tests for the Postgres search operators, checked by `vp check`
  * (the runtime body is empty).
  */
+import * as Option from "effect/Option";
 import type * as Effect from "effect/Effect";
 import { describe, expectTypeOf, it } from "vite-plus/test";
 import { type Client, Database, Table } from "@thomasfosterau/effect-orm";
@@ -40,13 +41,13 @@ export const searchTypeTests = () => {
       Expr<boolean, "docs" | PostgresOnly>
     >();
     expectTypeOf(Search.matches(docs.draft, q)).toEqualTypeOf<
-      Expr<boolean | null, "docs" | PostgresOnly>
+      Expr<Option.Option<boolean>, "docs" | PostgresOnly>
     >();
     expectTypeOf(Search.tsRank(docs.search, q)).toEqualTypeOf<
       Expr<number, "docs" | PostgresOnly>
     >();
     expectTypeOf(Search.tsRankCd(docs.draft, q)).toEqualTypeOf<
-      Expr<number | null, "docs" | PostgresOnly>
+      Expr<Option.Option<number>, "docs" | PostgresOnly>
     >();
     expectTypeOf(Search.toTsvector("english", notes.body)).toEqualTypeOf<
       Expr<string, "notes" | PostgresOnly>
@@ -85,7 +86,7 @@ export const searchTypeTests = () => {
       Expr<number, "docs" | PostgresOnly>
     >();
     expectTypeOf(Search.l2Distance(docs.embedding, docs.maybe)).toEqualTypeOf<
-      Expr<number | null, "docs" | PostgresOnly>
+      Expr<Option.Option<number>, "docs" | PostgresOnly>
     >();
     const nearest = db
       .select({ id: docs.id, d: Search.negativeInnerProduct(docs.embedding, [0, 0, 1]) })

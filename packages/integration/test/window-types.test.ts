@@ -3,6 +3,7 @@
  * body is empty): result types, where a window function may be used, the
  * window's own tables, and which aggregates take `.over`.
  */
+import * as Option from "effect/Option";
 import type * as Effect from "effect/Effect";
 import { describe, expectTypeOf, it } from "vite-plus/test";
 import {
@@ -65,20 +66,20 @@ export const windowTypeTests = () => {
       frame: { rows: ["unboundedPreceding"] },
     });
     expectTypeOf<Col<typeof running>>().toEqualTypeOf<{
-      type: number | null;
+      type: Option.Option<number>;
       tables: "posts" | WindowMarker;
     }>();
   });
 
   check("lag/lead are nullable unless given a default; nthValue is nullable", () => {
     const prev = lag(posts.views).over(byAuthor);
-    expectTypeOf<Col<typeof prev>["type"]>().toEqualTypeOf<number | null>();
+    expectTypeOf<Col<typeof prev>["type"]>().toEqualTypeOf<Option.Option<number>>();
     const next = lead(posts.views, 1, 0).over(byAuthor);
     expectTypeOf<Col<typeof next>["type"]>().toEqualTypeOf<number>();
     const viaExpr = lead(posts.views, 2, posts.id).over(byAuthor);
     expectTypeOf<Col<typeof viaExpr>["type"]>().toEqualTypeOf<number>();
     const second = nthValue(posts.views, 2).over(byAuthor);
-    expectTypeOf<Col<typeof second>["type"]>().toEqualTypeOf<number | null>();
+    expectTypeOf<Col<typeof second>["type"]>().toEqualTypeOf<Option.Option<number>>();
     // @ts-expect-error the default must have the expression's type
     lag(posts.views, 1, "none");
   });
@@ -93,7 +94,11 @@ export const windowTypeTests = () => {
       .from(posts)
       .orderBy(rank().over({ orderBy: [posts.views] }));
     expectTypeOf<Rows<typeof q>>().toEqualTypeOf<
-      ReadonlyArray<{ readonly id: number; readonly n: number; readonly prev: number | null }>
+      ReadonlyArray<{
+        readonly id: number;
+        readonly n: number;
+        readonly prev: Option.Option<number>;
+      }>
     >();
     expectTypeOf<Run<typeof q>>().toEqualTypeOf<never>();
   });
@@ -135,7 +140,11 @@ export const windowTypeTests = () => {
       .from(authors)
       .leftJoin(posts, eq(posts.authorId, authors.id));
     expectTypeOf<Rows<typeof q>>().toEqualTypeOf<
-      ReadonlyArray<{ readonly n: number; readonly r: number; readonly first: number | null }>
+      ReadonlyArray<{
+        readonly n: number;
+        readonly r: number;
+        readonly first: Option.Option<number>;
+      }>
     >();
   });
 
@@ -146,7 +155,7 @@ export const windowTypeTests = () => {
       orderBy: [posts.id],
       frame: { rows: [{ preceding: 2 }, { preceding: 1 }] },
     });
-    expectTypeOf<Col<typeof framed>["type"]>().toEqualTypeOf<number | null>();
+    expectTypeOf<Col<typeof framed>["type"]>().toEqualTypeOf<Option.Option<number>>();
   });
 
   check("DISTINCT aggregates take no window", () => {

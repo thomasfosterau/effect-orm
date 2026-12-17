@@ -23,6 +23,7 @@
  * per transaction: `Pgvector.withSearch({ efSearch: 100 }, effect)` runs the
  * effect in a transaction with them set.
  */
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
@@ -43,6 +44,10 @@ import {
   raw,
   SqlInt,
   SqlNumber,
+  type OrNullable,
+  type NullableIf,
+  nullable,
+  resultOf,
 } from "@thomasfosterau/effect-orm/Expr";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
@@ -171,7 +176,7 @@ export const sparsevec = (dimensions: number): VectorColumn<SparseVector> =>
 
 type TablesOf<A> = A extends Expr<any, infer L> ? L : never;
 type TypeOf<A> = A extends Expr<infer T, any> ? T : A;
-type NullIf<Inputs, T> = null extends Inputs ? T | null : T;
+type NullIf<Inputs, T> = NullableIf<Inputs, T>;
 
 /** The pgvector type of an expression: a column's declared type, or `vector`. */
 const typeOf = (e: AnyExpr): string => {
@@ -205,9 +210,9 @@ const vectorExpr = <T, L extends string>(
 export type Bits = string;
 
 type BitDistance = <
-  T extends Bits | null,
+  T extends OrNullable<Bits>,
   L extends string,
-  V extends Expr<Bits | null, string> | Bits,
+  V extends Expr<OrNullable<Bits>, string> | Bits,
 >(
   left: Expr<T, L>,
   right: V,
@@ -224,7 +229,7 @@ const bitDistance =
         isExpr(right) ? right.node : raw(param(right, Schema.String), "::bit"),
         ")",
       ),
-      Schema.NullOr(SqlNumber),
+      resultOf(SqlNumber, left, right),
     );
 
 /** `<~>`: Hamming distance between binary vectors. */
@@ -234,7 +239,7 @@ export const jaccardDistance: BitDistance = bitDistance("<%>");
 
 /** A vector argument: an expression, or numbers bound as a `vector`. */
 export type VectorArg<L extends string> =
-  | Expr<ReadonlyArray<number> | null, L>
+  | Expr<OrNullable<ReadonlyArray<number>>, L>
   | ReadonlyArray<number>;
 
 const vectorNode = (v: VectorArg<string>): Node =>
@@ -253,7 +258,7 @@ export const binaryQuantize = <V extends VectorArg<string>>(
   Object.assign(
     make<NullIf<TypeOf<V>, Bits>, TablesOf<V> | PostgresOnly>(
       call("binary_quantize", [vectorNode(v)]),
-      Schema.NullOr(Schema.String),
+      resultOf(Schema.String, v),
     ),
     { selectNode: raw("CAST(", call("binary_quantize", [vectorNode(v)]), " AS text)") },
   );
@@ -262,7 +267,7 @@ export const binaryQuantize = <V extends VectorArg<string>>(
 export const l2Normalize = <V extends VectorArg<string>>(
   v: V,
 ): Expr<NullIf<TypeOf<V>, ReadonlyArray<number>>, TablesOf<V> | PostgresOnly> =>
-  vectorExpr(call("l2_normalize", [vectorNode(v)]), Schema.NullOr(vectorText), vectorTypeOf(v));
+  vectorExpr(call("l2_normalize", [vectorNode(v)]), resultOf(vectorText, v), vectorTypeOf(v));
 
 /** `subvector(v, start, count)`: `count` elements from the 1-based `start`. */
 export const subvector = <V extends VectorArg<string>>(
@@ -272,7 +277,7 @@ export const subvector = <V extends VectorArg<string>>(
 ): Expr<NullIf<TypeOf<V>, ReadonlyArray<number>>, TablesOf<V> | PostgresOnly> =>
   vectorExpr(
     call("subvector", [vectorNode(v), param(start, Schema.Number), param(count, Schema.Number)]),
-    Schema.NullOr(vectorText),
+    resultOf(vectorText, v, start, count),
     vectorTypeOf(v),
   );
 
@@ -280,7 +285,7 @@ export const subvector = <V extends VectorArg<string>>(
 export const dims = <V extends VectorArg<string>>(
   v: V,
 ): Expr<NullIf<TypeOf<V>, number>, TablesOf<V> | PostgresOnly> =>
-  make(call("vector_dims", [vectorNode(v)]), Schema.NullOr(SqlInt));
+  make(call("vector_dims", [vectorNode(v)]), resultOf(SqlInt, v));
 
 /** `l2_norm(v)` (`vector_norm` for `vector`): the Euclidean length. */
 export const norm = <V extends VectorArg<string>>(
@@ -288,17 +293,17 @@ export const norm = <V extends VectorArg<string>>(
 ): Expr<NullIf<TypeOf<V>, number>, TablesOf<V> | PostgresOnly> =>
   make(
     call(vectorTypeOf(v) === "vector" ? "vector_norm" : "l2_norm", [vectorNode(v)]),
-    Schema.NullOr(SqlNumber),
+    resultOf(SqlNumber, v),
   );
 
 /** `avg(v)`: the element-wise average of the vectors in a group. */
 export const avg = <L extends string>(
-  v: Expr<ReadonlyArray<number> | null, L>,
-): Aggregate<ReadonlyArray<number> | null, L | PostgresOnly> =>
+  v: Expr<OrNullable<ReadonlyArray<number>>, L>,
+): Aggregate<Option.Option<ReadonlyArray<number>>, L | PostgresOnly> =>
   Object.assign(
-    vectorExpr<ReadonlyArray<number> | null, L | PostgresOnly>(
+    vectorExpr<Option.Option<ReadonlyArray<number>>, L | PostgresOnly>(
       call("avg", [v.node]),
-      Schema.NullOr(vectorText),
+      nullable(vectorText),
       typeOf(v),
     ),
     { propagatesNull: false as const },
@@ -306,12 +311,12 @@ export const avg = <L extends string>(
 
 /** `sum(v)`: the element-wise sum of the vectors in a group. */
 export const sum = <L extends string>(
-  v: Expr<ReadonlyArray<number> | null, L>,
-): Aggregate<ReadonlyArray<number> | null, L | PostgresOnly> =>
+  v: Expr<OrNullable<ReadonlyArray<number>>, L>,
+): Aggregate<Option.Option<ReadonlyArray<number>>, L | PostgresOnly> =>
   Object.assign(
-    vectorExpr<ReadonlyArray<number> | null, L | PostgresOnly>(
+    vectorExpr<Option.Option<ReadonlyArray<number>>, L | PostgresOnly>(
       call("sum", [v.node]),
-      Schema.NullOr(vectorText),
+      nullable(vectorText),
       typeOf(v),
     ),
     { propagatesNull: false as const },
@@ -346,14 +351,14 @@ export interface HnswOptions {
   /** Candidate list size while building (64 by default). */
   readonly efConstruction?: number;
   /** A partial index. */
-  readonly where?: Expr<boolean | null, string>;
+  readonly where?: Expr<OrNullable<boolean>, string>;
 }
 
 export interface IvfflatOptions {
   readonly distance: Exclude<Distance, "l1" | "jaccard">;
   /** Inverted lists: rows / 1000 up to 1M rows, sqrt(rows) beyond. */
   readonly lists: number;
-  readonly where?: Expr<boolean | null, string>;
+  readonly where?: Expr<OrNullable<boolean>, string>;
 }
 
 type VectorIndex<N extends string> = Index.Index<N, "vector">;

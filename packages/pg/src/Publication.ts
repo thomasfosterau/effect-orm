@@ -22,6 +22,7 @@ import { Dialect, SchemaObject, Table } from "@thomasfosterau/effect-orm";
 import type { Migration, Snapshot } from "@thomasfosterau/effect-orm";
 import { Compiler } from "@thomasfosterau/effect-orm/Dialect";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
+import { type OrNullable } from "@thomasfosterau/effect-orm/Expr";
 
 export type Action = "insert" | "update" | "delete" | "truncate";
 
@@ -35,10 +36,10 @@ export interface PublishedTable {
 export const table = <T extends Table.AnyTable>(
   t: T,
   options: {
-    readonly columns?: ReadonlyArray<Table.Columns<T>[keyof Table.Columns<T>]> | undefined;
+    readonly columns?: ReadonlyArray<Table.Columns<T>[keyof Table.Columns<T>]>;
     readonly where?:
-      | Expr<boolean | null, Table.Scope<T>>
-      | ((table: T) => Expr<boolean | null, Table.Scope<T>>)
+      | Expr<OrNullable<boolean>, Table.Scope<T>>
+      | ((table: T) => Expr<OrNullable<boolean>, Table.Scope<T>>)
       | undefined;
   } = {},
 ): PublishedTable => ({
@@ -59,9 +60,9 @@ export interface Options {
   /** The tables, or `"all"` for every table in the database (`FOR ALL TABLES`). */
   readonly tables: ReadonlyArray<PublishedTable | Table.AnyTable> | "all";
   /** What to publish. Defaults to every action. */
-  readonly publish?: ReadonlyArray<Action> | undefined;
+  readonly publish?: ReadonlyArray<Action>;
   /** Publish a partitioned table's changes as its own, not its partitions'. */
-  readonly viaRoot?: boolean | undefined;
+  readonly viaRoot?: boolean;
 }
 
 export interface PublicationDefinition {

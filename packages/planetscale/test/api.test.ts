@@ -1,3 +1,4 @@
+import { plain } from "./plain.ts";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { describe, expect, it } from "vite-plus/test";
@@ -77,7 +78,7 @@ describe("PlanetScale API", () => {
       Effect.gen(function* () {
         const role = yield* Api.createRole("app", "main", { name: "svc", ttl: 3600 });
         expect(role.username).toBe("svc.mainid");
-        expect(role.password).toBe("pscale_pw_r1");
+        expect(plain(role.password)).toBe("pscale_pw_r1");
         yield* Api.deleteRole("app", "main", role.id, { successor: "postgres" });
       }).pipe(Effect.provide(layer())),
     );

@@ -1,5 +1,6 @@
 import * as TestPglite from "./pglite.ts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect, it } from "vite-plus/test";
@@ -67,7 +68,7 @@ const audit = Function.trigger(
         ],
         DELETE: ({ OLD }) => [q.insert(postLog).values({ postId: OLD.id, action: "deleted" })],
       }),
-      Plpgsql.return(null),
+      Plpgsql.return(Option.none()),
     ]),
 );
 

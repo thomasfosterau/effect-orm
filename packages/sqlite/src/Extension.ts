@@ -38,7 +38,7 @@ export interface Load {
    */
   readonly path: string;
   /** The entry point, when it isn't the one SQLite derives from the file name. */
-  readonly entryPoint?: string | undefined;
+  readonly entryPoint?: string;
 }
 
 export interface ExtensionOptions<Requires extends Extension<string, any> = never> {
@@ -47,7 +47,7 @@ export interface ExtensionOptions<Requires extends Extension<string, any> = neve
    * it (an npm package's `getLoadablePath`), called when the extension is
    * loaded. Leave it out for an extension compiled into SQLite.
    */
-  readonly load?: string | Load | (() => string | Load) | undefined;
+  readonly load?: string | Load | (() => string | Load);
   /** Extensions this one needs. A database that declares it must declare them, and they load first. */
   readonly requires?: ReadonlyArray<Requires>;
 }

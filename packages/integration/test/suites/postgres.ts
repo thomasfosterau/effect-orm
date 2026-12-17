@@ -19,6 +19,7 @@ import {
   run,
   test as registerTest,
   TIMEOUT,
+  plain,
 } from "../harness.ts";
 
 export const postgresOnly = (h: Harness) => {
@@ -146,14 +147,14 @@ END`,
           .insert(tickets)
           .values({ code: "T-1", reporter: "a@x.io" })
           .returning();
-        expect(t!.updatedAt).toBeNull();
+        expect(plain(t!.updatedAt)).toBeNull();
         const [u] = yield* db
           .update(tickets)
           .set({ status: "in_progress" })
           .where(eq(tickets.code, "T-1"))
           .returning({ updatedAt: tickets.updatedAt });
-        expect(u!.updatedAt).not.toBeNull();
-        expect(DateTime.isDateTime(u!.updatedAt)).toBe(true);
+        expect(plain(u!.updatedAt)).not.toBeNull();
+        expect(DateTime.isDateTime(plain(u!.updatedAt))).toBe(true);
       }));
 
     registerTest(h, "a trigger's function is created even when only the trigger is declared", () =>
@@ -235,7 +236,7 @@ END`,
           .where(eq(scores.points, big));
         expect(rows).toEqual([{ points: big }]);
         const [lowest] = yield* db.select({ m: min(scores.points) }).from(scores);
-        expect(lowest).toEqual({ m: -big });
+        expect(plain(lowest)).toEqual({ m: -big });
       }));
 
     test("LIKE is case-sensitive on Postgres", (db) =>

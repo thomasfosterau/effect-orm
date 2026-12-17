@@ -1,3 +1,4 @@
+import * as Option from "effect/Option";
 /**
  * Combining and narrowing selects: set operations, DISTINCT ON, LATERAL
  * joins, and upserts with WHERE clauses.
@@ -25,7 +26,7 @@ import {
   unionAll,
 } from "@thomasfosterau/effect-orm";
 import { SqlBoolean } from "@thomasfosterau/effect-orm/Expr";
-import { type Harness, test as registerTest } from "../harness.ts";
+import { type Harness, test as registerTest, plain } from "../harness.ts";
 import { fixture, makeSchema, seed } from "../schema.ts";
 
 export const combining = (h: Harness) => {
@@ -193,7 +194,7 @@ export const combining = (h: Harness) => {
             .where(gt(s.users.id, 2))
             .orderBy(s.users.id),
           (rows) =>
-            expect(rows).toEqual([
+            expect(plain(rows)).toEqual([
               { name: "Cy", title: "Prisma" },
               { name: "Dee", title: null },
             ]),
@@ -252,7 +253,7 @@ export const combining = (h: Harness) => {
           .select({ email: schema.users.email, age: schema.users.age })
           .from(schema.users)
           .where(eq(schema.users.name, "Bob"));
-        expect(bobs).toEqual([{ email: "bob@example.com", age: 99 }]);
+        expect(bobs).toEqual([{ email: "bob@example.com", age: Option.some(99) }]);
       }),
     );
   });

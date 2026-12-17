@@ -3,6 +3,7 @@
  * packages' versions): created by the migrator, and rows round-trip as the
  * schema's types, whatever each driver returns.
  */
+import * as Option from "effect/Option";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -17,22 +18,24 @@ import { type Env, type Harness, rawQuery, test as registerTest } from "../harne
 class Member extends Schema.Class<Member>("Member")({
   id: Schema.Int,
   email: Schema.String.check(Schema.isMaxLength(320)),
-  bio: Schema.NullOr(Schema.String),
+  bio: Schema.OptionFromNullOr(Schema.String),
   admin: Schema.Boolean,
   role: Schema.Literals(["member", "owner"]),
   score: Schema.Number,
   visits: Schema.BigInt,
   joinedAt: Schema.DateTimeUtc,
   // stored as text, read as a DateTime: the field's encoded side is stored
-  seenAt: Schema.NullOr(Schema.DateTimeUtcFromString),
+  seenAt: Schema.OptionFromNullOr(Schema.DateTimeUtcFromString),
 }) {}
+
+const Meta = Schema.Struct({ pinned: Schema.Boolean, at: Schema.DateTimeUtc });
 
 const Note = Schema.Struct({
   id: Schema.Int,
   memberId: Schema.Int,
   body: Schema.String,
   tags: Schema.Array(Schema.String),
-  meta: Schema.NullOr(Schema.Struct({ pinned: Schema.Boolean, at: Schema.DateTimeUtc })),
+  meta: Schema.OptionFromNullOr(Meta),
 });
 
 const at = DateTime.makeUnsafe("2026-12-12T01:02:03.456Z");
@@ -49,7 +52,7 @@ export const fromSchema = (h: Harness) => {
     id: (c) => c.primaryKey().autoIncrement(),
     memberId: (c) => c.references(() => members.id, { onDelete: "cascade" }),
     tags: h.columns.json(Note.fields.tags),
-    meta: h.columns.json(Schema.toCodecJson(Note.fields.meta.members[0])).nullable(),
+    meta: h.columns.json(Schema.toCodecJson(Meta)).nullable(),
   });
   const notesOf = Relation.many(notes.memberId);
 
@@ -69,13 +72,13 @@ export const fromSchema = (h: Harness) => {
 
   const ada = {
     email: "ada@example.com",
-    bio: null,
+    bio: Option.none<string>(),
     admin: true,
     role: "owner",
     score: 1.5,
     visits: 42n,
     joinedAt: at,
-    seenAt: at,
+    seenAt: Option.some(at),
   } as const;
 
   describe("tables from schemas", () => {
@@ -113,12 +116,18 @@ export const fromSchema = (h: Harness) => {
         yield* db.insert(members).values(ada);
         yield* db.insert(notes).values([
           { memberId: 1, body: "a", tags: ["x", "y"], meta: { pinned: true, at } },
-          { memberId: 1, body: "b", tags: [], meta: null },
+          { memberId: 1, body: "b", tags: [], meta: Option.none() },
         ]);
         const rows = yield* db.select().from(notes).orderBy(notes.id);
         expect(rows).toEqual([
-          { id: 1, memberId: 1, body: "a", tags: ["x", "y"], meta: { pinned: true, at } },
-          { id: 2, memberId: 1, body: "b", tags: [], meta: null },
+          {
+            id: 1,
+            memberId: 1,
+            body: "a",
+            tags: ["x", "y"],
+            meta: Option.some({ pinned: true, at }),
+          },
+          { id: 2, memberId: 1, body: "b", tags: [], meta: Option.none() },
         ]);
         const [loaded] = yield* db
           .select()
@@ -186,7 +195,9 @@ export const fromSchema = (h: Harness) => {
       {
         profileId: Schema.Int,
         displayName: Schema.String.annotate({ sqlColumn: { name: "shown_as" } }),
-        homePage: Schema.NullOr(Schema.String.annotate({ sqlColumn: { type: "varchar(2048)" } })),
+        homePage: Schema.OptionFromNullOr(
+          Schema.String.annotate({ sqlColumn: { type: "varchar(2048)" } }),
+        ),
         lastSeenAt: Schema.DateTimeUtc,
       },
       { sqlTable: { naming: "snake_case" } },
@@ -211,7 +222,12 @@ export const fromSchema = (h: Harness) => {
         ]);
         yield* h.migrator.apply(annotatedApp);
         const db = yield* Client.make(annotatedApp);
-        const row = { profileId: 1, displayName: "Ada", homePage: null, lastSeenAt: at };
+        const row = {
+          profileId: 1,
+          displayName: "Ada",
+          homePage: Option.none<string>(),
+          lastSeenAt: at,
+        };
         yield* db.insert(profiles).values(row);
         expect(yield* db.select().from(profiles)).toEqual([row]);
         const raw = yield* rawQuery("SELECT profile_id, shown_as, home_page, seen FROM profiles");
@@ -236,11 +252,17 @@ export const fromSchema = (h: Harness) => {
           expect(Table.getColumns(docs).tags.config.sqlType).toBe("jsonb");
           yield* h.migrator.apply(pgApp);
           const db = yield* Client.make(pgApp);
-          const row = { id: 1, memberId: 1, body: "a", tags: ["x"], meta: { pinned: true, at } };
-          yield* db.insert(docs).values([row, { ...row, id: 2, meta: null }]);
+          const row = {
+            id: 1,
+            memberId: 1,
+            body: "a",
+            tags: ["x"],
+            meta: Option.some({ pinned: true, at }),
+          };
+          yield* db.insert(docs).values([row, { ...row, id: 2, meta: Option.none() }]);
           expect(yield* db.select().from(docs).orderBy(docs.id)).toEqual([
             row,
-            { ...row, id: 2, meta: null },
+            { ...row, id: 2, meta: Option.none() },
           ]);
         }),
       );
@@ -277,11 +299,17 @@ export const fromSchema = (h: Harness) => {
           expect(Table.getColumns(docs).tags.config.sqlType).toBe("TEXT");
           yield* h.migrator.apply(liteApp);
           const db = yield* Client.make(liteApp);
-          const row = { id: 1, memberId: 1, body: "a", tags: ["x"], meta: { pinned: true, at } };
-          yield* db.insert(docs).values([row, { ...row, id: 2, meta: null }]);
+          const row = {
+            id: 1,
+            memberId: 1,
+            body: "a",
+            tags: ["x"],
+            meta: Option.some({ pinned: true, at }),
+          };
+          yield* db.insert(docs).values([row, { ...row, id: 2, meta: Option.none() }]);
           expect(yield* db.select().from(docs).orderBy(docs.id)).toEqual([
             row,
-            { ...row, id: 2, meta: null },
+            { ...row, id: 2, meta: Option.none() },
           ]);
         }),
       );

@@ -1,3 +1,4 @@
+import { plain } from "./plain.ts";
 import * as TestPglite from "./pglite.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -84,7 +85,11 @@ describe("Postgres migrator", () => {
           .insert(people)
           .values({ name: "Ada", email: "ada@example.com", age: 36 })
           .returning();
-        expect(ada).toMatchObject({ mood: "happy", settings: { theme: "light" }, updatedAt: null });
+        expect(plain(ada)).toMatchObject({
+          mood: "happy",
+          settings: { theme: "light" },
+          updatedAt: null,
+        });
         yield* db.insert(people).values({ name: "Bob", email: "bob@example.com", mood: "sad" });
         yield* db.insert(notes).values([
           { personId: ada!.id, body: "one", pinned: true },
@@ -104,7 +109,9 @@ describe("Postgres migrator", () => {
         expect(updated!.settings).toEqual({ theme: "dark" });
         expect(updated!.updatedAt).not.toBeNull();
 
-        expect(yield* db.select().from(happyPeople)).toEqual([{ id: 1, name: "Ada", age: 36 }]);
+        expect(plain(yield* db.select().from(happyPeople))).toEqual([
+          { id: 1, name: "Ada", age: 36 },
+        ]);
         const counts = yield* db
           .select({ name: people.name, notes: count(notes.id) })
           .from(people)
@@ -219,7 +226,7 @@ END`,
           expect.stringMatching(/^CREATE VIEW "happy_people"/),
         ]);
         const db2 = yield* Client.make(redeclare({ people: people2, happyPeople: view2 }));
-        expect(yield* db2.select().from(view2)).toEqual([{ id: 1, name: "Ada", age: 36n }]);
+        expect(plain(yield* db2.select().from(view2))).toEqual([{ id: 1, name: "Ada", age: 36n }]);
       }),
     ));
 

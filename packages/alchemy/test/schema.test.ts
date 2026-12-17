@@ -1,3 +1,4 @@
+import { plain } from "./plain.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { PgliteClient } from "@effect/sql-pglite";
 import { SqliteClient } from "@effect/sql-sqlite-node";
@@ -101,7 +102,7 @@ const options = (
     dialect === "postgres" ? Dialect.postgres : Dialect.sqlite,
   ),
   out,
-  allowDestructive,
+  ...(allowDestructive === undefined ? {} : { allowDestructive }),
 });
 
 /** Run with a fresh temporary migrations folder. */
@@ -216,7 +217,7 @@ describe("Generate", () => {
 
           const db = yield* Client.make(pgV2);
           yield* db.insert(pgUsersV2).values({ name: "Ada", email: "ada@example.com" });
-          expect(yield* db.select().from(pgUsersV2)).toEqual([
+          expect(plain(yield* db.select().from(pgUsersV2))).toEqual([
             { id: 1, name: "Ada", active: true, email: "ada@example.com" },
           ]);
           const sql = yield* SqlClient.SqlClient;
@@ -602,7 +603,7 @@ describe("EffectOrm.Schema provider", () => {
             dialect: "postgres",
             snapshot: Snapshot.fromDatabase(pgV1, Dialect.postgres),
             out,
-            baseline,
+            ...(baseline === undefined ? {} : { baseline }),
           });
           const diff = (news: SchemaProps, output: any) =>
             provider.diff!({ ...base, olds: news, news, output, oldBindings: [], newBindings: [] });

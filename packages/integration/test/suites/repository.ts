@@ -85,7 +85,13 @@ export const repository = (h: Harness) => {
       Effect.gen(function* () {
         const Accounts = Repository.make(db, accounts);
         const ada = yield* Accounts.insert({ name: "Ada", email: "a@x" });
-        expect(ada).toEqual({ id: 1, name: "Ada", email: "a@x", plan: "free", deletedAt: null });
+        expect(ada).toEqual({
+          id: 1,
+          name: "Ada",
+          email: "a@x",
+          plan: "free",
+          deletedAt: Option.none(),
+        });
         yield* Accounts.insertVoid({ name: "Bob", email: "b@x", plan: "pro" });
         expect((yield* Accounts.findById(2)).plan).toBe("pro");
       }));
@@ -157,8 +163,8 @@ export const repository = (h: Harness) => {
         const before = yield* DateTime.now;
         yield* Accounts.delete(ada.id);
         const [row] = yield* db.select().from(accounts);
-        expect(row!.deletedAt).not.toBeNull();
-        expect(DateTime.toEpochMillis(row!.deletedAt!)).toBeGreaterThanOrEqual(
+        expect(Option.isSome(row!.deletedAt)).toBe(true);
+        expect(DateTime.toEpochMillis(Option.getOrThrow(row!.deletedAt))).toBeGreaterThanOrEqual(
           DateTime.toEpochMillis(before) - 1000,
         );
         expect(yield* Accounts.findByIdOption(ada.id)).toEqual(Option.none());
@@ -465,18 +471,18 @@ export const repository = (h: Harness) => {
           readonly email: string;
           readonly id?: number;
           readonly plan?: "free" | "pro";
-          readonly leftAt?: DateTime.Utc | null;
+          readonly leftAt?: Option.Option<DateTime.Utc>;
         }>();
         const ada = yield* repo.insert(Account.insert.make({ name: "Ada", email: "a@x" }));
         expect(ada).toBeInstanceOf(Account);
-        expect([ada.name, ada.plan, ada.leftAt]).toEqual(["Ada", "free", null]);
+        expect([ada.name, ada.plan, ada.leftAt]).toEqual(["Ada", "free", Option.none()]);
         const renamed = yield* repo.update(
           Account.update.make({
             id: ada.id,
             name: "Ada L.",
             email: ada.email,
             plan: ada.plan,
-            leftAt: null,
+            leftAt: Option.none(),
           }),
         );
         expect(renamed.name).toBe("Ada L.");
@@ -494,7 +500,7 @@ export const repository = (h: Harness) => {
           name: "Ada",
           email: "a@x",
           plan: "pro",
-          leftAt: DateTime.makeUnsafe("2026-12-01T00:00:00Z"),
+          leftAt: Option.some(DateTime.makeUnsafe("2026-12-01T00:00:00Z")),
         };
         const json = yield* Schema.encodeEffect(Table.jsonSchema(members))(row);
         expect(json).toEqual({ ...row, leftAt: "2026-12-01T00:00:00.000Z" });

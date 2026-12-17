@@ -1,3 +1,4 @@
+import * as Option from "effect/Option";
 /**
  * Transactions: commit, rollback on failure and on defects, nested
  * transactions as savepoints, reads inside a transaction.
@@ -170,7 +171,7 @@ export const transactions = (h: Harness) => {
           .from(s.users)
           .where(eq(s.users.name, "Bob"))
           .one();
-        expect(bob.bio).toBe("changed");
+        expect(bob.bio).toEqual(Option.some("changed"));
       }),
     );
   });

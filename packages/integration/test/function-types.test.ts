@@ -2,6 +2,7 @@
  * Type-level tests for typed functions and PL/pgSQL bodies (issue #83),
  * checked by `vp check` (the runtime body is empty).
  */
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { describe, expectTypeOf, it } from "vite-plus/test";
 import { eq, Query, sql, Table } from "@thomasfosterau/effect-orm";
@@ -39,17 +40,19 @@ export const functionTypeTests = () => {
       { args: { a: Column.integer(), b: Column.text().nullable() }, returns: Column.text() },
       ({ a, b }) => {
         expectTypeOf(a).toEqualTypeOf<Expr<number>>();
-        expectTypeOf(b).toEqualTypeOf<Expr<string | null>>();
+        expectTypeOf(b).toEqualTypeOf<Expr<Option.Option<string>>>();
         return Plpgsql.block([Plpgsql.return("x")]);
       },
     );
-    expectTypeOf(f({ a: posts.id, b: null })).toEqualTypeOf<Expr<string, "posts" | PostgresOnly>>();
+    expectTypeOf(f({ a: posts.id, b: Option.none() })).toEqualTypeOf<
+      Expr<string, "posts" | PostgresOnly>
+    >();
     expectTypeOf(f({ a: 1, b: "x" })).toEqualTypeOf<Expr<string, PostgresOnly>>();
     // @ts-expect-error a is a number
-    f({ a: "1", b: null });
+    f({ a: "1", b: Option.none() });
     // @ts-expect-error b is required
     f({ a: 1 });
-    // @ts-expect-error body is a string | null, not a number
+    // @ts-expect-error b is an Option<string>, not a number
     f({ a: 1, b: posts.id });
   });
 
@@ -78,10 +81,12 @@ export const functionTypeTests = () => {
     );
     // A nullable return type takes NULL; a NOT NULL one does not.
     Function.make("n", { returns: Column.integer().nullable() }, () =>
-      Plpgsql.block([Plpgsql.return(null)]),
+      Plpgsql.block([Plpgsql.return(Option.none())]),
     );
-    // @ts-expect-error integer is NOT NULL
-    Function.make("nn", { returns: Column.integer() }, () => Plpgsql.block([Plpgsql.return(null)]));
+    Function.make("nn", { returns: Column.integer() }, () =>
+      // @ts-expect-error integer is NOT NULL
+      Plpgsql.block([Plpgsql.return(Option.none())]),
+    );
   });
 
   check("variables need a default unless nullable, and assignments are typed", () => {
@@ -89,12 +94,12 @@ export const functionTypeTests = () => {
       { declare: { n: Column.integer().default(0), s: Column.text().nullable() } },
       ({ n, s }) => {
         expectTypeOf(n).toEqualTypeOf<Function.Var<number>>();
-        expectTypeOf(s).toEqualTypeOf<Function.Var<string | null>>();
+        expectTypeOf(s).toEqualTypeOf<Function.Var<Option.Option<string>>>();
         return [
           Plpgsql.assign(n, 1),
-          Plpgsql.assign(s, null),
+          Plpgsql.assign(s, Option.none()),
           // @ts-expect-error n is NOT NULL
-          Plpgsql.assign(n, null),
+          Plpgsql.assign(n, Option.none()),
           // @ts-expect-error n is a number
           Plpgsql.assign(n, "1"),
         ];
@@ -123,7 +128,7 @@ export const functionTypeTests = () => {
   check("loop rows are typed from the query", () => {
     Plpgsql.forEach(q.select({ id: posts.id, body: posts.body }).from(posts), (row) => {
       expectTypeOf(row.id).toEqualTypeOf<Expr<number>>();
-      expectTypeOf(row.body).toEqualTypeOf<Expr<string | null>>();
+      expectTypeOf(row.body).toEqualTypeOf<Expr<Option.Option<string>>>();
       return [];
     });
   });
@@ -147,7 +152,7 @@ export const functionTypeTests = () => {
           INSERT: ({ NEW }) => [Plpgsql.assign(NEW.body, "new")],
           DELETE: ({ OLD }) => [q.insert(comments).values({ id: OLD.id, postId: OLD.id })],
         }),
-        Plpgsql.return(null),
+        Plpgsql.return(Option.none()),
       ]),
     );
     Function.trigger(

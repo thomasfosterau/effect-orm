@@ -19,7 +19,7 @@ export interface Config extends SqliteClient.SqliteClientConfig {
    *
    *     Sqlite.layer({ filename: "app.db", extensions: [app] })
    */
-  readonly extensions?: ReadonlyArray<Extension.AnyExtension | Database.AnyDatabase> | undefined;
+  readonly extensions?: ReadonlyArray<Extension.AnyExtension | Database.AnyDatabase>;
 }
 
 /**

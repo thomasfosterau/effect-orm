@@ -6,7 +6,7 @@
  * exports these flat, like `eq` and `count`.
  *
  * Results are NULL when an argument is, as in SQL: `lower(users.bio)`
- * is an `Expr<string | null, "users">` when `bio` is nullable.
+ * is an `Expr<Option<string>, "users">` when `bio` is nullable.
  *
  *     db.select({ initial: upper(substr(users.name, 1, 1)) }).from(users)
  */
@@ -18,9 +18,12 @@ import {
   isExpr,
   make,
   type Node,
+  type NullableIf,
+  type OrNullable,
   orBigInt,
   param,
   raw,
+  resultOf,
   SqlInt,
   SqlNumber,
   variant,
@@ -28,10 +31,10 @@ import {
 import { type CollationRef, collationSql } from "./Column.ts";
 
 /** An argument after the first: an expression, or a plain value. */
-export type Arg<T> = Expr<T | null, string> | T;
+export type Arg<T> = Expr<OrNullable<T>, string> | T;
 
-/** `R`, or `R | null` when any of `Ts` can be NULL. */
-export type Nullable<Ts, R> = null extends Ts ? R | null : R;
+/** `R`, or `Option<R>` when any of `Ts` can be NULL. */
+export type Nullable<Ts, R> = NullableIf<Ts, R>;
 
 /**
  * A function's result. `NoInfer`, so that inside `select({...})` TypeScript
@@ -46,10 +49,10 @@ type ArgType<A> = A extends Expr<infer T, any> ? T : A;
 /** The tables of the expressions among `A`. */
 type ArgTables<A> = A extends Expr<any, infer L> ? L : never;
 
-/** Results are NULL when an argument is: the types say when, the codecs always accept it. */
-const NullableText: AnyCodec = Schema.NullOr(Schema.String);
-const NullableInt: AnyCodec = Schema.NullOr(SqlInt);
-const NullableNumber: AnyCodec = Schema.NullOr(SqlNumber);
+/** Results are NULL when an argument is, so their codecs follow the arguments'. */
+const text = (...args: ReadonlyArray<unknown>): AnyCodec => resultOf(Schema.String, ...args);
+const int = (...args: ReadonlyArray<unknown>): AnyCodec => resultOf(SqlInt, ...args);
+const number = (...args: ReadonlyArray<unknown>): AnyCodec => resultOf(SqlNumber, ...args);
 
 const arg = (a: unknown, schema: AnyCodec): Node => (isExpr(a) ? a.node : param(a, schema));
 
@@ -64,7 +67,7 @@ const call = (name: string, args: ReadonlyArray<Node>): Node => {
 // Strings
 // ---------------------------------------------------------------------------
 
-type Str = string | null;
+type Str = OrNullable<string>;
 
 /**
  * `expr COLLATE collation`: compare or sort a string by another collation.
@@ -81,7 +84,7 @@ export const collate = <T extends Str, L extends string>(
 const text1 =
   (name: string) =>
   <T extends Str, L extends string>(s: Expr<T, L>): Result<Nullable<T, string>, L> =>
-    make(call(name, [s.node]), NullableText);
+    make(call(name, [s.node]), text(s));
 
 export const lower = text1("lower");
 export const upper = text1("upper");
@@ -89,7 +92,7 @@ export const upper = text1("upper");
 /** The number of characters (not bytes). */
 export const length = <T extends Str, L extends string>(
   s: Expr<T, L>,
-): Result<Nullable<T, number>, L> => make(call("length", [s.node]), NullableInt);
+): Result<Nullable<T, number>, L> => make(call("length", [s.node]), int(s));
 
 const trimmer =
   (name: string) =>
@@ -99,7 +102,7 @@ const trimmer =
   ): Result<Nullable<T | ArgType<C>, string>, L | ArgTables<C>> =>
     make(
       call(name, characters === undefined ? [s.node] : [s.node, arg(characters, Schema.String)]),
-      NullableText,
+      text(s, characters),
     );
 
 /** Removes spaces (or any of `characters`) from both ends. */
@@ -130,7 +133,7 @@ export const substr = <
         ? [s.node, arg(start, Schema.Number)]
         : [s.node, arg(start, Schema.Number), arg(length, Schema.Number)],
     ),
-    NullableText,
+    text(s, start, length),
   );
 
 /** Every occurrence of `from` replaced with `to`. */
@@ -144,7 +147,10 @@ export const replace = <
   from: F,
   to: R,
 ): Result<Nullable<T | ArgType<F> | ArgType<R>, string>, L | ArgTables<F> | ArgTables<R>> =>
-  make(call("replace", [s.node, arg(from, Schema.String), arg(to, Schema.String)]), NullableText);
+  make(
+    call("replace", [s.node, arg(from, Schema.String), arg(to, Schema.String)]),
+    text(s, from, to),
+  );
 
 /**
  * The position of the first `search` in `s`, counted from 1, or 0 when it
@@ -157,7 +163,7 @@ export const position = <T extends Str, L extends string, const F extends Arg<st
   const args = [s.node, arg(search, Schema.String)];
   return make(
     variant({ postgres: call("strpos", args), sqlite: call("instr", args) }),
-    NullableInt,
+    int(s, search),
   );
 };
 
@@ -172,7 +178,7 @@ export const left = <T extends Str, L extends string, const N extends Arg<number
       postgres: call("left", [s.node, count]),
       sqlite: call("substr", [s.node, raw("1"), count]),
     }),
-    NullableText,
+    text(s, n),
   );
 };
 
@@ -188,7 +194,7 @@ export const right = <T extends Str, L extends string, const N extends Arg<numbe
       // substr counts a negative start from the end, and treats 0 as 1: start at length - n + 1.
       sqlite: raw("substr(", s.node, ", max(length(", s.node, ") - ", count, " + 1, 1))"),
     }),
-    NullableText,
+    text(s, n),
   );
 };
 
@@ -207,19 +213,19 @@ export const concat = <
   const parts: Array<string | Node> = ["(", first.node];
   for (const r of rest) parts.push(" || ", arg(r, Schema.String));
   parts.push(")");
-  return make(raw(...parts), NullableText);
+  return make(raw(...parts), text(first, ...rest));
 };
 
 // ---------------------------------------------------------------------------
 // Numbers
 // ---------------------------------------------------------------------------
 
-type Num = number | null;
+type Num = OrNullable<number>;
 
 const math1 =
   (name: string) =>
   <T extends Num, L extends string>(x: Expr<T, L>): Result<Nullable<T, number>, L> =>
-    make(call(name, [x.node]), NullableNumber);
+    make(call(name, [x.node]), number(x));
 
 export const abs = math1("abs");
 /** The smallest integer not less than `x`. */
@@ -252,7 +258,7 @@ export const round = <T extends Num, L extends string, const D extends Arg<numbe
         postgres: raw("round(CAST(", x.node, " AS numeric))"),
         sqlite: call("round", [x.node]),
       }),
-      NullableNumber,
+      number(x),
     );
   const d = arg(digits, Schema.Number);
   return make(
@@ -260,7 +266,7 @@ export const round = <T extends Num, L extends string, const D extends Arg<numbe
       postgres: raw("round(CAST(", x.node, " AS numeric), CAST(", d, " AS integer))"),
       sqlite: call("round", [x.node, d]),
     }),
-    NullableNumber,
+    number(x, digits),
   );
 };
 
@@ -270,7 +276,7 @@ const math2 =
     x: Expr<T, L>,
     y: Y,
   ): Result<Nullable<T | ArgType<Y>, number>, L | ArgTables<Y>> =>
-    make(render(x.node, arg(y, Schema.Number)), NullableNumber);
+    make(render(x.node, arg(y, Schema.Number)), number(x, y));
 
 /** `x` to the power `y`. */
 export const power = math2((a, b) => call("power", [a, b]));

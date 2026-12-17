@@ -160,8 +160,16 @@ export const relations = (h: Harness) => {
             ),
         );
         expectTypeOf(result[0]!.author).toEqualTypeOf<Table.Select<typeof users>>();
-        expectTypeOf(result[0]!.reviewer).toEqualTypeOf<Table.Select<typeof users> | null>();
-        expect(result.map((p) => [p.title, p.author.name, p.reviewer?.name ?? null])).toEqual([
+        expectTypeOf(result[0]!.reviewer).toEqualTypeOf<
+          Option.Option<Table.Select<typeof users>>
+        >();
+        expect(
+          result.map((p) => [
+            p.title,
+            p.author.name,
+            Option.getOrNull(Option.map(p.reviewer, (r) => r.name)),
+          ]),
+        ).toEqual([
           ["Effect", "Ada", null],
           ["Drizzle", "Ada", "Bob"],
           ["Hello", "Bob", null],
@@ -297,7 +305,7 @@ export const relations = (h: Harness) => {
         expectTypeOf(author).toEqualTypeOf<Table.Select<typeof users>>();
         expect(author.name).toBe("Ada");
         const reviewer = yield* Relation.fetch(db, Relation.one(posts.reviewerId), adasPosts[0]!);
-        expect(reviewer).toBeNull();
+        expect(reviewer).toEqual(Option.none());
         const both = yield* Relation.fetch(db, postsOf, [ada, bob]);
         expect(both.map((ps) => ps.length)).toEqual([2, 1]);
       }),
@@ -353,9 +361,13 @@ export const relations = (h: Harness) => {
               reports: Relation.many(emps.managerId, { from: emps, orderBy: [asc(emps.name)] }),
             }),
           );
-        expectTypeOf(rows[0]!.manager).toEqualTypeOf<Table.Select<typeof emps> | null>();
+        expectTypeOf(rows[0]!.manager).toEqualTypeOf<Option.Option<Table.Select<typeof emps>>>();
         expect(
-          rows.map((e) => [e.name, e.manager?.name ?? null, e.reports.map((r) => r.name)]),
+          rows.map((e) => [
+            e.name,
+            Option.getOrNull(Option.map(e.manager, (m) => m.name)),
+            e.reports.map((r) => r.name),
+          ]),
         ).toEqual([
           ["Boss", null, ["Ann", "Ben"]],
           ["Ann", "Boss", []],
@@ -382,14 +394,16 @@ export const relations = (h: Harness) => {
         expect(selects).toBe(1);
         const ada = result[0]!;
         expectTypeOf(ada.posts[0]!.comments[0]!.author.name).toEqualTypeOf<string>();
-        expectTypeOf(ada.posts[0]!.reviewer).toEqualTypeOf<Table.Select<typeof users> | null>();
-        expectTypeOf(ada.posts[0]!.publishedAt).toEqualTypeOf<DateTime.Utc | null>();
+        expectTypeOf(ada.posts[0]!.reviewer).toEqualTypeOf<
+          Option.Option<Table.Select<typeof users>>
+        >();
+        expectTypeOf(ada.posts[0]!.publishedAt).toEqualTypeOf<Option.Option<DateTime.Utc>>();
         expect(
           ada.posts.map((p) => [
             p.title,
             p.draft,
-            p.publishedAt && DateTime.formatIso(p.publishedAt),
-            p.reviewer?.name ?? null,
+            Option.getOrNull(Option.map(p.publishedAt, DateTime.formatIso)),
+            Option.getOrNull(Option.map(p.reviewer, (r) => r.name)),
             p.tags.map((t) => t.label),
             p.comments.map((c) => `${c.author.name}: ${c.body}`),
           ]),
@@ -422,8 +436,14 @@ export const relations = (h: Harness) => {
           .from(posts)
           .orderBy(asc(posts.id));
         expectTypeOf(rows[0]!.author).toEqualTypeOf<Table.Select<typeof users>>();
-        expectTypeOf(rows[0]!.reviewer).toEqualTypeOf<Table.Select<typeof users> | null>();
-        expect(rows.map((p) => [p.title, p.author.name, p.reviewer?.name ?? null])).toEqual([
+        expectTypeOf(rows[0]!.reviewer).toEqualTypeOf<Option.Option<Table.Select<typeof users>>>();
+        expect(
+          rows.map((p) => [
+            p.title,
+            p.author.name,
+            Option.getOrNull(Option.map(p.reviewer, (r) => r.name)),
+          ]),
+        ).toEqual([
           ["Effect", "Ada", null],
           ["Drizzle", "Ada", "Bob"],
           ["Hello", "Bob", null],
@@ -450,7 +470,7 @@ export const relations = (h: Harness) => {
         expect(
           rows.map((e) => [
             e.name,
-            e.manager?.name ?? null,
+            Option.getOrNull(Option.map(e.manager, (m) => m.name)),
             e.reports.map((r) => [r.name, r.reports.length]),
           ]),
         ).toEqual([

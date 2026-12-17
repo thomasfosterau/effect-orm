@@ -19,7 +19,7 @@ export interface Dialect {
    * the codecs encode (SQLite binds booleans as 0/1 and dates as epoch
    * milliseconds).
    */
-  readonly bind?: ((value: unknown) => unknown) | undefined;
+  readonly bind?: (value: unknown) => unknown;
   /** An already encoded value as a SQL literal, for DDL and view definitions. */
   readonly literal: (value: unknown) => string;
   /** What follows LIMIT when only an OFFSET is given. */
@@ -51,15 +51,15 @@ export interface TransactionOptions {
     | "serializable"
     | undefined;
   /** Postgres: `READ WRITE` or `READ ONLY`. */
-  readonly accessMode?: "read write" | "read only" | undefined;
+  readonly accessMode?: "read write" | "read only";
   /**
    * Postgres: `DEFERRABLE` / `NOT DEFERRABLE`. A serializable, read-only,
    * deferrable transaction waits for a safe snapshot and then cannot fail
    * with a serialization error.
    */
-  readonly deferrable?: boolean | undefined;
+  readonly deferrable?: boolean;
   /** SQLite: when the transaction takes its locks. */
-  readonly behavior?: "deferred" | "immediate" | "exclusive" | undefined;
+  readonly behavior?: "deferred" | "immediate" | "exclusive";
 }
 
 /** Transaction options the database does not support. */

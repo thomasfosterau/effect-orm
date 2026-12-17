@@ -21,6 +21,7 @@
  * the cluster first (see `ClusterExtensions` in the PlanetScale package).
  * To run a job in another database, set `database`.
  */
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -187,7 +188,7 @@ export const runTable = PgTable.makeIn("cron")("job_run_details", {
 
 const JobRow = Schema.Struct({
   jobid: Schema.Union([Schema.Number, Schema.NumberFromString, Schema.BigInt]),
-  jobname: Schema.NullOr(Schema.String),
+  jobname: Schema.OptionFromNullOr(Schema.String),
   schedule: Schema.String,
   command: Schema.String,
   database: Schema.String,
@@ -197,7 +198,7 @@ const JobRow = Schema.Struct({
 
 export interface JobInfo {
   readonly id: number;
-  readonly name: string | null;
+  readonly name: Option.Option<string>;
   readonly schedule: string;
   readonly command: string;
   readonly database: string;
@@ -229,10 +230,10 @@ export const jobs: Effect.Effect<
 
 export interface RunInfo {
   readonly runId: number;
-  readonly status: string | null;
-  readonly message: string | null;
-  readonly start: Date | null;
-  readonly end: Date | null;
+  readonly status: Option.Option<string>;
+  readonly message: Option.Option<string>;
+  readonly start: Option.Option<Date>;
+  readonly end: Option.Option<Date>;
 }
 
 /** A job's latest runs, newest first. */
@@ -254,10 +255,10 @@ export const runs = (
       Effect.map((rows) =>
         rows.map((r) => ({
           runId: Number(r.runid),
-          status: r.status,
-          message: r.return_message,
-          start: r.start_time === null ? null : new Date(r.start_time),
-          end: r.end_time === null ? null : new Date(r.end_time),
+          status: Option.fromNullOr(r.status),
+          message: Option.fromNullOr(r.return_message),
+          start: Option.map(Option.fromNullOr(r.start_time), (t) => new Date(t)),
+          end: Option.map(Option.fromNullOr(r.end_time), (t) => new Date(t)),
         })),
       ),
     ),

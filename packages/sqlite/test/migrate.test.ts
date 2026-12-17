@@ -1,3 +1,4 @@
+import { plain } from "./plain.ts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect, it } from "vite-plus/test";
@@ -87,7 +88,7 @@ describe("Migrator", () => {
         ]);
         const db = yield* Client.make(v2);
         const [book] = yield* db.select().from(v2.tables.books);
-        expect(book).toMatchObject({ title: "Notes", pages: null, rating: 0 });
+        expect(plain(book)).toMatchObject({ title: "Notes", pages: null, rating: 0 });
       }),
     ));
 

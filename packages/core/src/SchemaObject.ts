@@ -9,6 +9,7 @@
  * `raw(...)` is the escape hatch: any SQL you can create and drop.
  */
 import type { Dialect } from "./Dialect.ts";
+import { definedKeys } from "./internal/defined.ts";
 
 export const TypeId: unique symbol = Symbol.for("effect-orm/SchemaObject");
 export type TypeId = typeof TypeId;
@@ -38,9 +39,9 @@ export interface Definition {
   readonly kind: string;
   readonly name: string;
   /** The Postgres schema the object lives in, if not the default one. */
-  readonly namespace?: string | undefined;
+  readonly namespace?: string;
   /** The object's comment (see `comment`). */
-  readonly comment?: string | undefined;
+  readonly comment?: string;
   readonly snapshot: (ctx: SnapshotContext) => {
     readonly dependsOn: ReadonlyArray<string>;
     readonly definition: unknown;
@@ -81,7 +82,7 @@ export const snapshot = (object: SchemaObject, ctx: SnapshotContext): ObjectSnap
  * changes it in place. SQLite keeps no comments: there it is left out.
  */
 export const withComment = <O extends SchemaObject>(object: O, text: string | undefined): O => {
-  const definition: Definition = { ...get(object), comment: text };
+  const definition: Definition = definedKeys({ ...get(object), comment: text });
   if (typeof object === "function") {
     const f = object as unknown as (...args: Array<unknown>) => unknown;
     const copy = (...args: Array<unknown>) => f(...args);

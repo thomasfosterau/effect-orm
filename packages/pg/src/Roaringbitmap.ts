@@ -18,6 +18,7 @@
  * negative numbers sort after positive ones), whichever output format the
  * server is set to (`roaringbitmap.output_format`).
  */
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
@@ -28,6 +29,7 @@ import type { ColumnBuilder } from "@thomasfosterau/effect-orm/Column";
 import {
   type Aggregate,
   type Expr,
+  type AnyCodec,
   isExpr,
   make,
   type Node,
@@ -36,6 +38,10 @@ import {
   SqlBoolean,
   SqlInt,
   SqlNumber,
+  type OrNullable,
+  type NullableIf,
+  nullable,
+  resultOf,
 } from "@thomasfosterau/effect-orm/Expr";
 import * as Extension from "./Extension.ts";
 
@@ -163,12 +169,12 @@ export const roaringbitmap = (): ColumnBuilder<
 type Bitmap = ReadonlyArray<number>;
 type TablesOf<A> = A extends Expr<any, infer L> ? L : never;
 type TypeOf<A> = A extends Expr<infer T, any> ? T : A;
-type NullIf<Inputs, T> = null extends Inputs ? T | null : T;
+type NullIf<Inputs, T> = NullableIf<Inputs, T>;
 
 /** A bitmap argument: an expression, or integers bound as a `roaringbitmap`. */
-export type BitmapArg<L extends string> = Expr<Bitmap | null, L> | Bitmap;
+export type BitmapArg<L extends string> = Expr<OrNullable<Bitmap>, L> | Bitmap;
 /** An integer argument: an expression, or a number. */
-export type IntArg<L extends string> = Expr<number | null, L> | number;
+export type IntArg<L extends string> = Expr<OrNullable<number>, L> | number;
 
 const bitmapNode = (b: BitmapArg<string>): Node =>
   isExpr(b) ? b.node : raw(param(b, codec), "::roaringbitmap");
@@ -183,8 +189,12 @@ const call = (name: string, args: ReadonlyArray<Node>): Node => {
 };
 
 /** A bitmap-valued expression, selected as text for the codec. */
-const bitmap = <T, L extends string>(node: Node, propagatesNull = true): Expr<T, L> => ({
-  ...make<T, L>(node, Schema.NullOr(codec), propagatesNull),
+const bitmap = <T, L extends string>(
+  node: Node,
+  schema: AnyCodec,
+  propagatesNull = true,
+): Expr<T, L> => ({
+  ...make<T, L>(node, schema, propagatesNull),
   selectNode: raw("CAST(", node, " AS text)"),
 });
 
@@ -196,7 +206,7 @@ type SetOp = <A extends BitmapArg<string>, B extends BitmapArg<string>>(
 const setOp =
   (op: string): SetOp =>
   (a, b) =>
-    bitmap(raw("(", bitmapNode(a), ` ${op} `, bitmapNode(b), ")"));
+    bitmap(raw("(", bitmapNode(a), ` ${op} `, bitmapNode(b), ")"), resultOf(codec, a, b));
 
 /** `a | b`: the union. */
 export const or: SetOp = setOp("|");
@@ -208,24 +218,29 @@ export const xor: SetOp = setOp("#");
 export const andNot: SetOp = setOp("-");
 
 /** `rb_build(array)`: a bitmap of an integer array expression or of numbers. */
-export const build = <A extends Expr<ReadonlyArray<number> | null, string> | ReadonlyArray<number>>(
+export const build = <
+  A extends Expr<OrNullable<ReadonlyArray<number>>, string> | ReadonlyArray<number>,
+>(
   values: A,
 ): Expr<NullIf<TypeOf<A>, Bitmap>, TablesOf<A> | PostgresOnly> =>
-  bitmap(isExpr(values) ? call("rb_build", [values.node]) : bitmapNode(values));
+  bitmap(
+    isExpr(values) ? call("rb_build", [values.node]) : bitmapNode(values),
+    resultOf(codec, values),
+  );
 
 /** `b | n`: the bitmap with `n` added. */
 export const add = <B extends BitmapArg<string>, N extends IntArg<string>>(
   b: B,
   n: N,
 ): Expr<NullIf<TypeOf<B> | TypeOf<N>, Bitmap>, TablesOf<B> | TablesOf<N> | PostgresOnly> =>
-  bitmap(raw("(", bitmapNode(b), " | ", intNode(n), ")"));
+  bitmap(raw("(", bitmapNode(b), " | ", intNode(n), ")"), resultOf(codec, b, n));
 
 /** `b - n`: the bitmap without `n`. */
 export const remove = <B extends BitmapArg<string>, N extends IntArg<string>>(
   b: B,
   n: N,
 ): Expr<NullIf<TypeOf<B> | TypeOf<N>, Bitmap>, TablesOf<B> | TablesOf<N> | PostgresOnly> =>
-  bitmap(raw("(", bitmapNode(b), " - ", intNode(n), ")"));
+  bitmap(raw("(", bitmapNode(b), " - ", intNode(n), ")"), resultOf(codec, b, n));
 
 type Test<X> = <B extends BitmapArg<string>, O extends X>(
   b: B,
@@ -241,15 +256,15 @@ const otherNode = (o: IntArg<string> | BitmapArg<string>): Node =>
 
 /** `b @> x`: whether `b` holds the integer `x`, or every member of the bitmap `x`. */
 export const contains: Test<IntArg<string> | BitmapArg<string>> = (b, other) =>
-  make(raw("(", bitmapNode(b), " @> ", otherNode(other), ")"), SqlBoolean);
+  make(raw("(", bitmapNode(b), " @> ", otherNode(other), ")"), resultOf(SqlBoolean, b, other));
 
 /** `b <@ x`: whether every member of `b` is in the bitmap `x`. */
 export const containedBy: Test<BitmapArg<string>> = (b, other) =>
-  make(raw("(", bitmapNode(b), " <@ ", bitmapNode(other), ")"), SqlBoolean);
+  make(raw("(", bitmapNode(b), " <@ ", bitmapNode(other), ")"), resultOf(SqlBoolean, b, other));
 
 /** `a && b`: whether the bitmaps share a member. */
 export const intersects: Test<BitmapArg<string>> = (b, other) =>
-  make(raw("(", bitmapNode(b), " && ", bitmapNode(other), ")"), SqlBoolean);
+  make(raw("(", bitmapNode(b), " && ", bitmapNode(other), ")"), resultOf(SqlBoolean, b, other));
 
 type Unary<T> = <B extends BitmapArg<string>>(
   b: B,
@@ -258,27 +273,27 @@ type Unary<T> = <B extends BitmapArg<string>>(
 const count =
   (name: string): Unary<number> =>
   (b) =>
-    make(call(name, [bitmapNode(b)]), Schema.NullOr(SqlNumber));
+    make(call(name, [bitmapNode(b)]), resultOf(SqlNumber, b));
 
 /** `rb_cardinality(b)`: the number of members. */
 export const cardinality: Unary<number> = count("rb_cardinality");
 /** `rb_min(b)`: the smallest member (in unsigned order), or NULL. */
 export const min = <B extends BitmapArg<string>>(
   b: B,
-): Expr<number | null, TablesOf<B> | PostgresOnly> =>
-  make(call("rb_min", [bitmapNode(b)]), Schema.NullOr(SqlInt));
+): Expr<Option.Option<number>, TablesOf<B> | PostgresOnly> =>
+  make(call("rb_min", [bitmapNode(b)]), nullable(SqlInt));
 /** `rb_max(b)`: the largest member (in unsigned order), or NULL. */
 export const max = <B extends BitmapArg<string>>(
   b: B,
-): Expr<number | null, TablesOf<B> | PostgresOnly> =>
-  make(call("rb_max", [bitmapNode(b)]), Schema.NullOr(SqlInt));
+): Expr<Option.Option<number>, TablesOf<B> | PostgresOnly> =>
+  make(call("rb_max", [bitmapNode(b)]), nullable(SqlInt));
 /** `rb_is_empty(b)`. */
 export const isEmpty: Unary<boolean> = (b) =>
-  make(call("rb_is_empty", [bitmapNode(b)]), SqlBoolean);
+  make(call("rb_is_empty", [bitmapNode(b)]), resultOf(SqlBoolean, b));
 
 /** `rb_to_array(b)`: the members as an integer array. */
 export const toArray: Unary<ReadonlyArray<number>> = (b) =>
-  make(call("rb_to_array", [bitmapNode(b)]), Schema.NullOr(Schema.Array(SqlInt)));
+  make(call("rb_to_array", [bitmapNode(b)]), resultOf(Schema.Array(SqlInt), b));
 
 type PairCount = <A extends BitmapArg<string>, B extends BitmapArg<string>>(
   a: A,
@@ -288,7 +303,7 @@ type PairCount = <A extends BitmapArg<string>, B extends BitmapArg<string>>(
 const pairCount =
   (name: string): PairCount =>
   (a, b) =>
-    make(call(name, [bitmapNode(a), bitmapNode(b)]), Schema.NullOr(SqlNumber));
+    make(call(name, [bitmapNode(a), bitmapNode(b)]), resultOf(SqlNumber, a, b));
 
 /** `rb_and_cardinality(a, b)`: the size of the intersection, without building it. */
 export const andCardinality: PairCount = pairCount("rb_and_cardinality");
@@ -313,6 +328,7 @@ export const range = <B extends BitmapArg<string>>(
       raw(param(start, Schema.Number), "::bigint"),
       raw(param(end, Schema.Number), "::bigint"),
     ]),
+    resultOf(codec, b),
   );
 
 /** `rb_range_cardinality(b, start, end)`: how many members are from `start` up to `end`. */
@@ -327,7 +343,7 @@ export const rangeCardinality = <B extends BitmapArg<string>>(
       raw(param(start, Schema.Number), "::bigint"),
       raw(param(end, Schema.Number), "::bigint"),
     ]),
-    Schema.NullOr(SqlNumber),
+    resultOf(SqlNumber, b, start, end),
   );
 
 /** `rb_rank(b, n)`: how many members are at most `n`. */
@@ -335,14 +351,14 @@ export const rank = <B extends BitmapArg<string>, N extends IntArg<string>>(
   b: B,
   n: N,
 ): Expr<NullIf<TypeOf<B> | TypeOf<N>, number>, TablesOf<B> | TablesOf<N> | PostgresOnly> =>
-  make(call("rb_rank", [bitmapNode(b), intNode(n)]), Schema.NullOr(SqlNumber));
+  make(call("rb_rank", [bitmapNode(b), intNode(n)]), resultOf(SqlNumber, b, n));
 
 /** `rb_index(b, n)`: the 0-based position of `n` among the members, or -1. */
 export const indexOf = <B extends BitmapArg<string>, N extends IntArg<string>>(
   b: B,
   n: N,
 ): Expr<NullIf<TypeOf<B> | TypeOf<N>, number>, TablesOf<B> | TablesOf<N> | PostgresOnly> =>
-  make(call("rb_index", [bitmapNode(b), intNode(n)]), Schema.NullOr(SqlNumber));
+  make(call("rb_index", [bitmapNode(b), intNode(n)]), resultOf(SqlNumber, b, n));
 
 // ---------------------------------------------------------------------------
 // Aggregates
@@ -350,28 +366,34 @@ export const indexOf = <B extends BitmapArg<string>, N extends IntArg<string>>(
 
 const bitmapAgg =
   (name: string) =>
-  <L extends string>(b: Expr<Bitmap | null, L>): Aggregate<Bitmap | null, L | PostgresOnly> =>
-    bitmap<Bitmap | null, L | PostgresOnly>(call(name, [b.node]), false) as Aggregate<
-      Bitmap | null,
-      L | PostgresOnly
-    >;
+  <L extends string>(
+    b: Expr<OrNullable<Bitmap>, L>,
+  ): Aggregate<Option.Option<Bitmap>, L | PostgresOnly> =>
+    bitmap<Option.Option<Bitmap>, L | PostgresOnly>(
+      call(name, [b.node]),
+      nullable(codec),
+      false,
+    ) as Aggregate<Option.Option<Bitmap>, L | PostgresOnly>;
 
 const countAgg =
   (name: string) =>
-  <L extends string>(b: Expr<Bitmap | null, L>): Aggregate<number | null, L | PostgresOnly> =>
-    make(call(name, [b.node]), Schema.NullOr(SqlNumber), false) as Aggregate<
-      number | null,
+  <L extends string>(
+    b: Expr<OrNullable<Bitmap>, L>,
+  ): Aggregate<Option.Option<number>, L | PostgresOnly> =>
+    make(call(name, [b.node]), nullable(SqlNumber), false) as Aggregate<
+      Option.Option<number>,
       L | PostgresOnly
     >;
 
 /** `rb_build_agg(n)`: the bitmap of a group's integers. */
 export const buildAgg = <L extends string>(
-  n: Expr<number | null, L>,
-): Aggregate<Bitmap | null, L | PostgresOnly> =>
-  bitmap<Bitmap | null, L | PostgresOnly>(call("rb_build_agg", [n.node]), false) as Aggregate<
-    Bitmap | null,
-    L | PostgresOnly
-  >;
+  n: Expr<OrNullable<number>, L>,
+): Aggregate<Option.Option<Bitmap>, L | PostgresOnly> =>
+  bitmap<Option.Option<Bitmap>, L | PostgresOnly>(
+    call("rb_build_agg", [n.node]),
+    nullable(codec),
+    false,
+  ) as Aggregate<Option.Option<Bitmap>, L | PostgresOnly>;
 /** `rb_or_agg(b)`: the union of a group's bitmaps. */
 export const orAgg = bitmapAgg("rb_or_agg");
 /** `rb_and_agg(b)`: the intersection of a group's bitmaps. */

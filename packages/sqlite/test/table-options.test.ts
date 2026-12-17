@@ -1,3 +1,4 @@
+import { plain } from "./plain.ts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect, it } from "vite-plus/test";
@@ -37,9 +38,9 @@ describe("SQLite table options", () => {
         expect(plan.statements[0]).toContain(`"weight" ANY`);
         const db = yield* Client.make(Database.make("x", { tags: v1 }));
         yield* db.insert(v1).values({ name: "sql", kind: "topic", featured: true, weight: "1.5" });
-        expect(yield* db.select({ featured: v1.featured, weight: v1.weight }).from(v1)).toEqual([
-          { featured: true, weight: "1.5" },
-        ]);
+        expect(
+          plain(yield* db.select({ featured: v1.featured, weight: v1.weight }).from(v1)),
+        ).toEqual([{ featured: true, weight: "1.5" }]);
         // A strict table refuses text in an integer column.
         const err = yield* sql
           .unsafe(`INSERT INTO tags (name, kind, uses) VALUES ('a', 'b', 'many')`)

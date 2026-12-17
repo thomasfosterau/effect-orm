@@ -93,12 +93,12 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
   expectTypeOf<Table.Insert<typeof s.posts>>().toEqualTypeOf<Table.Insert<typeof p.posts>>();
   expectTypeOf<Table.Select<typeof s.samples>>().toEqualTypeOf<{
     readonly id: number;
-    readonly int: number | null;
-    readonly real: number | null;
-    readonly text: string | null;
-    readonly bool: boolean | null;
-    readonly ts: DateTime.Utc | null;
-    readonly choice: "a" | "b" | "c" | null;
+    readonly int: Option.Option<number>;
+    readonly real: Option.Option<number>;
+    readonly text: Option.Option<string>;
+    readonly bool: Option.Option<boolean>;
+    readonly ts: Option.Option<DateTime.Utc>;
+    readonly choice: Option.Option<"a" | "b" | "c">;
   }>();
 
   // Everything with a default, autoIncrement, defaultFn or NULL is optional on insert.
@@ -110,7 +110,7 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
     readonly real?: number;
     readonly sqlTs?: DateTime.Utc;
     readonly fnText?: string;
-    readonly maybe?: string | null;
+    readonly maybe?: string | Option.Option<string>;
   }>();
 
   // --- Postgres column types ---------------------------------------------------
@@ -134,7 +134,7 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
     readonly mood: "happy" | "sad";
     readonly email: string;
     readonly at: DateTime.Utc;
-    readonly doc: { readonly a: number } | null;
+    readonly doc: Option.Option<{ readonly a: number }>;
     readonly flag: boolean;
   }>();
   // @ts-expect-error not an enum value
@@ -143,19 +143,19 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
   // --- operators -----------------------------------------------------------------
 
   // Comparisons are NULL when an operand can be (three-valued logic).
-  expectTypeOf(eq(s.users.age, 3)).toEqualTypeOf<Expr<boolean | null, "users">>();
+  expectTypeOf(eq(s.users.age, 3)).toEqualTypeOf<Expr<Option.Option<boolean>, "users">>();
   expectTypeOf(eq(s.users.id, 3)).toEqualTypeOf<Expr<boolean, "users">>();
   expectTypeOf(eq(s.posts.reviewerId, s.users.id)).toEqualTypeOf<
-    Expr<boolean | null, "posts" | "users">
+    Expr<Option.Option<boolean>, "posts" | "users">
   >();
   expectTypeOf(isNull(s.users.age)).toEqualTypeOf<Expr<boolean, "users">>();
   expectTypeOf(and(eq(s.users.id, 1), eq(s.posts.id, 2))).toEqualTypeOf<
     Expr<boolean, "users" | "posts">
   >();
   expectTypeOf(or(eq(s.users.id, 1), gt(s.users.age, 2))).toEqualTypeOf<
-    Expr<boolean | null, "users">
+    Expr<Option.Option<boolean>, "users">
   >();
-  expectTypeOf(not(like(s.users.bio, "%"))).toEqualTypeOf<Expr<boolean | null, "users">>();
+  expectTypeOf(not(like(s.users.bio, "%"))).toEqualTypeOf<Expr<Option.Option<boolean>, "users">>();
   expectTypeOf(or()).toEqualTypeOf<Expr<boolean, never>>();
   // Every comparison is a Predicate, so where() takes it.
   expectTypeOf(eq(s.users.age, 3)).toExtend<Predicate<"users">>();
@@ -195,10 +195,10 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
       readonly n: number;
       readonly c: number;
       readonly d: number;
-      readonly sum: number | null;
-      readonly avg: number | null;
-      readonly min: string | null;
-      readonly max: DateTime.Utc | null;
+      readonly sum: Option.Option<number>;
+      readonly avg: Option.Option<number>;
+      readonly min: Option.Option<string>;
+      readonly max: Option.Option<DateTime.Utc>;
     }>
   >();
   // @ts-expect-error sum is for numbers
@@ -261,7 +261,7 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
     .where(eq(s.users.id, 1))
     .returning({ id: s.users.id, bio: s.users.bio });
   expectTypeOf<Success<typeof ret>>().toEqualTypeOf<
-    ReadonlyArray<{ readonly id: number; readonly bio: string | null }>
+    ReadonlyArray<{ readonly id: number; readonly bio: Option.Option<string> }>
   >();
   expectTypeOf<Requires<typeof ret>>().toEqualTypeOf<never>();
 
@@ -276,7 +276,8 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
   // --- derived schemas -----------------------------------------------------------
 
   const insert = Table.insertSchema(s.users);
-  expectTypeOf<typeof insert.Type>().toEqualTypeOf<Table.Insert<typeof s.users>>();
+  // The schema takes nullable columns as an `Option`; `Table.Insert` also takes the value.
+  expectTypeOf<typeof insert.Type>().toExtend<Table.Insert<typeof s.users>>();
   const update = Table.updateSchema(s.posts);
   expectTypeOf<keyof typeof update.Type>().toEqualTypeOf<keyof Table.Select<typeof s.posts>>();
 
@@ -313,7 +314,7 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
   // Selected comparisons are NULL when their operand can be (fixed bug B2).
   expectTypeOf<Success<typeof selected>>().toEqualTypeOf<
     ReadonlyArray<{
-      readonly old: boolean | null;
+      readonly old: Option.Option<boolean>;
       readonly id: boolean;
       readonly known: boolean;
     }>
@@ -347,14 +348,14 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
       .correlate(s.posts)
       .where(eq(s.comments.postId, s.posts.id)),
   );
-  expectTypeOf(n).toEqualTypeOf<Expr<number | null, "posts">>();
+  expectTypeOf(n).toEqualTypeOf<Expr<Option.Option<number>, "posts">>();
   // @ts-expect-error two fields
   scalar(db.select({ a: s.users.id, b: s.users.name }).from(s.users));
 
   // inArray / notInArray take a one-field subquery of the same type.
   const ids = db.select({ id: s.comments.authorId }).from(s.comments);
-  expectTypeOf(inArray(s.users.id, ids)).toEqualTypeOf<Expr<boolean | null, "users">>();
-  expectTypeOf(notInArray(s.users.id, ids)).toEqualTypeOf<Expr<boolean | null, "users">>();
+  expectTypeOf(inArray(s.users.id, ids)).toEqualTypeOf<Expr<Option.Option<boolean>, "users">>();
+  expectTypeOf(notInArray(s.users.id, ids)).toEqualTypeOf<Expr<Option.Option<boolean>, "users">>();
   // @ts-expect-error the subquery selects numbers
   inArray(s.users.name, ids);
 
@@ -365,18 +366,18 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
     .groupBy(s.posts.authorId)
     .as("top");
   expectTypeOf(top.views).toEqualTypeOf<
-    Table.Column<"top", Schema.Codec<number | null, any, never, never>, true, false>
+    Table.Column<"top", Schema.Codec<Option.Option<number>, any, never, never>, true, false>
   >();
   const joinedTop = db
     .select({ name: s.users.name, views: top.views })
     .from(s.users)
     .innerJoin(top, eq(top.authorId, s.users.id));
   expectTypeOf<Success<typeof joinedTop>>().toEqualTypeOf<
-    ReadonlyArray<{ readonly name: string; readonly views: number | null }>
+    ReadonlyArray<{ readonly name: string; readonly views: Option.Option<number> }>
   >();
   const fromTop = db.select().from(top);
   expectTypeOf<Success<typeof fromTop>>().toEqualTypeOf<
-    ReadonlyArray<{ readonly authorId: number; readonly views: number | null }>
+    ReadonlyArray<{ readonly authorId: number; readonly views: Option.Option<number> }>
   >();
   // A correlated subquery can only be joined laterally.
   const lateral = commented.as("c");
@@ -417,14 +418,16 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
 
   // --- more operators ----------------------------------------------------------------
 
-  expectTypeOf(ilike(s.users.bio, "%x%")).toEqualTypeOf<Expr<boolean | null, "users">>();
+  expectTypeOf(ilike(s.users.bio, "%x%")).toEqualTypeOf<Expr<Option.Option<boolean>, "users">>();
   expectTypeOf(notIlike(s.users.name, "%x%")).toEqualTypeOf<Expr<boolean, "users">>();
   expectTypeOf(notLike(s.users.name, "%x%")).toEqualTypeOf<Expr<boolean, "users">>();
-  expectTypeOf(notBetween(s.users.age, 1, 2)).toEqualTypeOf<Expr<boolean | null, "users">>();
+  expectTypeOf(notBetween(s.users.age, 1, 2)).toEqualTypeOf<
+    Expr<Option.Option<boolean>, "users">
+  >();
   // @ts-expect-error ilike takes text
   ilike(s.users.id, "1");
   // A comparison with a nullable expression is NULL when it is.
-  expectTypeOf(eq(s.posts.views, n)).toEqualTypeOf<Expr<boolean | null, "posts">>();
+  expectTypeOf(eq(s.posts.views, n)).toEqualTypeOf<Expr<Option.Option<boolean>, "posts">>();
 
   // --- repositories --------------------------------------------------------------
 

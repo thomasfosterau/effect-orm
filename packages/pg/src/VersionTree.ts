@@ -45,6 +45,7 @@
  * its path (the `(id, type)` keys cascade); `VersionChain` has no `refine`
  * operation yet. Not yet here: a level with several parents.
  */
+import * as Option from "effect/Option";
 import type { AnyColumnBuilder } from "@thomasfosterau/effect-orm/Column";
 import * as Constraint from "@thomasfosterau/effect-orm/Constraint";
 import * as Database from "@thomasfosterau/effect-orm/Database";
@@ -61,6 +62,7 @@ import {
   notExists,
   sql,
   tablesOf,
+  type NonNull,
 } from "@thomasfosterau/effect-orm/Expr";
 import * as Index from "@thomasfosterau/effect-orm/TableIndex";
 import type * as SchemaObject from "@thomasfosterau/effect-orm/SchemaObject";
@@ -830,13 +832,13 @@ type TablesOfLevel<T extends AnyTables, L> = L extends keyof T["levels"] ? T["le
 
 type FactsOfLevel<T extends AnyTables, L> = L extends keyof T["facts"] ? T["facts"][L] : {};
 
-/** A fact-scoped level's facts in a row: each nullable, as a version may lack its row. */
+/** A fact-scoped level's facts in a row: each an `Option`, as a version may lack its row. */
 export type FactRow<T extends AnyTables, L> = {
-  readonly [F in keyof FactsOfLevel<T, L> & string]:
-    | (F extends keyof ColumnsOf<FactsOfLevel<T, L>[F]>
-        ? ColumnsOf<FactsOfLevel<T, L>[F]>[F]
-        : never)
-    | null;
+  readonly [F in keyof FactsOfLevel<T, L> & string]: Option.Option<
+    NonNull<
+      F extends keyof ColumnsOf<FactsOfLevel<T, L>[F]> ? ColumnsOf<FactsOfLevel<T, L>[F]>[F] : never
+    >
+  >;
 };
 
 /** What one level adds to a view: its stable extras, its version columns, then its facts. */
@@ -872,9 +874,9 @@ export type LeafRow<S, T extends AnyTables, K> = Simplify<
 
 type KeyedRow<T extends AnyTables, K> = K extends keyof T["keyed"]
   ? {
-      readonly [C in keyof Row<T["keyed"][K], "id" | "version">]:
-        | Row<T["keyed"][K], "id" | "version">[C]
-        | null;
+      readonly [C in keyof Row<T["keyed"][K], "id" | "version">]: Option.Option<
+        NonNull<Row<T["keyed"][K], "id" | "version">[C]>
+      >;
     }
   : {};
 

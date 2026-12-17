@@ -1,3 +1,4 @@
+import { plain } from "./plain.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -35,7 +36,7 @@ describe("SQLite json_tree", () => {
           .crossJoin(node)
           .where(eq(posts.id, 1))
           .orderBy(asc(node.id));
-        expect(rows).toEqual([
+        expect(plain(rows)).toEqual([
           { key: null, path: "$", type: "object", atom: null },
           { key: "title", path: "$.title", type: "text", atom: "hi" },
           { key: "tags", path: "$.tags", type: "array", atom: null },

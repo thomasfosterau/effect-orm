@@ -8,11 +8,12 @@
  *     })
  *
  *     users.name                 // Column<"users", ...>, also an Expr<string, "users">
- *     Table.Select<typeof users> // { readonly id: number; readonly name: string; readonly bio: string | null }
+ *     Table.Select<typeof users> // { readonly id: number; readonly name: string; readonly bio: Option<string> }
  *     Table.selectSchema(users)  // the same row, as an Effect Schema
  */
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { definedKeys } from "./internal/defined.ts";
 import * as Schema from "effect/Schema";
 import type * as SchemaAST from "effect/SchemaAST";
 import * as Model from "effect/schema/Model";
@@ -33,7 +34,19 @@ import {
   type Unsupported,
 } from "./Column.ts";
 import type { AnyConstraint, Check, Constraint, KeyColumn } from "./Constraint.ts";
-import { type AnyCodec, type Expr, ExprTypeId, type ExprType, type Node, raw } from "./Expr.ts";
+import {
+  type AnyCodec,
+  type Expr,
+  ExprTypeId,
+  type ExprType,
+  type IsNullable,
+  isNullable,
+  type Node,
+  type NonNull,
+  nonNull,
+  nullable,
+  raw,
+} from "./Expr.ts";
 import type * as Dialect from "./Dialect.ts";
 import type * as Requirement from "./Requirement.ts";
 
@@ -55,7 +68,7 @@ export interface Column<
   out Generated extends boolean = false,
   out Ref = never,
   out Def = unknown,
-> extends Expr<NotNull extends true ? S["Type"] : S["Type"] | null, TName> {
+> extends Expr<NotNull extends true ? S["Type"] : Option.Option<S["Type"]>, TName> {
   readonly _tag: "Column";
   /** The property key in the table definition. */
   readonly key: string;
@@ -64,10 +77,12 @@ export interface Column<
   /** The table name, or alias, this column is bound to. */
   readonly table: TName;
   /** The Postgres schema of the column's table, if not the default one. */
-  readonly namespace: string | undefined;
+  readonly namespace?: string;
   /** The column's codec, without nullability. */
   readonly codec: S;
-  readonly schema: NotNull extends true ? S : Schema.NullOr<S>;
+  readonly schema: NotNull extends true
+    ? S
+    : Schema.Codec<Option.Option<S["Type"]>, S["Encoded"] | null, never, never>;
   readonly config: ColumnConfig;
   readonly _NotNull: NotNull;
   readonly _HasDefault: HasDefault;
@@ -81,7 +96,7 @@ export interface Column<
 
 export type AnyColumn = Column<string, AnyCodec, boolean, boolean, boolean, boolean, unknown>;
 
-/** The decoded type of a column, including `null` for nullable columns. */
+/** The decoded type of a column: an `Option` for nullable columns. */
 export type ColumnType<C> = C extends Expr<infer T, any> ? T : never;
 
 // ---------------------------------------------------------------------------
@@ -94,13 +109,13 @@ export interface TableMeta<Name extends string, Cols, SqlName extends string = N
   /** The table's real name in the database (the same for an alias). */
   readonly sqlName: SqlName;
   /** The Postgres schema the table lives in, if not the default one. */
-  readonly namespace?: string | undefined;
+  readonly namespace?: string;
   readonly columns: Cols;
   /**
    * Set for sources that are not tables, e.g. `Json.elements(...)`: the SQL
    * that goes in FROM / JOIN, alias included.
    */
-  readonly source?: Node | undefined;
+  readonly source?: Node;
   /**
    * For a subquery source: its query, for `WITH name AS (query)` when the
    * source is a common table expression (`db.with(source)`).
@@ -110,24 +125,24 @@ export interface TableMeta<Name extends string, Cols, SqlName extends string = N
         readonly body: Node;
         readonly recursive: boolean;
         /** `AS MATERIALIZED` (true) or `AS NOT MATERIALIZED` (false); unset lets the planner choose. */
-        readonly materialized?: boolean | undefined;
+        readonly materialized?: boolean;
         /** For a data-modifying CTE, the table it writes (qualified name). */
-        readonly writes?: string | undefined;
+        readonly writes?: string;
         /** Clauses after the body: Postgres's `SEARCH ...` and `CYCLE ...`. */
-        readonly clauses?: Node | undefined;
+        readonly clauses?: Node;
       }
     | undefined;
   /** Table-level constraints, built on first use (see `Constraint`). */
-  readonly constraints?: (() => ReadonlyArray<AnyConstraint>) | undefined;
+  readonly constraints?: () => ReadonlyArray<AnyConstraint>;
   /** Schema objects the table needs beyond its columns' (see `requires`). */
-  readonly dependsOn?: ReadonlyArray<object> | undefined;
+  readonly dependsOn?: ReadonlyArray<object>;
   /**
    * Options of the table's dialect, kept in its snapshot as they are (plain
    * JSON) for the dialect's migrator: Postgres's `partitionBy`, say.
    */
-  readonly options?: Readonly<Record<string, unknown>> | undefined;
+  readonly options?: Readonly<Record<string, unknown>>;
   /** The table's comment (see `comment`). */
-  readonly comment?: string | undefined;
+  readonly comment?: string;
 }
 
 export type Table<Name extends string, Cols, SqlName extends string = Name> = Cols & {
@@ -247,9 +262,9 @@ const bindColumn = (
     key,
     name,
     table,
-    namespace,
+    ...definedKeys({ namespace }),
     codec: schema,
-    schema: config.notNull ? schema : Schema.NullOr(schema),
+    schema: config.notNull ? schema : nullable(schema),
     config,
   } as unknown as AnyColumn;
 };
@@ -323,8 +338,8 @@ export const makeIn =
 
 /** A column builder that keeps a field's type: what an override must be. */
 export type FieldBuilder<S> = ColumnBuilder<
-  Schema.Codec<NonNullable<TypeOf<S>>, any, never, never>,
-  null extends TypeOf<S> ? boolean : true,
+  Schema.Codec<NonNull<TypeOf<S>>, any, never, never>,
+  IsNullable<TypeOf<S>> extends true ? boolean : true,
   boolean,
   boolean,
   boolean,
@@ -579,7 +594,7 @@ export const fromSchemaWith = <D extends Target>(target: D, rule?: SchemaRule): 
  *     class User extends Schema.Class<User>("User")({
  *       id: Schema.Int,
  *       email: Schema.String.check(Schema.isMaxLength(320)),
- *       bio: Schema.NullOr(Schema.String),
+ *       bio: Schema.OptionFromNullOr(Schema.String),
  *     }) {}
  *
  *     const users = Table.fromSchema("users", User, {
@@ -786,17 +801,23 @@ export type Select<T extends AnyTable> = Simplify<{
 
 /** What `insert(table).values(...)` accepts: defaulted and nullable columns are optional. */
 export type Insert<T extends AnyTable> = Simplify<
-  { readonly [K in RequiredInsertKeys<Columns<T>>]: ExprType<Columns<T>[K]> } & {
-    readonly [K in OptionalInsertKeys<Columns<T>>]?: ExprType<Columns<T>[K]>;
+  { readonly [K in RequiredInsertKeys<Columns<T>>]: WriteValue<ExprType<Columns<T>[K]>> } & {
+    readonly [K in OptionalInsertKeys<Columns<T>>]?: WriteValue<ExprType<Columns<T>[K]>>;
   }
 >;
 
 /** What `update(table).set(...)` accepts: a value, or an expression over the same table. */
 export type Update<T extends AnyTable> = {
   readonly [K in WritableKeys<Columns<T>>]?:
-    | ExprType<Columns<T>[K]>
+    | WriteValue<ExprType<Columns<T>[K]>>
     | Expr<ExprType<Columns<T>[K]>, Scope<T>>;
 };
+
+/**
+ * A value written to a column: a nullable column takes an `Option`
+ * (`Option.none()` writes NULL) or the value itself.
+ */
+export type WriteValue<T> = IsNullable<T> extends true ? NonNull<T> | T : T;
 
 // ---------------------------------------------------------------------------
 // Derived Effect Schemas (the drizzle-zod idea, but native)
@@ -881,9 +902,16 @@ export const updateSchema = <T extends AnyTable>(
   Schema.Struct(mapColumns(table, (c) => Schema.optionalKey(c.schema), true)) as any;
 
 /** A column's value as JSON: its decoded type, encoded the way `Schema.toCodecJson` does. */
-type JsonOf<S extends Schema.Top> = Schema.toCodecJson<Schema.toType<S>>;
+type JsonOf<S extends Schema.Top> =
+  S extends Schema.OptionFromNullOr<infer X extends AnyCodec>
+    ? Schema.OptionFromNullOr<Schema.toCodecJson<Schema.toType<X>>>
+    : Schema.toCodecJson<Schema.toType<S>>;
 
-const jsonOf = (schema: Schema.Top): Schema.Top => Schema.toCodecJson(Schema.toType(schema));
+// A nullable column is `null` in JSON, not a tagged `Option`.
+const jsonOf = (schema: Schema.Top): Schema.Top =>
+  isNullable(schema as AnyCodec)
+    ? Schema.OptionFromNullOr(jsonOf(nonNull(schema as AnyCodec)))
+    : Schema.toCodecJson(Schema.toType(schema));
 
 type JsonFields<Cols> = {
   readonly [K in keyof Cols]: Cols[K] extends { readonly schema: infer S extends AnyCodec }
@@ -1115,11 +1143,11 @@ export const unsafeMakeDerived = (
     readonly cte?: {
       readonly body: Node;
       readonly recursive: boolean;
-      readonly materialized?: boolean | undefined;
-      readonly writes?: string | undefined;
-      readonly clauses?: Node | undefined;
+      readonly materialized?: boolean;
+      readonly writes?: string;
+      readonly clauses?: Node;
     };
-    readonly namespace?: string | undefined;
+    readonly namespace?: string;
   } = { sqlName: name },
 ): AnyTable => {
   const defs: Record<string, { schema: AnyCodec; config: ColumnConfig }> = {};

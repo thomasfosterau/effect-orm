@@ -1,3 +1,4 @@
+import { plain } from "./plain.ts";
 import { postgis } from "@electric-sql/pglite-postgis";
 import * as TestPglite from "./pglite.ts";
 import * as Effect from "effect/Effect";
@@ -48,7 +49,7 @@ describe("PostGIS", () => {
             .where(Postgis.dwithin(places.at, { x: 151.2093, y: -33.8688 }, 0))
             .one();
           expect(sydney.at).toEqual({ x: 151.2093, y: -33.8688 });
-          expect(sydney.area).toBeNull();
+          expect(plain(sydney.area)).toBeNull();
 
           const near = yield* db
             .select({
@@ -69,7 +70,7 @@ describe("PostGIS", () => {
             .from(places)
             .where(Postgis.dwithin(places.area, Postgis.ewkt("POINT(0.25 0.25)"), 0))
             .one();
-          expect(box).toEqual({ wkt: "POLYGON((0 0,1 0,1 1,0 1,0 0))", inside: true });
+          expect(plain(box)).toEqual({ wkt: "POLYGON((0 0,1 0,1 1,0 1,0 0))", inside: true });
 
           const point = yield* db
             .select({ p: Postgis.makePoint(1.5, 2.5) })

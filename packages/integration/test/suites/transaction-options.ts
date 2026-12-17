@@ -1,3 +1,4 @@
+import * as Option from "effect/Option";
 /**
  * Transaction options (isolation level, access mode, deferrable on
  * Postgres; locking behavior on SQLite), the retry pattern for
@@ -201,7 +202,7 @@ export const transactionOptions = (h: Harness) => {
           db.deleteFrom(s.posts).all(),
           db.select({ n: count() }).from(s.posts),
         ]);
-        expect(updated).toEqual([{ age: 99 }]);
+        expect(updated).toEqual([{ age: Option.some(99) }]);
         expect(remaining).toEqual([{ n: 0 }]);
       }),
     );

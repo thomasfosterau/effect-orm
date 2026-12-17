@@ -2,6 +2,7 @@
  * Type mapping: every column type round-trips through the driver, as
  * written, as NULL, and at its edges.
  */
+import * as Option from "effect/Option";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";
@@ -18,7 +19,7 @@ export const types = (h: Harness) => {
         const values = [0, 1, -1, 2_147_483_647, -2_147_483_648];
         yield* db.insert(s.samples).values(values.map((int) => ({ int })));
         const rows = yield* db.select({ int: s.samples.int }).from(s.samples).orderBy(s.samples.id);
-        expect(rows.map((r) => r.int)).toEqual(values);
+        expect(rows.map((r) => r.int)).toEqual(values.map(Option.some));
       }));
 
     test("integer columns reject fractions before they reach the database", (db, s) =>
@@ -36,7 +37,7 @@ export const types = (h: Harness) => {
           .select({ real: s.samples.real })
           .from(s.samples)
           .orderBy(s.samples.id);
-        expect(rows.map((r) => r.real)).toEqual(values);
+        expect(rows.map((r) => r.real)).toEqual(values.map(Option.some));
       }));
 
     test("text: empty, long, unicode and SQL metacharacters", (db, s) =>
@@ -54,17 +55,23 @@ export const types = (h: Harness) => {
           .select({ text: s.samples.text })
           .from(s.samples)
           .orderBy(s.samples.id);
-        expect(rows.map((r) => r.text)).toEqual(values);
+        expect(rows.map((r) => r.text)).toEqual(values.map(Option.some));
       }));
 
     test("booleans round-trip and filter", (db, s) =>
       Effect.gen(function* () {
-        yield* db.insert(s.samples).values([{ bool: true }, { bool: false }, { bool: null }]);
+        yield* db
+          .insert(s.samples)
+          .values([{ bool: true }, { bool: false }, { bool: Option.none() }]);
         const rows = yield* db
           .select({ bool: s.samples.bool })
           .from(s.samples)
           .orderBy(s.samples.id);
-        expect(rows.map((r) => r.bool)).toEqual([true, false, null]);
+        expect(rows.map((r) => r.bool)).toEqual([
+          Option.some(true),
+          Option.some(false),
+          Option.none(),
+        ]);
         const t = yield* db
           .select({ id: s.samples.id })
           .from(s.samples)
@@ -87,8 +94,8 @@ export const types = (h: Harness) => {
         ].map((iso) => DateTime.makeUnsafe(iso));
         yield* db.insert(s.samples).values(values.map((ts) => ({ ts })));
         const rows = yield* db.select({ ts: s.samples.ts }).from(s.samples).orderBy(s.samples.id);
-        expect(rows.map((r) => (r.ts ? DateTime.formatIso(r.ts) : null))).toEqual(
-          values.map(DateTime.formatIso),
+        expect(rows.map((r) => Option.map(r.ts, DateTime.formatIso))).toEqual(
+          values.map((v) => Option.some(DateTime.formatIso(v))),
         );
       }));
 
@@ -117,7 +124,7 @@ export const types = (h: Harness) => {
           .select({ choice: s.samples.choice })
           .from(s.samples)
           .orderBy(s.samples.id);
-        expect(rows).toEqual([{ choice: "a" }, { choice: "c" }]);
+        expect(rows).toEqual([{ choice: Option.some("a") }, { choice: Option.some("c") }]);
         const err = yield* failure(db.insert(s.samples).values({ choice: "z" as unknown as "a" }));
         expect(err._tag).toBe("EncodeError");
       }));
@@ -134,16 +141,23 @@ export const types = (h: Harness) => {
         const [row] = yield* db.insert(s.samples).values({}).returning();
         expect(row).toEqual({
           id: 1,
-          int: null,
-          real: null,
-          text: null,
-          bool: null,
-          ts: null,
-          choice: null,
+          int: Option.none(),
+          real: Option.none(),
+          text: Option.none(),
+          bool: Option.none(),
+          ts: Option.none(),
+          choice: Option.none(),
         });
         const explicit = yield* db
           .insert(s.samples)
-          .values({ int: null, real: null, text: null, bool: null, ts: null, choice: null })
+          .values({
+            int: Option.none(),
+            real: Option.none(),
+            text: Option.none(),
+            bool: Option.none(),
+            ts: Option.none(),
+            choice: Option.none(),
+          })
           .returning({ id: s.samples.id });
         expect(explicit).toEqual([{ id: 2 }]);
         const nulls = yield* db
@@ -161,7 +175,7 @@ export const types = (h: Harness) => {
           text: "it's",
           bool: true,
           real: 1.5,
-          maybe: "set",
+          maybe: Option.some("set"),
         });
         expect(DateTime.isDateTime(row!.sqlTs)).toBe(true);
       }));
@@ -183,9 +197,9 @@ export const types = (h: Harness) => {
           .returning();
         expect(row).toEqual({
           id: 1,
-          payload,
+          payload: Option.some(payload),
           meta: { tags: ["x"], featured: true },
-          list: [3, 2, 1],
+          list: Option.some([3, 2, 1]),
         });
         const read = yield* db.select().from(s.documents).one();
         expect(read).toEqual(row);
@@ -193,7 +207,7 @@ export const types = (h: Harness) => {
 
     test("a nullable json column stores SQL NULL", (db, s) =>
       Effect.gen(function* () {
-        yield* db.insert(s.documents).values({ payload: null });
+        yield* db.insert(s.documents).values({ payload: Option.none() });
         const rows = yield* db
           .select({ id: s.documents.id })
           .from(s.documents)
@@ -208,7 +222,7 @@ export const types = (h: Harness) => {
           .select({ list: s.documents.list, meta: s.documents.meta })
           .from(s.documents)
           .one();
-        expect(row).toEqual({ list: [], meta: { tags: [] } });
+        expect(row).toEqual({ list: Option.some([]), meta: { tags: [] } });
       }));
 
     test("updates a json column", (db, s) =>

@@ -1,3 +1,4 @@
+import { plain } from "./plain.ts";
 import * as TestPglite from "./pglite.ts";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -51,7 +52,7 @@ describe("Array columns (Postgres)", () => {
           },
           { id: 2 },
         ]);
-        expect(yield* db.select().from(plants).orderBy(plants.id)).toEqual([
+        expect(plain(yield* db.select().from(plants).orderBy(plants.id))).toEqual([
           {
             id: 1,
             synonyms: ["basil", "sweet basil"],

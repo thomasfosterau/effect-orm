@@ -33,9 +33,9 @@ const quote = Dialect.sqlite.quote;
 
 export interface TableOptions<K extends string> {
   /** Columns stored beside the box but not indexed (`+name`), by key. */
-  readonly auxiliary?: ReadonlyArray<K> | undefined;
+  readonly auxiliary?: ReadonlyArray<K>;
   /** `rtree_i32`: store coordinates as 32-bit integers rather than 32-bit floats. */
-  readonly int32?: boolean | undefined;
+  readonly int32?: boolean;
 }
 
 type TableFn = <const Name extends string, const B extends Record<string, AnyColumnBuilder>>(

@@ -21,6 +21,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 
 /** A PlanetScale API call failed. */
 export class PlanetScaleError extends Data.TaggedError("PlanetScaleError")<{
@@ -40,9 +41,9 @@ export interface ApiOptions {
   /** A service token. Sent as `Bearer <token>`, or `<id>:<token>` when `tokenId` is set. */
   readonly token: Redacted.Redacted<string>;
   /** The id of a service token made before bearer tokens. */
-  readonly tokenId?: string | undefined;
+  readonly tokenId?: string;
   /** Defaults to `https://api.planetscale.com/v1`. */
-  readonly baseUrl?: string | undefined;
+  readonly baseUrl?: string;
 }
 
 export interface ApiShape {
@@ -138,11 +139,13 @@ export const layerConfig: Layer.Layer<Api, Config.ConfigError, HttpClient.HttpCl
       const organization = yield* Config.String("PLANETSCALE_ORGANIZATION");
       const token = yield* Config.Redacted("PLANETSCALE_SERVICE_TOKEN");
       const tokenId = yield* Config.option(Config.String("PLANETSCALE_SERVICE_TOKEN_ID"));
-      return yield* make({
-        organization,
-        token,
-        tokenId: tokenId._tag === "Some" ? tokenId.value : undefined,
-      });
+      return yield* make(
+        definedKeys({
+          organization,
+          token,
+          tokenId: tokenId._tag === "Some" ? tokenId.value : undefined,
+        }),
+      );
     }),
   );
 
@@ -171,7 +174,7 @@ export const BranchInfo = Schema.Struct({
   /** Whether the branch serves queries yet. */
   ready: Schema.Boolean,
   production: Schema.optional(Schema.Boolean),
-  state: Schema.optional(Schema.NullOr(Schema.String)),
+  state: Schema.OptionFromOptionalNullOr(Schema.String),
 });
 export type BranchInfo = typeof BranchInfo.Type;
 
@@ -185,9 +188,9 @@ export const RoleInfo = Schema.Struct({
   /** The role's name in Postgres, without the branch suffix. */
   base_username: Schema.String,
   /** Only returned when the role is created or reset. */
-  password: Schema.optional(Schema.NullOr(Schema.String)),
+  password: Schema.OptionFromOptionalNullOr(Schema.String),
   database_name: Schema.String,
-  expires_at: Schema.optional(Schema.NullOr(Schema.String)),
+  expires_at: Schema.OptionFromOptionalNullOr(Schema.String),
   inherited_roles: Schema.optional(Schema.Array(Schema.String)),
 });
 export type RoleInfo = typeof RoleInfo.Type;

@@ -16,6 +16,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import type * as Statement from "effect/sql/Statement";
+import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 
 /** A statement `queryPlan` accepts. */
 export type Explainable<E = never> =
@@ -31,9 +32,9 @@ export interface Step {
   /** The detail's first word(s): `SCAN`, `SEARCH`, `USE TEMP B-TREE`, `CO-ROUTINE`... */
   readonly operation: string;
   /** The table (or alias) a `SCAN` or `SEARCH` reads. */
-  readonly table?: string | undefined;
+  readonly table?: string;
   /** The index a step uses (`USING [COVERING] INDEX name`). */
-  readonly index?: string | undefined;
+  readonly index?: string;
   /** Whether the step looks rows up by primary key or rowid. */
   readonly primaryKey: boolean;
   readonly children: ReadonlyArray<Step>;
@@ -63,7 +64,7 @@ const parseStep = (row: Row, children: ReadonlyArray<Step>): Step => {
   const access = /^(SCAN|SEARCH)\s+(?:TABLE\s+)?(\S+)/.exec(detail);
   const index = /USING (?:COVERING )?INDEX (\S+)/.exec(detail);
   const operation = access?.[1] ?? /^([A-Z][A-Z-]*(?: [A-Z][A-Z-]*)*)/.exec(detail)?.[1] ?? detail;
-  return {
+  return definedKeys({
     id: row.id,
     detail,
     operation,
@@ -71,7 +72,7 @@ const parseStep = (row: Row, children: ReadonlyArray<Step>): Step => {
     index: index?.[1],
     primaryKey: /USING (?:INTEGER )?PRIMARY KEY/.test(detail),
     children,
-  };
+  });
 };
 
 /** A plan from `EXPLAIN QUERY PLAN`'s rows (`id`, `parent`, `detail`). */

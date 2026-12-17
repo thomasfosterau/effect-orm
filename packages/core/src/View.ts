@@ -21,6 +21,7 @@ import type { AnyExpr, ExprTables } from "./Expr.ts";
 import { SelectBuilder, type SelectQuery, type Selection, SourceKeys } from "./Query.ts";
 import * as SchemaObject from "./SchemaObject.ts";
 import * as Table from "./Table.ts";
+import { defined, definedKeys } from "./internal/defined.ts";
 
 export const ViewTypeId: unique symbol = Symbol.for("effect-orm/View");
 export type ViewTypeId = typeof ViewTypeId;
@@ -110,17 +111,22 @@ const makeView = (
   extra: Readonly<Record<string, unknown>> = {},
 ): any => {
   const definition = define(builders).viewDefinition();
-  const table = Table.unsafeMakeDerived(name, definition.columns, { sqlName: name, namespace });
+  const table = Table.unsafeMakeDerived(name, definition.columns, {
+    sqlName: name,
+    ...definedKeys({ namespace }),
+  });
   return {
-    ...SchemaObject.make({
-      kind,
-      name,
-      namespace,
-      snapshot: (ctx) => ({
-        dependsOn: [...new Set(definition.sources.map(ctx.relationKey))],
-        definition: { sql: definition.sql(ctx.dialect), ...extra },
+    ...SchemaObject.make(
+      defined<SchemaObject.Definition>({
+        kind,
+        name,
+        namespace,
+        snapshot: (ctx) => ({
+          dependsOn: [...new Set(definition.sources.map(ctx.relationKey))],
+          definition: { sql: definition.sql(ctx.dialect), ...extra },
+        }),
       }),
-    }),
+    ),
     ...table,
     [Table.TableTypeId]: Table.meta(table),
     [ViewTypeId]: { name, sql: definition.sql, sources: definition.sources },

@@ -47,10 +47,15 @@ export const select = (h: Harness) => {
           title: "Effect",
           status: "published",
           views: 100,
-          rating: 4.5,
-          reviewerId: null,
+          rating: Option.some(4.5),
+          reviewerId: Option.none(),
         });
-        expect(rows[1]).toMatchObject({ status: "draft", views: 10, rating: null, reviewerId: 2 });
+        expect(rows[1]).toMatchObject({
+          status: "draft",
+          views: 10,
+          rating: Option.none(),
+          reviewerId: Option.some(2),
+        });
       }),
     );
 
@@ -87,7 +92,7 @@ export const select = (h: Harness) => {
           .where(eq(s.users.id, 2))
           .one();
         expect(row.n).toBe(1);
-        expect(row.user).toMatchObject({ id: 2, name: "Bob", bio: null });
+        expect(row.user).toMatchObject({ id: 2, name: "Bob", bio: Option.none() });
       }),
     );
 
@@ -390,11 +395,11 @@ export const select = (h: Harness) => {
           .from(s.users)
           .orderBy(s.users.id);
         expect(rows).toEqual([
-          { name: "Ada", old: true, known: true },
-          { name: "Bob", old: false, known: true },
+          { name: "Ada", old: Option.some(true), known: true },
+          { name: "Bob", old: Option.some(false), known: true },
           // `NULL > 30` is NULL: the predicate's type should allow it.
-          { name: "Cy", old: null, known: false },
-          { name: "Dee", old: true, known: true },
+          { name: "Cy", old: Option.none(), known: false },
+          { name: "Dee", old: Option.some(true), known: true },
         ]);
       }),
     );

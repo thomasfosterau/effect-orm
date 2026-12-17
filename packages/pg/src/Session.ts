@@ -30,6 +30,7 @@
  * inside `db.transaction` (or on a dedicated connection), where every
  * statement shares one.
  */
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
@@ -59,13 +60,13 @@ export const set = (
   );
 
 /**
- * A parameter's value (`SHOW`), or `null` for a custom parameter that is not
- * set.
+ * A parameter's value (`SHOW`), or `Option.none()` for a custom parameter
+ * that is not set.
  */
-export const show = (name: string): Session<string | null> =>
+export const show = (name: string): Session<Option.Option<string>> =>
   Effect.map(
     run<{ value: string | null }>(`SELECT current_setting($1, true) AS value`, [name]),
-    (rows) => rows[0]?.value ?? null,
+    (rows) => Option.fromNullishOr(rows[0]?.value),
   );
 
 /** Back to the parameter's default (`RESET`); `"all"` resets every one. */

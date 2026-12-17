@@ -3,6 +3,7 @@
  * runtime body is empty). `@ts-expect-error` lines assert that a mistake is
  * rejected at compile time.
  */
+import * as Option from "effect/Option";
 import type * as DateTime from "effect/DateTime";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -50,17 +51,17 @@ describe("Json types", () => {
 export const jsonTypeTests = () => {
   check("get follows the schema, adding null for steps that may be missing", () => {
     expectTypeOf<Result<ReturnType<typeof get1>>>().toEqualTypeOf<string>();
-    expectTypeOf<Result<ReturnType<typeof get2>>>().toEqualTypeOf<string | null>();
-    expectTypeOf<Result<ReturnType<typeof get3>>>().toEqualTypeOf<string | null>();
-    expectTypeOf<Result<ReturnType<typeof get4>>>().toEqualTypeOf<number | null>();
+    expectTypeOf<Result<ReturnType<typeof get2>>>().toEqualTypeOf<Option.Option<string>>();
+    expectTypeOf<Result<ReturnType<typeof get3>>>().toEqualTypeOf<Option.Option<string>>();
+    expectTypeOf<Result<ReturnType<typeof get4>>>().toEqualTypeOf<Option.Option<number>>();
     expectTypeOf<Result<ReturnType<typeof get5>>>().toEqualTypeOf<number>();
     expectTypeOf<Result<ReturnType<typeof get6>>>().toEqualTypeOf<DateTime.Utc>();
-    expectTypeOf<Result<ReturnType<typeof get7>>>().toEqualTypeOf<string | null>();
+    expectTypeOf<Result<ReturnType<typeof get7>>>().toEqualTypeOf<Option.Option<string>>();
     expectTypeOf<Result<ReturnType<typeof get8>>>().toEqualTypeOf<{
       readonly city: string;
       readonly zip?: string;
     }>();
-    expectTypeOf<Result<ReturnType<typeof get9>>>().toEqualTypeOf<string | null>();
+    expectTypeOf<Result<ReturnType<typeof get9>>>().toEqualTypeOf<Option.Option<string>>();
   });
 
   check("rejects paths the schema does not have", () => {

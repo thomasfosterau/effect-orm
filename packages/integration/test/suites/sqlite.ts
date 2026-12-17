@@ -4,6 +4,7 @@
  */
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { describe, expect } from "vite-plus/test";
 import {
   asc,
@@ -108,8 +109,8 @@ export const sqliteOnly = (h: Harness) => {
       Effect.gen(function* () {
         yield* db.insert(scores).values({ badge: new Uint8Array([0, 1, 254, 255]) });
         const row = yield* db.select({ badge: scores.badge }).from(scores).one();
-        expect(row.badge).toEqual(new Uint8Array([0, 1, 254, 255]));
-        expect(row.badge?.constructor).toBe(Uint8Array);
+        expect(row.badge).toEqual(Option.some(new Uint8Array([0, 1, 254, 255])));
+        expect(Option.getOrThrow(row.badge).constructor).toBe(Uint8Array);
       }),
     );
 
@@ -121,18 +122,18 @@ export const sqliteOnly = (h: Harness) => {
           .select({ nick: scores.nick })
           .from(scores)
           .where(eq(scores.nick, "ADA"));
-        expect(found).toEqual([{ nick: "ada" }]);
+        expect(found).toEqual([{ nick: Option.some("ada") }]);
         // BINARY sorts uppercase first; the column's NOCASE does not.
         const binary = yield* db
           .select({ nick: scores.nick })
           .from(scores)
           .orderBy(asc(collate(scores.nick, "BINARY")));
-        expect(binary.map((r) => r.nick)).toEqual(["ADA2", "Bob", "ada"]);
+        expect(binary.map((r) => Option.getOrNull(r.nick))).toEqual(["ADA2", "Bob", "ada"]);
         const nocase = yield* db
           .select({ nick: scores.nick })
           .from(scores)
           .orderBy(asc(scores.nick));
-        expect(nocase.map((r) => r.nick)).toEqual(["ada", "ADA2", "Bob"]);
+        expect(nocase.map((r) => Option.getOrNull(r.nick))).toEqual(["ada", "ADA2", "Bob"]);
       }),
     );
 
@@ -161,7 +162,7 @@ export const sqliteOnly = (h: Harness) => {
           .where(eq(scores.points, 3_000_000_000n));
         expect(hit).toEqual([{ id: 1 }]);
         const [lowest] = yield* db.select({ m: min(scores.points) }).from(scores);
-        expect(lowest).toEqual({ m: -1n });
+        expect(lowest).toEqual({ m: Option.some(-1n) });
       }),
     );
 

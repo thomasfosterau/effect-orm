@@ -36,8 +36,8 @@ export const crud = (h: Harness) => {
           name: "Ada",
           email: "ada@example.com",
           isAdmin: false,
-          bio: null,
-          age: null,
+          bio: Option.none(),
+          age: Option.none(),
         });
         // A SQL default (now) close to the client's clock.
         const ms = DateTime.toEpochMillis(row!.createdAt);
@@ -83,7 +83,7 @@ export const crud = (h: Harness) => {
           text: "it's",
           bool: true,
           real: 1.5,
-          maybe: null,
+          maybe: Option.none(),
         });
         expect(row!.fnText).toMatch(/^fn-\d+$/);
         expect(DateTime.isDateTime(row!.sqlTs)).toBe(true);
@@ -201,8 +201,8 @@ export const crud = (h: Harness) => {
           })
           .returning({ id: s.users.id, name: s.users.name, age: s.users.age });
         // The conflicting row may use up a sequence value, so the id of Eve is only "new".
-        expect(rows[0]).toEqual({ id: 1, name: "Ada Lovelace", age: 37 });
-        expect(rows[1]).toMatchObject({ name: "Eve", age: null });
+        expect(rows[0]).toEqual({ id: 1, name: "Ada Lovelace", age: Option.some(37) });
+        expect(rows[1]).toMatchObject({ name: "Eve", age: Option.none() });
         expect(rows[1]!.id).toBeGreaterThan(4);
       }),
     );
@@ -227,14 +227,18 @@ export const crud = (h: Harness) => {
       Effect.gen(function* () {
         yield* db.update(s.users).set({ bio: "Builder", age: 26 }).where(eq(s.users.id, bob.id));
         const row = yield* db.select().from(s.users).where(eq(s.users.id, bob.id)).one();
-        expect(row).toMatchObject({ name: "Bob", bio: "Builder", age: 26 });
+        expect(row).toMatchObject({
+          name: "Bob",
+          bio: Option.some("Builder"),
+          age: Option.some(26),
+        });
         // Other rows are untouched.
         const others = yield* db
           .select({ bio: s.users.bio })
           .from(s.users)
           .where(inArray(s.users.name, ["Ada", "Cy"]))
           .orderBy(s.users.id);
-        expect(others).toEqual([{ bio: "Mathematician" }, { bio: "hi" }]);
+        expect(others).toEqual([{ bio: Option.some("Mathematician") }, { bio: Option.some("hi") }]);
       }),
     );
 
@@ -254,13 +258,16 @@ export const crud = (h: Harness) => {
 
     seeded("sets columns to null", (db, s, { ada }) =>
       Effect.gen(function* () {
-        yield* db.update(s.users).set({ bio: null, age: null }).where(eq(s.users.id, ada.id));
+        yield* db
+          .update(s.users)
+          .set({ bio: Option.none(), age: Option.none() })
+          .where(eq(s.users.id, ada.id));
         const row = yield* db
           .select({ bio: s.users.bio, age: s.users.age })
           .from(s.users)
           .where(eq(s.users.id, ada.id))
           .one();
-        expect(row).toEqual({ bio: null, age: null });
+        expect(row).toEqual({ bio: Option.none(), age: Option.none() });
       }),
     );
 
@@ -379,7 +386,7 @@ export const crud = (h: Harness) => {
           .from(users)
           .where(eq(column(users, "name"), "Eve"))
           .one();
-        expect(row).toEqual({ bio: "new" });
+        expect(row).toEqual({ bio: Option.some("new") });
       }),
     );
   });

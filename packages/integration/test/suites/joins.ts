@@ -2,6 +2,7 @@
  * Joins: inner, left, right and full (nullable sides), self joins through aliases, several
  * joins, filters and ordering over joined tables.
  */
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";
 import {
@@ -73,12 +74,12 @@ export const joins = (h: Harness) => {
           .leftJoin(s.posts, eq(s.posts.authorId, s.users.id))
           .orderBy(s.users.id, s.posts.id);
         expect(rows).toEqual([
-          { name: "Ada", title: "Effect" },
-          { name: "Ada", title: "Drizzle" },
-          { name: "Ada", title: "SQL" },
-          { name: "Bob", title: "Hello world" },
-          { name: "Cy", title: "Prisma" },
-          { name: "Dee", title: null },
+          { name: "Ada", title: Option.some("Effect") },
+          { name: "Ada", title: Option.some("Drizzle") },
+          { name: "Ada", title: Option.some("SQL") },
+          { name: "Bob", title: Option.some("Hello world") },
+          { name: "Cy", title: Option.some("Prisma") },
+          { name: "Dee", title: Option.none() },
         ]);
       }),
     );
@@ -94,7 +95,7 @@ export const joins = (h: Harness) => {
           .leftJoin(s.posts, eq(s.posts.authorId, s.users.id))
           .where(eq(s.users.name, "Dee"))
           .orderBy(s.users.id);
-        expect(rows).toEqual([{ id: 4, author: { name: "Dee", post: { title: null } } }]);
+        expect(rows).toEqual([{ id: 4, author: { name: "Dee", post: { title: Option.none() } } }]);
         const one = yield* db
           .select({ author: { name: s.users.name }, title: s.posts.title })
           .from(s.posts)
@@ -113,7 +114,7 @@ export const joins = (h: Harness) => {
           .where(eq(s.users.name, "Dee"));
         expect(rows).toHaveLength(1);
         expect(rows[0]!.user.name).toBe("Dee");
-        expect(rows[0]!.post).toBeNull();
+        expect(rows[0]!.post).toEqual(Option.none());
       }),
     );
 
@@ -124,7 +125,10 @@ export const joins = (h: Harness) => {
           .from(s.users)
           .leftJoin(s.posts, eq(s.posts.authorId, s.users.id))
           .where(eq(s.posts.title, "Drizzle"));
-        expect(rows[0]!.post).toMatchObject({ title: "Drizzle", rating: null });
+        expect(Option.getOrThrow(rows[0]!.post)).toMatchObject({
+          title: "Drizzle",
+          rating: Option.none(),
+        });
       }),
     );
 
@@ -136,10 +140,10 @@ export const joins = (h: Harness) => {
           .rightJoin(s.users, eq(s.comments.authorId, s.users.id))
           .orderBy(s.users.id, s.comments.id);
         expect(rows).toEqual([
-          { body: "Welcome", name: "Ada" },
-          { body: "Nice", name: "Bob" },
-          { body: "+1", name: "Cy" },
-          { body: null, name: "Dee" },
+          { body: Option.some("Welcome"), name: "Ada" },
+          { body: Option.some("Nice"), name: "Bob" },
+          { body: Option.some("+1"), name: "Cy" },
+          { body: Option.none(), name: "Dee" },
         ]);
         // Whole rows: the tables before a RIGHT JOIN are null when unmatched.
         const [dee] = yield* db
@@ -148,7 +152,11 @@ export const joins = (h: Harness) => {
           .innerJoin(s.comments, eq(s.comments.postId, s.posts.id))
           .rightJoin(s.users, eq(s.comments.authorId, s.users.id))
           .where(eq(s.users.name, "Dee"));
-        expect(dee).toMatchObject({ posts: null, comments: null, users: { name: "Dee" } });
+        expect(dee).toMatchObject({
+          posts: Option.none(),
+          comments: Option.none(),
+          users: { name: "Dee" },
+        });
       }),
     );
 
@@ -159,17 +167,17 @@ export const joins = (h: Harness) => {
           .from(s.posts)
           .fullJoin(s.users, eq(s.posts.reviewerId, s.users.id));
         // NULLs sort differently on each database: sort here.
-        const key = (r: { title: string | null; reviewer: string | null }) =>
-          `${r.title ?? "~"}/${r.reviewer ?? "~"}`;
+        const key = (r: { title: Option.Option<string>; reviewer: Option.Option<string> }) =>
+          `${Option.getOrElse(r.title, () => "~")}/${Option.getOrElse(r.reviewer, () => "~")}`;
         expect([...rows].sort((a, b) => (key(a) < key(b) ? -1 : 1))).toEqual([
-          { title: "Drizzle", reviewer: "Bob" },
-          { title: "Effect", reviewer: null },
-          { title: "Hello world", reviewer: null },
-          { title: "Prisma", reviewer: null },
-          { title: "SQL", reviewer: null },
-          { title: null, reviewer: "Ada" },
-          { title: null, reviewer: "Cy" },
-          { title: null, reviewer: "Dee" },
+          { title: Option.some("Drizzle"), reviewer: Option.some("Bob") },
+          { title: Option.some("Effect"), reviewer: Option.none() },
+          { title: Option.some("Hello world"), reviewer: Option.none() },
+          { title: Option.some("Prisma"), reviewer: Option.none() },
+          { title: Option.some("SQL"), reviewer: Option.none() },
+          { title: Option.none(), reviewer: Option.some("Ada") },
+          { title: Option.none(), reviewer: Option.some("Cy") },
+          { title: Option.none(), reviewer: Option.some("Dee") },
         ]);
         const [n] = yield* db
           .select({ n: count() })
@@ -199,7 +207,7 @@ export const joins = (h: Harness) => {
           .innerJoin(s.users, eq(s.posts.authorId, s.users.id))
           .leftJoin(reviewer, eq(s.posts.reviewerId, reviewer.id))
           .orderBy(s.posts.id);
-        expect(rows.map((r) => [r.title, r.author, r.reviewer])).toEqual([
+        expect(rows.map((r) => [r.title, r.author, Option.getOrNull(r.reviewer)])).toEqual([
           ["Effect", "Ada", null],
           ["Drizzle", "Ada", "Bob"],
           ["Hello world", "Bob", null],
@@ -252,11 +260,11 @@ export const joins = (h: Harness) => {
           .leftJoin(s.posts, and(eq(s.posts.authorId, s.users.id), eq(s.posts.status, "published")))
           .orderBy(s.users.id, s.posts.id);
         expect(rows).toEqual([
-          { name: "Ada", title: "Effect" },
-          { name: "Ada", title: "SQL" },
-          { name: "Bob", title: "Hello world" },
-          { name: "Cy", title: null },
-          { name: "Dee", title: null },
+          { name: "Ada", title: Option.some("Effect") },
+          { name: "Ada", title: Option.some("SQL") },
+          { name: "Bob", title: Option.some("Hello world") },
+          { name: "Cy", title: Option.none() },
+          { name: "Dee", title: Option.none() },
         ]);
       }),
     );
@@ -328,9 +336,9 @@ export const joins = (h: Harness) => {
         const rows = yield* natural_;
         expect(rows.find((r) => r.title === "Hello world")).toEqual({
           title: "Hello world",
-          body: "Nice",
+          body: Option.some("Nice"),
         });
-        expect(rows.filter((r) => r.body === null)).toHaveLength(4);
+        expect(rows.filter((r) => Option.isNone(r.body))).toHaveLength(4);
         // A key the tables before don't have: checked when compiled (the
         // type checks only the joined table's keys).
         expect(() =>

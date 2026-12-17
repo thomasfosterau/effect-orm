@@ -15,6 +15,7 @@ import type { SequenceOptions } from "./Column.ts";
 import * as SchemaObject from "./SchemaObject.ts";
 import * as Table from "./Table.ts";
 import { isView } from "./View.ts";
+import { encoderFor } from "./Expr.ts";
 
 export type ObjectSnapshot = SchemaObject.ObjectSnapshot;
 export type ConstraintSnapshot = Constraint.ConstraintSnapshot;
@@ -148,7 +149,11 @@ const columnSnapshot = (col: Table.AnyColumn, dialect: Dialect): ColumnSnapshot 
     ...(cfg.defaultValue
       ? {
           default: {
-            value: jsonSafe(Schema.encodeUnknownSync(col.schema)(cfg.defaultValue.value)),
+            value: jsonSafe(
+              Schema.encodeUnknownSync(encoderFor(col.schema, cfg.defaultValue.value))(
+                cfg.defaultValue.value,
+              ),
+            ),
           },
         }
       : {}),
@@ -166,7 +171,7 @@ const columnSnapshot = (col: Table.AnyColumn, dialect: Dialect): ColumnSnapshot 
 };
 
 const referenceSnapshot = (
-  ref: { readonly table: string; readonly namespace?: string | undefined; readonly name: string },
+  ref: { readonly table: string; readonly namespace?: string; readonly name: string },
   options: Table.AnyColumn["config"]["referenceOptions"],
 ): NonNullable<ColumnSnapshot["references"]> => ({
   table: ref.table,

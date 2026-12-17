@@ -48,7 +48,7 @@ export interface SnapshotFile {
    * The folder's `migration.sql`, when it has one: what a custom migration
    * (`drizzle-kit generate --custom`) ran, which its snapshot does not record.
    */
-  readonly sql?: string | undefined;
+  readonly sql?: string;
 }
 
 /** drizzle-kit's migration history could not be read. */
@@ -99,7 +99,7 @@ export interface GenerateOptions {
   /** Absolute path of the migrations folder. */
   readonly out: string;
   /** Allow migrations that drop tables or columns. */
-  readonly allowDestructive?: boolean | undefined;
+  readonly allowDestructive?: boolean;
 }
 
 /** A pending migration that would drop tables or columns. Nothing was written. */
@@ -433,7 +433,7 @@ export interface BaselineOptions {
   /** Absolute path of the migrations folder drizzle-kit wrote. */
   readonly out: string;
   /** Write the baseline even when the declaration does not match drizzle-kit's state. */
-  readonly force?: boolean | undefined;
+  readonly force?: boolean;
 }
 
 export interface Baselined {

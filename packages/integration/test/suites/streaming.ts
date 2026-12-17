@@ -5,6 +5,7 @@
  * whole result when the query has no order to seek by.
  */
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
@@ -118,7 +119,9 @@ export const streaming = (h: Harness) => {
         const { result, selects } = yield* countingSelects(
           collect(query.stream({ pageSize: 100 }).pipe(Stream.take(150))),
         );
-        expect(result.map((r) => r.int)).toEqual(Array.from({ length: 150 }, (_, i) => i));
+        expect(result.map((r) => Option.getOrThrow(r.int))).toEqual(
+          Array.from({ length: 150 }, (_, i) => i),
+        );
         expect(selects).toBe(native ? 1 : 2);
       }));
 

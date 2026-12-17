@@ -90,7 +90,7 @@ const isMaxChars = (length: number) =>
  * `varchar(length)`, or `varchar` with no limit. Values longer than `length`
  * fail to encode, before the database would reject them.
  */
-export const varchar = (length?: number | { readonly length?: number | undefined }) => {
+export const varchar = (length?: number | { readonly length?: number }) => {
   const n = typeof length === "number" ? length : length?.length;
   return n === undefined
     ? custom("varchar", Schema.String)
@@ -569,28 +569,30 @@ const hstorePair = /"((?:[^"\\]|\\.)*)"\s*=>\s*(?:NULL|"((?:[^"\\]|\\.)*)")/g;
 
 /** `hstore`'s text form, `"a"=>"1", "b"=>NULL`. */
 const HstoreFromText: Schema.Codec<
-  Readonly<Record<string, string | null>>,
+  Readonly<Record<string, Option.Option<string>>>,
   string
 > = Schema.String.pipe(
   Schema.decodeTo(
-    Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
+    Schema.Record(Schema.String, Schema.Option(Schema.String)),
     SchemaTransformation.transform({
       decode: (text) =>
         Object.fromEntries(
           [...text.matchAll(hstorePair)].map((m) => [
             unquote(m[1]!),
-            m[2] === undefined ? null : unquote(m[2]),
+            Option.map(Option.fromUndefinedOr(m[2]), unquote),
           ]),
         ),
       encode: (map) =>
         Object.entries(map)
-          .map(([k, v]) => `${quote(k)}=>${v === null ? "NULL" : quote(v)}`)
+          .map(
+            ([k, v]) => `${quote(k)}=>${Option.match(v, { onNone: () => "NULL", onSome: quote })}`,
+          )
           .join(", "),
     }),
   ),
 );
 
-/** `hstore`: string keys to string (or `null`) values. Requires `Extensions.hstore`. */
+/** `hstore`: string keys to string values (`Option.none()` for NULL). Requires `Extensions.hstore`. */
 export const hstore = (): ColumnBuilder<
   Dialect.With<Requirement.With<typeof HstoreFromText, "hstore">, "postgres">
 > => Extensions.hstore.type("hstore", HstoreFromText, { readAs: "text" });

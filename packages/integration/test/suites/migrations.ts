@@ -8,6 +8,7 @@
  */
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import * as EffectMigrator from "effect/sql/Migrator";
@@ -74,7 +75,7 @@ export const migrations = (h: Harness) => {
     yield* db.insert(authors1).values([{ name: "Le Guin" }, { name: "Pratchett" }]);
     yield* db.insert(books1).values([
       { authorId: 1, title: "The Dispossessed", pages: 387 },
-      { authorId: 2, title: "Mort", pages: null },
+      { authorId: 2, title: "Mort", pages: Option.none() },
     ]);
   });
 
@@ -150,8 +151,8 @@ export const migrations = (h: Harness) => {
           .from(books)
           .orderBy(books.id);
         expect(rows).toEqual([
-          { title: "The Dispossessed", subtitle: null },
-          { title: "Mort", subtitle: null },
+          { title: "The Dispossessed", subtitle: Option.none() },
+          { title: "Mort", subtitle: Option.none() },
         ]);
       }));
 
@@ -257,7 +258,7 @@ export const migrations = (h: Harness) => {
         yield* m.apply(v2);
         const db = yield* Client.make(v2);
         const rows = yield* db.select({ pages: books.pages }).from(books).orderBy(books.id);
-        expect(rows).toEqual([{ pages: "387" }, { pages: null }]);
+        expect(rows).toEqual([{ pages: Option.some("387") }, { pages: Option.none() }]);
       }));
 
     test("makes a nullable column NOT NULL when the data allows it", () =>
@@ -489,8 +490,8 @@ export const migrations = (h: Harness) => {
         const db = yield* Client.make(v2);
         const rows = yield* db.select().from(titles2).orderBy(titles2.title);
         expect(rows).toEqual([
-          { title: "Mort", author: "Pratchett", pages: null },
-          { title: "The Dispossessed", author: "Le Guin", pages: "387" },
+          { title: "Mort", author: "Pratchett", pages: Option.none() },
+          { title: "The Dispossessed", author: "Le Guin", pages: Option.some("387") },
         ]);
       }));
 

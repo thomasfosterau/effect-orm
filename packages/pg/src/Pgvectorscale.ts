@@ -31,6 +31,7 @@ import * as Index from "@thomasfosterau/effect-orm/TableIndex";
 import * as Extension from "./Extension.ts";
 import * as Pgvector from "./Pgvector.ts";
 import { withLocalSettings } from "./internal/settings.ts";
+import { type OrNullable } from "@thomasfosterau/effect-orm/Expr";
 
 /** The `vectorscale` extension. It needs pgvector, which the migrator creates first. */
 export const extension: Extension.Extension<"vectorscale", "vector"> = Extension.make(
@@ -55,7 +56,7 @@ export interface DiskannOptions<L extends string> {
   readonly numDimensions?: number;
   /** Bits per dimension for compression (2 below 900 dimensions, 1 above, by default). */
   readonly numBitsPerDimension?: number;
-  readonly where?: Expr<boolean | null, string>;
+  readonly where?: Expr<OrNullable<boolean>, string>;
 }
 
 const ops = { cosine: "cosine", l2: "l2", innerProduct: "innerProduct" } as const;

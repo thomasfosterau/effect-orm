@@ -20,6 +20,7 @@ import { pathToFileURL } from "node:url";
 import type * as Database from "./Database.ts";
 import * as MigrationFiles from "./MigrationFiles.ts";
 import * as Snapshot from "./Snapshot.ts";
+import { definedKeys } from "./internal/defined.ts";
 
 // ---------------------------------------------------------------------------
 // Config
@@ -151,13 +152,14 @@ const eachTarget = <E, R>(f: (target: Target) => Effect.Effect<void, E, R>) =>
     for (const target of yield* loadConfig(config, database)) yield* asUserError(f(target));
   });
 
-const fileOptions = (t: Target): MigrationFiles.GenerateOptions => ({
-  database: t.database.name,
-  dialect: t.dialect,
-  snapshot: t.snapshot,
-  out: t.out,
-  allowDestructive: t.allowDestructive,
-});
+const fileOptions = (t: Target): MigrationFiles.GenerateOptions =>
+  definedKeys({
+    database: t.database.name,
+    dialect: t.dialect,
+    snapshot: t.snapshot,
+    out: t.out,
+    allowDestructive: t.allowDestructive,
+  });
 
 const generate = Command.make(
   "generate",

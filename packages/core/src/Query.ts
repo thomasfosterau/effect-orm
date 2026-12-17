@@ -8,7 +8,7 @@
  *       .from(users)
  *       .leftJoin(posts, eq(posts.authorId, users.id))
  *       .where(eq(users.isAdmin, true))
- *     // ReadonlyArray<{ readonly id: number; readonly title: string | null }>
+ *     // ReadonlyArray<{ readonly id: number; readonly title: Option<string> }>
  *
  * Type-level guarantees:
  *
@@ -82,6 +82,8 @@ import {
   isExpr,
   make as makeExpr,
   type Node,
+  type Nullable as NullableValue,
+  nullable as nullableCodec,
   type OrderTerm,
   param,
   variant,
@@ -100,6 +102,7 @@ import {
 import type * as Database from "./Database.ts";
 import type * as Json from "./Json.ts";
 import * as Table from "./Table.ts";
+import { definedKeys } from "./internal/defined.ts";
 
 type Simplify<A> = { [K in keyof A]: A[K] } & {};
 
@@ -132,14 +135,14 @@ type SelectionTables<S> = { [K in keyof S]: FieldTables<S[K]> }[keyof S];
 
 type FieldResult<F, Nullable extends string> = F extends Table.AnyTable
   ? Table.Name<F> extends Nullable
-    ? Table.Select<F> | null
+    ? Option.Option<Table.Select<F>>
     : Table.Select<F>
   : F extends Aggregate<infer T, any>
     ? T
     : F extends Expr<infer T, infer Tb>
       ? [Extract<Tb, Nullable>] extends [never]
         ? T
-        : T | null
+        : NullableValue<T>
       : F extends NestedSelection
         ? SelectionResult<F, Nullable>
         : never;
@@ -394,7 +397,7 @@ const buildPlan = (
           out[key] = obj;
         });
         const s = Table.selectSchema(field);
-        schemaFields[key] = isNullable ? Schema.NullOr(s) : s;
+        schemaFields[key] = isNullable ? nullableCodec(s) : s;
       } else if (isNested(field)) {
         // Always an object: its fields are nullable as they would be at the top.
         const inner = level(field, [...path, key]);
@@ -410,7 +413,7 @@ const buildPlan = (
         });
         const isNullable =
           field.propagatesNull && [...tablesOf(field.node)].some((t) => nullable.has(t));
-        schemaFields[key] = isNullable ? Schema.NullOr(field.schema) : field.schema;
+        schemaFields[key] = isNullable ? nullableCodec(field.schema) : field.schema;
       }
     }
     return {
@@ -620,14 +623,14 @@ export class ReturningQuery<Row, D extends string = never> extends Effectable.Cl
   /** @internal One statement of `db.batch`. */
   [BatchStepId](): BatchStep<ReadonlyArray<Row>> {
     const plan = this.makePlan();
-    return {
+    return definedKeys({
       conn: this.conn,
       compiled: this.compileWith_(plan)(this.conn.dialect),
       decode: plan.decode as BatchStep<ReadonlyArray<Row>>["decode"],
       keys: this.keys as BatchStep<unknown>["keys"],
       table: this.table,
       writes: this.access._tag === "write" ? this.access.table : undefined,
-    };
+    });
   }
 }
 
@@ -1443,7 +1446,7 @@ export class SelectQuery<
     const table = Table.unsafeMakeDerived(alias, plan.fieldSchemas, {
       sqlName: "",
       source,
-      cte: { body, recursive: false, materialized: options?.materialized },
+      cte: definedKeys({ body, recursive: false, materialized: options?.materialized }),
     });
     derivedConnections.set(table, this.state.conn);
     return table as any;
@@ -2038,7 +2041,7 @@ type ValuesColumnValue<C> = C extends {
 }
   ? NN extends true
     ? T
-    : T | null
+    : Option.Option<T>
   : never;
 
 type ValuesRow<C extends Record<string, ValuesColumn<any>>> = {
@@ -2066,7 +2069,7 @@ export const values = <const A extends string, const C extends Record<string, Va
   if (keys.length === 0) throw new Error(`Query.values("${alias}") needs a column`);
   const codec = (k: string): AnyCodec => {
     const col = columns[k]!;
-    return col.config.notNull ? col.schema : Schema.NullOr(col.schema);
+    return col.config.notNull ? col.schema : nullableCodec(col.schema);
   };
   if (rows.length === 0) throw new Error(`Query.values("${alias}") needs a row`);
   const list = (cast: boolean): Node => {
@@ -2237,7 +2240,7 @@ export const recursive = <
   const table = Table.unsafeMakeDerived(name, fields, {
     sqlName: "",
     source: identifier(name),
-    cte: { body: compoundNode(combined["state"]), recursive: true, clauses },
+    cte: definedKeys({ body: compoundNode(combined["state"]), recursive: true, clauses }),
   });
   derivedConnections.set(table, start.conn);
   return table as any;
@@ -2304,7 +2307,7 @@ export class CompoundQuery<Row, Outer extends string, A extends string = AnyMark
     const table = Table.unsafeMakeDerived(alias, this.state.plan.fieldSchemas, {
       sqlName: "",
       source,
-      cte: { body, recursive: false, materialized: options?.materialized },
+      cte: definedKeys({ body, recursive: false, materialized: options?.materialized }),
     });
     derivedConnections.set(table, this.state.conn);
     return table as any;
@@ -3586,7 +3589,7 @@ export interface UnboundBuilders {
  */
 export const countOf = <T extends Table.AnyTable, L extends string = never>(
   table: T,
-  where?: Expr<boolean | null, L>,
+  where?: Predicate<L>,
 ): Expr<number, Exclude<L, Table.Name<T>>> => {
   const q = unbound.select({ n: count() }).from(table as any);
   const query = where === undefined ? q : (q.where as any)(where);

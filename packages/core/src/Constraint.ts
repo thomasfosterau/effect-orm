@@ -35,7 +35,7 @@ export type TypeId = typeof TypeId;
 export interface KeyColumn {
   readonly _tag: "Column";
   readonly table: string;
-  readonly namespace?: string | undefined;
+  readonly namespace?: string;
   readonly name: string;
   readonly codec: AnyCodec;
 }
@@ -52,17 +52,17 @@ export type ConflictResolution = "rollback" | "abort" | "fail" | "ignore" | "rep
 /** When a deferrable constraint is checked: per statement, or at commit. */
 export interface DeferrableOptions {
   /** `INITIALLY DEFERRED`: checked at commit unless `SET CONSTRAINTS ... IMMEDIATE`. */
-  readonly initiallyDeferred?: boolean | undefined;
+  readonly initiallyDeferred?: boolean;
 }
 
 /** Options shared by every constraint, as its snapshot keeps them. */
 interface Options {
   /** `DEFERRABLE`, and when it is checked. */
-  readonly deferral?: "immediate" | "deferred" | undefined;
+  readonly deferral?: "immediate" | "deferred";
   /** `NOT VALID`. */
-  readonly unvalidated?: boolean | undefined;
+  readonly unvalidated?: boolean;
   /** SQLite's `ON CONFLICT`. */
-  readonly conflict?: ConflictResolution | undefined;
+  readonly conflict?: ConflictResolution;
 }
 
 interface Base<L extends string> extends Options {

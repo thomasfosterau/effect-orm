@@ -15,7 +15,7 @@ import {
   Plpgsql,
   Type,
 } from "@thomasfosterau/effect-orm-pg";
-import { type Harness, rawQuery, setup, test } from "../harness.ts";
+import { type Harness, rawQuery, setup, test, plain } from "../harness.ts";
 
 const q = Query.unbound;
 
@@ -215,7 +215,7 @@ export const postgresRoutines = (h: Harness) => {
         const db = yield* setup(h, extras);
         yield* seed(db);
         const [sum] = yield* db.select({ n: totalViews({ v: posts.views }) }).from(posts);
-        expect(sum?.n).toBe(75n);
+        expect(plain(sum?.n)).toBe(75n);
         const close = yield* db
           .select({ id: posts.id })
           .from(posts)

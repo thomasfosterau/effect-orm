@@ -19,11 +19,12 @@
 import type * as Schema from "effect/Schema";
 import { SchemaObject } from "@thomasfosterau/effect-orm";
 import * as Range from "./Range.ts";
+import { defined, definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 
 export interface EnumType<Values extends ReadonlyArray<string>> extends SchemaObject.SchemaObject {
   readonly name: string;
   /** The Postgres schema the type lives in, if not the default one. */
-  readonly namespace?: string | undefined;
+  readonly namespace?: string;
   readonly values: Values;
 }
 
@@ -34,16 +35,16 @@ export interface EnumDefinition {
 const enumType = <const Values extends ReadonlyArray<string>>(
   name: string,
   values: Values,
-  options?: { readonly namespace?: string | undefined },
+  options?: { readonly namespace?: string },
 ): EnumType<Values> =>
   SchemaObject.make(
-    {
+    defined<SchemaObject.Definition>({
       kind: "enum",
       name,
       namespace: options?.namespace,
       snapshot: () => ({ dependsOn: [], definition: { values } satisfies EnumDefinition }),
-    },
-    { name, values, namespace: options?.namespace },
+    }),
+    { name, values, ...definedKeys({ namespace: options?.namespace }) },
   );
 
 export { enumType as enum };
@@ -55,7 +56,7 @@ export interface DomainOptions {
   /** A SQL default expression. */
   readonly defaultSql?: string;
   /** The Postgres schema the domain lives in, if not the default one. */
-  readonly namespace?: string | undefined;
+  readonly namespace?: string;
 }
 
 export interface DomainType<S extends Schema.Codec<any, any, never, never>>
@@ -63,7 +64,7 @@ export interface DomainType<S extends Schema.Codec<any, any, never, never>>
   readonly name: string;
   readonly baseType: string;
   readonly schema: S;
-  readonly namespace?: string | undefined;
+  readonly namespace?: string;
 }
 
 export interface DomainDefinition {
@@ -80,7 +81,7 @@ export const domain = <S extends Schema.Codec<any, any, never, never>>(
   options: DomainOptions = {},
 ): DomainType<S> =>
   SchemaObject.make(
-    {
+    defined<SchemaObject.Definition>({
       kind: "domain",
       name,
       namespace: options.namespace,
@@ -93,8 +94,8 @@ export const domain = <S extends Schema.Codec<any, any, never, never>>(
           ...(options.defaultSql !== undefined ? { defaultSql: options.defaultSql } : {}),
         } satisfies DomainDefinition,
       }),
-    },
-    { name, baseType, schema, namespace: options.namespace },
+    }),
+    { name, baseType, schema, ...definedKeys({ namespace: options.namespace }) },
   );
 
 // ---------------------------------------------------------------------------
@@ -113,7 +114,7 @@ export interface RangeOptions {
   /** The multirange type's name, when not the one Postgres derives. */
   readonly multirangeTypeName?: string;
   /** The Postgres schema the type lives in, if not the default one. */
-  readonly namespace?: string | undefined;
+  readonly namespace?: string;
 }
 
 export interface RangeDefinition {
@@ -128,7 +129,7 @@ export interface RangeDefinition {
 /** A custom range type over `S` (`Type.range`): columns with `Column.rangeOf`. */
 export interface RangeType<S extends Range.Subtype> extends SchemaObject.SchemaObject {
   readonly name: string;
-  readonly namespace?: string | undefined;
+  readonly namespace?: string;
   readonly subtype: S;
   /** The multirange type Postgres creates with it. */
   readonly multirangeName: string;
@@ -158,15 +159,15 @@ export const range = <const S extends Range.Subtype>(
       : {}),
   };
   return SchemaObject.make(
-    {
+    defined<SchemaObject.Definition>({
       kind: "range",
       name,
       namespace: options.namespace,
       snapshot: () => ({ dependsOn: [], definition }),
-    },
+    }),
     {
       name,
-      namespace: options.namespace,
+      ...definedKeys({ namespace: options.namespace }),
       subtype,
       multirangeName: options.multirangeTypeName ?? Range.multirangeName(name),
     },

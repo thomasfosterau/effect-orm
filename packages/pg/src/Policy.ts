@@ -32,6 +32,7 @@ import type { Migration, Snapshot } from "@thomasfosterau/effect-orm";
 import { Compiler } from "@thomasfosterau/effect-orm/Dialect";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
 import type { Role } from "./Role.ts";
+import { type OrNullable } from "@thomasfosterau/effect-orm/Expr";
 
 /** The commands a policy applies to. */
 export type Command = "all" | "select" | "insert" | "update" | "delete";
@@ -46,23 +47,23 @@ export type Grantee =
   | (string & {});
 
 type Condition<T extends Table.AnyTable> =
-  | Expr<boolean | null, Table.Scope<T>>
-  | ((table: T) => Expr<boolean | null, Table.Scope<T>>);
+  | Expr<OrNullable<boolean>, Table.Scope<T>>
+  | ((table: T) => Expr<OrNullable<boolean>, Table.Scope<T>>);
 
 export interface Options<T extends Table.AnyTable> {
   /**
    * `permissive` (the default): a row passes if any permissive policy lets
    * it. `restrictive`: every restrictive policy must also let it.
    */
-  readonly as?: "permissive" | "restrictive" | undefined;
+  readonly as?: "permissive" | "restrictive";
   /** The command it applies to. Defaults to `"all"`. */
-  readonly for?: Command | undefined;
+  readonly for?: Command;
   /** The roles it applies to. Defaults to every role (`PUBLIC`). */
-  readonly to?: ReadonlyArray<Grantee> | undefined;
+  readonly to?: ReadonlyArray<Grantee>;
   /** Which existing rows are visible (and can be updated or deleted). */
-  readonly using?: Condition<T> | undefined;
+  readonly using?: Condition<T>;
   /** Which new rows (inserted, or updated to) are allowed. */
-  readonly withCheck?: Condition<T> | undefined;
+  readonly withCheck?: Condition<T>;
 }
 
 export interface PolicyDefinition {

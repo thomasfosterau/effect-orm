@@ -3,6 +3,7 @@
  * and indexes built concurrently ahead of the migration.
  */
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { describe, expect } from "vite-plus/test";
 import { Database, Index, Table } from "@thomasfosterau/effect-orm";
 import { Column, Index as PgIndex } from "@thomasfosterau/effect-orm-pg";
@@ -50,9 +51,9 @@ export const postgresIndexes = (h: Harness) => {
         yield* h.migrator.apply(
           Database.make("pgindexes", { people, byEmail, byName, oneTeamless }),
         );
-        yield* db.insert(people).values({ id: 1, email: "a@x", name: "A", team: null });
+        yield* db.insert(people).values({ id: 1, email: "a@x", name: "A", team: Option.none() });
         const err = yield* failure(
-          db.insert(people).values({ id: 2, email: "b@x", name: "B", team: null }),
+          db.insert(people).values({ id: 2, email: "b@x", name: "B", team: Option.none() }),
         );
         expect(err).toBeDefined();
       }),

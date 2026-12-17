@@ -1,3 +1,4 @@
+import * as Option from "effect/Option";
 /**
  * Portable tables: core `Column` types, created and round-tripped on every
  * dialect.
@@ -59,8 +60,8 @@ export const portable = (h: Harness) => {
             kind: "a",
             done: false,
             at,
-            day: "2026-01-02",
-            price: h.dialect.name === "sqlite" ? "12.5" : "12.50",
+            day: Option.some("2026-01-02"),
+            price: Option.some(h.dialect.name === "sqlite" ? "12.5" : "12.50"),
           },
           {
             id: 2,
@@ -71,8 +72,8 @@ export const portable = (h: Harness) => {
             kind: "b",
             done: true,
             at,
-            day: null,
-            price: null,
+            day: Option.none(),
+            price: Option.none(),
           },
         ]);
         const done = yield* db

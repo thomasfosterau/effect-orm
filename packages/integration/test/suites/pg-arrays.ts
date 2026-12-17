@@ -2,11 +2,12 @@
  * Postgres arrays as values: `ARRAY[...]`, subscripts and slices, and the
  * array functions (`array_length`, `cardinality`, `array_position`...).
  */
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import { describe, expect, expectTypeOf } from "vite-plus/test";
 import { asc, Database, eq, Table } from "@thomasfosterau/effect-orm";
 import { Column, Postgres } from "@thomasfosterau/effect-orm-pg";
-import { type Harness, setup, test } from "../harness.ts";
+import { type Harness, setup, test, plain } from "../harness.ts";
 
 export const postgresArrays = (h: Harness) => {
   const lists = Table.make("lists", {
@@ -18,7 +19,7 @@ export const postgresArrays = (h: Harness) => {
   const app = Database.make("pgarrays", { lists });
   const seed = [
     { id: 1, name: "a", tags: ["x", "y", "z"], scores: [3, 1, 2] },
-    { id: 2, name: "b", tags: [], scores: null },
+    { id: 2, name: "b", tags: [], scores: Option.none() },
   ];
 
   describe("postgres arrays", () => {
@@ -39,15 +40,15 @@ export const postgresArrays = (h: Harness) => {
           .from(lists)
           .orderBy(asc(lists.id));
         expectTypeOf(rows[0]!).toEqualTypeOf<{
-          readonly first: string | null;
-          readonly past: string | null;
+          readonly first: Option.Option<string>;
+          readonly past: Option.Option<string>;
           readonly middle: ReadonlyArray<string>;
           readonly tail: ReadonlyArray<string>;
-          readonly length: number | null;
+          readonly length: Option.Option<number>;
           readonly count: number;
-          readonly score: number | null;
+          readonly score: Option.Option<number>;
         }>();
-        expect(rows).toEqual([
+        expect(plain(rows)).toEqual([
           {
             first: "x",
             past: null,
@@ -81,7 +82,7 @@ export const postgresArrays = (h: Harness) => {
           .where(eq(lists.id, 1))
           .one();
         expectTypeOf(row.built).toEqualTypeOf<ReadonlyArray<string>>();
-        expect(row).toEqual({
+        expect(plain(row)).toEqual({
           built: ["a", "a"],
           position: 2,
           missing: null,

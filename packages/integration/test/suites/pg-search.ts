@@ -3,10 +3,11 @@
  * distance where the extensions exist (the real servers, not PGlite).
  */
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { describe, expect } from "vite-plus/test";
 import { Database, desc, eq, Table } from "@thomasfosterau/effect-orm";
 import { Column, Extensions, Pgvector, Search } from "@thomasfosterau/effect-orm-pg";
-import { type Harness, setup, test } from "../harness.ts";
+import { type Harness, setup, test, plain } from "../harness.ts";
 
 export const postgresSearch = (h: Harness) => {
   const docs = Table.make("docs", {
@@ -46,7 +47,9 @@ export const postgresSearch = (h: Harness) => {
           "Cats and rats",
           "The fat cat sat on the mat",
         ]);
-        expect(rows.every((r) => typeof r.rank === "number" && r.rank > 0)).toBe(true);
+        expect(rows.every((r) => typeof plain(r.rank) === "number" && plain(r.rank) > 0)).toBe(
+          true,
+        );
         const config = yield* db
           .select({ config: docs.config })
           .from(docs)
@@ -155,7 +158,7 @@ export const postgresSearch = (h: Harness) => {
           yield* db.insert(items).values([
             { name: "east", embedding: [1, 0] },
             { name: "north", embedding: [0, 2] },
-            { name: "none", embedding: null },
+            { name: "none", embedding: Option.none() },
           ]);
           const near = yield* db
             .select({

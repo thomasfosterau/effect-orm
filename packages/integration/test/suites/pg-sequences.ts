@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import { describe, expect, expectTypeOf } from "vite-plus/test";
 import { asc, Database, Table } from "@thomasfosterau/effect-orm";
 import { Column, PgSchema, Postgres, Sequence } from "@thomasfosterau/effect-orm-pg";
-import { failure, type Harness, rawQuery, setup, test } from "../harness.ts";
+import { failure, type Harness, rawQuery, setup, test, plain } from "../harness.ts";
 
 export const postgresSequences = (h: Harness) => {
   const orderNo = Sequence.make("order_no", { start: 1000, increment: 10 });
@@ -111,7 +111,7 @@ export const postgresSequences = (h: Harness) => {
           .select({ no: orders2.no, id: orders2.id, ref: orders2.ref })
           .from(orders2)
           .orderBy(asc(orders2.no));
-        expect(rows).toEqual([
+        expect(plain(rows)).toEqual([
           { no: 1000n, id: 1, ref: null },
           { no: 1005n, id: 5, ref: null },
         ]);

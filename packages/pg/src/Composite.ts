@@ -16,6 +16,7 @@
  * drops and retypes fields in place (`ALTER TYPE ... ADD / DROP / ALTER
  * ATTRIBUTE`); Postgres refuses to retype a field of a type a column uses.
  */
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
@@ -25,6 +26,8 @@ import { Dialect, Expr, SchemaObject } from "@thomasfosterau/effect-orm";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import type { Migration, Snapshot } from "@thomasfosterau/effect-orm";
 import type { AnyCodec, ColumnBuilder } from "@thomasfosterau/effect-orm/Column";
+import { nullable } from "@thomasfosterau/effect-orm/Expr";
+import { defined, definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 
 type AnyBuilder = ColumnBuilder<AnyCodec, boolean, boolean, boolean, boolean>;
 
@@ -35,7 +38,7 @@ type FieldType<B> =
   B extends ColumnBuilder<infer S, infer NN, any, any, any>
     ? NN extends true
       ? S["Type"]
-      : S["Type"] | null
+      : Option.Option<S["Type"]>
     : never;
 
 /** A composite value: its fields, decoded. */
@@ -48,7 +51,7 @@ export interface CompositeDefinition {
 
 export interface Composite<F extends Fields> extends SchemaObject.SchemaObject {
   readonly name: string;
-  readonly namespace?: string | undefined;
+  readonly namespace?: string;
   readonly fields: F;
   /** The codec of its values, from Postgres's text form. */
   readonly codec: Schema.Codec<Value<F>, string, never, never>;
@@ -139,8 +142,7 @@ const toText = (value: unknown): string =>
           ? JSON.stringify(value)
           : String(value);
 
-const fieldCodec = (b: AnyBuilder): AnyCodec =>
-  b.config.notNull ? b.schema : (Schema.NullOr(b.schema) as unknown as AnyCodec);
+const fieldCodec = (b: AnyBuilder): AnyCodec => (b.config.notNull ? b.schema : nullable(b.schema));
 
 const codecFor = <F extends Fields>(name: string, fields: F) => {
   const entries = Object.entries(fields);
@@ -187,10 +189,10 @@ const codecFor = <F extends Fields>(name: string, fields: F) => {
 export const make = <const F extends Fields>(
   name: string,
   fields: F,
-  options?: { readonly namespace?: string | undefined },
+  options?: { readonly namespace?: string },
 ): Composite<F> =>
   SchemaObject.make(
-    {
+    defined<SchemaObject.Definition>({
       kind: "composite",
       name,
       namespace: options?.namespace,
@@ -200,7 +202,7 @@ export const make = <const F extends Fields>(
           fields: Object.entries(fields).map(([k, b]) => [k, b.config.sqlType] as const),
         } satisfies CompositeDefinition,
       }),
-    },
+    }),
     { name, namespace: options?.namespace, fields, codec: codecFor(name, fields) },
   ) as Composite<F>;
 

@@ -18,6 +18,7 @@
  * unless you ask for some), then an admin connection grants it the declared
  * roles. The roles must exist: migrate the branch first (`Branch.migrate`).
  */
+import * as Option from "effect/Option";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -27,6 +28,7 @@ import type { SqlError } from "effect/sql/SqlError";
 import { Role } from "@thomasfosterau/effect-orm-pg";
 import * as Api from "./Api.ts";
 import * as Connector from "./Connector.ts";
+import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 
 /** Where a PlanetScale Postgres database branch is. */
 export interface BranchRef {
@@ -46,10 +48,10 @@ export interface Credentials {
   /** The Postgres database inside the branch, usually `postgres`. */
   readonly database: string;
   /** PlanetScale's id for the role, to delete or renew it. */
-  readonly id?: string | undefined;
+  readonly id?: string;
   /** The role's name in Postgres, without the branch suffix. */
-  readonly role?: string | undefined;
-  readonly expiresAt?: Date | undefined;
+  readonly role?: string;
+  readonly expiresAt?: Date;
 }
 
 /** Where a connection goes: the primary, any replica, or one replica by its stable token. */
@@ -104,18 +106,18 @@ export const url = (
 
 /** Credentials from a role the API returned with its password. */
 export const fromRole = (role: Api.RoleInfo): Credentials => {
-  if (role.password == null) {
+  if (Option.isNone(role.password)) {
     throw new Error(`PlanetScale returned role ${role.name} without a password`);
   }
-  return {
+  return definedKeys({
     host: role.access_host_url,
     username: role.username,
-    password: Redacted.make(role.password),
+    password: Redacted.make(role.password.value),
     database: role.database_name,
     id: role.id,
     role: role.base_username,
-    expiresAt: role.expires_at == null ? undefined : new Date(role.expires_at),
-  };
+    expiresAt: Option.getOrUndefined(Option.map(role.expires_at, (at) => new Date(at))),
+  });
 };
 
 export interface CreateOptions {

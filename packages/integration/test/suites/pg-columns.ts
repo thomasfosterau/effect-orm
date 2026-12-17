@@ -6,11 +6,12 @@ import * as BigDecimal from "effect/BigDecimal";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { describe, expect } from "vite-plus/test";
 import { Database, eq, sql, Table } from "@thomasfosterau/effect-orm";
 import { Column, Interval, Migrator, Pgvector } from "@thomasfosterau/effect-orm-pg";
 import * as Schema from "effect/Schema";
-import { failure, type Harness, rawQuery, setup, test } from "../harness.ts";
+import { failure, type Harness, rawQuery, setup, test, plain } from "../harness.ts";
 
 export const postgresColumns = (h: Harness) => {
   const factColumns = {
@@ -49,18 +50,20 @@ export const postgresColumns = (h: Harness) => {
           doc: "a:1 fat:2",
         });
         const row = yield* db.select().from(facts).one();
-        expect(row.day).toBe("2024-02-29");
-        expect(row.at && DateTime.formatIso(row.at)).toBe("2024-02-29T00:00:00.000Z");
-        expect(row.price && BigDecimal.format(row.price)).toBe("12345678.1234");
-        expect(row.ratio).toBe(0.25);
-        expect(row.raw).toBe("1.50");
-        expect(row.weight).toBe(1.5);
-        expect(row.rank).toBe(-32768);
-        expect(row.big).toBe(9_007_199_254_740_993n);
-        expect(row.code).toBe("ab€d");
-        expect(row.blob).toEqual(new Uint8Array([0, 1, 254, 255]));
+        expect(plain(row.day)).toBe("2024-02-29");
+        expect(Option.map(row.at, DateTime.formatIso)).toEqual(
+          Option.some("2024-02-29T00:00:00.000Z"),
+        );
+        expect(Option.map(row.price, BigDecimal.format)).toEqual(Option.some("12345678.1234"));
+        expect(plain(row.ratio)).toBe(0.25);
+        expect(plain(row.raw)).toBe("1.50");
+        expect(plain(row.weight)).toBe(1.5);
+        expect(plain(row.rank)).toBe(-32768);
+        expect(plain(row.big)).toBe(9_007_199_254_740_993n);
+        expect(plain(row.code)).toBe("ab€d");
+        expect(plain(row.blob)).toEqual(new Uint8Array([0, 1, 254, 255]));
         expect(row.blob.constructor).toBe(Uint8Array);
-        expect(row.doc).toBe("'a':1 'fat':2");
+        expect(plain(row.doc)).toBe("'a':1 'fat':2");
       }),
     );
 
@@ -226,40 +229,40 @@ export const postgresColumns = (h: Harness) => {
         });
         yield* db.insert(kinds).values({ id: 2, span: Interval.make({}), at: "00:00:00" });
         const [row, empty] = yield* db.select().from(kinds).orderBy(kinds.id);
-        expect(row!.span).toEqual(span);
-        expect(row!.wait && Duration.toMinutes(row!.wait)).toBe(90);
-        expect(row!.at).toBe("10:30:00");
-        expect(row!.atTz).toBe("10:30:00+02");
-        expect(row!.local).toBe("2024-02-29 10:30:00.123");
+        expect(plain(row!.span)).toEqual(span);
+        expect(Option.map(row!.wait, Duration.toMinutes)).toEqual(Option.some(90));
+        expect(plain(row!.at)).toBe("10:30:00");
+        expect(plain(row!.atTz)).toBe("10:30:00+02");
+        expect(plain(row!.local)).toBe("2024-02-29 10:30:00.123");
         // Read as text, which drops the padding.
-        expect(row!.code).toBe("ab");
-        expect(row!.host).toBe("192.168.0.1/24");
-        expect(row!.net).toBe("10.0.0.0/8");
-        expect(row!.mac).toBe("08:00:2b:01:02:03");
-        expect(row!.mac8).toBe("08:00:2b:01:02:03:04:05");
-        expect(row!.cost && BigDecimal.format(row!.cost)).toBe("1234.56");
-        expect(row!.flags).toBe("1010");
-        expect(row!.bits).toBe("101");
-        expect(row!.doc).toBe("<a>b</a>");
-        expect(row!.spot).toEqual({ x: 1.5, y: -2 });
-        expect(row!.edge).toEqual({ a: 1, b: -1, c: 0 });
-        expect(row!.seg).toEqual({ start: { x: 0, y: 0 }, end: { x: 1, y: 1 } });
-        expect(row!.area).toEqual({ high: { x: 2, y: 2 }, low: { x: 0, y: 0 } });
-        expect(row!.route).toEqual({
+        expect(plain(row!.code)).toBe("ab");
+        expect(plain(row!.host)).toBe("192.168.0.1/24");
+        expect(plain(row!.net)).toBe("10.0.0.0/8");
+        expect(plain(row!.mac)).toBe("08:00:2b:01:02:03");
+        expect(plain(row!.mac8)).toBe("08:00:2b:01:02:03:04:05");
+        expect(Option.map(row!.cost, BigDecimal.format)).toEqual(Option.some("1234.56"));
+        expect(plain(row!.flags)).toBe("1010");
+        expect(plain(row!.bits)).toBe("101");
+        expect(plain(row!.doc)).toBe("<a>b</a>");
+        expect(plain(row!.spot)).toEqual({ x: 1.5, y: -2 });
+        expect(plain(row!.edge)).toEqual({ a: 1, b: -1, c: 0 });
+        expect(plain(row!.seg)).toEqual({ start: { x: 0, y: 0 }, end: { x: 1, y: 1 } });
+        expect(plain(row!.area)).toEqual({ high: { x: 2, y: 2 }, low: { x: 0, y: 0 } });
+        expect(plain(row!.route)).toEqual({
           points: [
             { x: 0, y: 0 },
             { x: 1, y: 2 },
           ],
           closed: false,
         });
-        expect(row!.shape).toEqual({
+        expect(plain(row!.shape)).toEqual({
           points: [
             { x: 0, y: 0 },
             { x: 1, y: 0 },
             { x: 0, y: 1 },
           ],
         });
-        expect(row!.ring).toEqual({ center: { x: 1, y: 1 }, radius: 2 });
+        expect(plain(row!.ring)).toEqual({ center: { x: 1, y: 1 }, radius: 2 });
         expect(empty!.span).toEqual({ months: 0, days: 0, microseconds: 0 });
         // Filters bind the encoded values.
         const found = yield* db.select({ id: kinds.id }).from(kinds).where(eq(kinds.span, span));

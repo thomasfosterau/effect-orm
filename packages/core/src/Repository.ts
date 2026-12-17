@@ -43,7 +43,15 @@ import type * as Client from "./Client.ts";
 import type { EncodeError, QueryError, WriteError } from "./Connection.ts";
 import type { ConstraintViolation } from "./DatabaseError.ts";
 import type * as Database from "./Database.ts";
-import { and, eq, type ExprType, isNull, type Predicate } from "./Expr.ts";
+import {
+  and,
+  eq,
+  type ExprType,
+  type IsNullable,
+  isNull,
+  type NonNull,
+  type Predicate,
+} from "./Expr.ts";
 import * as Resolver from "./Resolver.ts";
 import * as Table from "./Table.ts";
 
@@ -61,7 +69,7 @@ export type PrimaryKey<T extends Table.AnyTable> = {
 }[keyof Table.Columns<T>];
 
 /** The type of the table's primary key. */
-export type Id<T extends Table.AnyTable> = NonNullable<ExprType<Table.Columns<T>[PrimaryKey<T>]>>;
+export type Id<T extends Table.AnyTable> = NonNull<ExprType<Table.Columns<T>[PrimaryKey<T>]>>;
 
 /**
  * `unknown` when `T` has exactly one primary key column, otherwise a message
@@ -80,8 +88,8 @@ export type Update<T extends Table.AnyTable> = {
 
 /** Columns that can mark a row as deleted: a nullable timestamp. */
 export type SoftDeleteColumn<T extends Table.AnyTable> = {
-  [K in keyof Table.Columns<T>]: null extends ExprType<Table.Columns<T>[K]>
-    ? DateTime.Utc extends ExprType<Table.Columns<T>[K]>
+  [K in keyof Table.Columns<T>]: IsNullable<ExprType<Table.Columns<T>[K]>> extends true
+    ? Option.Option<DateTime.Utc> extends ExprType<Table.Columns<T>[K]>
       ? Table.Columns<T>[K]
       : never
     : never;
@@ -205,7 +213,7 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
       .pipe(
         Effect.map(
           softDelete
-            ? Option.filter((row: any) => row[softDelete.key] === null)
+            ? Option.filter((row: any) => Option.isNone(row[softDelete.key]))
             : (row: Option.Option<any>) => row,
         ),
       );
@@ -264,7 +272,7 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
         ? Effect.flatMap(DateTime.now, (now) =>
             b
               .update(t)
-              .set({ [softDelete.key]: now })
+              .set({ [softDelete.key]: Option.some(now) })
               .where(byId(id))
               .asEffect(),
           )

@@ -2,6 +2,7 @@
  * Postgres table options: UNLOGGED, storage parameters, tablespaces and
  * inheritance, created and then changed by the migrator.
  */
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";
 import { Constraint, Database } from "@thomasfosterau/effect-orm";
@@ -27,7 +28,7 @@ export const postgresTableOptions = (h: Harness) => {
         const db = yield* setup(h, Database.make("pgcache", { cache: v1 }));
         yield* db.insert(v1).values({ key: "a", value: "1" });
         const state = () =>
-          rawQuery<{ relpersistence: string; reloptions: ReadonlyArray<string> | null }>(
+          rawQuery<{ relpersistence: string; reloptions: Option.Option<ReadonlyArray<string>> }>(
             `SELECT relpersistence, reloptions FROM pg_class
              WHERE oid = to_regclass('cache')`,
           ).pipe(

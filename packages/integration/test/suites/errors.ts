@@ -23,7 +23,7 @@ import {
   sql,
   Table,
 } from "@thomasfosterau/effect-orm";
-import { failure, type Harness, setup, test as registerTest } from "../harness.ts";
+import { failure, type Harness, setup, test as registerTest, plain } from "../harness.ts";
 import { fixture } from "../schema.ts";
 
 class EmailTaken extends Schema.TaggedError<EmailTaken>()("EmailTaken", {
@@ -66,8 +66,8 @@ export const errors = (h: Harness) => {
             ]),
           );
           if (err._tag !== "UniqueViolation") return expect.fail(`got ${err._tag}`);
-          expect(err.constraint).toBe("users_email_key");
-          expect(err.table).toBe("users");
+          expect(err.constraint).toEqual(Option.some("users_email_key"));
+          expect(err.table).toEqual(Option.some("users"));
           expect(err.columns).toEqual(["email"]);
           expect(err.cause._tag).toBe("SqlError");
           expect(err.message).toMatch(/unique/i);
@@ -81,7 +81,8 @@ export const errors = (h: Harness) => {
           db.update(s.users).set({ email: "ada@example.com" }).where(eq(s.users.name, "Bob")),
         );
         expect(err._tag).toBe("UniqueViolation");
-        if (err._tag === "UniqueViolation") expect(err.constraint).toBe("users_email_key");
+        if (err._tag === "UniqueViolation")
+          expect(err.constraint).toEqual(Option.some("users_email_key"));
       }),
     );
 
@@ -89,7 +90,7 @@ export const errors = (h: Harness) => {
       Effect.gen(function* () {
         const err = yield* failure(db.insert(s.users).values({ id: 1, name: "X", email: "x@x" }));
         if (err._tag !== "UniqueViolation") return expect.fail(`got ${err._tag}`);
-        expect(err.constraint).toBe("users_pkey");
+        expect(err.constraint).toEqual(Option.some("users_pkey"));
         expect(err.columns).toEqual(["id"]);
       }),
     );
@@ -100,8 +101,8 @@ export const errors = (h: Harness) => {
         if (err._tag !== "ForeignKeyViolation") return expect.fail(`got ${err._tag}`);
         // SQLite does not say which foreign key failed.
         if (h.dialect.name === "postgres") {
-          expect(err.constraint).toBe("posts_author_id_fkey");
-          expect(err.table).toBe("posts");
+          expect(err.constraint).toEqual(Option.some("posts_author_id_fkey"));
+          expect(err.table).toEqual(Option.some("posts"));
           expect(err.columns).toEqual(["author_id"]);
         }
         expect(yield* db.select({ n: count() }).from(s.posts).one()).toEqual({ n: 5 });
@@ -112,7 +113,7 @@ export const errors = (h: Harness) => {
       Effect.gen(function* () {
         const err = yield* failure(db.deleteFrom(s.users).where(eq(s.users.name, "Ada")));
         if (err._tag !== "ForeignKeyViolation") return expect.fail(`got ${err._tag}`);
-        if (h.dialect.name === "postgres") expect(err.table).toMatch(/^(posts|comments)$/);
+        if (h.dialect.name === "postgres") expect(plain(err.table)).toMatch(/^(posts|comments)$/);
         expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 4 });
       }),
     );
@@ -127,7 +128,7 @@ export const errors = (h: Harness) => {
             .where(eq(s.users.name, "Bob")),
         );
         if (err._tag !== "NotNullViolation") return expect.fail(`got ${err._tag}`);
-        expect(err.table).toBe("users");
+        expect(err.table).toEqual(Option.some("users"));
         expect(err.columns).toEqual(["name"]);
       }),
     );
@@ -145,7 +146,7 @@ export const errors = (h: Harness) => {
           ]),
         );
         if (batch._tag !== "UniqueViolation") return expect.fail(`got ${batch._tag}`);
-        expect(batch.constraint).toBe("users_email_key");
+        expect(batch.constraint).toEqual(Option.some("users_email_key"));
         expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 4 });
       }),
     );
@@ -185,18 +186,18 @@ export const errors = (h: Harness) => {
           db.insert(memberships).values({ teamId: 1, userId: 1, handle: "bob", seats: 1 }),
         );
         if (pk._tag !== "UniqueViolation") return expect.fail(`got ${pk._tag}`);
-        expect(pk.constraint).toBe("memberships_pkey");
+        expect(pk.constraint).toEqual(Option.some("memberships_pkey"));
         expect([...pk.columns].sort()).toEqual(["team_id", "user_id"]);
         const unique = yield* failure(
           db.insert(memberships).values({ teamId: 1, userId: 2, handle: "ada", seats: 1 }),
         );
         if (unique._tag !== "UniqueViolation") return expect.fail(`got ${unique._tag}`);
-        expect(unique.constraint).toBe("memberships_handle_unique");
+        expect(unique.constraint).toEqual(Option.some("memberships_handle_unique"));
         const check = yield* failure(
           db.insert(memberships).values({ teamId: 1, userId: 3, handle: "cy", seats: -1 }),
         );
         if (check._tag !== "CheckViolation") return expect.fail(`got ${check._tag}`);
-        expect(check.constraint).toBe("memberships_seats_check");
+        expect(check.constraint).toEqual(Option.some("memberships_seats_check"));
       }),
     );
 
@@ -209,7 +210,7 @@ export const errors = (h: Harness) => {
           yield* db.insert(s.users).values({ name: "Ada", email: "a@x" });
           const err = yield* failure(db.insert(s.users).values({ name: "Ada", email: "b@x" }));
           if (err._tag !== "ExclusionViolation") return expect.fail(`got ${err._tag}`);
-          expect(err.constraint).toBe("users_name_excl");
+          expect(err.constraint).toEqual(Option.some("users_name_excl"));
         }));
     }
 
@@ -234,7 +235,7 @@ export const errors = (h: Harness) => {
           JSON.parse(JSON.stringify(Schema.encodeSync(codec)(err))),
         );
         expect(back).toBeInstanceOf(DatabaseError.UniqueViolation);
-        expect(back.constraint).toBe("users_email_key");
+        expect(back.constraint).toEqual(Option.some("users_email_key"));
         expect(back.columns).toEqual(["email"]);
         expect(DatabaseError.isConstraintViolation(back)).toBe(true);
       }));

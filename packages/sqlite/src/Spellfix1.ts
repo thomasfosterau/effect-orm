@@ -12,6 +12,7 @@
  *       .from(vocabulary)
  *       .where(Spellfix1.match(vocabulary, "kernal", { top: 5 }))
  */
+import * as Option from "effect/Option";
 import type { SqliteOnly } from "@thomasfosterau/effect-orm/Dialect";
 import * as Schema from "effect/Schema";
 import { Table } from "@thomasfosterau/effect-orm";
@@ -23,6 +24,7 @@ import {
   raw,
   SqlBoolean,
   SqlInt,
+  nullable,
 } from "@thomasfosterau/effect-orm/Expr";
 import { integer, text } from "./Column.ts";
 import * as Extension from "./Extension.ts";
@@ -69,11 +71,11 @@ const tableOf =
 
 export interface MatchOptions {
   /** The most suggestions to return. 20 by default. */
-  readonly top?: number | undefined;
+  readonly top?: number;
   /** How widely to search, 1 to 4: larger is slower and finds more. */
-  readonly scope?: number | undefined;
+  readonly scope?: number;
   /** Only suggestions in this language. */
-  readonly langid?: number | undefined;
+  readonly langid?: number;
 }
 
 /** The words of the vocabulary that `word` may be a misspelling of, best first. */
@@ -106,20 +108,26 @@ export const editdist3 = <A extends Text, B extends Text>(
   a: A,
   b: B,
   langid?: Num,
-): Expr<number | null, TablesOf<A> | TablesOf<B> | SqliteOnly> =>
-  make(call("editdist3", langid === undefined ? [a, b] : [a, b, langid]), Schema.NullOr(SqlInt));
+): Expr<Option.Option<number>, TablesOf<A> | TablesOf<B> | SqliteOnly> =>
+  make(call("editdist3", langid === undefined ? [a, b] : [a, b, langid]), nullable(SqlInt));
 
 /** `spellfix1_phonehash(x)`: the phonetic hash spellfix1 matches by. */
-export const phonehash = <X extends Text>(x: X): Expr<string | null, TablesOf<X> | SqliteOnly> =>
-  make(call("spellfix1_phonehash", [x]), Schema.NullOr(Schema.String));
+export const phonehash = <X extends Text>(
+  x: X,
+): Expr<Option.Option<string>, TablesOf<X> | SqliteOnly> =>
+  make(call("spellfix1_phonehash", [x]), nullable(Schema.String));
 
 /** `spellfix1_translit(x)`: `x` transliterated to ASCII. */
-export const translit = <X extends Text>(x: X): Expr<string | null, TablesOf<X> | SqliteOnly> =>
-  make(call("spellfix1_translit", [x]), Schema.NullOr(Schema.String));
+export const translit = <X extends Text>(
+  x: X,
+): Expr<Option.Option<string>, TablesOf<X> | SqliteOnly> =>
+  make(call("spellfix1_translit", [x]), nullable(Schema.String));
 
 /** `spellfix1_scriptcode(x)`: the ISO 15924 code of `x`'s script (215 Latin, 220 Cyrillic, 200 Greek). */
-export const scriptcode = <X extends Text>(x: X): Expr<number | null, TablesOf<X> | SqliteOnly> =>
-  make(call("spellfix1_scriptcode", [x]), Schema.NullOr(SqlInt));
+export const scriptcode = <X extends Text>(
+  x: X,
+): Expr<Option.Option<number>, TablesOf<X> | SqliteOnly> =>
+  make(call("spellfix1_scriptcode", [x]), nullable(SqlInt));
 
 /** spellfix1, loaded as the `spellfix` library. */
 export const extension: Extension.Extension<"spellfix1"> = Extension.make("spellfix1", {

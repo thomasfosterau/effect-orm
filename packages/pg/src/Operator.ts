@@ -26,6 +26,8 @@ import type { Migration, Snapshot } from "@thomasfosterau/effect-orm";
 import type { AnyCodec } from "@thomasfosterau/effect-orm/Column";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import type { AnyBuilder, PgFunction, TypeOf } from "./Function.ts";
+import { nullable } from "@thomasfosterau/effect-orm/Expr";
+import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 
 export interface Options<
   L extends AnyBuilder | undefined,
@@ -39,14 +41,14 @@ export interface Options<
   readonly returns: Ret;
   /** The function implementing it, taking (left, right) or (right). */
   readonly function: PgFunction;
-  readonly commutator?: string | undefined;
-  readonly negator?: string | undefined;
+  readonly commutator?: string;
+  readonly negator?: string;
   /** Selectivity estimators, e.g. `eqsel` / `eqjoinsel`. */
-  readonly restrict?: string | undefined;
-  readonly join?: string | undefined;
-  readonly hashes?: boolean | undefined;
-  readonly merges?: boolean | undefined;
-  readonly namespace?: string | undefined;
+  readonly restrict?: string;
+  readonly join?: string;
+  readonly hashes?: boolean;
+  readonly merges?: boolean;
+  readonly namespace?: string;
 }
 
 export interface OperatorDefinition {
@@ -81,8 +83,7 @@ export type Operator<
 
 const symbolPattern = /^[+\-*/<>=~!@#%^&|`?]+$/;
 
-const codecOf = (b: AnyBuilder): AnyCodec =>
-  b.config.notNull ? b.schema : (Schema.NullOr(b.schema) as unknown as AnyCodec);
+const codecOf = (b: AnyBuilder): AnyCodec => (b.config.notNull ? b.schema : nullable(b.schema));
 
 export const make = <
   L extends AnyBuilder | undefined = undefined,
@@ -99,7 +100,7 @@ export const make = <
       : `OPERATOR(${Dialect.postgres.quote(options.namespace)}.${symbol})`;
   const operand = (v: unknown, b: AnyBuilder) =>
     Expr.isExpr(v) ? v.node : Expr.param(v, codecOf(b));
-  const result = Schema.NullOr(options.returns.schema) as unknown as AnyCodec;
+  const result = codecOf(options.returns);
   const fn = (...values: ReadonlyArray<unknown>) =>
     options.left === undefined
       ? Expr.make(Expr.raw("(", op, " ", operand(values[0], options.right), ")"), result)
@@ -120,7 +121,7 @@ export const make = <
       kind: "operator",
       // Operators are told apart by their operand types.
       name: `${symbol}(${types})`,
-      namespace: options.namespace,
+      ...definedKeys({ namespace: options.namespace }),
       snapshot: (ctx: SchemaObject.SnapshotContext) => ({
         dependsOn: [ctx.keyOf(options.function)],
         definition: {

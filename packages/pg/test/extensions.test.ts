@@ -8,6 +8,7 @@ import { ltree } from "@electric-sql/pglite/contrib/ltree";
 import { seg } from "@electric-sql/pglite/contrib/seg";
 import * as TestPglite from "./pglite.ts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect, expectTypeOf, it } from "vite-plus/test";
@@ -135,7 +136,11 @@ describe("Extensions", () => {
         );
         yield* Migrator.apply(app);
         const db = yield* Client.make(app);
-        const attrs = { plain: "1", 'quo"te': 'back\\slash "x"', none: null };
+        const attrs = {
+          plain: Option.some("1"),
+          'quo"te': Option.some('back\\slash "x"'),
+          none: Option.none(),
+        };
         yield* db.insert(things).values({
           email: "Ada@Example.com",
           attrs,
@@ -143,7 +148,7 @@ describe("Extensions", () => {
           box: "(1, 2),(3, 4)",
           range: "1.5 .. 2",
           book: "978-0-13-468599-1",
-          blob: null,
+          blob: Option.none(),
         });
         const row = yield* db
           .select()
@@ -155,7 +160,7 @@ describe("Extensions", () => {
         expect(row.box).toBe("(1, 2),(3, 4)");
         expect(row.range).toBe("1.5 .. 2");
         expect(row.book).toBe("978-0-13-468599-1");
-        expect(row.blob).toBeNull();
+        expect(row.blob).toEqual(Option.none());
       }),
     ));
 });

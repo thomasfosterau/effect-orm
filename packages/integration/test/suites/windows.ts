@@ -5,6 +5,7 @@
  * SQL (Ada, 30, published).
  */
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { describe, expect } from "vite-plus/test";
 import {
   asc,
@@ -103,13 +104,13 @@ export const windows = (h: Harness) => {
           })
           .from(s.posts)
           .orderBy(s.posts.id);
-        expect(rows.map((r) => r.running)).toEqual([100, 110, 110, 160, 190]);
-        expect(rows.map((r) => r.perAuthor)).toEqual([140, 140, 0, 50, 140]);
+        expect(rows.map((r) => Option.getOrNull(r.running))).toEqual([100, 110, 110, 160, 190]);
+        expect(rows.map((r) => Option.getOrNull(r.perAuthor))).toEqual([140, 140, 0, 50, 140]);
         expect(rows.map((r) => r.total)).toEqual([5, 5, 5, 5, 5]);
         const moving = [55, 110 / 3, 20, 80 / 3, 40];
-        rows.forEach((r, i) => expect(r.moving).toBeCloseTo(moving[i]!, 6));
-        expect(rows.map((r) => r.peers)).toEqual([130, 60, 130, 60, 130]);
-        expect(rows.map((r) => r.top)).toEqual([100, 50, 100, 50, 100]);
+        rows.forEach((r, i) => expect(Option.getOrThrow(r.moving)).toBeCloseTo(moving[i]!, 6));
+        expect(rows.map((r) => Option.getOrNull(r.peers))).toEqual([130, 60, 130, 60, 130]);
+        expect(rows.map((r) => Option.getOrNull(r.top))).toEqual([100, 50, 100, 50, 100]);
       }),
     );
 
@@ -131,18 +132,18 @@ export const windows = (h: Harness) => {
           })
           .from(s.posts)
           .orderBy(s.posts.id);
-        expect(rows.map((r) => r.previous)).toEqual([
+        expect(rows.map((r) => Option.getOrNull(r.previous))).toEqual([
           null,
           "Effect",
           "Drizzle",
           "Hello world",
           "Prisma",
         ]);
-        expect(rows.map((r) => r.twoBack)).toEqual([null, null, 100, 10, 0]);
+        expect(rows.map((r) => Option.getOrNull(r.twoBack))).toEqual([null, null, 100, 10, 0]);
         expect(rows.map((r) => r.next)).toEqual([10, 0, 50, 30, -1]);
         expect(new Set(rows.map((r) => r.first))).toEqual(new Set(["Effect"]));
-        expect(new Set(rows.map((r) => r.last))).toEqual(new Set(["SQL"]));
-        expect(new Set(rows.map((r) => r.second))).toEqual(new Set(["Drizzle"]));
+        expect(new Set(rows.map((r) => Option.getOrNull(r.last)))).toEqual(new Set(["SQL"]));
+        expect(new Set(rows.map((r) => Option.getOrNull(r.second)))).toEqual(new Set(["Drizzle"]));
       }),
     );
 
@@ -202,8 +203,22 @@ export const windows = (h: Harness) => {
           .orderBy(s.documents.id);
         const [one, two] = docs.map((d) => d.id);
         expect(docs).toEqual([
-          { id: one, first: a, obj: { id: one, meta: a }, prev: null, prevOr: a, before: null },
-          { id: two, first: a, obj: { id: two, meta: b }, prev: a, prevOr: a, before: a },
+          {
+            id: one,
+            first: a,
+            obj: { id: one, meta: a },
+            prev: Option.none(),
+            prevOr: a,
+            before: Option.none(),
+          },
+          {
+            id: two,
+            first: a,
+            obj: { id: two, meta: b },
+            prev: Option.some(a),
+            prevOr: a,
+            before: Option.some(a),
+          },
         ]);
 
         // Dee has no posts: count and rank stay numbers, lag is NULL.
@@ -217,7 +232,7 @@ export const windows = (h: Harness) => {
           .from(s.users)
           .leftJoin(s.posts, eq(s.posts.authorId, s.users.id))
           .where(eq(s.users.name, "Dee"));
-        expect(perUser).toEqual([{ name: "Dee", n: 0, r: 1, prev: null }]);
+        expect(perUser).toEqual([{ name: "Dee", n: 0, r: 1, prev: Option.none() }]);
       }),
     );
 
@@ -237,8 +252,8 @@ export const windows = (h: Harness) => {
           .from(s.posts)
           .orderBy(s.posts.id);
         // by id: Effect 100 (Ada), Drizzle 10 (Ada), Hello 0 (Bob), Prisma 50 (Cy), SQL 30 (Ada)
-        expect(rows.map((r) => r.others)).toEqual([40, 130, null, null, 110]);
-        expect(rows.map((r) => r.all)).toEqual([140, 140, 0, 50, 140]);
+        expect(rows.map((r) => Option.getOrNull(r.others))).toEqual([40, 130, null, null, 110]);
+        expect(rows.map((r) => Option.getOrNull(r.all))).toEqual([140, 140, 0, 50, 140]);
         // Peers: rows with the same status. GROUP leaves out the whole peer
         // group, TIES only the others in it.
         const byStatus = {

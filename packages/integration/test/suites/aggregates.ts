@@ -18,6 +18,7 @@ import {
   sum,
 } from "@thomasfosterau/effect-orm";
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 import type { Harness } from "../harness.ts";
 import { fixture } from "../schema.ts";
 
@@ -81,7 +82,12 @@ export const aggregates = (h: Harness) => {
           })
           .from(s.posts)
           .one();
-        expect(row).toEqual({ sum: 190, avg: 38, min: 0, max: 100 });
+        expect(row).toEqual({
+          sum: Option.some(190),
+          avg: Option.some(38),
+          min: Option.some(0),
+          max: Option.some(100),
+        });
       }),
     );
 
@@ -91,13 +97,13 @@ export const aggregates = (h: Harness) => {
           .select({ avg: avg(s.users.age) })
           .from(s.users)
           .one();
-        expect(row.avg).toBeCloseTo(34, 5);
+        expect(Option.getOrThrow(row.avg)).toBeCloseTo(34, 5);
         const posts = yield* db
           .select({ avg: avg(s.posts.views) })
           .from(s.posts)
           .where(eq(s.posts.authorId, 1))
           .one();
-        expect(posts.avg).toBeCloseTo(140 / 3, 5);
+        expect(Option.getOrThrow(posts.avg)).toBeCloseTo(140 / 3, 5);
       }),
     );
 
@@ -112,7 +118,12 @@ export const aggregates = (h: Harness) => {
           })
           .from(s.posts)
           .one();
-        expect(row).toEqual({ sum: 16.5, avg: 4.125, min: 3, max: 5 });
+        expect(row).toEqual({
+          sum: Option.some(16.5),
+          avg: Option.some(4.125),
+          min: Option.some(3),
+          max: Option.some(5),
+        });
       }),
     );
 
@@ -122,10 +133,9 @@ export const aggregates = (h: Harness) => {
           .select({ first: min(s.users.name), last: max(s.users.name), at: max(s.users.createdAt) })
           .from(s.users)
           .one();
-        expect(row.first).toBe("Ada");
-        expect(row.last).toBe("Dee");
-        expect(row.at === null || DateTime.isDateTime(row.at)).toBe(true);
-        expect(row.at).not.toBeNull();
+        expect(row.first).toEqual(Option.some("Ada"));
+        expect(row.last).toEqual(Option.some("Dee"));
+        expect(Option.isSome(row.at) && DateTime.isDateTime(row.at.value)).toBe(true);
       }),
     );
 
@@ -141,7 +151,13 @@ export const aggregates = (h: Harness) => {
           })
           .from(s.posts)
           .one();
-        expect(row).toEqual({ n: 0, sum: null, avg: null, min: null, max: null });
+        expect(row).toEqual({
+          n: 0,
+          sum: Option.none(),
+          avg: Option.none(),
+          min: Option.none(),
+          max: Option.none(),
+        });
       }));
 
     seeded("groupBy with ordering by an aggregate", (db, s) =>
@@ -152,9 +168,9 @@ export const aggregates = (h: Harness) => {
           .groupBy(s.posts.authorId)
           .orderBy(desc(count()), s.posts.authorId);
         expect(rows).toEqual([
-          { author: 1, n: 3, views: 140 },
-          { author: 2, n: 1, views: 0 },
-          { author: 3, n: 1, views: 50 },
+          { author: 1, n: 3, views: Option.some(140) },
+          { author: 2, n: 1, views: Option.some(0) },
+          { author: 3, n: 1, views: Option.some(50) },
         ]);
       }),
     );
@@ -220,7 +236,13 @@ export const aggregates = (h: Harness) => {
           })
           .from(s.posts)
           .one();
-        expect(row).toEqual({ all: 5, published: 3, bigViews: 180, authors: 2, both: 2 });
+        expect(row).toEqual({
+          all: 5,
+          published: 3,
+          bigViews: Option.some(180),
+          authors: 2,
+          both: 2,
+        });
         const perPost = yield* db
           .select({
             n: count()
@@ -247,16 +269,26 @@ export const aggregates = (h: Harness) => {
           .groupBy(s.posts.authorId)
           .orderBy(s.posts.authorId);
         expect(rows).toEqual([
-          { author: 1, titles: "Drizzle, Effect, SQL", published: "Effect|SQL" },
-          { author: 2, titles: "Hello world", published: "Hello world" },
-          { author: 3, titles: "Prisma", published: null },
+          {
+            author: 1,
+            titles: Option.some("Drizzle, Effect, SQL"),
+            published: Option.some("Effect|SQL"),
+          },
+          { author: 2, titles: Option.some("Hello world"), published: Option.some("Hello world") },
+          { author: 3, titles: Option.some("Prisma"), published: Option.none() },
         ]);
         // Unordered, it can be a window function too.
         const own = yield* db
           .select({ t: stringAgg(s.posts.title, ",").over({ partitionBy: [s.posts.id] }) })
           .from(s.posts)
           .orderBy(s.posts.id);
-        expect(own.map((r) => r.t)).toEqual(["Effect", "Drizzle", "Hello world", "Prisma", "SQL"]);
+        expect(own.map((r) => Option.getOrThrow(r.t))).toEqual([
+          "Effect",
+          "Drizzle",
+          "Hello world",
+          "Prisma",
+          "SQL",
+        ]);
       }),
     );
 
@@ -267,7 +299,7 @@ export const aggregates = (h: Harness) => {
           .select({ total: sum(s.posts.views) })
           .from(s.posts)
           .one();
-        expect(row.total).toBe(10_000_000_000);
+        expect(row.total).toEqual(Option.some(10_000_000_000));
       }),
     );
   });

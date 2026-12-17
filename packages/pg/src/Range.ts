@@ -3,8 +3,8 @@
  * `numrange`, `daterange`, `tsrange`, `tstzrange` and their multiranges
  * (Postgres 14+).
  *
- * A range is `"empty"`, or its bounds: `lower` and `upper` (`null` for an
- * unbounded side) and whether each is inclusive, written like SQL's
+ * A range is `"empty"`, or its bounds: `lower` and `upper` (`Option.none()`
+ * for an unbounded side) and whether each is inclusive, written like SQL's
  * `"[)"`. A multirange is an array of ranges. Discrete ranges (`int4range`,
  * `int8range`, `daterange`) come back from Postgres in their canonical
  * `[)` form: `[1, 5]` reads as `[1, 6)`.
@@ -14,18 +14,20 @@
 import * as BigDecimal from "effect/BigDecimal";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import type { AnyCodec } from "@thomasfosterau/effect-orm/Column";
+import { nonNull } from "@thomasfosterau/effect-orm/Expr";
 
 /** Which bounds are inclusive: `[` and `]` include, `(` and `)` exclude. */
 export type Bounds = "[)" | "[]" | "(]" | "()";
 
-/** A range's bounds. `null` is unbounded on that side. */
+/** A range's bounds. `Option.none()` is unbounded on that side. */
 export interface Bounded<T> {
-  readonly lower: T | null;
-  readonly upper: T | null;
+  readonly lower: Option.Option<T>;
+  readonly upper: Option.Option<T>;
   readonly bounds: Bounds;
 }
 
@@ -35,12 +37,18 @@ export type Range<T> = Bounded<T> | "empty";
 /** A multirange value: ordered, non-overlapping ranges. */
 export type Multirange<T> = ReadonlyArray<Range<T>>;
 
-/** A range from `lower` to `upper`, by default including `lower` but not `upper`. */
-export const make = <T>(lower: T | null, upper: T | null, bounds: Bounds = "[)"): Range<T> => ({
-  lower,
-  upper,
-  bounds,
-});
+/**
+ * A range from `lower` to `upper`, by default including `lower` but not
+ * `upper`. A bound is a value, or an `Option` (`Option.none()` is unbounded).
+ */
+export const make = <T>(
+  lower: T | Option.Option<T>,
+  upper: T | Option.Option<T>,
+  bounds: Bounds = "[)",
+): Range<T> => ({ lower: asBound(lower), upper: asBound(upper), bounds });
+
+const asBound = <T>(bound: T | Option.Option<T>): Option.Option<T> =>
+  Option.isOption(bound) ? bound : Option.some(bound);
 
 /** The empty range. */
 export const empty: Range<never> = "empty";
@@ -55,8 +63,8 @@ export const isRange = (u: unknown): u is Range<unknown> =>
 // ---------------------------------------------------------------------------
 
 /** Read one bound at `i`: quoted (with `\` and `""` escapes) or bare. */
-const readBound = (text: string, i: number, end: string): [string | null, number] => {
-  if (text[i] === end || text[i] === ",") return [null, i];
+const readBound = (text: string, i: number, end: string): [Option.Option<string>, number] => {
+  if (text[i] === end || text[i] === ",") return [Option.none(), i];
   let out = "";
   if (text[i] === '"') {
     i++;
@@ -78,14 +86,14 @@ const readBound = (text: string, i: number, end: string): [string | null, number
         i++;
       }
     }
-    return [out, i];
+    return [Option.some(out), i];
   }
   while (i < text.length && text[i] !== "," && text[i] !== end) {
     if (text[i] === "\\") i++;
     out += text[i] ?? "";
     i++;
   }
-  return [out, i];
+  return [Option.some(out), i];
 };
 
 /** Parse the range at `i`: its bounds as text, and where it ends. */
@@ -97,13 +105,13 @@ const readRange = (text: string, i: number): [Range<string> | undefined, number]
   if (text[afterLower] !== ",") return [undefined, i];
   let j = afterLower + 1;
   // The closing bracket ends a bare upper bound.
-  let upper: string | null;
-  if (text[j] === "]" || text[j] === ")") upper = null;
+  let upper: Option.Option<string>;
+  if (text[j] === "]" || text[j] === ")") upper = Option.none();
   else if (text[j] === '"') [upper, j] = readBound(text, j, "");
   else {
     let k = j;
     while (k < text.length && text[k] !== "]" && text[k] !== ")") k++;
-    upper = text.slice(j, k).replaceAll("\\", "");
+    upper = Option.some(text.slice(j, k).replaceAll("\\", ""));
     j = k;
   }
   const close = text[j];
@@ -116,7 +124,7 @@ const quote = (s: string) => `"${s.replaceAll("\\", "\\\\").replaceAll('"', '\\"
 const formatRange = (r: Range<string>): string =>
   r === "empty"
     ? "empty"
-    : `${r.bounds[0]}${r.lower === null ? "" : quote(r.lower)},${r.upper === null ? "" : quote(r.upper)}${r.bounds[1]}`;
+    : `${r.bounds[0]}${Option.match(r.lower, { onNone: () => "", onSome: quote })},${Option.match(r.upper, { onNone: () => "", onSome: quote })}${r.bounds[1]}`;
 
 const invalid = (message: string, actual: unknown) =>
   new SchemaIssue.InvalidValue({ message }, actual);
@@ -125,8 +133,8 @@ const mapRange = <A, B>(r: Range<A>, f: (a: A) => B): Range<B> =>
   r === "empty"
     ? "empty"
     : {
-        lower: r.lower === null ? null : f(r.lower),
-        upper: r.upper === null ? null : f(r.upper),
+        lower: Option.map(r.lower, f),
+        upper: Option.map(r.upper, f),
         bounds: r.bounds,
       };
 
@@ -256,21 +264,16 @@ export interface RangeInfo {
 
 const infos = new WeakMap<object, RangeInfo>();
 
-/** The SQL types of a range or multirange codec (through `NullOr`). @internal */
-export const infoOf = (schema: AnyCodec): RangeInfo | undefined => {
-  const found = infos.get(schema);
-  if (found) return found;
-  const members = (schema as { readonly members?: ReadonlyArray<AnyCodec> }).members;
-  if (members) for (const m of members) if (infos.has(m)) return infos.get(m);
-  return undefined;
-};
+/** The SQL types of a range or multirange codec (through a nullable one). @internal */
+export const infoOf = (schema: AnyCodec): RangeInfo | undefined =>
+  infos.get(schema) ?? infos.get(nonNull(schema));
 
 const typeSchema = <T>(e: ElementType<T>) =>
   Schema.Union([
     Schema.Literal("empty"),
     Schema.Struct({
-      lower: Schema.NullOr(e.schema),
-      upper: Schema.NullOr(e.schema),
+      lower: Schema.Option(e.schema),
+      upper: Schema.Option(e.schema),
       bounds: Schema.Literals(["[)", "[]", "(]", "()"]),
     }),
   ]) as unknown as Schema.Codec<Range<T>, Range<T>, never, never>;

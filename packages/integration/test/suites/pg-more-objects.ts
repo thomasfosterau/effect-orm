@@ -3,6 +3,7 @@
  * triggers. Publications and event triggers are named database-wide, so
  * their names are random and they are dropped at the end.
  */
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";
 import { Database, gt, Table } from "@thomasfosterau/effect-orm";
@@ -35,7 +36,7 @@ export const postgresMoreObjects = (h: Harness) => {
         const stats = (target?: number) =>
           Statistics.make("addresses_city_zip", addresses, [addresses.city, addresses.zip], {
             kinds: ["ndistinct", "dependencies"],
-            target,
+            ...(target === undefined ? {} : { target }),
           });
         const plan = yield* h.migrator.plan(
           Database.make("pgstats", { addresses, stats: stats() }),
@@ -51,7 +52,7 @@ export const postgresMoreObjects = (h: Harness) => {
         expect(plan2.statements).toEqual([
           `ALTER STATISTICS "addresses_city_zip" SET STATISTICS 500`,
         ]);
-        const [row] = yield* rawQuery<{ target: number | null }>(
+        const [row] = yield* rawQuery<{ target: Option.Option<number> }>(
           `SELECT stxstattarget AS target FROM pg_statistic_ext WHERE stxname = 'addresses_city_zip'`,
         );
         expect(Number(row?.target)).toBe(500);

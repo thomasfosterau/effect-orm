@@ -3,6 +3,7 @@
  * `update(...).from(...)` and (Postgres) `deleteFrom(...).using(...)`.
  */
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { describe, expect } from "vite-plus/test";
 import { and, asc, count, eq } from "@thomasfosterau/effect-orm";
 import * as Pg from "@thomasfosterau/effect-orm-pg";
@@ -24,10 +25,14 @@ export const writesFrom = (h: Harness) => {
               .where(eq(s.posts.status, "published")),
           )
           .returning({ text: s.samples.text, int: s.samples.int });
-        expect([...rows].sort((a, b) => (a.text! < b.text! ? -1 : 1))).toEqual([
-          { text: "Effect", int: 100 },
-          { text: "Hello world", int: 0 },
-          { text: "SQL", int: 30 },
+        expect(
+          [...rows].sort((a, b) =>
+            Option.getOrThrow(a.text) < Option.getOrThrow(b.text) ? -1 : 1,
+          ),
+        ).toEqual([
+          { text: Option.some("Effect"), int: Option.some(100) },
+          { text: Option.some("Hello world"), int: Option.some(0) },
+          { text: Option.some("SQL"), int: Option.some(30) },
         ]);
         const all = yield* db.select({ n: count() }).from(s.samples).one();
         expect(all.n).toBe(3);
@@ -67,7 +72,13 @@ export const writesFrom = (h: Harness) => {
           .from(s.posts)
           .orderBy(s.posts.id);
         expect(rows.map((r) => r.title)).toEqual(["Effect", "Ada", "Hello world", "Cy", "SQL"]);
-        expect(rows.map((r) => r.reviewer === r.author)).toEqual([false, true, false, true, false]);
+        expect(rows.map((r) => Option.contains(r.reviewer, r.author))).toEqual([
+          false,
+          true,
+          false,
+          true,
+          false,
+        ]);
       }),
     );
 
@@ -109,10 +120,10 @@ export const writesFrom = (h: Harness) => {
           .from(s.users)
           .orderBy(asc(s.users.id));
         expect(ages).toEqual([
-          { name: "Ada", age: 3 },
-          { name: "Bob", age: 1 },
-          { name: "Cy", age: 1 },
-          { name: "Dee", age: 41 },
+          { name: "Ada", age: Option.some(3) },
+          { name: "Bob", age: Option.some(1) },
+          { name: "Cy", age: Option.some(1) },
+          { name: "Dee", age: Option.some(41) },
         ]);
       }),
     );

@@ -18,28 +18,29 @@
  */
 import { Dialect, Migration, SchemaObject, type Snapshot } from "@thomasfosterau/effect-orm";
 import type { CollationRef } from "@thomasfosterau/effect-orm/Column";
+import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 
 export interface Options {
   /** `icu` or `libc` (Postgres's default); `builtin` on Postgres 17+. */
-  readonly provider?: "icu" | "libc" | "builtin" | undefined;
+  readonly provider?: "icu" | "libc" | "builtin";
   /** The locale, for both `LC_COLLATE` and `LC_CTYPE`. */
-  readonly locale?: string | undefined;
-  readonly lcCollate?: string | undefined;
-  readonly lcCtype?: string | undefined;
+  readonly locale?: string;
+  readonly lcCollate?: string;
+  readonly lcCtype?: string;
   /**
    * `false` for a nondeterministic collation (ICU only), where strings that
    * compare equal need not be identical: case- or accent-insensitive ones.
    */
-  readonly deterministic?: boolean | undefined;
+  readonly deterministic?: boolean;
   /** ICU tailoring rules (Postgres 16+). */
-  readonly rules?: string | undefined;
+  readonly rules?: string;
   /** The Postgres schema the collation lives in, if not the default one. */
-  readonly namespace?: string | undefined;
+  readonly namespace?: string;
 }
 
 export interface Collation extends SchemaObject.SchemaObject, CollationRef {
   readonly name: string;
-  readonly namespace?: string | undefined;
+  readonly namespace?: string;
 }
 
 export interface CollationDefinition {
@@ -55,12 +56,12 @@ export interface CollationDefinition {
 
 const declare = (name: string, namespace: string | undefined, definition: CollationDefinition) =>
   SchemaObject.make(
-    {
+    definedKeys({
       kind: "collation",
       name,
       namespace,
       snapshot: () => ({ dependsOn: [], definition }),
-    },
+    }),
     {
       name,
       namespace,
@@ -79,7 +80,7 @@ export const make = (name: string, options: Options): Collation => {
 export const copy = (
   name: string,
   from: string | CollationRef,
-  options?: { readonly namespace?: string | undefined },
+  options?: { readonly namespace?: string },
 ): Collation =>
   declare(name, options?.namespace, {
     from: typeof from === "string" ? Dialect.postgres.quote(from) : from.collation,

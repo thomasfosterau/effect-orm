@@ -15,15 +15,16 @@ import { Dialect, SchemaObject, Table } from "@thomasfosterau/effect-orm";
 import type { Migration, Snapshot } from "@thomasfosterau/effect-orm";
 import { Compiler } from "@thomasfosterau/effect-orm/Dialect";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
+import { defined, definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 
 /** What to collect: distinct counts, functional dependencies, most common values. */
 export type Kind = "ndistinct" | "dependencies" | "mcv";
 
 export interface Options {
   /** Defaults to every kind. */
-  readonly kinds?: ReadonlyArray<Kind> | undefined;
+  readonly kinds?: ReadonlyArray<Kind>;
   /** How much to sample (`SET STATISTICS`), from 0; -1 for the default. */
-  readonly target?: number | undefined;
+  readonly target?: number;
 }
 
 export interface StatisticsDefinition {
@@ -50,7 +51,7 @@ export const make = <T extends Table.AnyTable>(
   if (on.length === 0) throw new Error(`Statistics ${name}: no keys`);
   const m = Table.meta(table);
   return SchemaObject.make(
-    {
+    defined<SchemaObject.Definition>({
       kind: "statistics",
       name,
       // Statistics live in their table's schema.
@@ -71,7 +72,7 @@ export const make = <T extends Table.AnyTable>(
           } satisfies StatisticsDefinition,
         };
       },
-    },
+    }),
     { name, table },
   );
 };

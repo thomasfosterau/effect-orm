@@ -1,3 +1,5 @@
+import * as Option from "effect/Option";
+import { plain } from "./plain.ts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect, it } from "vite-plus/test";
@@ -71,8 +73,8 @@ describe("FTS5", () => {
           .where(Fts5.match(articlesSearch, Fts5.terms("run")))
           .orderBy(Fts5.rank(articlesSearch));
         expect(rows).toHaveLength(1);
-        expect(rows[0]).toMatchObject({ id: 1, title: "[Running] with Effect" });
-        expect(rows[0]!.snippet).toContain("<run>");
+        expect(plain(rows[0])).toMatchObject({ id: 1, title: "[Running] with Effect" });
+        expect(Option.getOrThrow(rows[0]!.snippet)).toContain("<run>");
         expect(typeof rows[0]!.score).toBe("number");
 
         // Joined back to its table, and with a column filter.

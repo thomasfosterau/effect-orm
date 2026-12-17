@@ -14,7 +14,6 @@
  * To filter on a window function, select it in a subquery (`query.as(name)`)
  * and filter the outer query.
  */
-import * as Schema from "effect/Schema";
 import {
   type AnyCodec,
   type AnyExpr,
@@ -22,6 +21,8 @@ import {
   type FrameValueWindowFunction,
   isExpr,
   type Node,
+  type Nullable,
+  nullable,
   param,
   raw,
   SqlNumber,
@@ -44,7 +45,7 @@ const ranking = (node: Node, schema: AnyCodec = Int): WindowFunction<number> =>
 const valueWindow = <W>(
   e: AnyExpr,
   call: (arg: Node, select: boolean) => Node,
-  schema: AnyCodec,
+  schema: AnyCodec | ((spec: { readonly frame?: unknown } | undefined) => AnyCodec),
 ): W =>
   windowFunction(
     call(e.node, false),
@@ -82,7 +83,7 @@ const shift =
     offset = 1,
     defaultValue?: D,
   ): ValueWindowFunction<
-    undefined extends D ? T | null : T,
+    undefined extends D ? Nullable<T> : T,
     L | (D extends Expr<any, infer DL> ? DL : never)
   > => {
     if (!Number.isSafeInteger(offset) || offset < 0)
@@ -96,7 +97,7 @@ const shift =
     return valueWindow(
       e,
       (arg, select) => raw(`${name}(`, arg, `, ${offset}`, ...fallback(select), ")"),
-      Schema.NullOr(e.schema),
+      defaultValue === undefined ? nullable(e.schema) : e.schema,
     );
   };
 
@@ -115,7 +116,7 @@ export const lead = shift("lead");
  * row), the result is nullable.
  */
 export const firstValue = <T, L extends string>(e: Expr<T, L>): FrameValueWindowFunction<T, L> =>
-  valueWindow(e, (arg) => raw("first_value(", arg, ")"), Schema.NullOr(e.schema));
+  valueWindow(e, (arg) => raw("first_value(", arg, ")"), frameValue(e));
 
 /**
  * `last_value(e)`: `e` on the frame's last row. With an ORDER BY the frame
@@ -123,14 +124,20 @@ export const firstValue = <T, L extends string>(e: Expr<T, L>): FrameValueWindow
  * nullable, as for `firstValue`.
  */
 export const lastValue = <T, L extends string>(e: Expr<T, L>): FrameValueWindowFunction<T, L> =>
-  valueWindow(e, (arg) => raw("last_value(", arg, ")"), Schema.NullOr(e.schema));
+  valueWindow(e, (arg) => raw("last_value(", arg, ")"), frameValue(e));
+
+/** `e`'s codec, nullable with an explicit frame, which may hold no rows. */
+const frameValue =
+  (e: AnyExpr) =>
+  (spec: { readonly frame?: unknown } | undefined): AnyCodec =>
+    spec?.frame === undefined ? e.schema : nullable(e.schema);
 
 /** `nth_value(e, n)`: `e` on the frame's `n`th row (from 1), or NULL. */
 export const nthValue = <T, L extends string>(
   e: Expr<T, L>,
   n: number,
-): ValueWindowFunction<T | null, L> => {
+): ValueWindowFunction<Nullable<T>, L> => {
   if (!Number.isSafeInteger(n) || n < 1)
     throw new Error(`nth_value takes a row number from 1, not ${n}`);
-  return valueWindow(e, (arg) => raw("nth_value(", arg, `, ${n})`), Schema.NullOr(e.schema));
+  return valueWindow(e, (arg) => raw("nth_value(", arg, `, ${n})`), nullable(e.schema));
 };

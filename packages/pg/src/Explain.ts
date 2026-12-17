@@ -24,6 +24,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import type * as Statement from "effect/sql/Statement";
+import * as Option from "effect/Option";
 
 /** A statement `explain` accepts. */
 export type Explainable<E = never> =
@@ -56,21 +57,21 @@ export interface Options {
 export interface PlanNode {
   /** `Seq Scan`, `Index Scan`, `Hash Join`, `Aggregate`... */
   readonly nodeType: string;
-  readonly relationName?: string | undefined;
-  readonly alias?: string | undefined;
-  readonly indexName?: string | undefined;
+  readonly relationName: Option.Option<string>;
+  readonly alias: Option.Option<string>;
+  readonly indexName: Option.Option<string>;
   /** `Inner`, `Left`... for joins. */
-  readonly joinType?: string | undefined;
+  readonly joinType: Option.Option<string>;
   /** `Outer`, `Inner`, `Subquery`, `InitPlan`... below a parent. */
-  readonly parentRelationship?: string | undefined;
-  readonly startupCost?: number | undefined;
-  readonly totalCost?: number | undefined;
-  readonly planRows?: number | undefined;
-  readonly planWidth?: number | undefined;
-  readonly actualStartupTime?: number | undefined;
-  readonly actualTotalTime?: number | undefined;
-  readonly actualRows?: number | undefined;
-  readonly actualLoops?: number | undefined;
+  readonly parentRelationship: Option.Option<string>;
+  readonly startupCost: Option.Option<number>;
+  readonly totalCost: Option.Option<number>;
+  readonly planRows: Option.Option<number>;
+  readonly planWidth: Option.Option<number>;
+  readonly actualStartupTime: Option.Option<number>;
+  readonly actualTotalTime: Option.Option<number>;
+  readonly actualRows: Option.Option<number>;
+  readonly actualLoops: Option.Option<number>;
   /** The node's children. */
   readonly plans: ReadonlyArray<PlanNode>;
   /** Every field Postgres reported for the node, children excepted. */
@@ -80,9 +81,9 @@ export interface PlanNode {
 export interface Plan {
   readonly root: PlanNode;
   /** In milliseconds, with `analyze` or `summary`. */
-  readonly planningTime?: number | undefined;
+  readonly planningTime: Option.Option<number>;
   /** In milliseconds, with `analyze`. */
-  readonly executionTime?: number | undefined;
+  readonly executionTime: Option.Option<number>;
   /** Trigger timings, with `analyze`. */
   readonly triggers: ReadonlyArray<Readonly<Record<string, unknown>>>;
   /** Changed settings, with `settings: true`. */
@@ -97,13 +98,15 @@ export interface Plan {
   readonly json: unknown;
 }
 
-const num = (v: unknown): number | undefined => (typeof v === "number" ? v : undefined);
-const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
+const num = (v: unknown): Option.Option<number> =>
+  typeof v === "number" ? Option.some(v) : Option.none();
+const str = (v: unknown): Option.Option<string> =>
+  typeof v === "string" ? Option.some(v) : Option.none();
 
 const node = (raw: Record<string, unknown>): PlanNode => {
   const { Plans: children, ...rest } = raw;
   return {
-    nodeType: str(raw["Node Type"]) ?? "",
+    nodeType: Option.getOrElse(str(raw["Node Type"]), () => ""),
     relationName: str(raw["Relation Name"]),
     alias: str(raw["Alias"]),
     indexName: str(raw["Index Name"]),
@@ -134,9 +137,7 @@ export const fromJson = (json: unknown): Plan => {
   const top = (Array.isArray(parsed) ? parsed[0] : parsed) as Record<string, unknown>;
   const root = node((top["Plan"] ?? {}) as Record<string, unknown>);
   const nodes = flatten(root);
-  const indexes = [
-    ...new Set(nodes.flatMap((n) => (n.indexName === undefined ? [] : [n.indexName]))),
-  ];
+  const indexes = [...new Set(nodes.flatMap((n) => Option.toArray(n.indexName)))];
   return {
     root,
     planningTime: num(top["Planning Time"]),

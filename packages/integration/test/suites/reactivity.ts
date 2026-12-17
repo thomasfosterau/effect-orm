@@ -6,6 +6,7 @@
  */
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Reactivity from "effect/reactivity/Reactivity";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -239,10 +240,16 @@ export const reactivity = (h: Harness) => {
           .from(s.users)
           .where(eq(s.users.id, ada.id))
           .reactiveMailbox({ keys: [`users:${ada.id}`] });
-        expect(yield* Queue.take(results)).toEqual([{ age: 36 }]);
-        yield* db.update(s.users).set({ age: 99 }).where(eq(s.users.id, bob.id));
-        yield* db.update(s.users).set({ age: 37 }).where(eq(s.users.id, ada.id));
-        expect(yield* Queue.take(results)).toEqual([{ age: 37 }]);
+        expect(yield* Queue.take(results)).toEqual([{ age: Option.some(36) }]);
+        yield* db
+          .update(s.users)
+          .set({ age: Option.some(99) })
+          .where(eq(s.users.id, bob.id));
+        yield* db
+          .update(s.users)
+          .set({ age: Option.some(37) })
+          .where(eq(s.users.id, ada.id));
+        expect(yield* Queue.take(results)).toEqual([{ age: Option.some(37) }]);
         expect(yield* Queue.size(results)).toBe(0);
       }),
     );
