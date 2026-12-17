@@ -17,6 +17,7 @@ import { Compiler } from "@thomasfosterau/effect-orm/Dialect";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
 import { defined, definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as Arr from "effect/Array";
+import * as Order from "effect/Order";
 
 /** What to collect: distinct counts, functional dependencies, most common values. */
 export type Kind = "ndistinct" | "dependencies" | "mcv";
@@ -68,7 +69,9 @@ export const make = <T extends Table.AnyTable>(
               const sql = c.node(e.node, false);
               return e.node._tag === "Column" ? sql : `(${sql})`;
             }),
-            ...(options.kinds !== undefined ? { kinds: [...options.kinds].sort() } : {}),
+            ...(options.kinds !== undefined
+              ? { kinds: Arr.sort(options.kinds, Order.String) }
+              : {}),
             ...(options.target !== undefined ? { target: options.target } : {}),
           } satisfies StatisticsDefinition,
         };

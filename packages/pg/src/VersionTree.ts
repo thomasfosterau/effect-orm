@@ -76,6 +76,7 @@ import type { PgSchema } from "./PgSchema.ts";
 import * as PgTable from "./Table.ts";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
+import * as Order from "effect/Order";
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -633,7 +634,10 @@ export const tables = <
   }
   const built = new Map<string, Built>();
   // Parents first, so a level's parent tables exist when it is built.
-  const ordered = [...tree.levels].sort((a, b) => a.ancestors.length - b.ancestors.length);
+  const ordered = Arr.sort(
+    tree.levels,
+    Order.mapInput(Order.Number, (l: (typeof tree.levels)[number]) => l.ancestors.length),
+  );
   for (const level of ordered) {
     const parent =
       level.parent === undefined

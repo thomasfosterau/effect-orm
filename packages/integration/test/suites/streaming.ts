@@ -13,6 +13,8 @@ import { describe, expect } from "vite-plus/test";
 import { asc, desc, eq, gt, sql } from "@thomasfosterau/effect-orm";
 import { failure, type Harness } from "../harness.ts";
 import { fixture } from "../schema.ts";
+import * as Arr from "effect/Array";
+import * as Order from "effect/Order";
 
 /** Run `effect`, counting the select statements it sends. */
 const countingSelects = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -55,7 +57,12 @@ export const streaming = (h: Harness) => {
         const rows = yield* collect(
           db.select({ id: s.posts.id, title: s.posts.title }).from(s.posts).stream({ pageSize: 2 }),
         );
-        expect(rows.map((r) => r.id).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5]);
+        expect(
+          Arr.sort(
+            rows.map((r) => r.id),
+            Order.Number,
+          ),
+        ).toEqual([1, 2, 3, 4, 5]);
         expect(new Set(rows.map((r) => r.id)).size).toBe(5);
       }),
     );

@@ -66,6 +66,7 @@ import * as Table from "./Table.ts";
 import { defined } from "./internal/defined.ts";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
+import * as Order from "effect/Order";
 
 export const TypeId: unique symbol = Symbol.for("effect-orm/Relation");
 export type TypeId = typeof TypeId;
@@ -528,11 +529,10 @@ const loadThrough = (
     const rank = new Map<unknown, number>();
     rows.forEach((r, i) => rank.set(r[relation.targetKey.key], i));
     return perParent.map((ls) =>
-      ls
-        .map((l) => l[j.targetKey.key])
-        .filter((k) => rank.has(k))
-        .sort((a, b) => rank.get(a)! - rank.get(b)!)
-        .map((k) => rows[rank.get(k)!]),
+      Arr.sort(
+        ls.map((l) => l[j.targetKey.key]).filter((k) => rank.has(k)),
+        Order.mapInput(Order.Number, (k: unknown) => rank.get(k) ?? 0),
+      ).map((k) => rows[rank.get(k)!]),
     );
   });
 };

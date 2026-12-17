@@ -490,7 +490,7 @@ export const diff = (from: Snapshot, to: Snapshot): ReadonlyArray<Change> => {
       changes.push({ _tag: "Replace", before: old, after: object });
     }
   }
-  for (const object of [...from.objects].reverse()) {
+  for (const object of Arr.reverse(from.objects)) {
     if (!after.has(keyOf(object))) changes.push({ _tag: "Drop", object });
   }
   return changes;

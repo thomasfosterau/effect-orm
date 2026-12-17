@@ -19,6 +19,8 @@ import {
 import * as Schema from "effect/Schema";
 import { type Harness, rawQuery } from "../harness.ts";
 import { fixture } from "../schema.ts";
+import * as Arr from "effect/Array";
+import * as Order from "effect/Order";
 
 export const crud = (h: Harness) => {
   const { test, seeded } = fixture(h);
@@ -299,7 +301,12 @@ export const crud = (h: Harness) => {
           .where(eq(s.posts.authorId, 1))
           .where(gt(s.posts.views, 20))
           .returning({ title: s.posts.title });
-        expect(rows.map((r) => r.title).sort()).toEqual(["Effect", "SQL"]);
+        expect(
+          Arr.sort(
+            rows.map((r) => r.title),
+            Order.String,
+          ),
+        ).toEqual(["Effect", "SQL"]);
       }),
     );
 
@@ -340,7 +347,12 @@ export const crud = (h: Harness) => {
           .deleteFrom(s.comments)
           .where(eq(s.comments.postId, 1))
           .returning({ body: s.comments.body });
-        expect(rows.map((r) => r.body).sort()).toEqual(["+1", "Nice"]);
+        expect(
+          Arr.sort(
+            rows.map((r) => r.body),
+            Order.String,
+          ),
+        ).toEqual(["+1", "Nice"]);
         expect(yield* db.select({ n: count() }).from(s.comments).one()).toEqual({ n: 1 });
       }),
     );

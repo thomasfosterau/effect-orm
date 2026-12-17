@@ -11,6 +11,8 @@ import { and, asc, count, Dialect, eq, gt, isNotNull } from "@thomasfosterau/eff
 import * as Pg from "@thomasfosterau/effect-orm-pg";
 import { type Harness, plain } from "../harness.ts";
 import { fixture } from "../schema.ts";
+import * as Arr from "effect/Array";
+import * as Order from "effect/Order";
 
 /** The server's `server_version_num` (150000 for 15.0). */
 const serverVersion = (sql: SqlClient.SqlClient) =>
@@ -142,7 +144,12 @@ export const merge = (h: Harness) => {
                 action: Pg.Postgres.mergeAction(),
               });
             expect(
-              [...rows].sort((a, b) => Option.getOrThrow(a.int) - Option.getOrThrow(b.int)),
+              Arr.sort(
+                rows,
+                Order.mapInput(Order.Number, (r: (typeof rows)[number]) =>
+                  Option.getOrElse(r.int, () => 0),
+                ),
+              ),
             ).toEqual([
               { int: Option.some(1), text: Option.some("Ada"), action: "UPDATE" },
               { int: Option.some(2), text: Option.some("Bob"), action: "INSERT" },

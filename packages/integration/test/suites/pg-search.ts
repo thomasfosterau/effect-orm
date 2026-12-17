@@ -9,6 +9,8 @@ import { Database, desc, eq, Table } from "@thomasfosterau/effect-orm";
 import { Column, Extensions, Pgvector, Search } from "@thomasfosterau/effect-orm-pg";
 import { type Harness, setup, test, plain } from "../harness.ts";
 import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
+import * as Order from "effect/Order";
 
 export const postgresSearch = (h: Harness) => {
   const docs = Table.make("docs", {
@@ -44,10 +46,12 @@ export const postgresSearch = (h: Harness) => {
           .from(docs)
           .where(Search.matches(docs.search, q))
           .orderBy(desc(rank), docs.id);
-        expect(rows.map((r) => r.title).sort()).toEqual([
-          "Cats and rats",
-          "The fat cat sat on the mat",
-        ]);
+        expect(
+          Arr.sort(
+            rows.map((r) => r.title),
+            Order.String,
+          ),
+        ).toEqual(["Cats and rats", "The fat cat sat on the mat"]);
         expect(rows.every((r) => P.isNumber(plain(r.rank)) && plain(r.rank) > 0)).toBe(true);
         const config = yield* db
           .select({ config: docs.config })

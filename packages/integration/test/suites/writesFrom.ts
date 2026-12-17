@@ -9,6 +9,8 @@ import { and, asc, count, eq } from "@thomasfosterau/effect-orm";
 import * as Pg from "@thomasfosterau/effect-orm-pg";
 import type { Harness } from "../harness.ts";
 import { fixture } from "../schema.ts";
+import * as Arr from "effect/Array";
+import * as Order from "effect/Order";
 
 export const writesFrom = (h: Harness) => {
   const { seeded } = fixture(h);
@@ -26,8 +28,11 @@ export const writesFrom = (h: Harness) => {
           )
           .returning({ text: s.samples.text, int: s.samples.int });
         expect(
-          [...rows].sort((a, b) =>
-            Option.getOrThrow(a.text) < Option.getOrThrow(b.text) ? -1 : 1,
+          Arr.sort(
+            rows,
+            Order.mapInput(Order.String, (r: (typeof rows)[number]) =>
+              Option.getOrElse(r.text, () => ""),
+            ),
           ),
         ).toEqual([
           { text: Option.some("Effect"), int: Option.some(100) },
@@ -91,7 +96,12 @@ export const writesFrom = (h: Harness) => {
           .set({ title: s.users.name })
           .where(and(eq(s.posts.authorId, s.users.id), eq(s.posts.status, "draft")))
           .returning();
-        expect(rows.map((r) => r.title).sort()).toEqual(["Ada", "Cy"]);
+        expect(
+          Arr.sort(
+            rows.map((r) => r.title),
+            Order.String,
+          ),
+        ).toEqual(["Ada", "Cy"]);
         const ids = yield* db
           .update(s.posts)
           .from(s.users)
@@ -162,7 +172,12 @@ export const writesFrom = (h: Harness) => {
               .using(users)
               .where(eq(comments.authorId, users.id))
               .returning();
-            expect(rest.map((r) => r.body).sort()).toEqual(["+1", "Welcome"]);
+            expect(
+              Arr.sort(
+                rest.map((r) => r.body),
+                Order.String,
+              ),
+            ).toEqual(["+1", "Welcome"]);
           }),
       );
     }

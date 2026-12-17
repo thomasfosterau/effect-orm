@@ -31,6 +31,7 @@ import * as Snapshot from "./Snapshot.ts";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
+import * as Order from "effect/Order";
 
 /** How a declaration compares with a database it did not migrate. */
 export interface Comparison {
@@ -202,7 +203,10 @@ const parentOf = (
 export const listMigrations = Effect.fn("effect-orm.listMigrations")(function* (out: string) {
   const fs = yield* FileSystem.FileSystem;
   if (!(yield* fs.exists(out))) return [];
-  return (yield* fs.readDirectory(out)).filter((name) => migrationDir.test(name)).sort();
+  return Arr.sort(
+    (yield* fs.readDirectory(out)).filter((name) => migrationDir.test(name)),
+    Order.String,
+  );
 });
 
 /** A migration's `snapshot.json`, parsed, and who wrote it. */

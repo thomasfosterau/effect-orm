@@ -26,6 +26,8 @@ import {
 import { Ddl } from "../src/index.ts";
 import { app, posts, users } from "./schema.ts";
 import { type Db, run, runExit } from "./setup.ts";
+import * as Arr from "effect/Array";
+import * as Order from "effect/Order";
 
 const seed = (db: Db) =>
   Effect.gen(function* () {
@@ -264,7 +266,12 @@ describe("update / delete", () => {
           .deleteFrom(posts)
           .where(isNull(posts.reviewerId))
           .returning({ id: posts.id });
-        expect(gone.map((r) => r.id).sort((a, b) => a - b)).toEqual([1, 3]);
+        expect(
+          Arr.sort(
+            gone.map((r) => r.id),
+            Order.Number,
+          ),
+        ).toEqual([1, 3]);
         yield* db.deleteFrom(posts).all();
         expect(yield* db.select({ n: count() }).from(posts).one()).toEqual({ n: 0 });
       }),

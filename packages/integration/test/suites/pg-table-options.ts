@@ -8,6 +8,8 @@ import { describe, expect } from "vite-plus/test";
 import { Constraint, Database } from "@thomasfosterau/effect-orm";
 import { Column, Table } from "@thomasfosterau/effect-orm-pg";
 import { type Harness, rawQuery, setup, test } from "../harness.ts";
+import * as Arr from "effect/Array";
+import * as Order from "effect/Order";
 
 export const postgresTableOptions = (h: Harness) => {
   describe("postgres table options", () => {
@@ -28,13 +30,13 @@ export const postgresTableOptions = (h: Harness) => {
         const db = yield* setup(h, Database.make("pgcache", { cache: v1 }));
         yield* db.insert(v1).values({ key: "a", value: "1" });
         const state = () =>
-          rawQuery<{ relpersistence: string; reloptions: Option.Option<ReadonlyArray<string>> }>(
+          rawQuery<{ relpersistence: string; reloptions: ReadonlyArray<string> | null }>(
             `SELECT relpersistence, reloptions FROM pg_class
              WHERE oid = to_regclass('cache')`,
           ).pipe(
             Effect.map((rows) => ({
               relpersistence: rows[0]?.relpersistence,
-              reloptions: [...(rows[0]?.reloptions ?? [])].sort(),
+              reloptions: Arr.sort(rows[0]?.reloptions ?? [], Order.String),
             })),
           );
         expect(yield* state()).toEqual({

@@ -14,6 +14,7 @@ import type { EnumDefinition } from "./Type.ts";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
+import * as Order from "effect/Order";
 
 /** One drizzle-kit entity: a table, column, index, constraint, enum, view... */
 export interface Row {
@@ -157,7 +158,10 @@ class Entities {
  * parent, two unmerged heads, or two migrations that collide.
  */
 export const reconstruct = (files: ReadonlyArray<SnapshotFile>): State => {
-  const sorted = [...files].sort((a, b) => (a.folder < b.folder ? -1 : 1));
+  const sorted = Arr.sort(
+    files,
+    Order.mapInput(Order.String, (f: (typeof files)[number]) => f.folder),
+  );
   const custom: Array<CustomMigration> = [];
   const kept: Array<SnapshotFile> = [];
   for (const file of sorted) {
@@ -212,7 +216,7 @@ export const reconstruct = (files: ReadonlyArray<SnapshotFile>): State => {
     s = lookup(first, s.folder);
   }
   const state = new Entities(s.ddl);
-  for (const step of chain.reverse()) {
+  for (const step of Arr.reverse(chain)) {
     if (step.prevIds.length > 1) {
       // A merge: replay the other parents' own migrations, oldest folder first.
       const [first, ...others] = step.prevIds;
@@ -516,9 +520,10 @@ const declaredIndexKey = (sql: string): string => {
 const withFact = (w: Readonly<Record<string, string | number | boolean>> | undefined) =>
   w === undefined
     ? ""
-    : R.toEntries(w)
-        .map(([k, v]) => `${k}=${String(v)}`)
-        .sort()
+    : Arr.sort(
+        R.toEntries(w).map(([k, v]) => `${k}=${String(v)}`),
+        Order.String,
+      )
         .join(",")
         .toLowerCase();
 
@@ -759,7 +764,7 @@ const stateFacts = (state: State, unchecked: Array<string>): Facts => {
         P.isString(i.method) ? i.method : "btree",
         keys,
         P.isString(i.where) ? i.where : undefined,
-        storage.split(",").filter(Boolean).sort().join(","),
+        Arr.sort(storage.split(",").filter(Boolean), Order.String).join(","),
       ),
     );
   }

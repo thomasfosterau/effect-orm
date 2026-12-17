@@ -264,8 +264,7 @@ export const render = (
   }
 
   const statements: Array<string> = [];
-  for (const o of [...from.objects].reverse())
-    if (dropFirst.has(key(o))) statements.push(...drop(o));
+  for (const o of Arr.reverse(from.objects)) if (dropFirst.has(key(o))) statements.push(...drop(o));
   const created = new Set(changes.flatMap((c) => (c._tag === "Create" ? [key(c.object)] : [])));
   for (const o of to.objects) {
     const k = key(o);

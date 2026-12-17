@@ -28,6 +28,7 @@ import * as Layer from "effect/Layer";
 import * as Statement from "effect/sql/Statement";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
+import * as Order from "effect/Order";
 
 export type Tags = Readonly<Record<string, string>>;
 
@@ -61,7 +62,7 @@ const validate = (tags: Tags): void => {
  * URL-encoded, values in single quotes. Empty for no tags.
  */
 export const comment = (tags: Tags): string => {
-  const keys = R.keys(tags).sort();
+  const keys = Arr.sort(R.keys(tags), Order.String);
   if (Arr.isReadonlyArrayEmpty(keys)) return "";
   const pairs = keys.map((k) => `${encodeURIComponent(k)}='${encodeURIComponent(tags[k]!)}'`);
   return `/*${pairs.join(",")}*/`;

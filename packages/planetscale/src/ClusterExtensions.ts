@@ -24,6 +24,7 @@ import { type Database, Dialect, Snapshot } from "@thomasfosterau/effect-orm";
 import * as Api from "./Api.ts";
 import type { BranchRef } from "./Credentials.ts";
 import * as Arr from "effect/Array";
+import * as Order from "effect/Order";
 
 // ---------------------------------------------------------------------------
 // Catalog
@@ -149,7 +150,10 @@ export const isOffered = (name: string): name is Name => Object.hasOwn(catalog, 
 
 /** Of `names`, those PlanetScale must enable on the cluster first. */
 export const needingCluster = (names: Iterable<string>): ReadonlyArray<string> =>
-  [...new Set(names)].filter((n) => isOffered(n) && catalog[n].clusterEnable).sort();
+  Arr.sort(
+    [...new Set(names)].filter((n) => isOffered(n) && catalog[n].clusterEnable),
+    Order.String,
+  );
 
 /** The extensions a declaration creates, by name. */
 export const declared = (database: Database.AnyDatabase): ReadonlyArray<string> =>
@@ -301,7 +305,7 @@ export const enable = (ref: BranchRef, names: ReadonlyArray<string>, options: En
       yield* api.request("PATCH", p, {
         body: {
           // The list replaces the cluster's: keep what is enabled.
-          extensions: [...new Set([...enabled, ...names])].sort(),
+          extensions: Arr.sort(new Set([...enabled, ...names]), Order.String),
           ...(options.parameters !== undefined ? { parameters: options.parameters } : {}),
         },
       }),

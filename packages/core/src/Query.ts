@@ -105,6 +105,7 @@ import * as Table from "./Table.ts";
 import { definedKeys } from "./internal/defined.ts";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
+import * as Order from "effect/Order";
 
 type Simplify<A> = { [K in keyof A]: A[K] } & {};
 
@@ -353,7 +354,7 @@ const planSelection = (
 ): Plan => {
   if (aliasFor !== undefined) return buildPlan(selection, nullable, aliasFor);
   const node = planNode(selection);
-  const key = nullable.size === 0 ? "" : [...nullable].sort().join("\0");
+  const key = nullable.size === 0 ? "" : Arr.sort(nullable, Order.String).join("\0");
   let plan = node.plans?.get(key);
   if (plan === undefined) {
     plan = buildPlan(selection, nullable);

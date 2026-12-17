@@ -12,6 +12,7 @@ import { schemaRule } from "./Column.ts";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
 import { definedEntries } from "@thomasfosterau/effect-orm/internal/defined";
+import * as Order from "effect/Order";
 
 export * from "@thomasfosterau/effect-orm/Table";
 
@@ -224,9 +225,10 @@ export const storage = <T extends Table.AnyTable>(
   parameters: StorageParameters,
 ): Of<T> => {
   const set = R.fromEntries(
-    definedEntries(parameters)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([k, v]) => [k, String(v)]),
+    Arr.sort(
+      definedEntries(parameters),
+      Order.mapInput(Order.String, ([k]: readonly [string, unknown]) => k),
+    ).map(([k, v]) => [k, String(v)]),
   );
   return withOption(table, "storage", Arr.isReadonlyArrayNonEmpty(R.keys(set)) ? set : undefined);
 };
