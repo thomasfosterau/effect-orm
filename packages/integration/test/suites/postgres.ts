@@ -7,7 +7,10 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import * as Layer from "effect/Layer";
+import * as Reactivity from "effect/reactivity/Reactivity";
 import { Client, Database, eq, inArray, like, min, sql, Table } from "@thomasfosterau/effect-orm";
 import { Catalog, Column, Function, Migrator, Trigger, Type } from "@thomasfosterau/effect-orm-pg";
 import type { BugId } from "../bugs.ts";
@@ -15,8 +18,8 @@ import {
   type Env,
   failure,
   type Harness,
+  layer,
   rawQuery,
-  run,
   test as registerTest,
   TIMEOUT,
 } from "../harness.ts";
@@ -267,19 +270,20 @@ END`,
 
   if (h.name === "postgres") {
     describe("postgres server", () => {
-      it(
+      it.live(
         "concurrent migrators serialise on the advisory lock: one applies, the other has nothing to do",
         () =>
-          run(
-            h,
-            Effect.gen(function* () {
-              const plans = yield* Effect.all([Migrator.apply(app), Migrator.apply(app)], {
-                concurrency: 2,
-              });
-              const applied = plans.filter((p) => p.statements.length > 0);
-              expect(applied).toHaveLength(1);
-              expect(yield* Migrator.history(app)).toHaveLength(1);
-            }),
+          Effect.gen(function* () {
+            const plans = yield* Effect.all([Migrator.apply(app), Migrator.apply(app)], {
+              concurrency: 2,
+            });
+            const applied = plans.filter((p) => p.statements.length > 0);
+            expect(applied).toHaveLength(1);
+            expect(yield* Migrator.history(app)).toHaveLength(1);
+          }).pipe(
+            Effect.provideService(SqlClient.SafeIntegers, h.safeIntegers ?? false),
+            Effect.provide(Layer.fresh(layer(h))),
+            Effect.provide(Reactivity.layer),
           ),
         TIMEOUT,
       );

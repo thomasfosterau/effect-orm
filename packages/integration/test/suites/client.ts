@@ -34,16 +34,7 @@ export const client = (h: Harness) => {
     name: string,
     f: Effect.Effect<A, E, Scope.Scope | Reactivity.Reactivity>,
     bugs?: ReadonlyArray<BugId>,
-  ) =>
-    register(
-      h,
-      name,
-      () =>
-        Effect.runPromise(
-          Effect.scoped(f).pipe(Effect.provide(Reactivity.layer)) as Effect.Effect<A, unknown>,
-        ),
-      bugs,
-    );
+  ) => register(h, name, () => f.pipe(Effect.provide(Reactivity.layer)), bugs);
 
   /** A fresh database, migrated to `database`. */
   const open = (database: Database.AnyDatabase) =>

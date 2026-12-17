@@ -18,6 +18,7 @@ import { PgClient } from "@effect/sql-pg";
 import { PgliteClient } from "@effect/sql-pglite";
 import { PGlite } from "@electric-sql/pglite";
 import { SqliteClient } from "@effect/sql-sqlite-node";
+import { it } from "@effect/vitest";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -36,7 +37,6 @@ import {
 } from "@thomasfosterau/effect-orm";
 import type { AnyCodec, ColumnBuilder } from "@thomasfosterau/effect-orm/Column";
 import * as Pg from "@thomasfosterau/effect-orm-pg";
-import { it } from "vite-plus/test";
 import { affecting, type BugId } from "./bugs.ts";
 import * as Sqlite from "@thomasfosterau/effect-orm-sqlite";
 
@@ -217,28 +217,27 @@ export const harnesses: ReadonlyArray<Harness> = [sqlite, sqliteSafeIntegers, pg
 export const layer = (h: Harness): Layer.Layer<SqlClient.SqlClient, unknown> =>
   Layer.effect(SqlClient.SqlClient, h.connect).pipe(Layer.provide(Reactivity.layer));
 
-/** `effect` with `SqlClient.SafeIntegers` set as `h` asks. */
-const withSafeIntegers = <A, E, R>(h: Harness, effect: Effect.Effect<A, E, R>) =>
-  Effect.provideService(effect, SqlClient.SafeIntegers, h.safeIntegers ?? false);
+/** `effect` on a fresh database from `h`, with `SqlClient.SafeIntegers` set as `h` asks. */
+const onFreshDb = <A, E, R>(
+  h: Harness,
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, Exclude<R, Env>> =>
+  Effect.provideService(effect, SqlClient.SafeIntegers, h.safeIntegers ?? false).pipe(
+    Effect.provide(Layer.fresh(layer(h))),
+    Effect.provide(Reactivity.layer),
+  ) as Effect.Effect<A, E, Exclude<R, Env>>;
 
 /** Run `effect` against a fresh database from `h`. */
 export const run = <A, E>(h: Harness, effect: Effect.Effect<A, E, Env>): Promise<A> =>
-  Effect.runPromise(
-    withSafeIntegers(h, effect).pipe(
-      Effect.provide(Layer.fresh(layer(h))),
-      Effect.scoped,
-      Effect.provide(Reactivity.layer),
-    ) as Effect.Effect<A, unknown>,
-  );
+  Effect.runPromise(onFreshDb(h, effect).pipe(Effect.scoped) as Effect.Effect<A, unknown>);
 
 /** Like `run`, but returns the `Exit`. */
 export const runExit = <A, E>(h: Harness, effect: Effect.Effect<A, E, Env>) =>
   Effect.runPromise(
-    Effect.exit(withSafeIntegers(h, effect)).pipe(
-      Effect.provide(Layer.fresh(layer(h))),
-      Effect.scoped,
-      Effect.provide(Reactivity.layer),
-    ) as Effect.Effect<Exit.Exit<A, E>, unknown>,
+    Effect.exit(onFreshDb(h, effect)).pipe(Effect.scoped) as Effect.Effect<
+      Exit.Exit<A, E>,
+      unknown
+    >,
   );
 
 /** Migrate `database` on the current connection and return a client for it. */
@@ -265,21 +264,24 @@ export const rawQuery = <A extends object = Record<string, unknown>>(
 export const TIMEOUT = 60_000;
 
 /**
- * Register a test. When one of `bugs` affects `h`, it is an expected
- * failure, labelled with the bug ids (see bugs.ts).
+ * Register a test that runs `effect` on a fresh database from `h`, through
+ * `it.live` (the suites hold real connections and listeners, so they need
+ * live services, not `TestClock`). When one of `bugs` affects `h`, it is an
+ * expected failure, labelled with the bug ids (see bugs.ts).
  */
-export const register = (
+export const register = <A, E>(
   h: Harness,
   name: string,
-  body: () => Promise<unknown>,
+  effect: () => Effect.Effect<A, E, Env>,
   bugs?: ReadonlyArray<BugId>,
 ) => {
   const open = affecting(h, bugs);
-  if (open.length === 0) return it(name, body, TIMEOUT);
+  const body = () => onFreshDb(h, effect()) as Effect.Effect<A, E, Scope.Scope>;
+  if (open.length === 0) return it.live(name, body, TIMEOUT);
   // KNOWN_BUGS=show runs them as ordinary tests, to see how they fail.
   if (process.env.KNOWN_BUGS === "show")
-    return it(`${name} [known bug ${open.join(", ")}]`, body, TIMEOUT);
-  return it.fails(`${name} [known bug ${open.join(", ")}]`, body, TIMEOUT);
+    return it.live(`${name} [known bug ${open.join(", ")}]`, body, TIMEOUT);
+  return it.live.fails(`${name} [known bug ${open.join(", ")}]`, body, TIMEOUT);
 };
 
 /** Register a test that runs `effect` on a fresh database from `h`. */
@@ -288,4 +290,4 @@ export const test = <A, E>(
   name: string,
   effect: () => Effect.Effect<A, E, Env>,
   bugs?: ReadonlyArray<BugId>,
-) => register(h, name, () => run(h, effect()), bugs);
+) => register(h, name, effect, bugs);

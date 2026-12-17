@@ -47,6 +47,7 @@
     "@effect/sql-pg": "catalog:",
     "@effect/sql-pglite": "catalog:",
     "@effect/sql-sqlite-node": "catalog:",
+    "@effect/vitest": "catalog:",
     "alchemy": "catalog:",
     "effect": "catalog:"
   },

@@ -259,30 +259,28 @@ export const resolver = (h: Harness) => {
   });
 
   register(h, "resolver: reads go to the replica, except under Client.primary", () =>
-    Effect.runPromise(
-      Effect.gen(function* () {
-        // Two separate databases stand in for a primary and a lagging replica.
-        const primary = yield* open;
-        const replica = yield* open;
-        const db = yield* Client.make(
-          Client.connect(s.app, {
-            primary: Effect.succeed(primary),
-            replicas: [Effect.succeed(replica)],
-          }),
-        );
-        yield* db.insert(s.users).values({ name: "Ada", email: "a@x" });
-        const userById = Resolver.findById(db, s.users);
-        expect(Option.isNone(yield* userById.executeOption(1))).toBe(true);
-        // Batched together, but a primary read is not answered from the replica.
-        const [fromReplica, fromPrimary] = yield* Effect.all(
-          [userById.executeOption(1), Client.primary(userById.executeOption(1))],
-          unbounded,
-        );
-        expect(Option.isNone(fromReplica)).toBe(true);
-        expect(Option.map(fromPrimary, (u) => u.name)).toEqual(Option.some("Ada"));
-        const inTx = yield* db.transaction(userById.execute(1));
-        expect(inTx.name).toBe("Ada");
-      }).pipe(Effect.scoped, Effect.provide(Reactivity.layer)) as Effect.Effect<void, unknown>,
-    ),
+    Effect.gen(function* () {
+      // Two separate databases stand in for a primary and a lagging replica.
+      const primary = yield* open;
+      const replica = yield* open;
+      const db = yield* Client.make(
+        Client.connect(s.app, {
+          primary: Effect.succeed(primary),
+          replicas: [Effect.succeed(replica)],
+        }),
+      );
+      yield* db.insert(s.users).values({ name: "Ada", email: "a@x" });
+      const userById = Resolver.findById(db, s.users);
+      expect(Option.isNone(yield* userById.executeOption(1))).toBe(true);
+      // Batched together, but a primary read is not answered from the replica.
+      const [fromReplica, fromPrimary] = yield* Effect.all(
+        [userById.executeOption(1), Client.primary(userById.executeOption(1))],
+        unbounded,
+      );
+      expect(Option.isNone(fromReplica)).toBe(true);
+      expect(Option.map(fromPrimary, (u) => u.name)).toEqual(Option.some("Ada"));
+      const inTx = yield* db.transaction(userById.execute(1));
+      expect(inTx.name).toBe("Ada");
+    }).pipe(Effect.provide(Reactivity.layer)),
   );
 };
