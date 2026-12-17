@@ -1,31 +1,9 @@
-# Shared policy (one copy per thomasfosterau repository): first-party packages
-# daily, everything else weekly on Wednesday morning in Melbourne. Security
-# updates ignore the schedule and open as soon as an advisory lands, one PR
-# each.
+# Shared policy (one copy per thomasfosterau repository): weekly on Wednesday
+# morning in Melbourne. This repository pins no first-party package, so it has
+# no daily entry. Security updates ignore the schedule and open as soon as an
+# advisory lands, one PR each.
 version: 2
 updates:
-  # Dependabot allows one entry per ecosystem, directory and target branch;
-  # naming the branch lets this daily entry sit beside the weekly one.
-  - package-ecosystem: "npm"
-    directory: "/"
-    target-branch: "trunk"
-    schedule:
-      interval: "daily"
-      time: "06:00"
-      timezone: "Australia/Melbourne"
-    allow:
-      - dependency-name: "@thomasfosterau/*"
-    groups:
-      thomasfosterau:
-        patterns:
-          - "@thomasfosterau/*"
-    assignees:
-      - thomasfosterau
-    labels:
-      - "dependencies"
-    commit-message:
-      prefix: "chore"
-
   - package-ecosystem: "npm"
     directory: "/"
     schedule:
@@ -43,8 +21,6 @@ updates:
     cooldown:
       default-days: 1
     ignore:
-      # Updated daily by the entry above.
-      - dependency-name: "@thomasfosterau/*"
       # `@vitest/coverage-v8` must equal the Vitest that `vite-plus` bundles,
       # so it moves by hand with it.
       - dependency-name: "@vitest/*"

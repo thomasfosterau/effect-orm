@@ -17,6 +17,10 @@ The main branch is `trunk`. Branch off `trunk`, open a pull request into `trunk`
 
 | Command                                        | What it does                                                                        |
 | ---------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `vp run ci`                                    | Everything CI runs that needs no database server: `ci:check`, then `ci:test`        |
+| `vp run ci:check`                              | `vp check`, the build, the type budget and the audit, as CI's check job runs them   |
+| `vp run ci:test`                               | `vp test run --coverage`, as CI's SQLite and PGlite job runs it                     |
+| `vp run ci:postgres`                           | The real-server files, as CI's Postgres jobs run them; needs `POSTGRES_URL`         |
 | `vp check`                                     | Format and type-aware lint, with the type check (`lint.options.typeCheck`)          |
 | `vp test`                                      | Unit, SQLite and PGlite suites; the real-Postgres files skip without `POSTGRES_URL` |
 | `vp test --coverage`                           | The same, with coverage in `coverage/`                                              |
@@ -34,9 +38,9 @@ The main branch is `trunk`. Branch off `trunk`, open a pull request into `trunk`
 
 ## Before pushing
 
-Run `vp check`, `vp test`, `vp run build` and the type budget. Say in the PR body which gates couldn't run (the real-Postgres files need `POSTGRES_URL`).
+Run `vp run ci`, and with a Postgres server `POSTGRES_URL=postgres://… vp run ci:postgres`. Say in the PR body which gates couldn't run (the real-Postgres files need `POSTGRES_URL`; the audit needs the network).
 
-CI ([ci.yml](../.github/workflows/ci.yml)) runs the checks, build, type budget and audit; the suites with coverage; and the real-server files on Postgres 14, 17 and PostGIS. Workflows pin each action to a full commit SHA with its version in a comment (`uses: actions/checkout@<sha> # v7.0.1`); Dependabot updates both. `uvx zizmor --offline .github` audits the workflows.
+CI ([ci.yml](../.github/workflows/ci.yml)) runs `ci:check` and `ci:test` as two jobs, and `ci:postgres` on Postgres 14 and 17 (pgvector images) and on PostGIS 17, where `REQUIRE_POSTGIS=1` makes the PostGIS suite fail instead of skip. Each PGlite instance boots a WASM Postgres, so the suites are slow with every package in parallel; `vite.config.ts` gives tests 15 s for that. Workflows pin each action to a full commit SHA with its version in a comment (`uses: actions/checkout@<sha> # v7.0.1`); Dependabot updates both. `uvx zizmor --offline .github` audits the workflows.
 
 ## Changesets
 
@@ -44,7 +48,7 @@ Every change to a published package's behaviour, or to a doc comment that reache
 
 ## Dependencies
 
-Dependabot ([dependabot.yml](../.github/dependabot.yml)) opens `@thomasfosterau/*` updates daily and every other update weekly, on Wednesday morning Melbourne time: the named runtime sets (`effect`, `alchemy`) each in one PR, and every other development dependency in the single `toolchain` group. Security updates skip the schedule and open as soon as an advisory lands, one PR each. Vite+ selects Node.js from `.node-version` and pnpm from `packageManager`; pnpm's own switching is off (`runtimeOnFail` / `pmOnFail`).
+Dependabot ([dependabot.yml](../.github/dependabot.yml)) opens every update weekly, on Wednesday morning Melbourne time: the named runtime sets (`effect`, `alchemy`) each in one PR, and every other development dependency in the single `toolchain` group. Security updates skip the schedule and open as soon as an advisory lands, one PR each. Vite+ selects Node.js from `.node-version` and pnpm from `packageManager`; pnpm's own switching is off (`runtimeOnFail` / `pmOnFail`).
 
 Every external version lives in the `pnpm-workspace.yaml` catalog (`catalogMode: strict`); after editing it, run `vp install` and commit `pnpm-lock.yaml`. New releases wait a day before they install (`minimumReleaseAge`), matching Dependabot's cooldown. Moves Dependabot can't make go in a PR from a new branch started from its PR's head (never push to a `dependabot/*` branch, which stops it rebasing):
 

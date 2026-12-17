@@ -18,6 +18,36 @@ export default defineConfig({
       },
     ],
   },
+  run: {
+    tasks: {
+      // Everything CI runs that needs no database server, in CI's order,
+      // stopping at the first failure. The CI jobs run its two halves.
+      ci: {
+        command: ["vp run ci:check", "vp run ci:test"],
+        cache: false,
+      },
+      "ci:check": {
+        command: [
+          "vp check",
+          "vp run build",
+          // A 200-table, 150-view schema must stay within budget.json.
+          "node packages/integration/bench/types/run.ts",
+          "vp pm audit --level high",
+        ],
+        cache: false,
+      },
+      "ci:test": {
+        command: "vp test run --coverage",
+        cache: false,
+      },
+      // The files that talk to a real server; needs POSTGRES_URL.
+      "ci:postgres": {
+        command:
+          "vp test run packages/integration/test/postgres.test.ts packages/planetscale/test/roles-postgres.test.ts",
+        cache: false,
+      },
+    },
+  },
   test: {
     include: ["packages/*/test/**/*.test.ts"],
     // Each PGlite instance boots a WASM Postgres; with every package's files
