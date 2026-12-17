@@ -1,5 +1,5 @@
 {
-  "eslint(no-shadow)": 102,
+  "eslint(no-shadow)": 101,
   "typescript(no-explicit-any)": 598,
   "typescript(no-unnecessary-type-assertion)": 79,
   "typescript(no-unnecessary-type-parameters)": 11,
