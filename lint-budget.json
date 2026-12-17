@@ -1,7 +1,7 @@
 {
   "eslint(no-shadow)": 102,
   "typescript(no-explicit-any)": 598,
-  "typescript(no-unnecessary-type-assertion)": 80,
+  "typescript(no-unnecessary-type-assertion)": 79,
   "typescript(no-unnecessary-type-parameters)": 11,
   "typescript(no-unsafe-argument)": 69,
   "typescript(no-unsafe-assignment)": 89,
