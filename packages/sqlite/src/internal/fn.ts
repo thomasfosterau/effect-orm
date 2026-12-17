@@ -49,7 +49,7 @@ export const list = (args: ReadonlyArray<Arg | Node>): Node => {
   args.forEach((a, i) => {
     if (i) parts.push(", ");
     const isNode = !isExpr(a) && typeof a === "object" && a !== null && "_tag" in a;
-    parts.push(isNode ? (a as Node) : node(a as Arg));
+    parts.push(isNode ? a : node(a as Arg));
   });
   return raw(...parts);
 };

@@ -99,7 +99,7 @@ export const Int8: Schema.Codec<ReadonlyArray<number>, Uint8Array> = Schema.Uint
 ) as never;
 
 /** A bit vector: its bytes, 8 dimensions to a byte. */
-export const Bit: Schema.Codec<Uint8Array, Uint8Array> = Schema.Uint8Array as never;
+export const Bit: Schema.Codec<Uint8Array, Uint8Array> = Schema.Uint8Array;
 
 /** The `vec0` column type of each vector codec made by this module. */
 const vecTypes = new WeakMap<AnyCodec, string>();
@@ -126,8 +126,7 @@ export type Operand<L extends string = string> =
   | Expr<OrNullable<ReadonlyArray<number> | Uint8Array>, L>
   | ReadonlyArray<number>;
 
-const operand = (v: Operand): Node =>
-  isExpr(v) ? v.node : param(v, Float32 as unknown as AnyCodec);
+const operand = (v: Operand): Node => (isExpr(v) ? v.node : param(v, Float32));
 
 // ---------------------------------------------------------------------------
 // vec0 tables

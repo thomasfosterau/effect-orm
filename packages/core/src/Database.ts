@@ -333,7 +333,7 @@ export const add = <
     if (objects.name !== previous.name) {
       throw new Error(`Database.add: "${objects.name}" is not a version of "${previous.name}"`);
     }
-    objects = objects.objects as O2 & Covered<O2>;
+    objects = objects.objects;
   }
   const after = fromRecord<Name, O2>(previous.name, objects);
   const before = withSteps(previous.name, previous.objects, previous.tables, []);
@@ -371,9 +371,7 @@ export const table = <D extends AnyDatabase>(
   const tables = database.tables as Record<string, Table.AnyTable>;
   const byKey = Object.hasOwn(tables, name) ? tables[name] : undefined;
   return Option.fromUndefinedOr(
-    (byKey ?? Object.values(tables).find((t) => Table.meta(t).sqlName === name)) as
-      | AnyTableOf<D>
-      | undefined,
+    byKey ?? Object.values(tables).find((t) => Table.meta(t).sqlName === name),
   );
 };
 

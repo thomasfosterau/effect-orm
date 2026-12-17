@@ -177,7 +177,7 @@ export const pathQuery = <J extends Json.JsonInput<"jsonb">, S extends AnyCodec>
   Json.make(
     pathCall("jsonb_path_query_array", json.node, path, vars),
     "jsonb",
-    Schema.Array(schema) as unknown as AnyCodec,
+    Schema.Array(schema),
     Json.info(json).nullable,
   );
 

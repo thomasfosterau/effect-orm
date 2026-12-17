@@ -86,7 +86,7 @@ export const withComment = <O extends SchemaObject>(object: O, text: string | un
   if (typeof object === "function") {
     const f = object as unknown as (...args: Array<unknown>) => unknown;
     const copy = (...args: Array<unknown>) => f(...args);
-    return Object.assign(copy, object, { [TypeId]: definition }) as unknown as O;
+    return Object.assign(copy, object, { [TypeId]: definition });
   }
   return { ...object, [TypeId]: definition };
 };

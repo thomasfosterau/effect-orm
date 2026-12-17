@@ -682,12 +682,12 @@ export const schemaIds = (ast: SchemaAST.AST): ReadonlyArray<string> => {
 
 /** `storage`, decoding on to `field` (whose encoded side is `storage`'s decoded side). */
 export const composeStorage = (storage: AnyCodec, field: AnyCodec): AnyCodec =>
-  storage.pipe(Schema.decodeTo(field as Schema.Codec<unknown, unknown>)) as unknown as AnyCodec;
+  storage.pipe(Schema.decodeTo(field as Schema.Codec<unknown, unknown>));
 
 const literalKind = (ast: SchemaAST.AST): "string" | "number" | "boolean" | undefined => {
   const literals = ast._tag === "Literal" ? [ast] : ast._tag === "Union" ? ast.types : [];
   if (literals.length === 0 || !literals.every((t) => t._tag === "Literal")) return undefined;
-  const kinds = new Set(literals.map((t) => typeof (t as SchemaAST.Literal).literal));
+  const kinds = new Set(literals.map((t) => typeof t.literal));
   if (kinds.size !== 1) return undefined;
   const [kind] = kinds;
   return kind === "string" || kind === "number" || kind === "boolean" ? kind : undefined;

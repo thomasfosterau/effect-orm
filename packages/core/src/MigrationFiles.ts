@@ -237,7 +237,7 @@ export const readSnapshots = Effect.fn("effect-orm.readSnapshots")(function* (ou
       json,
     });
   }
-  return stored as ReadonlyArray<StoredSnapshot>;
+  return stored;
 });
 
 const decodeStored = (stored: StoredSnapshot) =>
@@ -266,7 +266,7 @@ export const readLatestSnapshot = Effect.fn("effect-orm.readLatestSnapshot")(fun
 export const pending = Effect.fn("effect-orm.pending")(function* (options: GenerateOptions) {
   const { snapshot: from } = yield* readLatestSnapshot(options.out);
   const changes = Snapshot.diff(from, options.snapshot);
-  if (changes.length === 0) return { changes, statements: [], destructive: false } as Pending;
+  if (changes.length === 0) return { changes, statements: [], destructive: false };
   const { statements } = yield* Effect.try({
     try: () => Migration.render(options.dialect.renderer, from, options.snapshot, changes),
     catch: (e) =>
@@ -278,7 +278,7 @@ export const pending = Effect.fn("effect-orm.pending")(function* (options: Gener
     changes,
     statements,
     destructive: changes.some(Snapshot.isDestructive),
-  } as Pending;
+  };
 });
 
 const pad = (n: number, width = 2) => String(n).padStart(width, "0");
@@ -354,7 +354,7 @@ export const generate = Effect.fn("effect-orm.generate")(function* (options: Gen
     migrations: yield* listMigrations(options.out),
     written,
     snapshotHash: sha256(snapshotJson(options.snapshot)),
-  } as Generated;
+  };
 });
 
 /** Version steps run only through a migrator: a migration folder holds SQL. */
@@ -468,7 +468,7 @@ export const needsBaseline = Effect.fn("effect-orm.needsBaseline")(function* (ou
 export const baseline = Effect.fn("effect-orm.baseline")(function* (options: BaselineOptions) {
   const stored = yield* readSnapshots(options.out);
   if (stored.at(-1)?.writer !== "drizzle-kit") {
-    return { written: undefined, comparison: undefined } as Baselined;
+    return { written: undefined, comparison: undefined };
   }
   const read = options.dialect.drizzleKit;
   if (!read) {
@@ -501,7 +501,7 @@ export const baseline = Effect.fn("effect-orm.baseline")(function* (options: Bas
     `-- effect-orm baseline: the declaration of "${options.database}" takes over from drizzle-kit\n-- after snapshot ${id}. Nothing to run.\n`,
     options.snapshot,
   );
-  return { written, comparison } as Baselined;
+  return { written, comparison };
 });
 
 // ---------------------------------------------------------------------------

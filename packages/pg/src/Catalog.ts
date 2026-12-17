@@ -259,7 +259,7 @@ export const read = Effect.gen(function* () {
     ...extensions.map((e) => ({ entityType: "extensions", ...e })),
     ...schemas.map((n) => ({ entityType: "schemas", name: n.name })),
   ];
-  return { id: "live", rows, extensions: true } as DrizzleKit.State;
+  return { id: "live", rows, extensions: true };
 }).pipe(Effect.withSpan("effect-orm.catalog.read"));
 
 const parseArray = (text: string): Array<unknown> => {
@@ -280,9 +280,7 @@ const parseArray = (text: string): Array<unknown> => {
 export const verify = (declared: Database.AnyDatabase | Snapshot.Snapshot) =>
   Effect.map(read, (state) =>
     DrizzleKit.compare(
-      "version" in declared
-        ? (declared as Snapshot.Snapshot)
-        : Snapshot.fromDatabase(declared as Database.AnyDatabase, Dialect.postgres),
+      "version" in declared ? declared : Snapshot.fromDatabase(declared, Dialect.postgres),
       state,
     ),
   ).pipe(Effect.withSpan("effect-orm.verify"));

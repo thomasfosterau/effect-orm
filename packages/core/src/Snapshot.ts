@@ -87,7 +87,7 @@ export const sequenceOptions = (o: SequenceOptions): SequenceOptionsSnapshot => 
     if (v !== undefined) out[k] = String(v);
   }
   if (o.cycle !== undefined) out.cycle = o.cycle;
-  return out as SequenceOptionsSnapshot;
+  return out;
 };
 
 export interface TableDefinition {

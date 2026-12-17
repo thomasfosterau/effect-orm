@@ -129,10 +129,10 @@ const order = (o: Order): string =>
 export const leading: {
   (...tables: ReadonlyArray<TableRef>): Hint;
   (tree: readonly [Order, Order]): Hint;
-} = ((...args: ReadonlyArray<Order>) =>
+} = (...args: ReadonlyArray<Order>) =>
   args.length === 1 && Array.isArray(args[0])
     ? hint(`Leading(${order(args[0] as readonly [Order, Order])})`)
-    : hint(`Leading(${args.map((t) => tableName(t as TableRef)).join(" ")})`)) as any;
+    : hint(`Leading(${args.map((t) => tableName(t as TableRef)).join(" ")})`);
 
 /**
  * `Rows(a b #n)`: correct the planner's row estimate for the join of these

@@ -235,7 +235,7 @@ const joinCondition = (
     ? { on: undefined, using: condition.keys }
     : "_tag" in condition && condition._tag === "NaturalJoin"
       ? { on: undefined, natural: true }
-      : { on: (condition as AnyExpr).node };
+      : { on: condition.node };
 
 /** The SQL names of join `i`'s USING columns, checked against the tables before it. */
 const usingNames = (s: SelectState, i: number): ReadonlyArray<string> => {
@@ -1199,7 +1199,7 @@ export class SelectQuery<
   correlate<const Ts extends ReadonlyArray<Table.AnyTable>>(
     ..._tables: Ts
   ): SelectQuery<Sel, TM, Nullable, Joined, DB, Outer | Table.Name<Ts[number]>> {
-    return this as any;
+    return this;
   }
 
   where(
@@ -1755,7 +1755,7 @@ const streamPages = (
     const first = state.after === undefined;
     const pageState: SelectState = {
       ...s,
-      where: first ? s.where : [...s.where, seekPredicate(keys, state.after!)],
+      where: first ? s.where : [...s.where, seekPredicate(keys, state.after)],
       orderBy,
       limit,
       offset: first ? s.offset : undefined,
@@ -1874,7 +1874,7 @@ const planOrdered = (s: SelectState, keys: ReadonlyArray<string>): Plan => {
 const operandOf = (q: AnySetOperand): Operand =>
   q instanceof CompoundQuery
     ? { _tag: "Compound", state: q["state"] }
-    : { _tag: "Select", state: (q as SelectQuery<any, any, any, any, any, any>)["state"] };
+    : { _tag: "Select", state: q["state"] };
 
 const operandKeys = (o: Operand): ReadonlyArray<string> =>
   o._tag === "Compound" ? o.state.keys : Object.keys(o.state.selection ?? {});
@@ -2526,8 +2526,7 @@ const insertInto = (c: Compiler, s: InsertState) =>
  */
 const insertSelection = (s: SelectState): Record<string, AnyExpr> => {
   const selection: Selection =
-    s.selection ??
-    (s.joins.length === 0 ? (Table.meta(s.from).columns as unknown as Selection) : {});
+    s.selection ?? (s.joins.length === 0 ? Table.meta(s.from).columns : {});
   if (Object.keys(selection).length === 0 || !isFlatSelection(selection))
     throw new Error("insert(...).select(query) needs a flat selection: select({ a: t.a, ... })");
   return Object.fromEntries(
@@ -3593,13 +3592,13 @@ export const countOf = <T extends Table.AnyTable, L extends string = never>(
 ): Expr<number, Exclude<L, Table.Name<T>>> => {
   const q = unbound.select({ n: count() }).from(table as any);
   const query = where === undefined ? q : (q.where as any)(where);
-  return makeExpr(scalar(query as any).node, SqlNumber);
+  return makeExpr(scalar(query).node, SqlNumber);
 };
 
 export const unbound: UnboundBuilders = {
   select: (selection) => new SelectBuilder(unboundRoute, selection, false),
   selectDistinct: (selection) => new SelectBuilder(unboundRoute, selection, true),
-  insert: (table) => new InsertBuilder(unboundConnection, table) as any,
+  insert: (table) => new InsertBuilder(unboundConnection, table),
   update: (table) => new UpdateBuilder(unboundConnection, table),
   deleteFrom: (table) => new DeleteBuilder(unboundConnection, table),
 };

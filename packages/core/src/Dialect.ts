@@ -157,11 +157,7 @@ export const sqlite: Dialect = {
 };
 
 const pgElementText = (v: unknown): string =>
-  v instanceof Date
-    ? v.toISOString()
-    : typeof v === "object"
-      ? JSON.stringify(v)
-      : String(v as string | number | bigint | boolean);
+  v instanceof Date ? v.toISOString() : typeof v === "object" ? JSON.stringify(v) : String(v);
 
 /** A Postgres array value in its text form: `{"a","b"}`, nested for more dimensions. */
 const pgArrayText = (values: ReadonlyArray<unknown>): string =>

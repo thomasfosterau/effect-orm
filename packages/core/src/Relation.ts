@@ -422,9 +422,7 @@ const loadOne = (
       parents,
       (row) => {
         const key = keyOf(row);
-        return key === undefined
-          ? Effect.succeed([])
-          : (lookup.execute(key as never) as Effect.Effect<ReadonlyArray<unknown>, QueryError>);
+        return key === undefined ? Effect.succeed([]) : lookup.execute(key);
       },
       unbounded,
     );
@@ -494,9 +492,7 @@ const loadThrough = (
       parents,
       (row) => {
         const key = keyValue(row[relation.sourceKey.key]);
-        return key === undefined
-          ? Effect.succeed([] as ReadonlyArray<Row>)
-          : (links.execute(key as never) as Effect.Effect<ReadonlyArray<Row>, QueryError>);
+        return key === undefined ? Effect.succeed([] as ReadonlyArray<Row>) : links.execute(key);
       },
       unbounded,
     );
@@ -518,7 +514,7 @@ const loadThrough = (
     // Keys that need more than one statement (see `keyPredicates`) keep the
     // relation's order within each statement only.
     const rows = Arr.flatten(
-      (yield* Effect.forEach(
+      yield* Effect.forEach(
         keyPredicates(
           relation.targetKey as AnyExpr,
           keys,
@@ -526,7 +522,7 @@ const loadThrough = (
             where(inArray(relation.targetKey as any, [keys[0]] as any)).toSQL().params.length - 1,
         ),
         (predicate) => where(predicate).asEffect(),
-      )) as ReadonlyArray<ReadonlyArray<Row>>,
+      ),
     );
     const rank = new Map<unknown, number>();
     rows.forEach((r, i) => rank.set(r[relation.targetKey.key], i));
@@ -705,7 +701,7 @@ const jsonOf = (relation: AnyRelation, outer: string, depth: number): AnyExpr =>
   const node = scalar(query).node;
   const document = object.json.schema;
   return relation.cardinality === "many"
-    ? Json.make(node, "jsonb", Schema.Array(document) as unknown as AnyCodec, false, false)
+    ? Json.make(node, "jsonb", Schema.Array(document), false, false)
     : Json.make(node, "jsonb", document, relation.cardinality === "optional", false);
 };
 

@@ -874,7 +874,7 @@ export const tableSample = <T extends Table.AnyTable>(
   return {
     ...table,
     [Table.TableTypeId]: { ...m, source: variant({ postgres: node }) },
-  } as T;
+  };
 };
 
 // ---------------------------------------------------------------------------

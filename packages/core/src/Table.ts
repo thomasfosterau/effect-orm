@@ -743,7 +743,7 @@ export const requires = <T extends AnyTable, const P extends ReadonlyArray<objec
   return {
     ...table,
     [TableTypeId]: { ...m, dependsOn: [...(m.dependsOn ?? []), ...objects] },
-  } as any;
+  };
 };
 
 /**
@@ -1071,7 +1071,7 @@ export const getConfig = <T extends AnyTable>(table: T): TableConfig<T> => {
           {
             name: options?.name,
             columns: [c],
-            foreignColumns: [c.config.references() as KeyColumn],
+            foreignColumns: [c.config.references()],
             onDelete: options?.onDelete,
             onUpdate: options?.onUpdate,
           },
@@ -1100,7 +1100,7 @@ export const getConfig = <T extends AnyTable>(table: T): TableConfig<T> => {
  * only knows names at run time. See `Database.table`.
  */
 export const column = <T extends AnyTable>(table: T, name: string): Option.Option<AnyColumn> => {
-  const columns = meta(table).columns as Record<string, AnyColumn>;
+  const columns = meta(table).columns;
   const byKey = Object.hasOwn(columns, name) ? columns[name] : undefined;
   return Option.fromUndefinedOr(byKey ?? Object.values(columns).find((c) => c.name === name));
 };

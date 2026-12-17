@@ -58,7 +58,7 @@ export interface Composite<F extends Fields> extends SchemaObject.SchemaObject {
 }
 
 const invalid = (message: string, actual: unknown) =>
-  new SchemaIssue.InvalidValue({ message } as never, actual as never);
+  new SchemaIssue.InvalidValue({ message }, actual);
 
 /** Split a row's text form into its fields' texts (`undefined` for NULL). */
 export const parseRow = (text: string): ReadonlyArray<string | undefined> | undefined => {
@@ -223,7 +223,7 @@ export const value = <F extends Fields>(
       Expr.param(v, type.codec as unknown as AnyCodec),
       ` AS ${Dialect.quoteQualified(Dialect.postgres, type.namespace, type.name)})`,
     ),
-    type.codec as unknown as AnyCodec,
+    type.codec,
   );
 
 const q = Dialect.postgres.quote;

@@ -239,7 +239,7 @@ export const foreignKey = <const C extends Columns>(options: {
   makeForeignKey({
     name: options.name,
     columns: options.columns,
-    foreignColumns: options.foreignColumns as unknown as ReadonlyArray<KeyColumn>,
+    foreignColumns: options.foreignColumns,
     onDelete: options.onDelete,
     onUpdate: options.onUpdate,
   });

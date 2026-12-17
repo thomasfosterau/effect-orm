@@ -210,7 +210,7 @@ export const match = <
   query: Q,
 ): Predicate<(T extends Table.AnyTable ? NameOf<T> : TablesOf<T>) | TablesOf<Q> | SqliteOnly> =>
   makeExpr(
-    raw(isExpr(target) ? target.node : self(target as Table.AnyTable), " MATCH ", queryNode(query)),
+    raw(isExpr(target) ? target.node : self(target), " MATCH ", queryNode(query)),
     SqlBoolean,
   );
 

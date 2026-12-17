@@ -98,7 +98,7 @@ export const partitionBy = <T extends Table.AnyTable>(
   return {
     ...table,
     [Table.TableTypeId]: { ...m, options: { ...m.options, partitionBy: partition } },
-  } as T;
+  };
 };
 
 /** How a table is partitioned, or `undefined`. */
@@ -132,7 +132,7 @@ export const rowLevelSecurity = <T extends Table.AnyTable>(
   return {
     ...table,
     [Table.TableTypeId]: { ...m, options: { ...m.options, rowLevelSecurity: rls } },
-  } as T;
+  };
 };
 
 /**
@@ -268,7 +268,7 @@ export const inherits = <T extends Table.AnyTable, const P extends ReadonlyArray
     return m.namespace === undefined ? [m.sqlName] : [m.namespace, m.sqlName];
   });
   const t = withOption(table, "inherits", names.length > 0 ? names : undefined);
-  return Table.requires(t, ...parents) as unknown as Of<T>;
+  return Table.requires(t, ...parents);
 };
 
 /** The parents a table inherits from, each as `[namespace?, name]` (see `inherits`). */
@@ -359,7 +359,7 @@ export const partitionOf = <T extends Table.AnyTable, P extends Table.AnyTable>(
     parent: m.namespace === undefined ? [m.sqlName] : [m.namespace, m.sqlName],
     bound: boundSql(bound),
   };
-  return Table.requires(withOption(table, "partitionOf", value), parent) as unknown as Of<T>;
+  return Table.requires(withOption(table, "partitionOf", value), parent);
 };
 
 /** The partition a table is, or `undefined` (see `partitionOf`). */

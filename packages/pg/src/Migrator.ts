@@ -195,7 +195,7 @@ export const createTable = (table: Snapshot.TableSnapshot): string => {
   }
   const inherits = o.inherits?.length ? ` INHERITS (${o.inherits.map(qualified).join(", ")})` : "";
   const storage = o.storage && Object.keys(o.storage).length > 0;
-  const tail = `${partitionClause(table)}${storage ? ` WITH (${storageList(o.storage!)})` : ""}${
+  const tail = `${partitionClause(table)}${storage ? ` WITH (${storageList(o.storage)})` : ""}${
     o.tablespace ? ` TABLESPACE ${q(o.tablespace)}` : ""
   }`;
   if (o.partitionOf) {

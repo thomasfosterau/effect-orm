@@ -109,7 +109,7 @@ export const reindex = (
   return run(
     `REINDEX${optionList(flags([["VERBOSE", options.verbose]]))} ${isTable ? "TABLE" : "INDEX"}${
       options.concurrently ? " CONCURRENTLY" : ""
-    } ${isTable ? tableName(target) : objectName(target as AnyIndex)}`,
+    } ${isTable ? tableName(target) : objectName(target)}`,
   );
 };
 

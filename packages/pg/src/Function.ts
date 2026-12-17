@@ -471,7 +471,7 @@ export const table = <const A extends Args = {}, const R extends TableReturns = 
   const extra: Array<object> = [];
   if (Table.isTable(returns)) {
     const m = Table.meta(returns);
-    for (const [k, c] of Object.entries(m.columns)) fields[k] = (c as Table.AnyColumn).schema;
+    for (const [k, c] of Object.entries(m.columns)) fields[k] = c.schema;
     returnsSql = (dialect) => `SETOF ${Dialect.quoteQualified(dialect, m.namespace, m.sqlName)}`;
     extra.push(returns);
   } else {
@@ -613,8 +613,10 @@ export interface Writable<T> {
 /** An assignable reference, such as a PL/pgSQL variable or a field of `NEW`. */
 export interface Var<in out T> extends Expr.Expr<T>, Writable<T> {}
 
-export const makeVar = <T>(node: Expr.Node, schema: AnyCodec): Var<T> =>
-  ({ ...Expr.make<T>(node, schema), [VarTypeId]: { In: () => undefined } }) as Var<T>;
+export const makeVar = <T>(node: Expr.Node, schema: AnyCodec): Var<T> => ({
+  ...Expr.make<T>(node, schema),
+  [VarTypeId]: { In: () => undefined },
+});
 
 export const isVar = (u: unknown): u is Var<unknown> => Expr.isExpr(u) && VarTypeId in u;
 

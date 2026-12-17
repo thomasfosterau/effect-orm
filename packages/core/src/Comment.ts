@@ -17,12 +17,12 @@ export const comment = <O extends Table.AnyTable | SchemaObject.SchemaObject>(
   text: string | undefined,
 ): O => {
   if (SchemaObject.isSchemaObject(object)) return SchemaObject.withComment(object, text) as O;
-  const m = Table.meta(object as Table.AnyTable);
-  return { ...object, [Table.TableTypeId]: { ...m, comment: text } } as O;
+  const m = Table.meta(object);
+  return { ...object, [Table.TableTypeId]: { ...m, comment: text } };
 };
 
 /** An object's comment, if it has one. */
 export const commentOf = (object: Table.AnyTable | SchemaObject.SchemaObject): string | undefined =>
   SchemaObject.isSchemaObject(object)
     ? SchemaObject.get(object).comment
-    : Table.meta(object as Table.AnyTable).comment;
+    : Table.meta(object).comment;

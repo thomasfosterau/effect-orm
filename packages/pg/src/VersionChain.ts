@@ -484,7 +484,7 @@ export const make = <S, T extends AnyTables, I>(config: {
     });
 
     const keyedAt = Effect.fnUntraced(function* (id: string, version: bigint) {
-      if (keyed === undefined) return {} as KeyedRows;
+      if (keyed === undefined) return {};
       const db = yield* client;
       const rows: ReadonlyArray<Row & { readonly __key: string }> = yield* db
         .select({

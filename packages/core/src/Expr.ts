@@ -407,11 +407,11 @@ export interface PostgresComparison {
 }
 
 /** Array operators (Postgres). `left @> right`: `left` has every element of `right`. */
-export const arrayContains = binary("@>") as PostgresComparison;
+export const arrayContains = binary("@>");
 /** `left <@ right`: every element of `left` is in `right`. */
-export const arrayContained = binary("<@") as PostgresComparison;
+export const arrayContained = binary("<@");
 /** `left && right`: the arrays share an element. */
-export const arrayOverlaps = binary("&&") as PostgresComparison;
+export const arrayOverlaps = binary("&&");
 export const ne = binary("<>");
 export const gt = binary(">");
 export const gte = binary(">=");
@@ -953,11 +953,10 @@ export const caseOf = <S, L extends string>(
       : never,
     L | ValueTables<V>
   >;
-} =>
-  ({
-    when: (value: unknown, then: unknown) =>
-      caseExpr({ subject, branches: [{ when: value, result: then }] }),
-  }) as any;
+} => ({
+  when: (value: unknown, then: unknown) =>
+    caseExpr({ subject, branches: [{ when: value, result: then }] }),
+});
 
 /** A column type to `cast` to: a column builder of the database's dialect. */
 export interface CastTarget<out T> {

@@ -671,7 +671,7 @@ const stateFacts = (state: State, unchecked: Array<string>): Facts => {
   }
   for (const c of of("columns")) {
     const table = tableOf(c);
-    const type = `${c.typeSchema === null || c.typeSchema === undefined ? "" : `${qualified(c.typeSchema, "")}`}${String(c.type)}${"[]".repeat(Number(c.dimensions ?? 0))}`;
+    const type = `${c.typeSchema === null || c.typeSchema === undefined ? "" : qualified(c.typeSchema, "")}${String(c.type)}${"[]".repeat(Number(c.dimensions ?? 0))}`;
     const identity = !isRecord(c.identity)
       ? false
       : (c.identity as { type?: string }).type === "always"
