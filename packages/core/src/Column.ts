@@ -16,6 +16,7 @@
  * `custom(sqlType, codec)` takes any other.
  */
 import type * as DateTime from "effect/DateTime";
+import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 import * as SchemaTransformation from "effect/SchemaTransformation";
@@ -91,6 +92,8 @@ export interface ColumnConfig {
   readonly defaultSql: string | undefined;
   /** Application side default, evaluated for every inserted row. */
   readonly defaultFn: (() => unknown) | undefined;
+  /** Application side default as an effect, run for every inserted row when the insert runs. */
+  readonly defaultEffect?: Effect.Effect<unknown> | undefined;
   readonly references: (() => ColumnRef<unknown>) | undefined;
   readonly referenceOptions?: ReferenceOptions | undefined;
   /**
@@ -239,9 +242,26 @@ export class ColumnBuilder<
     });
   }
 
-  /** An application side default, evaluated per inserted row (like Drizzle's `$defaultFn`). */
+  /**
+   * An application side default, evaluated per inserted row when the insert
+   * runs (like Drizzle's `$defaultFn`).
+   */
   defaultFn(fn: () => S["Type"]): ColumnBuilder<S, NotNull, true, PrimaryKey, Generated, Ref> {
-    return this.with({ defaultFn: fn });
+    return this.with({ defaultFn: fn, defaultEffect: undefined });
+  }
+
+  /**
+   * An application side default as an effect, run per inserted row when the
+   * insert runs, in the fiber that runs it: it may be asynchronous and reads
+   * the caller's services (`Clock`, `Random`, ...). `toSQL()` previews and
+   * function bodies can't run it, and leave the column out.
+   *
+   *     createdAt: Column.timestamp().defaultEffect(DateTime.now)
+   */
+  defaultEffect(
+    effect: Effect.Effect<S["Type"]>,
+  ): ColumnBuilder<S, NotNull, true, PrimaryKey, Generated, Ref> {
+    return this.with({ defaultEffect: effect, defaultFn: undefined });
   }
 
   /**

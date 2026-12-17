@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Model from "effect/schema/Model";
 import * as SqlModel from "effect/sql/SqlModel";
+import * as TestClock from "effect/testing/TestClock";
 import { describe, expect } from "vite-plus/test";
 import { Client, Column, Database, eq, Relation, Table } from "@thomasfosterau/effect-orm";
 import * as Pg from "@thomasfosterau/effect-orm-pg";
@@ -155,6 +156,40 @@ export const fromSchema = (h: Harness) => {
         );
         expect(Table.getColumns(articles).createdAt.config.sqlType).toBe("text");
       }),
+    );
+
+    class Draft extends Model.Class<Draft>("Draft")({
+      id: Model.GeneratedByDb(Schema.Int),
+      title: Schema.String,
+      // An asynchronous constructor default: running it at compile time died.
+      label: Model.Field({
+        select: Schema.String,
+        insert: Schema.String.pipe(
+          Schema.withConstructorDefault(Effect.promise(() => Promise.resolve("later"))),
+        ),
+      }),
+      createdAt: Model.DateTimeInsert,
+    }) {}
+    const drafts = Table.fromModel("drafts", Draft, {
+      id: (c) => c.primaryKey().autoIncrement(),
+    });
+    const draftApp = Database.make("app", { drafts });
+
+    registerTest(h, "runs model defaults when the insert runs, with the caller's services", () =>
+      Effect.gen(function* () {
+        yield* h.migrator.apply(draftApp);
+        const db = yield* Client.make(draftApp);
+        const insert = db.insert(drafts).values({ title: "Hello" });
+        yield* TestClock.setTime(DateTime.toEpochMillis(at));
+        yield* insert;
+        yield* TestClock.adjust("1 hour");
+        yield* insert;
+        const rows = yield* db.select().from(drafts).orderBy(drafts.id);
+        expect(rows.map((r) => [r.label, DateTime.toEpochMillis(r.createdAt)])).toEqual([
+          ["later", DateTime.toEpochMillis(at)],
+          ["later", DateTime.toEpochMillis(at) + 3_600_000],
+        ]);
+      }).pipe(Effect.provide(TestClock.layer())),
     );
 
     // SqlModel decodes with the model's own schemas, so a driver's bigint
