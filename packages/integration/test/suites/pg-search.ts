@@ -169,7 +169,7 @@ export const postgresSearch = (h: Harness) => {
             })
             .from(items)
             .orderBy(Search.l2Distance(items.embedding, [1, 0]));
-          expect(near).toEqual([
+          expect(plain(near)).toEqual([
             { name: "east", l2: 0, cosine: expect.closeTo(1 - Math.SQRT1_2, 6), ip: -1 },
             {
               name: "north",
@@ -184,7 +184,7 @@ export const postgresSearch = (h: Harness) => {
             .from(items)
             .where(eq(items.name, "north"))
             .one();
-          expect(self.d).toBe(0);
+          expect(plain(self.d)).toBe(0);
         }),
       );
     }

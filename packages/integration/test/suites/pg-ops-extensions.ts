@@ -22,7 +22,7 @@ import {
   Table as PgTable,
   Wal2json,
 } from "@thomasfosterau/effect-orm-pg";
-import { type Harness, rawQuery, setup, test } from "../harness.ts";
+import { type Harness, plain, rawQuery, setup, test } from "../harness.ts";
 
 /** Whether `name` can be installed here; logs a warning when it can't. */
 const available = (name: string) =>
@@ -267,7 +267,7 @@ export const postgresOpsExtensions = (h: Harness) => {
             .limit(2),
           { efSearch: 10 },
         );
-        expect(nearest).toEqual([
+        expect(plain(nearest)).toEqual([
           { id: 1, half: [1, 0, 0], sparse: { dimensions: 5, values: { 1: 1, 5: 2 } } },
           {
             id: 3,
@@ -281,7 +281,7 @@ export const postgresOpsExtensions = (h: Harness) => {
           .from(items)
           .where(eq(items.id, 1))
           .one();
-        expect(sparse.d).toBe(2);
+        expect(plain(sparse.d)).toBe(2);
       }),
     );
   });
