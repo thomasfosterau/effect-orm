@@ -407,9 +407,9 @@ const databaseClient = (database: Database.AnyDatabase, conn: Connection): Datab
               "db.batch takes selects, inserts, updates, deletes and their returning(); not .first(), .one() or other effects",
             ),
           );
-        return executeBatch(
-          conn,
-          queries.map((q) => q[BatchStepId]()),
+        return Effect.flatMap(
+          Effect.forEach(queries, (q) => q[BatchStepId]()),
+          (steps) => executeBatch(conn, steps),
         );
       }),
   } as any as DatabaseClient<any>;

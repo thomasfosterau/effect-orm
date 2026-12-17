@@ -536,13 +536,20 @@ export class ReturningQuery<Row, D extends string = never> extends Effectable.Cl
     private readonly access: Access,
     /** The tables the statement touches, for `Embedded.sources`. */
     private readonly sources: ReadonlyArray<string> = [],
+    /**
+     * Run when the statement runs, before it is rendered: `renderWith` for
+     * the statement with its application-side defaults filled in.
+     */
+    private readonly prepare: Effect.Effect<
+      (plan: Plan) => (c: Compiler) => string
+    > = Effect.succeed(renderWith),
   ) {
     super();
   }
-  private compileWith_(plan: Plan) {
+  private compileWith_(plan: Plan, render = this.renderWith) {
     return (dialect: Dialect): Compiled => {
       const c = new Compiler(dialect);
-      return c.done(this.renderWith(plan)(c));
+      return c.done(render(plan)(c));
     };
   }
 
@@ -592,17 +599,19 @@ export class ReturningQuery<Row, D extends string = never> extends Effectable.Cl
   }
   asEffect(): Effect.Effect<ReadonlyArray<Row>, WriteError, never> {
     const plan = this.makePlan();
-    return Effect.tap(
-      executeDecoded(
-        this.conn,
-        this.target,
-        this.compileWith_(plan),
-        plan.prepare,
-        plan.schema,
-        this.access,
-      ).pipe(classify(this.conn.dialect, [this.table])),
-      (rows) =>
-        invalidate(this.conn, typeof this.keys === "function" ? this.keys(rows) : this.keys),
+    return Effect.flatMap(this.prepare, (render) =>
+      Effect.tap(
+        executeDecoded(
+          this.conn,
+          this.target,
+          this.compileWith_(plan, render),
+          plan.prepare,
+          plan.schema,
+          this.access,
+        ).pipe(classify(this.conn.dialect, [this.table])),
+        (rows) =>
+          invalidate(this.conn, typeof this.keys === "function" ? this.keys(rows) : this.keys),
+      ),
     );
   }
   toSQL(dialect: Dialect = this.conn.dialect): SqlPreview {
@@ -615,19 +624,21 @@ export class ReturningQuery<Row, D extends string = never> extends Effectable.Cl
    * because parameters are encoded with their columns' schemas.
    */
   toFragment(): Effect.Effect<Statement.Fragment, EncodeError> {
-    return toFragment(this.compileWith_(this.makePlan(namedAliases))(this.conn.dialect));
+    return Effect.flatMap(this.prepare, (render) =>
+      toFragment(this.compileWith_(this.makePlan(namedAliases), render)(this.conn.dialect)),
+    );
   }
   /** @internal One statement of `db.batch`. */
-  [BatchStepId](): BatchStep<ReadonlyArray<Row>> {
+  [BatchStepId](): Effect.Effect<BatchStep<ReadonlyArray<Row>>> {
     const plan = this.makePlan();
-    return {
+    return Effect.map(this.prepare, (render) => ({
       conn: this.conn,
-      compiled: this.compileWith_(plan)(this.conn.dialect),
+      compiled: this.compileWith_(plan, render)(this.conn.dialect),
       decode: plan.decode as BatchStep<ReadonlyArray<Row>>["decode"],
       keys: this.keys as BatchStep<unknown>["keys"],
       table: this.table,
       writes: this.access._tag === "write" ? this.access.table : undefined,
-    };
+    }));
   }
 }
 
@@ -1571,13 +1582,13 @@ export class SelectQuery<
     );
   }
   /** @internal One statement of `db.batch`. */
-  [BatchStepId](): BatchStep<ReadonlyArray<RowOf<Sel, TM, Nullable, Joined>>> {
+  [BatchStepId](): Effect.Effect<BatchStep<ReadonlyArray<RowOf<Sel, TM, Nullable, Joined>>>> {
     const plan = planSelect(this.state);
-    return {
+    return Effect.succeed({
       conn: this.state.conn,
       compiled: compileSelect(this.state, plan)(this.state.conn.dialect),
       decode: plan.decode as any,
-    };
+    });
   }
 
   /**
@@ -2515,6 +2526,59 @@ interface InsertState {
 const insertInto = (c: Compiler, s: InsertState) =>
   `INSERT${sqliteOr(c, s.or, "INSERT OR ...")} INTO ${quoteTable(c, s.table)}`;
 
+const hasAppDefault = (col: Table.AnyColumn): boolean =>
+  col.config.defaultFn !== undefined || col.config.defaultEffect !== undefined;
+
+/**
+ * `row` with the table's application-side defaults filled in, run in the
+ * caller's fiber when the statement runs: `defaultFn`s and `defaultEffect`s.
+ */
+const withDefaults = (
+  table: Table.AnyTable,
+  row: Record<string, unknown>,
+): Effect.Effect<Record<string, unknown>> => {
+  const missing = Object.values(Table.meta(table).columns).filter(
+    (col) => row[col.key] === undefined && hasAppDefault(col),
+  );
+  if (missing.length === 0) return Effect.succeed(row);
+  return Effect.map(
+    Effect.forEach(missing, (col) =>
+      col.config.defaultEffect !== undefined
+        ? col.config.defaultEffect
+        : Effect.sync(col.config.defaultFn!),
+    ),
+    (values) => {
+      const out: Record<string, unknown> = { ...row };
+      missing.forEach((col, i) => (out[col.key] = values[i]));
+      return out;
+    },
+  );
+};
+
+/**
+ * `row` with its `defaultFn`s filled in, for a statement rendered outside
+ * an effect (`toSQL()`, a function body). Effectful defaults are left out.
+ */
+const withSyncDefaults = (
+  table: Table.AnyTable,
+  row: Record<string, unknown>,
+): Record<string, unknown> => {
+  const out: Record<string, unknown> = { ...row };
+  for (const col of Object.values(Table.meta(table).columns)) {
+    if (out[col.key] === undefined && col.config.defaultFn) out[col.key] = col.config.defaultFn();
+  }
+  return out;
+};
+
+/** The insert with every row's application-side defaults run. */
+const resolveInsert = (s: InsertState): Effect.Effect<InsertState> =>
+  s.select || s.rows.length === 0
+    ? Effect.succeed(s)
+    : Effect.map(
+        Effect.forEach(s.rows, (row) => withDefaults(s.table, row)),
+        (rows) => ({ ...s, rows }),
+      );
+
 /**
  * The query of `insert(table).select(query)`, its fields keyed by the
  * table's columns: an explicit flat selection, or a lone table's columns.
@@ -2541,9 +2605,9 @@ const renderInsertSelect = (c: Compiler, s: InsertState, select: SelectState): s
     return col;
   });
   for (const col of Object.values(m.columns))
-    if (col.config.defaultFn && !(col.key in selection))
+    if (hasAppDefault(col) && !(col.key in selection))
       throw new Error(
-        `insert(${m.sqlName}).select(...) can't run ${col.key}'s defaultFn in the database: select a value for it`,
+        `insert(${m.sqlName}).select(...) can't run ${col.key}'s ${col.config.defaultEffect ? "defaultEffect" : "defaultFn"} in the database: select a value for it`,
       );
   // SQLite parses `SELECT ... FROM t ON CONFLICT` as a join unless the
   // SELECT has a WHERE: add `WHERE true`, as its docs advise.
@@ -2612,14 +2676,9 @@ const compileInsert =
 const insertValues = (c: Compiler, s: InsertState): string => {
   const dialect = c.dialect;
   const m = Table.meta(s.table);
-  // Apply application-side defaults first, then pick every column some row provides.
-  const rows = s.rows.map((row) => {
-    const out: Record<string, unknown> = { ...row };
-    for (const col of Object.values(m.columns)) {
-      if (out[col.key] === undefined && col.config.defaultFn) out[col.key] = col.config.defaultFn();
-    }
-    return out;
-  });
+  // Apply application-side defaults first (when the statement runs, the
+  // rows already hold them), then pick every column some row provides.
+  const rows = s.rows.map((row) => withSyncDefaults(s.table, row));
   const columns = Object.values(m.columns).filter((col) =>
     rows.some((r) => r[col.key] !== undefined),
   );
@@ -2739,6 +2798,7 @@ export class InsertQuery<T extends Table.AnyTable> extends Effectable.Class<
       returningKeys(this.state.table, insertKeys(this.state), selection),
       writeOf(this.state.table),
       insertSources(this.state),
+      Effect.map(resolveInsert(this.state), (s) => (plan) => (c) => renderInsert(c, s, plan)),
     );
   }
 
@@ -2753,17 +2813,20 @@ export class InsertQuery<T extends Table.AnyTable> extends Effectable.Class<
   }
 
   asEffect(): Effect.Effect<void, SqlError | EncodeError | ConstraintViolation, never> {
-    return executeRaw(
-      this.state.conn,
-      mutationTarget("INSERT", this.state.table),
-      compileInsert(this.state, undefined),
-      writeOf(this.state.table),
-    ).pipe(
-      classify(this.state.conn.dialect, [this.state.table]),
-      Effect.andThen(invalidate(this.state.conn, insertKeys(this.state))),
+    return Effect.flatMap(resolveInsert(this.state), (s) =>
+      executeRaw(
+        s.conn,
+        mutationTarget("INSERT", s.table),
+        compileInsert(s, undefined),
+        writeOf(s.table),
+      ).pipe(
+        classify(s.conn.dialect, [s.table]),
+        Effect.andThen(invalidate(s.conn, insertKeys(s))),
+      ),
     );
   }
 
+  /** The SQL, as a preview: `defaultFn`s run, `defaultEffect`s are left out. */
   toSQL(dialect: Dialect = this.state.conn.dialect): SqlPreview {
     return preview(compileInsert(this.state, undefined)(dialect));
   }
@@ -2774,18 +2837,20 @@ export class InsertQuery<T extends Table.AnyTable> extends Effectable.Class<
    * because parameters are encoded with their columns' schemas.
    */
   toFragment(): Effect.Effect<Statement.Fragment, EncodeError> {
-    return toFragment(compileInsert(this.state, undefined)(this.state.conn.dialect));
+    return Effect.flatMap(resolveInsert(this.state), (s) =>
+      toFragment(compileInsert(s, undefined)(s.conn.dialect)),
+    );
   }
   /** @internal One statement of `db.batch`. */
-  [BatchStepId](): BatchStep<void> {
-    return {
-      conn: this.state.conn,
-      compiled: compileInsert(this.state, undefined)(this.state.conn.dialect),
+  [BatchStepId](): Effect.Effect<BatchStep<void>> {
+    return Effect.map(resolveInsert(this.state), (s) => ({
+      conn: s.conn,
+      compiled: compileInsert(s, undefined)(s.conn.dialect),
       decode: () => Effect.void,
-      keys: insertKeys(this.state),
-      table: this.state.table,
-      writes: Table.meta(this.state.table).sqlName,
-    };
+      keys: insertKeys(s),
+      table: s.table,
+      writes: Table.meta(s.table).sqlName,
+    }));
   }
 }
 
@@ -2974,15 +3039,15 @@ export class UpdateQuery<
     return toFragment(compileUpdate(this.state, undefined)(this.state.conn.dialect));
   }
   /** @internal One statement of `db.batch`. */
-  [BatchStepId](): BatchStep<void> {
-    return {
+  [BatchStepId](): Effect.Effect<BatchStep<void>> {
+    return Effect.succeed({
       conn: this.state.conn,
       compiled: compileUpdate(this.state, undefined)(this.state.conn.dialect),
       decode: () => Effect.void,
       keys: mutationKeys(this.state),
       table: this.state.table,
       writes: Table.meta(this.state.table).sqlName,
-    };
+    });
   }
 }
 
@@ -3139,15 +3204,15 @@ export class DeleteQuery<
     return toFragment(compileDelete(this.state, undefined)(this.state.conn.dialect));
   }
   /** @internal One statement of `db.batch`. */
-  [BatchStepId](): BatchStep<void> {
-    return {
+  [BatchStepId](): Effect.Effect<BatchStep<void>> {
+    return Effect.succeed({
       conn: this.state.conn,
       compiled: compileDelete(this.state, undefined)(this.state.conn.dialect),
       decode: () => Effect.void,
       keys: mutationKeys(this.state),
       table: this.state.table,
       writes: Table.meta(this.state.table).sqlName,
-    };
+    });
   }
 }
 
@@ -3255,13 +3320,24 @@ interface MergeState {
   readonly clauses: ReadonlyArray<MergeClause>;
 }
 
+/** The merge with its `INSERT` clauses' application-side defaults run. */
+const resolveMerge = (s: MergeState): Effect.Effect<MergeState> =>
+  Effect.map(
+    Effect.forEach(s.clauses, (clause) =>
+      clause.act._tag === "Insert"
+        ? Effect.map(withDefaults(s.table, clause.act.values), (values): MergeClause => ({
+            ...clause,
+            act: { _tag: "Insert", values },
+          }))
+        : Effect.succeed(clause),
+    ),
+    (clauses) => ({ ...s, clauses }),
+  );
+
 /** `INSERT (a, b) VALUES (x, y)`, with application-side defaults applied. */
 const renderMergeInsert = (c: Compiler, table: Table.AnyTable, values: Record<string, unknown>) => {
   const m = Table.meta(table);
-  const row: Record<string, unknown> = { ...values };
-  for (const col of Object.values(m.columns)) {
-    if (row[col.key] === undefined && col.config.defaultFn) row[col.key] = col.config.defaultFn();
-  }
+  const row = withSyncDefaults(table, values);
   const columns = Object.values(m.columns).filter((col) => row[col.key] !== undefined);
   if (columns.length === 0) return "INSERT DEFAULT VALUES";
   const exprs = columns.map((col) => {
@@ -3456,6 +3532,7 @@ export class MergeQuery<T extends Table.AnyTable, S extends string> extends Effe
       mergeKeys(this.state),
       writeOf(this.state.table),
       mergeSources(this.state),
+      Effect.map(resolveMerge(this.state), (s) => (plan) => (c) => renderMerge(c, s, plan)),
     );
   }
   /** @internal */
@@ -3468,14 +3545,13 @@ export class MergeQuery<T extends Table.AnyTable, S extends string> extends Effe
     };
   }
   asEffect(): Effect.Effect<void, SqlError | EncodeError | ConstraintViolation, never> {
-    return executeRaw(
-      this.state.conn,
-      mutationTarget("MERGE", this.state.table),
-      compileMerge(this.state, undefined),
-      writeOf(this.state.table),
-    ).pipe(
-      classify(this.state.conn.dialect, [this.state.table]),
-      Effect.andThen(invalidate(this.state.conn, mergeKeys(this.state))),
+    return Effect.flatMap(resolveMerge(this.state), (s) =>
+      executeRaw(
+        s.conn,
+        mutationTarget("MERGE", s.table),
+        compileMerge(s, undefined),
+        writeOf(s.table),
+      ).pipe(classify(s.conn.dialect, [s.table]), Effect.andThen(invalidate(s.conn, mergeKeys(s)))),
     );
   }
   toSQL(dialect: Dialect = this.state.conn.dialect): SqlPreview {
@@ -3487,18 +3563,20 @@ export class MergeQuery<T extends Table.AnyTable, S extends string> extends Effe
    * columns' schemas.
    */
   toFragment(): Effect.Effect<Statement.Fragment, EncodeError> {
-    return toFragment(compileMerge(this.state, undefined)(this.state.conn.dialect));
+    return Effect.flatMap(resolveMerge(this.state), (s) =>
+      toFragment(compileMerge(s, undefined)(s.conn.dialect)),
+    );
   }
   /** @internal One statement of `db.batch`. */
-  [BatchStepId](): BatchStep<void> {
-    return {
-      conn: this.state.conn,
-      compiled: compileMerge(this.state, undefined)(this.state.conn.dialect),
+  [BatchStepId](): Effect.Effect<BatchStep<void>> {
+    return Effect.map(resolveMerge(this.state), (s) => ({
+      conn: s.conn,
+      compiled: compileMerge(s, undefined)(s.conn.dialect),
       decode: () => Effect.void,
-      keys: mergeKeys(this.state),
-      table: this.state.table,
-      writes: Table.meta(this.state.table).sqlName,
-    };
+      keys: mergeKeys(s),
+      table: s.table,
+      writes: Table.meta(s.table).sqlName,
+    }));
   }
 }
 

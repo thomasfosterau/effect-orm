@@ -670,7 +670,7 @@ export const fromModelWith = <D extends Target>(target: D, rule?: SchemaRule): F
         return column;
       }
       const made = insert.ast.context?.constructorDefault as Effect.Effect<unknown> | undefined;
-      return made === undefined ? column : column.defaultFn(() => Effect.runSync(made));
+      return made === undefined ? column : column.defaultEffect(Effect.orDie(made));
     });
   }) as FromModelFn<D>;
 
@@ -693,7 +693,8 @@ export const fromModelWith = <D extends Target>(target: D, rule?: SchemaRule): F
  *   and is then optional on insert.
  * - A field whose `insert` variant has a constructor default
  *   (`Model.DateTimeInsert`, `Model.UuidV4Insert`...) gets it as the
- *   column's `defaultFn`, so it is optional on insert too.
+ *   column's `defaultEffect`, so it is optional on insert too, and runs
+ *   with the services of the fiber that runs the insert.
  * - Fields with no `select` variant have no column.
  *
  * The same class then works with `SqlModel.makeRepository`.
@@ -843,7 +844,8 @@ const isOptionalOnInsert = (c: AnyColumn) =>
   c.config.identity !== undefined ||
   c.config.defaultValue !== undefined ||
   c.config.defaultSql !== undefined ||
-  c.config.defaultFn !== undefined;
+  c.config.defaultFn !== undefined ||
+  c.config.defaultEffect !== undefined;
 
 const selectSchemas = new WeakMap<AnyTable, Schema.Top>();
 

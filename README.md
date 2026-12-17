@@ -998,7 +998,7 @@ Keys, defaults and foreign keys stay in the overrides, where the types see them.
 
 ### From `Model.Class`
 
-`Table.fromModel` does the same for an `effect/schema` `Model.Class`, over its `select` fields, and reads what the variants say about them. A `Model.GeneratedByDb` field needs an override saying how the database fills it, and is then optional on insert. A field whose `insert` variant has a constructor default (`Model.DateTimeInsert`, `Model.UuidV4Insert`) gets that default as the column's `defaultFn`. The same class keeps working with `SqlModel.makeRepository`:
+`Table.fromModel` does the same for an `effect/schema` `Model.Class`, over its `select` fields, and reads what the variants say about them. A `Model.GeneratedByDb` field needs an override saying how the database fills it, and is then optional on insert. A field whose `insert` variant has a constructor default (`Model.DateTimeInsert`, `Model.UuidV4Insert`) gets that default as the column's `defaultEffect`, which runs when the insert runs, with the caller's services (a `TestClock` sets `createdAt`). The same class keeps working with `SqlModel.makeRepository`:
 
 ```ts
 class Article extends Model.Class<Article>("Article")({
@@ -1290,7 +1290,7 @@ db.deleteFrom(comments)
   .where(and(eq(comments.authorId, users.id), eq(users.banned, true)));
 ```
 
-A column with a `defaultFn` must be selected in `insert(...).select(...)`, because the database can't run the function.
+A column with a `defaultFn` or `defaultEffect` must be selected in `insert(...).select(...)`, because the database can't run the function. Both run per row when the insert runs (`yield*`), not when it is built; `defaultEffect(effect)` may be asynchronous and reads the caller's services.
 
 ## Conflict clauses
 

@@ -533,7 +533,8 @@ export const BatchStepId: unique symbol = Symbol.for("effect-orm/BatchStep") as 
 
 /** A query that can run as one statement of `db.batch`. */
 export interface Batchable<A = any, E = any, R = any> extends Effect.Effect<A, E, R> {
-  readonly [BatchStepId]: () => BatchStep<A>;
+  /** The statement, rendered once its application-side defaults have run. */
+  readonly [BatchStepId]: () => Effect.Effect<BatchStep<A>>;
 }
 
 export const isBatchable = (u: unknown): u is Batchable =>
