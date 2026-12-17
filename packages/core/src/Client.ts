@@ -43,6 +43,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Reactivity from "effect/reactivity/Reactivity";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
@@ -179,7 +180,10 @@ export interface DatabaseClient<D extends Database.AnyDatabase> extends Builders
    * locking behavior (SQLite) in the transaction's `BEGIN`, with no extra
    * round trip. Only the outermost transaction takes options: passing them
    * to a nested one is a defect (`TransactionOptionsError`), as is an option
-   * the database does not support.
+   * the database does not support. Code that may run inside a caller's
+   * transaction, such as a library's store, checks `inTransaction` first:
+   *
+   *     db.transaction(body, (yield* db.inTransaction) ? undefined : { isolationLevel: "serializable" })
    *
    *     yield* db.transaction(transfer, { isolationLevel: "serializable" })
    *
@@ -204,6 +208,12 @@ export interface DatabaseClient<D extends Database.AnyDatabase> extends Builders
     effect: Effect.Effect<A, E, R>,
     options?: TransactionOptions,
   ): Effect.Effect<A, E | SqlError, R>;
+  /**
+   * Whether the current fiber is inside a transaction on this database's
+   * primary, so `transaction` would open a savepoint rather than a
+   * transaction of its own.
+   */
+  readonly inTransaction: Effect.Effect<boolean>;
   /**
    * Run queries of this database as one `sql.batch` on the primary and get
    * their results in order. Postgres (`@effect/sql-pg`), libSQL and D1 send
@@ -260,6 +270,7 @@ const reservedNames = new Set([
   "replicas",
   "dialect",
   "transaction",
+  "inTransaction",
 ]);
 
 // ---------------------------------------------------------------------------
@@ -398,6 +409,7 @@ const databaseClient = (database: Database.AnyDatabase, conn: Connection): Datab
     dialect: conn.dialect,
     transaction: (effect: Effect.Effect<any, any, any>, options?: TransactionOptions) =>
       transaction(conn, effect, options),
+    inTransaction: Effect.map(Effect.serviceOption(conn.primary.transactionService), Option.isSome),
     batch: (queries: ReadonlyArray<Batchable>) =>
       Effect.suspend(() => {
         const bad = queries.find((q) => !isBatchable(q));
