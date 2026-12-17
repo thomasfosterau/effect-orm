@@ -240,6 +240,17 @@ export interface DatabaseClient<D extends Database.AnyDatabase> extends Builders
   >;
 }
 
+/**
+ * A client for a database whose declaration the code doesn't know, such as a
+ * library's store over an application's tables. Every `DatabaseClient` is
+ * one, and its builders take any table; routing a table that isn't in the
+ * database still fails at run time.
+ */
+export type AnyDatabaseClient = DatabaseClient<
+  // `object` admits indexes and other objects; `Table.AnyTable` routes every table.
+  Database.Database<string, Record<string, Table.AnyTable | object>, any, any>
+>;
+
 type IsUnion<U, A = U> = U extends unknown ? ([A] extends [U] ? false : true) : never;
 
 /**
