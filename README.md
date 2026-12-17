@@ -539,6 +539,8 @@ const audit = Function.trigger(
 );
 ```
 
+Statements from `Query.unbound` render, embed in bodies and serve as subqueries, but can't be run: running one requires `Query.UnboundQuery`, which nothing provides.
+
 The statements: `assign`, `if` / `elsif` / `else`, `case`, `loop`, `while`, `for` (integer range), `forEach(query, (row) => ...)` (rows typed from the selection), `exit` / `continue`, `return`, `perform`, `into` (from a select or `returning`), `raise.<level>` with `errcode` / `detail` / `hint`, nested `block`s with `declare` and `exception` handlers, `rowCount`, `found`, and `raw` as the escape hatch. Queries from `Query.unbound` are statements too; a bare select is `PERFORM`ed. Arguments and variables are written qualified (`"reserve"."item"`, `"_b1"."quantity"`) and bodies start with `#variable_conflict use_column`, so a variable never clashes with a column of the same name. The tables a body uses become dependencies, created first.
 
 `Function.table` declares a set-returning function (`RETURNS TABLE (...)` from columns, or `RETURNS SETOF table`), queried as a typed source: call it with an alias and its arguments. An argument from another table's column makes it a lateral source. A PL/pgSQL body adds rows with `Plpgsql.returnQuery(query)` or `returnNext`. `Function.procedure` declares a procedure, which `Function.call(proc, args)` runs with `CALL`:
@@ -1175,6 +1177,8 @@ db.select()
 ```
 
 On Postgres, `Query.recursive` also takes `search: { first: "depth" | "breadth", by: [...], set: "seq" }` (`SEARCH ... FIRST BY ... SET seq`: sort by `seq` for that order) and `cycle: { by: [...], set: "looped", using: "path" }` (`CYCLE ... SET looped USING path`: stop when a row repeats one on its path). The columns they add are typed: `looped` is a boolean, while `seq` and `path` are Postgres records, there to sort by or pass along.
+
+A subquery belongs to no client: one built from `Query.unbound` or from another client runs on the client that reads it, on the database that has its tables.
 
 `query.as(name, { materialized: true })` renders `AS MATERIALIZED` (compute it once) and `{ materialized: false }` renders `AS NOT MATERIALIZED` (let the planner inline it), on both dialects.
 

@@ -117,6 +117,11 @@ export interface TableMeta<Name extends string, Cols, SqlName extends string = N
         readonly clauses?: Node | undefined;
       }
     | undefined;
+  /**
+   * For a subquery source: the tables and views its query reads (qualified
+   * names), so a client routes a query over it to the database that has them.
+   */
+  readonly reads?: ReadonlyArray<string> | undefined;
   /** Table-level constraints, built on first use (see `Constraint`). */
   readonly constraints?: (() => ReadonlyArray<AnyConstraint>) | undefined;
   /** Schema objects the table needs beyond its columns' (see `requires`). */
@@ -1122,6 +1127,7 @@ export const unsafeMakeDerived = (
       readonly clauses?: Node | undefined;
     };
     readonly namespace?: string | undefined;
+    readonly reads?: ReadonlyArray<string>;
   } = { sqlName: name },
 ): AnyTable => {
   const defs: Record<string, { schema: AnyCodec; config: ColumnConfig }> = {};
@@ -1130,6 +1136,11 @@ export const unsafeMakeDerived = (
   const table = build(name, options.sqlName, defs, undefined, options.namespace);
   return {
     ...table,
-    [TableTypeId]: { ...(table[TableTypeId] as object), source: options.source, cte: options.cte },
+    [TableTypeId]: {
+      ...(table[TableTypeId] as object),
+      source: options.source,
+      cte: options.cte,
+      reads: options.reads,
+    },
   } as unknown as AnyTable;
 };
