@@ -14,14 +14,7 @@
  */
 import type { SqliteOnly } from "@thomasfosterau/effect-orm/Dialect";
 import type * as Option from "effect/Option";
-import {
-  type Expr,
-  make,
-  SqlNumber,
-  type OrNullable,
-  nullable,
-} from "@thomasfosterau/effect-orm/Expr";
-import * as Schema from "effect/Schema";
+import { type Expr, make, SqlNumber, nullable } from "@thomasfosterau/effect-orm/Expr";
 import * as Extension from "./Extension.ts";
 import { call, type NullIf, type Num, type TablesOf, type TypeOf } from "./internal/fn.ts";
 

@@ -235,7 +235,7 @@ export const combining = (h: Harness) => {
       Effect.gen(function* () {
         yield* h.migrator.apply(app);
         const db = yield* Client.make(app);
-        yield* seed(schema, db as never);
+        yield* seed(schema, db);
         // Bob has no bio, so a second Bob without one conflicts on the partial index.
         yield* db
           .insert(schema.users)

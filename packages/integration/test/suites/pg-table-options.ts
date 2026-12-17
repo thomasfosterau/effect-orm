@@ -2,7 +2,6 @@
  * Postgres table options: UNLOGGED, storage parameters, tablespaces and
  * inheritance, created and then changed by the migrator.
  */
-import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";
 import { Constraint, Database } from "@thomasfosterau/effect-orm";

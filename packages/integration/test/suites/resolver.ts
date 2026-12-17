@@ -261,7 +261,7 @@ export const resolver = (h: Harness) => {
   });
 
   register(h, "resolver: reads go to the replica, except under Client.primary", () =>
-    Effect.runPromise(
+    Effect.runPromise<void, unknown>(
       Effect.gen(function* () {
         // Two separate databases stand in for a primary and a lagging replica.
         const primary = yield* open;
@@ -284,7 +284,7 @@ export const resolver = (h: Harness) => {
         expect(Option.map(fromPrimary, (u) => u.name)).toEqual(Option.some("Ada"));
         const inTx = yield* db.transaction(userById.execute(1));
         expect(inTx.name).toBe("Ada");
-      }).pipe(Effect.scoped, Effect.provide(Reactivity.layer)) as Effect.Effect<void, unknown>,
+      }).pipe(Effect.scoped, Effect.provide(Reactivity.layer)),
     ),
   );
 };

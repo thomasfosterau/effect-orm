@@ -128,8 +128,8 @@ const byReadTarget = <A extends Request.Any>(
 ): RequestResolver.RequestResolver<A> =>
   RequestResolver.grouped(resolver, (entry) => [
     resolver.batchKey(entry),
-    Context.get(entry.context as Context.Context<never>, ReadFromPrimary as any) as boolean,
-    Context.get(entry.context as Context.Context<never>, RequestWrites as any) as unknown,
+    Context.get(entry.context, ReadFromPrimary),
+    Context.get(entry.context, RequestWrites),
   ]);
 
 const limit = <A extends Request.Any>(

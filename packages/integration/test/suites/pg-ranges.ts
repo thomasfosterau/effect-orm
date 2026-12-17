@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import { assert, describe, expect, expectTypeOf } from "vite-plus/test";
 import { asc, Database, eq, Table } from "@thomasfosterau/effect-orm";
 import { Column, Postgres, Range } from "@thomasfosterau/effect-orm-pg";
-import { type Harness, setup, test, plain } from "../harness.ts";
+import { type Harness, setup, test } from "../harness.ts";
 
 export const postgresRanges = (h: Harness) => {
   const bookings = Table.make("bookings", {

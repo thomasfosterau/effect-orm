@@ -227,22 +227,22 @@ const withSafeIntegers = <A, E, R>(h: Harness, effect: Effect.Effect<A, E, R>) =
 
 /** Run `effect` against a fresh database from `h`. */
 export const run = <A, E>(h: Harness, effect: Effect.Effect<A, E, Env>): Promise<A> =>
-  Effect.runPromise(
+  Effect.runPromise<A, unknown>(
     withSafeIntegers(h, effect).pipe(
       Effect.provide(Layer.fresh(layer(h))),
       Effect.scoped,
       Effect.provide(Reactivity.layer),
-    ) as Effect.Effect<A, unknown>,
+    ),
   );
 
 /** Like `run`, but returns the `Exit`. */
 export const runExit = <A, E>(h: Harness, effect: Effect.Effect<A, E, Env>) =>
-  Effect.runPromise(
+  Effect.runPromise<Exit.Exit<A, E>, unknown>(
     Effect.exit(withSafeIntegers(h, effect)).pipe(
       Effect.provide(Layer.fresh(layer(h))),
       Effect.scoped,
       Effect.provide(Reactivity.layer),
-    ) as Effect.Effect<Exit.Exit<A, E>, unknown>,
+    ),
   );
 
 /** Migrate `database` on the current connection and return a client for it. */

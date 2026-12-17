@@ -284,7 +284,7 @@ export function block(
   if (Array.isArray(first))
     return makeBlock(undefined, [], first as ReadonlyArray<Stmt>, undefined);
   const options = first as BlockOptions<Declarations, Handlers>;
-  const declarations = R.toEntries(options.declare ?? {}) as Array<[string, Function.AnyBuilder]>;
+  const declarations = R.toEntries<string, Function.AnyBuilder>(options.declare ?? {});
   const label = checkLabel(options.label) ?? (declarations.length ? token() : undefined);
   const vars = R.fromEntries(
     declarations.map(([name, b]) => [

@@ -20,7 +20,6 @@
  * `left` is left out for a prefix operator. An operator in a schema is
  * written `OPERATOR(schema.~~~)`. A changed operator is recreated.
  */
-import * as Schema from "effect/Schema";
 import { Dialect, Expr, SchemaObject } from "@thomasfosterau/effect-orm";
 import type { Migration, Snapshot } from "@thomasfosterau/effect-orm";
 import type { AnyCodec } from "@thomasfosterau/effect-orm/Column";

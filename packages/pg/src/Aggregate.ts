@@ -22,7 +22,6 @@
  * `returns` with a `final` function. A changed aggregate is recreated.
  */
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 import { Dialect, Expr, SchemaObject } from "@thomasfosterau/effect-orm";
 import type { Migration, Snapshot } from "@thomasfosterau/effect-orm";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";

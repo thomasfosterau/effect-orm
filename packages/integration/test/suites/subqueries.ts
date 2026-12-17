@@ -254,7 +254,7 @@ export const subqueries = (h: Harness) => {
     registerTest(h, "a view's subqueries are read like its tables", () =>
       Effect.gen(function* () {
         const db = yield* setup(h, app);
-        yield* seed(s, db as never);
+        yield* seed(s, db);
         const best = yield* db.select().from(top).orderBy(desc(top.views));
         expect(best).toEqual([
           { author: "Ada", views: Option.some(100) },

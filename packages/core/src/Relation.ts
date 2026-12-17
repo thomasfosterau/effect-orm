@@ -44,7 +44,6 @@ import * as Schema from "effect/Schema";
 import type { QueryError } from "./Connection.ts";
 import type * as Database from "./Database.ts";
 import {
-  type AnyCodec,
   type AnyExpr,
   eq,
   type Expr,

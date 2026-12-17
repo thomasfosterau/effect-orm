@@ -391,7 +391,7 @@ export const crud = (h: Harness) => {
         expect(eve).toMatchObject({ name: "Eve", isAdmin: false });
         yield* db
           .update(users)
-          .set({ bio: "new" } as Record<string, unknown>)
+          .set({ bio: "new" })
           .where(eq(column(users, "email"), "eve@example.com"));
         const row = yield* db
           .select({ bio: column(users, "bio") })

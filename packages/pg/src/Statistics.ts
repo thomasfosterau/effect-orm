@@ -15,7 +15,7 @@ import { Dialect, SchemaObject, Table } from "@thomasfosterau/effect-orm";
 import type { Migration, Snapshot } from "@thomasfosterau/effect-orm";
 import { Compiler } from "@thomasfosterau/effect-orm/Dialect";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
-import { defined, definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
+import { defined } from "@thomasfosterau/effect-orm/internal/defined";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 

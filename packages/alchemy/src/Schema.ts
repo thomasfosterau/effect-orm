@@ -356,7 +356,7 @@ export const SchemaProvider = () =>
               }),
             );
             if (baselined.written) {
-              const c = baselined.comparison!;
+              const c = baselined.comparison;
               yield* session.note(
                 `Wrote baseline ${baselined.written} for ${news.database}, taking over from drizzle-kit` +
                   (Arr.isReadonlyArrayNonEmpty(c.differences)

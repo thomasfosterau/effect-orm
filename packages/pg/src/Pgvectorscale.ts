@@ -92,7 +92,7 @@ export const diskann = <const N extends string, T extends Table.AnyTable>(
       ...(options.where !== undefined ? { where: options.where as never } : {}),
       requires: [extension],
     },
-  ) as Index.Index<N, "vectorscale">;
+  );
 };
 
 export interface SearchSettings {

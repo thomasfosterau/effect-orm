@@ -27,7 +27,7 @@ import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import type { Migration, Snapshot } from "@thomasfosterau/effect-orm";
 import type { AnyCodec, ColumnBuilder } from "@thomasfosterau/effect-orm/Column";
 import { nullable } from "@thomasfosterau/effect-orm/Expr";
-import { defined, definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
+import { defined } from "@thomasfosterau/effect-orm/internal/defined";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";

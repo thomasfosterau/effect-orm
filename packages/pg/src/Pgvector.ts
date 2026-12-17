@@ -389,7 +389,7 @@ export const hnsw = <const N extends string, T extends Table.AnyTable>(
       : {}),
     ...(options.where !== undefined ? { where: options.where as never } : {}),
     requires: [extension],
-  }) as VectorIndex<N>;
+  });
 
 /** An IVFFlat index: quicker to build and smaller than HNSW, with lower recall. */
 export const ivfflat = <const N extends string, T extends Table.AnyTable>(
@@ -403,7 +403,7 @@ export const ivfflat = <const N extends string, T extends Table.AnyTable>(
     with: { lists: options.lists },
     ...(options.where !== undefined ? { where: options.where as never } : {}),
     requires: [extension],
-  }) as VectorIndex<N>;
+  });
 
 // ---------------------------------------------------------------------------
 // Query settings

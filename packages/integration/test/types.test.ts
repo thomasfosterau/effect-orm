@@ -540,10 +540,8 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
     .from(byName)
     .where(eq(emailColumn, "a@example.com" as unknown));
   expectTypeOf<Requires<typeof foundByName>>().toEqualTypeOf<never>();
-  db.insert(byName).values({ email: "x" } as Record<string, unknown>);
-  db.update(byName)
-    .set({ email: "x" } as Record<string, unknown>)
-    .where(eq(emailColumn, "x"));
+  db.insert(byName).values({ email: "x" });
+  db.update(byName).set({ email: "x" }).where(eq(emailColumn, "x"));
   db.deleteFrom(byName).where(inArray(emailColumn, ["x"]));
   const other = Database.make("other", { t: Table.make("t", {}) });
   // @ts-expect-error a table of another database

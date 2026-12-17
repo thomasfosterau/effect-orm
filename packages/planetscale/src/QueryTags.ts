@@ -127,5 +127,5 @@ export const layer = (tags: Tags = {}, options: Options = {}): Layer.Layer<never
         Context.add(CurrentTags, tags),
       );
     }),
-  ) as Layer.Layer<never>;
+  );
 };

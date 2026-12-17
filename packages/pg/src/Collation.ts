@@ -20,7 +20,6 @@ import { Dialect, Migration, SchemaObject, type Snapshot } from "@thomasfosterau
 import type { CollationRef } from "@thomasfosterau/effect-orm/Column";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as P from "effect/Predicate";
-import * as R from "effect/Record";
 import { definedEntries } from "@thomasfosterau/effect-orm/internal/defined";
 
 export interface Options {

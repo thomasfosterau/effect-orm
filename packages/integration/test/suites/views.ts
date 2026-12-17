@@ -65,7 +65,7 @@ export const views = (h: Harness) => {
         Effect.gen(function* () {
           yield* h.migrator.apply(app);
           const db = yield* Client.make(app);
-          yield* seed(s, db as never);
+          yield* seed(s, db);
           return yield* f(db);
         }),
       bugs,

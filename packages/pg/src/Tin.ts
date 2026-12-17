@@ -330,16 +330,16 @@ export const index = <const N extends string, T extends Table.AnyTable>(
 ): Index.Index<N, "tin"> => {
   const withOptions: Record<string, string | number> = {};
   for (const [key, sqlName] of R.toEntries(optionNames)) {
-    const value = options[key as keyof typeof optionNames];
+    const value = options[key];
     if (value === undefined) continue;
-    withOptions[sqlName] = Array.isArray(value) ? value.join(",") : (value as string | number);
+    withOptions[sqlName] = P.isString(value) || P.isNumber(value) ? value : value.join(",");
   }
   return Index.make(name, table, [column], {
     using: "tin",
     ...(Arr.isReadonlyArrayNonEmpty(R.keys(withOptions)) ? { with: withOptions } : {}),
     ...(options.where !== undefined ? { where: options.where as never } : {}),
     requires: [extension],
-  }) as Index.Index<N, "tin">;
+  });
 };
 
 // ---------------------------------------------------------------------------

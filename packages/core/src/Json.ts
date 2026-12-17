@@ -270,14 +270,14 @@ const stepAst = (ast: AST.AST, key: Key, path: ReadonlyArray<Key>): Located => {
       const ps = a.propertySignatures.find((p) => p.name === key);
       if (ps) return { ast: ps.type, nullable: AST.isOptional(ps.type) };
       if (Arr.isReadonlyArrayNonEmpty(a.indexSignatures))
-        return { ast: a.indexSignatures[0]!.type, nullable: true };
+        return { ast: a.indexSignatures[0].type, nullable: true };
       return fail();
     }
     case "Arrays": {
       if (typeof key !== "number") return fail();
       if (key < a.elements.length)
         return { ast: a.elements[key]!, nullable: AST.isOptional(a.elements[key]!) };
-      if (Arr.isReadonlyArrayNonEmpty(a.rest)) return { ast: a.rest[0]!, nullable: true };
+      if (Arr.isReadonlyArrayNonEmpty(a.rest)) return { ast: a.rest[0], nullable: true };
       return fail();
     }
     case "Union": {
