@@ -15,6 +15,12 @@ const fixture = (file: string) =>
 const evaluate = <A>(value: Output.Output<A> | A) =>
   Output.evaluate(value, {}).pipe(Effect.provide(State.inMemoryState()));
 
+const message = (source: Parameters<typeof loadDatabase>[0]) =>
+  loadDatabase(source).pipe(
+    Effect.flip,
+    Effect.map((error) => error.message),
+  );
+
 describe("loadDatabase", () => {
   it.live("loads a named export of a module path", () =>
     Effect.gen(function* () {
@@ -39,11 +45,6 @@ describe("loadDatabase", () => {
 
   it.live("names the problem when the export is ambiguous, missing or not a Database", () =>
     Effect.gen(function* () {
-      const message = (source: Parameters<typeof loadDatabase>[0]) =>
-        loadDatabase(source).pipe(
-          Effect.flip,
-          Effect.map((error) => error.message),
-        );
       expect(yield* message({ module: fixture("databases.ts") })).toMatch(
         /exports 2 databases \(app, analytics\)/,
       );

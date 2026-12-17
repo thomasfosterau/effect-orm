@@ -39,10 +39,11 @@ const pgError = (err: unknown): { message: string; code: string | undefined } =>
   return { message: String(e?.message), code: e?.code };
 };
 
+const plus = (a: Expr.Expr<number>, b: Expr.Expr<number> | number) =>
+  sql`${a} + ${b}`.as(Schema.Int);
+
 export const postgresFunctions = (h: Harness) => {
   const now = sql`now()`.as(Schema.DateTimeUtcFromDate);
-  const plus = (a: Expr.Expr<number>, b: Expr.Expr<number> | number) =>
-    sql`${a} + ${b}`.as(Schema.Int);
 
   const posts = Table.make("posts", {
     id: Column.integer().primaryKey(),

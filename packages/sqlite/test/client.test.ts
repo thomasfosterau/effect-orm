@@ -127,27 +127,27 @@ describe("Client", () => {
   );
 });
 
+// A client that never connects: Client.make only reads its compiler.
+const fake = (dialect: Statement.Dialect, driver: string) =>
+  SqlClient.make({
+    acquirer: Effect.die("fake client: no connection"),
+    compiler: Statement.makeCompiler({
+      dialect,
+      placeholder: () => "?",
+      onIdentifier: (value) => `"${value}"`,
+      onRecordUpdate: () => ["", []],
+      onCustom: () => ["", []],
+    }),
+    driver,
+    spanAttributes: [],
+  }).pipe(Effect.provide(Reactivity.layer));
+
+const dialectOf = (dialect: Statement.Dialect, driver: string) =>
+  Client.make(Client.connect(app, { primary: fake(dialect, driver) })).pipe(
+    Effect.map((db) => db.dialect.name),
+  );
+
 describe("Client dialect detection", () => {
-  // A client that never connects: Client.make only reads its compiler.
-  const fake = (dialect: Statement.Dialect, driver: string) =>
-    SqlClient.make({
-      acquirer: Effect.die("fake client: no connection"),
-      compiler: Statement.makeCompiler({
-        dialect,
-        placeholder: () => "?",
-        onIdentifier: (value) => `"${value}"`,
-        onRecordUpdate: () => ["", []],
-        onCustom: () => ["", []],
-      }),
-      driver,
-      spanAttributes: [],
-    }).pipe(Effect.provide(Reactivity.layer));
-
-  const dialectOf = (dialect: Statement.Dialect, driver: string) =>
-    Client.make(Client.connect(app, { primary: fake(dialect, driver) })).pipe(
-      Effect.map((db) => db.dialect.name),
-    );
-
   it.live("reads the dialect from the compiler, not the driver name", () =>
     Effect.gen(function* () {
       expect(yield* dialectOf("pg", "acme-postgresql-lookalike")).toBe("postgres");

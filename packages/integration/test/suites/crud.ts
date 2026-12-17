@@ -22,6 +22,8 @@ import { fixture } from "../schema.ts";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 
+const column = (t: Table.AnyTable, name: string) => Option.getOrThrow(Table.column(t, name));
+
 export const crud = (h: Harness) => {
   const { test, seeded } = fixture(h);
 
@@ -380,8 +382,6 @@ export const crud = (h: Harness) => {
     seeded("an adapter that knows only names reads and writes rows", (db, s) =>
       Effect.gen(function* () {
         const table = (name: string) => Option.getOrThrow(Database.table(s.app, name));
-        const column = (t: Table.AnyTable, name: string) =>
-          Option.getOrThrow(Table.column(t, name));
         const users = table("users");
         // By key or by SQL name.
         expect(column(users, "isAdmin")).toBe(column(users, "is_admin"));

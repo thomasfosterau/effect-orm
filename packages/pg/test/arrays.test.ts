@@ -27,6 +27,8 @@ const plants = Table.make("plants", {
 });
 const app = Database.make("app", { plants });
 
+const ids = (rows: ReadonlyArray<{ id: number }>) => rows.map((r) => r.id);
+
 describe("Array columns (Postgres)", () => {
   it.effect("declares, defaults, decodes and queries arrays", () =>
     run(
@@ -66,7 +68,6 @@ describe("Array columns (Postgres)", () => {
           },
           { id: 2, synonyms: [], variants: ['say "hi"', "back\\slash"], counts: null, grid: null },
         ]);
-        const ids = (rows: ReadonlyArray<{ id: number }>) => rows.map((r) => r.id);
         expect(
           ids(
             yield* db

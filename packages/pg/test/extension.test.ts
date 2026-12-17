@@ -26,6 +26,9 @@ const docs = Table.make("docs", {
   email: ci.type("citext", Schema.String),
 });
 
+const trgm = (options?: Extension.ExtensionOptions) =>
+  Database.make("app", { trgm: Extension.make("pg_trgm", options) });
+
 describe("Postgres extensions", () => {
   it.effect("creates an extension before the columns that use it", () =>
     run(
@@ -55,8 +58,6 @@ describe("Postgres extensions", () => {
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         yield* sql.unsafe(`CREATE SCHEMA "extensions"`);
-        const trgm = (options?: Extension.ExtensionOptions) =>
-          Database.make("app", { trgm: Extension.make("pg_trgm", options) });
 
         yield* Migrator.apply(trgm());
         const moved = yield* Migrator.apply(trgm({ schema: "extensions" }));

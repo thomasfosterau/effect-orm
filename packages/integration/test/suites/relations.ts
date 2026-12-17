@@ -42,6 +42,35 @@ const countingSelects = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 
 export const relations = (h: Harness) => {
   const c = h.columns;
+  // Type errors (checked by `vp check`; never run).
+  const _typeErrors = (db: Db) => {
+    // @ts-expect-error not a foreign key
+    Relation.one(posts.title);
+    // A user's posts read users: a query without them can't run.
+    const noUsers = db.select({ posts: Relation.json(Relation.many(posts.authorId)) }).from(posts);
+    expectTypeOf<Effect.Services<typeof noUsers>>().toEqualTypeOf<TableNotInQuery<"users">>();
+    // @ts-expect-error a post is not a user
+    Relation.fetch(db, Relation.many(posts.authorId), { id: 1, title: "x" });
+    // @ts-expect-error not a foreign key
+    Relation.many(users.id);
+    // @ts-expect-error a self-reference annotated with AnyColumn needs { to: emps }
+    Relation.one(emps.managerId);
+    // @ts-expect-error the two foreign keys are not on the same table
+    Relation.through(postTags.postId, comments.authorId);
+    db.select()
+      .from(posts)
+      // @ts-expect-error posts' rows can't take a relation from users
+      .pipe(Relation.load(db, { posts: Relation.many(posts.authorId) }));
+    const other = Table.make("other", {
+      id: c.integer().autoIncrement(),
+      userId: c.integer().references(() => users.id),
+    });
+    db.select()
+      .from(users)
+      // @ts-expect-error "other" is not part of the database
+      .pipe(Relation.load(db, { others: Relation.many(other.userId) }));
+  };
+
   const users = Table.make("users", {
     id: c.integer().autoIncrement(),
     name: c.text(),
@@ -559,36 +588,6 @@ export const relations = (h: Harness) => {
       }),
     );
 
-    // Type errors (checked by `vp check`; never run).
-    const _typeErrors = (db: Db) => {
-      // @ts-expect-error not a foreign key
-      Relation.one(posts.title);
-      // A user's posts read users: a query without them can't run.
-      const noUsers = db
-        .select({ posts: Relation.json(Relation.many(posts.authorId)) })
-        .from(posts);
-      expectTypeOf<Effect.Services<typeof noUsers>>().toEqualTypeOf<TableNotInQuery<"users">>();
-      // @ts-expect-error a post is not a user
-      Relation.fetch(db, Relation.many(posts.authorId), { id: 1, title: "x" });
-      // @ts-expect-error not a foreign key
-      Relation.many(users.id);
-      // @ts-expect-error a self-reference annotated with AnyColumn needs { to: emps }
-      Relation.one(emps.managerId);
-      // @ts-expect-error the two foreign keys are not on the same table
-      Relation.through(postTags.postId, comments.authorId);
-      db.select()
-        .from(posts)
-        // @ts-expect-error posts' rows can't take a relation from users
-        .pipe(Relation.load(db, { posts: Relation.many(posts.authorId) }));
-      const other = Table.make("other", {
-        id: c.integer().autoIncrement(),
-        userId: c.integer().references(() => users.id),
-      });
-      db.select()
-        .from(users)
-        // @ts-expect-error "other" is not part of the database
-        .pipe(Relation.load(db, { others: Relation.many(other.userId) }));
-    };
     void _typeErrors;
   });
 };

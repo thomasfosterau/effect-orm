@@ -14,6 +14,8 @@ import * as Pg from "@thomasfosterau/effect-orm-pg";
 import { failure, type Harness } from "../harness.ts";
 import { fixture } from "../schema.ts";
 
+const tail = (sql: string) => sql.slice(sql.indexOf(" LIMIT"));
+
 export const locking = (h: Harness) => {
   const { seeded, test } = fixture(h);
 
@@ -25,7 +27,6 @@ export const locking = (h: Harness) => {
           .from(Pg.Table.of(s.posts))
           .where(gt(s.posts.id, 1))
           .limit(2);
-        const tail = (sql: string) => sql.slice(sql.indexOf(" LIMIT"));
         const pg = Dialect.postgres;
         expect(tail(q.for("update").toSQL(pg).sql)).toBe(" LIMIT $2 FOR UPDATE");
         expect(tail(q.for("no key update", { noWait: true }).toSQL(pg).sql)).toBe(

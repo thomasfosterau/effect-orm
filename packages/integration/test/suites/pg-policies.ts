@@ -8,6 +8,14 @@ import { asc, Database, eq, gt } from "@thomasfosterau/effect-orm";
 import { Column, Policy, Postgres, Role, Table } from "@thomasfosterau/effect-orm-pg";
 import { failure, type Harness, rawQuery, setup, test } from "../harness.ts";
 
+/** Run as `rls_author` with `app.user` set, in a transaction. */
+const as = <A, E, R>(user: string, effect: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    yield* rawQuery(`SET LOCAL ROLE rls_author`);
+    yield* rawQuery(`SELECT set_config('app.user', $1, true)`, [user]);
+    return yield* effect;
+  });
+
 export const postgresPolicies = (h: Harness) => {
   const author = Role.make("rls_author");
   const notes = Table.rowLevelSecurity(
@@ -36,14 +44,6 @@ export const postgresPolicies = (h: Harness) => {
     starred,
     grant: Role.grant(author, ["SELECT", "INSERT", "UPDATE", "DELETE"], [notes]),
   });
-
-  /** Run as `rls_author` with `app.user` set, in a transaction. */
-  const as = <A, E, R>(user: string, effect: Effect.Effect<A, E, R>) =>
-    Effect.gen(function* () {
-      yield* rawQuery(`SET LOCAL ROLE rls_author`);
-      yield* rawQuery(`SELECT set_config('app.user', $1, true)`, [user]);
-      return yield* effect;
-    });
 
   describe("postgres row-level security", () => {
     test(h, "policies decide which rows a role sees and writes", () =>

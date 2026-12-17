@@ -12,6 +12,8 @@ import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 
+const byTitle = (rows: ReadonlyArray<{ readonly title: string }>) => rows.map((r) => r.title);
+
 export const postgresSearch = (h: Harness) => {
   const docs = Table.make("docs", {
     id: Column.integer().autoIncrement(),
@@ -72,8 +74,6 @@ export const postgresSearch = (h: Harness) => {
             .from(docs)
             .where(Search.matches(Search.toTsvector("english", docs.title), q))
             .orderBy(docs.id);
-        const byTitle = (rows: ReadonlyArray<{ readonly title: string }>) =>
-          rows.map((r) => r.title);
         expect(byTitle(yield* titles(Search.toTsquery("english", "fat & cat")))).toEqual([
           "The fat cat sat on the mat",
         ]);

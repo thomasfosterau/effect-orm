@@ -34,6 +34,11 @@ export const migrations = (h: Harness) => {
   const c = h.columns;
   const m = h.migrator;
   const test = <A, E>(name: string, f: () => Effect.Effect<A, E, Env>) => registerTest(h, name, f);
+  const linkColumns = () => ({
+    versionId: c.integer().named("version_id"),
+    version: c.integer(),
+    url: c.text(),
+  });
 
   /** Names of the user tables and views, as the database reports them. */
   const relations = Effect.map(
@@ -401,11 +406,6 @@ export const migrations = (h: Harness) => {
           Constraint.primaryKey({ columns: [t.id, t.version] }),
           Constraint.check("versions_words_check", gte(t.words, 0)),
         ]);
-        const linkColumns = () => ({
-          versionId: c.integer().named("version_id"),
-          version: c.integer(),
-          url: c.text(),
-        });
         const links1 = Table.make("links", linkColumns(), (t) => [
           Constraint.unique().on(t.versionId, t.url),
           Constraint.foreignKey({

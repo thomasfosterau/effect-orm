@@ -143,11 +143,12 @@ function run<A, E, R, ROut, LE>(
 const readFile = (file: string) =>
   Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(file));
 
+const fail = (cause: unknown) => new MigrationError({ message: String(cause), cause });
+
 /** Alchemy's migration runner, over the `SqlClient` in the environment. */
 const applyWithAlchemy = (out: string, dialect: "postgres" | "sqlite") =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const fail = (cause: unknown) => new MigrationError({ message: String(cause), cause });
     const executor: SqlExecutor = {
       dialect,
       query: (q, params) =>
@@ -441,11 +442,12 @@ describe("Generate.baseline", () => {
   );
 });
 
+const problems = (e: Effect.Error<ReturnType<typeof Generate.check>>) => {
+  expect(e._tag).toBe("MigrationCheckError");
+  return e._tag === "MigrationCheckError" ? e.problems : [];
+};
+
 describe("Generate.check", () => {
-  const problems = (e: Effect.Error<ReturnType<typeof Generate.check>>) => {
-    expect(e._tag).toBe("MigrationCheckError");
-    return e._tag === "MigrationCheckError" ? e.problems : [];
-  };
   const pgV3 = (() => {
     const users = Table.make("users", {
       id: Pg.integer().autoIncrement(),

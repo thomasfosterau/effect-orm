@@ -80,12 +80,13 @@ describe("SQLite table options", () => {
   );
 });
 
+const notes = (text: string) =>
+  comment(Table.make("notes", { body: Column.text().comment(text) }), text);
+
 describe("SQLite comments", () => {
   it.effect("are left out, and changing one changes nothing", () =>
     run(
       Effect.gen(function* () {
-        const notes = (text: string) =>
-          comment(Table.make("notes", { body: Column.text().comment(text) }), text);
         const plan = yield* Migrator.apply(Database.make("x", { notes: notes("a") }));
         expect(plan.statements.join("\n")).not.toContain("COMMENT");
         const plan2 = yield* Migrator.apply(Database.make("x", { notes: notes("b") }));

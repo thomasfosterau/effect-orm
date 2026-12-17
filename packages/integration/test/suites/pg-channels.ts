@@ -10,23 +10,24 @@ import { Database, Table } from "@thomasfosterau/effect-orm";
 import { Channel, Column } from "@thomasfosterau/effect-orm-pg";
 import { type Harness, setup, test } from "../harness.ts";
 
+// Listen, give LISTEN time to register, then send.
+const exchange = <A, E, R, E2, R2>(
+  listener: Effect.Effect<A, E, R>,
+  send: Effect.Effect<unknown, E2, R2>,
+) =>
+  Effect.gen(function* () {
+    const fiber = yield* Effect.forkChild(listener);
+    yield* Effect.sleep("300 millis");
+    yield* send;
+    return yield* Fiber.join(fiber);
+  });
+
+const unique = () => `orders_${Math.random().toString(36).slice(2, 10)}`;
+
 export const postgresChannels = (h: Harness) => {
   const orders = Table.make("orders", { id: Column.integer().primaryKey() });
   const app = Database.make("pgchannels", { orders });
-  const unique = () => `orders_${Math.random().toString(36).slice(2, 10)}`;
   const Order = Schema.Struct({ id: Schema.Finite, total: Schema.Finite });
-
-  // Listen, give LISTEN time to register, then send.
-  const exchange = <A, E, R, E2, R2>(
-    listener: Effect.Effect<A, E, R>,
-    send: Effect.Effect<unknown, E2, R2>,
-  ) =>
-    Effect.gen(function* () {
-      const fiber = yield* Effect.forkChild(listener);
-      yield* Effect.sleep("300 millis");
-      yield* send;
-      return yield* Fiber.join(fiber);
-    });
 
   describe("postgres listen and notify", () => {
     test(h, "typed JSON payloads, sent on commit only", () =>

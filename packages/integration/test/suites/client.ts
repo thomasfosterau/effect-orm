@@ -24,6 +24,9 @@ import { makeSchema } from "../schema.ts";
 export const client = (h: Harness) => {
   const s = makeSchema(h.columns);
   const c = h.columns;
+  const primaryOf = <D extends Database.AnyDatabase>(database: D) =>
+    Layer.effect(SqlClient.SqlClient, open(database));
+
   const events = Table.make("events", {
     id: c.integer().autoIncrement(),
     name: c.text(),
@@ -283,8 +286,6 @@ export const client = (h: Harness) => {
 
   describe("Client.Service", () => {
     class Db extends Client.Service<Db>()("test/Db", [s.app, analytics]) {}
-    const primaryOf = <D extends Database.AnyDatabase>(database: D) =>
-      Layer.effect(SqlClient.SqlClient, open(database));
     const countUsers = Effect.gen(function* () {
       const db = yield* Db;
       return yield* db.select({ n: count() }).from(s.users).one();

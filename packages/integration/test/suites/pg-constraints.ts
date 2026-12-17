@@ -14,6 +14,15 @@ const sqlState = (err: unknown): string | undefined => {
   return e?.code;
 };
 
+const prices = (check?: "not valid" | "valid") =>
+  Table.make("prices", { id: Column.integer().primaryKey(), amount: Column.integer() }, (t) =>
+    check === undefined
+      ? []
+      : check === "not valid"
+        ? [Constraint.check("prices_amount_check", gte(t.amount, 0)).notValid()]
+        : [Constraint.check("prices_amount_check", gte(t.amount, 0))],
+  );
+
 export const postgresConstraints = (h: Harness) => {
   const slots = Table.make(
     "slots",
@@ -84,17 +93,6 @@ export const postgresConstraints = (h: Harness) => {
 
     test(h, "NOT VALID constraints, validated by a later migration", () =>
       Effect.gen(function* () {
-        const prices = (check?: "not valid" | "valid") =>
-          Table.make(
-            "prices",
-            { id: Column.integer().primaryKey(), amount: Column.integer() },
-            (t) =>
-              check === undefined
-                ? []
-                : check === "not valid"
-                  ? [Constraint.check("prices_amount_check", gte(t.amount, 0)).notValid()]
-                  : [Constraint.check("prices_amount_check", gte(t.amount, 0))],
-          );
         const v1 = prices();
         const db = yield* setup(h, Database.make("pgprices", { prices: v1 }));
         yield* db.insert(v1).values([

@@ -72,6 +72,15 @@ const revisions = Table.make("revisions", revisionsColumns(), (t) => [
 
 const app = Database.make("app", { revisions, notes, owners });
 
+const snapshot = (objects: Database.Objects) =>
+  Snapshot.fromDatabase(Database.make("x", objects), Dialect.postgres);
+
+const failed = <A, E extends { readonly _tag: string }, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(
+    Effect.flip,
+    Effect.map((e) => e._tag),
+  );
+
 describe("Postgres constraints", () => {
   it.effect("creates composite keys, unique, check and foreign key constraints", () =>
     run(
@@ -148,13 +157,6 @@ describe("Postgres constraints", () => {
         yield* db.insert(notes).values({ id: 1, version: 1, ownerId: 1, slug: "a" });
         yield* db.insert(revisions).values({ noteId: 1, noteVersion: 1, body: "first" });
 
-        const failed = <A, E extends { readonly _tag: string }, R>(
-          effect: Effect.Effect<A, E, R>,
-        ) =>
-          effect.pipe(
-            Effect.flip,
-            Effect.map((e) => e._tag),
-          );
         // CHECK
         expect(yield* failed(db.insert(notes).values({ id: 2, version: 1, words: -1 }))).toBe(
           "CheckViolation",
@@ -288,8 +290,6 @@ describe("Postgres constraints", () => {
   );
 
   it("rejects constraints that cannot be right", () => {
-    const snapshot = (objects: Database.Objects) =>
-      Snapshot.fromDatabase(Database.make("x", objects), Dialect.postgres);
     const other = Table.make("other", { id: Column.integer().primaryKey() });
     // @ts-expect-error a column of another table: snapshot checks at run time too.
     const a = Table.make("a", { id: Column.integer() }, () => [

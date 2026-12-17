@@ -22,6 +22,10 @@ import { fixture } from "../schema.ts";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 
+// NULLs sort differently on each database: sort here.
+const key = (r: { title: Option.Option<string>; reviewer: Option.Option<string> }) =>
+  `${Option.getOrElse(r.title, () => "~")}/${Option.getOrElse(r.reviewer, () => "~")}`;
+
 export const joins = (h: Harness) => {
   const { seeded } = fixture(h);
 
@@ -171,9 +175,6 @@ export const joins = (h: Harness) => {
           .select({ title: s.posts.title, reviewer: s.users.name })
           .from(s.posts)
           .fullJoin(s.users, eq(s.posts.reviewerId, s.users.id));
-        // NULLs sort differently on each database: sort here.
-        const key = (r: { title: Option.Option<string>; reviewer: Option.Option<string> }) =>
-          `${Option.getOrElse(r.title, () => "~")}/${Option.getOrElse(r.reviewer, () => "~")}`;
         expect(Arr.sort(rows, Order.mapInput(Order.String, key))).toEqual([
           { title: Option.some("Drizzle"), reviewer: Option.some("Bob") },
           { title: Option.some("Effect"), reviewer: Option.none() },

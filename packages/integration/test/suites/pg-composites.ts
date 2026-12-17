@@ -9,26 +9,26 @@ import { asc, Database, eq, Table } from "@thomasfosterau/effect-orm";
 import { Column, Composite, Postgres, Range, Type } from "@thomasfosterau/effect-orm-pg";
 import { type Harness, setup, test } from "../harness.ts";
 
-export const postgresComposites = (h: Harness) => {
-  const address = (v: 1 | 2) =>
-    Composite.make(
-      "address",
-      v === 1
-        ? {
-            street: Column.text(),
-            city: Column.text(),
-            postcode: Column.integer().nullable(),
-            verified: Column.boolean(),
-          }
-        : {
-            street: Column.text(),
-            city: Column.text(),
-            postcode: Column.integer().nullable(),
-            verified: Column.boolean(),
-            note: Column.text().nullable(),
-          },
-    );
+const address = (v: 1 | 2) =>
+  Composite.make(
+    "address",
+    v === 1
+      ? {
+          street: Column.text(),
+          city: Column.text(),
+          postcode: Column.integer().nullable(),
+          verified: Column.boolean(),
+        }
+      : {
+          street: Column.text(),
+          city: Column.text(),
+          postcode: Column.integer().nullable(),
+          verified: Column.boolean(),
+          note: Column.text().nullable(),
+        },
+  );
 
+export const postgresComposites = (h: Harness) => {
   describe("postgres composite types", () => {
     test(h, "composite columns round-trip, and fields change in place", () =>
       Effect.gen(function* () {

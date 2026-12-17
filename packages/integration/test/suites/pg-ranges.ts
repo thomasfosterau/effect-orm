@@ -12,6 +12,8 @@ import { asc, Database, eq, Table } from "@thomasfosterau/effect-orm";
 import { Column, Postgres, Range } from "@thomasfosterau/effect-orm-pg";
 import { type Harness, setup, test } from "../harness.ts";
 
+const at = (iso: string) => DateTime.makeUnsafe(iso);
+
 export const postgresRanges = (h: Harness) => {
   const bookings = Table.make("bookings", {
     id: Column.integer().primaryKey(),
@@ -24,7 +26,6 @@ export const postgresRanges = (h: Harness) => {
     slots: Column.int4multirange().nullable(),
   });
   const app = Database.make("pgranges", { bookings });
-  const at = (iso: string) => DateTime.makeUnsafe(iso);
   const seed = [
     {
       id: 1,

@@ -33,15 +33,13 @@ export const transactionOptions = (h: Harness) => {
 
   describe("transaction options", () => {
     describe.runIf(isPostgres)("on Postgres", () => {
-      test("isolationLevel goes into BEGIN", (db) =>
-        Effect.gen(function* () {
-          const level = (options?: Client.TransactionOptions) =>
-            db.transaction(
-              rawQuery<{ level: string }>(
-                "SELECT current_setting('transaction_isolation') AS level",
-              ),
-              options,
-            );
+      test("isolationLevel goes into BEGIN", (db) => {
+        const level = (options?: Client.TransactionOptions) =>
+          db.transaction(
+            rawQuery<{ level: string }>("SELECT current_setting('transaction_isolation') AS level"),
+            options,
+          );
+        return Effect.gen(function* () {
           expect(yield* level()).toEqual([{ level: "read committed" }]);
           expect(yield* level({ isolationLevel: "repeatable read" })).toEqual([
             { level: "repeatable read" },
@@ -49,7 +47,8 @@ export const transactionOptions = (h: Harness) => {
           expect(yield* level({ isolationLevel: "serializable" })).toEqual([
             { level: "serializable" },
           ]);
-        }));
+        });
+      });
 
       test("accessMode read only rejects writes", (db, s) =>
         Effect.gen(function* () {

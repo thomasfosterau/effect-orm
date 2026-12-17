@@ -86,6 +86,8 @@ describe("settings", () => {
   );
 });
 
+const rls = (t: Table.AnyTable) => Table.meta(t).options?.["rowLevelSecurity"];
+
 describe("policies", () => {
   const columns = { id: Column.integer(), owner: Column.text() };
 
@@ -101,7 +103,6 @@ describe("policies", () => {
   });
 
   it("hold the table's owner to them unless force is off", () => {
-    const rls = (t: Table.AnyTable) => Table.meta(t).options?.["rowLevelSecurity"];
     expect(rls(PgTable.rowLevelSecurity(Table.make("a", columns)))).toEqual({ force: true });
     expect(rls(PgTable.rowLevelSecurity(Table.make("b", columns), { force: false }))).toEqual({
       force: false,

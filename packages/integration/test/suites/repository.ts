@@ -39,6 +39,20 @@ const countingSelects = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 
 const unbounded = { concurrency: "unbounded" } as const;
 
+/** Count the invalidations of each key, synchronously as they happen. */
+const listen = (...keys: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const reactivity = yield* Reactivity.Reactivity;
+    const counts: Record<string, number> = R.fromEntries(keys.map((k) => [k, 0]));
+    for (const key of keys) {
+      const cancel = reactivity.registerUnsafe([key], () => {
+        counts[key] = (counts[key] ?? 0) + 1;
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(cancel));
+    }
+    return counts;
+  });
+
 export const repository = (h: Harness) => {
   const c = h.columns;
   const accounts = Table.make("accounts", {
@@ -326,20 +340,6 @@ export const repository = (h: Harness) => {
     });
 
     describe("reactivity", () => {
-      /** Count the invalidations of each key, synchronously as they happen. */
-      const listen = (...keys: ReadonlyArray<string>) =>
-        Effect.gen(function* () {
-          const reactivity = yield* Reactivity.Reactivity;
-          const counts: Record<string, number> = R.fromEntries(keys.map((k) => [k, 0]));
-          for (const key of keys) {
-            const cancel = reactivity.registerUnsafe([key], () => {
-              counts[key] = (counts[key] ?? 0) + 1;
-            });
-            yield* Effect.addFinalizer(() => Effect.sync(cancel));
-          }
-          return counts;
-        });
-
       test("reactiveById follows one row through insert, update and soft delete", (db) =>
         Effect.gen(function* () {
           const Accounts = Repository.make(db, accounts, { softDelete: accounts.deletedAt });

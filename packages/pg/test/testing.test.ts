@@ -78,9 +78,10 @@ describe("attempt", () => {
   );
 });
 
+const error = (reason: SqlError["reason"]) => new SqlError({ reason });
+
 describe("isRetryableConnectFailure", () => {
   it("retries connection failures and leaves a test's own errors alone", () => {
-    const error = (reason: SqlError["reason"]) => new SqlError({ reason });
     expect(Testing.isRetryableConnectFailure(error(new ConnectionError({ cause: "reset" })))).toBe(
       true,
     );
