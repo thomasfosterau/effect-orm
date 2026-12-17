@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";
 import { asc, Database, eq, gt } from "@thomasfosterau/effect-orm";
 import { Column, Policy, Postgres, Role, Table } from "@thomasfosterau/effect-orm-pg";
-import { failure, type Harness, rawQuery, setup, test } from "../harness.ts";
+import { failure, type Harness, rawQuery, rootCause, setup, test } from "../harness.ts";
 
 /** Run as `rls_author` with `app.user` set, in a transaction. */
 const as = <A, E, R>(user: string, effect: Effect.Effect<A, E, R>) =>
@@ -67,10 +67,8 @@ export const postgresPolicies = (h: Harness) => {
         const err = yield* failure(
           db.transaction(as("ann", db.insert(notes).values({ id: 4, owner: "bob", body: "x" }))),
         );
-        let cause: any = err;
-        while (cause?.cause && typeof cause.cause === "object") cause = cause.cause;
         // insufficient_privilege: new row violates row-level security policy
-        expect(cause?.code).toBe("42501");
+        expect(rootCause(err).code).toBe("42501");
         // Updates only reach visible rows of her own.
         yield* db.transaction(
           as("ann", db.update(notes).set({ body: "edited" }).where(gt(notes.id, 0))),

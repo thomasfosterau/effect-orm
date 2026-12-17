@@ -6,13 +6,9 @@ import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";
 import { Constraint, Database, eq, gte, Table } from "@thomasfosterau/effect-orm";
 import { Column, Range } from "@thomasfosterau/effect-orm-pg";
-import { failure, type Harness, rawQuery, setup, test } from "../harness.ts";
+import { failure, type Harness, rawQuery, rootCause, setup, test } from "../harness.ts";
 
-const sqlState = (err: unknown): string | undefined => {
-  let e: any = err;
-  while (e?.cause && typeof e.cause === "object") e = e.cause;
-  return e?.code;
-};
+const sqlState = (err: unknown): string | undefined => rootCause(err).code;
 
 const prices = (check?: "not valid" | "valid") =>
   Table.make("prices", { id: Column.integer().primaryKey(), amount: Column.integer() }, (t) =>

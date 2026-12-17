@@ -9,6 +9,7 @@
 import * as Arr from "effect/Array";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as R from "effect/Record";
 import * as Option from "effect/Option";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
@@ -420,14 +421,17 @@ export const migrations = (h: Harness) => {
         yield* rawQuery(
           `INSERT INTO links (version_id, version, url) VALUES (1, 1, 'a'), (2, 1, 'b')`,
         );
-        for (const bad of [
-          `INSERT INTO versions (id, version) VALUES (1, 1)`,
-          `INSERT INTO versions (id, version, words) VALUES (3, 1, -1)`,
-          `INSERT INTO links (version_id, version, url) VALUES (1, 1, 'a')`,
-          `INSERT INTO links (version_id, version, url) VALUES (1, 7, 'c')`,
-        ]) {
-          expect((yield* failure(rawQuery(bad)))._tag).toBe("SqlError");
-        }
+        const rejected = yield* Effect.forEach(
+          [
+            `INSERT INTO versions (id, version) VALUES (1, 1)`,
+            `INSERT INTO versions (id, version, words) VALUES (3, 1, -1)`,
+            `INSERT INTO links (version_id, version, url) VALUES (1, 1, 'a')`,
+            `INSERT INTO links (version_id, version, url) VALUES (1, 7, 'c')`,
+          ],
+          (bad) => Effect.map(failure(rawQuery(bad)), (e) => e._tag),
+          { concurrency: 1 },
+        );
+        expect(rejected).toEqual(["SqlError", "SqlError", "SqlError", "SqlError"]);
         yield* rawQuery(`UPDATE versions SET version = 2 WHERE id = 1`);
         yield* rawQuery(`DELETE FROM versions WHERE id = 2`);
         const rows = yield* rawQuery<{ version: number | bigint; url: string }>(
@@ -452,12 +456,12 @@ export const migrations = (h: Harness) => {
         yield* m.apply(v2);
         expect((yield* m.plan(v2)).changes).toEqual([]);
         yield* rawQuery(`INSERT INTO links (version_id, version, url) VALUES (1, 2, 'a')`);
-        for (const bad of [
-          `INSERT INTO versions (id, version) VALUES (5, 1)`,
-          `DELETE FROM versions WHERE id = 1`,
-        ]) {
-          expect((yield* failure(rawQuery(bad)))._tag).toBe("SqlError");
-        }
+        const rejected2 = yield* Effect.forEach(
+          [`INSERT INTO versions (id, version) VALUES (5, 1)`, `DELETE FROM versions WHERE id = 1`],
+          (bad) => Effect.map(failure(rawQuery(bad)), (e) => e._tag),
+          { concurrency: 1 },
+        );
+        expect(rejected2).toEqual(["SqlError", "SqlError"]);
       }));
 
     test("creates views after their tables and recreates them when the tables change", () =>
@@ -566,13 +570,18 @@ export const migrations = (h: Harness) => {
 
     test("migrates many versions in a row", () =>
       Effect.gen(function* () {
-        let cols: Record<string, ReturnType<ReturnType<typeof c.text>["nullable"]>> = {};
-        for (let i = 0; i < 8; i++) {
-          cols = { ...cols, [`c${i}`]: c.text().nullable() };
-          const t = Table.make("wide", { id: c.integer().autoIncrement(), ...cols });
-          yield* m.apply(Database.make("lib", { wide: t }));
-          yield* rawQuery(`INSERT INTO wide (c${i}) VALUES ('v${i}')`);
-        }
+        yield* Effect.forEach(
+          Arr.range(0, 7),
+          (i) => {
+            const cols = R.fromEntries(Arr.makeBy(i + 1, (j) => [`c${j}`, c.text().nullable()]));
+            const t = Table.make("wide", { id: c.integer().autoIncrement(), ...cols });
+            return Effect.andThen(
+              m.apply(Database.make("lib", { wide: t })),
+              rawQuery(`INSERT INTO wide (c${i}) VALUES ('v${i}')`),
+            );
+          },
+          { concurrency: 1, discard: true },
+        );
         expect(yield* columnsOf("wide")).toHaveLength(9);
         expect(yield* m.history(Database.make("lib", {}))).toHaveLength(8);
         const rows = yield* rawQuery(`SELECT * FROM wide`);

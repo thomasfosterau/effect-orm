@@ -137,9 +137,12 @@ export const client = (h: Harness) => {
       Effect.gen(function* () {
         const primary = yield* open(s.app);
         const replicas = [yield* open(s.app), yield* open(s.app), yield* open(s.app)];
-        for (const [i, sql] of replicas.entries()) {
-          yield* sql.unsafe(`INSERT INTO users (name, email) VALUES ('replica ${i}', 'r${i}@x')`);
-        }
+        yield* Effect.forEach(
+          replicas,
+          (sql, i) =>
+            sql.unsafe(`INSERT INTO users (name, email) VALUES ('replica ${i}', 'r${i}@x')`),
+          { concurrency: 1, discard: true },
+        );
         const db = yield* Client.make(
           Client.connect(s.app, {
             primary: Effect.succeed(primary),
@@ -147,8 +150,11 @@ export const client = (h: Harness) => {
           }),
         );
         const name = db.select({ name: s.users.name }).from(s.users).one();
-        const seen: Array<string> = [];
-        for (let i = 0; i < 6; i++) seen.push((yield* name).name);
+        const seen = yield* Effect.replicateEffect(
+          Effect.map(name, (r) => r.name),
+          6,
+          { concurrency: 1 },
+        );
         expect(seen).toEqual([
           "replica 0",
           "replica 1",
@@ -187,8 +193,11 @@ export const client = (h: Harness) => {
             replicas: [Effect.succeed(down), Effect.succeed(good)],
           }),
         );
-        const seen: Array<string> = [];
-        for (let i = 0; i < 4; i++) seen.push((yield* name(db)).name);
+        const seen = yield* Effect.replicateEffect(
+          Effect.map(name(db), (r) => r.name),
+          4,
+          { concurrency: 1 },
+        );
         expect(seen).toEqual(["replica", "replica", "replica", "replica"]);
         // Tried once, then left out of the rotation while it rests.
         expect(attempts).toBe(1);
@@ -201,12 +210,12 @@ export const client = (h: Harness) => {
           }),
         );
         attempts = 0;
-        for (let i = 0; i < 3; i++) {
-          const row = yield* name(flaky).pipe(
-            Effect.provideService(Client.ReplicaRetryAfter, Duration.zero),
-          );
-          expect(row.name).toBe("replica");
-        }
+        const rows = yield* Effect.replicateEffect(
+          name(flaky).pipe(Effect.provideService(Client.ReplicaRetryAfter, Duration.zero)),
+          3,
+          { concurrency: 1 },
+        );
+        expect(rows.map((row) => row.name)).toEqual(["replica", "replica", "replica"]);
         expect(attempts).toBe(3);
 
         // Every replica down: the primary serves the read.

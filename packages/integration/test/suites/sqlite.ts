@@ -20,7 +20,14 @@ import {
 } from "@thomasfosterau/effect-orm";
 import { Column, Migrator, Trigger } from "@thomasfosterau/effect-orm-sqlite";
 import type { BugId } from "../bugs.ts";
-import { type Env, failure, type Harness, rawQuery, test as registerTest } from "../harness.ts";
+import {
+  type Env,
+  failure,
+  type Harness,
+  rawQuery,
+  rootCause,
+  test as registerTest,
+} from "../harness.ts";
 
 export const sqliteOnly = (h: Harness) => {
   const users = Table.make("users", {
@@ -206,9 +213,8 @@ export const sqliteOnly = (h: Harness) => {
         expect(
           yield* db.select({ before: renames.before, after: renames.after }).from(renames),
         ).toEqual([{ before: "Ada", after: "Ada L." }]);
-        let err: any = yield* failure(db.insert(users).values({ name: "root" }));
-        while (err.cause && typeof err.cause === "object") err = err.cause;
-        expect(err.message).toContain("root is reserved");
+        const err = yield* failure(db.insert(users).values({ name: "root" }));
+        expect(rootCause(err).message).toContain("root is reserved");
       }),
     );
 

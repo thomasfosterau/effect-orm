@@ -23,12 +23,16 @@ const listen = (...keys: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const reactivity = yield* Reactivity.Reactivity;
     const counts: Record<string, number> = R.fromEntries(keys.map((k) => [k, 0]));
-    for (const key of keys) {
-      const cancel = reactivity.registerUnsafe([key], () => {
-        counts[key] = (counts[key] ?? 0) + 1;
-      });
-      yield* Effect.addFinalizer(() => Effect.sync(cancel));
-    }
+    yield* Effect.forEach(
+      keys,
+      (key) => {
+        const cancel = reactivity.registerUnsafe([key], () => {
+          counts[key] = (counts[key] ?? 0) + 1;
+        });
+        return Effect.addFinalizer(() => Effect.sync(cancel));
+      },
+      { concurrency: 1, discard: true },
+    );
     return counts;
   });
 

@@ -26,6 +26,7 @@ import {
   failure,
   type Harness,
   rawQuery,
+  rootCause,
   test as registerTest,
   plain,
 } from "../harness.ts";
@@ -33,11 +34,7 @@ import {
 const q = Query.unbound;
 
 /** The innermost error's message and code, however the driver nests it. */
-const pgError = (err: unknown): { message: string; code: string | undefined } => {
-  let e: any = err;
-  while (e?.cause && typeof e.cause === "object") e = e.cause;
-  return { message: String(e?.message), code: e?.code };
-};
+const pgError = rootCause;
 
 const plus = (a: Expr.Expr<number>, b: Expr.Expr<number> | number) =>
   sql`${a} + ${b}`.as(Schema.Int);

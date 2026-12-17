@@ -44,12 +44,16 @@ const listen = (...keys: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const reactivity = yield* Reactivity.Reactivity;
     const counts: Record<string, number> = R.fromEntries(keys.map((k) => [k, 0]));
-    for (const key of keys) {
-      const cancel = reactivity.registerUnsafe([key], () => {
-        counts[key] = (counts[key] ?? 0) + 1;
-      });
-      yield* Effect.addFinalizer(() => Effect.sync(cancel));
-    }
+    yield* Effect.forEach(
+      keys,
+      (key) => {
+        const cancel = reactivity.registerUnsafe([key], () => {
+          counts[key] = (counts[key] ?? 0) + 1;
+        });
+        return Effect.addFinalizer(() => Effect.sync(cancel));
+      },
+      { concurrency: 1, discard: true },
+    );
     return counts;
   });
 
@@ -315,8 +319,11 @@ export const repository = (h: Harness) => {
       test("batchSize splits large batches", (db) =>
         Effect.gen(function* () {
           const Accounts = Repository.make(db, accounts, { batchSize: 2 });
-          for (const i of [1, 2, 3, 4, 5])
-            yield* Accounts.insertVoid({ name: `u${i}`, email: `${i}@x` });
+          yield* Effect.forEach(
+            [1, 2, 3, 4, 5],
+            (i) => Accounts.insertVoid({ name: `u${i}`, email: `${i}@x` }),
+            { concurrency: 1, discard: true },
+          );
           const { result, selects } = yield* countingSelects(
             Effect.all([1, 2, 3, 4, 5].map(Accounts.findById), unbounded),
           );

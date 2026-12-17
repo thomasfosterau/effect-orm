@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 import { describe, expect, expectTypeOf } from "vite-plus/test";
 import { asc, Database, Table } from "@thomasfosterau/effect-orm";
 import { Column, PgSchema, Postgres, Sequence } from "@thomasfosterau/effect-orm-pg";
-import { failure, type Harness, rawQuery, setup, test, plain } from "../harness.ts";
+import { failure, type Harness, rawQuery, rootCause, setup, test, plain } from "../harness.ts";
 
 export const postgresSequences = (h: Harness) => {
   const orderNo = Sequence.make("order_no", { start: 1000, increment: 10 });
@@ -36,10 +36,8 @@ export const postgresSequences = (h: Harness) => {
         ]);
         // GENERATED ALWAYS refuses a value.
         const err = yield* failure(rawQuery(`INSERT INTO "orders" ("id", "item") VALUES (1, 'c')`));
-        let cause: any = err;
-        while (cause?.cause && typeof cause.cause === "object") cause = cause.cause;
         // generated_always
-        expect(cause?.code).toBe("428C9");
+        expect(rootCause(err).code).toBe("428C9");
       }),
     );
 

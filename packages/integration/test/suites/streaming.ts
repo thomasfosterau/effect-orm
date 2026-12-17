@@ -75,8 +75,12 @@ export const streaming = (h: Harness) => {
           .from(s.posts)
           .orderBy(desc(s.posts.views), desc(s.posts.id));
         const all = yield* query;
-        for (const pageSize of [1, 2, 4, 10])
-          expect(yield* collect(query.stream({ pageSize }))).toEqual(all);
+        const pages = yield* Effect.forEach(
+          [1, 2, 4, 10],
+          (pageSize) => collect(query.stream({ pageSize })),
+          { concurrency: 1 },
+        );
+        expect(pages).toEqual([all, all, all, all]);
       }),
     );
 
@@ -116,10 +120,14 @@ export const streaming = (h: Harness) => {
     test("streams a large table and stops early when taken from", (db, s) =>
       Effect.gen(function* () {
         const n = 2500;
-        for (let i = 0; i < n; i += 500)
-          yield* db
-            .insert(s.samples)
-            .values(Array.from({ length: 500 }, (_, j) => ({ int: i + j, text: `row ${i + j}` })));
+        yield* Effect.forEach(
+          Arr.range(0, n / 500 - 1),
+          (k) =>
+            db
+              .insert(s.samples)
+              .values(Arr.makeBy(500, (j) => ({ int: k * 500 + j, text: `row ${k * 500 + j}` }))),
+          { concurrency: 1, discard: true },
+        );
         const query = db.select({ int: s.samples.int }).from(s.samples).orderBy(asc(s.samples.id));
         const total = yield* Stream.runCount(query.stream());
         expect(total).toBe(n);

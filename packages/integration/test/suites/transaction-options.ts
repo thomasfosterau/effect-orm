@@ -83,12 +83,15 @@ export const transactionOptions = (h: Harness) => {
     describe.skipIf(isPostgres)("not on Postgres", () => {
       test("behavior picks the BEGIN and commits", (db, s) =>
         Effect.gen(function* () {
-          for (const behavior of ["deferred", "immediate", "exclusive"] as const) {
-            yield* db.transaction(
-              db.insert(s.users).values({ name: behavior, email: `${behavior}@x` }),
-              { behavior },
-            );
-          }
+          yield* Effect.forEach(
+            ["deferred", "immediate", "exclusive"] as const,
+            (behavior) =>
+              db.transaction(
+                db.insert(s.users).values({ name: behavior, email: `${behavior}@x` }),
+                { behavior },
+              ),
+            { concurrency: 1, discard: true },
+          );
           expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 3 });
         }));
 

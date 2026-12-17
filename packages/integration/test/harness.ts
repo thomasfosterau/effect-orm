@@ -315,3 +315,14 @@ export const test = <A, E>(
   effect: () => Effect.Effect<A, E, Env>,
   bugs?: ReadonlyArray<BugId>,
 ) => register(h, name, () => run(h, effect()), bugs);
+
+/** The innermost error a driver wrapped, read for its `message` and SQLSTATE `code`. */
+export const rootCause = (
+  err: unknown,
+): { readonly message: string; readonly code: string | undefined } =>
+  P.hasProperty(err, "cause") && P.isObject(err.cause)
+    ? rootCause(err.cause)
+    : {
+        message: P.hasProperty(err, "message") ? String(err.message) : String(err),
+        code: P.hasProperty(err, "code") && P.isString(err.code) ? err.code : undefined,
+      };
