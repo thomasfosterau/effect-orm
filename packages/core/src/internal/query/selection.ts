@@ -1,0 +1,200 @@
+/**
+ * Selections and the type-level scope rules: which tables a query has, what its
+ * clauses accept, and the requirement a field from a missing table adds.
+ */
+import type * as DialectTypes from "../../Dialect.ts";
+import type {
+  Aggregate,
+  AnyExpr,
+  Expr,
+  ExprTables,
+  ExprTypeId,
+  Node,
+  WindowMarker,
+} from "../../Expr.ts";
+import * as Table from "../../Table.ts";
+import type { SelectState } from "./state.ts";
+
+export type Simplify<A> = { [K in keyof A]: A[K] } & {};
+
+/**
+ * A selection field: an expression, a whole table, or an object of fields,
+ * which the row nests (`{ author: { id: users.id, name: users.name } }`).
+ * A nested object is always an object: on an outer join its fields are
+ * nullable, as they would be at the top level.
+ */
+export type SelectionField = AnyExpr | Table.AnyTable | NestedSelection;
+export interface NestedSelection {
+  readonly [key: string]: SelectionField;
+}
+export type Selection = Record<string, SelectionField>;
+
+export type TablesMap = Record<string, Table.AnyTable>;
+
+export type FieldTables<F> = F extends { readonly [ExprTypeId]: any }
+  ? ExprTables<F>
+  : F extends Table.AnyTable
+    ? Table.Name<F>
+    : F extends NestedSelection
+      ? SelectionTables<F>
+      : never;
+export type SelectionTables<S> = { [K in keyof S]: FieldTables<S[K]> }[keyof S];
+
+export type FieldResult<F, Nullable extends string> = F extends Table.AnyTable
+  ? Table.Name<F> extends Nullable
+    ? Table.Select<F> | null
+    : Table.Select<F>
+  : F extends Aggregate<infer T, any>
+    ? T
+    : F extends Expr<infer T, infer Tb>
+      ? [Extract<Tb, Nullable>] extends [never]
+        ? T
+        : T | null
+      : F extends NestedSelection
+        ? SelectionResult<F, Nullable>
+        : never;
+
+export type SelectionResult<S, Nullable extends string> = Simplify<{
+  readonly [K in keyof S]: FieldResult<S[K], Nullable>;
+}>;
+
+export type ImplicitResult<
+  TM extends TablesMap,
+  Nullable extends string,
+  Joined extends boolean,
+> = Joined extends false
+  ? Table.Select<TM[keyof TM]>
+  : Simplify<{ readonly [K in keyof TM]: FieldResult<TM[K], Nullable> }>;
+
+export type RowOf<
+  Sel,
+  TM extends TablesMap,
+  Nullable extends string,
+  Joined extends boolean,
+> = Sel extends Selection ? SelectionResult<Sel, Nullable> : ImplicitResult<TM, Nullable, Joined>;
+
+/** The dialects of a query's tables. */
+export type TablesDialects<TM extends TablesMap> = {
+  [K in keyof TM]: TM[K] extends Table.AnyTable ? Table.Dialects<TM[K]> : never;
+}[keyof TM];
+
+/**
+ * What a query's clauses accept: its tables' names, and the markers of the
+ * dialect-only syntax its tables' dialect has (see `Dialect.Allowed`).
+ */
+export type InScope<TM extends TablesMap> = (keyof TM & string) | QueryAllowed<TM>;
+
+/** The dialect-only markers a query over `TM` accepts. */
+export type QueryAllowed<TM extends TablesMap> = 0 extends 1 & TM
+  ? DialectTypes.PostgresOnly | DialectTypes.SqliteOnly
+  : DialectTypes.Allowed<TablesDialects<TM>>;
+
+/** What a join's `on` accepts: the scope with the joined table. */
+export type JoinScope<TM extends TablesMap, T extends Table.AnyTable> = InScope<
+  TM & { readonly [K in Table.Name<T>]: T }
+>;
+
+/**
+ * The tables a grouping set (`ROLLUP`, `CUBE`, `GROUPING SETS`) groups by,
+ * whose columns its subtotal rows hold NULL for.
+ */
+export type GroupingSetTables<E> = E extends { readonly [GroupingSetId]: infer L }
+  ? L & string
+  : never;
+
+export const GroupingSetId: unique symbol = Symbol.for("effect-orm/Query/GroupingSet");
+export type GroupingSetId = typeof GroupingSetId;
+
+/** A `GROUP BY` item that groups by several sets of columns: `rollup`, `cube` or `groupingSets`. */
+export type GroupingSet<L extends string> = Expr<unknown, L | DialectTypes.PostgresOnly> & {
+  readonly [GroupingSetId]: L;
+};
+
+export interface JoinUsing<K extends string> {
+  readonly _tag: "JoinUsing";
+  readonly keys: ReadonlyArray<K>;
+}
+
+export interface NaturalJoin {
+  readonly _tag: "NaturalJoin";
+}
+
+/**
+ * `JOIN t USING (a, b)`, in place of a join's `on`: equal values of the
+ * columns with these keys, which the joined table and a table before it both
+ * have, under the same SQL name. `innerJoin(posts, using("authorId"))`. The
+ * type checks the joined table's keys; the tables before it are checked when
+ * the SQL is compiled.
+ */
+export const using = <const K extends string>(
+  ...keys: readonly [K, ...Array<K>]
+): JoinUsing<K> => ({ _tag: "JoinUsing", keys });
+
+/**
+ * `NATURAL JOIN`, in place of a join's `on`: equal values of every column
+ * name the two sides share. Beware: a column added to either table later
+ * changes the join.
+ */
+export const natural = (): NaturalJoin => ({ _tag: "NaturalJoin" });
+
+export const joinCondition = (
+  condition: AnyExpr | JoinUsing<string> | NaturalJoin,
+): { on: Node | undefined; using?: ReadonlyArray<string>; natural?: boolean } =>
+  "_tag" in condition && condition._tag === "JoinUsing"
+    ? { on: undefined, using: condition.keys }
+    : "_tag" in condition && condition._tag === "NaturalJoin"
+      ? { on: undefined, natural: true }
+      : { on: (condition as AnyExpr).node };
+
+/** The SQL names of join `i`'s USING columns, checked against the tables before it. */
+export const usingNames = (s: SelectState, i: number): ReadonlyArray<string> => {
+  const join = s.joins[i]!;
+  const joined = Table.meta(join.table);
+  const before = [s.from, ...s.joins.slice(0, i).map((j) => j.table)].map(Table.meta);
+  return join.using!.map((key) => {
+    const col = joined.columns[key];
+    if (!col) throw new Error(`using("${key}"): ${joined.name} has no such column`);
+    if (!before.some((m) => m.columns[key]?.name === col.name))
+      throw new Error(
+        `using("${key}"): no table before ${joined.name} has a column ${key} named "${col.name}"`,
+      );
+    return col.name;
+  });
+};
+
+/**
+ * A requirement that can never be provided: a selected column belongs to a
+ * table that is not in the query. Join the table to make it go away.
+ */
+export interface TableNotInQuery<out Name extends string> {
+  readonly _TableNotInQuery: Name;
+}
+
+/**
+ * A requirement that can never be provided: the statement comes from
+ * `Query.unbound`, so it belongs to a definition (a view, a function or
+ * trigger body) and has no database to run on. Render it with
+ * `toSQL(dialect)`, embed it, or build it from a client to run it.
+ */
+export interface UnboundQuery {
+  readonly _UnboundQuery: "UnboundQuery";
+}
+
+/** `UnboundQuery` when a statement is not bound to a client. */
+export type Unbound<Bound extends boolean> = Bound extends true ? never : UnboundQuery;
+
+/**
+ * The tables a query reads but does not have: those of its selection, and
+ * the outer tables it correlates with. A subquery's enclosing query must
+ * provide them; a query run on its own cannot.
+ */
+/** A selection's tables that the query lacks. Window functions are allowed in a selection. */
+export type FreeTables<Sel, Sources extends string, Outer extends string> = Exclude<
+  (Sel extends Selection ? SelectionTables<Sel> : never) | Outer,
+  Sources | WindowMarker
+>;
+export type Requirements<Sel, Sources extends string, Outer extends string = never> = [
+  FreeTables<Sel, Sources, Outer>,
+] extends [never]
+  ? never
+  : TableNotInQuery<FreeTables<Sel, Sources, Outer>>;
