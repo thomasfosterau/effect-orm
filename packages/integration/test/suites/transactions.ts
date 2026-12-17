@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import { assert, describe, expect } from "vite-plus/test";
 import { count, eq } from "@thomasfosterau/effect-orm";
-import type { Harness } from "../harness.ts";
+import { ExpectationError, type Harness } from "../harness.ts";
 import { fixture } from "../schema.ts";
 
 export const transactions = (h: Harness) => {
@@ -66,7 +66,7 @@ export const transactions = (h: Harness) => {
           db.transaction(
             Effect.gen(function* () {
               yield* db.insert(s.users).values({ name: "Ada", email: "a@x" });
-              return yield* Effect.die(new Error("defect"));
+              return yield* Effect.die(new ExpectationError({ message: "defect" }));
             }),
           ),
         );

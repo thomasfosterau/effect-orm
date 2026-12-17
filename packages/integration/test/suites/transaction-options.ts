@@ -13,18 +13,21 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import { describe, expect } from "vite-plus/test";
 import { Client, count, eq } from "@thomasfosterau/effect-orm";
-import { type Harness, rawQuery } from "../harness.ts";
+import { ExpectationError, type Harness, rawQuery } from "../harness.ts";
 import { fixture } from "../schema.ts";
 import * as P from "effect/Predicate";
 
 /** The defect an effect died with. */
 const defect = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  Effect.map(Effect.exit(effect), (exit) => {
-    if (Exit.isSuccess(exit)) throw new Error("Expected a defect, got a success");
+  Effect.flatMap(Effect.exit(effect), (exit) => {
+    if (Exit.isSuccess(exit))
+      return Effect.die(new ExpectationError({ message: "Expected a defect, got a success" }));
     const die = Cause.findDefect(exit.cause);
-    if (!Result.isSuccess(die))
-      throw new Error(`Expected a defect, got ${Cause.pretty(exit.cause)}`);
-    return die.success;
+    return Result.isSuccess(die)
+      ? Effect.succeed(die.success)
+      : Effect.die(
+          new ExpectationError({ message: `Expected a defect, got ${Cause.pretty(exit.cause)}` }),
+        );
   });
 
 export const transactionOptions = (h: Harness) => {

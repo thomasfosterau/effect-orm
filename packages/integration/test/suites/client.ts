@@ -179,7 +179,7 @@ export const client = (h: Harness) => {
           apply: () => {
             attempts++;
             const error = new SqlError.SqlError({
-              reason: new SqlError.ConnectionError({ cause: new Error("down"), message: "down" }),
+              reason: new SqlError.ConnectionError({ cause: "down", message: "down" }),
             });
             return { withoutTransform: Effect.fail(error) };
           },
@@ -233,7 +233,7 @@ export const client = (h: Harness) => {
             withoutTransform: Effect.fail(
               new SqlError.SqlError({
                 reason: new SqlError.SqlSyntaxError({
-                  cause: new Error("syntax"),
+                  cause: "syntax",
                   message: "syntax",
                 }),
               }),

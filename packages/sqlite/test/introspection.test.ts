@@ -4,6 +4,7 @@
  */
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import { describe, expect, expectTypeOf } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import {
@@ -31,6 +32,11 @@ const published = View.make("published", (q) =>
     .where(eq(posts.status, "published")),
 );
 
+class UnknownSortKey extends Schema.TaggedError<UnknownSortKey>("sqlite-test/UnknownSortKey")(
+  "UnknownSortKey",
+  { key: Schema.String },
+) {}
+
 /** A JSON:API-style sort: `-title` is descending, keys are property names. */
 const sortBy = <Q extends Query.AnySelect, T extends Table.AnyTable>(
   query: Q,
@@ -40,7 +46,7 @@ const sortBy = <Q extends Query.AnySelect, T extends Table.AnyTable>(
   const columns: Record<string, Expr.AnyExpr> = Table.getColumns(table);
   return sort.reduce((q, key) => {
     const column = columns[key.replace(/^-/, "")];
-    if (column === undefined) throw new Error(`Unknown sort key ${key}`);
+    if (column === undefined) throw new UnknownSortKey({ key });
     return q.orderBy(key.startsWith("-") ? desc(column) : asc(column));
   }, query);
 };

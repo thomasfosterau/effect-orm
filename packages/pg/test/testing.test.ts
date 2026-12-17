@@ -97,7 +97,7 @@ describe("isRetryableConnectFailure", () => {
         ),
       ),
     ).toBe(false);
-    expect(Testing.isRetryableConnectFailure(new Error("x"))).toBe(false);
+    expect(Testing.isRetryableConnectFailure("x")).toBe(false);
   });
 });
 

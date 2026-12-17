@@ -275,7 +275,7 @@ export const repository = (h: Harness) => {
           const ada = yield* Accounts.insert({ name: "Ada", email: "a@x" });
           const bob = yield* Accounts.insert({ name: "Bob", email: "b@x" });
           const { result, selects } = yield* countingSelects(
-            Effect.all([bob.id, ada.id, bob.id].map(Accounts.findById), {
+            Effect.forEach([bob.id, ada.id, bob.id], (id) => Accounts.findById(id), {
               concurrency: "unbounded",
             }),
           );
@@ -310,7 +310,9 @@ export const repository = (h: Harness) => {
           const bob = yield* Accounts.insert({ name: "Bob", email: "b@x" });
           yield* Accounts.delete(bob.id);
           const { result, selects } = yield* countingSelects(
-            Effect.all([ada.id, bob.id].map(Accounts.findByIdOption), { concurrency: "unbounded" }),
+            Effect.forEach([ada.id, bob.id], (id) => Accounts.findByIdOption(id), {
+              concurrency: "unbounded",
+            }),
           );
           expect(result).toEqual([Option.some(ada), Option.none()]);
           expect(selects).toBe(1);
@@ -325,7 +327,9 @@ export const repository = (h: Harness) => {
             { concurrency: 1, discard: true },
           );
           const { result, selects } = yield* countingSelects(
-            Effect.all([1, 2, 3, 4, 5].map(Accounts.findById), { concurrency: "unbounded" }),
+            Effect.forEach([1, 2, 3, 4, 5], (id) => Accounts.findById(id), {
+              concurrency: "unbounded",
+            }),
           );
           expect(result.map((r) => r.name)).toEqual(["u1", "u2", "u3", "u4", "u5"]);
           expect(selects).toBe(3);
@@ -338,7 +342,7 @@ export const repository = (h: Harness) => {
             Effect.gen(function* () {
               yield* Accounts.insert({ name: "Ada", email: "a@x" });
               yield* Accounts.insert({ name: "Bob", email: "b@x" });
-              const rows = yield* Effect.all([1, 2].map(Accounts.findById), {
+              const rows = yield* Effect.forEach([1, 2], (id) => Accounts.findById(id), {
                 concurrency: "unbounded",
               });
               return rows.map((r) => r.name);

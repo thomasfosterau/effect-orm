@@ -25,7 +25,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Reactivity from "effect/reactivity/Reactivity";
-import type * as Schema from "effect/Schema";
+import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import {
@@ -247,10 +247,19 @@ export const setup = <D extends Database.AnyDatabase>(h: Harness, database: D) =
     return yield* Client.make(database);
   });
 
+/** A test's expectation about an outcome that did not hold. */
+export class ExpectationError extends Schema.TaggedError<ExpectationError>(
+  "integration/ExpectationError",
+)("ExpectationError", { message: Schema.String }) {}
+
 /** The failure of an effect, as a value (fails the test if it succeeds). */
 export const failure = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(
-    Effect.flatMap((a) => Effect.die(new Error(`Expected a failure, got ${Formatter.format(a)}`))),
+    Effect.flatMap((a) =>
+      Effect.die(
+        new ExpectationError({ message: `Expected a failure, got ${Formatter.format(a)}` }),
+      ),
+    ),
     Effect.flip,
   );
 
@@ -262,7 +271,7 @@ export const failureTagged = <A, E extends { readonly _tag: string }, R, K exten
   Effect.flatMap(failure(effect), (e) =>
     isTag<E, K>(e, tag)
       ? Effect.succeed(e)
-      : Effect.die(new Error(`Expected a ${tag}, got ${e._tag}`)),
+      : Effect.die(new ExpectationError({ message: `Expected a ${tag}, got ${e._tag}` })),
   );
 
 const isTag = <E extends { readonly _tag: string }, K extends E["_tag"]>(

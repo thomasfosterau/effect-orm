@@ -68,7 +68,9 @@ export const resolver = (h: Harness) => {
       Effect.gen(function* () {
         const userById = Resolver.findById(db, defs.users);
         const { result, selects } = yield* countingSelects(
-          Effect.all([cy.id, ada.id, bob.id].map(userById.execute), { concurrency: "unbounded" }),
+          Effect.forEach([cy.id, ada.id, bob.id], (id) => userById.execute(id), {
+            concurrency: "unbounded",
+          }),
         );
         expect(result.map((u) => u.name)).toEqual(["Cy", "Ada", "Bob"]);
         expect(result[1]).toEqual(ada);
@@ -82,7 +84,7 @@ export const resolver = (h: Harness) => {
         Effect.gen(function* () {
           const userById = Resolver.findById(db, defs.users);
           const { result, selects } = yield* countingSelects(
-            Effect.all([ada.id, ada.id, ada.id].map(userById.execute), {
+            Effect.forEach([ada.id, ada.id, ada.id], (id) => userById.execute(id), {
               concurrency: "unbounded",
             }),
           );
@@ -189,7 +191,7 @@ export const resolver = (h: Harness) => {
         });
         const { ada, bob, dee } = people;
         const { result, selects } = yield* countingSelects(
-          Effect.all([ada.id, bob.id, dee.id].map(postsByAuthor.execute), {
+          Effect.forEach([ada.id, bob.id, dee.id], (id) => postsByAuthor.execute(id), {
             concurrency: "unbounded",
           }),
         );
