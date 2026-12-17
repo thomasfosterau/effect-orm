@@ -136,6 +136,30 @@ export const transactionOptions = (h: Harness) => {
         expect(yield* db.select().from(s.users)).toEqual([]);
       }));
 
+    test("inTransaction lets code pass options only when it opens the transaction", (db, s) =>
+      Effect.gen(function* () {
+        // What a library store does when it can't know whether its caller
+        // already opened a transaction.
+        const store = Effect.gen(function* () {
+          const options: Client.TransactionOptions | undefined = (yield* db.inTransaction)
+            ? undefined
+            : { isolationLevel: "serializable" };
+          return yield* db.transaction(
+            Effect.andThen(
+              db
+                .insert(s.users)
+                .values({ name: "Ada", email: options === undefined ? "inner@x" : "outer@x" }),
+              db.inTransaction,
+            ),
+            options,
+          );
+        });
+        expect(yield* db.inTransaction).toBe(false);
+        expect(yield* store).toBe(true);
+        expect(yield* db.transaction(store)).toBe(true);
+        expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 2 });
+      }));
+
     test("no options, or only undefined ones, nest as before", (db, s) =>
       Effect.gen(function* () {
         yield* db.transaction(

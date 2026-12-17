@@ -1,0 +1,13 @@
+{
+  "eslint(no-shadow)": 102,
+  "typescript(no-explicit-any)": 598,
+  "typescript(no-unnecessary-type-assertion)": 79,
+  "typescript(no-unnecessary-type-parameters)": 11,
+  "typescript(no-unsafe-argument)": 69,
+  "typescript(no-unsafe-assignment)": 89,
+  "typescript(no-unsafe-call)": 82,
+  "typescript(no-unsafe-member-access)": 137,
+  "typescript(no-unsafe-return)": 117,
+  "typescript(no-unsafe-type-assertion)": 562,
+  "unicorn(consistent-function-scoping)": 58
+}

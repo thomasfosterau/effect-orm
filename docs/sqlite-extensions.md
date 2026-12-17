@@ -4,7 +4,8 @@ SQLite has no `CREATE EXTENSION`. An extension is either compiled into the SQLit
 
 ```ts
 import { Database } from "@thomasfosterau/effect-orm";
-import { Column, Fts5, layer, SqliteVec } from "@thomasfosterau/effect-orm-sqlite";
+import { Column, Fts5, SqliteVec } from "@thomasfosterau/effect-orm-sqlite";
+import { layer } from "@thomasfosterau/effect-orm-sqlite/Client";
 
 const postsSearch = Fts5.table(
   "posts_search",

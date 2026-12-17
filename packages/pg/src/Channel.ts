@@ -86,26 +86,45 @@ export const notify = <A>(
   });
 
 /**
+ * Listen on `channel`, and succeed once `LISTEN` has registered with the
+ * payloads sent from then on, decoded. Anything sent after this succeeds is
+ * delivered, however late the stream is run. The listening connection is
+ * held until the scope closes; a payload that does not decode fails the
+ * stream with a `PayloadError`.
+ *
+ *     const payloads = yield* Channel.subscribe(orders)
+ *     yield* placeOrder // its notification is not missed
+ *     yield* payloads.pipe(Stream.take(1), Stream.runCollect)
+ */
+export const subscribe = <A>(
+  channel: Channel<A>,
+): Effect.Effect<
+  Stream.Stream<A, SqlError | PayloadError>,
+  SqlError | ListenUnsupported,
+  SqlClient.SqlClient | Scope.Scope
+> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    if (!hasListen(sql)) return yield* new ListenUnsupported({ channel: channel.name });
+    const queue = yield* sql.listen(channel.name);
+    const decode = Schema.decodeEffect(channel.payload);
+    return Stream.fromQueue(queue).pipe(
+      Stream.map((n) => (typeof n === "string" ? n : n.payload)),
+      Stream.mapEffect((payload) =>
+        decode(payload).pipe(
+          Effect.mapError((cause) => new PayloadError({ channel: channel.name, payload, cause })),
+        ),
+      ),
+    );
+  });
+
+/**
  * The payloads sent on `channel` from when the stream starts, decoded. The
  * stream holds a listening connection until it ends; a payload that does
- * not decode fails it with a `PayloadError`.
+ * not decode fails it with a `PayloadError`. A payload sent before `LISTEN`
+ * has registered is missed: use `subscribe` to know when it has.
  */
 export const listen = <A>(
   channel: Channel<A>,
 ): Stream.Stream<A, SqlError | ListenUnsupported | PayloadError, SqlClient.SqlClient> =>
-  Stream.unwrap(
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      if (!hasListen(sql)) return yield* new ListenUnsupported({ channel: channel.name });
-      const queue = yield* sql.listen(channel.name);
-      const decode = Schema.decodeEffect(channel.payload);
-      return Stream.fromQueue(queue).pipe(
-        Stream.map((n) => (P.isString(n) ? n : n.payload)),
-        Stream.mapEffect((payload) =>
-          decode(payload).pipe(
-            Effect.mapError((cause) => new PayloadError({ channel: channel.name, payload, cause })),
-          ),
-        ),
-      );
-    }),
-  );
+  Stream.unwrap(subscribe(channel));

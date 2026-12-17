@@ -18,6 +18,7 @@
  * `allowDestructive` is set, and changes a dialect cannot express fail with
  * `UnsupportedChangeError` before anything runs.
  */
+import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -420,10 +421,14 @@ export interface Migrator {
   /** Migrations applied to a database, oldest first. */
   readonly history: (
     database: Database.AnyDatabase,
-  ) => Effect.Effect<ReadonlyArray<HistoryEntry>, SqlError, SqlClient.SqlClient>;
+  ) => Effect.Effect<ReadonlyArray<HistoryEntry>, SqlError | StateError, SqlClient.SqlClient>;
 }
 
 export const stateTable = "_effect_orm_schema";
+
+const decodeStatements = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Array(Schema.String)),
+);
 
 /** Which version steps each database has run. */
 export const stepsTable = "_effect_orm_steps";
@@ -485,9 +490,11 @@ export const make = (options: MigratorOptions): Migrator => {
     );
 
   const recordStep = (sql: SqlClient.SqlClient, database: string, step: number) =>
-    sql.unsafe(
-      `INSERT INTO ${q(stepsTable)} (${q("database")}, ${q("step")}, ${q("applied_at")}) VALUES (${[0, 1, 2].map(d.placeholder).join(", ")})`,
-      [database, step, Date.now()],
+    Effect.flatMap(Clock.currentTimeMillis, (now) =>
+      sql.unsafe(
+        `INSERT INTO ${q(stepsTable)} (${q("database")}, ${q("step")}, ${q("applied_at")}) VALUES (${[0, 1, 2].map(d.placeholder).join(", ")})`,
+        [database, step, now],
+      ),
     );
 
   const renderEffect = (from: Snapshot.Snapshot, to: Snapshot.Snapshot) =>
@@ -627,7 +634,12 @@ export const make = (options: MigratorOptions): Migrator => {
           if (options.check) yield* options.check(sql, database.name);
           yield* sql.unsafe(
             `INSERT INTO ${q(stateTable)} (${q("database")}, ${q("snapshot")}, ${q("statements")}, ${q("applied_at")}) VALUES (${[0, 1, 2, 3].map(d.placeholder).join(", ")})`,
-            [database.name, JSON.stringify(p.to), JSON.stringify(p.statements), Date.now()],
+            [
+              database.name,
+              JSON.stringify(p.to),
+              JSON.stringify(p.statements),
+              yield* Clock.currentTimeMillis,
+            ],
           );
           return p;
         }),
@@ -655,7 +667,7 @@ export const make = (options: MigratorOptions): Migrator => {
           }
           yield* sql.unsafe(
             `INSERT INTO ${q(stateTable)} (${q("database")}, ${q("snapshot")}, ${q("statements")}, ${q("applied_at")}) VALUES (${[0, 1, 2, 3].map(d.placeholder).join(", ")})`,
-            [database.name, JSON.stringify(snapshot), "[]", Date.now()],
+            [database.name, JSON.stringify(snapshot), "[]", yield* Clock.currentTimeMillis],
           );
           if (Arr.isReadonlyArrayNonEmpty(database.steps)) {
             yield* ensureStepsTable(sql);
@@ -680,11 +692,16 @@ export const make = (options: MigratorOptions): Migrator => {
         `SELECT ${q("id")}, ${q("statements")}, ${q("applied_at")} FROM ${q(stateTable)} WHERE ${q("database")} = ${d.placeholder(0)} ORDER BY ${q("id")}`,
         [database.name],
       ).withoutTransform;
-      return rows.map((r) => ({
-        id: Number(r.id),
-        statements: JSON.parse(r.statements) as ReadonlyArray<string>,
-        appliedAt: new Date(Number(r.applied_at)),
-      }));
+      return yield* Effect.forEach(rows, (r) =>
+        decodeStatements(r.statements).pipe(
+          Effect.map((statements) => ({
+            id: Number(r.id),
+            statements,
+            appliedAt: new Date(Number(r.applied_at)),
+          })),
+          Effect.mapError((cause) => new StateError({ database: database.name, cause })),
+        ),
+      );
     });
 
   return {

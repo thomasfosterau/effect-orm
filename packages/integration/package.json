@@ -16,6 +16,8 @@
     "@thomasfosterau/effect-orm": "workspace:*",
     "@thomasfosterau/effect-orm-pg": "workspace:*",
     "@thomasfosterau/effect-orm-sqlite": "workspace:*",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "vite-plus": "catalog:",
+    "workerd": "catalog:"
   }
 }

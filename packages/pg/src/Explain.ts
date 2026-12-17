@@ -21,6 +21,7 @@
  * and, after `analyze`, actual times).
  */
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import type * as Statement from "effect/sql/Statement";
@@ -99,27 +100,87 @@ export interface Plan {
   readonly json: unknown;
 }
 
-const num = (v: unknown): Option.Option<number> => (P.isNumber(v) ? Option.some(v) : Option.none());
-const str = (v: unknown): Option.Option<string> => (P.isString(v) ? Option.some(v) : Option.none());
+const Fields = Schema.Record(Schema.String, Schema.Unknown);
+const optionalString = Schema.optionalKey(Schema.String);
+const optionalNumber = Schema.optionalKey(Schema.Number);
 
-const node = (raw: Record<string, unknown>): PlanNode => {
+/** A plan node as `EXPLAIN (FORMAT JSON)` reports it: the fields read here, and any others. */
+interface RawNode {
+  readonly "Node Type": string;
+  readonly "Relation Name"?: string;
+  readonly Alias?: string;
+  readonly "Index Name"?: string;
+  readonly "Join Type"?: string;
+  readonly "Parent Relationship"?: string;
+  readonly "Startup Cost"?: number;
+  readonly "Total Cost"?: number;
+  readonly "Plan Rows"?: number;
+  readonly "Plan Width"?: number;
+  readonly "Actual Startup Time"?: number;
+  readonly "Actual Total Time"?: number;
+  readonly "Actual Rows"?: number;
+  readonly "Actual Loops"?: number;
+  readonly Plans?: ReadonlyArray<RawNode>;
+  readonly [field: string]: unknown;
+}
+
+const RawNode: Schema.Codec<RawNode> = Schema.StructWithRest(
+  Schema.Struct({
+    "Node Type": Schema.String,
+    "Relation Name": optionalString,
+    Alias: optionalString,
+    "Index Name": optionalString,
+    "Join Type": optionalString,
+    "Parent Relationship": optionalString,
+    "Startup Cost": optionalNumber,
+    "Total Cost": optionalNumber,
+    "Plan Rows": optionalNumber,
+    "Plan Width": optionalNumber,
+    "Actual Startup Time": optionalNumber,
+    "Actual Total Time": optionalNumber,
+    "Actual Rows": optionalNumber,
+    "Actual Loops": optionalNumber,
+    Plans: Schema.optionalKey(Schema.Array(Schema.suspend((): Schema.Codec<RawNode> => RawNode))),
+  }),
+  [Fields],
+);
+
+const Output = Schema.Tuple([
+  Schema.StructWithRest(
+    Schema.Struct({
+      Plan: RawNode,
+      "Planning Time": optionalNumber,
+      "Execution Time": optionalNumber,
+      Triggers: Schema.optionalKey(Schema.Array(Fields)),
+      Settings: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+    }),
+    [Fields],
+  ),
+]);
+
+/** Drivers return the `QUERY PLAN` column parsed, or as JSON text. */
+const decodeOutput = Schema.decodeUnknownEffect(
+  Schema.Union([Schema.fromJsonString(Output), Output]),
+);
+
+const node = (raw: RawNode): PlanNode => {
   const { Plans: children, ...rest } = raw;
   return {
-    nodeType: Option.getOrElse(str(raw["Node Type"]), () => ""),
-    relationName: str(raw["Relation Name"]),
-    alias: str(raw["Alias"]),
-    indexName: str(raw["Index Name"]),
-    joinType: str(raw["Join Type"]),
-    parentRelationship: str(raw["Parent Relationship"]),
-    startupCost: num(raw["Startup Cost"]),
-    totalCost: num(raw["Total Cost"]),
-    planRows: num(raw["Plan Rows"]),
-    planWidth: num(raw["Plan Width"]),
-    actualStartupTime: num(raw["Actual Startup Time"]),
-    actualTotalTime: num(raw["Actual Total Time"]),
-    actualRows: num(raw["Actual Rows"]),
-    actualLoops: num(raw["Actual Loops"]),
-    plans: Array.isArray(children) ? children.map((c) => node(c as Record<string, unknown>)) : [],
+    nodeType: raw["Node Type"],
+    relationName: Option.fromUndefinedOr(raw["Relation Name"]),
+    alias: Option.fromUndefinedOr(raw.Alias),
+    indexName: Option.fromUndefinedOr(raw["Index Name"]),
+    joinType: Option.fromUndefinedOr(raw["Join Type"]),
+    parentRelationship: Option.fromUndefinedOr(raw["Parent Relationship"]),
+    startupCost: Option.fromUndefinedOr(raw["Startup Cost"]),
+    totalCost: Option.fromUndefinedOr(raw["Total Cost"]),
+    planRows: Option.fromUndefinedOr(raw["Plan Rows"]),
+    planWidth: Option.fromUndefinedOr(raw["Plan Width"]),
+    actualStartupTime: Option.fromUndefinedOr(raw["Actual Startup Time"]),
+    actualTotalTime: Option.fromUndefinedOr(raw["Actual Total Time"]),
+    actualRows: Option.fromUndefinedOr(raw["Actual Rows"]),
+    actualLoops: Option.fromUndefinedOr(raw["Actual Loops"]),
+    plans: (children ?? []).map(node),
     raw: rest,
   };
 };
@@ -130,25 +191,28 @@ const flatten = (n: PlanNode, acc: Array<PlanNode> = []): Array<PlanNode> => {
   return acc;
 };
 
-/** A plan from `EXPLAIN (FORMAT JSON)`'s output. */
-export const fromJson = (json: unknown): Plan => {
-  const parsed: unknown = P.isString(json) ? JSON.parse(json) : json;
-  const top = (Array.isArray(parsed) ? parsed[0] : parsed) as Record<string, unknown>;
-  const root = node((top["Plan"] ?? {}) as Record<string, unknown>);
-  const nodes = flatten(root);
-  const indexes = [...new Set(nodes.flatMap((n) => Option.toArray(n.indexName)))];
-  return {
-    root,
-    planningTime: num(top["Planning Time"]),
-    executionTime: num(top["Execution Time"]),
-    triggers: (top["Triggers"] ?? []) as ReadonlyArray<Record<string, unknown>>,
-    settings: (top["Settings"] ?? {}) as Record<string, string>,
-    nodes,
-    indexes,
-    uses: (index) => indexes.includes(P.isString(index) ? index : index.name),
-    json: parsed,
-  };
-};
+/**
+ * A plan from `EXPLAIN (FORMAT JSON)`'s output, parsed or as text. Fails
+ * with a `SchemaError` when it isn't shaped like a plan.
+ */
+export const fromJson = (json: unknown): Effect.Effect<Plan, Schema.SchemaError> =>
+  Effect.map(decodeOutput(json), (output) => {
+    const [top] = output;
+    const root = node(top.Plan);
+    const nodes = flatten(root);
+    const indexes = [...new Set(nodes.flatMap((n) => Option.toArray(n.indexName)))];
+    return {
+      root,
+      planningTime: Option.fromUndefinedOr(top["Planning Time"]),
+      executionTime: Option.fromUndefinedOr(top["Execution Time"]),
+      triggers: top.Triggers ?? [],
+      settings: top.Settings ?? {},
+      nodes,
+      indexes,
+      uses: (index) => indexes.includes(typeof index === "string" ? index : index.name),
+      json: output,
+    };
+  });
 
 const optionNames = [
   ["analyze", "ANALYZE"],
@@ -183,17 +247,14 @@ class Rollback<A> {
 export const explain = <E = never>(
   query: Explainable<E>,
   options: Options = {},
-): Effect.Effect<Plan, SqlError | E, SqlClient.SqlClient> =>
+): Effect.Effect<Plan, SqlError | Schema.SchemaError | E, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const head = `EXPLAIN (${optionsSql(options)}) `;
-    const fragment: Statement.Fragment | string = P.isString(query)
-      ? query
-      : "toFragment" in query
-        ? yield* query.toFragment()
-        : query;
-    const run = Effect.map(
-      P.isString(fragment)
+    const fragment: Statement.Fragment | string =
+      typeof query === "string" ? query : "toFragment" in query ? yield* query.toFragment() : query;
+    const run = Effect.flatMap(
+      typeof fragment === "string"
         ? sql.unsafe<{ "QUERY PLAN": unknown }>(head + fragment).withoutTransform
         : sql<{ "QUERY PLAN": unknown }>`${sql.literal(head)}${fragment}`.withoutTransform,
       (rows) => fromJson(rows[0]?.["QUERY PLAN"]),
@@ -203,7 +264,9 @@ export const explain = <E = never>(
       .withTransaction(Effect.flatMap(run, (plan) => Effect.fail(new Rollback(plan))))
       .pipe(
         Effect.catch((e: unknown) =>
-          e instanceof Rollback ? Effect.succeed(e.value as Plan) : Effect.fail(e as SqlError),
+          e instanceof Rollback
+            ? Effect.succeed(e.value as Plan)
+            : Effect.fail(e as SqlError | Schema.SchemaError),
         ),
       );
   });

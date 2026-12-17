@@ -13,9 +13,8 @@ import {
   Table,
   View,
 } from "@thomasfosterau/effect-orm";
-import { Column, layer, Migrator, Trigger } from "../src/index.ts";
-import * as Arr from "effect/Array";
-import * as Order from "effect/Order";
+import { Column, Migrator, Trigger } from "../src/index.ts";
+import { layer } from "../src/Client.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
   effect.pipe(Effect.provide(layer({ filename: ":memory:" })));
@@ -160,7 +159,7 @@ describe("schema objects", () => {
           // A UNIQUE column cannot be added in place: books is rebuilt.
           const v2 = declare(makeBooks(true));
           const plan = yield* Migrator.apply(v2.database);
-          expect(Arr.sort(plan.recreated, Order.String)).toEqual([
+          expect([...plan.recreated].sort()).toEqual([
             "index:books_author_idx",
             "index:books_drafts_idx",
             "trigger:books_touch",

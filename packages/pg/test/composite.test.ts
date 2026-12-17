@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import { Composite } from "../src/index.ts";
+import { Cause, Exit, Schema } from "effect";
+import { Column, Composite } from "../src/index.ts";
 
 describe("Composite text form", () => {
   it.each([
@@ -23,5 +24,19 @@ describe("Composite text form", () => {
   it("formats what it parses", () => {
     const fields = ["a,b", undefined, 'say "hi"', "back\\slash", ""];
     expect(Composite.parseRow(Composite.formatRow(fields))).toEqual(fields);
+  });
+});
+
+describe("Composite json fields", () => {
+  const doc = Composite.make("doc", { body: Column.jsonb(Schema.Struct({ n: Schema.Number })) });
+  const decode = Schema.decodeUnknownExit(doc.codec);
+
+  it("decodes a json field from its text", () => {
+    expect(decode('("{""n"": 1}")')).toStrictEqual(Exit.succeed({ body: { n: 1 } }));
+  });
+
+  it("fails to decode malformed json instead of throwing", () => {
+    const exit = decode('("{not json")');
+    expect(Exit.isFailure(exit) && !Cause.hasDies(exit.cause)).toBe(true);
   });
 });

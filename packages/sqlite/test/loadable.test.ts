@@ -11,12 +11,12 @@ import {
   Column,
   Extension,
   Extensions,
-  layer,
   Migrator,
   Spellfix1,
   Sqlean,
   SqliteVec,
 } from "../src/index.ts";
+import { layer } from "../src/Client.ts";
 
 const users = Table.make("users", {
   id: Column.integer().autoIncrement(),

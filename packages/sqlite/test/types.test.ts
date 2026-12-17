@@ -21,6 +21,7 @@ import {
   type EncodeError,
   eq,
   gt,
+  Index,
   isNull,
   sql,
   sum,
@@ -44,6 +45,11 @@ declare const withView: Client.Client<
       authorsView: Table.AnyTable & { readonly [View.ViewTypeId]: View.ViewConfig };
     }
   >
+>;
+
+const titleIdx = Index.make("posts_title_idx", posts, [posts.title]);
+declare const withIndex: Client.Client<
+  Database.Database<"w", { users: typeof users; posts: typeof posts; titleIdx: typeof titleIdx }>
 >;
 
 describe("types", () => {
@@ -337,4 +343,20 @@ export const typeTests = () => {
   Column.integer().references(() => users.id, { onDelete: "cascade", onUpdate: "set null" });
   // @ts-expect-error not a referential action
   Column.integer().references(() => users.id, { onDelete: "explode" });
+
+  // --- A library's client over an application's tables -----------------------
+
+  // Every application's client is one, whatever else its database declares.
+  const lib: Client.AnyDatabaseClient = withIndex;
+  const libOfMany: Client.AnyDatabaseClient = both.app;
+  // And it takes any table, known or not.
+  const store = (db: Client.AnyDatabaseClient, table: Table.AnyTable) => [
+    db.select().from(table),
+    db.insert(table),
+    db.update(table).set({}).all(),
+    db.deleteFrom(table).all(),
+  ];
+  void [lib, libOfMany, store];
+  // @ts-expect-error an AnyDatabaseClient isn't an application's own client
+  const _narrowed: Client.DatabaseClient<typeof app> = lib;
 };

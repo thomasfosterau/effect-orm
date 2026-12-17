@@ -37,7 +37,7 @@ catalog:
   "@effect/vitest": ^4.2.1
   "@enfect/oxlint": ^0.11.0
   fallow: 3.58.0
-  vite-plus: ^1.10.0
+  vite-plus: ^1.11.0
   # Must match the Vitest that vite-plus bundles exactly.
   "@vitest/coverage-v8": 5.1.2
   "@alchemy.run/cloudflare": 2.0.0-beta.88
@@ -48,6 +48,7 @@ catalog:
   "@effect/sql-libsql": ^4.2.1
   "@effect/sql-pg": ^4.2.1
   alchemy: 2.0.0-beta.88
+  workerd: ^1.20261214.1
 
 # Agent skills dependencies ship (pnpm 12.11+). Only `fallow` is linked, since
 # the repository is already set up.

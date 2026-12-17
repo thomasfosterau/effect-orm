@@ -7,8 +7,9 @@ import { posts, users } from "./schema.ts";
 import { run } from "./setup.ts";
 
 /** The function a query decodes its rows with. */
-const decoderOf = (query: { readonly [BatchStepId]: () => { readonly decode: unknown } }) =>
-  query[BatchStepId]().decode;
+const decoderOf = (query: {
+  readonly [BatchStepId]: () => Effect.Effect<{ readonly decode: unknown }>;
+}) => Effect.runSync(query[BatchStepId]()).decode;
 
 describe("row decoders", () => {
   it.effect("a query built again for each run reuses its decoder", () =>

@@ -523,18 +523,19 @@ export interface BatchStep<A> {
    * The `Reactivity` keys a write invalidates once the batch succeeds, or a
    * function of the statement's decoded result that gives them.
    */
-  readonly keys?: Keys | ((result: unknown) => Keys);
+  readonly keys?: Keys | ((result: unknown) => Keys) | undefined;
   /** The table a write changes, whose declaration names its constraints. */
-  readonly table?: Table.AnyTable;
+  readonly table?: Table.AnyTable | undefined;
   /** The table a write changes, for read-your-writes (`Client.request`). */
-  readonly writes?: string;
+  readonly writes?: string | undefined;
 }
 
 export const BatchStepId: unique symbol = Symbol.for("effect-orm/BatchStep") as any;
 
 /** A query that can run as one statement of `db.batch`. */
 export interface Batchable<A = any, E = any, R = any> extends Effect.Effect<A, E, R> {
-  readonly [BatchStepId]: () => BatchStep<A>;
+  /** The statement, rendered once its application-side defaults have run. */
+  readonly [BatchStepId]: () => Effect.Effect<BatchStep<A>>;
 }
 
 export const isBatchable = (u: unknown): u is Batchable => P.isObjectOrArray(u) && BatchStepId in u;

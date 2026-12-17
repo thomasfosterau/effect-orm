@@ -43,6 +43,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Reactivity from "effect/reactivity/Reactivity";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
@@ -92,7 +93,6 @@ import * as Table from "./Table.ts";
 import * as Arr from "effect/Array";
 import { definedEntries } from "./internal/defined.ts";
 import * as R from "effect/Record";
-import * as Option from "effect/Option";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -183,7 +183,10 @@ export interface DatabaseClient<D extends Database.AnyDatabase> extends Builders
    * locking behavior (SQLite) in the transaction's `BEGIN`, with no extra
    * round trip. Only the outermost transaction takes options: passing them
    * to a nested one is a defect (`TransactionOptionsError`), as is an option
-   * the database does not support.
+   * the database does not support. Code that may run inside a caller's
+   * transaction, such as a library's store, checks `inTransaction` first:
+   *
+   *     db.transaction(body, (yield* db.inTransaction) ? undefined : { isolationLevel: "serializable" })
    *
    *     yield* db.transaction(transfer, { isolationLevel: "serializable" })
    *
@@ -209,6 +212,12 @@ export interface DatabaseClient<D extends Database.AnyDatabase> extends Builders
     options?: TransactionOptions,
   ): Effect.Effect<A, E | SqlError, R>;
   /**
+   * Whether the current fiber is inside a transaction on this database's
+   * primary, so `transaction` would open a savepoint rather than a
+   * transaction of its own.
+   */
+  readonly inTransaction: Effect.Effect<boolean>;
+  /**
    * Run queries of this database as one `sql.batch` on the primary and get
    * their results in order. Postgres (`@effect/sql-pg`), libSQL and D1 send
    * the batch in one round trip; on other drivers it runs one statement at a
@@ -233,6 +242,17 @@ export interface DatabaseClient<D extends Database.AnyDatabase> extends Builders
     Effect.Services<Q[number]>
   >;
 }
+
+/**
+ * A client for a database whose declaration the code doesn't know, such as a
+ * library's store over an application's tables. Every `DatabaseClient` is
+ * one, and its builders take any table; routing a table that isn't in the
+ * database still fails at run time.
+ */
+export type AnyDatabaseClient = DatabaseClient<
+  // `object` admits indexes and other objects; `Table.AnyTable` routes every table.
+  Database.Database<string, Record<string, Table.AnyTable | object>, any, any>
+>;
 
 type IsUnion<U, A = U> = U extends unknown ? ([A] extends [U] ? false : true) : never;
 
@@ -264,6 +284,7 @@ const reservedNames = new Set([
   "replicas",
   "dialect",
   "transaction",
+  "inTransaction",
 ]);
 
 // ---------------------------------------------------------------------------
@@ -390,6 +411,15 @@ const databaseClient = (database: Database.AnyDatabase, conn: Connection): Datab
   );
   return {
     ...builders((table) => {
+      const reads = Table.meta(table).reads;
+      if (reads !== undefined) {
+        const missing = reads.find((name) => !names.has(name));
+        if (missing !== undefined)
+          throw new Error(
+            `Subquery "${Table.meta(table).name}" reads "${missing}", which is not part of database "${database.name}"`,
+          );
+        return conn;
+      }
       const name = Table.qualifiedName(table);
       if (!names.has(name))
         throw new Error(`Table "${name}" is not part of database "${database.name}"`);
@@ -401,6 +431,7 @@ const databaseClient = (database: Database.AnyDatabase, conn: Connection): Datab
     dialect: conn.dialect,
     transaction: (effect: Effect.Effect<any, any, any>, options?: TransactionOptions) =>
       transaction(conn, effect, options),
+    inTransaction: Effect.map(Effect.serviceOption(conn.primary.transactionService), Option.isSome),
     batch: (queries: ReadonlyArray<Batchable>) =>
       Effect.suspend(() => {
         const bad = queries.find((q) => !isBatchable(q));
@@ -410,9 +441,9 @@ const databaseClient = (database: Database.AnyDatabase, conn: Connection): Datab
               "db.batch takes selects, inserts, updates, deletes and their returning(); not .first(), .one() or other effects",
             ),
           );
-        return executeBatch(
-          conn,
-          queries.map((q) => q[BatchStepId]()),
+        return Effect.flatMap(
+          Effect.forEach(queries, (q) => q[BatchStepId]()),
+          (steps) => executeBatch(conn, steps),
         );
       }),
   } as any as DatabaseClient<any>;
@@ -487,6 +518,21 @@ export const make = <const I extends ReadonlyArray<Input>>(
     }
     const connections = [...new Set([...owners.values()].flat())];
     const routed = builders((table) => {
+      // A subquery runs on the database that has the tables it reads.
+      const reads = Table.meta(table).reads;
+      if (reads !== undefined && reads.length > 0) {
+        const shared = reads
+          .map((read) => owners.get(read) ?? [])
+          .reduce((acc, conns) => acc.filter((conn) => conns.includes(conn)));
+        if (shared.length !== 1) {
+          throw new Error(
+            shared.length === 0
+              ? `Subquery "${Table.meta(table).name}" reads tables that no one database of this client has`
+              : `Subquery "${Table.meta(table).name}" reads tables declared in more than one database; use client.<database name>`,
+          );
+        }
+        return shared[0]!;
+      }
       const name = Table.qualifiedName(table);
       // A table-valued function (`json_each`, `generate_series`...) belongs
       // to no database: with only one, it runs there.

@@ -116,13 +116,15 @@ export const formatRow = (fields: ReadonlyArray<string | undefined>): string =>
 const hex = (bytes: Uint8Array) =>
   `\\x${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
 
-/** A field's text as a driver would give its value, by its SQL type. */
+const isJson = (sqlType: string) => /^jsonb?$/i.test(sqlType);
+const decodeJsonText = SchemaParser.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+
+/** A field's text as a driver would give its value, by its SQL type (JSON aside). */
 const fromText = (sqlType: string, text: string): unknown => {
   const t = sqlType.toLowerCase();
   if (t === "boolean" || t === "bool") return text === "t" || text === "true";
   if (/^(smallint|integer|int|int2|int4|real|float4|float8|double precision)$/.test(t))
     return Number(text);
-  if (t === "json" || t === "jsonb") return JSON.parse(text);
   if (t === "bytea" && text.startsWith("\\x")) {
     const out = new Uint8Array((text.length - 2) / 2);
     for (let i = 0; i < out.length; i++) out[i] = parseInt(text.slice(2 + i * 2, 4 + i * 2), 16);
@@ -164,9 +166,11 @@ const codecFor = <F extends Fields>(name: string, fields: F) => {
           return Effect.map(
             Effect.forEach(entries, ([, b], i) => {
               const part = parts[i];
-              return SchemaParser.decodeUnknownEffect(fieldCodec(b))(
-                part === undefined ? null : fromText(b.config.sqlType, part),
-              );
+              const decode = SchemaParser.decodeUnknownEffect(fieldCodec(b));
+              if (part === undefined) return decode(null);
+              return isJson(b.config.sqlType)
+                ? Effect.flatMap(decodeJsonText(part), decode)
+                : decode(fromText(b.config.sqlType, part));
             }),
             (values) =>
               R.fromEntries(entries.map(([k], i) => [k, values[i]])) as unknown as Value<F>,

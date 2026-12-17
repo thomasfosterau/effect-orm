@@ -16,7 +16,7 @@ import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 import { describe, expect } from "vite-plus/test";
-import { Client, count, Database, eq, Table, View } from "@thomasfosterau/effect-orm";
+import { Client, count, Database, eq, Query, Table, View } from "@thomasfosterau/effect-orm";
 import type { BugId } from "../bugs.ts";
 import { ExpectationError, type Harness, register } from "../harness.ts";
 import { makeSchema } from "../schema.ts";
@@ -276,6 +276,41 @@ export const client = (h: Harness) => {
         const db = yield* Client.make(Client.connect(s.app, { primary: open(s.app) }));
         // @ts-expect-error no connected database declares events: the client checks at run time too.
         expect(() => db.select().from(events)).toThrow(/not part of/);
+      }),
+    );
+
+    test(
+      "a subquery runs on the client that reads it, wherever it was built",
+      Effect.gen(function* () {
+        const a = yield* Client.make(Client.connect(s.app, { primary: open(s.app) }));
+        const b = yield* Client.make(Client.connect(s.app, { primary: open(s.app) }));
+        yield* a.insert(s.users).values({ name: "Ada", email: "a@x" });
+        yield* b.insert(s.users).values({ name: "Bea", email: "b@x" });
+        const fromA = a.select({ name: s.users.name }).from(s.users).as("named");
+        const unbound = Query.unbound.select({ name: s.users.name }).from(s.users).as("named");
+        expect(yield* b.select().from(fromA)).toEqual([{ name: "Bea" }]);
+        expect(yield* b.select().from(unbound)).toEqual([{ name: "Bea" }]);
+        expect(yield* a.select().from(unbound)).toEqual([{ name: "Ada" }]);
+      }),
+    );
+
+    test(
+      "a subquery routes to the database of the tables it reads",
+      Effect.gen(function* () {
+        const db = yield* Client.make(
+          Client.connect(s.app, { primary: open(s.app) }),
+          Client.connect(analytics, { primary: open(analytics) }),
+        );
+        yield* db.insert(events).values([{ name: "signup" }, { name: "login" }]);
+        const recent = Query.unbound
+          .select({ name: events.name })
+          .from(events)
+          .where(eq(events.name, "login"))
+          .as("recent");
+        expect(yield* db.select().from(recent)).toEqual([{ name: "login" }]);
+        expect(() => db.databases.app.select().from(recent as never)).toThrow(
+          /not part of database "app"/,
+        );
       }),
     );
 

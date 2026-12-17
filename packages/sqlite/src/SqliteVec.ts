@@ -25,7 +25,6 @@
 import * as Option from "effect/Option";
 import type * as Dialect from "@thomasfosterau/effect-orm/Dialect";
 import type { SqliteOnly } from "@thomasfosterau/effect-orm/Dialect";
-import { createRequire } from "node:module";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import { type Requirement, Table } from "@thomasfosterau/effect-orm";
@@ -367,9 +366,13 @@ export type BitColumn = (dimensions: number) => VecColumn<typeof Bit>;
 
 /** The library of the `sqlite-vec` npm package, for this platform. */
 export const loadablePath = (): string => {
-  const require = createRequire(import.meta.url);
   let pkg: { readonly getLoadablePath: () => string };
   try {
+    // `process.getBuiltinModule`, not an import of `node:module`, so this
+    // module loads where Node's built-ins don't (Workers, D1).
+    const require = globalThis.process
+      .getBuiltinModule("node:module")
+      .createRequire(import.meta.url);
     pkg = require("sqlite-vec");
   } catch {
     throw new Error(

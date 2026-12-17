@@ -89,7 +89,7 @@ export const open = <Q extends Batchable<ReadonlyArray<unknown>>>(
 ): Effect.Effect<Cursor<Row<Q>>, SqlError | EncodeError, SqlClient.SqlClient | Scope.Scope> =>
   Effect.gen(function* () {
     const sql = (yield* SqlClient.SqlClient).withoutTransforms();
-    const step = query[BatchStepId]();
+    const step = yield* query[BatchStepId]();
     const fragment = yield* toFragment(step.compiled);
     const name = `effect_orm_cursor_${++counter}`;
     const quoted = Dialect.postgres.quote(name);

@@ -117,9 +117,15 @@ const literalWith =
   ) =>
   (value: unknown): string => {
     if (value === null || value === undefined) return "NULL";
-    if (P.isNumber(value)) return Number.isFinite(value) ? String(value) : nonFinite(value);
-    if (P.isBigInt(value)) return String(value);
-    if (P.isBoolean(value)) return bool(value);
+    if (typeof value === "number")
+      // String(-0) is "0", which loses the sign a REAL keeps.
+      return Number.isFinite(value)
+        ? Object.is(value, -0)
+          ? "-0.0"
+          : String(value)
+        : nonFinite(value);
+    if (typeof value === "bigint") return String(value);
+    if (typeof value === "boolean") return bool(value);
     if (value instanceof Date) return quoteString(value.toISOString());
     if (value instanceof Uint8Array) return bytes(value);
     return quoteString(P.isString(value) ? value : JSON.stringify(value));

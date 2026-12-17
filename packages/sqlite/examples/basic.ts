@@ -20,7 +20,8 @@ import {
   Table,
   View,
 } from "@thomasfosterau/effect-orm";
-import { Column, layer, Migrator } from "../src/index.ts";
+import { Column, Migrator } from "../src/index.ts";
+import { layer } from "../src/Client.ts";
 
 // --- Schema ----------------------------------------------------------------
 

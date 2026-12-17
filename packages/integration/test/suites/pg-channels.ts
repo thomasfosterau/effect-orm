@@ -2,32 +2,33 @@
  * `LISTEN` / `NOTIFY` with typed payloads (`Channel`).
  */
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
+import type { SqlError } from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 import { describe, expect } from "vite-plus/test";
 import { Database, Table } from "@thomasfosterau/effect-orm";
 import { Channel, Column } from "@thomasfosterau/effect-orm-pg";
 import { type Harness, setup, test } from "../harness.ts";
 
-// Listen, give LISTEN time to register, then send.
-const exchange = <A, E, R, E2, R2>(
-  listener: Effect.Effect<A, E, R>,
-  send: Effect.Effect<unknown, E2, R2>,
-) =>
-  Effect.gen(function* () {
-    const fiber = yield* Effect.forkChild(listener);
-    yield* Effect.sleep("300 millis");
-    yield* send;
-    return yield* Fiber.join(fiber);
-  });
-
-const unique = () => `orders_${Math.random().toString(36).slice(2, 10)}`;
-
 export const postgresChannels = (h: Harness) => {
   const orders = Table.make("orders", { id: Column.integer().primaryKey() });
   const app = Database.make("pgchannels", { orders });
-  const Order = Schema.Struct({ id: Schema.Finite, total: Schema.Finite });
+  const unique = () => `orders_${Math.random().toString(36).slice(2, 10)}`;
+  const Order = Schema.Struct({ id: Schema.Number, total: Schema.Number });
+
+  // Subscribe, so LISTEN has registered, then send, then read.
+  const exchange = <A, R, B, E>(
+    channel: Channel.Channel<A>,
+    send: Effect.Effect<unknown, never, R>,
+    read: (payloads: Stream.Stream<A, SqlError | Channel.PayloadError>) => Effect.Effect<B, E>,
+  ) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const payloads = yield* Channel.subscribe(channel);
+        yield* send;
+        return yield* read(payloads);
+      }),
+    );
 
   describe("postgres listen and notify", () => {
     test(h, "typed JSON payloads, sent on commit only", () =>
@@ -35,7 +36,7 @@ export const postgresChannels = (h: Harness) => {
         const db = yield* setup(h, app);
         const channel = Channel.json(unique(), Order);
         const received = yield* exchange(
-          Channel.listen(channel).pipe(Stream.take(2), Stream.runCollect),
+          channel,
           Effect.gen(function* () {
             yield* Channel.notify(channel, { id: 1, total: 10 });
             // Rolled back: never sent.
@@ -46,6 +47,7 @@ export const postgresChannels = (h: Harness) => {
               .pipe(Effect.ignore);
             yield* db.transaction(Channel.notify(channel, { id: 3, total: 30 }));
           }).pipe(Effect.orDie),
+          (payloads) => payloads.pipe(Stream.take(2), Stream.runCollect),
         );
         expect(Array.from(received)).toEqual([
           { id: 1, total: 10 },
@@ -59,8 +61,9 @@ export const postgresChannels = (h: Harness) => {
         yield* setup(h, app);
         const name = unique();
         const error = yield* exchange(
-          Channel.listen(Channel.json(name, Order)).pipe(Stream.runDrain, Effect.flip),
+          Channel.json(name, Order),
           Channel.notify(Channel.text(name), "not json").pipe(Effect.orDie),
+          (payloads) => payloads.pipe(Stream.runDrain, Effect.flip),
         );
         expect(error._tag).toBe("PayloadError");
       }),

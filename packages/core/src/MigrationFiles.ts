@@ -16,7 +16,6 @@
  * takes folders over from drizzle-kit (`baseline`), checks them in CI
  * (`check`) and writes hand-written migrations (`custom`).
  */
-import * as crypto from "node:crypto";
 import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -167,7 +166,12 @@ export interface Generated {
   readonly snapshotHash: string;
 }
 
-export const sha256 = (text: string) => crypto.createHash("sha256").update(text).digest("hex");
+/** The hex sha256 of `text`, by Web Crypto, so this module loads on Workers as well as Node. */
+export const sha256 = (text: string): Effect.Effect<string> =>
+  Effect.map(
+    Effect.promise(() => crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))),
+    (digest) => Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join(""),
+  );
 
 const encodeSnapshot = Schema.encodeSync(Snapshot.SnapshotFromJson);
 const decodeSnapshot = Schema.decodeUnknownEffect(Snapshot.SnapshotFromJson);
@@ -197,7 +201,7 @@ const parentOf = (
     ? Effect.succeed(undefined)
     : latest.writer === "drizzle-kit"
       ? Effect.succeed(`drizzle-kit:${String((latest.json as { id: unknown }).id)}`)
-      : Effect.map(decodeStored(latest), (snapshot) => sha256(snapshotJson(snapshot)));
+      : Effect.flatMap(decodeStored(latest), (snapshot) => sha256(snapshotJson(snapshot)));
 
 /** Migration directories under `out`, oldest first. Empty when `out` does not exist. */
 export const listMigrations = Effect.fn("effect-orm.listMigrations")(function* (out: string) {
@@ -260,12 +264,12 @@ export const readLatestSnapshot = Effect.fn("effect-orm.readLatestSnapshot")(fun
 ) {
   const latest = (yield* readSnapshots(out)).at(-1);
   if (latest === undefined) {
-    return { snapshot: Snapshot.empty, hash: sha256(snapshotJson(Snapshot.empty)) };
+    return { snapshot: Snapshot.empty, hash: yield* sha256(snapshotJson(Snapshot.empty)) };
   }
   if (latest.writer === "drizzle-kit")
     return yield* new DrizzleKitFolderError({ file: latest.file });
   const snapshot = yield* decodeStored(latest);
-  return { snapshot, hash: sha256(snapshotJson(snapshot)) };
+  return { snapshot, hash: yield* sha256(snapshotJson(snapshot)) };
 });
 
 /** What the next migration would hold, without writing anything. */
@@ -359,8 +363,8 @@ export const generate = Effect.fn("effect-orm.generate")(function* (options: Gen
   return {
     migrations: yield* listMigrations(options.out),
     written,
-    snapshotHash: sha256(snapshotJson(options.snapshot)),
-  };
+    snapshotHash: yield* sha256(snapshotJson(options.snapshot)),
+  } as Generated;
 });
 
 /** Version steps run only through a migrator: a migration folder holds SQL. */

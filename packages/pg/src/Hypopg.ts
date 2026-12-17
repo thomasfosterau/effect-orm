@@ -18,12 +18,15 @@
  */
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import type * as Schema from "effect/Schema";
 import type * as Statement from "effect/sql/Statement";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { Dialect, Migration, SchemaObject, Snapshot } from "@thomasfosterau/effect-orm";
+import * as Explain from "./Explain.ts";
 import * as Extension from "./Extension.ts";
 import { renderer } from "./Migrator.ts";
+import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 
@@ -71,23 +74,6 @@ export interface ExplainResult {
   readonly hypothetical: ReadonlyArray<Hypothetical & { readonly size: number }>;
 }
 
-/** Every `Index Name` in a JSON plan. */
-const indexNames = (plan: unknown, acc: Array<string> = []): Array<string> => {
-  if (Array.isArray(plan)) for (const p of plan) indexNames(p, acc);
-  else if (P.isObject(plan)) {
-    for (const [k, v] of R.toEntries(plan)) {
-      if (k === "Index Name" && P.isString(v)) acc.push(v);
-      else indexNames(v, acc);
-    }
-  }
-  return acc;
-};
-
-const totalCost = (plan: unknown): number => {
-  const root = Array.isArray(plan) ? (plan[0] as { Plan?: { "Total Cost"?: unknown } }) : undefined;
-  return Number(root?.Plan?.["Total Cost"] ?? Number.NaN);
-};
-
 /**
  * Plan `query` as if `indexes` existed (and the `hide` indexes didn't):
  * `EXPLAIN` only, so nothing runs and nothing is built.
@@ -96,7 +82,7 @@ export const explain = (
   indexes: ReadonlyArray<AnyIndex>,
   query: Statement.Fragment | string,
   options: { readonly hide?: ReadonlyArray<AnyIndex | string> } = {},
-): Effect.Effect<ExplainResult, SqlError, SqlClient.SqlClient> =>
+): Effect.Effect<ExplainResult, SqlError | Schema.SchemaError, SqlClient.SqlClient> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     sql.withTransaction(
       Effect.gen(function* () {
@@ -120,16 +106,16 @@ export const explain = (
           const name = P.isString(hidden) ? hidden : hidden.name;
           yield* sql`SELECT hypopg_hide_index(${name}::regclass::oid)`;
         }
-        const rows = P.isString(query)
-          ? yield* sql.unsafe<{ "QUERY PLAN": unknown }>(`EXPLAIN (FORMAT JSON) ${query}`)
-          : yield* sql<{ "QUERY PLAN": unknown }>`EXPLAIN (FORMAT JSON) ${query}`;
-        const raw = rows[0]?.["QUERY PLAN"];
-        const plan: unknown = P.isString(raw) ? JSON.parse(raw) : raw;
+        const rows =
+          typeof query === "string"
+            ? yield* sql.unsafe<{ "QUERY PLAN": unknown }>(`EXPLAIN (FORMAT JSON) ${query}`)
+            : yield* sql<{ "QUERY PLAN": unknown }>`EXPLAIN (FORMAT JSON) ${query}`;
+        const plan = yield* Explain.fromJson(rows[0]?.["QUERY PLAN"]);
         const byHypoName = new Map(hypothetical.map((h) => [h.hypoName, h.index.name]));
-        const used = indexNames(plan).map((n) => byHypoName.get(n) ?? n);
+        const used = plan.indexes.map((n) => byHypoName.get(n) ?? n);
         return {
-          plan,
-          cost: totalCost(plan),
+          plan: plan.json,
+          cost: Option.getOrElse(plan.root.totalCost, () => Number.NaN),
           indexes: [...new Set(used)],
           uses: (index: AnyIndex | string) => used.includes(P.isString(index) ? index : index.name),
           hypothetical,

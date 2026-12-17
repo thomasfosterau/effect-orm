@@ -11,6 +11,7 @@
  *     Table.Select<typeof users> // { readonly id: number; readonly name: string; readonly bio: Option<string> }
  *     Table.selectSchema(users)  // the same row, as an Effect Schema
  */
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { definedKeys } from "./internal/defined.ts";
 import * as Schema from "effect/Schema";
@@ -126,13 +127,18 @@ export interface TableMeta<TName extends string, Cols, TSqlName extends string =
         readonly body: Node;
         readonly recursive: boolean;
         /** `AS MATERIALIZED` (true) or `AS NOT MATERIALIZED` (false); unset lets the planner choose. */
-        readonly materialized?: boolean;
+        readonly materialized?: boolean | undefined;
         /** For a data-modifying CTE, the table it writes (qualified name). */
-        readonly writes?: string;
+        readonly writes?: string | undefined;
         /** Clauses after the body: Postgres's `SEARCH ...` and `CYCLE ...`. */
-        readonly clauses?: Node;
+        readonly clauses?: Node | undefined;
       }
     | undefined;
+  /**
+   * For a subquery source: the tables and views its query reads (qualified
+   * names), so a client routes a query over it to the database that has them.
+   */
+  readonly reads?: ReadonlyArray<string> | undefined;
   /** Table-level constraints, built on first use (see `Constraint`). */
   readonly constraints?: () => ReadonlyArray<AnyConstraint>;
   /** Schema objects the table needs beyond its columns' (see `requires`). */
@@ -684,10 +690,8 @@ export const fromModelWith = <D extends Target>(target: D, rule?: SchemaRule): F
           );
         return column;
       }
-      if (insert.ast.context?.constructorDefault === undefined) return column;
-      // The insert variant fills the field from its constructor default.
-      const fields = Schema.Struct({ [key]: insert });
-      return column.defaultFn(() => fields.make({})[key]);
+      const made = insert.ast.context?.constructorDefault as Effect.Effect<unknown> | undefined;
+      return made === undefined ? column : column.defaultEffect(Effect.orDie(made));
     });
   }) as FromModelFn<D>;
 
@@ -710,7 +714,8 @@ export const fromModelWith = <D extends Target>(target: D, rule?: SchemaRule): F
  *   and is then optional on insert.
  * - A field whose `insert` variant has a constructor default
  *   (`Model.DateTimeInsert`, `Model.UuidV4Insert`...) gets it as the
- *   column's `defaultFn`, so it is optional on insert too.
+ *   column's `defaultEffect`, so it is optional on insert too, and runs
+ *   with the services of the fiber that runs the insert.
  * - Fields with no `select` variant have no column.
  *
  * The same class then works with `SqlModel.makeRepository`.
@@ -866,7 +871,8 @@ const isOptionalOnInsert = (c: AnyColumn) =>
   c.config.identity !== undefined ||
   c.config.defaultValue !== undefined ||
   c.config.defaultSql !== undefined ||
-  c.config.defaultFn !== undefined;
+  c.config.defaultFn !== undefined ||
+  c.config.defaultEffect !== undefined;
 
 const selectSchemas = new WeakMap<AnyTable, Schema.Top>();
 
@@ -1145,11 +1151,12 @@ export const unsafeMakeDerived = (
     readonly cte?: {
       readonly body: Node;
       readonly recursive: boolean;
-      readonly materialized?: boolean;
-      readonly writes?: string;
-      readonly clauses?: Node;
+      readonly materialized?: boolean | undefined;
+      readonly writes?: string | undefined;
+      readonly clauses?: Node | undefined;
     };
-    readonly namespace?: string;
+    readonly namespace?: string | undefined;
+    readonly reads?: ReadonlyArray<string>;
   } = { sqlName: name },
 ): AnyTable => {
   const defs: Record<string, { schema: AnyCodec; config: ColumnConfig }> = {};
@@ -1158,6 +1165,11 @@ export const unsafeMakeDerived = (
   const table = build(name, options.sqlName, defs, undefined, options.namespace);
   return {
     ...table,
-    [TableTypeId]: { ...(table[TableTypeId] as object), source: options.source, cte: options.cte },
+    [TableTypeId]: {
+      ...(table[TableTypeId] as object),
+      source: options.source,
+      cte: options.cte,
+      reads: options.reads,
+    },
   } as unknown as AnyTable;
 };

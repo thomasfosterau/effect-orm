@@ -7,11 +7,11 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as P from "effect/Predicate";
 import * as Data from "effect/Data";
 import * as Generate from "./Generate.ts";
 import type { Providers } from "./Providers.ts";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
-import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
 
@@ -61,10 +61,10 @@ const pickExport = (
       ? value
       : fail(`export "${source.export}" of ${source.module} is not a Database`);
   }
-  const databases = R.toEntries(module).filter(
-    ([name, value]) => name !== "default" && Database.isDatabase(value),
+  const databases = Object.entries(module).flatMap(([name, value]) =>
+    name !== "default" && Database.isDatabase(value) ? [[name, value] as const] : [],
   );
-  if (databases.length === 1) return Arr.getUnsafe(databases, 0)[1] as Database.AnyDatabase;
+  if (databases.length === 1) return databases[0]![1];
   if (Database.isDatabase(module.default)) return module.default;
   return fail(
     Arr.isReadonlyArrayEmpty(databases)
@@ -97,7 +97,14 @@ export const loadDatabase = (
       // bindings).
       const [nodePath, nodeUrl] = await Promise.all([import("node:path"), import("node:url")]);
       const url = nodeUrl.pathToFileURL(nodePath.resolve(process.cwd(), source.module)).href;
-      return pickExport(source, (await import(url)) as Record<string, unknown>);
+      const module: unknown = await import(url);
+      if (!P.isObject(module)) {
+        throw new DatabaseSourceError({
+          source: describeSource(source),
+          message: `${source.module} is not a module`,
+        });
+      }
+      return pickExport(source, module);
     },
     catch: (cause) =>
       cause instanceof DatabaseSourceError

@@ -4,7 +4,8 @@ A Drizzle-style ORM for **Effect 4** (`effect@4.2.x`). You define tables (and vi
 
 ```ts
 import { Client, Database, Table, count, desc, eq, gt } from "@thomasfosterau/effect-orm";
-import { Column, Migrator, layer } from "@thomasfosterau/effect-orm-sqlite";
+import { Column, Migrator } from "@thomasfosterau/effect-orm-sqlite";
+import { layer } from "@thomasfosterau/effect-orm-sqlite/Client";
 
 const users = Table.make("users", {
   id: Column.integer().autoIncrement(),
@@ -55,9 +56,8 @@ vp install   # pnpm install, with the pinned pnpm
 vp check     # format, lint and type check, including the type tests
 vp test      # unit and integration tests against in-memory SQLite and PGlite (in-process Postgres)
 POSTGRES_URL=postgres://postgres:postgres@localhost:5432/postgres vp test   # ...and a real Postgres server
-vp test --coverage   # ...with a coverage report in coverage/ (open coverage/index.html)
 vp run --filter @thomasfosterau/effect-orm-sqlite example   # or: vpx packages/sqlite/examples/basic.ts
-node packages/integration/bench/types/run.ts   # type-check a 200-table, 150-view schema against bench/types/budget.json
+vp run ci    # everything CI runs that needs no database server: check, build, type budget, audit, tests with coverage
 ```
 
 ## Declared databases
@@ -104,14 +104,14 @@ const program = Effect.gen(function* () {
 });
 ```
 
-`Client.make(...)` with `Client.connect(database, { primary, replicas })` builds the same client as a plain value, from effects instead of layers, and `Client.make(app)` on its own uses the `SqlClient` from the environment.
+`Client.make(...)` with `Client.connect(database, { primary, replicas })` builds the same client as a plain value, from effects instead of layers, and `Client.make(app)` on its own uses the `SqlClient` from the environment. A library that queries an application's tables without knowing its declaration takes a `Client.AnyDatabaseClient`: every database client is one, and its builders accept any table.
 
 - **Routing by table.** Each query runs on the database that declares its `FROM` (or `INSERT`/`UPDATE`/`DELETE`) table. Joins have to stay inside that database. A table that no database declares is a type error. So is a table declared in two databases (say, per-tenant copies); address those through `db.<name>`.
 - **One client with `effect/sql`.** `Db.layer` also provides `SqlClient.SqlClient`: the first (default) database's primary, the very client the builders use. So `sql.withTransaction(...)` from the environment covers builder queries on that database, and `db.app.sql` is the same client. A transaction on any other `SqlClient`, such as another database's or one you built yourself, does not cover builder queries: use `db.<name>.transaction`. (With `Client.make` and an explicit `primary`, the environment's `SqlClient` is a different client, so the same caveat applies.)
 - **Read replicas.** Reads go to the replicas, round robin. A replica that fails to connect sits out for `Client.ReplicaRetryAfter` (10 seconds by default), and the read that hit it runs again on the next replica, or on the primary when none is left. Writes, including `RETURNING` queries, go to the primary, and so does every read inside a transaction on that database, and every read under `.primary()` or `Client.primary(effect)` (`Db.primary`).
 - **Read your writes.** Inside a request, once you write a table, later reads of that table go to the primary, so a request always sees its own writes while other tables keep reading from replicas. Add `Client.middleware` (`Db.middleware`) to an `HttpRouter` app to make every HTTP request one, or wrap any effect in `Client.request(effect)` (`Db.request`). Forked fibers share their request. Tracking is per table and covers the builders' writes; raw SQL through `db.sql` is not tracked. Outside a request, writes are not tracked.
 - **Bound.** Queries carry their connection, so their type is `Effect<Rows, QueryError, never>`.
-- **With a single database,** the client is also that database's client: `db.sql` is the raw `effect/sql` client, and `db.transaction(effect)` is `withTransaction`, so nested calls become savepoints. `db.transaction(effect, { isolationLevel: "serializable" })` sets the isolation level and access mode (Postgres) or locking behavior (SQLite) in its `BEGIN`; retry serialization failures by retrying the outermost transaction (see its doc comment). `db.batch([...queries])` runs builder queries as one atomic `sql.batch`, in one round trip on Postgres, libSQL and D1.
+- **With a single database,** the client is also that database's client: `db.sql` is the raw `effect/sql` client, and `db.transaction(effect)` is `withTransaction`, so nested calls become savepoints. `db.transaction(effect, { isolationLevel: "serializable" })` sets the isolation level and access mode (Postgres) or locking behavior (SQLite) in its `BEGIN`; retry serialization failures by retrying the outermost transaction (see its doc comment). Only the outermost transaction takes options; `db.inTransaction` tells code that may run inside a caller's transaction, such as a library's store, whether to pass them. `db.batch([...queries])` runs builder queries as one atomic `sql.batch`, in one round trip on Postgres, libSQL and D1.
 
 ## Batched lookups
 
@@ -539,6 +539,8 @@ const audit = Function.trigger(
 );
 ```
 
+Statements from `Query.unbound` render, embed in bodies and serve as subqueries, but can't be run: running one requires `Query.UnboundQuery`, which nothing provides.
+
 The statements: `assign`, `if` / `elsif` / `else`, `case`, `loop`, `while`, `for` (integer range), `forEach(query, (row) => ...)` (rows typed from the selection), `exit` / `continue`, `return`, `perform`, `into` (from a select or `returning`), `raise.<level>` with `errcode` / `detail` / `hint`, nested `block`s with `declare` and `exception` handlers, `rowCount`, `found`, and `raw` as the escape hatch. Queries from `Query.unbound` are statements too; a bare select is `PERFORM`ed. Arguments and variables are written qualified (`"reserve"."item"`, `"_b1"."quantity"`) and bodies start with `#variable_conflict use_column`, so a variable never clashes with a column of the same name. The tables a body uses become dependencies, created first.
 
 `Function.table` declares a set-returning function (`RETURNS TABLE (...)` from columns, or `RETURNS SETOF table`), queried as a typed source: call it with an alias and its arguments. An argument from another table's column makes it a lateral source. A PL/pgSQL body adds rows with `Plpgsql.returnQuery(query)` or `returnNext`. `Function.procedure` declares a procedure, which `Function.call(proc, args)` runs with `CALL`:
@@ -689,7 +691,7 @@ export default defineConfig({
 | `effect-orm verify`                               | Compare the live database's catalogs with the declaration (Postgres).       |
 | `effect-orm plan` / `apply [--allow-destructive]` | Show or run the statements `Migrator.apply` would run, without files.       |
 
-The config is a TypeScript module, so run the command on Node 22.18 or later, which strips types.
+The config is a TypeScript module, so run the command on Node 22.18 or later, which strips types. The command runs on `@effect/platform-node`, an optional peer dependency: install it beside the package to use the command.
 
 ## Alchemy
 
@@ -998,7 +1000,7 @@ Keys, defaults and foreign keys stay in the overrides, where the types see them.
 
 ### From `Model.Class`
 
-`Table.fromModel` does the same for an `effect/schema` `Model.Class`, over its `select` fields, and reads what the variants say about them. A `Model.GeneratedByDb` field needs an override saying how the database fills it, and is then optional on insert. A field whose `insert` variant has a constructor default (`Model.DateTimeInsert`, `Model.UuidV4Insert`) gets that default as the column's `defaultFn`. The same class keeps working with `SqlModel.makeRepository`:
+`Table.fromModel` does the same for an `effect/schema` `Model.Class`, over its `select` fields, and reads what the variants say about them. A `Model.GeneratedByDb` field needs an override saying how the database fills it, and is then optional on insert. A field whose `insert` variant has a constructor default (`Model.DateTimeInsert`, `Model.UuidV4Insert`) gets that default as the column's `defaultEffect`, which runs when the insert runs, with the caller's services (a `TestClock` sets `createdAt`). The same class keeps working with `SqlModel.makeRepository`:
 
 ```ts
 class Article extends Model.Class<Article>("Article")({
@@ -1176,6 +1178,8 @@ db.select()
 
 On Postgres, `Query.recursive` also takes `search: { first: "depth" | "breadth", by: [...], set: "seq" }` (`SEARCH ... FIRST BY ... SET seq`: sort by `seq` for that order) and `cycle: { by: [...], set: "looped", using: "path" }` (`CYCLE ... SET looped USING path`: stop when a row repeats one on its path). The columns they add are typed: `looped` is a boolean, while `seq` and `path` are Postgres records, there to sort by or pass along.
 
+A subquery belongs to no client: one built from `Query.unbound` or from another client runs on the client that reads it, on the database that has its tables.
+
 `query.as(name, { materialized: true })` renders `AS MATERIALIZED` (compute it once) and `{ materialized: false }` renders `AS NOT MATERIALIZED` (let the planner inline it), on both dialects.
 
 On Postgres, a write with `returning` is a data-modifying CTE too: `.as(name)` gives a source typed like its returned rows, and a query that reads it puts the write in its `WITH`. The write runs once, whether or not the query reads every row. Put it in the top-level query (Postgres doesn't allow one in a subquery); `insert(...).select(query)` puts the query's `WITH` before `INSERT`. A query that reads one runs on the primary. `.as` on the write to a SQLite or portable table is a type error.
@@ -1290,7 +1294,7 @@ db.deleteFrom(comments)
   .where(and(eq(comments.authorId, users.id), eq(users.banned, true)));
 ```
 
-A column with a `defaultFn` must be selected in `insert(...).select(...)`, because the database can't run the function.
+A column with a `defaultFn` or `defaultEffect` must be selected in `insert(...).select(...)`, because the database can't run the function. Both run per row when the insert runs (`yield*`), not when it is built; `defaultEffect(effect)` may be asynchronous and reads the caller's services.
 
 ## Conflict clauses
 
@@ -1357,7 +1361,7 @@ const query = page(db.select({ name: users.name }).from(users), 2, 20); // still
 
 ## Listen and notify (Postgres)
 
-`Channel.json(name, schema)` (or `Channel.text(name)`, or `Channel.make(name, codec)` for any codec to text) declares a channel with a typed payload. `Channel.notify(channel, value)` sends one with `pg_notify`, so inside `db.transaction` it is delivered on commit. `Channel.listen(channel)` is a `Stream` of decoded payloads that holds a listening connection until it ends; it needs `@effect/sql-pg` or `@effect/sql-pglite`, and fails with a `PayloadError` on a payload that does not decode.
+`Channel.json(name, schema)` (or `Channel.text(name)`, or `Channel.make(name, codec)` for any codec to text) declares a channel with a typed payload. `Channel.notify(channel, value)` sends one with `pg_notify`, so inside `db.transaction` it is delivered on commit. `Channel.listen(channel)` is a `Stream` of decoded payloads that holds a listening connection until it ends; it needs `@effect/sql-pg` or `@effect/sql-pglite`, and fails with a `PayloadError` on a payload that does not decode. A payload sent before `LISTEN` has registered is missed; `Channel.subscribe(channel)` is a scoped effect that succeeds once it has, with the stream.
 
 ```ts
 const orders = Channel.json("orders", Schema.Struct({ id: Schema.Number }));
@@ -1512,11 +1516,11 @@ It is built on the query builders, so it routes like them (the table's database,
 ## Layout
 
 ```
-packages/core     @thomasfosterau/effect-orm: dialect-neutral, depends on effect (and @effect/platform-node for the bin)
+packages/core     @thomasfosterau/effect-orm: dialect-neutral, depends on effect (and optionally @effect/platform-node, for the bin)
   src/Column.ts       ColumnBuilder, custom(sqlType, codec) and the portable SQL-standard columns
   src/Table.ts        Table.make / alias, row types, derived Schemas
   src/Expr.ts         typed expressions: eq, and, like, count, sum, sql`...`.as(schema), ...
-  src/Query.ts        select / insert / update / delete builders
+  src/Query.ts        select / insert / update / delete builders, one module per statement in src/internal/query/
   src/View.ts         views typed from a query
   src/TableIndex.ts   indexes (exported as Index)
   src/SchemaObject.ts the schema object protocol, and raw objects
@@ -1527,7 +1531,7 @@ packages/core     @thomasfosterau/effect-orm: dialect-neutral, depends on effect
   src/Migration.ts    the migration engine: ordering, dependents, state table
   src/MigrationFiles.ts migration folders: generate, check, baseline, custom, applyFolder
   src/Cli.ts          the effect-orm command and defineConfig
-packages/sqlite   @thomasfosterau/effect-orm-sqlite: SQLite columns, triggers, extensions and virtual tables, migrator, driver (@effect/sql-sqlite-node)
+packages/sqlite   @thomasfosterau/effect-orm-sqlite: SQLite columns, triggers, extensions and virtual tables, migrator; the driver (@effect/sql-sqlite-node) in /Client
 packages/pg       @thomasfosterau/effect-orm-pg: Postgres columns, enum/domain types, functions, triggers, roles and grants, migrator
                   (tests run on PGlite; use @effect/sql-pg or any Postgres SqlClient in production)
 packages/alchemy  @thomasfosterau/effect-orm-alchemy: the EffectOrm.Schema resource (migration files) and

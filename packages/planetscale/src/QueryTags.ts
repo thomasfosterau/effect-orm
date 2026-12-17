@@ -50,11 +50,12 @@ export const invalid = (key: string, value: string): string | undefined => {
   return undefined;
 };
 
-const validate = (tags: Tags): void => {
-  for (const [key, value] of R.toEntries(tags)) {
+const firstInvalid = (tags: Tags): InvalidTagError | undefined => {
+  for (const [key, value] of Object.entries(tags)) {
     const reason = invalid(key, value);
-    if (reason !== undefined) throw new InvalidTagError({ key, value, reason });
+    if (reason !== undefined) return new InvalidTagError({ key, value, reason });
   }
+  return undefined;
 };
 
 /**
@@ -78,10 +79,8 @@ export const tagged =
   (tags: Tags) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E | InvalidTagError, R> =>
     Effect.gen(function* () {
-      yield* Effect.try({
-        try: () => validate(tags),
-        catch: (e) => e as InvalidTagError,
-      });
+      const error = firstInvalid(tags);
+      if (error !== undefined) return yield* error;
       const current = yield* CurrentTags;
       return yield* Effect.provideService(effect, CurrentTags, { ...current, ...tags });
     });
@@ -119,7 +118,8 @@ export const transformer =
  * PlanetScale would reject.
  */
 export const layer = (tags: Tags = {}, options: Options = {}): Layer.Layer<never> => {
-  validate(tags);
+  const error = firstInvalid(tags);
+  if (error !== undefined) throw error;
   return Layer.effectContext(
     Effect.gen(function* () {
       const previous = yield* Statement.CurrentTransformer;

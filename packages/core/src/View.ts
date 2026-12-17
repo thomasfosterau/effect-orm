@@ -18,7 +18,13 @@ import type * as Effect from "effect/Effect";
 import type { Connection } from "./Connection.ts";
 import type { Dialect } from "./Dialect.ts";
 import type { AnyExpr, ExprTables } from "./Expr.ts";
-import { SelectBuilder, type SelectQuery, type Selection, SourceKeys } from "./Query.ts";
+import {
+  SelectBuilder,
+  type SelectQuery,
+  type Selection,
+  SourceKeys,
+  type UnboundQuery,
+} from "./Query.ts";
 import * as SchemaObject from "./SchemaObject.ts";
 import * as Table from "./Table.ts";
 import { defined, definedKeys } from "./internal/defined.ts";
@@ -77,7 +83,7 @@ const builders: QueryBuilders = {
 };
 
 /** Any query a view can be defined by. */
-export type AnyQuery = SelectQuery<Record<string, any>, any, any, any, any, any>;
+export type AnyQuery = SelectQuery<Record<string, any>, any, any, any, any, any, any>;
 
 /** A view's definition: a query over the tables it names. */
 export type Define<Q> = (q: QueryBuilders) => Q & NoMissingTables<Q>;
@@ -86,7 +92,7 @@ export type Define<Q> = (q: QueryBuilders) => Q & NoMissingTables<Q>;
 export type RowOf<Q> = Q extends Effect.Effect<ReadonlyArray<infer R>, any, any> ? R : never;
 type NoMissingTables<Q> =
   Q extends Effect.Effect<any, any, infer R>
-    ? [R] extends [never]
+    ? [Exclude<R, UnboundQuery>] extends [never]
       ? unknown
       : "A view's selection reads a table that is not in its query."
     : never;
@@ -99,7 +105,9 @@ export const unsafeMake = (options: {
   readonly kind: string;
   readonly namespace: string | undefined;
   readonly name: string;
-  readonly define: (q: QueryBuilders) => SelectQuery<Record<string, any>, any, any, any, any, any>;
+  readonly define: (
+    q: QueryBuilders,
+  ) => SelectQuery<Record<string, any>, any, any, any, any, any, any>;
   readonly definition?: Readonly<Record<string, unknown>>;
 }): any =>
   makeView(options.namespace, options.name, options.define, options.kind, options.definition);
@@ -107,7 +115,7 @@ export const unsafeMake = (options: {
 const makeView = (
   namespace: string | undefined,
   name: string,
-  define: (q: QueryBuilders) => SelectQuery<Record<string, any>, any, any, any, any, any>,
+  define: (q: QueryBuilders) => SelectQuery<Record<string, any>, any, any, any, any, any, any>,
   kind = "view",
   extra: Readonly<Record<string, unknown>> = {},
 ): any => {
@@ -137,7 +145,7 @@ const makeView = (
 
 export const make = <
   const Name extends string,
-  Q extends SelectQuery<Record<string, any>, any, any, any, any, any>,
+  Q extends SelectQuery<Record<string, any>, any, any, any, any, any, any>,
 >(
   name: Name,
   define: (q: QueryBuilders) => Q & NoMissingTables<Q>,
@@ -146,7 +154,10 @@ export const make = <
 /** `make`, for a view in a namespace (a Postgres schema). */
 export const makeIn =
   (namespace: string) =>
-  <const Name extends string, Q extends SelectQuery<Record<string, any>, any, any, any, any, any>>(
+  <
+    const Name extends string,
+    Q extends SelectQuery<Record<string, any>, any, any, any, any, any, any>,
+  >(
     name: Name,
     define: (q: QueryBuilders) => Q & NoMissingTables<Q>,
   ): View<Name, RowOf<Q>> =>

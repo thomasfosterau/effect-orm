@@ -1,5 +1,21 @@
 # @thomasfosterau/effect-orm-planetscale
 
+## 0.4.0
+
+### Patch Changes
+
+- Updated dependencies [869635f]
+- Updated dependencies [9d98b0b]
+- Updated dependencies [afcef6f]
+- Updated dependencies [d80cde0]
+- Updated dependencies [4a03246]
+- Updated dependencies [aea499a]
+- Updated dependencies [861cbad]
+- Updated dependencies [da7d9e5]
+- Updated dependencies [4ef617a]
+  - @thomasfosterau/effect-orm@0.4.0
+  - @thomasfosterau/effect-orm-pg@0.4.0
+
 ## 0.3.0
 
 ### Patch Changes

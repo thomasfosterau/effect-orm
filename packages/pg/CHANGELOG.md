@@ -1,5 +1,29 @@
 # @thomasfosterau/effect-orm-pg
 
+## 0.4.0
+
+### Minor Changes
+
+- afcef6f: JSON read back from the database is decoded with Schema, so a malformed or unexpected payload fails with a typed error instead of a defect or a wrongly typed value. `Migrator.history` fails with `StateError` on a bad state row. `Wal2json.changes` and `peek` decode each change and fail with `Wal2json.ChangeDecodeError`, naming the change; the change types are now schemas. `Explain.fromJson` returns an `Effect` that fails with a `SchemaError`, and `Explain.explain` and `Hypopg.explain` can fail with one. Geopoly polygons and composite `json`/`jsonb` fields fail to decode rather than throwing.
+
+### Patch Changes
+
+- 9d98b0b: Add `Channel.subscribe`, which succeeds once `LISTEN` has registered, so a notification sent after it is never missed. Migration history and step rows take their `applied_at` from Effect's `Clock` instead of `Date.now()`.
+- da7d9e5: Statements from `Query.unbound` (and view definitions) are no longer typed as runnable: running one requires `Query.UnboundQuery`, which nothing provides. They still render with `toSQL(dialect)`, embed in function and trigger bodies, and serve as subqueries. `SelectQuery`, `CompoundQuery`, `InsertQuery`, `UpdateQuery`, `DeleteQuery` and `ReturningQuery` take a new trailing type parameter for this.
+
+  A subquery (`.as(alias)`, `Query.recursive`, a data-modifying CTE) now records the tables it reads instead of the client that built it, so a query over it runs on the calling client, on the database that has those tables. Before, it ran on the client the subquery was built from, and one built from `Query.unbound` failed at run time.
+
+- Updated dependencies [869635f]
+- Updated dependencies [9d98b0b]
+- Updated dependencies [afcef6f]
+- Updated dependencies [d80cde0]
+- Updated dependencies [4a03246]
+- Updated dependencies [aea499a]
+- Updated dependencies [861cbad]
+- Updated dependencies [da7d9e5]
+- Updated dependencies [4ef617a]
+  - @thomasfosterau/effect-orm@0.4.0
+
 ## 0.3.0
 
 ### Minor Changes

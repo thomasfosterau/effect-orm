@@ -1,5 +1,30 @@
 # @thomasfosterau/effect-orm-sqlite
 
+## 0.4.0
+
+### Minor Changes
+
+- 4ef617a: The package roots now load on Cloudflare Workers (D1, Hyperdrive) without `nodejs_compat`.
+
+  - **Breaking:** `@thomasfosterau/effect-orm-sqlite` no longer exports `layer`, `SqliteClient` or `Config` from its root. Import them from `@thomasfosterau/effect-orm-sqlite/Client`. `@effect/sql-sqlite-node` is now an optional peer dependency: install it to use `/Client`.
+  - **Breaking:** `MigrationFiles.sha256` hashes with Web Crypto and returns an `Effect<string>`, so `MigrationFiles` (and the pg root, through `DrizzleKit`) no longer imports `node:crypto`.
+  - `SqliteVec` no longer imports `node:module`; `SqliteVec.loadablePath` finds the `sqlite-vec` package through `process.getBuiltinModule` when it is called.
+  - `@effect/platform-node` is now an optional peer dependency of `@thomasfosterau/effect-orm`, needed only by the `effect-orm` command.
+
+### Patch Changes
+
+- afcef6f: JSON read back from the database is decoded with Schema, so a malformed or unexpected payload fails with a typed error instead of a defect or a wrongly typed value. `Migrator.history` fails with `StateError` on a bad state row. `Wal2json.changes` and `peek` decode each change and fail with `Wal2json.ChangeDecodeError`, naming the change; the change types are now schemas. `Explain.fromJson` returns an `Effect` that fails with a `SchemaError`, and `Explain.explain` and `Hypopg.explain` can fail with one. Geopoly polygons and composite `json`/`jsonb` fields fail to decode rather than throwing.
+- Updated dependencies [869635f]
+- Updated dependencies [9d98b0b]
+- Updated dependencies [afcef6f]
+- Updated dependencies [d80cde0]
+- Updated dependencies [4a03246]
+- Updated dependencies [aea499a]
+- Updated dependencies [861cbad]
+- Updated dependencies [da7d9e5]
+- Updated dependencies [4ef617a]
+  - @thomasfosterau/effect-orm@0.4.0
+
 ## 0.3.0
 
 ### Minor Changes

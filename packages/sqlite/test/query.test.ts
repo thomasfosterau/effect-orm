@@ -23,7 +23,8 @@ import {
   sql,
   Table,
 } from "@thomasfosterau/effect-orm";
-import { Ddl, layer } from "../src/index.ts";
+import { Ddl } from "../src/index.ts";
+import { layer } from "../src/Client.ts";
 import { app, posts, users } from "./schema.ts";
 import { type Db, run, runExit } from "./setup.ts";
 import * as Arr from "effect/Array";

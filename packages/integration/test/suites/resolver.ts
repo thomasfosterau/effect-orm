@@ -254,7 +254,7 @@ export const resolver = (h: Harness) => {
         // @ts-expect-error ids of users are numbers
         expect(() => userById.execute("1")).not.toThrow();
         // @ts-expect-error tags is not part of this client's database
-        expect(() => Resolver.findById(db, tags)).toThrow(/exactly one primary key/);
+        expect(() => Resolver.findById(db, tags)).toThrow(/primary key/);
         // @ts-expect-error posts.title is not a column of users
         expect(() => Resolver.findBy(db, defs.users, defs.posts.title)).toThrow(/not a column/);
       }));

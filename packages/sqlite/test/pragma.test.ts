@@ -8,7 +8,8 @@ import { join } from "node:path";
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { Constraint, Database, Index, Table } from "@thomasfosterau/effect-orm";
-import { Column, layer, Migrator, Pragma } from "../src/index.ts";
+import { Column, Migrator, Pragma } from "../src/index.ts";
+import { layer } from "../src/Client.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
   effect.pipe(Effect.provide(layer({ filename: ":memory:" })));

@@ -369,7 +369,7 @@ type QueryRow<Q> = Q extends { asEffect(): Effect.Effect<ReadonlyArray<infer R>,
 /** A query whose expressions read only tables it has. */
 type Runnable<Q> =
   Q extends Effect.Effect<any, any, infer R>
-    ? [R] extends [never]
+    ? [Exclude<R, Query.UnboundQuery>] extends [never]
       ? unknown
       : "This query reads a table that is not in it."
     : unknown;

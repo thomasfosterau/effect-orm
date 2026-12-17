@@ -158,10 +158,13 @@ export const layerConfig: Layer.Layer<Api, Config.ConfigError, HttpClient.HttpCl
 // ---------------------------------------------------------------------------
 
 const decode =
-  <S extends Schema.Constraint>(schema: S, request: string) =>
+  <S extends Schema.Constraint & { readonly DecodingServices: never }>(
+    schema: S,
+    request: string,
+  ) =>
   (json: unknown) =>
     Effect.mapError(
-      Schema.decodeUnknownEffect(schema)(json) as Effect.Effect<Schema.Schema.Type<S>, unknown>,
+      Schema.decodeUnknownEffect(schema)(json),
       (cause) =>
         new PlanetScaleError({
           request,

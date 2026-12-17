@@ -1,0 +1,537 @@
+import * as Effect from "effect/Effect";
+import * as Effectable from "effect/Effectable";
+import type { SqlError } from "effect/sql/SqlError";
+import type * as Statement from "effect/sql/Statement";
+import {
+  type BatchStep,
+  BatchStepId,
+  type Connection,
+  type EncodeError,
+  executeRaw,
+  invalidate,
+  type Keys,
+  toFragment,
+} from "../../Connection.ts";
+import { classify, type ConstraintViolation } from "../../DatabaseError.ts";
+import { type Compiled, Compiler, type Dialect, inlineSql } from "../../Dialect.ts";
+import {
+  type AnyExpr,
+  bindTo,
+  type Expr,
+  isExpr,
+  make as makeExpr,
+  type Node,
+  param,
+  type Predicate,
+  raw,
+  type Subquery,
+} from "../../Expr.ts";
+import * as Table from "../../Table.ts";
+import { writeKeys } from "./keys.ts";
+import {
+  isFlatSelection,
+  type Plan,
+  planSelection,
+  postgresOnly,
+  preview,
+  quoteTable,
+  renderFields,
+  type SqlPreview,
+} from "./plan.ts";
+import {
+  type Embedded,
+  EmbedId,
+  returningKeys,
+  returningPlan,
+  ReturningQuery,
+  valueNodes,
+  writeSources,
+} from "./returning.ts";
+import type { Selection, SelectionResult, Unbound } from "./selection.ts";
+import {
+  cteWrites,
+  InsertSourceId,
+  mutationTarget,
+  outerJoined,
+  renderSelect,
+  renderWith,
+  type SelectState,
+  subqueryNode,
+  writeOf,
+} from "./state.ts";
+
+export type ColumnsOf<T extends Table.AnyTable> = Table.Columns<T>;
+export type ReturningSelection<T extends Table.AnyTable> = Record<
+  string,
+  Expr<any, Table.Scope<T>>
+>;
+
+/**
+ * SQLite's conflict resolution for one statement (`INSERT OR REPLACE`,
+ * `UPDATE OR IGNORE`...): what to do when a row breaks a UNIQUE, NOT NULL,
+ * CHECK or PRIMARY KEY constraint.
+ */
+export type SqliteConflictAction = "abort" | "fail" | "ignore" | "replace" | "rollback";
+
+export type SqliteOnlyWrite<T extends Table.AnyTable, What extends string> =
+  "sqlite" extends Table.Dialects<T>
+    ? "postgres" extends Table.Dialects<T>
+      ? { readonly [K in `${What} is SQLite only`]: never }
+      : unknown
+    : { readonly [K in `${What} is SQLite only`]: never };
+
+/** `ON CONFLICT ON CONSTRAINT name` (Postgres): a constraint, by name, as an upsert's target. */
+export interface ConstraintTarget {
+  readonly constraint: string;
+}
+
+/** What an upsert's `target` takes: columns, or (Postgres) a constraint's name. */
+export type UpsertTarget<T extends Table.AnyTable> =
+  | ColumnOf<T>
+  | ReadonlyArray<ColumnOf<T>>
+  | ("postgres" extends Table.Dialects<T>
+      ? "sqlite" extends Table.Dialects<T>
+        ? never
+        : ConstraintTarget
+      : never);
+
+export const sqliteOr = (c: Compiler, or: SqliteConflictAction | undefined, what: string) => {
+  if (or === undefined) return "";
+  if (c.dialect.name !== "sqlite") throw new Error(`${what} is not supported on ${c.dialect.name}`);
+  return ` OR ${or.toUpperCase()}`;
+};
+
+export interface ConflictTarget {
+  readonly target: ReadonlyArray<string>;
+  /** `ON CONFLICT ON CONSTRAINT name` (Postgres), instead of `target`. */
+  readonly constraint?: string | undefined;
+  /** The predicate of a partial unique index the target matches. */
+  readonly targetWhere: Node | undefined;
+}
+
+export type OnConflict =
+  | ({ readonly _tag: "Nothing" } & ConflictTarget)
+  | ({
+      readonly _tag: "Update";
+      readonly set: Record<string, unknown>;
+      readonly setWhere: Node | undefined;
+    } & ConflictTarget);
+
+export interface InsertState {
+  readonly conn: Connection;
+  readonly table: Table.AnyTable;
+  readonly rows: ReadonlyArray<Record<string, unknown>>;
+  /** `INSERT ... SELECT`: the query whose rows are inserted, instead of `rows`. */
+  readonly select?: SelectState | undefined;
+  readonly onConflict: OnConflict | undefined;
+  /** `INSERT OR ...` (SQLite). */
+  readonly or?: SqliteConflictAction | undefined;
+}
+
+export const insertInto = (c: Compiler, s: InsertState) =>
+  `INSERT${sqliteOr(c, s.or, "INSERT OR ...")} INTO ${quoteTable(c, s.table)}`;
+
+export const hasAppDefault = (col: Table.AnyColumn): boolean =>
+  col.config.defaultFn !== undefined || col.config.defaultEffect !== undefined;
+
+/**
+ * `row` with the table's application-side defaults filled in, run in the
+ * caller's fiber when the statement runs: `defaultFn`s and `defaultEffect`s.
+ */
+export const withDefaults = (
+  table: Table.AnyTable,
+  row: Record<string, unknown>,
+): Effect.Effect<Record<string, unknown>> => {
+  const missing = Object.values(Table.meta(table).columns).filter(
+    (col) => row[col.key] === undefined && hasAppDefault(col),
+  );
+  if (missing.length === 0) return Effect.succeed(row);
+  return Effect.map(
+    Effect.forEach(missing, (col) =>
+      col.config.defaultEffect !== undefined
+        ? col.config.defaultEffect
+        : Effect.sync(col.config.defaultFn!),
+    ),
+    (values) => {
+      const out: Record<string, unknown> = { ...row };
+      missing.forEach((col, i) => (out[col.key] = values[i]));
+      return out;
+    },
+  );
+};
+
+/**
+ * `row` with its `defaultFn`s filled in, for a statement rendered outside
+ * an effect (`toSQL()`, a function body). Effectful defaults are left out.
+ */
+export const withSyncDefaults = (
+  table: Table.AnyTable,
+  row: Record<string, unknown>,
+): Record<string, unknown> => {
+  const out: Record<string, unknown> = { ...row };
+  for (const col of Object.values(Table.meta(table).columns)) {
+    if (out[col.key] === undefined && col.config.defaultFn) out[col.key] = col.config.defaultFn();
+  }
+  return out;
+};
+
+/** The insert with every row's application-side defaults run. */
+export const resolveInsert = (s: InsertState): Effect.Effect<InsertState> =>
+  s.select || s.rows.length === 0
+    ? Effect.succeed(s)
+    : Effect.map(
+        Effect.forEach(s.rows, (row) => withDefaults(s.table, row)),
+        (rows) => ({ ...s, rows }),
+      );
+
+/**
+ * The query of `insert(table).select(query)`, its fields keyed by the
+ * table's columns: an explicit flat selection, or a lone table's columns.
+ * Fields are rendered with `node`, not `selectNode` (a `jsonb` value goes
+ * into a `jsonb` column as is, not as text).
+ */
+export const insertSelection = (s: SelectState): Record<string, AnyExpr> => {
+  const selection: Selection =
+    s.selection ??
+    (s.joins.length === 0 ? (Table.meta(s.from).columns as unknown as Selection) : {});
+  if (Object.keys(selection).length === 0 || !isFlatSelection(selection))
+    throw new Error("insert(...).select(query) needs a flat selection: select({ a: t.a, ... })");
+  return Object.fromEntries(
+    Object.entries(selection).map(([k, e]) => [k, { ...(e as AnyExpr), selectNode: undefined }]),
+  );
+};
+
+export const renderInsertSelect = (c: Compiler, s: InsertState, select: SelectState): string => {
+  const m = Table.meta(s.table);
+  const selection = insertSelection(select);
+  const columns = Object.keys(selection).map((key) => {
+    const col = m.columns[key];
+    if (!col) throw new Error(`${key} is not a column of ${m.sqlName}`);
+    return col;
+  });
+  for (const col of Object.values(m.columns))
+    if (hasAppDefault(col) && !(col.key in selection))
+      throw new Error(
+        `insert(${m.sqlName}).select(...) can't run ${col.key}'s ${col.config.defaultEffect ? "defaultEffect" : "defaultFn"} in the database: select a value for it`,
+      );
+  // SQLite parses `SELECT ... FROM t ON CONFLICT` as a join unless the
+  // SELECT has a WHERE: add `WHERE true`, as its docs advise.
+  const where =
+    s.onConflict && c.dialect.name === "sqlite" && select.where.length === 0
+      ? [raw("true")]
+      : select.where;
+  const state: SelectState = { ...select, selection, where };
+  const plan = planSelection(selection, outerJoined(state));
+  // The query's WITH goes before INSERT: Postgres allows a data-modifying
+  // CTE only at the top level.
+  return `${renderWith(c, state)}${insertInto(c, s)} (${columns.map((col) => c.quote(col.name)).join(", ")}) ${renderSelect(c, state, plan)}`;
+};
+
+/**
+ * Render `SET a = ?, b = expr` for update and upsert. Upserts qualify the
+ * column references in expressions: in `ON CONFLICT DO UPDATE` Postgres has
+ * both the target row and `excluded` in scope, so a bare name is ambiguous.
+ */
+export const renderSet = (
+  c: Compiler,
+  table: Table.AnyTable,
+  values: Record<string, unknown>,
+  qualify = false,
+) => {
+  const cols = Table.meta(table).columns;
+  const parts: Array<string> = [];
+  for (const [key, value] of Object.entries(values)) {
+    const col = cols[key];
+    if (!col || value === undefined) continue;
+    const rhs = isExpr(value) ? value.node : bindTo(col, value);
+    parts.push(`${c.quote(col.name)} = ${c.node(rhs, qualify)}`);
+  }
+  if (parts.length === 0) throw new Error(`Empty SET for table ${Table.meta(table).sqlName}`);
+  return parts.join(", ");
+};
+
+/** The statement's SQL, rendered with `c` (a statement's own, or an outer one's for a CTE). */
+export const renderInsert = (c: Compiler, s: InsertState, returning: Plan | undefined): string => {
+  let sql = s.select ? renderInsertSelect(c, s, s.select) : insertValues(c, s);
+  if (s.onConflict) {
+    const oc = s.onConflict;
+    let target = oc.target.length ? ` (${oc.target.map((t) => c.quote(t)).join(", ")})` : "";
+    if (oc.constraint !== undefined) {
+      postgresOnly(c, "ON CONFLICT ON CONSTRAINT targets");
+      target = ` ON CONSTRAINT ${c.quote(oc.constraint)}`;
+    }
+    if (oc.targetWhere) target += ` WHERE ${c.node(oc.targetWhere, false)}`;
+    sql +=
+      oc._tag === "Nothing"
+        ? ` ON CONFLICT${target} DO NOTHING`
+        : ` ON CONFLICT${target} DO UPDATE SET ${renderSet(c, s.table, oc.set, true)}${oc.setWhere ? ` WHERE ${c.node(oc.setWhere)}` : ""}`;
+  }
+  if (returning) sql += ` RETURNING ${renderFields(c, returning, false)}`;
+  return sql;
+};
+
+export const compileInsert =
+  (s: InsertState, returning: Plan | undefined) =>
+  (dialect: Dialect): Compiled => {
+    const c = new Compiler(dialect);
+    return c.done(renderInsert(c, s, returning));
+  };
+
+/** `INSERT INTO t (...) VALUES (...), ...` (or `DEFAULT VALUES`). */
+export const insertValues = (c: Compiler, s: InsertState): string => {
+  const dialect = c.dialect;
+  const m = Table.meta(s.table);
+  // Apply application-side defaults first (when the statement runs, the
+  // rows already hold them), then pick every column some row provides.
+  const rows = s.rows.map((row) => withSyncDefaults(s.table, row));
+  const columns = Object.values(m.columns).filter((col) =>
+    rows.some((r) => r[col.key] !== undefined),
+  );
+  // A row that omits a column another row provides gets that column's default.
+  // SQLite has no `DEFAULT` keyword inside VALUES, so defaults are inlined there
+  // (an omitted INTEGER PRIMARY KEY given NULL is still assigned a rowid).
+  const fill = (col: Table.AnyColumn): string => {
+    if (dialect.defaultInValues) return "DEFAULT";
+    if (col.config.defaultValue) return c.node(param(col.config.defaultValue.value, col.schema));
+    if (col.config.defaultSql) return col.config.defaultSql;
+    return "NULL";
+  };
+  const values = rows.map(
+    (row) =>
+      `(${columns
+        .map((col) => {
+          const v = row[col.key];
+          return v === undefined ? fill(col) : c.node(isExpr(v) ? v.node : param(v, col.schema));
+        })
+        .join(", ")})`,
+  );
+  return columns.length === 0
+    ? `${insertInto(c, s)} DEFAULT VALUES`
+    : `${insertInto(c, s)} (${columns.map((col) => c.quote(col.name)).join(", ")}) VALUES ${values.join(", ")}`;
+};
+
+export type ColumnOf<T extends Table.AnyTable> = ColumnsOf<T>[keyof ColumnsOf<T>];
+
+export const insertSources = (s: InsertState) =>
+  writeSources(s.table, [
+    ...(s.select
+      ? [subqueryNode(s.select, planSelection(insertSelection(s.select), new Set()))]
+      : []),
+    ...s.rows.flatMap(valueNodes),
+    ...(s.onConflict?._tag === "Update" ? valueNodes(s.onConflict.set) : []),
+    ...(s.onConflict?._tag === "Update" && s.onConflict.setWhere ? [s.onConflict.setWhere] : []),
+  ]);
+
+export const insertKeys = (s: InsertState): Keys => {
+  // Rows from a query: which keys they have is unknown, so the whole table
+  // changes, and so do the tables its data-modifying CTEs write.
+  if (s.select) return [...new Set([Table.qualifiedName(s.table), ...cteWrites(s.select)])];
+  const pk = Table.primaryKey(s.table);
+  const ids = pk ? s.rows.map((r) => r[pk.key]) : [];
+  return writeKeys(
+    s.table,
+    pk && ids.every((id) => id !== undefined && id !== null) ? ids : undefined,
+  );
+};
+
+export class InsertQuery<
+  T extends Table.AnyTable,
+  /** `false` for a statement from `Query.unbound`, which has no database to run on. */
+  B extends boolean = true,
+> extends Effectable.Class<void, SqlError | EncodeError | ConstraintViolation, Unbound<B>> {
+  constructor(private readonly state: InsertState) {
+    super();
+  }
+
+  /**
+   * `INSERT OR REPLACE`, `INSERT OR IGNORE`... (SQLite): how a row that breaks
+   * a constraint is handled. `"replace"` deletes the rows it conflicts with
+   * first (SQLite's `REPLACE INTO`); `"ignore"` skips it.
+   */
+  or(
+    this: InsertQuery<T, B> & SqliteOnlyWrite<T, "INSERT OR ...">,
+    action: SqliteConflictAction,
+  ): InsertQuery<T, B> {
+    return new InsertQuery({ ...this.state, or: action });
+  }
+
+  /**
+   * `ON CONFLICT DO NOTHING`. `where` is the predicate of the partial unique
+   * index `target` names (Drizzle's `where`; `targetWhere` in `onConflictDoUpdate`).
+   */
+  onConflictDoNothing(options?: {
+    readonly target?: UpsertTarget<T>;
+    readonly where?: Predicate<Table.Scope<T>>;
+  }): InsertQuery<T, B> {
+    return new InsertQuery({
+      ...this.state,
+      onConflict: {
+        _tag: "Nothing",
+        ...conflictTarget(options?.target),
+        targetWhere: options?.where?.node,
+      },
+    });
+  }
+
+  /**
+   * Upsert. Use `excluded(column)` to refer to the row that failed to insert.
+   * `target` is the columns of a unique index or, on Postgres, a constraint
+   * by name: `{ constraint: "users_email_key" }`.
+   *
+   * - `targetWhere`: the predicate of the partial unique index `target` names.
+   * - `setWhere`: update only the conflicting rows it holds for, e.g. only
+   *   when the incoming row is newer: `gt(excluded(t.updatedAt), t.updatedAt)`.
+   *   The others are left as they are (and are not returned).
+   */
+  onConflictDoUpdate(options: {
+    readonly target: UpsertTarget<T>;
+    readonly targetWhere?: Predicate<Table.Scope<T>>;
+    readonly set: Table.Update<T>;
+    readonly setWhere?: Predicate<Table.Scope<T>>;
+  }): InsertQuery<T, B> {
+    return new InsertQuery({
+      ...this.state,
+      onConflict: {
+        _tag: "Update",
+        ...conflictTarget(options.target),
+        targetWhere: options.targetWhere?.node,
+        set: options.set,
+        setWhere: options.setWhere?.node,
+      },
+    });
+  }
+
+  returning(): ReturningQuery<Table.Select<T>, Table.Dialects<T>, B>;
+  returning<const S extends ReturningSelection<T>>(
+    selection: S,
+  ): ReturningQuery<SelectionResult<S, never>, Table.Dialects<T>, B>;
+  returning(selection?: Record<string, AnyExpr>): ReturningQuery<any, any, any> {
+    return new ReturningQuery(
+      this.state.conn,
+      this.state.table,
+      mutationTarget("INSERT", this.state.table),
+      (plan) => (c) => renderInsert(c, this.state, plan),
+      returningPlan(this.state.table, selection),
+      returningKeys(this.state.table, insertKeys(this.state), selection),
+      writeOf(this.state.table),
+      insertSources(this.state),
+      Effect.map(resolveInsert(this.state), (s) => (plan) => (c) => renderInsert(c, s, plan)),
+    );
+  }
+
+  /** @internal */
+  [EmbedId](): Embedded {
+    return {
+      kind: "insert",
+      sql: (dialect) => inlineSql(compileInsert(this.state, undefined)(dialect), dialect),
+      fields: [],
+      sources: insertSources(this.state),
+    };
+  }
+
+  asEffect(): Effect.Effect<void, SqlError | EncodeError | ConstraintViolation, never> {
+    return Effect.flatMap(resolveInsert(this.state), (s) =>
+      executeRaw(
+        s.conn,
+        mutationTarget("INSERT", s.table),
+        compileInsert(s, undefined),
+        writeOf(s.table),
+      ).pipe(
+        classify(s.conn.dialect, [s.table]),
+        Effect.andThen(invalidate(s.conn, insertKeys(s))),
+      ),
+    );
+  }
+
+  /** The SQL, as a preview: `defaultFn`s run, `defaultEffect`s are left out. */
+  toSQL(dialect: Dialect = this.state.conn.dialect): SqlPreview {
+    return preview(compileInsert(this.state, undefined)(dialect));
+  }
+  /**
+   * The statement as an `effect/sql` fragment, to embed in an `SqlClient`'s
+   * `` sql`…` `` (as a subquery, a CTE, `INSERT ... SELECT`...). The driver
+   * numbers its placeholders along with the outer statement's. Effectful,
+   * because parameters are encoded with their columns' schemas.
+   */
+  toFragment(): Effect.Effect<Statement.Fragment, EncodeError> {
+    return Effect.flatMap(resolveInsert(this.state), (s) =>
+      toFragment(compileInsert(s, undefined)(s.conn.dialect)),
+    );
+  }
+  /** @internal One statement of `db.batch`. */
+  [BatchStepId](): Effect.Effect<BatchStep<void>> {
+    return Effect.map(resolveInsert(this.state), (s) => ({
+      conn: s.conn,
+      compiled: compileInsert(s, undefined)(s.conn.dialect),
+      decode: () => Effect.void,
+      keys: insertKeys(s),
+      table: s.table,
+      writes: Table.meta(s.table).sqlName,
+    }));
+  }
+}
+
+export const conflictTarget = (
+  target: Table.AnyColumn | ReadonlyArray<Table.AnyColumn> | ConstraintTarget | undefined,
+): Pick<ConflictTarget, "target" | "constraint"> =>
+  target === undefined
+    ? { target: [] }
+    : Array.isArray(target)
+      ? { target: target.map((t) => t.name) }
+      : "constraint" in target && typeof target.constraint === "string"
+        ? { target: [], constraint: target.constraint }
+        : { target: [(target as Table.AnyColumn).name] };
+
+export class InsertBuilder<T extends Table.AnyTable> {
+  constructor(
+    private readonly conn: Connection,
+    private readonly table: T,
+  ) {}
+  values(rows: Table.Insert<T> | ReadonlyArray<Table.Insert<T>>): InsertQuery<T> {
+    const list = (Array.isArray(rows) ? rows : [rows]) as ReadonlyArray<Record<string, unknown>>;
+    return new InsertQuery({
+      conn: this.conn,
+      table: this.table,
+      rows: list,
+      onConflict: undefined,
+    });
+  }
+  /**
+   * `INSERT INTO t (...) SELECT ...`: insert the rows of a select, whose
+   * fields are named and typed like the table's columns (required ones
+   * included). A select of a lone table's whole rows works too.
+   *
+   *     db.insert(archive).select(
+   *       db.select({ id: posts.id, title: posts.title }).from(posts).where(lt(posts.at, cutoff)),
+   *     )
+   */
+  select<R extends Table.Insert<T>>(query: InsertSource<R> & ExactInsert<R, T>): InsertQuery<T> {
+    return new InsertQuery({
+      conn: this.conn,
+      table: this.table,
+      rows: [],
+      select: query[InsertSourceId]().state,
+      onConflict: undefined,
+    });
+  }
+}
+
+/**
+ * A select query `insert(table).select(...)` accepts: uncorrelated, with
+ * every table it reads in FROM, and its rows of type `R`.
+ */
+export interface InsertSource<out R> extends Subquery<R, never> {
+  readonly [InsertSourceId]: () => { readonly state: SelectState };
+}
+
+/** Rejects fields that are not columns of the table. */
+export type ExactInsert<R, T extends Table.AnyTable> = [
+  Exclude<keyof R, keyof Table.Insert<T>>,
+] extends [never]
+  ? unknown
+  : { readonly "Not a column of the table": Exclude<keyof R, keyof Table.Insert<T>> };
+
+/** In `onConflictDoUpdate`, the value that was proposed for insertion. */
+export const excluded = <T, N extends string>(
+  column: Table.Column<N, any, any, any> & Expr<T, N>,
+): Expr<T, N> => makeExpr(raw(`excluded."${column.name.replace(/"/g, '""')}"`), column.schema);

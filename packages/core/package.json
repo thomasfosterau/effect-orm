@@ -1,6 +1,6 @@
 {
   "name": "@thomasfosterau/effect-orm",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Effect-native, Drizzle-style SQL builder on effect/sql: declared databases, typed queries, relations, repositories and a declarative migrator",
   "license": "MIT",
   "repository": {
@@ -38,13 +38,17 @@
     },
     "access": "public"
   },
-  "dependencies": {
-    "@effect/platform-node": "catalog:"
-  },
   "devDependencies": {
+    "@effect/platform-node": "catalog:",
     "effect": "catalog:"
   },
   "peerDependencies": {
+    "@effect/platform-node": "catalog:",
     "effect": "catalog:"
+  },
+  "peerDependenciesMeta": {
+    "@effect/platform-node": {
+      "optional": true
+    }
   }
 }
