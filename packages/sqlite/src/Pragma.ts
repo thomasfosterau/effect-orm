@@ -1,0 +1,174 @@
+/**
+ * Typed SQLite `PRAGMA`s.
+ *
+ *     yield* Pragma.setForeignKeys(true)
+ *     yield* Pragma.journalMode()          // "wal"
+ *     yield* Pragma.setUserVersion(3)
+ *     yield* Pragma.tableInfo(posts)       // [{ name: "id", type: "INTEGER", primaryKey: 1, ... }]
+ *     yield* Pragma.integrityCheck()       // [] when the database is sound
+ *
+ * Pragmas that change the connection (`foreign_keys`, `journal_mode`)
+ * apply to the connection they run on.
+ */
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
+import { Dialect, Table } from "@thomasfosterau/effect-orm";
+
+type Pragma<A> = Effect.Effect<A, SqlError, SqlClient.SqlClient>;
+
+const q = Dialect.sqlite.quote;
+
+const rows = <A extends object>(statement: string): Pragma<ReadonlyArray<A>> =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) => sql.unsafe<A>(statement).withoutTransform);
+
+/** The first column of the first row. */
+const value = (statement: string): Pragma<unknown> =>
+  Effect.map(rows<Record<string, unknown>>(statement), (r) => {
+    const first = r[0];
+    return first === undefined ? undefined : Object.values(first)[0];
+  });
+
+const tableName = (t: Table.AnyTable | string) =>
+  typeof t === "string" ? q(t) : q(Table.meta(t).sqlName);
+
+/** `PRAGMA foreign_keys`: whether foreign keys are enforced on this connection. */
+export const foreignKeys: Pragma<boolean> = Effect.map(
+  value("PRAGMA foreign_keys"),
+  (v) => Number(v) === 1,
+);
+
+/** `PRAGMA foreign_keys = ON | OFF` (no effect inside a transaction). */
+export const setForeignKeys = (on: boolean): Pragma<void> =>
+  Effect.asVoid(rows(`PRAGMA foreign_keys = ${on ? "ON" : "OFF"}`));
+
+export type JournalMode = "delete" | "truncate" | "persist" | "memory" | "wal" | "off";
+
+/** `PRAGMA journal_mode`. */
+export const journalMode: Pragma<JournalMode> = Effect.map(
+  value("PRAGMA journal_mode"),
+  (v) => String(v).toLowerCase() as JournalMode,
+);
+
+/**
+ * `PRAGMA journal_mode = mode`, returning the mode now in effect (an
+ * in-memory database stays `memory`).
+ */
+export const setJournalMode = (mode: JournalMode): Pragma<JournalMode> =>
+  Effect.map(
+    value(`PRAGMA journal_mode = ${mode.toUpperCase()}`),
+    (v) => String(v).toLowerCase() as JournalMode,
+  );
+
+/** `PRAGMA user_version`: an integer the application keeps in the database header. */
+export const userVersion: Pragma<number> = Effect.map(value("PRAGMA user_version"), Number);
+
+/** `PRAGMA user_version = n`. */
+export const setUserVersion = (version: number): Pragma<void> =>
+  Effect.asVoid(rows(`PRAGMA user_version = ${Math.trunc(version)}`));
+
+export interface ColumnInfo {
+  /** The column's position, from 0. */
+  readonly cid: number;
+  readonly name: string;
+  /** The declared type, as written (`INTEGER`, `TEXT`...). */
+  readonly type: string;
+  readonly notNull: boolean;
+  /** The default's SQL text, or null. */
+  readonly defaultValue: string | null;
+  /** The column's position in the primary key, from 1; 0 when it is not in it. */
+  readonly primaryKey: number;
+}
+
+/** `PRAGMA table_info(table)`: a table's columns. */
+export const tableInfo = (table: Table.AnyTable | string): Pragma<ReadonlyArray<ColumnInfo>> =>
+  Effect.map(
+    rows<{
+      cid: number | bigint;
+      name: string;
+      type: string;
+      notnull: number | bigint;
+      dflt_value: string | null;
+      pk: number | bigint;
+    }>(`PRAGMA table_info(${tableName(table)})`),
+    (r) =>
+      r.map((c) => ({
+        cid: Number(c.cid),
+        name: c.name,
+        type: c.type,
+        notNull: Number(c.notnull) === 1,
+        defaultValue: c.dflt_value,
+        primaryKey: Number(c.pk),
+      })),
+  );
+
+const problems = (statement: string): Pragma<ReadonlyArray<string>> =>
+  Effect.map(rows<Record<string, unknown>>(statement), (r) => {
+    const messages = r.map((row) => String(Object.values(row)[0]));
+    return messages.length === 1 && messages[0] === "ok" ? [] : messages;
+  });
+
+/** `PRAGMA integrity_check`: the problems found, empty when the database is sound. */
+export const integrityCheck = (maxErrors?: number): Pragma<ReadonlyArray<string>> =>
+  problems(
+    maxErrors === undefined ? "PRAGMA integrity_check" : `PRAGMA integrity_check(${maxErrors})`,
+  );
+
+/** `PRAGMA quick_check`: a faster `integrityCheck` that skips index contents. */
+export const quickCheck: Pragma<ReadonlyArray<string>> = problems("PRAGMA quick_check");
+
+export interface ForeignKeyViolation {
+  /** The table with the dangling reference. */
+  readonly table: string;
+  readonly rowid: number | null;
+  /** The table it refers to. */
+  readonly parent: string;
+  /** The foreign key's id in `PRAGMA foreign_key_list`. */
+  readonly fkid: number;
+}
+
+/** `PRAGMA foreign_key_check`: rows whose foreign keys point nowhere. */
+export const foreignKeyCheck = (
+  table?: Table.AnyTable | string,
+): Pragma<ReadonlyArray<ForeignKeyViolation>> =>
+  Effect.map(
+    rows<{ table: string; rowid: number | bigint | null; parent: string; fkid: number | bigint }>(
+      table === undefined
+        ? "PRAGMA foreign_key_check"
+        : `PRAGMA foreign_key_check(${tableName(table)})`,
+    ),
+    (r) =>
+      r.map((v) => ({
+        table: v.table,
+        rowid: v.rowid === null ? null : Number(v.rowid),
+        parent: v.parent,
+        fkid: Number(v.fkid),
+      })),
+  );
+
+/** `PRAGMA optimize`: let SQLite run `ANALYZE` where it thinks it helps. */
+export const optimize: Pragma<void> = Effect.asVoid(rows("PRAGMA optimize"));
+
+/** `VACUUM`, or `VACUUM INTO 'file'` to write a compacted copy. Outside a transaction. */
+export const vacuum = (options: { readonly into?: string } = {}): Pragma<void> =>
+  Effect.flatMap(SqlClient.SqlClient, (sql) =>
+    Effect.asVoid(
+      options.into === undefined
+        ? sql.unsafe("VACUUM").withoutTransform
+        : sql.unsafe("VACUUM INTO ?", [options.into]).withoutTransform,
+    ),
+  );
+
+/** `ANALYZE [table]`: planner statistics. */
+export const analyze = (table?: Table.AnyTable): Pragma<void> =>
+  Effect.asVoid(rows(table === undefined ? "ANALYZE" : `ANALYZE ${tableName(table)}`));
+
+/** `REINDEX [table | index]`: rebuild indexes. */
+export const reindex = (target?: Table.AnyTable | { readonly name: string }): Pragma<void> =>
+  Effect.asVoid(
+    rows(
+      target === undefined
+        ? "REINDEX"
+        : `REINDEX ${Table.isTable(target) ? tableName(target) : q(target.name)}`,
+    ),
+  );
