@@ -523,7 +523,32 @@ const dollarQuote = (body: string): string => {
 
 const createFunction = (o: Snapshot.ObjectSnapshot, d: FunctionDefinition) => {
   const dq = dollarQuote(d.body);
-  return `CREATE OR REPLACE FUNCTION ${qn(o)}(${d.args}) RETURNS ${d.returns} LANGUAGE ${d.language} ${d.volatility}${functionOptions(d)} AS ${dq}\n${d.body}\n${dq}`;
+  return `CREATE OR REPLACE FUNCTION ${qn(o)}(${d.args}) RETURNS ${d.returns} LANGUAGE ${d.language} ${d.volatility}${functionOptions(d)}${d.rows !== undefined ? ` ROWS ${d.rows}` : ""} AS ${dq}\n${d.body}\n${dq}`;
+};
+
+/** A procedure: a function definition without a return type or volatility. */
+type ProcedureDefinition = Omit<FunctionDefinition, "returns" | "volatility">;
+
+const createProcedure = (o: Snapshot.ObjectSnapshot, d: ProcedureDefinition) => {
+  const dq = dollarQuote(d.body);
+  const options = [
+    ...(d.security ? [` SECURITY ${d.security}`] : []),
+    ...Object.entries(d.set ?? {}).map(([k, v]) => ` SET ${q(k)} = ${pg.literal(v)}`),
+  ].join("");
+  return `CREATE OR REPLACE PROCEDURE ${qn(o)}(${d.args}) LANGUAGE ${d.language}${options} AS ${dq}\n${d.body}\n${dq}`;
+};
+
+const procedureKind: Migration.KindRenderer = {
+  create: (o) => [createProcedure(o, o.definition as ProcedureDefinition)],
+  drop: (o) => {
+    const d = o.definition as ProcedureDefinition;
+    return [`DROP PROCEDURE IF EXISTS ${qn(o)}(${d.signature ?? d.args})`];
+  },
+  replace: (before, after) => {
+    const b = before.definition as ProcedureDefinition;
+    const a = after.definition as ProcedureDefinition;
+    return a.args === b.args ? [createProcedure(after, a)] : undefined;
+  },
 };
 
 const functionKind: Migration.KindRenderer = {
@@ -654,6 +679,7 @@ export const renderer: Migration.Renderer = {
     enum: enumKind,
     domain: domainKind,
     function: functionKind,
+    procedure: procedureKind,
     trigger: triggerKind,
     ...Role.kinds,
     ...Policy.kinds,
