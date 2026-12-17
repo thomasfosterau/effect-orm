@@ -1,18 +1,18 @@
 /**
  * Batched lookups, on `effect/sql`'s `SqlResolver`.
  *
- * Concurrent lookups through one resolver share a single
- * `SELECT ... WHERE col IN (...)` query:
+ * Concurrent lookups through one resolver share a single query, which binds
+ * the keys as one parameter:
  *
  *     const userById = Resolver.findById(db, users)
  *     const [ada, bob] = yield* Effect.all([userById.execute(1), userById.execute(2)], {
  *       concurrency: "unbounded",
  *     })
- *     // SELECT ... FROM "users" WHERE "users"."id" IN (?, ?)
+ *     // SELECT ... FROM "users" WHERE "users"."id" = ANY($1)                  (Postgres)
+ *     // SELECT ... FROM "users" WHERE "users"."id" IN (SELECT value FROM json_each(?))  (SQLite)
  *
  *     const postsByAuthor = Resolver.grouped(db, posts, posts.authorId)
  *     yield* Effect.forEach(authors, (a) => postsByAuthor.execute(a.id), { concurrency: "unbounded" })
- *     // SELECT ... FROM "posts" WHERE "posts"."author_id" IN (?, ?, ...)
  *
  * The queries are ordinary builder queries, so they run on the database
  * that declares the table, read from a replica outside transactions, and
@@ -34,7 +34,8 @@ import * as Schema from "effect/Schema";
 import * as SqlResolver from "effect/sql/SqlResolver";
 import { type QueryError, ReadFromPrimary, RequestWrites } from "./Connection.ts";
 import type * as Database from "./Database.ts";
-import { type Expr, inArray, type OrderTerm } from "./Expr.ts";
+import { type Expr, inArray, type OrderTerm, type Predicate } from "./Expr.ts";
+import { keyPredicates } from "./internal/keys.ts";
 import type { SelectBuilder } from "./Query.ts";
 import * as Table from "./Table.ts";
 
@@ -69,9 +70,11 @@ export type PrimaryKey<T extends Table.AnyTable> = [PrimaryKeyKeys<T>] extends [
 
 export interface Options {
   /**
-   * The most keys in one query. Beyond it, lookups are split over several
-   * queries. Defaults to 1000, well under the bound-parameter limits of
-   * SQLite (32766) and Postgres (65535).
+   * The most keys in one batch. Beyond it, lookups are split over several
+   * batches. Defaults to 1000. A batch of string or integer keys binds them
+   * as one parameter (`= ANY($1)` on Postgres, `json_each(?)` on SQLite);
+   * other keys are listed in `IN (...)` chunks that stay within D1's 100
+   * bound parameters.
    */
   readonly batchSize?: number | undefined;
 }
@@ -159,11 +162,23 @@ const selectWhereIn = (
   orderBy: ReadonlyArray<OrderTerm<any> | Expr<unknown, any>>,
 ) => {
   const from = db.select().from(table as any);
+  const where = (predicate: Predicate<string>) => from.where(predicate).orderBy(...orderBy);
   return (keys: ReadonlyArray<unknown>) =>
-    from
-      .where(inArray(column, keys as ReadonlyArray<any>))
-      .orderBy(...orderBy)
-      .asEffect() as Effect.Effect<ReadonlyArray<Record<string, unknown>>, QueryError>;
+    Effect.map(
+      Effect.forEach(
+        keyPredicates(
+          column,
+          keys,
+          () => where(inArray(column, [keys[0]] as ReadonlyArray<any>)).toSQL().params.length - 1,
+        ),
+        (predicate) =>
+          where(predicate).asEffect() as Effect.Effect<
+            ReadonlyArray<Record<string, unknown>>,
+            QueryError
+          >,
+      ),
+      Arr.flatten,
+    );
 };
 
 // ---------------------------------------------------------------------------

@@ -115,7 +115,7 @@ const program = Effect.gen(function* () {
 
 ## Batched lookups
 
-`Resolver` wraps `effect/sql`'s `SqlResolver` for tables, so concurrent lookups by key share one `SELECT ... WHERE key IN (...)` query instead of N queries:
+`Resolver` wraps `effect/sql`'s `SqlResolver` for tables, so concurrent lookups by key share one query instead of N queries:
 
 ```ts
 import { desc, Resolver } from "@thomasfosterau/effect-orm";
@@ -135,7 +135,8 @@ const program = Effect.gen(function* () {
 
 - `execute(id)` fails with `Cause.NoSuchElementError` when there is no row; `executeOption(id)` returns an `Option`. `grouped(...).execute(key)` returns `[]` for a key with no rows.
 - Lookups are plain builder queries, so they route like any other read: to the table's database, to a replica outside transactions, and to the primary inside one or under `Client.primary` or after the request wrote the table. Lookups in different transactions or requests, or with different `Client.primary` settings, are never batched together.
-- Repeated keys are fetched once. `batchSize` (default 1000) caps the keys in one query.
+- Repeated keys are fetched once. `batchSize` (default 1000) caps the keys in one batch.
+- String and integer keys are bound as one parameter whatever their number (`key = ANY($1)` on Postgres, `key IN (SELECT value FROM json_each(?))` on SQLite), so every batch is the same statement. Other keys (dates, bytes, integers beyond 2^53) are listed in `IN (...)` chunks that stay within D1's 100 bound parameters.
 - Make a resolver once and share it: each one batches only its own lookups. `.resolver` is the underlying `RequestResolver`, e.g. for `RequestResolver.withCache`.
 
 ## Relations
@@ -184,7 +185,7 @@ const program = Effect.gen(function* () {
 });
 ```
 
-- `fetch` takes one parent row or an array of them. Concurrent fetches of the same relation value share one query, so `Effect.forEach(users, (u) => Relation.fetch(db, postsOf, u), { concurrency: "unbounded" })` is one `SELECT ... WHERE author_id IN (...)`.
+- `fetch` takes one parent row or an array of them. Concurrent fetches of the same relation value share one query, so `Effect.forEach(users, (u) => Relation.fetch(db, postsOf, u), { concurrency: "unbounded" })` is one `SELECT ... WHERE author_id = ANY($1)`.
 - `load` takes an effect of a row, an array of rows or an `Option` (from `findByIdOption`). The rows must be whole rows of the relation's source table; anything else, a column that isn't a foreign key, or a target table the client doesn't route to, is a type error.
 - `.references(() => users.id)` now carries the referenced column in its type, which is how `one`/`many` know both tables. A self-reference needs its usual annotation (`(): AnyColumn => emps.id`), which hides the table, so pass it: `Relation.one(emps.managerId, { to: emps })`, `Relation.many(emps.managerId, { from: emps })`.
 - `Relation.json(relation)` gives a relation's value as an expression instead: nested results in the same query, however deep, as a correlated subquery that builds JSON (`jsonb_agg` / `json_group_array`) and decodes with the related tables' column schemas.
@@ -1502,7 +1503,7 @@ yield * Users.delete(ada.id); // sets deletedAt, because of softDelete
 Users.reactiveById(ada.id); // Stream<Option<row>>, re-runs on writes to the row
 ```
 
-It is built on the query builders, so it routes like them (the table's database, replicas for reads) and joins transactions: inside `db.transaction(...)`, or `sql.withTransaction` on the same `SqlClient`, its writes roll back with the rest and its reads go to the primary. Its writes invalidate `Reactivity` row keys (`{ users: [id] }`, after the commit inside a transaction), and `Users.reactiveById(id)` is a `Stream` of the row that re-runs when it changes. `insertVoid` and `updateVoid` skip reading the row back. The table needs exactly one column marked `.primaryKey()`, and `softDelete` takes a nullable timestamp column; anything else is a type error. Concurrent `findById` calls share one `WHERE id IN (...)` query (through `Resolver.findById`; tune with `batchSize`).
+It is built on the query builders, so it routes like them (the table's database, replicas for reads) and joins transactions: inside `db.transaction(...)`, or `sql.withTransaction` on the same `SqlClient`, its writes roll back with the rest and its reads go to the primary. Its writes invalidate `Reactivity` row keys (`{ users: [id] }`, after the commit inside a transaction), and `Users.reactiveById(id)` is a `Stream` of the row that re-runs when it changes. `insertVoid` and `updateVoid` skip reading the row back. The table needs exactly one column marked `.primaryKey()`, and `softDelete` takes a nullable timestamp column; anything else is a type error. Concurrent `findById` calls share one `WHERE id = ANY($1)` query (through `Resolver.findById`; tune with `batchSize`).
 
 ## Layout
 
