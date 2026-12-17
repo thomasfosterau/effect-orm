@@ -1,0 +1,77 @@
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
+import { describe, expect, it } from "vite-plus/test";
+import { Client, Constraint, Database } from "@thomasfosterau/effect-orm";
+import { Column, layer, Migrator, Table } from "../src/index.ts";
+
+const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
+  Effect.runPromise(effect.pipe(Effect.provide(layer({ filename: ":memory:" }))));
+
+const tags = (options: { strict?: boolean; withoutRowid?: boolean }) => {
+  const t = Table.make(
+    "tags",
+    {
+      name: Column.text(),
+      kind: Column.text(),
+      uses: Column.integer().default(0),
+      featured: Column.boolean().default(false),
+      weight: Column.numeric().nullable(),
+    },
+    (t) => [Constraint.primaryKey({ columns: [t.name, t.kind] })],
+  );
+  return Table.withoutRowid(
+    Table.strict(t, options.strict ?? false),
+    options.withoutRowid ?? false,
+  );
+};
+
+describe("SQLite table options", () => {
+  it("STRICT and WITHOUT ROWID tables, created and rebuilt", () =>
+    run(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const v1 = tags({ strict: true, withoutRowid: true });
+        const plan = yield* Migrator.apply(Database.make("x", { tags: v1 }));
+        expect(plan.statements[0]).toMatch(/\) WITHOUT ROWID, STRICT$/);
+        // A decimal has numeric affinity: ANY in a strict table.
+        expect(plan.statements[0]).toContain(`"weight" ANY`);
+        const db = yield* Client.make(Database.make("x", { tags: v1 }));
+        yield* db.insert(v1).values({ name: "sql", kind: "topic", featured: true, weight: "1.5" });
+        expect(yield* db.select({ featured: v1.featured, weight: v1.weight }).from(v1)).toEqual([
+          { featured: true, weight: "1.5" },
+        ]);
+        // A strict table refuses text in an integer column.
+        const err = yield* sql
+          .unsafe(`INSERT INTO tags (name, kind, uses) VALUES ('a', 'b', 'many')`)
+          .pipe(Effect.flip);
+        expect(String((err as { cause?: unknown }).cause)).toMatch(/ConstraintError/);
+        const info = () =>
+          sql.unsafe<{ strict: number; wr: number }>(
+            `SELECT strict, wr FROM pragma_table_list WHERE name = 'tags'`,
+          );
+        expect(yield* info()).toEqual([{ strict: 1, wr: 1 }]);
+
+        const v2 = tags({});
+        const plan2 = yield* Migrator.apply(Database.make("x", { tags: v2 }));
+        expect(plan2.statements).toContain(`ALTER TABLE "__new_tags" RENAME TO "tags"`);
+        expect(yield* info()).toEqual([{ strict: 0, wr: 0 }]);
+        expect(yield* db.select({ name: v2.name }).from(v2)).toEqual([{ name: "sql" }]);
+        expect((yield* Migrator.apply(Database.make("x", { tags: v2 }))).changes).toEqual([]);
+      }),
+    ));
+
+  it("refuses Postgres table options", () =>
+    run(
+      Effect.gen(function* () {
+        // As Postgres's Table.unlogged stores it.
+        const t0 = Table.make("t", { a: Column.integer() });
+        const t = {
+          ...t0,
+          [Table.TableTypeId]: { ...Table.meta(t0), options: { unlogged: true } },
+        };
+        const error = yield* Migrator.apply(Database.make("x", { t })).pipe(Effect.flip);
+        expect(error._tag).toBe("UnsupportedChangeError");
+        expect(error.message).toContain("unlogged");
+      }),
+    ));
+});
