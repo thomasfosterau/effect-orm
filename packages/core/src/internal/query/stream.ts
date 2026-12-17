@@ -1,0 +1,172 @@
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import {
+  DecodeError,
+  executeDecoded,
+  executeRaw,
+  type QueryError,
+  streamRaw,
+  streamsNatively,
+} from "../../Connection.ts";
+import { type AnyCodec, type Node, param, raw } from "../../Expr.ts";
+import * as Table from "../../Table.ts";
+import type { Plan } from "./plan.ts";
+import {
+  compileSelect,
+  planSelect,
+  selectAccess,
+  type SelectState,
+  selectTarget,
+} from "./state.ts";
+
+export interface StreamOptions {
+  /**
+   * Rows per page where the driver cannot stream (SQLite) and the query is
+   * read in pages. Default 1000. Ignored on Postgres.
+   */
+  readonly pageSize?: number | undefined;
+}
+
+export const decodeRow = (plan: Plan, sql: string) => {
+  const decode = Schema.decodeUnknownEffect(plan.schema);
+  return (row: Record<string, unknown>) =>
+    decode(plan.prepare([row])[0]).pipe(
+      Effect.mapError((cause) => new DecodeError({ cause, sql })),
+    );
+};
+
+export const streamSelect = (
+  s: SelectState,
+  options: StreamOptions,
+): Stream.Stream<unknown, QueryError> => {
+  const access = selectAccess(s);
+  if (streamsNatively(s.conn.dialect)) {
+    const plan = planSelect(s);
+    const compile = compileSelect(s, plan);
+    const decode = decodeRow(plan, compile(s.conn.dialect).sql);
+    return streamRaw(s.conn, selectTarget(s), compile, access).pipe(Stream.mapEffect(decode));
+  }
+  const pageSize = options.pageSize ?? 1000;
+  if (!Number.isInteger(pageSize) || pageSize < 1)
+    throw new Error(`stream({ pageSize }) must be a positive integer, got ${pageSize}`);
+  const keys = keysetKeys(s);
+  if (keys === undefined) {
+    // No total order to seek by: read the whole result, then stream it.
+    const plan = planSelect(s);
+    return Stream.fromIterableEffect(
+      executeDecoded(
+        s.conn,
+        selectTarget(s),
+        compileSelect(s, plan),
+        plan.prepare,
+        plan.schema,
+        access,
+      ),
+    );
+  }
+  return streamPages(s, keys, pageSize);
+};
+
+export interface KeysetKey {
+  readonly node: Node;
+  readonly direction: "ASC" | "DESC";
+}
+
+/**
+ * The ordering keyset pagination seeks by: the query's ORDER BY, then the
+ * primary key columns it leaves out. `undefined` when that is not a total
+ * order the seek predicate can follow (joins, grouping, nullable keys...).
+ */
+export const keysetKeys = (s: SelectState): ReadonlyArray<KeysetKey> | undefined => {
+  if (s.joins.length || s.groupBy.length || s.having.length || s.distinct) return undefined;
+  const m = Table.meta(s.from);
+  if (m.source) return undefined;
+  const pk = Table.primaryKeyColumns(s.from);
+  if (pk.length === 0) return undefined;
+  const columns = Object.values(m.columns);
+  const columnOf = (node: Node) =>
+    node._tag === "Column" && node.table === m.name
+      ? columns.find((c) => c.name === node.name)
+      : undefined;
+  const keys: Array<KeysetKey> = [];
+  const seen = new Set<string>();
+  for (const o of s.orderBy) {
+    const c = columnOf(o.node);
+    if (!c || !(c.config.notNull || c.config.primaryKey || pk.includes(c))) return undefined;
+    if (seen.has(c.name)) continue;
+    seen.add(c.name);
+    keys.push({ node: c.node, direction: o.direction });
+  }
+  for (const c of pk) if (!seen.has(c.name)) keys.push({ node: c.node, direction: "ASC" });
+  return keys;
+};
+
+/** Already encoded values, read back from the driver: bound as they are. */
+export const AsIs = Schema.Unknown as unknown as AnyCodec;
+
+/** Rows after `values` in the keyset order: `(k0 > v0) OR (k0 = v0 AND k1 > v1) ...`. */
+export const seekPredicate = (
+  keys: ReadonlyArray<KeysetKey>,
+  values: ReadonlyArray<unknown>,
+): Node => {
+  const terms = keys.map((key, i) => {
+    const parts: Array<string | Node> = [];
+    for (let j = 0; j < i; j++) parts.push(keys[j]!.node, " = ", param(values[j], AsIs), " AND ");
+    parts.push(key.node, key.direction === "ASC" ? " > " : " < ", param(values[i], AsIs));
+    return raw("(", ...parts, ")");
+  });
+  return raw(...terms.flatMap((t, i) => (i === 0 ? [t] : [" OR ", t])));
+};
+
+export interface PageState {
+  readonly after: ReadonlyArray<unknown> | undefined;
+  readonly remaining: number | undefined;
+}
+
+export const streamPages = (
+  s: SelectState,
+  keys: ReadonlyArray<KeysetKey>,
+  pageSize: number,
+): Stream.Stream<unknown, QueryError> => {
+  const base = planSelect(s);
+  const keyAlias = (i: number) => `k${i}`;
+  // The selection, plus the ordering keys as they are stored, to seek from.
+  const plan: Plan = {
+    ...base,
+    fields: [...base.fields, ...keys.map((k, i) => ({ alias: keyAlias(i), node: k.node }))],
+  };
+  const orderBy = keys.map((k) => ({ node: k.node, direction: k.direction }));
+  const page = (state: PageState) => {
+    const limit = state.remaining === undefined ? pageSize : Math.min(pageSize, state.remaining);
+    const first = state.after === undefined;
+    const pageState: SelectState = {
+      ...s,
+      where: first ? s.where : [...s.where, seekPredicate(keys, state.after!)],
+      orderBy,
+      limit,
+      offset: first ? s.offset : undefined,
+    };
+    const compile = compileSelect(pageState, plan);
+    return Effect.flatMap(
+      executeRaw(s.conn, selectTarget(s), compile, selectAccess(s)),
+      ({ rows, sql }) =>
+        Effect.map(plan.decode(rows, sql), (decoded) => {
+          const remaining =
+            state.remaining === undefined ? undefined : state.remaining - rows.length;
+          const last = rows[rows.length - 1];
+          const done = rows.length < limit || remaining === 0 || last === undefined;
+          const next: Option.Option<PageState> = done
+            ? Option.none()
+            : Option.some({ after: keys.map((_, i) => last[keyAlias(i)]), remaining });
+          return [decoded, next] as const;
+        }),
+    );
+  };
+  if (s.limit === 0) return Stream.empty;
+  return Stream.paginate<PageState, unknown, QueryError>(
+    { after: undefined, remaining: s.limit },
+    page,
+  );
+};

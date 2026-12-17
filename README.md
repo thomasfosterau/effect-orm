@@ -1520,7 +1520,7 @@ packages/core     @thomasfosterau/effect-orm: dialect-neutral, depends on effect
   src/Column.ts       ColumnBuilder, custom(sqlType, codec) and the portable SQL-standard columns
   src/Table.ts        Table.make / alias, row types, derived Schemas
   src/Expr.ts         typed expressions: eq, and, like, count, sum, sql`...`.as(schema), ...
-  src/Query.ts        select / insert / update / delete builders
+  src/Query.ts        select / insert / update / delete builders, one module per statement in src/internal/query/
   src/View.ts         views typed from a query
   src/TableIndex.ts   indexes (exported as Index)
   src/SchemaObject.ts the schema object protocol, and raw objects
