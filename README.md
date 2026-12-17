@@ -1548,6 +1548,10 @@ packages/integration  one integration suite run against SQLite, PGlite and real 
 - **Concurrent migrations.** Postgres migrators take an advisory lock. On SQLite, the write lock serialises migrations, but a second process only reads the state once it gets the lock, so a real version would `BEGIN IMMEDIATE`.
 - **Migrations run on the primary.** With several databases, provide each one's primary, e.g. `Migrator.apply(app).pipe(Effect.provideService(SqlClient.SqlClient, db.app.sql))`.
 
+## Contributing
+
+See [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md); agents also read [AGENTS.md](AGENTS.md).
+
 ## Roadmap
 
 See [ROADMAP.md](ROADMAP.md) for the plan to reach Drizzle feature parity: a gap analysis against Drizzle v1, where this library differs on purpose, and phased next steps.
