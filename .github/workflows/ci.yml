@@ -31,11 +31,8 @@ jobs:
           cache: true
           run-install: |
             - args: ["--frozen-lockfile"]
-      - run: vp check
-      - run: vp run build
-      # A 200-table, 150-view schema must stay within budget.json's instantiations and types.
-      - run: node packages/integration/bench/types/run.ts
-      - run: vp pm audit --level high
+      # vp check, the build, the type budget and the audit (vite.config.ts).
+      - run: vp run ci:check
 
   test:
     # Everything that needs no database server: unit tests, SQLite and PGlite.
@@ -56,7 +53,7 @@ jobs:
           cache: true
           run-install: |
             - args: ["--frozen-lockfile"]
-      - run: vp test --coverage
+      - run: vp run ci:test
       - name: Coverage summary
         if: ${{ !cancelled() }}
         run: node scripts/coverage-summary.ts >> "$GITHUB_STEP_SUMMARY"
@@ -116,11 +113,7 @@ jobs:
           cache: true
           run-install: |
             - args: ["--frozen-lockfile"]
-      - run: >-
-          vp test run
-          packages/integration/test/postgres.test.ts
-          packages/planetscale/test/roles-postgres.test.ts
-          ${{ matrix.filter }}
+      - run: vp run ci:postgres ${{ matrix.filter }}
 
   # The one check rulesets require: it fails when any job it needs failed or
   # was cancelled, so adding a job never means editing a ruleset.
