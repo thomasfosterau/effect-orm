@@ -379,7 +379,17 @@ Index.make("works_search_idx", works, [sql`to_tsvector('english', ${works.title}
 });
 ```
 
-Expression keys are written in parentheses. `using`, `with` and operator classes are Postgres only. Materialized views (`MaterializedView.make`, typed like `View.make`) take indexes too, and are recreated with them when a table they read changes. `MaterializedView.refresh(view, { concurrently })` refreshes one.
+Expression keys are written in parentheses. `Index.key(expr).collate(name)` orders a key by a collation (both dialects). `include: [cols]` adds `INCLUDE` columns, and `nullsNotDistinct: true` lets a unique index hold one NULL (Postgres 15+). `using`, `with`, `include`, `nullsNotDistinct`, operator classes and `NULLS FIRST/LAST` are Postgres only.
+
+Postgres builds an index without blocking writes only with `CREATE INDEX CONCURRENTLY`, which cannot run in the migration's transaction. Declare the index `{ concurrently: true }` and build it first with `Pg.Index.buildConcurrently(index)`. The migration then creates it `IF NOT EXISTS`, which does nothing:
+
+```ts
+const byAuthor = Index.make("posts_author_idx", posts, [posts.authorId], { concurrently: true });
+yield * Pg.Index.buildConcurrently(byAuthor);
+yield * Migrator.apply(app);
+```
+
+Materialized views (`MaterializedView.make`, typed like `View.make`) take indexes too, and are recreated with them when a table they read changes. `MaterializedView.refresh(view, { concurrently })` refreshes one.
 
 ## Constraints
 

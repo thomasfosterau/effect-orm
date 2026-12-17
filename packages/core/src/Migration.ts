@@ -112,8 +112,16 @@ export const defaultKinds = (dialect: Dialect): Record<string, KindRenderer> => 
           : "";
         // An index lives in its table's namespace: the name is not qualified here.
         return [
-          `CREATE ${d.unique ? "UNIQUE " : ""}INDEX ${q(o.name)} ON ${quoteQualified(dialect, d.namespace, d.table)}${d.using ? ` USING ${d.using}` : ""} (${d.on.join(", ")})${params}${d.where ? ` WHERE ${d.where}` : ""}`,
+          `CREATE ${d.unique ? "UNIQUE " : ""}INDEX ${d.concurrently ? "IF NOT EXISTS " : ""}${q(o.name)} ON ${quoteQualified(dialect, d.namespace, d.table)}${d.using ? ` USING ${d.using}` : ""} (${d.on.join(", ")})${
+            d.include ? ` INCLUDE (${d.include.join(", ")})` : ""
+          }${d.nullsNotDistinct ? " NULLS NOT DISTINCT" : ""}${params}${d.where ? ` WHERE ${d.where}` : ""}`,
         ];
+      },
+      // Building it concurrently or not changes how it is created, not the index.
+      replace: (before, after) => {
+        const { concurrently: _b, ...b } = before.definition as IndexDefinition;
+        const { concurrently: _a, ...a } = after.definition as IndexDefinition;
+        return JSON.stringify(a) === JSON.stringify(b) ? [] : undefined;
       },
       drop: (o) => [
         `DROP INDEX IF EXISTS ${quoteQualified(dialect, (o.definition as IndexDefinition).namespace, o.name)}`,

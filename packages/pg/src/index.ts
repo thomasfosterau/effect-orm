@@ -7,6 +7,7 @@ export * as Extensions from "./Extensions.ts";
 export * as Function from "./Function.ts";
 export * as Geometric from "./Geometric.ts";
 export * as Hypopg from "./Hypopg.ts";
+export * as Index from "./TableIndex.ts";
 export * as Interval from "./Interval.ts";
 export * as Json from "./Json.ts";
 export * as MaterializedView from "./MaterializedView.ts";

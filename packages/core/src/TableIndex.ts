@@ -21,6 +21,7 @@
  *       using: "gin",
  *     })
  */
+import { type CollationRef, collationSql } from "./Column.ts";
 import { Compiler } from "./Dialect.ts";
 import type { Expr, Predicate } from "./Expr.ts";
 import type * as Requirement from "./Requirement.ts";
@@ -36,15 +37,26 @@ export interface Key<out N extends string> {
   readonly opclass: string | undefined;
   readonly order: "ASC" | "DESC" | undefined;
   readonly nulls: "FIRST" | "LAST" | undefined;
+  /** The key's collation, and the declared collation it needs, if any. */
+  readonly collation: { readonly sql: string; readonly ref?: CollationRef } | undefined;
   /** An operator class, such as `gin_trgm_ops`, `jsonb_path_ops` or `vector_cosine_ops`. */
   readonly op: (opclass: string) => Key<N>;
   readonly asc: () => Key<N>;
   readonly desc: () => Key<N>;
   readonly nullsFirst: () => Key<N>;
   readonly nullsLast: () => Key<N>;
+  /**
+   * `COLLATE`: the collation the key is ordered by, a built-in one by name
+   * or a declared `Pg.Collation` (created first). A query uses the index
+   * when it compares with the same collation.
+   */
+  readonly collate: (collation: string | CollationRef) => Key<N>;
 }
 
-type KeyState<N extends string> = Pick<Key<N>, "expr" | "opclass" | "order" | "nulls">;
+type KeyState<N extends string> = Pick<
+  Key<N>,
+  "expr" | "opclass" | "order" | "nulls" | "collation"
+>;
 
 const makeKey = <N extends string>(s: KeyState<N>): Key<N> => ({
   [KeyTypeId]: KeyTypeId,
@@ -54,11 +66,19 @@ const makeKey = <N extends string>(s: KeyState<N>): Key<N> => ({
   desc: () => makeKey({ ...s, order: "DESC" }),
   nullsFirst: () => makeKey({ ...s, nulls: "FIRST" }),
   nullsLast: () => makeKey({ ...s, nulls: "LAST" }),
+  collate: (collation) =>
+    makeKey({
+      ...s,
+      collation: {
+        sql: collationSql(collation),
+        ...(typeof collation === "string" ? {} : { ref: collation }),
+      },
+    }),
 });
 
 /** Start an index key from a column or expression, to add `.op(...)`, `.desc()`, `.nullsLast()`... */
 export const key = <N extends string>(expr: Expr<unknown, N>): Key<N> =>
-  makeKey({ expr, opclass: undefined, order: undefined, nulls: undefined });
+  makeKey({ expr, opclass: undefined, order: undefined, nulls: undefined, collation: undefined });
 
 const isKey = (u: unknown): u is Key<string> =>
   typeof u === "object" && u !== null && KeyTypeId in u;
@@ -80,6 +100,20 @@ export interface IndexOptions<N extends string> {
     | (string & {});
   /** Storage parameters (Postgres): `WITH (fillfactor = 70)`, `{ m: 16 }` for HNSW... */
   readonly with?: Readonly<Record<string, string | number | boolean>>;
+  /**
+   * `INCLUDE (...)` (Postgres): columns stored in the index but not keyed by
+   * it, so a query that reads only them is answered from the index alone.
+   */
+  readonly include?: ReadonlyArray<Expr<unknown, N>>;
+  /** `NULLS NOT DISTINCT` (Postgres 15+): a unique index allows one NULL, not many. */
+  readonly nullsNotDistinct?: boolean;
+  /**
+   * The index is built ahead of the migration with
+   * `Pg.Index.buildConcurrently` (`CREATE INDEX CONCURRENTLY`, which cannot
+   * run in the migration's transaction). The migration then creates it
+   * `IF NOT EXISTS`, which does nothing when it was built. Postgres only.
+   */
+  readonly concurrently?: boolean;
   /**
    * Objects the index needs, such as the extension that provides its method
    * or operator class (`pg_trgm` for `gin_trgm_ops`). They are created
@@ -107,6 +141,11 @@ export interface IndexDefinition {
   readonly where?: string;
   readonly using?: string;
   readonly with?: Readonly<Record<string, string | number | boolean>>;
+  /** `INCLUDE` columns, as SQL. */
+  readonly include?: ReadonlyArray<string>;
+  readonly nullsNotDistinct?: true;
+  /** Built ahead with `CREATE INDEX CONCURRENTLY`: created `IF NOT EXISTS`. */
+  readonly concurrently?: true;
 }
 
 export const make = <
@@ -133,6 +172,9 @@ export const make = <
         };
         if (options?.using !== undefined) postgresOnly("USING");
         if (options?.with !== undefined) postgresOnly("WITH");
+        if (options?.include !== undefined) postgresOnly("INCLUDE");
+        if (options?.nullsNotDistinct) postgresOnly("NULLS NOT DISTINCT");
+        if (options?.concurrently) postgresOnly("CONCURRENTLY");
         const renderKey = (entry: Expr<unknown, string> | Key<string>): string => {
           const k = isKey(entry) ? entry : key(entry);
           // A bare column is written as is; any other expression goes in parentheses.
@@ -142,14 +184,23 @@ export const make = <
             postgresOnly("an operator class");
             out += ` ${k.opclass}`;
           }
+          if (k.collation !== undefined) out += ` COLLATE ${k.collation.sql}`;
           if (k.order !== undefined) out += ` ${k.order}`;
-          if (k.nulls !== undefined) out += ` NULLS ${k.nulls}`;
+          if (k.nulls !== undefined) {
+            if (ctx.dialect.name !== "postgres") {
+              throw new Error(`Index ${name}: NULLS ${k.nulls} is Postgres only in an index`);
+            }
+            out += ` NULLS ${k.nulls}`;
+          }
           return out;
         };
         return {
           dependsOn: [
             ctx.relationKey(Table.qualifiedName(table)),
             ...(options?.requires ?? []).map(ctx.keyOf),
+            ...on.flatMap((k) =>
+              isKey(k) && k.collation?.ref ? [ctx.keyOf(k.collation.ref)] : [],
+            ),
           ],
           definition: {
             table: m.sqlName,
@@ -159,6 +210,11 @@ export const make = <
             ...(options?.where ? { where: c.node(options.where.node, false) } : {}),
             ...(options?.using !== undefined ? { using: options.using } : {}),
             ...(options?.with !== undefined ? { with: options.with } : {}),
+            ...(options?.include !== undefined && options.include.length > 0
+              ? { include: options.include.map((e) => c.node(e.node, false)) }
+              : {}),
+            ...(options?.nullsNotDistinct ? { nullsNotDistinct: true } : {}),
+            ...(options?.concurrently ? { concurrently: true } : {}),
           } satisfies IndexDefinition,
         };
       },
