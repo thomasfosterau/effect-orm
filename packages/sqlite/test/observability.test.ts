@@ -58,7 +58,7 @@ describe("observability", () => {
         const before = (yield* Metric.value(selects)).count;
         yield* db.select().from(users);
         yield* db.select().from(users);
-        expect((yield* Metric.value(selects)).count).toBe(Number(before) + 2);
+        expect((yield* Metric.value(selects)).count).toBe(before + 2);
       }),
     ));
 });

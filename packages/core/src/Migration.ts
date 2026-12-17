@@ -656,7 +656,7 @@ export const make = (options: MigratorOptions): Migrator => {
       const sql = yield* SqlClient.SqlClient;
       yield* ensureStateTable(sql);
       const rows = yield* sql.unsafe<{
-        id: number;
+        id: number | bigint | string;
         statements: string;
         applied_at: number | string;
       }>(

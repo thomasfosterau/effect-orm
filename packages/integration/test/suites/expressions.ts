@@ -98,7 +98,7 @@ export const expressions = (h: Harness) => {
           })
           .from(s.users)
           .orderBy(s.users.id);
-        expect(flags.map((r) => [!!r.same, !!r.differs])).toEqual([
+        expect(flags.map((r) => [r.same, r.differs])).toEqual([
           [true, true],
           [true, false],
           [true, true],
@@ -140,7 +140,7 @@ export const expressions = (h: Harness) => {
           })
           .from(s.posts)
           .orderBy(s.posts.id);
-        expect(rows.map((r) => [r.heat, r.score, !!r.big, r.open])).toEqual([
+        expect(rows.map((r) => [r.heat, r.score, r.big, r.open])).toEqual([
           ["hot", 1, true, Option.some("yes")],
           ["warm", 0, false, Option.none()],
           ["cold", 0, false, Option.none()],

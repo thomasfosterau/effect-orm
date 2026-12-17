@@ -28,6 +28,7 @@ import { Table } from "@thomasfosterau/effect-orm";
 import * as Extension from "./Extension.ts";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
+import { numericLiteral } from "@thomasfosterau/effect-orm/internal/numeric";
 
 /** The `pg_hint_plan` extension, for its hint table (`hint_plan.hints`). */
 export const extension: Extension.Extension<"pg_hint_plan"> = Extension.make("pg_hint_plan");
@@ -164,7 +165,7 @@ export const parallel = (
   table: TableRef,
   workers: number,
   strength: "soft" | "hard" = "soft",
-): Hint => hint(`Parallel(${tableName(table)} ${Number(workers)} ${strength})`);
+): Hint => hint(`Parallel(${tableName(table)} ${numericLiteral(workers)} ${strength})`);
 
 const settingValue = /^[A-Za-z0-9_.-]+$/;
 

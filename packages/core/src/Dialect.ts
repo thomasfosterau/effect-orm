@@ -83,7 +83,7 @@ const checkValues = (options: TransactionOptions): void => {
   for (const key of ["isolationLevel", "accessMode", "behavior"] as const) {
     const value = options[key];
     if (value !== undefined && !(allowed[key] as ReadonlyArray<string>).includes(value))
-      throw new TransactionOptionsError(`Invalid transaction option ${key}: ${String(value)}`);
+      throw new TransactionOptionsError(`Invalid transaction option ${key}: ${value}`);
   }
   if (options.deferrable !== undefined && !P.isBoolean(options.deferrable))
     throw new TransactionOptionsError(

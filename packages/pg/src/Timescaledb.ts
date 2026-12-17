@@ -56,6 +56,7 @@ import {
 } from "@thomasfosterau/effect-orm/Expr";
 import * as Extension from "./Extension.ts";
 import * as P from "effect/Predicate";
+import { numericLiteral } from "@thomasfosterau/effect-orm/internal/numeric";
 
 const pg = Dialect.postgres;
 const lit = (v: string) => pg.literal(v);
@@ -144,7 +145,7 @@ const createHypertable = (d: HypertableDefinition): Array<string> => [
   `SELECT create_hypertable(${relation(d)}, by_range(${lit(d.timeColumn)}${d.chunkInterval !== undefined ? `, INTERVAL ${lit(d.chunkInterval)}` : ""})${d.createDefaultIndexes === false ? ", create_default_indexes => false" : ""}${d.migrateData ? ", migrate_data => true" : ""}, if_not_exists => true)`,
   ...(d.hash
     ? [
-        `SELECT add_dimension(${relation(d)}, by_hash(${lit(d.hash.column)}, ${Number(d.hash.partitions)}), if_not_exists => true)`,
+        `SELECT add_dimension(${relation(d)}, by_hash(${lit(d.hash.column)}, ${numericLiteral(d.hash.partitions)}), if_not_exists => true)`,
       ]
     : []),
 ];

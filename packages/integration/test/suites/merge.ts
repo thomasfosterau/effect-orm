@@ -15,7 +15,7 @@ import { fixture } from "../schema.ts";
 /** The server's `server_version_num` (150000 for 15.0). */
 const serverVersion = (sql: SqlClient.SqlClient) =>
   sql
-    .unsafe<{ v: number }>(`SELECT current_setting('server_version_num')::int AS v`)
+    .unsafe<{ v: number | string }>(`SELECT current_setting('server_version_num')::int AS v`)
     .pipe(Effect.map((rows) => Number(rows[0]!.v)));
 
 export const merge = (h: Harness) => {

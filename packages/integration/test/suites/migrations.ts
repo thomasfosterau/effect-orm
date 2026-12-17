@@ -342,7 +342,7 @@ export const migrations = (h: Harness) => {
         });
         yield* m.apply(Database.make("lib", { counters: t2 }));
         yield* rawQuery(`INSERT INTO counters (id) VALUES (2)`);
-        const rows = yield* rawQuery<{ n: number }>(`SELECT n FROM counters ORDER BY id`);
+        const rows = yield* rawQuery<{ n: number | bigint }>(`SELECT n FROM counters ORDER BY id`);
         expect(rows.map((r) => Number(r.n))).toEqual([1, 2]);
       }));
 
@@ -426,7 +426,7 @@ export const migrations = (h: Harness) => {
         }
         yield* rawQuery(`UPDATE versions SET version = 2 WHERE id = 1`);
         yield* rawQuery(`DELETE FROM versions WHERE id = 2`);
-        const rows = yield* rawQuery<{ version: number; url: string }>(
+        const rows = yield* rawQuery<{ version: number | bigint; url: string }>(
           `SELECT version, url FROM links ORDER BY url`,
         );
         expect(rows.map((r) => [Number(r.version), r.url])).toEqual([[2, "a"]]);

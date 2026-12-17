@@ -83,7 +83,7 @@ const indexNames = (plan: unknown, acc: Array<string> = []): Array<string> => {
 };
 
 const totalCost = (plan: unknown): number => {
-  const root = Array.isArray(plan) ? (plan[0] as { Plan?: { "Total Cost"?: number } }) : undefined;
+  const root = Array.isArray(plan) ? (plan[0] as { Plan?: { "Total Cost"?: unknown } }) : undefined;
   return Number(root?.Plan?.["Total Cost"] ?? Number.NaN);
 };
 

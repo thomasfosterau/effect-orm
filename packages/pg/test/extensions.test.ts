@@ -85,7 +85,7 @@ describe("Extensions", () => {
           `CREATE EXTENSION IF NOT EXISTS "earthdistance"`,
         ]);
         const sql = yield* SqlClient.SqlClient;
-        const [row] = yield* sql.unsafe<{ d: number }>(
+        const [row] = yield* sql.unsafe<{ d: number | string }>(
           `SELECT round(earth_distance(ll_to_earth(0, 0), ll_to_earth(0, 1))) AS d`,
         ).withoutTransform;
         expect(Number(row!.d)).toBeGreaterThan(111000);

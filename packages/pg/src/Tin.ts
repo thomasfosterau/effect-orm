@@ -375,8 +375,8 @@ export const scoreInspect = (
     ];
     return sql<{
       term: string;
-      weight: number;
+      weight: number | string;
     }>`SELECT term, weight FROM tin.score_inspect(${sql.csv(args)}) ORDER BY term`.pipe(
-      Effect.map((rows) => rows.map((r) => ({ term: String(r.term), weight: Number(r.weight) }))),
+      Effect.map((rows) => rows.map((r) => ({ term: r.term, weight: Number(r.weight) }))),
     );
   });

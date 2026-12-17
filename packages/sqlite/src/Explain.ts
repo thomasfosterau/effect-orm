@@ -60,6 +60,13 @@ interface Row {
   readonly detail: string;
 }
 
+/** A row as the driver gives it: integers are `bigint` on a safe-integer connection. */
+interface DriverRow {
+  readonly id: number | bigint;
+  readonly parent: number | bigint;
+  readonly detail: string;
+}
+
 const parseStep = (row: Row, children: ReadonlyArray<Step>): Step => {
   const detail = row.detail;
   const access = /^(SCAN|SEARCH)\s+(?:TABLE\s+)?(\S+)/.exec(detail);
@@ -112,9 +119,9 @@ export const queryPlan = <E = never>(
         : query;
     const head = "EXPLAIN QUERY PLAN ";
     const rows = P.isString(fragment)
-      ? yield* sql.unsafe<Row>(head + fragment).withoutTransform
-      : yield* sql<Row>`${sql.literal(head)}${fragment}`.withoutTransform;
+      ? yield* sql.unsafe<DriverRow>(head + fragment).withoutTransform
+      : yield* sql<DriverRow>`${sql.literal(head)}${fragment}`.withoutTransform;
     return fromRows(
-      rows.map((r) => ({ id: Number(r.id), parent: Number(r.parent), detail: String(r.detail) })),
+      rows.map((r) => ({ id: Number(r.id), parent: Number(r.parent), detail: r.detail })),
     );
   });

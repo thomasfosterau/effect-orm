@@ -32,6 +32,7 @@ import {
 import * as Extension from "./Extension.ts";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
+import { numericLiteral } from "@thomasfosterau/effect-orm/internal/numeric";
 
 const pg = Dialect.postgres;
 const lit = (v: string) => pg.literal(v);
@@ -158,16 +159,16 @@ const insert = (d: ScheduledDefinition): string => {
     ["tabname", lit(d.tabname)],
     ["schedule", scheduleValue(d.schedule)],
     ...(d.freeSpaceExtra !== undefined
-      ? [["free_space_extra", String(Number(d.freeSpaceExtra))] as [string, string]]
+      ? [["free_space_extra", numericLiteral(d.freeSpaceExtra)] as [string, string]]
       : []),
     ...(d.minSize !== undefined
-      ? [["min_size", String(Number(d.minSize))] as [string, string]]
+      ? [["min_size", numericLiteral(d.minSize)] as [string, string]]
       : []),
     ...(d.vacuumMaxAge !== undefined
       ? [["vacuum_max_age", `${lit(d.vacuumMaxAge)}::interval`] as [string, string]]
       : []),
     ...(d.maxRetry !== undefined
-      ? [["max_retry", String(Number(d.maxRetry))] as [string, string]]
+      ? [["max_retry", numericLiteral(d.maxRetry)] as [string, string]]
       : []),
     ...(d.skipAnalyze ? [["skip_analyze", "true"] as [string, string]] : []),
     ...(d.clusteringIndex !== undefined

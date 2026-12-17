@@ -396,7 +396,7 @@ export const postgresFunctions = (h: Harness) => {
           proname: string;
           prosecdef: boolean;
           proconfig: Option.Option<ReadonlyArray<string>>;
-          procost: number;
+          procost: number | string;
           proisstrict: boolean;
           proparallel: string;
           provolatile: string;

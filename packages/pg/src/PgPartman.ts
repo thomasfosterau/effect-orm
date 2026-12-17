@@ -38,6 +38,7 @@ import {
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
 import * as Extension from "./Extension.ts";
 import { partitioning } from "./Table.ts";
+import { numericLiteral } from "@thomasfosterau/effect-orm/internal/numeric";
 
 const pg = Dialect.postgres;
 const lit = (v: string) => pg.literal(v);
@@ -167,7 +168,7 @@ const parentName = (d: ParentDefinition) => nameSql(d.namespace, d.table);
 /** The `part_config` settings a definition gives, all of them, for an UPDATE. */
 const configSet = (d: ParentDefinition): string =>
   [
-    `premake = ${Number(d.premake ?? 4)}`,
+    `premake = ${numericLiteral(d.premake ?? 4)}`,
     `automatic_maintenance = ${lit(d.automaticMaintenance ?? "on")}`,
     `retention = ${d.retention === undefined ? "NULL" : lit(d.retention)}`,
     `retention_keep_table = ${d.retentionKeepTable ? "true" : "false"}`,
@@ -182,7 +183,7 @@ const createParent = (d: ParentDefinition): Array<string> => {
     `p_parent_table => ${parentName(d)}`,
     `p_control => ${lit(d.control)}`,
     `p_interval => ${lit(d.interval)}`,
-    ...(d.premake !== undefined ? [`p_premake => ${Number(d.premake)}`] : []),
+    ...(d.premake !== undefined ? [`p_premake => ${numericLiteral(d.premake)}`] : []),
     ...(d.startPartition !== undefined ? [`p_start_partition => ${lit(d.startPartition)}`] : []),
     ...(d.defaultTable === false ? [`p_default_table => false`] : []),
     ...(d.automaticMaintenance !== undefined
@@ -292,7 +293,7 @@ export const partitionData = (
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     sql
       .unsafe<{ moved: number | string | bigint | null }>(
-        `SELECT partman.partition_data_${options.kind}(${qualified(table)}, p_batch_count => ${Number(options.batches ?? 1)}) AS moved`,
+        `SELECT partman.partition_data_${options.kind}(${qualified(table)}, p_batch_count => ${numericLiteral(options.batches ?? 1)}) AS moved`,
       )
       .pipe(Effect.map((rows) => Number(rows[0]?.moved ?? 0))),
   );

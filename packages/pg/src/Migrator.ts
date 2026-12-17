@@ -47,6 +47,7 @@ import * as Sequence from "./Sequence.ts";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
+import { numericLiteral } from "@thomasfosterau/effect-orm/internal/numeric";
 
 const pg = Dialect.postgres;
 const q = pg.quote;
@@ -538,7 +539,7 @@ const functionOptions = (d: FunctionDefinition): string =>
     d.security ? ` SECURITY ${d.security}` : "",
     d.parallel ? ` PARALLEL ${d.parallel}` : "",
     d.leakproof ? " LEAKPROOF" : "",
-    d.cost !== undefined ? ` COST ${Number(d.cost)}` : "",
+    d.cost !== undefined ? ` COST ${numericLiteral(d.cost)}` : "",
     ...R.toEntries(d.set ?? {}).map(([name, value]) => ` SET ${q(name)} = ${pg.literal(value)}`),
   ].join("");
 
