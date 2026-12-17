@@ -18,6 +18,7 @@
  * `allowDestructive` is set, and changes a dialect cannot express fail with
  * `UnsupportedChangeError` before anything runs.
  */
+import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -465,9 +466,11 @@ export const make = (options: MigratorOptions): Migrator => {
     );
 
   const recordStep = (sql: SqlClient.SqlClient, database: string, step: number) =>
-    sql.unsafe(
-      `INSERT INTO ${q(stepsTable)} (${q("database")}, ${q("step")}, ${q("applied_at")}) VALUES (${[0, 1, 2].map(d.placeholder).join(", ")})`,
-      [database, step, Date.now()],
+    Effect.flatMap(Clock.currentTimeMillis, (now) =>
+      sql.unsafe(
+        `INSERT INTO ${q(stepsTable)} (${q("database")}, ${q("step")}, ${q("applied_at")}) VALUES (${[0, 1, 2].map(d.placeholder).join(", ")})`,
+        [database, step, now],
+      ),
     );
 
   const renderEffect = (from: Snapshot.Snapshot, to: Snapshot.Snapshot) =>
@@ -607,7 +610,12 @@ export const make = (options: MigratorOptions): Migrator => {
           if (options.check) yield* options.check(sql, database.name);
           yield* sql.unsafe(
             `INSERT INTO ${q(stateTable)} (${q("database")}, ${q("snapshot")}, ${q("statements")}, ${q("applied_at")}) VALUES (${[0, 1, 2, 3].map(d.placeholder).join(", ")})`,
-            [database.name, JSON.stringify(p.to), JSON.stringify(p.statements), Date.now()],
+            [
+              database.name,
+              JSON.stringify(p.to),
+              JSON.stringify(p.statements),
+              yield* Clock.currentTimeMillis,
+            ],
           );
           return p;
         }),
@@ -635,7 +643,7 @@ export const make = (options: MigratorOptions): Migrator => {
           }
           yield* sql.unsafe(
             `INSERT INTO ${q(stateTable)} (${q("database")}, ${q("snapshot")}, ${q("statements")}, ${q("applied_at")}) VALUES (${[0, 1, 2, 3].map(d.placeholder).join(", ")})`,
-            [database.name, JSON.stringify(snapshot), "[]", Date.now()],
+            [database.name, JSON.stringify(snapshot), "[]", yield* Clock.currentTimeMillis],
           );
           if (database.steps.length > 0) {
             yield* ensureStepsTable(sql);

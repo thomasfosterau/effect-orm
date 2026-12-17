@@ -1361,7 +1361,7 @@ const query = page(db.select({ name: users.name }).from(users), 2, 20); // still
 
 ## Listen and notify (Postgres)
 
-`Channel.json(name, schema)` (or `Channel.text(name)`, or `Channel.make(name, codec)` for any codec to text) declares a channel with a typed payload. `Channel.notify(channel, value)` sends one with `pg_notify`, so inside `db.transaction` it is delivered on commit. `Channel.listen(channel)` is a `Stream` of decoded payloads that holds a listening connection until it ends; it needs `@effect/sql-pg` or `@effect/sql-pglite`, and fails with a `PayloadError` on a payload that does not decode.
+`Channel.json(name, schema)` (or `Channel.text(name)`, or `Channel.make(name, codec)` for any codec to text) declares a channel with a typed payload. `Channel.notify(channel, value)` sends one with `pg_notify`, so inside `db.transaction` it is delivered on commit. `Channel.listen(channel)` is a `Stream` of decoded payloads that holds a listening connection until it ends; it needs `@effect/sql-pg` or `@effect/sql-pglite`, and fails with a `PayloadError` on a payload that does not decode. A payload sent before `LISTEN` has registered is missed; `Channel.subscribe(channel)` is a scoped effect that succeeds once it has, with the stream.
 
 ```ts
 const orders = Channel.json("orders", Schema.Struct({ id: Schema.Number }));

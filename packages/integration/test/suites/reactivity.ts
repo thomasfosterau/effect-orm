@@ -54,19 +54,23 @@ export const reactivity = (h: Harness) => {
 
     test(".reactive() is a stream of results", (db, s) =>
       Effect.gen(function* () {
+        // Each write waits for the result before it, so none lands before
+        // the initial query or coalesces with the next.
+        const seen = yield* Queue.unbounded<number>();
         const counts = db
           .select({ n: count() })
           .from(s.users)
           .reactive()
           .pipe(
             Stream.map((rows) => rows[0]!.n),
+            Stream.tap((n) => Queue.offer(seen, n)),
             Stream.take(3),
             Stream.runCollect,
           );
         const writes = Effect.gen(function* () {
-          yield* Effect.sleep("20 millis");
+          yield* Queue.take(seen);
           yield* db.insert(s.users).values({ name: "Ada", email: "a@x" });
-          yield* Effect.sleep("20 millis");
+          yield* Queue.take(seen);
           yield* db.insert(s.users).values({ name: "Bob", email: "b@x" });
         });
         const [collected] = yield* Effect.all([counts, writes], { concurrency: 2 });

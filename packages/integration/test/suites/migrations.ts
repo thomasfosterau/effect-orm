@@ -6,6 +6,7 @@
  * Each test declares successive versions of a database and applies them in
  * turn, like a deploy would.
  */
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -117,14 +118,17 @@ export const migrations = (h: Harness) => {
             isbn: c.text().nullable(),
           }),
         });
+        const before = yield* Clock.currentTimeMillis;
         yield* m.apply(v2);
+        const after = yield* Clock.currentTimeMillis;
         yield* m.apply(v2);
         const history = yield* m.history(v1);
         expect(history).toHaveLength(2);
         expect(history[0]!.statements).toHaveLength(2);
         expect(history[1]!.statements.join("\n")).toMatch(/isbn/);
         expect(history[0]!.id).toBeLessThan(history[1]!.id);
-        expect(history[1]!.appliedAt.getTime()).toBeGreaterThan(Date.now() - 60_000);
+        expect(history[1]!.appliedAt.getTime()).toBeGreaterThanOrEqual(before);
+        expect(history[1]!.appliedAt.getTime()).toBeLessThanOrEqual(after);
       }));
 
     test("adds a nullable column, keeping existing rows", () =>
