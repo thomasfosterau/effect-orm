@@ -227,9 +227,9 @@ export const ctes = (h: Harness) => {
             Query.recursive(
               "bad",
               db.select({ n: users.id }).from(users),
+              // @ts-expect-error the cycle column is not one of its fields: Query.recursive checks at run time too.
               (self) => db.select({ n: self.n }).from(self),
-              // Not one of its fields: a type error too (see cte-types.test.ts).
-              { cycle: { by: ["m"], set: "c", using: "p" } } as never,
+              { cycle: { by: ["m"], set: "c", using: "p" } },
             ),
           ).toThrow("m is not one of its fields");
         }),

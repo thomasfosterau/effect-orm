@@ -6,6 +6,7 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Api from "../src/Api.ts";
@@ -26,6 +27,19 @@ export interface Fake {
   /** Respond to a request before the fake does, e.g. to fail it. */
   override?: (call: Call) => readonly [number, unknown] | undefined;
 }
+
+/** The body of a branch-create request. */
+const BranchBody = Schema.Struct({ name: Schema.String });
+
+/** The body of a role-create request. */
+export const RoleBody = Schema.Struct({
+  name: Schema.optionalKey(Schema.String),
+  inherited_roles: Schema.Array(Schema.String),
+  ttl: Schema.optionalKey(Schema.Number),
+});
+
+const decode = <S extends Schema.Decoder<unknown>>(schema: S, body: unknown) =>
+  Schema.decodeUnknownEffect(schema)(body).pipe(Effect.orDie);
 
 export interface FakeOptions {
   /** How many polls a new branch stays not ready for. */
@@ -49,7 +63,7 @@ export const make = (options: FakeOptions = {}) => {
     const [, , branch, roleId] = m;
     const isRoles = call.path.includes("/roles");
     if (!isRoles && branch === undefined && call.method === "POST") {
-      const { name } = call.body as { name: string };
+      const { name } = yield* decode(BranchBody, call.body);
       if (fake.branches.has(name)) return [409, { code: "conflict", message: "Name taken" }];
       const created = { id: `b${fake.branches.size + 1}`, name, polls: 0 };
       fake.branches.set(name, created);
@@ -66,7 +80,7 @@ export const make = (options: FakeOptions = {}) => {
       return [200, { id: b.id, name: b.name, ready: b.polls > (options.pollsUntilReady ?? 0) }];
     }
     if (isRoles && call.method === "POST") {
-      const body = call.body as { name?: string; inherited_roles: ReadonlyArray<string> };
+      const body = yield* decode(RoleBody, call.body);
       const name = body.name ?? `pscale_api_${nextRole}`;
       const id = `r${nextRole++}`;
       if (options.onRole) yield* options.onRole(name);

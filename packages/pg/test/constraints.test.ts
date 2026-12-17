@@ -291,9 +291,9 @@ describe("Postgres constraints", () => {
     const snapshot = (objects: Database.Objects) =>
       Snapshot.fromDatabase(Database.make("x", objects), Dialect.postgres);
     const other = Table.make("other", { id: Column.integer().primaryKey() });
+    // @ts-expect-error a column of another table: snapshot checks at run time too.
     const a = Table.make("a", { id: Column.integer() }, () => [
-      // A column of another table: also a type error, hence the cast.
-      Constraint.primaryKey({ columns: [other.id] }) as never,
+      Constraint.primaryKey({ columns: [other.id] }),
     ]);
     expect(() => snapshot({ a, other })).toThrow("column other.id is from another table");
     const b = Table.make("b", { id: Column.integer().primaryKey() }, (t) => [

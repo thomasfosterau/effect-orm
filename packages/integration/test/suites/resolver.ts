@@ -245,7 +245,8 @@ export const resolver = (h: Harness) => {
         const tags = Table.make("tags", { name: h.columns.text() });
         const noKey: [Resolver.PrimaryKey<typeof tags>] extends [never] ? true : false = true;
         expect(noKey).toBe(true);
-        expect(() => Resolver.findById(db, tags as any)).toThrow(/exactly one primary key/);
+        // @ts-expect-error tags has no single primary key: findById checks at run time too.
+        expect(() => Resolver.findById(db, tags)).toThrow(/exactly one primary key/);
         const userById = Resolver.findById(db, defs.users);
         // @ts-expect-error ids of users are numbers
         expect(() => userById.execute("1")).not.toThrow();

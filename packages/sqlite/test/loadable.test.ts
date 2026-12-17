@@ -3,10 +3,9 @@
  */
 import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
-import type * as SqlClient from "effect/sql/SqlClient";
 import { it } from "@effect/vitest";
 import { describe, expect, expectTypeOf } from "vite-plus/test";
-import { Client, Database, Dialect, type Expr, Table } from "@thomasfosterau/effect-orm";
+import { Client, Database, type Expr, Table } from "@thomasfosterau/effect-orm";
 import type { SqliteOnly } from "@thomasfosterau/effect-orm/Dialect";
 import {
   Column,
@@ -29,10 +28,8 @@ const users = Table.make("users", {
 const vocabulary = Spellfix1.table("vocabulary");
 const app = Database.make("app", Sqlean.extension, Spellfix1.extension, users, vocabulary);
 
-const fake = { driver: "sqlite" } as SqlClient.SqlClient;
-const makeDb = Client.make(
-  Client.connect(app, { primary: Effect.succeed(fake), dialect: Dialect.sqlite }),
-);
+/** A client whose queries are only rendered, over a throwaway in-memory database. */
+const makeDb = Client.make(app).pipe(Effect.provide(layer({ filename: ":memory:" })));
 
 describe("sqlean", () => {
   it.effect("renders typed calls", () =>

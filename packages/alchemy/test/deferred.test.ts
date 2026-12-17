@@ -51,7 +51,8 @@ describe("loadDatabase", () => {
         /is not a Database/,
       );
       expect(yield* message({ module: fixture("missing.ts") })).toMatch(/could not load/);
-      expect(yield* message(() => ({}) as never)).toMatch(/did not return a Database/);
+      // @ts-expect-error a thunk that returns something else: the loader checks at run time.
+      expect(yield* message(() => ({}))).toMatch(/did not return a Database/);
     }),
   );
 });

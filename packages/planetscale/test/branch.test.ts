@@ -7,6 +7,7 @@ import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import { it } from "@effect/vitest";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import { describe, expect } from "vite-plus/test";
 import { Database, Table } from "@thomasfosterau/effect-orm";
 import { Column, Role } from "@thomasfosterau/effect-orm-pg";
@@ -57,7 +58,7 @@ describe("Credentials", () => {
     const creds: Credentials.Credentials = {
       host: "abc.horizon.psdb.cloud",
       username: "svc.b1",
-      password: { _tag: "x" } as never,
+      password: Redacted.make("x"),
       database: "postgres",
     };
     expect(Credentials.username(creds)).toBe("svc.b1");
@@ -97,10 +98,12 @@ describe("Credentials", () => {
         // The login role itself has none of PlanetScale's built-in roles.
         expect([...fake.roles.values()].find((r) => r.name === "api")?.inherited).toEqual([]);
         // Each admin connection is short-lived and inherits `postgres`, and is deleted after.
-        const admins = fake.calls.filter(
-          (c) => c.method === "POST" && (c.body as any).inherited_roles?.[0] === "postgres",
-        );
-        expect(admins.map((c) => (c.body as any).ttl)).toEqual([600, 600]);
+        const admins = fake.calls
+          .filter((c) => c.method === "POST")
+          .map((c) => c.body)
+          .filter(Schema.is(Fake.RoleBody))
+          .filter((b) => b.inherited_roles[0] === "postgres");
+        expect(admins.map((b) => b.ttl)).toEqual([600, 600]);
         expect(log().filter((l) => l.startsWith("DELETE"))).toHaveLength(2);
       }),
     ),
@@ -163,6 +166,7 @@ describe("Connection.config", () => {
   it.live("connects replicas directly and the primary through PgBouncer when pooled", () =>
     Effect.gen(function* () {
       const seen: Array<unknown> = [];
+      const client = yield* SqlClient.SqlClient;
       const creds = {
         host: "abc.horizon.psdb.cloud",
         username: "svc.b1",
@@ -182,7 +186,7 @@ describe("Connection.config", () => {
       }).pipe(
         Effect.provideService(Connector.Connector, (credentials, options) => {
           seen.push(Connector.pgConfig(credentials, options));
-          return Effect.succeed({} as SqlClient.SqlClient);
+          return Effect.succeed(client);
         }),
       );
       expect(seen).toMatchObject([
@@ -191,6 +195,6 @@ describe("Connection.config", () => {
         { port: 5432, username: "svc.b1|r-2", ssl: true, applicationName: "api" },
       ]);
       expect(seen[1]).not.toHaveProperty("prepare");
-    }),
+    }).pipe(Effect.provide(PgliteClient.layer({}))),
   );
 });

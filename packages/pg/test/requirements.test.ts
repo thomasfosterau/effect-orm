@@ -207,9 +207,9 @@ describe("variadic Database.make and groups", () => {
         const v2 = Database.add(v1, Database.make("app", trgm, notes, byTitle), () => Effect.void);
         const plan = yield* Migrator.apply(v2);
         expect(plan.statements.some((s) => s.startsWith("CREATE INDEX"))).toBe(true);
-        expect(() =>
-          Database.add(v1, Database.make("other", notes) as never, () => Effect.void),
-        ).toThrow(/not a version of/);
+        expect(() => Database.add(v1, Database.make("other", notes), () => Effect.void)).toThrow(
+          /not a version of/,
+        );
       }),
     ),
   );

@@ -10,6 +10,7 @@ import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import { it } from "@effect/vitest";
+import { Report } from "alchemy";
 import { describe, expect } from "vite-plus/test";
 import {
   Client,
@@ -441,9 +442,9 @@ describe("Generate.baseline", () => {
 });
 
 describe("Generate.check", () => {
-  const problems = (e: { readonly _tag: string }) => {
+  const problems = (e: Effect.Error<ReturnType<typeof Generate.check>>) => {
     expect(e._tag).toBe("MigrationCheckError");
-    return (e as Generate.MigrationCheckError).problems;
+    return e._tag === "MigrationCheckError" ? e.problems : [];
   };
   const pgV3 = (() => {
     const users = Table.make("users", {
@@ -556,7 +557,7 @@ describe("Generate.custom", () => {
 });
 
 describe("EffectOrm.Schema provider", () => {
-  const session = { note: () => Effect.void } as any;
+  const session = Report.noopSession;
   const base = { id: "app-schema", fqn: "app-schema", instanceId: "1" };
 
   it.live("updates only when there is a migration to write, and writes it on reconcile", () =>
@@ -579,7 +580,8 @@ describe("EffectOrm.Schema provider", () => {
             olds: undefined,
             output: undefined,
             session,
-          } as any);
+            bindings: [],
+          });
           expect(created.out).toBe(relativeOut);
           expect(created.migrations).toHaveLength(1);
 
@@ -616,7 +618,8 @@ describe("EffectOrm.Schema provider", () => {
             olds: props(pgV1),
             output: created,
             session,
-          } as any);
+            bindings: [],
+          });
           expect(updated.migrations).toHaveLength(2);
           expect(updated.snapshotHash).not.toBe(created.snapshotHash);
         }),
@@ -637,7 +640,10 @@ describe("EffectOrm.Schema provider", () => {
             out,
             ...(baseline === undefined ? {} : { baseline }),
           });
-          const diff = (news: SchemaProps, output: any) =>
+          const diff = (
+            news: SchemaProps,
+            output: Effect.Success<ReturnType<typeof provider.reconcile>>,
+          ) =>
             Effect.flatMap(Effect.fromNullishOr(provider.diff), (diff) =>
               diff({ ...base, olds: news, news, output, oldBindings: [], newBindings: [] }),
             );
@@ -649,7 +655,8 @@ describe("EffectOrm.Schema provider", () => {
               olds: undefined,
               output: undefined,
               session,
-            } as any),
+              bindings: [],
+            }),
           );
           expect(refused._tag).toBe("DrizzleKitFolderError");
 
@@ -659,7 +666,8 @@ describe("EffectOrm.Schema provider", () => {
             olds: undefined,
             output: undefined,
             session,
-          } as any);
+            bindings: [],
+          });
           expect(created.migrations).toHaveLength(3);
           expect(created.migrations[2]).toMatch(/_app_baseline$/);
           expect(yield* diff(props(true), created)).toBeUndefined();

@@ -156,7 +156,7 @@ export const expressionTypeTests = () => {
     eq(posts.authorId, Postgres.any(db.select({ name: users.name }).from(users)));
     // @ts-expect-error one field only
     Postgres.any(db.select({ id: users.id, name: users.name }).from(users));
-    const arr = {} as Expr<ReadonlyArray<string>, "users">;
+    const arr = Postgres.array(users.name);
     eq(users.name, Postgres.any(arr));
     // @ts-expect-error an array of text, compared with a number
     eq(users.id, Postgres.any(arr));

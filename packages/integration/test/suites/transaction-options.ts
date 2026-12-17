@@ -111,7 +111,8 @@ export const transactionOptions = (h: Harness) => {
     test("a value outside the declared ones is a defect, never SQL", (db) =>
       Effect.gen(function* () {
         const error = yield* defect(
-          db.transaction(Effect.void, { isolationLevel: "serializable; DROP TABLE users" as any }),
+          // @ts-expect-error not an isolation level: transaction checks at run time too.
+          db.transaction(Effect.void, { isolationLevel: "serializable; DROP TABLE users" }),
         );
         expect(error).toBeInstanceOf(Client.TransactionOptionsError);
       }));

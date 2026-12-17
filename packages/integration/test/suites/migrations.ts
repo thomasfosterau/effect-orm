@@ -197,7 +197,7 @@ export const migrations = (h: Harness) => {
         const v2 = Database.make("lib", { authors: authors1, books });
         const err = yield* failure(m.apply(v2));
         expect(err._tag).toBe("DestructiveMigrationError");
-        expect(String((err as Error).message)).toMatch(/drop column books\.pages/);
+        expect(err.message).toMatch(/drop column books\.pages/);
         expect(yield* columnsOf("books")).toContain("pages");
 
         const plan = yield* m.apply(v2, { allowDestructive: true });
@@ -566,9 +566,9 @@ export const migrations = (h: Harness) => {
 
     test("migrates many versions in a row", () =>
       Effect.gen(function* () {
-        let cols: Record<string, ReturnType<typeof c.text>> = {};
+        let cols: Record<string, ReturnType<ReturnType<typeof c.text>["nullable"]>> = {};
         for (let i = 0; i < 8; i++) {
-          cols = { ...cols, [`c${i}`]: c.text().nullable() as never };
+          cols = { ...cols, [`c${i}`]: c.text().nullable() };
           const t = Table.make("wide", { id: c.integer().autoIncrement(), ...cols });
           yield* m.apply(Database.make("lib", { wide: t }));
           yield* rawQuery(`INSERT INTO wide (c${i}) VALUES ('v${i}')`);

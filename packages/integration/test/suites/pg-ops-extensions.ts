@@ -222,7 +222,8 @@ export const postgresOpsExtensions = (h: Harness) => {
           expect(peeked.filter((c) => Wal2json.isFor(c, notes)).length).toBeGreaterThan(0);
           const changes = yield* Wal2json.changes(slot, { tables: [notes], transactions: false });
           expect(changes.map((c) => c.action)).toEqual(["I", "U"]);
-          const [insert, update] = changes as [Wal2json.Insert, Wal2json.Update];
+          const [insert, update] = changes;
+          assert(insert?.action === "I" && update?.action === "U");
           expect(Wal2json.row(insert)).toEqual({ id: 1, body: "hello" });
           expect(Wal2json.row(update)).toEqual({ id: 1, body: "bye" });
           expect(insert.columns[0]).toEqual({ name: "id", type: "integer", value: 1 });

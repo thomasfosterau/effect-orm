@@ -4,7 +4,6 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import { assert, describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
@@ -24,7 +23,7 @@ import {
   sql,
   Table,
 } from "@thomasfosterau/effect-orm";
-import { Ddl } from "../src/index.ts";
+import { Ddl, layer } from "../src/index.ts";
 import { app, posts, users } from "./schema.ts";
 import { type Db, run, runExit } from "./setup.ts";
 import * as Arr from "effect/Array";
@@ -322,13 +321,13 @@ describe("update / delete", () => {
   );
 });
 
+/** A client whose queries are only rendered, over a throwaway in-memory database. */
+const renderOnly = Client.make(app).pipe(Effect.provide(layer({ filename: ":memory:" })));
+
 describe("toSQL", () => {
   it.effect("renders sqlite and postgres", () =>
     Effect.gen(function* () {
-      const fake = { driver: "sqlite" } as SqlClient.SqlClient;
-      const db = yield* Client.make(
-        Client.connect(app, { primary: Effect.succeed(fake), dialect: Dialect.sqlite }),
-      );
+      const db = yield* renderOnly;
       const q = db
         .select({ id: users.id })
         .from(users)
@@ -346,10 +345,7 @@ describe("toSQL", () => {
 
   it.effect("previews an embedded effect/sql fragment, numbering its parameters", () =>
     Effect.gen(function* () {
-      const fake = { driver: "sqlite" } as SqlClient.SqlClient;
-      const db = yield* Client.make(
-        Client.connect(app, { primary: Effect.succeed(fake), dialect: Dialect.sqlite }),
-      );
+      const db = yield* renderOnly;
       const inner = Statement.fragment([
         Statement.literal("lower("),
         Statement.identifier("email"),
@@ -371,10 +367,7 @@ describe("toSQL", () => {
 
   it.effect("toFragment encodes parameters and names columns by selection key", () =>
     Effect.gen(function* () {
-      const fake = { driver: "sqlite" } as SqlClient.SqlClient;
-      const db = yield* Client.make(
-        Client.connect(app, { primary: Effect.succeed(fake), dialect: Dialect.sqlite }),
-      );
+      const db = yield* renderOnly;
       const fragment = yield* db
         .select({ id: users.id })
         .from(users)

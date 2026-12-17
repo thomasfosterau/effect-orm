@@ -240,16 +240,18 @@ $fn$`);
         table: stock,
         timing: "AFTER",
         events: ["INSERT"],
-        function: audit as any,
+        // @ts-expect-error written for posts: Trigger.make checks at run time too.
+        function: audit,
       }),
     ).toThrow(/written for table posts/);
-    const updateOnly = (touch as unknown as { function: Function.PgFunction }).function;
+    const updateOnly = touch.function;
     expect(() =>
       Trigger.make("y", {
         table: posts,
         timing: "BEFORE",
         events: ["DELETE"],
-        function: updateOnly as any,
+        // @ts-expect-error written for UPDATE: Trigger.make checks at run time too.
+        function: updateOnly,
       }),
     ).toThrow(/not written for DELETE/);
   });

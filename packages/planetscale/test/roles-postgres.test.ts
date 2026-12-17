@@ -63,7 +63,7 @@ describe.skipIf(url === undefined)("Postgres roles and grants (real Postgres)", 
           { email: "ada@example.com" },
         ]);
         const denied = yield* Effect.flip(asLogin(`INSERT INTO users (email) VALUES ('x')`));
-        expect((denied as { reason?: { _tag: string } }).reason?._tag).toBe("AuthorizationError");
+        expect(denied.reason._tag).toBe("AuthorizationError");
 
         // Dropping the declaration revokes and drops the role; the login role stays.
         yield* Migrator.apply(Database.make("app", { users }));

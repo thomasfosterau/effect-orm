@@ -46,7 +46,7 @@ describe("SQLite table options", () => {
         const err = yield* sql
           .unsafe(`INSERT INTO tags (name, kind, uses) VALUES ('a', 'b', 'many')`)
           .pipe(Effect.flip);
-        expect(String((err as { cause?: unknown }).cause)).toMatch(/ConstraintError/);
+        expect(String(err.cause)).toMatch(/ConstraintError/);
         const info = () =>
           sql.unsafe<{ strict: number; wr: number }>(
             `SELECT strict, wr FROM pragma_table_list WHERE name = 'tags'`,

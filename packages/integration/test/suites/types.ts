@@ -126,7 +126,8 @@ export const types = (h: Harness) => {
           .from(s.samples)
           .orderBy(s.samples.id);
         expect(rows).toEqual([{ choice: Option.some("a") }, { choice: Option.some("c") }]);
-        const err = yield* failure(db.insert(s.samples).values({ choice: "z" as unknown as "a" }));
+        // @ts-expect-error not one of the literals: the encoder rejects it at run time too.
+        const err = yield* failure(db.insert(s.samples).values({ choice: "z" }));
         expect(err._tag).toBe("EncodeError");
       }));
 
@@ -243,7 +244,8 @@ export const types = (h: Harness) => {
     test("json that does not match the schema is rejected on the way in", (db, s) =>
       Effect.gen(function* () {
         const err = yield* failure(
-          db.insert(s.documents).values({ list: ["nope"] as unknown as Array<number> }),
+          // @ts-expect-error text in a list of numbers: the encoder rejects it at run time too.
+          db.insert(s.documents).values({ list: ["nope"] }),
         );
         expect(err._tag).toBe("EncodeError");
       }));

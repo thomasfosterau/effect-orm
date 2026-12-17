@@ -85,6 +85,9 @@ export const pgColumns: Columns = {
 const s = makeSchema(sqliteColumns);
 const p = makeSchema(pgColumns);
 
+/** A client over any declared database, for types only. */
+declare const clientOf: <D extends Database.AnyDatabase>(database: D) => Client.Client<D>;
+
 // Never called: only type checked.
 export const typeTests = (db: Client.Client<typeof s.app>) => {
   // --- the shared schema has the same row types on both dialects -------------
@@ -296,7 +299,7 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
     readonly n: number;
   }>();
   const withView = Database.make("v", { ...s.app.objects, published });
-  const vdb = null as unknown as Client.Client<typeof withView>;
+  const vdb = clientOf(withView);
   vdb.select().from(published);
   // @ts-expect-error views cannot be written to
   vdb.insert(published);
@@ -468,7 +471,7 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
     (t) => [Constraint.primaryKey({ columns: [t.a, t.b] })],
   );
   const keyed = Database.make("k", { keyless, pair, tableKeyed });
-  const kdb = null as unknown as Client.Client<typeof keyed>;
+  const kdb = clientOf(keyed);
   // @ts-expect-error a repository needs a primary key
   Repository.make(kdb, keyless);
   // @ts-expect-error composite primary keys are not supported yet
@@ -535,10 +538,8 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
   // Every builder takes a table looked up by name; rows and values are untyped.
   const byName = Option.getOrThrow(Database.table(s.app, "users"));
   const emailColumn = Option.getOrThrow(Table.column(byName, "email"));
-  const foundByName = db
-    .select()
-    .from(byName)
-    .where(eq(emailColumn, "a@example.com" as unknown));
+  const anyEmail: unknown = "a@example.com";
+  const foundByName = db.select().from(byName).where(eq(emailColumn, anyEmail));
   expectTypeOf<Requires<typeof foundByName>>().toEqualTypeOf<never>();
   db.insert(byName).values({ email: "x" });
   db.update(byName).set({ email: "x" }).where(eq(emailColumn, "x"));

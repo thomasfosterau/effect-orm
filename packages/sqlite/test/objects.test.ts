@@ -45,18 +45,23 @@ const bookColumns = () => ({
 const booksV1 = Table.make("books", bookColumns());
 
 /** The books table, optionally with a UNIQUE column (which forces a rebuild). */
-const makeBooks = (withIsbn: boolean): typeof booksV1 =>
-  withIsbn
-    ? (Table.make("books", { ...bookColumns(), isbn: Column.text().nullable().unique() }) as never)
-    : booksV1;
+const booksV2 = Table.make("books", {
+  ...bookColumns(),
+  isbn: Column.text().nullable().unique(),
+});
+const makeBooks = (withIsbn: boolean): typeof booksV1 | typeof booksV2 =>
+  withIsbn ? booksV2 : booksV1;
 
-const declare = (books: ReturnType<typeof makeBooks>, options?: { viewStatus?: string }) => {
+const declare = (
+  books: ReturnType<typeof makeBooks>,
+  options?: { viewStatus?: "draft" | "published" },
+) => {
   const published = View.make("published_books", (q) =>
     q
       .select({ id: books.id, title: books.title, author: authors.name })
       .from(books)
       .innerJoin(authors, eq(books.authorId, authors.id))
-      .where(eq(books.status, (options?.viewStatus ?? "published") as "published")),
+      .where(eq(books.status, options?.viewStatus ?? "published")),
   );
   const byAuthor = Index.make("books_author_idx", books, [books.authorId]);
   const drafts = Index.make("books_drafts_idx", books, [books.title], {

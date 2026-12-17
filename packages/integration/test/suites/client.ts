@@ -262,7 +262,8 @@ export const client = (h: Harness) => {
       "refuses a table no connected database declares, at runtime too",
       Effect.gen(function* () {
         const db = yield* Client.make(Client.connect(s.app, { primary: open(s.app) }));
-        expect(() => db.select().from(events as never)).toThrow(/not part of/);
+        // @ts-expect-error no connected database declares events: the client checks at run time too.
+        expect(() => db.select().from(events)).toThrow(/not part of/);
       }),
     );
 

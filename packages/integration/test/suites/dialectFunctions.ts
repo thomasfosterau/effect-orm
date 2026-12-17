@@ -106,9 +106,8 @@ export const dialectFunctions = (h: Harness) => {
             .from(samples)
             .where(eq(samples.id, nulls.id));
           expect(plain(empty)).toEqual({ day: null });
-          expect(() => Postgres.dateTrunc("fortnight" as never, samples.ts)).toThrow(
-            "Unknown time unit",
-          );
+          // @ts-expect-error not a time unit: dateTrunc checks at run time too.
+          expect(() => Postgres.dateTrunc("fortnight", samples.ts)).toThrow("Unknown time unit");
         }));
 
       test("values", (db, s) =>

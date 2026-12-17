@@ -33,6 +33,7 @@ const pgDocs = Table.make("pg_docs", {
   title: Pg.Column.text(),
   tags: Pg.Column.text().array(),
   search: Pg.Column.tsvector(),
+  meta: Pg.Column.jsonb(Schema.Struct({ a: Schema.Finite })),
 });
 const liteDocs = Table.make("lite_docs", {
   id: Sqlite.Column.integer().autoIncrement(),
@@ -102,7 +103,7 @@ export const dialectTypeTests = () => {
 
   check("SQLite-only expressions", () => {
     lite.select({ m: Sqlite.Json.patch(liteDocs.meta, { a: 1 }) }).from(liteDocs);
-    const q = pg.select({ ok: Sqlite.Json.valid(pgDocs.title as never) }).from(pgDocs);
+    const q = pg.select({ ok: Sqlite.Json.valid(pgDocs.meta) }).from(pgDocs);
     expectTypeOf<Run<typeof q>>().toEqualTypeOf<TableNotInQuery<SqliteOnly>>();
     // SQLite extension functions, and their virtual tables, are SQLite's.
     lite.select({ n: Sqlite.MathFunctions.sqrt(liteDocs.id) }).from(liteDocs);

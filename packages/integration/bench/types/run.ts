@@ -9,9 +9,12 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import * as P from "effect/Predicate";
+import * as Schema from "effect/Schema";
 import { generate, QUERIES, TABLES, VIEWS } from "./generate.ts";
 
 const here = import.meta.dirname;
+const Budget = Schema.Struct({ instantiations: Schema.Number, types: Schema.Number });
 generate(join(here, "generated"));
 
 const tsc = join(here, "../../../../node_modules/.bin/tsc");
@@ -21,7 +24,7 @@ try {
     encoding: "utf8",
   });
 } catch (error) {
-  console.error((error as { stdout?: string }).stdout ?? error);
+  console.error(P.hasProperty(error, "stdout") ? error.stdout : error);
   console.error("The benchmark does not type-check.");
   process.exit(1);
 }
@@ -49,10 +52,7 @@ if (process.argv.includes("--update")) {
   writeFileSync(budgetPath, JSON.stringify(budget, null, 2) + "\n");
   console.log("Budget updated:", budget);
 } else {
-  const budget = JSON.parse(readFileSync(budgetPath, "utf8")) as {
-    instantiations: number;
-    types: number;
-  };
+  const budget = Schema.decodeUnknownSync(Budget)(JSON.parse(readFileSync(budgetPath, "utf8")));
   const over = (["instantiations", "types"] as const).filter((k) => result[k] > budget[k]);
   if (over.length) {
     console.error(

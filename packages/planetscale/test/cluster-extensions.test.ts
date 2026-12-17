@@ -1,5 +1,6 @@
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { Database, Table } from "@thomasfosterau/effect-orm";
@@ -62,7 +63,7 @@ const cluster = (enabled: ReadonlyArray<string>, polls = 1) => {
       const id = `c${state.changes.size + 1}`;
       state.changes.set(id, {
         polls: 0,
-        extensions: (call.body as { extensions: Array<string> }).extensions,
+        extensions: [...Schema.decodeUnknownSync(ExtensionsBody)(call.body).extensions],
       });
       return [200, { id, state: "queued" }];
     }
@@ -78,6 +79,9 @@ const cluster = (enabled: ReadonlyArray<string>, polls = 1) => {
   };
   return { fake, layer, log, state };
 };
+
+/** The body of a cluster-extensions change request. */
+const ExtensionsBody = Schema.Struct({ extensions: Schema.Array(Schema.String) });
 
 describe("ClusterExtensions", () => {
   it("has a typed extension value for every extension PlanetScale offers", () => {

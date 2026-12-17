@@ -453,6 +453,7 @@ export const select = (h: Harness) => {
           .select({ name: s.users.name })
           .from(s.users)
           .where(
+            // SAFETY: the fragment reads only users.id, which is in the query.
             sql`${s.users.id} IN (${sql.join(ids, sql`, `)})`.mapWith(
               SqlBoolean,
             ) as Predicate<"users">,

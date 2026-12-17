@@ -13,7 +13,7 @@ const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
 
 /** The statement text Postgres received. */
 const currentQuery = Effect.flatMap(SqlClient.SqlClient, (sql) =>
-  sql`SELECT current_query() AS q`.pipe(Effect.map((rows) => (rows[0] as { q: string }).q)),
+  sql<{ q: string }>`SELECT current_query() AS q`.pipe(Effect.map((rows) => rows[0]?.q ?? "")),
 );
 
 describe("QueryTags", () => {

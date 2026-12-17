@@ -267,7 +267,8 @@ export const expressions = (h: Harness) => {
           db
             .select()
             .from(s.posts)
-            .where(eq(key, [1] as never))
+            // @ts-expect-error a row of 2 values compared with 1: eq checks at run time too.
+            .where(eq(key, [1]))
             .toSQL(),
         ).toThrow("A row of 2 values");
       }),
