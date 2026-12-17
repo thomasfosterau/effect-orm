@@ -2820,6 +2820,14 @@ const mutationSources = (s: MutationState) => [
 const renderMutationFrom = (c: Compiler, keyword: string, s: MutationState): string =>
   s.from?.length ? ` ${keyword} ${s.from.map((t) => renderTable(c, t)).join(", ")}` : "";
 
+/**
+ * Postgres puts FROM / USING tables in scope for RETURNING, so a shared name
+ * (`id`) is ambiguous unless qualified; SQLite resolves RETURNING against the
+ * target table alone.
+ */
+const qualifyReturning = (c: Compiler, qualify: boolean): boolean =>
+  qualify && c.dialect.name === "postgres";
+
 /** The statement's SQL, rendered with `c` (a statement's own, or an outer one's for a CTE). */
 const renderUpdate = (c: Compiler, s: MutationState, returning: Plan | undefined): string => {
   // With other tables in scope, column references are qualified.
@@ -2827,7 +2835,7 @@ const renderUpdate = (c: Compiler, s: MutationState, returning: Plan | undefined
   let sql = `UPDATE${sqliteOr(c, s.or, "UPDATE OR ...")} ${quoteTable(c, s.table)} SET ${renderSet(c, s.table, s.set, qualify)}`;
   sql += renderMutationFrom(c, "FROM", s);
   if (s.where.length) sql += ` WHERE ${andAll(c, s.where, qualify)}`;
-  if (returning) sql += ` RETURNING ${renderFields(c, returning, false)}`;
+  if (returning) sql += ` RETURNING ${renderFields(c, returning, qualifyReturning(c, qualify))}`;
   return sql;
 };
 
@@ -2999,7 +3007,7 @@ const renderDelete = (c: Compiler, s: MutationState, returning: Plan | undefined
   let sql = `DELETE FROM ${quoteTable(c, s.table)}`;
   sql += renderMutationFrom(c, "USING", s);
   if (s.where.length) sql += ` WHERE ${andAll(c, s.where, qualify)}`;
-  if (returning) sql += ` RETURNING ${renderFields(c, returning, false)}`;
+  if (returning) sql += ` RETURNING ${renderFields(c, returning, qualifyReturning(c, qualify))}`;
   return sql;
 };
 
