@@ -350,11 +350,11 @@ export const typeTests = () => {
   const lib: Client.AnyDatabaseClient = withIndex;
   const libOfMany: Client.AnyDatabaseClient = both.app;
   // And it takes any table, known or not.
-  const store = (db: Client.AnyDatabaseClient, table: Table.AnyTable) => [
-    db.select().from(table),
-    db.insert(table),
-    db.update(table).set({}).all(),
-    db.deleteFrom(table).all(),
+  const store = (client: Client.AnyDatabaseClient, table: Table.AnyTable) => [
+    client.select().from(table),
+    client.insert(table),
+    client.update(table).set({}).all(),
+    client.deleteFrom(table).all(),
   ];
   void [lib, libOfMany, store];
   // @ts-expect-error an AnyDatabaseClient isn't an application's own client
