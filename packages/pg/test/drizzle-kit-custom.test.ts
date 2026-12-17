@@ -162,14 +162,22 @@ describe("DrizzleKit custom migrations", () => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const out = yield* fs.makeTempDirectoryScoped({ prefix: "effect-orm-custom-" });
-      for (const file of files) {
-        yield* fs.makeDirectory(path.join(out, file.folder));
-        yield* fs.writeFileString(
-          path.join(out, file.folder, "snapshot.json"),
-          JSON.stringify(file.snapshot),
-        );
-        yield* fs.writeFileString(path.join(out, file.folder, "migration.sql"), file.sql ?? "");
-      }
+      yield* Effect.forEach(
+        files,
+        (file) =>
+          Effect.all(
+            [
+              fs.makeDirectory(path.join(out, file.folder)),
+              fs.writeFileString(
+                path.join(out, file.folder, "snapshot.json"),
+                JSON.stringify(file.snapshot),
+              ),
+              fs.writeFileString(path.join(out, file.folder, "migration.sql"), file.sql ?? ""),
+            ],
+            { concurrency: 1, discard: true },
+          ),
+        { concurrency: 1, discard: true },
+      );
       const result = yield* MigrationFiles.baseline({
         database: "website",
         dialect: Migrator.dialect,

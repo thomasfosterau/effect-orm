@@ -91,7 +91,7 @@ export const dialectFunctions = (h: Harness) => {
             text: "2026",
             type: "integer",
           });
-          expect(row && DateTime.formatIso(Option.getOrThrow(row.day))).toBe(
+          expect(row && DateTime.formatIso(yield* Effect.fromOption(row.day))).toBe(
             "2026-03-15T00:00:00.000Z",
           );
           expect(row && DateTime.toEpochMillis(row.zero)).toBe(0);

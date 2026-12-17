@@ -337,7 +337,7 @@ export const relations = (h: Harness) => {
         const found = yield* Users.findById(ada.id).pipe(Relation.load(db, spec));
         expect(found.posts.map((p) => p.title)).toEqual(["Effect", "Drizzle"]);
         const some = yield* Users.findByIdOption(ada.id).pipe(Relation.load(db, spec));
-        expectTypeOf(Option.getOrThrow(some).posts).toEqualTypeOf<
+        expectTypeOf((yield* Effect.fromOption(some)).posts).toEqualTypeOf<
           ReadonlyArray<Table.Select<typeof posts>>
         >();
         expect(Option.map(some, (u) => u.posts.length)).toEqual(Option.some(2));

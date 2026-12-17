@@ -105,14 +105,22 @@ describe("VersionTree", () => {
         yield* db.insert(identity).values({ id, type: "book", slug: "dune" });
         yield* db.insert(tables.levels.work.stable).values({ id, type: "book" });
         yield* db.insert(tables.levels.book.stable).values({ id, type: "book" });
-        for (const [v, action, title, pages] of [
-          [0n, "create", "Dune", 412],
-          [1n, "update", "Dune (1965)", 412],
-        ] as const) {
-          yield* db.insert(version).values({ id, version: v, action, actor: "ada" });
-          yield* db.insert(tables.levels.work.version).values({ id, version: v, title });
-          yield* db.insert(tables.levels.book.version).values({ id, version: v, pages });
-        }
+        yield* Effect.forEach(
+          [
+            [0n, "create", "Dune", 412],
+            [1n, "update", "Dune (1965)", 412],
+          ] as const,
+          ([v, action, title, pages]) =>
+            Effect.all(
+              [
+                db.insert(version).values({ id, version: v, action, actor: "ada" }),
+                db.insert(tables.levels.work.version).values({ id, version: v, title }),
+                db.insert(tables.levels.book.version).values({ id, version: v, pages }),
+              ],
+              { concurrency: 1, discard: true },
+            ),
+          { concurrency: 1, discard: true },
+        );
         yield* db
           .insert(tables.keyed.book)
           .values({ id, version: 1n, locale: "fr", blurb: "Épice" });

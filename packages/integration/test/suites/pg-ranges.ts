@@ -67,7 +67,7 @@ export const postgresRanges = (h: Harness) => {
         expect(a.seats).toEqual(Range.make(1, 6));
         expect(a.nights).toEqual(Option.some(Range.make("2024-01-01", "2024-01-04")));
         expect(a.big).toEqual(Option.some(Range.make(1n, 9_007_199_254_740_993n)));
-        const price = Option.getOrThrow(a.price);
+        const price = yield* Effect.fromOption(a.price);
         assert(price !== "empty");
         expect(Option.map(price.lower, BigDecimal.format)).toEqual(Option.some("1.5"));
         expect(a.local).toEqual(

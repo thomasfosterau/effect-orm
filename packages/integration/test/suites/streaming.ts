@@ -134,7 +134,7 @@ export const streaming = (h: Harness) => {
         const { result, selects } = yield* countingSelects(
           collect(query.stream({ pageSize: 100 }).pipe(Stream.take(150))),
         );
-        expect(result.map((r) => Option.getOrThrow(r.int))).toEqual(
+        expect(yield* Effect.fromOption(Option.all(result.map((r) => r.int)))).toEqual(
           Array.from({ length: 150 }, (_, i) => i),
         );
         expect(selects).toBe(native ? 1 : 2);

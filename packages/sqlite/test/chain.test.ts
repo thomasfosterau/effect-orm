@@ -26,13 +26,17 @@ const v1 = Database.make("app", { users: users1 });
 const app = Database.add(v1, { users: users2 }, (from, to) =>
   Effect.gen(function* () {
     const rows = yield* from.select().from(users1);
-    for (const row of rows) {
-      const [first = "", ...rest] = row.name.split(" ");
-      yield* to
-        .update(users2)
-        .set({ firstName: first, lastName: rest.join(" ") })
-        .where(eq(users2.id, row.id));
-    }
+    yield* Effect.forEach(
+      rows,
+      (row) => {
+        const [first = "", ...rest] = row.name.split(" ");
+        return to
+          .update(users2)
+          .set({ firstName: first, lastName: rest.join(" ") })
+          .where(eq(users2.id, row.id));
+      },
+      { concurrency: 1, discard: true },
+    );
   }),
 );
 

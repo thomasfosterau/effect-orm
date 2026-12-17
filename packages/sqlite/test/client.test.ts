@@ -98,12 +98,17 @@ describe("Client", () => {
       Effect.gen(function* () {
         const primary = yield* memory();
         const replicas = [yield* memory(), yield* memory()];
-        for (const [i, sql] of replicas.entries()) {
-          yield* migrate(app, sql);
-          yield* sql.unsafe(
-            `INSERT INTO users (name, email) VALUES ('replica ${i}', 'r${i}@example.com')`,
-          );
-        }
+        yield* Effect.forEach(
+          replicas,
+          (sql, i) =>
+            Effect.andThen(
+              migrate(app, sql),
+              sql.unsafe(
+                `INSERT INTO users (name, email) VALUES ('replica ${i}', 'r${i}@example.com')`,
+              ),
+            ),
+          { concurrency: 1, discard: true },
+        );
         const db = yield* Client.make(
           Client.connect(app, {
             primary: Effect.succeed(primary),
@@ -158,18 +163,23 @@ describe("Client dialect detection", () => {
 
   it.live("fails clearly on a dialect effect-orm does not support", () =>
     Effect.gen(function* () {
-      for (const [dialect, driver] of [
+      const drivers = [
         ["mysql", "mysql2"],
         ["mssql", "mssql"],
         ["clickhouse", "clickhouse"],
-      ] as const) {
-        const error = yield* Client.make(
-          Client.connect(app, { primary: fake(dialect, driver) }),
-        ).pipe(Effect.flip);
+      ] as const;
+      const errors = yield* Effect.forEach(
+        drivers,
+        ([dialect, driver]) =>
+          Effect.flip(Client.make(Client.connect(app, { primary: fake(dialect, driver) }))),
+        { concurrency: 1 },
+      );
+      errors.forEach((error, i) => {
+        const driver = drivers[i]?.[1] ?? "";
         expect(error).toBeInstanceOf(Client.UnsupportedDialectError);
         expect(error).toMatchObject({ _tag: "UnsupportedDialectError", driver });
         expect(error.message).toContain(driver);
-      }
+      });
     }),
   );
 

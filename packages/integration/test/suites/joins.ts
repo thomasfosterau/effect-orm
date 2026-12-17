@@ -134,7 +134,7 @@ export const joins = (h: Harness) => {
           .from(s.users)
           .leftJoin(s.posts, eq(s.posts.authorId, s.users.id))
           .where(eq(s.posts.title, "Drizzle"));
-        expect(Option.getOrThrow(Arr.getUnsafe(rows, 0).post)).toMatchObject({
+        expect(yield* Effect.fromOption(Arr.getUnsafe(rows, 0).post)).toMatchObject({
           title: "Drizzle",
           rating: Option.none(),
         });

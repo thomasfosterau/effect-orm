@@ -536,17 +536,19 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
   // --- tables and columns by name ------------------------------------------------------
 
   // Every builder takes a table looked up by name; rows and values are untyped.
-  const byName = Option.getOrThrow(Database.table(s.app, "users"));
-  const emailColumn = Option.getOrThrow(Table.column(byName, "email"));
-  const anyEmail: unknown = "a@example.com";
-  const foundByName = db.select().from(byName).where(eq(emailColumn, anyEmail));
-  expectTypeOf<Requires<typeof foundByName>>().toEqualTypeOf<never>();
-  db.insert(byName).values({ email: "x" });
-  db.update(byName).set({ email: "x" }).where(eq(emailColumn, "x"));
-  db.deleteFrom(byName).where(inArray(emailColumn, ["x"]));
-  const other = Database.make("other", { t: Table.make("t", {}) });
-  // @ts-expect-error a table of another database
-  db.select().from(Option.getOrThrow(Database.table(other, "t")));
+  Effect.gen(function* () {
+    const byName = yield* Effect.fromOption(Database.table(s.app, "users"));
+    const emailColumn = yield* Effect.fromOption(Table.column(byName, "email"));
+    const anyEmail: unknown = "a@example.com";
+    const foundByName = db.select().from(byName).where(eq(emailColumn, anyEmail));
+    expectTypeOf<Requires<typeof foundByName>>().toEqualTypeOf<never>();
+    db.insert(byName).values({ email: "x" });
+    db.update(byName).set({ email: "x" }).where(eq(emailColumn, "x"));
+    db.deleteFrom(byName).where(inArray(emailColumn, ["x"]));
+    const other = Database.make("other", { t: Table.make("t", {}) });
+    // @ts-expect-error a table of another database
+    db.select().from(yield* Effect.fromOption(Database.table(other, "t")));
+  });
 };
 
 // ---------------------------------------------------------------------------

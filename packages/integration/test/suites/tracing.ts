@@ -99,14 +99,15 @@ export const tracing = (h: Harness) => {
         );
         const names = spans.map((x) => x.name).filter((n) => /^[A-Z]+ users$/.test(n));
         expect(names).toEqual(["INSERT users", "INSERT users", "UPDATE users", "DELETE users"]);
-        for (const { name, span } of spans.filter((x) => names.includes(x.name))) {
-          const operation = name.split(" ")[0];
-          expect(attributes(span)).toEqual({
-            "db.operation.name": operation,
+        expect(
+          spans.filter((x) => names.includes(x.name)).map(({ span }) => attributes(span)),
+        ).toEqual(
+          names.map((name) => ({
+            "db.operation.name": name.split(" ")[0],
             "db.collection.name": "users",
             "effect_orm.database": "app",
-          });
-        }
+          })),
+        );
         const { driver } = querySpan(spans, "UPDATE users");
         expect(driver["db.system.name"]).toBe(system);
       }),

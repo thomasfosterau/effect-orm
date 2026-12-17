@@ -97,13 +97,13 @@ export const aggregates = (h: Harness) => {
           .select({ avg: avg(s.users.age) })
           .from(s.users)
           .one();
-        expect(Option.getOrThrow(row.avg)).toBeCloseTo(34, 5);
+        expect(yield* Effect.fromOption(row.avg)).toBeCloseTo(34, 5);
         const posts = yield* db
           .select({ avg: avg(s.posts.views) })
           .from(s.posts)
           .where(eq(s.posts.authorId, 1))
           .one();
-        expect(Option.getOrThrow(posts.avg)).toBeCloseTo(140 / 3, 5);
+        expect(yield* Effect.fromOption(posts.avg)).toBeCloseTo(140 / 3, 5);
       }),
     );
 
@@ -282,7 +282,7 @@ export const aggregates = (h: Harness) => {
           .select({ t: stringAgg(s.posts.title, ",").over({ partitionBy: [s.posts.id] }) })
           .from(s.posts)
           .orderBy(s.posts.id);
-        expect(own.map((r) => Option.getOrThrow(r.t))).toEqual([
+        expect(yield* Effect.fromOption(Option.all(own.map((r) => r.t)))).toEqual([
           "Effect",
           "Drizzle",
           "Hello world",

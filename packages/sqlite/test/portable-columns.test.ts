@@ -18,13 +18,14 @@ describe("portable column decoding", () => {
 
   it("a timestamp decodes each driver's form with the member that reads it", () => {
     const decode = Schema.decodeUnknownSync(timestamp);
-    for (const input of [
-      new Date(1_700_000_000_000),
-      1_700_000_000_000,
-      1_700_000_000_000n,
-      "2023-11-14T22:13:20.000Z",
-    ])
-      expect(decode(input)).toEqual(at);
+    expect(
+      [
+        new Date(1_700_000_000_000),
+        1_700_000_000_000,
+        1_700_000_000_000n,
+        "2023-11-14T22:13:20.000Z",
+      ].map((input) => decode(input)),
+    ).toEqual([at, at, at, at]);
     // Only the member for the input's type is tried, so only its issue shows.
     expect(decodeFailure(timestamp, 1.5)).toBe("Expected an integer");
     expect(decodeFailure(timestamp, "soon")).toBe("Expected a valid UTC DateTime string");

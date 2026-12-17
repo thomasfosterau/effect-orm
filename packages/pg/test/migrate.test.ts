@@ -267,7 +267,10 @@ END`,
         const sql = yield* SqlClient.SqlClient;
         // As another tool would have left it: the statements, but no state.
         const first = yield* Migrator.plan(app);
-        for (const statement of first.statements) yield* sql.unsafe(statement);
+        yield* Effect.forEach(first.statements, (statement) => sql.unsafe(statement), {
+          concurrency: 1,
+          discard: true,
+        });
 
         const baselined = yield* Migrator.baseline(app);
         expect(baselined.recorded).toBe(true);

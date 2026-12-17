@@ -117,7 +117,7 @@ export const sqliteOnly = (h: Harness) => {
         yield* db.insert(scores).values({ badge: new Uint8Array([0, 1, 254, 255]) });
         const row = yield* db.select({ badge: scores.badge }).from(scores).one();
         expect(row.badge).toEqual(Option.some(new Uint8Array([0, 1, 254, 255])));
-        expect(Option.getOrThrow(row.badge).constructor).toBe(Uint8Array);
+        expect((yield* Effect.fromOption(row.badge)).constructor).toBe(Uint8Array);
       }),
     );
 

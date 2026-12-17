@@ -37,8 +37,6 @@ const countingSelects = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     return { result, selects };
   });
 
-const unbounded = { concurrency: "unbounded" } as const;
-
 /** Count the invalidations of each key, synchronously as they happen. */
 const listen = (...keys: ReadonlyArray<string>) =>
   Effect.gen(function* () {
@@ -180,9 +178,9 @@ export const repository = (h: Harness) => {
         const [row] = yield* db.select().from(accounts);
         assert.isDefined(row);
         expect(Option.isSome(row.deletedAt)).toBe(true);
-        expect(DateTime.toEpochMillis(Option.getOrThrow(row.deletedAt))).toBeGreaterThanOrEqual(
-          DateTime.toEpochMillis(before) - 1000,
-        );
+        expect(
+          DateTime.toEpochMillis(yield* Effect.fromOption(row.deletedAt)),
+        ).toBeGreaterThanOrEqual(DateTime.toEpochMillis(before) - 1000);
         expect(yield* Accounts.findByIdOption(ada.id)).toEqual(Option.none());
         expect((yield* Effect.flip(Accounts.findById(ada.id)))._tag).toBe("NoSuchElementError");
         expect((yield* Effect.flip(Accounts.update({ id: ada.id, name: "x" })))._tag).toBe(
@@ -277,7 +275,9 @@ export const repository = (h: Harness) => {
           const ada = yield* Accounts.insert({ name: "Ada", email: "a@x" });
           const bob = yield* Accounts.insert({ name: "Bob", email: "b@x" });
           const { result, selects } = yield* countingSelects(
-            Effect.all([bob.id, ada.id, bob.id].map(Accounts.findById), unbounded),
+            Effect.all([bob.id, ada.id, bob.id].map(Accounts.findById), {
+              concurrency: "unbounded",
+            }),
           );
           expect(result).toEqual([bob, ada, bob]);
           expect(selects).toBe(1);
@@ -294,7 +294,7 @@ export const repository = (h: Harness) => {
                 Effect.flip(Accounts.findById(99)),
                 Accounts.findByIdOption(98),
               ],
-              unbounded,
+              { concurrency: "unbounded" },
             ),
           );
           expect(result[0]).toEqual(ada);
@@ -310,7 +310,7 @@ export const repository = (h: Harness) => {
           const bob = yield* Accounts.insert({ name: "Bob", email: "b@x" });
           yield* Accounts.delete(bob.id);
           const { result, selects } = yield* countingSelects(
-            Effect.all([ada.id, bob.id].map(Accounts.findByIdOption), unbounded),
+            Effect.all([ada.id, bob.id].map(Accounts.findByIdOption), { concurrency: "unbounded" }),
           );
           expect(result).toEqual([Option.some(ada), Option.none()]);
           expect(selects).toBe(1);
@@ -325,7 +325,7 @@ export const repository = (h: Harness) => {
             { concurrency: 1, discard: true },
           );
           const { result, selects } = yield* countingSelects(
-            Effect.all([1, 2, 3, 4, 5].map(Accounts.findById), unbounded),
+            Effect.all([1, 2, 3, 4, 5].map(Accounts.findById), { concurrency: "unbounded" }),
           );
           expect(result.map((r) => r.name)).toEqual(["u1", "u2", "u3", "u4", "u5"]);
           expect(selects).toBe(3);
@@ -338,7 +338,9 @@ export const repository = (h: Harness) => {
             Effect.gen(function* () {
               yield* Accounts.insert({ name: "Ada", email: "a@x" });
               yield* Accounts.insert({ name: "Bob", email: "b@x" });
-              const rows = yield* Effect.all([1, 2].map(Accounts.findById), unbounded);
+              const rows = yield* Effect.all([1, 2].map(Accounts.findById), {
+                concurrency: "unbounded",
+              });
               return rows.map((r) => r.name);
             }),
           );

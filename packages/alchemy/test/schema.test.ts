@@ -158,7 +158,9 @@ const applyWithAlchemy = (out: string, dialect: "postgres" | "sqlite") =>
         ),
       batch: (statements) =>
         sql
-          .withTransaction(Effect.forEach(statements, (s) => sql.unsafe(s), { discard: true }))
+          .withTransaction(
+            Effect.forEach(statements, (s) => sql.unsafe(s), { concurrency: 1, discard: true }),
+          )
           .pipe(Effect.mapError(fail)),
     };
     yield* applyMigrations({ resolved: { dir: out, table: "__alchemy_migrations" }, executor });

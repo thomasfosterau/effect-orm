@@ -22,8 +22,6 @@ import { fixture } from "../schema.ts";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 
-const column = (t: Table.AnyTable, name: string) => Option.getOrThrow(Table.column(t, name));
-
 export const crud = (h: Harness) => {
   const { test, seeded } = fixture(h);
 
@@ -381,10 +379,10 @@ export const crud = (h: Harness) => {
   describe("tables and columns by name", () => {
     seeded("an adapter that knows only names reads and writes rows", (db, s) =>
       Effect.gen(function* () {
-        const table = (name: string) => Option.getOrThrow(Database.table(s.app, name));
-        const users = table("users");
+        const users = yield* Effect.fromOption(Database.table(s.app, "users"));
+        const column = (name: string) => Effect.fromOption(Table.column(users, name));
         // By key or by SQL name.
-        expect(column(users, "isAdmin")).toBe(column(users, "is_admin"));
+        expect(yield* column("isAdmin")).toBe(yield* column("is_admin"));
         expect(Option.isNone(Database.table(s.app, "nope"))).toBe(true);
         expect(Option.isNone(Table.column(users, "nope"))).toBe(true);
 
@@ -394,11 +392,11 @@ export const crud = (h: Harness) => {
         yield* db
           .update(users)
           .set({ bio: "new" })
-          .where(eq(column(users, "email"), "eve@example.com"));
+          .where(eq(yield* column("email"), "eve@example.com"));
         const row = yield* db
-          .select({ bio: column(users, "bio") })
+          .select({ bio: yield* column("bio") })
           .from(users)
-          .where(eq(column(users, "name"), "Eve"))
+          .where(eq(yield* column("name"), "Eve"))
           .one();
         expect(row).toEqual({ bio: Option.some("new") });
       }),

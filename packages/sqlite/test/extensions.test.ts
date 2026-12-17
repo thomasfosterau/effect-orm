@@ -183,11 +183,11 @@ describe("Geopoly", () => {
           .from(zones)
           .limit(1);
         assert.isDefined(hex);
-        expect(Option.getOrThrow(hex.p)).toHaveLength(7);
-        expect(Option.getOrThrow(hex.svg)).toContain("<polyline");
+        expect(yield* Effect.fromOption(hex.p)).toHaveLength(7);
+        expect(yield* Effect.fromOption(hex.svg)).toContain("<polyline");
         const [group] = yield* db.select({ box: Geopoly.groupBbox(zones.shape) }).from(zones);
         assert.isDefined(group);
-        expect(Option.getOrThrow(group.box)[0]).toEqual([0, 0]);
+        expect((yield* Effect.fromOption(group.box))[0]).toEqual([0, 0]);
       }),
     ),
   );
@@ -290,7 +290,7 @@ describe("sqlite-vec", () => {
           json: "[3.000000,4.000000,0.000000]",
           type: "float32",
         });
-        expect(Option.getOrThrow(row.n)[0]).toBeCloseTo(0.6);
+        expect((yield* Effect.fromOption(row.n))[0]).toBeCloseTo(0.6);
         expect(row.version).toMatch(/^v0\./);
       }),
       [app],

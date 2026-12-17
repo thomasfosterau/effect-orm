@@ -109,9 +109,8 @@ export const windows = (h: Harness) => {
         expect(rows.map((r) => Option.getOrNull(r.perAuthor))).toEqual([140, 140, 0, 50, 140]);
         expect(rows.map((r) => r.total)).toEqual([5, 5, 5, 5, 5]);
         const moving = [55, 110 / 3, 20, 80 / 3, 40];
-        rows.forEach((r, i) =>
-          expect(Option.getOrThrow(r.moving)).toBeCloseTo(Arr.getUnsafe(moving, i), 6),
-        );
+        const actual = yield* Effect.fromOption(Option.all(rows.map((r) => r.moving)));
+        actual.forEach((value, i) => expect(value).toBeCloseTo(Arr.getUnsafe(moving, i), 6));
         expect(rows.map((r) => Option.getOrNull(r.peers))).toEqual([130, 60, 130, 60, 130]);
         expect(rows.map((r) => Option.getOrNull(r.top))).toEqual([100, 50, 100, 50, 100]);
       }),

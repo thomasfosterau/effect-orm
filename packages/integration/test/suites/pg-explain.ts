@@ -36,8 +36,8 @@ export const postgresExplain = (h: Harness) => {
         const analyzed = yield* Explain.explain(query, { analyze: true, buffers: true });
         const scan = analyzed.nodes.find((n) => Option.contains(n.relationName, "posts"));
         expect(scan?.actualRows).toEqual(Option.some(10));
-        expect(Option.getOrThrow(analyzed.executionTime)).toBeGreaterThanOrEqual(0);
-        expect(Option.getOrThrow(analyzed.planningTime)).toBeGreaterThanOrEqual(0);
+        expect(yield* Effect.fromOption(analyzed.executionTime)).toBeGreaterThanOrEqual(0);
+        expect(yield* Effect.fromOption(analyzed.planningTime)).toBeGreaterThanOrEqual(0);
 
         // A sequential scan of the whole table, from SQL text.
         const all = yield* Explain.explain(`SELECT count(*) FROM posts`, { costs: false });

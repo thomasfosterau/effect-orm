@@ -60,8 +60,6 @@ export const parametersPerStatement = <A, E, R>(effect: Effect.Effect<A, E, R>) 
     };
   });
 
-const unbounded = { concurrency: "unbounded" } as const;
-
 export const resolver = (h: Harness) => {
   const { test, seeded, ...s } = fixture(h);
 
@@ -70,7 +68,7 @@ export const resolver = (h: Harness) => {
       Effect.gen(function* () {
         const userById = Resolver.findById(db, defs.users);
         const { result, selects } = yield* countingSelects(
-          Effect.all([cy.id, ada.id, bob.id].map(userById.execute), unbounded),
+          Effect.all([cy.id, ada.id, bob.id].map(userById.execute), { concurrency: "unbounded" }),
         );
         expect(result.map((u) => u.name)).toEqual(["Cy", "Ada", "Bob"]);
         expect(result[1]).toEqual(ada);
@@ -84,7 +82,9 @@ export const resolver = (h: Harness) => {
         Effect.gen(function* () {
           const userById = Resolver.findById(db, defs.users);
           const { result, selects } = yield* countingSelects(
-            Effect.all([ada.id, ada.id, ada.id].map(userById.execute), unbounded),
+            Effect.all([ada.id, ada.id, ada.id].map(userById.execute), {
+              concurrency: "unbounded",
+            }),
           );
           expect(result.map((u) => u.name)).toEqual(["Ada", "Ada", "Ada"]);
           expect(selects).toBe(1);
@@ -98,13 +98,13 @@ export const resolver = (h: Harness) => {
           const userById = Resolver.findById(db, defs.users);
           const [found, missing] = yield* Effect.all(
             [userById.execute(ada.id), Effect.flip(userById.execute(999))],
-            unbounded,
+            { concurrency: "unbounded" },
           );
           expect(found.name).toBe("Ada");
           expect(missing._tag).toBe("NoSuchElementError");
           const options = yield* Effect.all(
             [userById.executeOption(ada.id), userById.executeOption(999)],
-            unbounded,
+            { concurrency: "unbounded" },
           );
           expect(options).toEqual([Option.some(ada), Option.none()]);
         }),
@@ -114,7 +114,7 @@ export const resolver = (h: Harness) => {
       Effect.gen(function* () {
         const userById = Resolver.findById(db, defs.users);
         const { selects } = yield* countingSelects(
-          Effect.forEach([ada.id, bob.id], userById.execute),
+          Effect.forEach([ada.id, bob.id], userById.execute, { concurrency: 1 }),
         );
         expect(selects).toBe(2);
       }),
@@ -125,7 +125,7 @@ export const resolver = (h: Harness) => {
         const userById = Resolver.findById(db, defs.users, { batchSize: 2 });
         const ids = R.values(people).map((p) => p.id);
         const { result, selects } = yield* countingSelects(
-          Effect.forEach(ids, userById.execute, unbounded),
+          Effect.forEach(ids, userById.execute, { concurrency: "unbounded" }),
         );
         expect(result.map((u) => u.name)).toEqual(["Ada", "Bob", "Cy", "Dee"]);
         expect(selects).toBe(2);
@@ -137,13 +137,13 @@ export const resolver = (h: Harness) => {
         const userById = Resolver.findById(db, defs.users);
         const ids = Arr.range(1, 150);
         const many = yield* parametersPerStatement(
-          Effect.forEach(ids, userById.executeOption, unbounded),
+          Effect.forEach(ids, userById.executeOption, { concurrency: "unbounded" }),
         );
         expect(many.parameters).toEqual([1]);
         expect(many.result[0]).toEqual(Option.some(ada));
         expect(many.result.filter(Option.isSome)).toHaveLength(4);
         const two = yield* parametersPerStatement(
-          Effect.forEach([1, 2], userById.executeOption, unbounded),
+          Effect.forEach([1, 2], userById.executeOption, { concurrency: "unbounded" }),
         );
         // The same statement text whatever the batch size.
         expect(two.statements).toEqual(many.statements);
@@ -156,7 +156,7 @@ export const resolver = (h: Harness) => {
         const byRating = Resolver.grouped(db, defs.posts, defs.posts.rating);
         const ratings = [4.5, ...Arr.range(1, 149).map((i) => i + 0.25)];
         const { result, parameters } = yield* parametersPerStatement(
-          Effect.forEach(ratings, byRating.execute, unbounded),
+          Effect.forEach(ratings, byRating.execute, { concurrency: "unbounded" }),
         );
         expect(parameters).toEqual([100, 50]);
         expect(Arr.getUnsafe(result, 0).map((p) => p.title)).toEqual(["Effect"]);
@@ -173,7 +173,7 @@ export const resolver = (h: Harness) => {
               userByEmail.execute("bob@example.com"),
               userByEmail.executeOption("nobody@example.com"),
             ],
-            unbounded,
+            { concurrency: "unbounded" },
           ),
         );
         expect(result[0].name).toBe("Bob");
@@ -189,7 +189,9 @@ export const resolver = (h: Harness) => {
         });
         const { ada, bob, dee } = people;
         const { result, selects } = yield* countingSelects(
-          Effect.all([ada.id, bob.id, dee.id].map(postsByAuthor.execute), unbounded),
+          Effect.all([ada.id, bob.id, dee.id].map(postsByAuthor.execute), {
+            concurrency: "unbounded",
+          }),
         );
         expect(result.map((posts) => posts.map((p) => p.title))).toEqual([
           ["SQL", "Drizzle", "Effect"],
@@ -205,7 +207,7 @@ export const resolver = (h: Harness) => {
         const reviewedBy = Resolver.grouped(db, defs.posts, defs.posts.reviewerId);
         const [byBob, byCy] = yield* Effect.all(
           [reviewedBy.execute(bob.id), reviewedBy.execute(cy.id)],
-          unbounded,
+          { concurrency: "unbounded" },
         );
         expect(byBob.map((p) => p.title)).toEqual(["Drizzle"]);
         expect(byCy).toEqual([]);
@@ -226,10 +228,9 @@ export const resolver = (h: Harness) => {
                 .returning({ id: defs.users.id });
               assert.isDefined(eve);
               eveId = eve.id;
-              const found = yield* Effect.all(
-                [userById.execute(eveId), userById.execute(1)],
-                unbounded,
-              );
+              const found = yield* Effect.all([userById.execute(eveId), userById.execute(1)], {
+                concurrency: "unbounded",
+              });
               seen = found.map((u) => u.name);
               return yield* Effect.fail("rollback" as const);
             }),
@@ -281,7 +282,7 @@ export const resolver = (h: Harness) => {
       // Batched together, but a primary read is not answered from the replica.
       const [fromReplica, fromPrimary] = yield* Effect.all(
         [userById.executeOption(1), Client.primary(userById.executeOption(1))],
-        unbounded,
+        { concurrency: "unbounded" },
       );
       expect(Option.isNone(fromReplica)).toBe(true);
       expect(Option.map(fromPrimary, (u) => u.name)).toEqual(Option.some("Ada"));

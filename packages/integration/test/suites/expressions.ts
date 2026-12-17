@@ -225,7 +225,7 @@ export const expressions = (h: Harness) => {
           .from(s.posts)
           .one();
         expect(result.sum).toEqual(Option.some(6));
-        expect(Option.getOrThrow(result.avg)).toBeCloseTo(2, 5);
+        expect(yield* Effect.fromOption(result.avg)).toBeCloseTo(2, 5);
       }),
     );
 

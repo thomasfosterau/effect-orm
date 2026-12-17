@@ -179,11 +179,11 @@ describe("Connection.config", () => {
         client: { applicationName: "api" },
       });
       expect(config.replicas).toHaveLength(2);
-      yield* Effect.gen(function* () {
-        for (const layer of [config.primary, ...(config.replicas ?? [])]) {
-          yield* Effect.scoped(Layer.build(layer));
-        }
-      }).pipe(
+      yield* Effect.forEach(
+        [config.primary, ...(config.replicas ?? [])],
+        (layer) => Effect.scoped(Layer.build(layer)),
+        { concurrency: 1, discard: true },
+      ).pipe(
         Effect.provideService(Connector.Connector, (credentials, options) => {
           seen.push(Connector.pgConfig(credentials, options));
           return Effect.succeed(client);
