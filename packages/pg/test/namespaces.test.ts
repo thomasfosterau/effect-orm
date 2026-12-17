@@ -213,7 +213,9 @@ describe("Postgres schemas", () => {
 
   it("keeps namespaces through the stored snapshot", () => {
     const snapshot = Snapshot.fromDatabase(app, Migrator.renderer.dialect);
-    const stored = Schema.decodeUnknownSync(Snapshot.SnapshotFromJson)(JSON.stringify(snapshot));
+    const stored = Schema.decodeUnknownSync(Snapshot.SnapshotFromJson)(
+      Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))(snapshot),
+    );
     expect(stored).toEqual(snapshot);
     expect(stored.objects.find((o) => o.kind === "table" && o.name === "nodes")?.namespace).toBe(
       "core",

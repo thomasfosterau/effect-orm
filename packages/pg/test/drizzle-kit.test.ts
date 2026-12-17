@@ -76,7 +76,7 @@ const index = (tableName: string, name: string, columns: Array<string>, extra = 
   ...extra,
 });
 const key = (entityType: string, ...identity: Array<string>) =>
-  `${entityType}\0${JSON.stringify(["public", ...identity])}`;
+  `${entityType}\0${Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))(["public", ...identity])}`;
 
 const identity = { name: "users_id_seq", type: "byDefault" };
 

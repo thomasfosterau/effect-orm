@@ -322,7 +322,7 @@ export const postgresFunctions = (h: Harness) => {
           yield* failure(db.update(posts).set({ title: "Final" }).where(eq(posts.id, 1))),
         );
         expect(err.message).toBe("post 1 is locked");
-        expect(err.code).toBe("P0001");
+        expect(err.code).toEqual(Option.some("P0001"));
       }));
 
     test("functions are called with named, typed arguments", (db) =>
@@ -340,7 +340,7 @@ export const postgresFunctions = (h: Harness) => {
         expect(none.n).toBe(0);
         expect(yield* db.select({ q: stock.quantity }).from(stock).one()).toEqual({ q: 0 });
         const err = pgError(yield* failure(db.select({ n: reserve({ item: 8 }) }).from(stock)));
-        expect(err).toEqual({ message: "no stock for item 8", code: "P0002" });
+        expect(err).toEqual({ message: "no stock for item 8", code: Option.some("P0002") });
 
         yield* db.insert(posts).values({ id: 1, title: "A B" });
         const found = yield* db

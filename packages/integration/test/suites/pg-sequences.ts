@@ -2,6 +2,7 @@
  * Postgres sequences and identity columns: declared, migrated in place, and
  * read and moved with `nextval` / `currval` / `setval` / `lastval`.
  */
+import * as Option from "effect/Option";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import { describe, expect, expectTypeOf } from "vite-plus/test";
@@ -37,7 +38,7 @@ export const postgresSequences = (h: Harness) => {
         // GENERATED ALWAYS refuses a value.
         const err = yield* failure(rawQuery(`INSERT INTO "orders" ("id", "item") VALUES (1, 'c')`));
         // generated_always
-        expect(rootCause(err).code).toBe("428C9");
+        expect(rootCause(err).code).toEqual(Option.some("428C9"));
       }),
     );
 

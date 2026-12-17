@@ -36,6 +36,9 @@ export interface Fake {
   override?: (call: Call) => readonly [number, unknown] | undefined;
 }
 
+/** Request and response bodies, as JSON text. */
+const Json = Schema.fromJsonString(Schema.Unknown);
+
 /** The body of a branch-create request. */
 const BranchBody = Schema.Struct({ name: Schema.String });
 
@@ -127,7 +130,9 @@ export const make = (options: FakeOptions = {}) => {
     Effect.gen(function* () {
       const body =
         request.body._tag === "Uint8Array"
-          ? JSON.parse(new TextDecoder().decode(request.body.body))
+          ? yield* Schema.decodeEffect(Json)(new TextDecoder().decode(request.body.body)).pipe(
+              Effect.orDie,
+            )
           : undefined;
       const call: Call = {
         method: request.method,
@@ -140,10 +145,13 @@ export const make = (options: FakeOptions = {}) => {
       const [status, json] = yield* handle(call);
       return HttpClientResponse.fromWeb(
         request,
-        new Response(json === undefined ? null : JSON.stringify(json), {
-          status,
-          headers: { "content-type": "application/json" },
-        }),
+        new Response(
+          json === undefined ? null : yield* Schema.encodeEffect(Json)(json).pipe(Effect.orDie),
+          {
+            status,
+            headers: { "content-type": "application/json" },
+          },
+        ),
       );
     }),
   );

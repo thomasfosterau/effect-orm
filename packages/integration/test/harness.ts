@@ -14,6 +14,7 @@
  *              test (`search_path`), dropped afterwards. Skipped when
  *              `POSTGRES_URL` is not set.
  */
+import * as Formatter from "effect/Formatter";
 import { PgClient } from "@effect/sql-pg";
 import { PgliteClient } from "@effect/sql-pglite";
 import { PGlite } from "@electric-sql/pglite";
@@ -249,7 +250,7 @@ export const setup = <D extends Database.AnyDatabase>(h: Harness, database: D) =
 /** The failure of an effect, as a value (fails the test if it succeeds). */
 export const failure = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(
-    Effect.flatMap((a) => Effect.die(new Error(`Expected a failure, got ${JSON.stringify(a)}`))),
+    Effect.flatMap((a) => Effect.die(new Error(`Expected a failure, got ${Formatter.format(a)}`))),
     Effect.flip,
   );
 
@@ -319,10 +320,12 @@ export const test = <A, E>(
 /** The innermost error a driver wrapped, read for its `message` and SQLSTATE `code`. */
 export const rootCause = (
   err: unknown,
-): { readonly message: string; readonly code: string | undefined } =>
+): { readonly message: string; readonly code: Option.Option<string> } =>
   P.hasProperty(err, "cause") && P.isObject(err.cause)
     ? rootCause(err.cause)
     : {
         message: P.hasProperty(err, "message") ? String(err.message) : String(err),
-        code: P.hasProperty(err, "code") && P.isString(err.code) ? err.code : undefined,
+        code: P.hasProperty(err, "code")
+          ? Option.liftPredicate(err.code, P.isString)
+          : Option.none(),
       };

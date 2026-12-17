@@ -1,3 +1,4 @@
+import * as Schema from "effect/Schema";
 import { plain } from "./plain.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { PgliteClient } from "@effect/sql-pglite";
@@ -299,7 +300,10 @@ const writeDrizzleKitFolder = (out: string) =>
       Effect.gen(function* () {
         yield* fs.makeDirectory(`${out}/${dir}`, { recursive: true });
         yield* fs.writeFileString(`${out}/${dir}/migration.sql`, sql);
-        yield* fs.writeFileString(`${out}/${dir}/snapshot.json`, JSON.stringify(snapshot));
+        yield* fs.writeFileString(
+          `${out}/${dir}/snapshot.json`,
+          Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))(snapshot),
+        );
       });
     yield* write(
       "20260101000000_init",

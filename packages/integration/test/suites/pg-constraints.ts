@@ -2,13 +2,14 @@
  * Postgres constraint options: exclusion constraints, DEFERRABLE, and NOT
  * VALID constraints the migrator validates later.
  */
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";
 import { Constraint, Database, eq, gte, Table } from "@thomasfosterau/effect-orm";
 import { Column, Range } from "@thomasfosterau/effect-orm-pg";
 import { failure, type Harness, rawQuery, rootCause, setup, test } from "../harness.ts";
 
-const sqlState = (err: unknown): string | undefined => rootCause(err).code;
+const sqlState = (err: unknown): Option.Option<string> => rootCause(err).code;
 
 const prices = (check?: "not valid" | "valid") =>
   Table.make("prices", { id: Column.integer().primaryKey(), amount: Column.integer() }, (t) =>
@@ -59,7 +60,7 @@ export const postgresConstraints = (h: Harness) => {
           { id: 3, during: Range.make(2, 4), cancelled: true },
         ]);
         const err = yield* failure(db.insert(slots).values({ id: 4, during: Range.make(3, 6) }));
-        expect(sqlState(err)).toBe("23P01");
+        expect(sqlState(err)).toEqual(Option.some("23P01"));
       }),
     );
 
@@ -83,7 +84,7 @@ export const postgresConstraints = (h: Harness) => {
         const err = yield* failure(
           db.transaction(db.insert(children).values({ id: 3, parentId: 99, pos: 9 })),
         );
-        expect(sqlState(err)).toBe("23503");
+        expect(sqlState(err)).toEqual(Option.some("23503"));
       }),
     );
 
@@ -102,7 +103,9 @@ export const postgresConstraints = (h: Harness) => {
           `ALTER TABLE "prices" ADD CONSTRAINT "prices_amount_check" CHECK ("amount" >= 0) NOT VALID`,
         ]);
         // New rows are checked; the old one is left alone.
-        expect(sqlState(yield* failure(db.insert(v1).values({ id: 3, amount: -2 })))).toBe("23514");
+        expect(sqlState(yield* failure(db.insert(v1).values({ id: 3, amount: -2 })))).toEqual(
+          Option.some("23514"),
+        );
         yield* rawQuery(`DELETE FROM prices WHERE amount < 0`);
         const plan2 = yield* h.migrator.apply(
           Database.make("pgprices", { prices: prices("valid") }),

@@ -1,3 +1,4 @@
+import * as Schema from "effect/Schema";
 import * as Arr from "effect/Array";
 import { plain } from "./plain.ts";
 import * as Effect from "effect/Effect";
@@ -117,7 +118,9 @@ describe("PlanetScale API", () => {
       const error = yield* Effect.flip(Api.getBranch("app", "dev")).pipe(
         Effect.provide(layer({ token: Redacted.make("very-secret") })),
       );
-      expect(JSON.stringify(error)).not.toContain("very-secret");
+      expect(Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))(error)).not.toContain(
+        "very-secret",
+      );
       expect(error.status).toBe(401);
     }),
   );

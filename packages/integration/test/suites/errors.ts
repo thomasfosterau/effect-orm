@@ -34,6 +34,12 @@ class EmailTaken extends Schema.TaggedError<EmailTaken>()("EmailTaken", {
 class NoSuchAuthor extends Schema.TaggedError<NoSuchAuthor>()("NoSuchAuthor", {}) {}
 
 /** Table-level constraints: a composite key, a named unique and a check. */
+/** Encode a value to a JSON string and decode it back, as it would cross an RPC boundary. */
+const roundTrip = <S extends Schema.Codec<unknown, unknown>>(schema: S, value: S["Type"]) => {
+  const wire = Schema.fromJsonString(Schema.toCodecJson(schema));
+  return Schema.encodeEffect(wire)(value).pipe(Effect.flatMap(Schema.decodeEffect(wire)));
+};
+
 const makeMemberships = (h: Harness) => {
   const c = h.columns;
   const memberships = Table.make(
@@ -247,10 +253,7 @@ export const errors = (h: Harness) => {
           db.insert(s.users).values({ name: "Ada", email: "a@x" }),
           "UniqueViolation",
         );
-        const codec = Schema.toCodecJson(DatabaseError.ConstraintViolation);
-        const back = Schema.decodeUnknownSync(codec)(
-          JSON.parse(JSON.stringify(Schema.encodeSync(codec)(err))),
-        );
+        const back = yield* roundTrip(DatabaseError.ConstraintViolation, err);
         expect(back).toBeInstanceOf(DatabaseError.UniqueViolation);
         expect(back.constraint).toEqual(Option.some("users_email_key"));
         expect(back.columns).toEqual(["email"]);
@@ -304,10 +307,7 @@ export const errors = (h: Harness) => {
           db.insert(s.users).values({ name: "Ada", email: "a@x", age: 1.5 }),
           "EncodeError",
         );
-        const json = Schema.encodeSync(Schema.toCodecJson(EncodeError))(err);
-        const back = Schema.decodeUnknownSync(Schema.toCodecJson(EncodeError))(
-          JSON.parse(JSON.stringify(json)),
-        );
+        const back = yield* roundTrip(EncodeError, err);
         expect(back).toBeInstanceOf(EncodeError);
         expect(back.sql).toBe(err.sql);
         expect(back.message).toBe(err.message);
@@ -319,10 +319,7 @@ export const errors = (h: Harness) => {
           db.select({ n: sql`${s.users.name}`.as(Schema.Finite) }).from(s.users),
           "DecodeError",
         );
-        const json = Schema.encodeSync(Schema.toCodecJson(DecodeError))(err);
-        const back = Schema.decodeUnknownSync(Schema.toCodecJson(DecodeError))(
-          JSON.parse(JSON.stringify(json)),
-        );
+        const back = yield* roundTrip(DecodeError, err);
         expect(back).toBeInstanceOf(DecodeError);
         expect(back.sql).toBe(err.sql);
         expect(back.message).toBe(err.message);

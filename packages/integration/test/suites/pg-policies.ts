@@ -2,6 +2,7 @@
  * Row-level security: policies with typed conditions, enforced for a role,
  * and changed in place by the migrator.
  */
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";
 import { asc, Database, eq, gt } from "@thomasfosterau/effect-orm";
@@ -68,7 +69,7 @@ export const postgresPolicies = (h: Harness) => {
           db.transaction(as("ann", db.insert(notes).values({ id: 4, owner: "bob", body: "x" }))),
         );
         // insufficient_privilege: new row violates row-level security policy
-        expect(rootCause(err).code).toBe("42501");
+        expect(rootCause(err).code).toEqual(Option.some("42501"));
         // Updates only reach visible rows of her own.
         yield* db.transaction(
           as("ann", db.update(notes).set({ body: "edited" }).where(gt(notes.id, 0))),

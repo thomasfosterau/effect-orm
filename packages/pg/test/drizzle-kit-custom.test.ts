@@ -1,3 +1,4 @@
+import * as Schema from "effect/Schema";
 import * as Arr from "effect/Array";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
@@ -170,7 +171,7 @@ describe("DrizzleKit custom migrations", () => {
               fs.makeDirectory(path.join(out, file.folder)),
               fs.writeFileString(
                 path.join(out, file.folder, "snapshot.json"),
-                JSON.stringify(file.snapshot),
+                Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))(file.snapshot),
               ),
               fs.writeFileString(path.join(out, file.folder, "migration.sql"), file.sql ?? ""),
             ],

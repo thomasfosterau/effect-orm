@@ -524,19 +524,19 @@ export const select = (h: Harness) => {
     );
 
     seeded("limit, offset, and offset without limit", (db, s) => {
-      const page = (limit: number | undefined, offset: number | undefined) => {
+      const page = (options: { readonly limit?: number; readonly offset?: number }) => {
         let q = db.select({ id: s.posts.id }).from(s.posts).orderBy(s.posts.id);
-        if (limit !== undefined) q = q.limit(limit);
-        if (offset !== undefined) q = q.offset(offset);
+        if (options.limit !== undefined) q = q.limit(options.limit);
+        if (options.offset !== undefined) q = q.offset(options.offset);
         return Effect.map(q, (rows) => rows.map((r) => r.id));
       };
       return Effect.gen(function* () {
-        expect(yield* page(2, undefined)).toEqual([1, 2]);
-        expect(yield* page(2, 2)).toEqual([3, 4]);
-        expect(yield* page(2, 4)).toEqual([5]);
-        expect(yield* page(2, 10)).toEqual([]);
-        expect(yield* page(undefined, 3)).toEqual([4, 5]);
-        expect(yield* page(0, undefined)).toEqual([]);
+        expect(yield* page({ limit: 2 })).toEqual([1, 2]);
+        expect(yield* page({ limit: 2, offset: 2 })).toEqual([3, 4]);
+        expect(yield* page({ limit: 2, offset: 4 })).toEqual([5]);
+        expect(yield* page({ limit: 2, offset: 10 })).toEqual([]);
+        expect(yield* page({ offset: 3 })).toEqual([4, 5]);
+        expect(yield* page({ limit: 0 })).toEqual([]);
       });
     });
 
