@@ -40,11 +40,11 @@ const app = Database.add(v1, { users: users2 }, (from, to) =>
   }),
 );
 
-class SplitError extends Data.TaggedError("SplitError")<{ readonly name: string }> {}
+class SplitError extends Data.TaggedError("SplitError")<{ readonly fullName: string }> {}
 
 const failing = Database.add(v1, { users: users2 }, (from) =>
   Effect.flatMap(from.select().from(users1), (rows) =>
-    Effect.fail(new SplitError({ name: rows[0]?.name ?? "" })),
+    Effect.fail(new SplitError({ fullName: rows[0]?.name ?? "" })),
   ),
 );
 
@@ -113,7 +113,7 @@ describe("Database.add: version steps", () => {
         const db1 = yield* Client.make(v1);
         yield* db1.insert(users1).values({ name: "Grace Hopper" });
         const error = yield* Effect.flip(Migrator.apply(failing, { allowDestructive: true }));
-        expect(error).toEqual(new SplitError({ name: "Grace Hopper" }));
+        expect(error).toEqual(new SplitError({ fullName: "Grace Hopper" }));
         expect(yield* columnsOf).toEqual(["id", "name not null"]);
         expect((yield* Migrator.plan(failing)).steps).toHaveLength(1);
       }),

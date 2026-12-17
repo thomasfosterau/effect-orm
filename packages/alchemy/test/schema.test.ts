@@ -98,16 +98,18 @@ const options = (
   dialect: Generate.Dialect,
   out: string,
   allowDestructive?: boolean,
-): Generate.GenerateOptions => ({
-  database: database.name,
-  dialect,
-  snapshot: Snapshot.fromDatabase(
-    database,
-    dialect === "postgres" ? Dialect.postgres : Dialect.sqlite,
-  ),
-  out,
-  ...(allowDestructive === undefined ? {} : { allowDestructive }),
-});
+): Generate.GenerateOptions => {
+  const generate: Generate.GenerateOptions = {
+    database: database.name,
+    dialect,
+    snapshot: Snapshot.fromDatabase(
+      database,
+      dialect === "postgres" ? Dialect.postgres : Dialect.sqlite,
+    ),
+    out,
+  };
+  return allowDestructive === undefined ? generate : { ...generate, allowDestructive };
+};
 
 const tempDir = Effect.flatMap(FileSystem.FileSystem, (fs) =>
   fs.makeTempDirectoryScoped({ prefix: "effect-orm-alchemy-" }),
@@ -641,13 +643,15 @@ describe("EffectOrm.Schema provider", () => {
         Effect.gen(function* () {
           yield* writeDrizzleKitFolder(out);
           const provider = yield* SchemaResource.Provider;
-          const props = (baseline?: boolean): SchemaProps => ({
-            database: "app",
-            dialect: "postgres",
-            snapshot: Snapshot.fromDatabase(pgV1, Dialect.postgres),
-            out,
-            ...(baseline === undefined ? {} : { baseline }),
-          });
+          const props = (baseline?: boolean): SchemaProps => {
+            const schema: SchemaProps = {
+              database: "app",
+              dialect: "postgres",
+              snapshot: Snapshot.fromDatabase(pgV1, Dialect.postgres),
+              out,
+            };
+            return baseline === undefined ? schema : { ...schema, baseline };
+          };
           const diff = (
             news: SchemaProps,
             output: Effect.Success<ReturnType<typeof provider.reconcile>>,

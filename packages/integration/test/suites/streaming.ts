@@ -21,13 +21,13 @@ const countingSelects = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
     const inner = yield* Effect.tracer;
     let selects = 0;
-    const tracer = Tracer.make({
-      ...(inner.context ? { context: inner.context.bind(inner) } : {}),
-      span(options) {
-        if (options.name.startsWith("SELECT")) selects++;
-        return inner.span(options);
-      },
-    });
+    const span: Tracer.Tracer["span"] = (options) => {
+      if (options.name.startsWith("SELECT")) selects++;
+      return inner.span(options);
+    };
+    const tracer = Tracer.make(
+      inner.context ? { span, context: inner.context.bind(inner) } : { span },
+    );
     const result = yield* Effect.withTracer(effect, tracer);
     return { result, selects };
   });

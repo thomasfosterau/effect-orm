@@ -146,10 +146,19 @@ let schemaCounter = 0;
  * test that opens several databases at once (replicas, per-database
  * clients) borrows one instance for each, so they stay separate.
  */
+/** A test database could not be set up. */
+export class SetupError extends Schema.TaggedError<SetupError>("integration/SetupError")(
+  "SetupError",
+  { message: Schema.String },
+) {}
+
 const idlePglite: Array<PGlite> = [];
 
 const borrowPglite = Effect.acquireRelease(
-  Effect.promise(async () => idlePglite.pop() ?? (await PGlite.create())),
+  Effect.tryPromise({
+    try: async () => idlePglite.pop() ?? (await PGlite.create()),
+    catch: (cause) => new SetupError({ message: `PGlite failed to start: ${String(cause)}` }),
+  }),
   (instance) => Effect.sync(() => idlePglite.push(instance)),
 );
 
@@ -164,23 +173,20 @@ export const pglite: Harness = {
     const schema = `t_${schemaCounter++}`;
     // A PGlite instance is one session: undo what the last test left behind
     // (an open transaction, SET ROLE, settings) before handing it on.
-    const reset = Effect.tryPromise(() =>
-      liveClient.exec(
+    const exec = (statements: string) =>
+      Effect.tryPromise({
+        try: () => liveClient.exec(statements),
+        catch: (cause) => new SetupError({ message: `${statements}: ${String(cause)}` }),
+      });
+    const reset = Effect.suspend(() =>
+      exec(
         `${liveClient.isInTransaction() ? "ROLLBACK; " : ""}RESET ALL; RESET ROLE; RESET SESSION AUTHORIZATION;`,
       ),
     );
     yield* reset;
     yield* Effect.acquireRelease(
-      Effect.tryPromise(() =>
-        liveClient.exec(`CREATE SCHEMA "${schema}"; SET search_path TO "${schema}", public;`),
-      ),
-      () =>
-        reset.pipe(
-          Effect.andThen(
-            Effect.tryPromise(() => liveClient.exec(`DROP SCHEMA "${schema}" CASCADE;`)),
-          ),
-          Effect.ignore,
-        ),
+      exec(`CREATE SCHEMA "${schema}"; SET search_path TO "${schema}", public;`),
+      () => reset.pipe(Effect.andThen(exec(`DROP SCHEMA "${schema}" CASCADE;`)), Effect.ignore),
     );
     return yield* PgliteClient.make({ liveClient });
   }).pipe(Effect.orDie),

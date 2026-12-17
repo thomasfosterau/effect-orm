@@ -43,7 +43,7 @@ const countingSelects = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 export const relations = (h: Harness) => {
   const c = h.columns;
   // Type errors (checked by `vp check`; never run).
-  const _typeErrors = (db: Db) => {
+  const typeErrors = (db: Db) => {
     // @ts-expect-error not a foreign key
     Relation.one(posts.title);
     // A user's posts read users: a query without them can't run.
@@ -588,6 +588,6 @@ export const relations = (h: Harness) => {
       }),
     );
 
-    void _typeErrors;
+    void typeErrors;
   });
 };

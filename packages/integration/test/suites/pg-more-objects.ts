@@ -33,11 +33,12 @@ export const postgresMoreObjects = (h: Harness) => {
   describe("more postgres objects", () => {
     test(h, "CREATE STATISTICS, with its target changed in place", () =>
       Effect.gen(function* () {
+        const columns = [addresses.city, addresses.zip];
+        const kinds = ["ndistinct", "dependencies"] as const;
         const stats = (target?: number) =>
-          Statistics.make("addresses_city_zip", addresses, [addresses.city, addresses.zip], {
-            kinds: ["ndistinct", "dependencies"],
-            ...(target === undefined ? {} : { target }),
-          });
+          target === undefined
+            ? Statistics.make("addresses_city_zip", addresses, columns, { kinds })
+            : Statistics.make("addresses_city_zip", addresses, columns, { kinds, target });
         const plan = yield* h.migrator.plan(
           Database.make("pgstats", { addresses, stats: stats() }),
         );
@@ -64,20 +65,19 @@ export const postgresMoreObjects = (h: Harness) => {
         const name = `pub_${suffix()}`;
         const filtered = (yield* serverVersion) >= 150000;
         const pub = (v: 1 | 2) =>
-          Publication.make(name, {
-            tables:
-              v === 1
-                ? [addresses]
-                : [
-                    filtered
-                      ? Publication.table(addresses, {
-                          columns: [addresses.id, addresses.total],
-                          where: (t) => gt(t.total, 0),
-                        })
-                      : addresses,
-                  ],
-            ...(v === 2 ? { publish: ["insert", "update"] as const } : {}),
-          });
+          v === 1
+            ? Publication.make(name, { tables: [addresses] })
+            : Publication.make(name, {
+                tables: [
+                  filtered
+                    ? Publication.table(addresses, {
+                        columns: [addresses.id, addresses.total],
+                        where: (t) => gt(t.total, 0),
+                      })
+                    : addresses,
+                ],
+                publish: ["insert", "update"],
+              });
         yield* setup(h, Database.make("pgpubs", { addresses, pub: pub(1) }));
         const plan = yield* h.migrator.apply(Database.make("pgpubs", { addresses, pub: pub(2) }));
         expect(plan.statements).toContain(

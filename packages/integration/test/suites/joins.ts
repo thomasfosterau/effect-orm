@@ -337,9 +337,9 @@ export const joins = (h: Harness) => {
           .where(eq(s.comments.body, "Nice"))
           .as("said");
         const n = db.select({ title: mine.title, body: said.body }).from(mine);
-        const natural_ = n.leftJoin(said, natural()).orderBy(asc(mine.title));
-        expect(natural_.toSQL().sql).toContain(`NATURAL LEFT JOIN (`);
-        const rows = yield* natural_;
+        const naturalJoin = n.leftJoin(said, natural()).orderBy(asc(mine.title));
+        expect(naturalJoin.toSQL().sql).toContain(`NATURAL LEFT JOIN (`);
+        const rows = yield* naturalJoin;
         expect(rows.find((r) => r.title === "Hello world")).toEqual({
           title: "Hello world",
           body: Option.some("Nice"),

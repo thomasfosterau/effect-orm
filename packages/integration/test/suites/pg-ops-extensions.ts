@@ -214,7 +214,7 @@ export const postgresOpsExtensions = (h: Harness) => {
         const slot = `effect_orm_${Date.now().toString(36)}`;
         const created = yield* Wal2json.createSlot(slot).pipe(
           Effect.as(true),
-          Effect.catch(() => Effect.succeed(false)),
+          Effect.orElseSucceed(() => false),
         );
         if (!created) {
           yield* Effect.logWarning("wal2json is not installed on this server; skipping");

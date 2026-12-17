@@ -46,7 +46,7 @@ const BranchBody = Schema.Struct({ name: Schema.String });
 export const RoleBody = Schema.Struct({
   name: Schema.optionalKey(Schema.String),
   inherited_roles: Schema.Array(Schema.String),
-  ttl: Schema.optionalKey(Schema.Number),
+  ttl: Schema.optionalKey(Schema.Finite),
 });
 
 const decode = <S extends Schema.Decoder<unknown>, B>(schema: S, body: B) =>

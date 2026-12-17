@@ -1,5 +1,4 @@
 import * as Arr from "effect/Array";
-import * as Option from "effect/Option";
 import { plain } from "./plain.ts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";

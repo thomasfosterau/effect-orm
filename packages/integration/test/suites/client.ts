@@ -18,7 +18,7 @@ import * as SqlError from "effect/sql/SqlError";
 import { describe, expect } from "vite-plus/test";
 import { Client, count, Database, eq, Table, View } from "@thomasfosterau/effect-orm";
 import type { BugId } from "../bugs.ts";
-import { type Harness, register } from "../harness.ts";
+import { ExpectationError, type Harness, register } from "../harness.ts";
 import { makeSchema } from "../schema.ts";
 
 export const client = (h: Harness) => {
@@ -559,13 +559,20 @@ export const client = (h: Harness) => {
         const body = yield* Effect.acquireUseRelease(
           Effect.sync(() => HttpRouter.toWebHandler(app, { disableLogger: true })),
           ({ handler }) =>
-            Effect.promise(async () => {
-              const response = await handler(
-                new Request("http://localhost/users", { method: "POST" }),
-              );
-              return response.json();
+            Effect.tryPromise({
+              try: async (): Promise<unknown> => {
+                const response = await handler(
+                  new Request("http://localhost/users", { method: "POST" }),
+                );
+                return response.json();
+              },
+              catch: (cause) => new ExpectationError({ message: String(cause) }),
             }),
-          ({ dispose }) => Effect.promise(dispose),
+          ({ dispose }) =>
+            Effect.tryPromise({
+              try: dispose,
+              catch: (cause) => new ExpectationError({ message: String(cause) }),
+            }).pipe(Effect.orDie),
         );
         expect(body).toEqual([{ name: "Ada" }]);
       }),

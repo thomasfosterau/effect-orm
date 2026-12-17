@@ -359,18 +359,29 @@ export const migrations = (h: Harness) => {
           id: c.integer().autoIncrement(),
           hi: c.real().default(Infinity),
           lo: c.real().default(-Infinity),
-          ...(h.dialect.name === "postgres" ? { nan: c.real().default(NaN) } : {}),
         });
         const lib = Database.make("lib", { limits });
         yield* m.apply(lib);
         const db = yield* Client.make(lib);
         const [row] = yield* db.insert(limits).values({}).returning();
-        expect(row).toMatchObject(
-          h.dialect.name === "postgres"
-            ? { hi: Infinity, lo: -Infinity, nan: NaN }
-            : { hi: Infinity, lo: -Infinity },
-        );
+        expect(row).toMatchObject({ hi: Infinity, lo: -Infinity });
       }));
+
+    // SQLite stores NaN as NULL.
+    if (h.dialect.name === "postgres") {
+      test("NaN number defaults", () =>
+        Effect.gen(function* () {
+          const nans = Table.make("nans", {
+            id: c.integer().autoIncrement(),
+            nan: c.real().default(NaN),
+          });
+          const lib = Database.make("lib", { nans });
+          yield* m.apply(lib);
+          const db = yield* Client.make(lib);
+          const [row] = yield* db.insert(nans).values({}).returning();
+          expect(row).toMatchObject({ nan: NaN });
+        }));
+    }
 
     test("adds a foreign key to an existing table", () =>
       Effect.gen(function* () {

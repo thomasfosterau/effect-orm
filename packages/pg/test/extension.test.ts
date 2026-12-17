@@ -26,7 +26,7 @@ const docs = Table.make("docs", {
   email: ci.type("citext", Schema.String),
 });
 
-const trgm = (options?: Extension.ExtensionOptions) =>
+const trgmDatabase = (options?: Extension.ExtensionOptions) =>
   Database.make("app", { trgm: Extension.make("pg_trgm", options) });
 
 describe("Postgres extensions", () => {
@@ -59,12 +59,12 @@ describe("Postgres extensions", () => {
         const sql = yield* SqlClient.SqlClient;
         yield* sql.unsafe(`CREATE SCHEMA "extensions"`);
 
-        yield* Migrator.apply(trgm());
-        const moved = yield* Migrator.apply(trgm({ schema: "extensions" }));
+        yield* Migrator.apply(trgmDatabase());
+        const moved = yield* Migrator.apply(trgmDatabase({ schema: "extensions" }));
         expect(moved.statements).toEqual([`ALTER EXTENSION "pg_trgm" SET SCHEMA "extensions"`]);
         expect(yield* installed).toEqual(["pg_trgm@extensions"]);
 
-        const refused = yield* Effect.flip(Migrator.apply(trgm()));
+        const refused = yield* Effect.flip(Migrator.apply(trgmDatabase()));
         expect(refused._tag).toBe("UnsupportedChangeError");
 
         const dropped = yield* Migrator.apply(

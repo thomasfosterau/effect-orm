@@ -14,6 +14,12 @@ import * as Effect from "effect/Effect";
 import * as R from "effect/Record";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
+import * as Schema from "effect/Schema";
+
+/** A test database could not be started or stopped. */
+class PgliteError extends Schema.TaggedError<PgliteError>("pg/test/PgliteError")("PgliteError", {
+  message: Schema.String,
+}) {}
 
 const templates = MutableHashMap.empty<string, Promise<PGlite>>();
 
@@ -30,7 +36,18 @@ const template = (extensions: Extensions) => {
 export const layer = (options: { readonly extensions?: Extensions } = {}) =>
   PgliteClient.layerFrom(
     Effect.acquireRelease(
-      Effect.promise(async () => (await template(options.extensions ?? {})).clone()),
-      (instance) => Effect.promise(() => instance.close()),
-    ).pipe(Effect.flatMap((liveClient) => PgliteClient.fromClient({ liveClient }))),
+      Effect.tryPromise({
+        try: async () => (await template(options.extensions ?? {})).clone(),
+        catch: (cause) => new PgliteError({ message: `PGlite failed to start: ${String(cause)}` }),
+      }),
+      (instance) =>
+        Effect.tryPromise({
+          try: () => instance.close(),
+          catch: (cause) =>
+            new PgliteError({ message: `PGlite failed to close: ${String(cause)}` }),
+        }).pipe(Effect.ignore),
+    ).pipe(
+      Effect.orDie,
+      Effect.flatMap((liveClient) => PgliteClient.fromClient({ liveClient })),
+    ),
   );
