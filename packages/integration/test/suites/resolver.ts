@@ -261,7 +261,7 @@ export const resolver = (h: Harness) => {
   });
 
   // Replica routing needs two databases, so these open their own.
-  const open = Effect.gen(function* () {
+  const open = Effect.fn("open")(function* () {
     const sql = yield* h.connect;
     yield* h.migrator.apply(s.app).pipe(Effect.provideService(SqlClient.SqlClient, sql));
     return sql;
@@ -270,8 +270,8 @@ export const resolver = (h: Harness) => {
   register(h, "resolver: reads go to the replica, except under Client.primary", () =>
     Effect.gen(function* () {
       // Two separate databases stand in for a primary and a lagging replica.
-      const primary = yield* open;
-      const replica = yield* open;
+      const primary = yield* open();
+      const replica = yield* open();
       const db = yield* Client.make(
         Client.connect(s.app, {
           primary: Effect.succeed(primary),

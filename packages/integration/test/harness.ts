@@ -290,7 +290,7 @@ export const rawQuery = <A extends object = Record<string, unknown>>(
  * Rows with every `Option` replaced by its value or `null`, at any depth, to
  * compare values that don't depend on how nulls are typed.
  */
-export const plain = (value: unknown): any => {
+export const plain = <A>(value: A): any => {
   if (Option.isOption(value)) return Option.isSome(value) ? plain(value.value) : null;
   if (Array.isArray(value)) return value.map(plain);
   if (P.isObject(value) && Object.getPrototypeOf(value) === Object.prototype)
@@ -327,8 +327,8 @@ export const test = <A, E>(
 ) => register(h, name, () => run(h, effect()), bugs);
 
 /** The innermost error a driver wrapped, read for its `message` and SQLSTATE `code`. */
-export const rootCause = (
-  err: unknown,
+export const rootCause = <E>(
+  err: E,
 ): { readonly message: string; readonly code: Option.Option<string> } =>
   P.hasProperty(err, "cause") && P.isObject(err.cause)
     ? rootCause(err.cause)

@@ -42,7 +42,7 @@ const books1 = Table.make("books", {
 });
 const v1 = Database.make("library", { books: books1, authors: authors1 });
 
-const seed = Effect.gen(function* () {
+const seed = Effect.fn("seed")(function* () {
   const db = yield* Client.make(v1);
   const [ada] = yield* db.insert(authors1).values({ name: "Ada" }).returning();
   assert.isDefined(ada);
@@ -71,7 +71,7 @@ describe("Migrator", () => {
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(v1);
-        yield* seed;
+        yield* seed();
         const v2 = Database.make("library", {
           authors: authors1,
           books: Table.make("books", {
@@ -101,7 +101,7 @@ describe("Migrator", () => {
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(v1);
-        yield* seed;
+        yield* seed();
         const authors2 = Table.make("authors", {
           id: Column.integer().autoIncrement(),
           name: Column.text().unique(), // changed
@@ -123,7 +123,7 @@ describe("Migrator", () => {
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(v1);
-        yield* seed;
+        yield* seed();
         const books2 = Table.make("books", {
           id: Column.integer().autoIncrement(),
           authorId: Column.integer()
@@ -170,7 +170,7 @@ describe("Migrator", () => {
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(v1);
-        yield* seed;
+        yield* seed();
         // A NOT NULL column with no default cannot be added to a table with rows.
         const v2 = Database.make("library", {
           authors: Table.make("authors", {

@@ -584,7 +584,7 @@ export const serviceTypes = () => {
   // @ts-expect-error a database the service does not declare
   ServiceDb.layer({ app: appPrimary, analytics: appPrimary, billing: appPrimary });
 
-  const serviceProgram = Effect.gen(function* () {
+  const serviceProgram = Effect.fn("serviceProgram")(function* () {
     const db = yield* ServiceDb;
     expectTypeOf(db.app.sql).toEqualTypeOf<SqlClient.SqlClient>();
     expectTypeOf(db.analytics.database).toEqualTypeOf<typeof serviceAnalytics>();
@@ -593,5 +593,5 @@ export const serviceTypes = () => {
     db.analytics.select().from(serviceSchema.users);
     return yield* db.select().from(serviceEvents);
   });
-  expectTypeOf<Requires<typeof serviceProgram>>().toEqualTypeOf<ServiceDb>();
+  expectTypeOf<Requires<ReturnType<typeof serviceProgram>>>().toEqualTypeOf<ServiceDb>();
 };

@@ -295,7 +295,7 @@ export const client = (h: Harness) => {
 
   describe("Client.Service", () => {
     class Db extends Client.Service<Db>()("test/Db", [s.app, analytics]) {}
-    const countUsers = Effect.gen(function* () {
+    const countUsers = Effect.fn("countUsers")(function* () {
       const db = yield* Db;
       return yield* db.select({ n: count() }).from(s.users).one();
     });
@@ -314,9 +314,9 @@ export const client = (h: Harness) => {
             }),
           )
           .pipe(Effect.ignore);
-        expect(yield* countUsers).toEqual({ n: 0 });
+        expect(yield* countUsers()).toEqual({ n: 0 });
         yield* sql.withTransaction(db.insert(s.users).values({ name: "Ada", email: "a@x" }));
-        expect(yield* countUsers).toEqual({ n: 1 });
+        expect(yield* countUsers()).toEqual({ n: 1 });
         // Another database's queries are not covered: they run on its own primary.
         yield* sql
           .withTransaction(
@@ -337,7 +337,7 @@ export const client = (h: Harness) => {
         yield* db.analytics.transaction(db.insert(events).values({ name: "signup" }));
         yield* db.app.insert(s.users).values({ name: "Ada", email: "a@x" });
         expect(yield* db.analytics.select({ n: count() }).from(events).one()).toEqual({ n: 1 });
-        expect(yield* countUsers).toEqual({ n: 1 });
+        expect(yield* countUsers()).toEqual({ n: 1 });
         expect(db.app.database).toBe(s.app);
         expect(db.app.dialect.name).toBe(h.dialect.name);
         expect(db.databases.analytics).toBe(db.analytics);
@@ -350,7 +350,7 @@ export const client = (h: Harness) => {
       Effect.gen(function* () {
         const replica = yield* open(s.app);
         yield* replica.unsafe(`INSERT INTO users (name, email) VALUES ('replica', 'r@x')`);
-        const names = Effect.gen(function* () {
+        const names = Effect.fn("names")(function* () {
           const db = yield* Db;
           yield* db.insert(s.users).values({ name: "Ada", email: "a@x" });
           return {
@@ -365,7 +365,7 @@ export const client = (h: Harness) => {
           },
           analytics: primaryOf(analytics),
         });
-        expect(yield* names.pipe(Effect.provide(live))).toEqual({
+        expect(yield* names().pipe(Effect.provide(live))).toEqual({
           replica: [{ name: "replica" }],
           primary: [{ name: "Ada" }],
         });
@@ -415,7 +415,7 @@ export const client = (h: Harness) => {
     const appWithView = Database.make("app", { ...s.app.tables, userNames });
 
     /** A primary and a replica that never catches up: what a read sees says where it ran. */
-    const replicated = Effect.gen(function* () {
+    const replicated = Effect.fn("replicated")(function* () {
       const primary = yield* open(appWithView);
       const replica = yield* open(appWithView);
       yield* replica.unsafe(`INSERT INTO users (name, email) VALUES ('replica', 'r@x')`);
@@ -432,7 +432,7 @@ export const client = (h: Harness) => {
     test(
       "inside a request, reads of a written table go to the primary; other tables stay on replicas",
       Effect.gen(function* () {
-        const db = yield* replicated;
+        const db = yield* replicated();
         const users = db.select({ name: s.users.name }).from(s.users);
         const posts = db.select({ title: s.posts.title }).from(s.posts);
         yield* Client.request(
@@ -459,7 +459,7 @@ export const client = (h: Harness) => {
     test(
       "a write counts once its transaction commits; a rolled-back write does not",
       Effect.gen(function* () {
-        const db = yield* replicated;
+        const db = yield* replicated();
         const users = db.select({ name: s.users.name }).from(s.users);
         const seen = yield* Client.request(
           Effect.gen(function* () {
@@ -486,7 +486,7 @@ export const client = (h: Harness) => {
     test(
       "outside a request, writes are not tracked",
       Effect.gen(function* () {
-        const db = yield* replicated;
+        const db = yield* replicated();
         yield* db.insert(s.users).values({ name: "Ada", email: "a@x" });
         expect(yield* db.select({ name: s.users.name }).from(s.users)).toEqual([
           { name: "replica" },
@@ -497,7 +497,7 @@ export const client = (h: Harness) => {
     test(
       "a write in a forked fiber counts for the request; nested requests join it",
       Effect.gen(function* () {
-        const db = yield* replicated;
+        const db = yield* replicated();
         const users = db.select({ name: s.users.name }).from(s.users);
         const seen = yield* Client.request(
           Effect.gen(function* () {
@@ -517,7 +517,7 @@ export const client = (h: Harness) => {
     test(
       ".primary() and Client.primary read from the primary",
       Effect.gen(function* () {
-        const db = yield* replicated;
+        const db = yield* replicated();
         const users = db.select({ name: s.users.name }).from(s.users);
         expect(yield* users).toEqual([{ name: "replica" }]);
         expect(yield* users.primary()).toEqual([]);

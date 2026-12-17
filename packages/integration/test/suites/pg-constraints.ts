@@ -9,7 +9,7 @@ import { Constraint, Database, eq, gte, Table } from "@thomasfosterau/effect-orm
 import { Column, Range } from "@thomasfosterau/effect-orm-pg";
 import { failure, type Harness, rawQuery, rootCause, setup, test } from "../harness.ts";
 
-const sqlState = (err: unknown): Option.Option<string> => rootCause(err).code;
+const sqlState = <E>(err: E): Option.Option<string> => rootCause(err).code;
 
 const prices = (check?: "not valid" | "valid") =>
   Table.make("prices", { id: Column.integer().primaryKey(), amount: Column.integer() }, (t) =>

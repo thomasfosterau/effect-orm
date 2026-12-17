@@ -152,7 +152,7 @@ const app = Database.make(
   totalEdits,
 );
 
-const setup = Effect.gen(function* () {
+const setup = Effect.fn("setup")(function* () {
   const s = yield* SqlClient.SqlClient;
   yield* s.unsafe("CREATE SEQUENCE post_log_seq");
   yield* Migrator.apply(app);
@@ -259,7 +259,7 @@ $fn$`);
   it.effect("runs on PGlite", () =>
     run(
       Effect.gen(function* () {
-        const db = yield* setup;
+        const db = yield* setup();
         yield* db.insert(posts).values({ id: 1, title: "Hello World" });
         yield* db.update(posts).set({ title: "Hello again" }).where(eq(posts.id, 1));
         expect(yield* db.select({ edits: posts.edits }).from(posts).one()).toEqual({ edits: 1 });

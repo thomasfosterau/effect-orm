@@ -77,7 +77,7 @@ export const migrations = (h: Harness) => {
   });
   const v1 = Database.make("lib", { authors: authors1, books: books1 });
 
-  const seedV1 = Effect.gen(function* () {
+  const seedV1 = Effect.fn("seedV1")(function* () {
     const db = yield* Client.make(v1);
     yield* db.insert(authors1).values([{ name: "Le Guin" }, { name: "Pratchett" }]);
     yield* db.insert(books1).values([
@@ -138,7 +138,7 @@ export const migrations = (h: Harness) => {
     test("adds a nullable column, keeping existing rows", () =>
       Effect.gen(function* () {
         yield* m.apply(v1);
-        yield* seedV1;
+        yield* seedV1();
         const books = Table.make("books", {
           id: c.integer().autoIncrement(),
           authorId: c
@@ -166,7 +166,7 @@ export const migrations = (h: Harness) => {
     test("adds a NOT NULL column with a default, filling existing rows", () =>
       Effect.gen(function* () {
         yield* m.apply(v1);
-        yield* seedV1;
+        yield* seedV1();
         const books = Table.make("books", {
           id: c.integer().autoIncrement(),
           authorId: c
@@ -191,7 +191,7 @@ export const migrations = (h: Harness) => {
     test("refuses to drop a column unless allowed, then drops it keeping the rest", () =>
       Effect.gen(function* () {
         yield* m.apply(v1);
-        yield* seedV1;
+        yield* seedV1();
         const books = Table.make("books", {
           id: c.integer().autoIncrement(),
           authorId: c
@@ -251,7 +251,7 @@ export const migrations = (h: Harness) => {
     test("changes a column's type, converting the data", () =>
       Effect.gen(function* () {
         yield* m.apply(v1);
-        yield* seedV1;
+        yield* seedV1();
         const books = Table.make("books", {
           id: c.integer().autoIncrement(),
           authorId: c
@@ -294,7 +294,7 @@ export const migrations = (h: Harness) => {
     test("a failing migration changes nothing: schema, data and state roll back", () =>
       Effect.gen(function* () {
         yield* m.apply(v1);
-        yield* seedV1; // Mort has no page count
+        yield* seedV1(); // Mort has no page count
         const books = Table.make("books", {
           id: c.integer().autoIncrement(),
           authorId: c
@@ -319,7 +319,7 @@ export const migrations = (h: Harness) => {
     test("adds a unique constraint, then enforces it", () =>
       Effect.gen(function* () {
         yield* m.apply(v1);
-        yield* seedV1;
+        yield* seedV1();
         const authors = Table.make("authors", {
           id: c.integer().autoIncrement(),
           name: c.text().unique(),
@@ -375,7 +375,7 @@ export const migrations = (h: Harness) => {
     test("adds a foreign key to an existing table", () =>
       Effect.gen(function* () {
         yield* m.apply(v1);
-        yield* seedV1;
+        yield* seedV1();
         const books = Table.make("books", {
           id: c.integer().autoIncrement(),
           authorId: c
@@ -474,7 +474,7 @@ export const migrations = (h: Harness) => {
         );
         // Declared before its tables.
         yield* m.apply(Database.make("lib", { titles: titles1, authors: authors1, books: books1 }));
-        yield* seedV1;
+        yield* seedV1();
         expect(yield* relations).toEqual(["authors", "book_titles", "books"]);
 
         // Change the type of a column the view reads.
@@ -526,7 +526,7 @@ export const migrations = (h: Harness) => {
       Effect.gen(function* () {
         const i1 = Index.make("books_idx", books1, [books1.title]);
         yield* m.apply(Database.make("lib", { authors: authors1, books: books1, i1 }));
-        yield* seedV1;
+        yield* seedV1();
         const i2 = Index.make("books_idx", books1, [books1.title], { unique: true });
         const plan = yield* m.apply(Database.make("lib", { authors: authors1, books: books1, i2 }));
         expect(plan.statements.join("\n")).toMatch(/CREATE UNIQUE INDEX "books_idx"/);
@@ -609,7 +609,7 @@ export const migrations = (h: Harness) => {
             yield* client.unsafe(`UPDATE books SET pages = 0 WHERE pages IS NULL`);
           });
         yield* m.apply(v1);
-        yield* seedV1;
+        yield* seedV1();
         // Pretend effect/sql's migrator already ran migration 1.
         yield* EffectMigrator.make({})({
           loader: EffectMigrator.fromRecord({ "1_first": migration("first") }),

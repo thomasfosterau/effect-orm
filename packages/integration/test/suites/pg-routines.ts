@@ -88,7 +88,7 @@ export const postgresRoutines = (h: Harness) => {
 
   // Both databases below declare these tables; a client over just them writes the rows.
   const seeded = Database.make("seed", { authors, posts });
-  const seed = Effect.gen(function* () {
+  const seed = Effect.fn("seed")(function* () {
     const db = yield* Client.make(seeded);
     yield* db.insert(authors).values([
       { id: 1, name: "Ada" },
@@ -110,7 +110,7 @@ export const postgresRoutines = (h: Harness) => {
         );
         expect(plan.statements.join("\n")).toContain(`RETURNS SETOF "posts" LANGUAGE plpgsql`);
         const db = yield* setup(h, app);
-        yield* seed;
+        yield* seed();
         const p = postsBy("p", { author: 1 });
         const rows = yield* db.select({ id: p.id, title: p.title }).from(p).orderBy(asc(p.id));
         expect(rows).toEqual([
@@ -147,7 +147,7 @@ export const postgresRoutines = (h: Harness) => {
           `CREATE OR REPLACE PROCEDURE "bump_views"("post" integer, "by" integer DEFAULT 1) LANGUAGE plpgsql`,
         );
         yield* setup(h, app);
-        yield* seed;
+        yield* seed();
         yield* Function.call(bump, { post: 2, by: 10 });
         yield* Function.call(bump, { post: 2 });
         const [row] = yield* rawQuery<{ views: number }>(`SELECT views FROM posts WHERE id = 2`);
@@ -222,7 +222,7 @@ export const postgresRoutines = (h: Harness) => {
           `CREATE CAST ("level" AS integer) WITH FUNCTION "level_rank"("level")`,
         );
         const db = yield* setup(h, extras);
-        yield* seed;
+        yield* seed();
         const [sum] = yield* db.select({ n: totalViews({ v: posts.views }) }).from(posts);
         expect(plain(sum?.n)).toBe(75n);
         const close = yield* db
