@@ -16,6 +16,7 @@ import type { Migration, Snapshot } from "@thomasfosterau/effect-orm";
 import { Compiler } from "@thomasfosterau/effect-orm/Dialect";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
 import { defined, definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
+import * as Arr from "effect/Array";
 
 /** What to collect: distinct counts, functional dependencies, most common values. */
 export type Kind = "ndistinct" | "dependencies" | "mcv";
@@ -48,7 +49,7 @@ export const make = <T extends Table.AnyTable>(
   on: ReadonlyArray<Expr<unknown, Table.Scope<T>>>,
   options: Options = {},
 ): Statistics<T> => {
-  if (on.length === 0) throw new Error(`Statistics ${name}: no keys`);
+  if (Arr.isReadonlyArrayEmpty(on)) throw new Error(`Statistics ${name}: no keys`);
   const m = Table.meta(table);
   return SchemaObject.make(
     defined<SchemaObject.Definition>({

@@ -42,6 +42,7 @@ import {
   type VersionAction,
   VersionTreeError,
 } from "./VersionTree.ts";
+import * as Arr from "effect/Array";
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -764,7 +765,7 @@ export const make = <S, T extends AnyTables, I>(config: {
       if (!isNodeId(id)) return yield* new NodeNotFound({ type: leaf, id });
       const bounded = Math.max(1, Math.min(Math.trunc(limit), MAX_HISTORY_LIMIT));
       const found = yield* entries(id, false, bounded);
-      if (found.length === 0) return yield* new NodeNotFound({ type: leaf, id });
+      if (Arr.isReadonlyArrayEmpty(found)) return yield* new NodeNotFound({ type: leaf, id });
       return found;
     });
 

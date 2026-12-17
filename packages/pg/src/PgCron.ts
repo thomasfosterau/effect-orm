@@ -37,6 +37,7 @@ import { type Expr, isExpr } from "@thomasfosterau/effect-orm/Expr";
 import * as Column from "./Column.ts";
 import * as Extension from "./Extension.ts";
 import * as PgTable from "./Table.ts";
+import * as P from "effect/Predicate";
 
 const pg = Dialect.postgres;
 const lit = (v: string) => pg.literal(v);
@@ -250,7 +251,7 @@ export const runs = (
       end_time: Date | string | null;
     }>`SELECT d.runid, d.status, d.return_message, d.start_time, d.end_time
       FROM cron.job_run_details d JOIN cron.job j ON j.jobid = d.jobid
-      WHERE j.jobname = ${typeof job === "string" ? job : job.name}
+      WHERE j.jobname = ${P.isString(job) ? job : job.name}
       ORDER BY d.runid DESC LIMIT ${options.limit ?? 20}`.pipe(
       Effect.map((rows) =>
         rows.map((r) => ({

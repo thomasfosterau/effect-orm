@@ -59,6 +59,7 @@ import {
   GroupingSetId,
   type MergeAction,
 } from "@thomasfosterau/effect-orm/Query";
+import * as Arr from "effect/Array";
 
 /** A result: Postgres only. `NoInfer`, as in core's functions. */
 type Result<T, L extends string> = NoInfer<Expr<T, L | PostgresOnly>>;
@@ -640,7 +641,7 @@ export const unnest = <
   options?: { readonly ordinality?: O },
 ): NoInfer<Derived<A, UnnestRow<C, O>, never, "postgres">> => {
   const keys = Object.keys(columns);
-  if (keys.length === 0) throw new Error(`unnest("${alias}") needs a column`);
+  if (Arr.isReadonlyArrayEmpty(keys)) throw new Error(`unnest("${alias}") needs a column`);
   const codec = (k: string): AnyCodec => {
     const col = columns[k]!;
     return col.config.notNull ? col.schema : nullable(col.schema);

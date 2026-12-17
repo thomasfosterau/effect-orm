@@ -25,6 +25,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import type * as Statement from "effect/sql/Statement";
 import * as Option from "effect/Option";
+import * as P from "effect/Predicate";
 
 /** A statement `explain` accepts. */
 export type Explainable<E = never> =
@@ -98,10 +99,8 @@ export interface Plan {
   readonly json: unknown;
 }
 
-const num = (v: unknown): Option.Option<number> =>
-  typeof v === "number" ? Option.some(v) : Option.none();
-const str = (v: unknown): Option.Option<string> =>
-  typeof v === "string" ? Option.some(v) : Option.none();
+const num = (v: unknown): Option.Option<number> => (P.isNumber(v) ? Option.some(v) : Option.none());
+const str = (v: unknown): Option.Option<string> => (P.isString(v) ? Option.some(v) : Option.none());
 
 const node = (raw: Record<string, unknown>): PlanNode => {
   const { Plans: children, ...rest } = raw;
@@ -133,7 +132,7 @@ const flatten = (n: PlanNode, acc: Array<PlanNode> = []): Array<PlanNode> => {
 
 /** A plan from `EXPLAIN (FORMAT JSON)`'s output. */
 export const fromJson = (json: unknown): Plan => {
-  const parsed: unknown = typeof json === "string" ? JSON.parse(json) : json;
+  const parsed: unknown = P.isString(json) ? JSON.parse(json) : json;
   const top = (Array.isArray(parsed) ? parsed[0] : parsed) as Record<string, unknown>;
   const root = node((top["Plan"] ?? {}) as Record<string, unknown>);
   const nodes = flatten(root);
@@ -146,7 +145,7 @@ export const fromJson = (json: unknown): Plan => {
     settings: (top["Settings"] ?? {}) as Record<string, string>,
     nodes,
     indexes,
-    uses: (index) => indexes.includes(typeof index === "string" ? index : index.name),
+    uses: (index) => indexes.includes(P.isString(index) ? index : index.name),
     json: parsed,
   };
 };
@@ -188,10 +187,13 @@ export const explain = <E = never>(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const head = `EXPLAIN (${optionsSql(options)}) `;
-    const fragment: Statement.Fragment | string =
-      typeof query === "string" ? query : "toFragment" in query ? yield* query.toFragment() : query;
+    const fragment: Statement.Fragment | string = P.isString(query)
+      ? query
+      : "toFragment" in query
+        ? yield* query.toFragment()
+        : query;
     const run = Effect.map(
-      typeof fragment === "string"
+      P.isString(fragment)
         ? sql.unsafe<{ "QUERY PLAN": unknown }>(head + fragment).withoutTransform
         : sql<{ "QUERY PLAN": unknown }>`${sql.literal(head)}${fragment}`.withoutTransform,
       (rows) => fromJson(rows[0]?.["QUERY PLAN"]),

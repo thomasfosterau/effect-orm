@@ -17,6 +17,7 @@ import {
   SqlBoolean,
   variant,
 } from "../Expr.ts";
+import * as P from "effect/Predicate";
 
 /** D1 (and Durable Object SQLite) bind at most 100 parameters per statement. */
 const maxParameters = 100;
@@ -26,9 +27,9 @@ const safe = (n: number | bigint) =>
 
 /** An encoded key as JSON and every driver represent it exactly: a string or a safe integer. */
 const portableValue = (v: unknown): Option.Option<string | number> =>
-  typeof v === "string"
+  P.isString(v)
     ? Option.some(v)
-    : (typeof v === "number" || typeof v === "bigint") && safe(v)
+    : (P.isNumber(v) || P.isBigInt(v)) && safe(v)
       ? Option.some(Number(v))
       : Option.none();
 

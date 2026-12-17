@@ -23,6 +23,7 @@ import * as Schema from "effect/Schema";
 import { type Database, Dialect, Snapshot } from "@thomasfosterau/effect-orm";
 import * as Api from "./Api.ts";
 import type { BranchRef } from "./Credentials.ts";
+import * as Arr from "effect/Array";
 
 // ---------------------------------------------------------------------------
 // Catalog
@@ -280,17 +281,17 @@ export class ExtensionNotOfferedError extends Data.TaggedError("ExtensionNotOffe
  */
 export const enable = (ref: BranchRef, names: ReadonlyArray<string>, options: EnableOptions = {}) =>
   Effect.gen(function* () {
-    if (names.length === 0 && options.parameters === undefined) return undefined;
+    if (Arr.isReadonlyArrayEmpty(names) && options.parameters === undefined) return undefined;
     const available = yield* list(ref);
     const byName = new Map(available.map((e) => [e.name, e]));
     const unknown = names.filter((n) => !byName.get(n)?.can_enable);
-    if (unknown.length > 0)
+    if (Arr.isReadonlyArrayNonEmpty(unknown))
       return yield* Effect.fail(new ExtensionNotOfferedError({ names: unknown }));
     const enabled = available
       .filter((e) => Option.getOrElse(e.enabled, () => false))
       .map((e) => e.name);
     const missing = names.filter((n) => !enabled.includes(n));
-    if (missing.length === 0 && options.parameters === undefined) return undefined;
+    if (Arr.isReadonlyArrayEmpty(missing) && options.parameters === undefined) return undefined;
     const api = yield* Api.Api;
     const p = branchPath(ref, "changes");
     const change = yield* decode(

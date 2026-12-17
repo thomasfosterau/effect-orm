@@ -8,6 +8,7 @@ import { describe, expect } from "vite-plus/test";
 import { Database, desc, eq, Table } from "@thomasfosterau/effect-orm";
 import { Column, Extensions, Pgvector, Search } from "@thomasfosterau/effect-orm-pg";
 import { type Harness, setup, test, plain } from "../harness.ts";
+import * as P from "effect/Predicate";
 
 export const postgresSearch = (h: Harness) => {
   const docs = Table.make("docs", {
@@ -47,9 +48,7 @@ export const postgresSearch = (h: Harness) => {
           "Cats and rats",
           "The fat cat sat on the mat",
         ]);
-        expect(rows.every((r) => typeof plain(r.rank) === "number" && plain(r.rank) > 0)).toBe(
-          true,
-        );
+        expect(rows.every((r) => P.isNumber(plain(r.rank)) && plain(r.rank) > 0)).toBe(true);
         const config = yield* db
           .select({ config: docs.config })
           .from(docs)

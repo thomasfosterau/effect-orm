@@ -27,6 +27,7 @@ import type { Expr, Predicate } from "./Expr.ts";
 import type * as Requirement from "./Requirement.ts";
 import * as SchemaObject from "./SchemaObject.ts";
 import * as Table from "./Table.ts";
+import * as Arr from "effect/Array";
 
 export const KeyTypeId: unique symbol = Symbol.for("effect-orm/IndexKey");
 
@@ -210,7 +211,7 @@ export const make = <
             ...(options?.where ? { where: c.node(options.where.node, false) } : {}),
             ...(options?.using !== undefined ? { using: options.using } : {}),
             ...(options?.with !== undefined ? { with: options.with } : {}),
-            ...(options?.include !== undefined && options.include.length > 0
+            ...(options?.include !== undefined && Arr.isReadonlyArrayNonEmpty(options.include)
               ? { include: options.include.map((e) => c.node(e.node, false)) }
               : {}),
             ...(options?.nullsNotDistinct ? { nullsNotDistinct: true } : {}),

@@ -103,6 +103,7 @@ import type * as Database from "./Database.ts";
 import type * as Json from "./Json.ts";
 import * as Table from "./Table.ts";
 import { definedKeys } from "./internal/defined.ts";
+import * as P from "effect/Predicate";
 
 type Simplify<A> = { [K in keyof A]: A[K] } & {};
 
@@ -604,8 +605,7 @@ export class ReturningQuery<Row, D extends string = never> extends Effectable.Cl
         plan.schema,
         this.access,
       ).pipe(classify(this.conn.dialect, [this.table])),
-      (rows) =>
-        invalidate(this.conn, typeof this.keys === "function" ? this.keys(rows) : this.keys),
+      (rows) => invalidate(this.conn, P.isFunction(this.keys) ? this.keys(rows) : this.keys),
     );
   }
   toSQL(dialect: Dialect = this.conn.dialect): SqlPreview {
@@ -815,7 +815,7 @@ const writeOf = (table: Table.AnyTable) => write(Table.meta(table).sqlName);
 /** A select's span target: its table or view, unless it joins or reads a derived table. */
 const selectTarget = (s: SelectState): Target => {
   const name = Table.meta(s.from).sqlName;
-  return s.joins.length === 0 && name !== ""
+  return Arr.isReadonlyArrayEmpty(s.joins) && name !== ""
     ? { operation: "SELECT", collection: name }
     : { operation: "SELECT" };
 };
@@ -827,7 +827,7 @@ const mutationTarget = (operation: Operation, table: Table.AnyTable): Target => 
 
 const effectiveSelection = (s: SelectState): Selection => {
   if (s.selection) return s.selection;
-  if (s.joins.length === 0) return Table.meta(s.from).columns;
+  if (Arr.isReadonlyArrayEmpty(s.joins)) return Table.meta(s.from).columns;
   const out: Selection = { [Table.meta(s.from).name]: s.from };
   for (const j of s.joins) out[Table.meta(j.table).name] = j.table;
   return out;
@@ -869,7 +869,7 @@ const renderWith = (c: Compiler, s: SelectState): string => {
     if ((cte?.recursive || cte?.writes) && !c.ctes.has(t) && !ctes.includes(t)) ctes.push(t);
   }
   const fresh = ctes.filter((t) => !c.ctes.has(t));
-  if (fresh.length === 0) return "";
+  if (Arr.isReadonlyArrayEmpty(fresh)) return "";
   const recursive = fresh.some((t) => Table.meta(t).cte?.recursive);
   const parts = fresh.map((t) => {
     const m = Table.meta(t);
@@ -903,7 +903,7 @@ const cteWrites = (s: SelectState): ReadonlyArray<string> => [
 
 /** How a select runs: on the primary when asked, when it locks, or when a CTE of it writes. */
 const selectAccess = (s: SelectState) =>
-  read(keysOf(s), s.primary || s.lock !== undefined || cteWrites(s).length > 0);
+  read(keysOf(s), s.primary || s.lock !== undefined || Arr.isReadonlyArrayNonEmpty(cteWrites(s)));
 
 const renderSelect = (c: Compiler, s: SelectState, plan: Plan): string => {
   let sql = `${renderWith(c, s)}SELECT ${renderDistinct(c, s.distinct)}${renderFields(c, plan, true)} FROM ${renderTable(c, s.from)}`;
@@ -958,7 +958,7 @@ const subqueryKeys = (node: Node, acc: Set<string> = new Set()): Set<string> => 
       for (const k of node.keys ?? node.sources) acc.add(k);
       break;
     case "Raw":
-      for (const p of node.parts) if (typeof p !== "string") subqueryKeys(p, acc);
+      for (const p of node.parts) if (!P.isString(p)) subqueryKeys(p, acc);
       break;
     case "Variant":
       for (const v of Object.values(node.variants)) subqueryKeys(v, acc);
@@ -1504,7 +1504,7 @@ export class SelectQuery<
   > {
     const q = this.limit(1);
     return Effect.flatMap(q.asEffect(), (rows) =>
-      rows.length > 0
+      Arr.isReadonlyArrayNonEmpty(rows)
         ? Effect.succeed(rows[0])
         : Effect.fail(new Cause.NoSuchElementError(`No row returned by: ${q.toSQL().sql}`)),
     ) as any;
@@ -1699,7 +1699,7 @@ const keysetKeys = (s: SelectState): ReadonlyArray<KeysetKey> | undefined => {
   const m = Table.meta(s.from);
   if (m.source) return undefined;
   const pk = Table.primaryKeyColumns(s.from);
-  if (pk.length === 0) return undefined;
+  if (Arr.isReadonlyArrayEmpty(pk)) return undefined;
   const columns = Object.values(m.columns);
   const columnOf = (node: Node) =>
     node._tag === "Column" && node.table === m.name
@@ -1951,7 +1951,7 @@ const combine = (left: Operand, op: SetOperator, right: AnySetOperand): Compound
     const s = left.state;
     // INTERSECT binds tighter than UNION and EXCEPT, and ORDER BY / LIMIT apply to the whole.
     const wrap =
-      s.orderBy.length > 0 ||
+      Arr.isReadonlyArrayNonEmpty(s.orderBy) ||
       s.limit !== undefined ||
       s.offset !== undefined ||
       (op.startsWith("INTERSECT") && s.parts.some((p) => !p.op.startsWith("INTERSECT")));
@@ -2066,12 +2066,12 @@ export const values = <const A extends string, const C extends Record<string, Va
   rows: ReadonlyArray<ValuesRow<C>>,
 ): Derived<A, ValuesRow<C>, never, DialectTypes.DialectsOf<C[keyof C]["schema"]>> => {
   const keys = Object.keys(columns);
-  if (keys.length === 0) throw new Error(`Query.values("${alias}") needs a column`);
+  if (Arr.isReadonlyArrayEmpty(keys)) throw new Error(`Query.values("${alias}") needs a column`);
   const codec = (k: string): AnyCodec => {
     const col = columns[k]!;
     return col.config.notNull ? col.schema : nullableCodec(col.schema);
   };
-  if (rows.length === 0) throw new Error(`Query.values("${alias}") needs a row`);
+  if (Arr.isReadonlyArrayEmpty(rows)) throw new Error(`Query.values("${alias}") needs a row`);
   const list = (cast: boolean): Node => {
     const parts: Array<Node | string> = ["VALUES "];
     rows.forEach((row, r) => {
@@ -2211,7 +2211,7 @@ export const recursive = <
   };
   const fields = { ...start.plan.fieldSchemas };
   const columns = (keys: ReadonlyArray<string>) => {
-    if (keys.length === 0)
+    if (Arr.isReadonlyArrayEmpty(keys))
       throw new Error(`Query.recursive("${name}"): SEARCH and CYCLE need columns`);
     return keys.flatMap((k, i) => {
       if (!(k in start.plan.fieldSchemas))
@@ -2285,7 +2285,7 @@ export class CompoundQuery<Row, Outer extends string, A extends string = AnyMark
 
   orderBy(...terms: ReadonlyArray<CompoundOrder<Row>>): CompoundQuery<Row, Outer, A> {
     const order = terms.map((t) =>
-      typeof t === "string"
+      P.isString(t)
         ? { key: t, direction: "ASC" as const }
         : { key: t[0], direction: t[1] === "desc" ? ("DESC" as const) : ("ASC" as const) },
     );
@@ -2366,7 +2366,7 @@ const setFunction =
     first: Q,
     ...rest: Rest & { readonly [K in keyof Rest]: SameShape<OperandRow<Q>, OperandRow<Rest[K]>> }
   ): CompoundQuery<OperandRow<Q>, OperandOuter<Q> | OperandOuter<Rest[number]>> => {
-    if (rest.length === 0) throw new Error(`${op} needs at least two queries`);
+    if (Arr.isReadonlyArrayEmpty(rest)) throw new Error(`${op} needs at least two queries`);
     let acc: any = first;
     for (const q of rest) acc = acc[op](q);
     return acc;
@@ -2526,8 +2526,8 @@ const insertInto = (c: Compiler, s: InsertState) =>
  */
 const insertSelection = (s: SelectState): Record<string, AnyExpr> => {
   const selection: Selection =
-    s.selection ?? (s.joins.length === 0 ? Table.meta(s.from).columns : {});
-  if (Object.keys(selection).length === 0 || !isFlatSelection(selection))
+    s.selection ?? (Arr.isReadonlyArrayEmpty(s.joins) ? Table.meta(s.from).columns : {});
+  if (Arr.isReadonlyArrayEmpty(Object.keys(selection)) || !isFlatSelection(selection))
     throw new Error("insert(...).select(query) needs a flat selection: select({ a: t.a, ... })");
   return Object.fromEntries(
     Object.entries(selection).map(([k, e]) => [k, { ...(e as AnyExpr), selectNode: undefined }]),
@@ -2550,7 +2550,7 @@ const renderInsertSelect = (c: Compiler, s: InsertState, select: SelectState): s
   // SQLite parses `SELECT ... FROM t ON CONFLICT` as a join unless the
   // SELECT has a WHERE: add `WHERE true`, as its docs advise.
   const where =
-    s.onConflict && c.dialect.name === "sqlite" && select.where.length === 0
+    s.onConflict && c.dialect.name === "sqlite" && Arr.isReadonlyArrayEmpty(select.where)
       ? [raw("true")]
       : select.where;
   const state: SelectState = { ...select, selection, where };
@@ -2579,7 +2579,8 @@ const renderSet = (
     const rhs = isExpr(value) ? value.node : bindTo(col, value);
     parts.push(`${c.quote(col.name)} = ${c.node(rhs, qualify)}`);
   }
-  if (parts.length === 0) throw new Error(`Empty SET for table ${Table.meta(table).sqlName}`);
+  if (Arr.isReadonlyArrayEmpty(parts))
+    throw new Error(`Empty SET for table ${Table.meta(table).sqlName}`);
   return parts.join(", ");
 };
 
@@ -2643,7 +2644,7 @@ const insertValues = (c: Compiler, s: InsertState): string => {
         })
         .join(", ")})`,
   );
-  return columns.length === 0
+  return Arr.isReadonlyArrayEmpty(columns)
     ? `${insertInto(c, s)} DEFAULT VALUES`
     : `${insertInto(c, s)} (${columns.map((col) => c.quote(col.name)).join(", ")}) VALUES ${values.join(", ")}`;
 };
@@ -2798,7 +2799,7 @@ const conflictTarget = (
     ? { target: [] }
     : Array.isArray(target)
       ? { target: target.map((t) => t.name) }
-      : "constraint" in target && typeof target.constraint === "string"
+      : "constraint" in target && P.isString(target.constraint)
         ? { target: [], constraint: target.constraint }
         : { target: [(target as Table.AnyColumn).name] };
 
@@ -3265,7 +3266,7 @@ const renderMergeInsert = (c: Compiler, table: Table.AnyTable, values: Record<st
     if (row[col.key] === undefined && col.config.defaultFn) row[col.key] = col.config.defaultFn();
   }
   const columns = Object.values(m.columns).filter((col) => row[col.key] !== undefined);
-  if (columns.length === 0) return "INSERT DEFAULT VALUES";
+  if (Arr.isReadonlyArrayEmpty(columns)) return "INSERT DEFAULT VALUES";
   const exprs = columns.map((col) => {
     const v = row[col.key];
     return c.node(isExpr(v) ? v.node : bindTo(col, v), true);

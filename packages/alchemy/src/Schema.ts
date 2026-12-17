@@ -10,6 +10,8 @@ import * as Data from "effect/Data";
 import * as Generate from "./Generate.ts";
 import type { Providers } from "./Providers.ts";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
+import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
 
 export type Dialect = Generate.Dialect;
 
@@ -40,7 +42,7 @@ export class DatabaseSourceError extends Data.TaggedError("DatabaseSourceError")
 }> {}
 
 const describeSource = (source: DatabaseSource) =>
-  typeof source === "function"
+  P.isFunction(source)
     ? "database thunk"
     : `${source.module}${source.export !== undefined ? `#${source.export}` : ""}`;
 
@@ -63,7 +65,7 @@ const pickExport = (
   if (databases.length === 1) return databases[0]![1] as Database.AnyDatabase;
   if (Database.isDatabase(module.default)) return module.default;
   return fail(
-    databases.length === 0
+    Arr.isReadonlyArrayEmpty(databases)
       ? `${source.module} exports no Database`
       : `${source.module} exports ${databases.length} databases (${databases.map(([n]) => n).join(", ")}): name one with \`export\``,
   );
@@ -78,7 +80,7 @@ export const loadDatabase = (
 ): Effect.Effect<Database.AnyDatabase, DatabaseSourceError> =>
   Effect.tryPromise({
     try: async () => {
-      if (typeof source === "function") {
+      if (P.isFunction(source)) {
         const database = await source();
         if (!Database.isDatabase(database)) {
           throw new DatabaseSourceError({
@@ -245,7 +247,7 @@ export const Schema = (id: string, options: SchemaOptions) =>
 export const schemaProps = (options: SchemaOptions) => {
   const dialect = options.dialect ?? "postgres";
   const declare = (database: Database.AnyDatabase) => {
-    if (database.steps.length > 0) {
+    if (Arr.isReadonlyArrayNonEmpty(database.steps)) {
       throw new Generate.VersionStepsError({
         database: database.name,
         steps: database.steps.length,
@@ -326,7 +328,8 @@ export const SchemaProvider = () =>
           // resources reading `schema.out` don't see an unresolved output
           // during plan and update for nothing.
           const next = yield* provide(Generate.pending(options(news)));
-          return next.changes.length > 0 || output.out !== relativeOut(resolveOut(news))
+          return Arr.isReadonlyArrayNonEmpty(next.changes) ||
+            output.out !== relativeOut(resolveOut(news))
             ? { action: "update" }
             : undefined;
         }),
@@ -355,8 +358,12 @@ export const SchemaProvider = () =>
               const c = baselined.comparison!;
               yield* session.note(
                 `Wrote baseline ${baselined.written} for ${news.database}, taking over from drizzle-kit` +
-                  (c.differences.length > 0 ? ` despite ${c.differences.length} differences` : "") +
-                  (c.unchecked.length > 0 ? ` (${c.unchecked.length} things left unchecked)` : ""),
+                  (Arr.isReadonlyArrayNonEmpty(c.differences)
+                    ? ` despite ${c.differences.length} differences`
+                    : "") +
+                  (Arr.isReadonlyArrayNonEmpty(c.unchecked)
+                    ? ` (${c.unchecked.length} things left unchecked)`
+                    : ""),
               );
             }
           }

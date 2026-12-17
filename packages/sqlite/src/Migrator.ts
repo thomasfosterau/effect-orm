@@ -29,6 +29,7 @@ import { columnDefinition, createTable, isStrict, quote } from "./Ddl.ts";
 import * as Extension from "./Extension.ts";
 import type { TriggerDefinition } from "./Trigger.ts";
 import type { VirtualTableDefinition } from "./VirtualTable.ts";
+import * as Arr from "effect/Array";
 
 /**
  * `SqliteClient` of `@effect/sql-sqlite-node`, found by its key rather than
@@ -61,7 +62,7 @@ const alterTable = (
   );
   // SQLite cannot add or drop a constraint in place.
   const rebuild =
-    constraints.length > 0 ||
+    Arr.isReadonlyArrayNonEmpty(constraints) ||
     JSON.stringify(before.definition.options ?? {}) !==
       JSON.stringify(table.definition.options ?? {}) ||
     changes.some((c) => c._tag !== "AddColumn" || !canAddInPlace(c.column));
@@ -88,7 +89,7 @@ const alterTable = (
   return {
     statements: [
       createTable(table, temp),
-      ...(copied.length > 0
+      ...(Arr.isReadonlyArrayNonEmpty(copied)
         ? [`INSERT INTO ${quote(temp)} (${cols}) SELECT ${cols} FROM ${quote(table.name)}`]
         : []),
       `DROP TABLE ${quote(table.name)}`,
@@ -187,7 +188,7 @@ const migrator = Migration.make({
   check: (sql, database) =>
     Effect.gen(function* () {
       const violations = yield* sql.unsafe("PRAGMA foreign_key_check").withoutTransform;
-      if (violations.length > 0) {
+      if (Arr.isReadonlyArrayNonEmpty(violations)) {
         return yield* new Migration.ForeignKeyError({ database, violations });
       }
     }),

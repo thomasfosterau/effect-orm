@@ -24,6 +24,7 @@ import { BigIntFromInt, type Expr, orBigInt, SqlInt } from "./Expr.ts";
 import type { JsonCodec, JsonInfo } from "./Json.ts";
 import type * as Requirement from "./Requirement.ts";
 import { defined } from "./internal/defined.ts";
+import * as Arr from "effect/Array";
 
 /** A codec with no service requirements. */
 export type AnyCodec = Schema.Codec<any, any, never, never>;
@@ -241,7 +242,9 @@ export class ColumnBuilder<
     ];
     return this.with({
       defaultSql: sql,
-      ...(deps.length > 0 ? { dependsOn: [...this.config.dependsOn, ...deps] } : {}),
+      ...(Arr.isReadonlyArrayNonEmpty(deps)
+        ? { dependsOn: [...this.config.dependsOn, ...deps] }
+        : {}),
     });
   }
 
@@ -686,7 +689,8 @@ export const composeStorage = (storage: AnyCodec, field: AnyCodec): AnyCodec =>
 
 const literalKind = (ast: SchemaAST.AST): "string" | "number" | "boolean" | undefined => {
   const literals = ast._tag === "Literal" ? [ast] : ast._tag === "Union" ? ast.types : [];
-  if (literals.length === 0 || !literals.every((t) => t._tag === "Literal")) return undefined;
+  if (Arr.isReadonlyArrayEmpty(literals) || !literals.every((t) => t._tag === "Literal"))
+    return undefined;
   const kinds = new Set(literals.map((t) => typeof t.literal));
   if (kinds.size !== 1) return undefined;
   const [kind] = kinds;

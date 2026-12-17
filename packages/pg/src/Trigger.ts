@@ -22,6 +22,7 @@
 import { Dialect, type Expr, SchemaObject, Table } from "@thomasfosterau/effect-orm";
 import * as Function from "./Function.ts";
 import { defined } from "@thomasfosterau/effect-orm/internal/defined";
+import * as P from "effect/Predicate";
 
 type Event = Function.TriggerEvent;
 
@@ -93,7 +94,7 @@ const makeTrigger = (
     snapshot: (ctx) => {
       const m = Table.meta(options.table);
       const fn = SchemaObject.get(options.function);
-      const when = typeof options.when === "function" ? options.when(ctx.dialect) : options.when;
+      const when = P.isFunction(options.when) ? options.when(ctx.dialect) : options.when;
       return {
         dependsOn: [
           ctx.relationKey(Table.qualifiedName(options.table)),
@@ -188,11 +189,10 @@ export function make(
       timing: o.timing,
       events: o.events,
       forEach,
-      when:
-        typeof when === "function"
-          ? (dialect) =>
-              renderWhen(dialect, when(Function.triggerContext(o.table, o.events, forEach)).node)
-          : when,
+      when: P.isFunction(when)
+        ? (dialect) =>
+            renderWhen(dialect, when(Function.triggerContext(o.table, o.events, forEach)).node)
+        : when,
       function: fn,
     }),
   );

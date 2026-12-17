@@ -21,6 +21,7 @@ import {
   TIMEOUT,
   plain,
 } from "../harness.ts";
+import * as Arr from "effect/Array";
 
 export const postgresOnly = (h: Harness) => {
   const status = Type.enum("ticket_status", ["open", "in_progress", "closed"]);
@@ -277,7 +278,7 @@ END`,
               const plans = yield* Effect.all([Migrator.apply(app), Migrator.apply(app)], {
                 concurrency: 2,
               });
-              const applied = plans.filter((p) => p.statements.length > 0);
+              const applied = plans.filter((p) => Arr.isReadonlyArrayNonEmpty(p.statements));
               expect(applied).toHaveLength(1);
               expect(yield* Migrator.history(app)).toHaveLength(1);
             }),

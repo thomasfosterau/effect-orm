@@ -42,6 +42,7 @@ import { Dialect, Expr, Query, SchemaObject, Table } from "@thomasfosterau/effec
 import type { AnyCodec, ColumnBuilder } from "@thomasfosterau/effect-orm/Column";
 import { nullable, encoderFor } from "@thomasfosterau/effect-orm/Expr";
 import { defined, definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
+import * as P from "effect/Predicate";
 
 // ---------------------------------------------------------------------------
 // Definitions (what the migrator stores and renders)
@@ -785,7 +786,7 @@ export function trigger(
     | ((ctx: AnyTriggerContext) => Body<unknown>)
     | { readonly dependsOn?: ReadonlyArray<object>; readonly namespace?: string },
 ): PgFunction {
-  if (typeof declaration === "string") {
+  if (P.isString(declaration)) {
     const options = body as
       | { readonly dependsOn?: ReadonlyArray<object>; readonly namespace?: string }
       | undefined;

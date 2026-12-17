@@ -26,6 +26,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Statement from "effect/sql/Statement";
+import * as Arr from "effect/Array";
 
 export type Tags = Readonly<Record<string, string>>;
 
@@ -60,7 +61,7 @@ const validate = (tags: Tags): void => {
  */
 export const comment = (tags: Tags): string => {
   const keys = Object.keys(tags).sort();
-  if (keys.length === 0) return "";
+  if (Arr.isReadonlyArrayEmpty(keys)) return "";
   const pairs = keys.map((k) => `${encodeURIComponent(k)}='${encodeURIComponent(tags[k]!)}'`);
   return `/*${pairs.join(",")}*/`;
 };

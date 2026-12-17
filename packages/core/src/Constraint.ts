@@ -25,6 +25,7 @@
 import type { AnyCodec, ColumnRef, ReferentialAction } from "./Column.ts";
 import { Compiler, type Dialect, type PostgresOnly, type SqliteOnly } from "./Dialect.ts";
 import type { AnyExpr, Expr } from "./Expr.ts";
+import * as Arr from "effect/Array";
 
 export type { ReferentialAction } from "./Column.ts";
 
@@ -362,7 +363,7 @@ export const defaultName = (
     : `${table}_${columns.join("_")}_${type === "unique" ? "key" : "fkey"}`;
 
 const columnNames = (table: string, label: string, columns: ReadonlyArray<KeyColumn>) => {
-  if (columns.length === 0) throw new Error(`${label} on ${table} has no columns`);
+  if (Arr.isReadonlyArrayEmpty(columns)) throw new Error(`${label} on ${table} has no columns`);
   return columns.map((c) => {
     if (c.table !== table) {
       throw new Error(`${label} on ${table}: column ${c.table}.${c.name} is from another table`);

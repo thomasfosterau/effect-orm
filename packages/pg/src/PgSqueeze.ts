@@ -30,6 +30,8 @@ import {
   Table,
 } from "@thomasfosterau/effect-orm";
 import * as Extension from "./Extension.ts";
+import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
 
 const pg = Dialect.postgres;
 const lit = (v: string) => pg.literal(v);
@@ -116,7 +118,7 @@ export const schedule = <T extends Table.AnyTable>(
         dependsOn: [
           ctx.keyOf(table),
           ctx.keyOf(extension),
-          ...(index !== undefined && typeof index !== "string" ? [ctx.keyOf(index)] : []),
+          ...(index !== undefined && !P.isString(index) ? [ctx.keyOf(index)] : []),
         ],
         definition: {
           ...(m.namespace !== undefined ? { tabschema: m.namespace } : {}),
@@ -130,7 +132,7 @@ export const schedule = <T extends Table.AnyTable>(
           ...(options.maxRetry !== undefined ? { maxRetry: options.maxRetry } : {}),
           ...(options.skipAnalyze ? { skipAnalyze: true as const } : {}),
           ...(index !== undefined
-            ? { clusteringIndex: typeof index === "string" ? index : index.name }
+            ? { clusteringIndex: P.isString(index) ? index : index.name }
             : {}),
         } satisfies ScheduledDefinition,
       }),
@@ -143,7 +145,9 @@ const schemaSql = (d: ScheduledDefinition) =>
   d.tabschema === undefined ? "current_schema()" : lit(d.tabschema);
 
 const ints = (values: ReadonlyArray<number> | undefined) =>
-  values === undefined || values.length === 0 ? "NULL" : `'{${values.map(Number).join(",")}}'`;
+  values === undefined || Arr.isReadonlyArrayEmpty(values)
+    ? "NULL"
+    : `'{${values.map(Number).join(",")}}'`;
 
 const scheduleValue = (s: Schedule) =>
   `ROW(${ints(s.minutes)}, ${ints(s.hours)}, ${ints(s.daysOfMonth)}, ${ints(s.months)}, ${ints(s.daysOfWeek)})::squeeze.schedule`;
@@ -201,7 +205,7 @@ export const squeezeTable = (
     const index = options.clusteringIndex;
     return Effect.asVoid(
       sql`SELECT squeeze.squeeze_table(${m.namespace === undefined ? sql`current_schema()` : sql`${m.namespace}`}, ${m.sqlName}${
-        index === undefined ? sql`` : sql`, ${typeof index === "string" ? index : index.name}`
+        index === undefined ? sql`` : sql`, ${P.isString(index) ? index : index.name}`
       })`,
     );
   });

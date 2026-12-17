@@ -35,6 +35,8 @@ import * as Constraint from "./Constraint.ts";
 import type { Dialect } from "./Dialect.ts";
 import { definedKeys } from "./internal/defined.ts";
 import * as Table from "./Table.ts";
+import * as Arr from "effect/Array";
+import * as Str from "effect/String";
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -159,7 +161,7 @@ export const isConstraintViolation = (u: unknown): u is ConstraintViolation =>
   u instanceof CheckViolation ||
   u instanceof ExclusionViolation ||
   (Predicate.hasProperty(u, "_tag") &&
-    typeof u._tag === "string" &&
+    Predicate.isString(u._tag) &&
     violationTags.has(u._tag) &&
     Predicate.hasProperty(u, "cause") &&
     isSqlError(u.cause));
@@ -276,7 +278,7 @@ const knownConstraints = (table: Table.AnyTable, dialect: Dialect): ReadonlyArra
 const str = (u: unknown, key: string): string | undefined => {
   if (!Predicate.hasProperty(u, key)) return undefined;
   const v = u[key];
-  return typeof v === "string" && v.length > 0 ? v : undefined;
+  return Predicate.isString(v) && Str.isNonEmpty(v) ? v : undefined;
 };
 
 /** `Key (a, b)=(1, 2) already exists.` → `["a", "b"]`. Names are unquoted when quoted. */
@@ -337,8 +339,8 @@ const sqliteCode = (cause: unknown): number | undefined => {
   for (const key of ["errcode", "errno", "code", "extendedCode"]) {
     if (!Predicate.hasProperty(cause, key)) continue;
     const v = cause[key];
-    if (typeof v === "number") return v;
-    if (typeof v === "string" && v in sqliteCodes) return sqliteCodes[v];
+    if (Predicate.isNumber(v)) return v;
+    if (Predicate.isString(v) && v in sqliteCodes) return sqliteCodes[v];
   }
   return undefined;
 };
@@ -410,11 +412,11 @@ const resolve = (
   );
   const constraints = candidates.flatMap((t) => knownConstraints(t, dialect));
   if (parsed.constraint !== undefined) {
-    if (parsed.columns.length > 0) return parsed;
+    if (Arr.isReadonlyArrayNonEmpty(parsed.columns)) return parsed;
     const match = constraints.find((c) => c.name === parsed.constraint);
     return match ? { ...parsed, columns: match.columns } : parsed;
   }
-  if (parsed.kind !== "unique" || parsed.columns.length === 0) return parsed;
+  if (parsed.kind !== "unique" || Arr.isReadonlyArrayEmpty(parsed.columns)) return parsed;
   const match = constraints.find(
     (c) =>
       (parsed.primaryKey

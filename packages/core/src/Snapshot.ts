@@ -16,6 +16,8 @@ import * as SchemaObject from "./SchemaObject.ts";
 import * as Table from "./Table.ts";
 import { isView } from "./View.ts";
 import { encoderFor } from "./Expr.ts";
+import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
 
 export type ObjectSnapshot = SchemaObject.ObjectSnapshot;
 export type ConstraintSnapshot = Constraint.ConstraintSnapshot;
@@ -26,7 +28,7 @@ export type ConstraintSnapshot = Constraint.ConstraintSnapshot;
  * string otherwise; both render as the same SQL default.
  */
 const jsonSafe = (value: unknown): unknown =>
-  typeof value !== "bigint"
+  !P.isBigInt(value)
     ? value
     : Number.isSafeInteger(Number(value))
       ? Number(value)
@@ -126,9 +128,8 @@ const generatedSql = (
   generated: NonNullable<Table.AnyColumn["config"]["generated"]>,
   dialect: Dialect,
 ): string => {
-  const e =
-    typeof generated.expression === "function" ? generated.expression() : generated.expression;
-  return typeof e === "string" ? e : new Compiler(dialect, true).node(e.node, false);
+  const e = P.isFunction(generated.expression) ? generated.expression() : generated.expression;
+  return P.isString(e) ? e : new Compiler(dialect, true).node(e.node, false);
 };
 
 const columnSnapshot = (col: Table.AnyColumn, dialect: Dialect): ColumnSnapshot => {
@@ -189,7 +190,7 @@ export const primaryKeyOf = (
   const pk = table.definition.constraints?.find((c) => c.type === "primaryKey");
   if (pk) return { name: pk.name, columns: pk.columns };
   const columns = table.definition.columns.filter((c) => c.primaryKey).map((c) => c.name);
-  return columns.length > 0 ? { name: undefined, columns } : undefined;
+  return Arr.isReadonlyArrayNonEmpty(columns) ? { name: undefined, columns } : undefined;
 };
 
 /** Snapshot a declaration, rendering SQL (views, index expressions) for `dialect`. */
@@ -270,8 +271,8 @@ export const fromDatabase = (database: Database.AnyDatabase, dialect: Dialect): 
         dependsOn: [...deps],
         definition: {
           columns: cols.map((c) => columnSnapshot(c, dialect)),
-          ...(constraints.length > 0 ? { constraints } : {}),
-          ...(m.options !== undefined && Object.keys(m.options).length > 0
+          ...(Arr.isReadonlyArrayNonEmpty(constraints) ? { constraints } : {}),
+          ...(m.options !== undefined && Arr.isReadonlyArrayNonEmpty(Object.keys(m.options))
             ? { options: m.options }
             : {}),
         } satisfies TableDefinition,
@@ -474,8 +475,8 @@ export const diff = (from: Snapshot, to: Snapshot): ReadonlyArray<Change> => {
       const columns = diffColumns(old, object);
       const constraints = diffConstraints(old, object);
       if (
-        columns.length > 0 ||
-        constraints.length > 0 ||
+        Arr.isReadonlyArrayNonEmpty(columns) ||
+        Arr.isReadonlyArrayNonEmpty(constraints) ||
         !same(old.definition.options, object.definition.options) ||
         old.comment !== object.comment
       )

@@ -28,6 +28,7 @@ import * as Effect from "effect/Effect";
 import type { SqlError } from "effect/sql/SqlError";
 import type { Requirement } from "@thomasfosterau/effect-orm";
 import { Database, SchemaObject } from "@thomasfosterau/effect-orm";
+import * as P from "effect/Predicate";
 
 /** Where a loadable extension's shared library is, for `sqlite3_load_extension`. */
 export interface Load {
@@ -83,8 +84,8 @@ export const isExtension = (u: unknown): u is AnyExtension =>
   typeof u === "object" && u !== null && TypeId in u;
 
 const resolve = (load: ExtensionOptions["load"]): Load | undefined => {
-  const l = typeof load === "function" ? load() : load;
-  return typeof l === "string" ? { path: l } : l;
+  const l = P.isFunction(load) ? load() : load;
+  return P.isString(l) ? { path: l } : l;
 };
 
 /**

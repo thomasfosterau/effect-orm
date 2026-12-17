@@ -23,6 +23,8 @@ import type { Migration, Snapshot } from "@thomasfosterau/effect-orm";
 import { Compiler } from "@thomasfosterau/effect-orm/Dialect";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
 import { type OrNullable } from "@thomasfosterau/effect-orm/Expr";
+import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
 
 export type Action = "insert" | "update" | "delete" | "truncate";
 
@@ -46,10 +48,10 @@ export const table = <T extends Table.AnyTable>(
   table: t,
   sql: (c) => {
     const m = Table.meta(t);
-    const where = typeof options.where === "function" ? options.where(t) : options.where;
+    const where = P.isFunction(options.where) ? options.where(t) : options.where;
     const columns = options.columns as ReadonlyArray<{ readonly name: string }> | undefined;
     return `${Dialect.quoteQualified(Dialect.postgres, m.namespace, m.sqlName)}${
-      columns && columns.length > 0
+      columns && Arr.isReadonlyArrayNonEmpty(columns)
         ? ` (${columns.map((col) => Dialect.postgres.quote(col.name)).join(", ")})`
         : ""
     }${where ? ` WHERE (${c.node(where.node)})` : ""}`;
@@ -111,13 +113,13 @@ const withClause = (d: PublicationDefinition, reset: boolean): string => {
       : []),
     ...(d.viaRoot || reset ? [`publish_via_partition_root = ${d.viaRoot === true}`] : []),
   ];
-  return params.length > 0 ? ` WITH (${params.join(", ")})` : "";
+  return Arr.isReadonlyArrayNonEmpty(params) ? ` WITH (${params.join(", ")})` : "";
 };
 
 const target = (d: PublicationDefinition) =>
   d.tables === "ALL TABLES"
     ? "FOR ALL TABLES"
-    : d.tables.length > 0
+    : Arr.isReadonlyArrayNonEmpty(d.tables)
       ? `FOR TABLE ${d.tables.join(", ")}`
       : "";
 
@@ -136,7 +138,8 @@ export const kinds: Record<string, Migration.KindRenderer> = {
       // FOR ALL TABLES can't be changed in place, nor every table removed.
       if (a.tables === "ALL TABLES" || b.tables === "ALL TABLES") {
         if (a.tables !== b.tables) return undefined;
-      } else if (a.tables.length === 0 && b.tables.length > 0) return undefined;
+      } else if (Arr.isReadonlyArrayEmpty(a.tables) && Arr.isReadonlyArrayNonEmpty(b.tables))
+        return undefined;
       const out: Array<string> = [];
       if (JSON.stringify(a.tables) !== JSON.stringify(b.tables)) {
         out.push(

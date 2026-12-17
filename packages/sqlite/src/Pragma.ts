@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { Dialect, Table } from "@thomasfosterau/effect-orm";
+import * as P from "effect/Predicate";
 
 type Pragma<A> = Effect.Effect<A, SqlError, SqlClient.SqlClient>;
 
@@ -30,8 +31,7 @@ const value = (statement: string): Pragma<unknown> =>
     return first === undefined ? undefined : Object.values(first)[0];
   });
 
-const tableName = (t: Table.AnyTable | string) =>
-  typeof t === "string" ? q(t) : q(Table.meta(t).sqlName);
+const tableName = (t: Table.AnyTable | string) => (P.isString(t) ? q(t) : q(Table.meta(t).sqlName));
 
 /** `PRAGMA foreign_keys`: whether foreign keys are enforced on this connection. */
 export const foreignKeys: Pragma<boolean> = Effect.map(

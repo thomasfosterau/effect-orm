@@ -89,6 +89,7 @@ import {
   UpdateBuilder,
 } from "./Query.ts";
 import * as Table from "./Table.ts";
+import * as Arr from "effect/Array";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -344,7 +345,8 @@ const builders = (
     select: (selection?: Selection) => new SelectBuilder(route, selection, false, ctes),
     selectDistinct: (selection?: Selection) => new SelectBuilder(route, selection, true, ctes),
     selectDistinctOn: (on: ReadonlyArray<AnyExpr>, selection?: Selection) => {
-      if (on.length === 0) throw new Error("selectDistinctOn needs at least one expression");
+      if (Arr.isReadonlyArrayEmpty(on))
+        throw new Error("selectDistinctOn needs at least one expression");
       return new SelectBuilder(
         route,
         selection,
@@ -493,7 +495,7 @@ export const make = <const I extends ReadonlyArray<Input>>(
       const found = owners.get(name) ?? [];
       if (found.length !== 1) {
         throw new Error(
-          found.length === 0
+          Arr.isReadonlyArrayEmpty(found)
             ? `Table "${name}" is not part of any database of this client`
             : `Table "${name}" is declared in more than one database; use client.<database name>`,
         );
@@ -640,7 +642,8 @@ export const Service =
     id: Id,
     databases: Dbs,
   ): ServiceClass<Self, Id, Dbs[number]> => {
-    if (databases.length === 0) throw new Error(`Client.Service "${id}" declares no databases`);
+    if (Arr.isReadonlyArrayEmpty(databases))
+      throw new Error(`Client.Service "${id}" declares no databases`);
     const Tag = Context.Service<Self, Client<Dbs[number]>>()(id);
     const sqlOf = (layer: Layer.Layer<SqlClient.SqlClient, any, any>) =>
       Effect.map(Layer.build(layer), (context) => Context.get(context, SqlClient.SqlClient));

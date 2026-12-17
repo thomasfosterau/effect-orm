@@ -11,6 +11,8 @@
 import { Dialect, type Snapshot } from "@thomasfosterau/effect-orm";
 import * as MigrationFiles from "@thomasfosterau/effect-orm/MigrationFiles";
 import type { EnumDefinition } from "./Type.ts";
+import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
 
 /** One drizzle-kit entity: a table, column, index, constraint, enum, view... */
 export interface Row {
@@ -91,7 +93,7 @@ const isRecord = (u: unknown): u is Record<string, unknown> =>
  * version or dialect.
  */
 export const isSnapshot = (u: unknown): boolean =>
-  isRecord(u) && typeof u.id === "string" && typeof u.dialect === "string";
+  isRecord(u) && P.isString(u.id) && P.isString(u.dialect);
 
 const parse = ({ folder, snapshot: s }: SnapshotFile): Parsed => {
   if (!isRecord(s) || s.dialect !== "postgres") {
@@ -168,7 +170,8 @@ export const reconstruct = (files: ReadonlyArray<SnapshotFile>): State => {
     kept.push(file);
   }
   const snapshots = kept.map(parse);
-  if (snapshots.length === 0) return fail("There are no drizzle-kit snapshots to read");
+  if (Arr.isReadonlyArrayEmpty(snapshots))
+    return fail("There are no drizzle-kit snapshots to read");
   const byId = new Map(snapshots.map((s) => [s.id, s]));
   const lookup = (id: string, from: string) =>
     byId.get(id) ??
@@ -189,7 +192,7 @@ export const reconstruct = (files: ReadonlyArray<SnapshotFile>): State => {
   const historyOf = (ids: ReadonlyArray<string>, from: string, known = new Set<string>()) => {
     const found = new Set<string>();
     const stack = [...ids];
-    while (stack.length > 0) {
+    while (Arr.isReadonlyArrayNonEmpty(stack)) {
       const id = stack.pop()!;
       if (id === originId || found.has(id) || known.has(id)) continue;
       found.add(id);
@@ -221,7 +224,11 @@ export const reconstruct = (files: ReadonlyArray<SnapshotFile>): State => {
     }
     for (const d of step.deltas!) state.apply(d, `Migration ${step.folder}`);
   }
-  return { id: head.id, rows: state.list(), ...(custom.length > 0 ? { custom } : {}) };
+  return {
+    id: head.id,
+    rows: state.list(),
+    ...(Arr.isReadonlyArrayNonEmpty(custom) ? { custom } : {}),
+  };
 };
 
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -244,7 +251,7 @@ const stripComments = (sql: string) =>
 const isCustom = (file: SnapshotFile, previous: SnapshotFile | undefined) => {
   if (file.sql === undefined || stripComments(file.sql).trim() === "") return false;
   const s = file.snapshot;
-  if (isRecord(s) && Array.isArray(s.deltas)) return s.deltas.length === 0;
+  if (isRecord(s) && Array.isArray(s.deltas)) return Arr.isReadonlyArrayEmpty(s.deltas);
   return previous !== undefined && sameJson(contentOf(s), contentOf(previous.snapshot));
 };
 
@@ -442,7 +449,7 @@ const emptyFacts = (): Facts => ({
 
 /** A name as the comparison spells it: `name` in `public`, `schema.name` elsewhere. */
 const qualified = (schema: unknown, name: unknown): string =>
-  typeof schema !== "string" || schema === "" || schema === "public"
+  !P.isString(schema) || schema === "" || schema === "public"
     ? String(name)
     : `${schema}.${String(name)}`;
 
@@ -568,7 +575,8 @@ const declaredFacts = (snapshot: Snapshot.Snapshot, unchecked: Array<string>): F
             );
           }
         }
-        if (pk.length > 0) setConstraint(f, name, `primary key ${name}`, cols(pk));
+        if (Arr.isReadonlyArrayNonEmpty(pk))
+          setConstraint(f, name, `primary key ${name}`, cols(pk));
         for (const k of t.definition.constraints ?? []) {
           switch (k.type) {
             case "primaryKey":
@@ -679,7 +687,7 @@ const stateFacts = (state: State, unchecked: Array<string>): Facts => {
         : "byDefault";
     const generated = isRecord(c.generated) ? (c.generated as { type?: string }) : undefined;
     if (generated) f.generated.add(`${table}.${String(c.name)}`);
-    const def = typeof c.default === "string" && !generated ? c.default : undefined;
+    const def = P.isString(c.default) && !generated ? c.default : undefined;
     f.tables
       .get(table)
       ?.set(
@@ -709,8 +717,8 @@ const stateFacts = (state: State, unchecked: Array<string>): Facts => {
       foreignKeyFact(
         qualified(fk.schemaTo, fk.tableTo),
         fk.columnsTo as Array<string>,
-        typeof fk.onDelete === "string" ? fk.onDelete : undefined,
-        typeof fk.onUpdate === "string" ? fk.onUpdate : undefined,
+        P.isString(fk.onDelete) ? fk.onDelete : undefined,
+        P.isString(fk.onUpdate) ? fk.onUpdate : undefined,
       ),
     );
   }
@@ -741,15 +749,15 @@ const stateFacts = (state: State, unchecked: Array<string>): Facts => {
     if (columns.some((c) => c.opclass && !c.opclass.default && !c.opclass.name)) {
       unchecked.push(`index ${name}: operator classes`);
     }
-    const storage = typeof i.with === "string" ? i.with.replace(/\s/g, "").toLowerCase() : "";
+    const storage = P.isString(i.with) ? i.with.replace(/\s/g, "").toLowerCase() : "";
     f.indexes.set(
       name,
       indexFact(
         i.isUnique === true,
         tableOf(i),
-        typeof i.method === "string" ? i.method : "btree",
+        P.isString(i.method) ? i.method : "btree",
         keys,
-        typeof i.where === "string" ? i.where : undefined,
+        P.isString(i.where) ? i.where : undefined,
         storage.split(",").filter(Boolean).sort().join(","),
       ),
     );
@@ -851,14 +859,14 @@ export const compare = (declared: Snapshot.Snapshot, state: State): Comparison =
     }
   }
   const checks = [...d.checks].filter((name) => s.checks.has(name));
-  if (checks.length > 0)
+  if (Arr.isReadonlyArrayNonEmpty(checks))
     unchecked.push(`checks (${checks.join(", ")}): expressions are not compared`);
   const generated = [...d.generated].filter((name) => s.generated.has(name));
-  if (generated.length > 0)
+  if (Arr.isReadonlyArrayNonEmpty(generated))
     unchecked.push(`generated columns (${generated.join(", ")}): expressions are not compared`);
   if (d.views.size > 0)
     unchecked.push(`views (${[...d.views.keys()].join(", ")}): bodies are not compared`);
-  if (!state.custom || state.custom.length === 0) return { differences, unchecked };
+  if (!state.custom || Arr.isReadonlyArrayEmpty(state.custom)) return { differences, unchecked };
   // What a custom migration set up is in the database but in no snapshot:
   // a declaration that has it differs from the replayed state only there.
   const customOf = (subject: string) =>

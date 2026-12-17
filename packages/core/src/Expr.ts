@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Statement from "effect/sql/Statement";
 import type { Compiler, PostgresOnly } from "./Dialect.ts";
+import * as Arr from "effect/Array";
 
 export const ExprTypeId: unique symbol = Symbol.for("effect-orm/Expr");
 export type ExprTypeId = typeof ExprTypeId;
@@ -587,7 +588,7 @@ const membership = (op: "IN" | "NOT IN", empty: string): Membership =>
       singleColumn(values);
       return make(raw(left.node, ` ${op} `, parenthesized(values)), nullable(SqlBoolean));
     }
-    if (values.length === 0) return make(raw(empty), truthOf(left));
+    if (Arr.isReadonlyArrayEmpty(values)) return make(raw(empty), truthOf(left));
     const parts: Array<string | Node> = [left.node, ` ${op} (`];
     values.forEach((v, i) => {
       if (i > 0) parts.push(", ");
@@ -624,7 +625,8 @@ const junction =
   <Ps extends ReadonlyArray<Predicate<string>>>(
     ...predicates: Ps
   ): Expr<Truth<ExprType<Ps[number]>>, ExprTables<Ps[number]>> => {
-    if (predicates.length === 0) return make(raw(op === "AND" ? "1 = 1" : "1 = 0"), SqlBoolean);
+    if (Arr.isReadonlyArrayEmpty(predicates))
+      return make(raw(op === "AND" ? "1 = 1" : "1 = 0"), SqlBoolean);
     const parts: Array<string | Node> = ["("];
     predicates.forEach((p, i) => {
       if (i > 0) parts.push(` ${op} `);
@@ -1174,7 +1176,7 @@ export const windowFunction = <T, Tables extends string>(
 
 /** `call FILTER (WHERE a AND b ...)`, or `call` when there are no filters. */
 const filtered = (call: Node, filters: ReadonlyArray<Node>): Node =>
-  filters.length === 0
+  Arr.isReadonlyArrayEmpty(filters)
     ? call
     : raw(
         call,

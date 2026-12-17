@@ -34,6 +34,8 @@ import { type Compiled, type Dialect, splitSlots } from "./Dialect.ts";
 import * as Observability from "./Observability.ts";
 import type * as Table from "./Table.ts";
 import { definedKeys } from "./internal/defined.ts";
+import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
 
 export interface Connection {
   readonly primary: SqlClient.SqlClient;
@@ -177,7 +179,8 @@ const routesToPrimary = (conn: Connection, access: Access): Effect.Effect<boolea
       yield* recordWrite(conn, access.table);
       return true;
     }
-    if (conn.replicas.length === 0 || access.primary || (yield* ReadFromPrimary)) return true;
+    if (Arr.isReadonlyArrayEmpty(conn.replicas) || access.primary || (yield* ReadFromPrimary))
+      return true;
     // Inside a transaction, read what the transaction wrote.
     const tx = yield* Effect.serviceOption(conn.primary.transactionService);
     if (tx._tag === "Some") return true;
@@ -399,10 +402,7 @@ const failureOf = (exit: Exit.Exit<unknown, unknown>): string | undefined => {
   return Option.match(Cause.findErrorOption(exit.cause), {
     onNone: () => (Cause.hasInterrupts(exit.cause) ? "Interrupted" : "Defect"),
     onSome: (error) =>
-      typeof error === "object" &&
-      error !== null &&
-      "_tag" in error &&
-      typeof error._tag === "string"
+      typeof error === "object" && error !== null && "_tag" in error && P.isString(error._tag)
         ? error._tag
         : "Error",
   });
@@ -556,7 +556,7 @@ export const executeBatch = (
   steps: ReadonlyArray<BatchStep<unknown>>,
 ): Effect.Effect<ReadonlyArray<unknown>, WriteError> =>
   Effect.gen(function* () {
-    if (steps.length === 0) return [];
+    if (Arr.isReadonlyArrayEmpty(steps)) return [];
     for (const step of steps) {
       if (step.conn.primary !== conn.primary)
         return yield* Effect.die(
@@ -591,7 +591,7 @@ export const executeBatch = (
     for (const [i, step] of steps.entries()) {
       if (step.writes !== undefined) yield* recordWrite(conn, step.writes);
       if (!step.keys) continue;
-      yield* invalidate(conn, typeof step.keys === "function" ? step.keys(decoded[i]) : step.keys);
+      yield* invalidate(conn, P.isFunction(step.keys) ? step.keys(decoded[i]) : step.keys);
     }
     return decoded;
   }).pipe(

@@ -45,6 +45,7 @@ import type { TriggerDefinition } from "./Trigger.ts";
 import type { DomainDefinition, EnumDefinition, RangeDefinition } from "./Type.ts";
 import * as Sequence from "./Sequence.ts";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
+import * as Arr from "effect/Array";
 
 const pg = Dialect.postgres;
 const q = pg.quote;
@@ -99,7 +100,7 @@ const alterIdentity = (
   const out: Array<string> = [];
   if (a !== b) out.push(`${t} ALTER COLUMN ${c} SET GENERATED ${a ? "ALWAYS" : "BY DEFAULT"}`);
   const options = Sequence.optionClauses(next, prior);
-  if (options.length > 0) {
+  if (Arr.isReadonlyArrayNonEmpty(options)) {
     out.push(`${t} ALTER COLUMN ${c} ${options.map((o) => `SET ${o}`).join(" ")}`);
   }
   return out;
@@ -194,13 +195,17 @@ export const createTable = (table: Snapshot.TableSnapshot): string => {
     }
   }
   const inherits = o.inherits?.length ? ` INHERITS (${o.inherits.map(qualified).join(", ")})` : "";
-  const storage = o.storage && Object.keys(o.storage).length > 0;
+  const storage = o.storage && Arr.isReadonlyArrayNonEmpty(Object.keys(o.storage));
   const tail = `${partitionClause(table)}${storage ? ` WITH (${storageList(o.storage)})` : ""}${
     o.tablespace ? ` TABLESPACE ${q(o.tablespace)}` : ""
   }`;
   if (o.partitionOf) {
     const keyed = table.definition.columns.filter((c) => c.primaryKey || c.unique || c.references);
-    if (keyed.length > 0 || (table.definition.constraints ?? []).length > 0 || o.inherits?.length) {
+    if (
+      Arr.isReadonlyArrayNonEmpty(keyed) ||
+      Arr.isReadonlyArrayNonEmpty(table.definition.constraints ?? []) ||
+      o.inherits?.length
+    ) {
       return Migration.unsupported(
         `Table ${table.name}: a partition takes its keys and constraints from its parent; declare them there`,
       );
@@ -247,8 +252,8 @@ const alterOptions = (
   const sa = after.storage ?? {};
   const set = Object.fromEntries(Object.entries(sa).filter(([k, v]) => sb[k] !== v));
   const reset = Object.keys(sb).filter((k) => !(k in sa));
-  if (Object.keys(set).length > 0) out.push(`${t} SET (${storageList(set)})`);
-  if (reset.length > 0) out.push(`${t} RESET (${reset.join(", ")})`);
+  if (Arr.isReadonlyArrayNonEmpty(Object.keys(set))) out.push(`${t} SET (${storageList(set)})`);
+  if (Arr.isReadonlyArrayNonEmpty(reset)) out.push(`${t} RESET (${reset.join(", ")})`);
   if (before.tablespace !== after.tablespace) {
     out.push(`${t} SET TABLESPACE ${q(after.tablespace ?? "pg_default")}`);
   }

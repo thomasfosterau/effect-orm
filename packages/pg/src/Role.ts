@@ -41,6 +41,8 @@ import {
   Table,
 } from "@thomasfosterau/effect-orm";
 import type { PgSchema } from "./PgSchema.ts";
+import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
 
 /** Table privileges a grant can give. */
 export type Privilege =
@@ -98,10 +100,10 @@ const isRelations = (on: GrantTarget): on is ReadonlyArray<Table.AnyTable> => Ar
  * role and target; changing its privileges changes it in place.
  */
 export const grant = (role: Role, privileges: ReadonlyArray<Privilege>, on: GrantTarget): Grant => {
-  if (privileges.length === 0) throw new Error(`Grant to ${role.name}: no privileges`);
+  if (Arr.isReadonlyArrayEmpty(privileges)) throw new Error(`Grant to ${role.name}: no privileges`);
   const sorted = privilegeOrder.filter((p) => privileges.includes(p));
   const relations = isRelations(on) ? on : undefined;
-  if (relations !== undefined && relations.length === 0) {
+  if (relations !== undefined && Arr.isReadonlyArrayEmpty(relations)) {
     throw new Error(`Grant to ${role.name}: no tables`);
   }
   const schemaName =
@@ -212,4 +214,4 @@ export const kinds: Record<string, Migration.KindRenderer> = {
 
 /** `GRANT <roles> TO <member>`: make a login role a member of declared roles. */
 export const grantTo = (roles: ReadonlyArray<Role | string>, member: string): string =>
-  `GRANT ${roles.map((r) => q(typeof r === "string" ? r : r.name)).join(", ")} TO ${q(member)}`;
+  `GRANT ${roles.map((r) => q(P.isString(r) ? r : r.name)).join(", ")} TO ${q(member)}`;

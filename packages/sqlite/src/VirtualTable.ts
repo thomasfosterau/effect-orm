@@ -22,6 +22,7 @@
 import { Table, type Requirement, SchemaObject } from "@thomasfosterau/effect-orm";
 import type { AnyColumnBuilder } from "@thomasfosterau/effect-orm/Column";
 import type { AnyExtension } from "./Extension.ts";
+import * as P from "effect/Predicate";
 
 export const TypeId: unique symbol = Symbol.for("effect-orm/sqlite/VirtualTable");
 export type TypeId = typeof TypeId;
@@ -106,7 +107,7 @@ export const make = <
       dependsOn: [...new Set([options.extension, ...(options.dependsOn ?? [])].map(ctx.keyOf))],
       definition: {
         module: options.module,
-        args: typeof options.args === "function" ? options.args(ctx) : options.args,
+        args: P.isFunction(options.args) ? options.args(ctx) : options.args,
         columns: options.copyColumns ?? names,
         rowid: options.rowid ?? false,
         copy: options.copy ?? "rows",

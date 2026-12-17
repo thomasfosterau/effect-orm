@@ -29,6 +29,7 @@ import { Role } from "@thomasfosterau/effect-orm-pg";
 import * as Api from "./Api.ts";
 import * as Connector from "./Connector.ts";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
+import * as Arr from "effect/Array";
 
 /** Where a PlanetScale Postgres database branch is. */
 export interface BranchRef {
@@ -164,7 +165,7 @@ export const create = (
     });
     const credentials = fromRole(role);
     const roles = options.roles ?? [];
-    if (roles.length > 0) {
+    if (Arr.isReadonlyArrayNonEmpty(roles)) {
       yield* Effect.scoped(
         Effect.gen(function* () {
           const sql = yield* options.admin ?? admin(ref);

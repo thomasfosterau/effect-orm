@@ -22,6 +22,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { Table } from "@thomasfosterau/effect-orm";
+import * as P from "effect/Predicate";
 
 /** The output plugin's name, as `pg_create_logical_replication_slot` takes it. */
 export const plugin = "wal2json";
@@ -117,7 +118,7 @@ export interface Options {
 const escapeName = (name: string) => name.replace(/[\s',.*\\]/g, (c) => `\\${c}`);
 
 const tableName = (table: Table.AnyTable | string): string => {
-  if (typeof table === "string") return table;
+  if (P.isString(table)) return table;
   const m = Table.meta(table);
   // A table declared without a schema: that table in any schema.
   return `${m.namespace === undefined ? "*" : escapeName(m.namespace)}.${escapeName(m.sqlName)}`;
@@ -204,7 +205,7 @@ export const isFor = (
   table: Table.AnyTable | string,
 ): change is Insert | Update | Delete | Truncate => {
   if (!("schema" in change)) return false;
-  if (typeof table === "string")
+  if (P.isString(table))
     return `${change.schema}.${change.table}` === table || change.table === table;
   const m = Table.meta(table);
   return (m.namespace === undefined || change.schema === m.namespace) && change.table === m.sqlName;

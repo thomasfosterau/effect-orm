@@ -23,14 +23,15 @@ import {
   Wal2json,
 } from "@thomasfosterau/effect-orm-pg";
 import { type Harness, plain, rawQuery, setup, test } from "../harness.ts";
+import * as Arr from "effect/Array";
 
 /** Whether `name` can be installed here; logs a warning when it can't. */
 const available = (name: string) =>
   Effect.gen(function* () {
     const rows = yield* rawQuery(`SELECT 1 FROM pg_available_extensions WHERE name = $1`, [name]);
-    if (rows.length === 0)
+    if (Arr.isReadonlyArrayEmpty(rows))
       yield* Effect.logWarning(`${name} is not installed on this server; skipping`);
-    return rows.length > 0;
+    return Arr.isReadonlyArrayNonEmpty(rows);
   });
 
 const setting = (name: string) =>

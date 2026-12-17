@@ -43,6 +43,7 @@ import {
   resultOf,
 } from "@thomasfosterau/effect-orm/Expr";
 import * as Extension from "./Extension.ts";
+import * as P from "effect/Predicate";
 
 /**
  * The `postgis` extension. Declare it (or `Postgis.extension.with(...)`) in
@@ -143,7 +144,7 @@ const call = (name: string, args: ReadonlyArray<Node>): Node => {
 
 /** A value operand, as `geometry`. Without an SRID of its own, it takes `srid`'s. */
 const valueNode = (value: Geometry | Point, srid?: Node): Node => {
-  const text = typeof value === "string" ? value : `POINT(${value.x} ${value.y})`;
+  const text = P.isString(value) ? value : `POINT(${value.x} ${value.y})`;
   const node = raw(param(text, Schema.String), "::geometry");
   return srid === undefined || /^SRID=/i.test(text) || !/^[A-Za-z]/.test(text)
     ? node

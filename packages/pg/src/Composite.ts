@@ -28,6 +28,8 @@ import type { Migration, Snapshot } from "@thomasfosterau/effect-orm";
 import type { AnyCodec, ColumnBuilder } from "@thomasfosterau/effect-orm/Column";
 import { nullable } from "@thomasfosterau/effect-orm/Expr";
 import { defined, definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
+import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
 
 type AnyBuilder = ColumnBuilder<AnyCodec, boolean, boolean, boolean, boolean>;
 
@@ -134,7 +136,7 @@ const toText = (value: unknown): string =>
     ? value.toISOString()
     : value instanceof Uint8Array
       ? hex(value)
-      : typeof value === "boolean"
+      : P.isBoolean(value)
         ? value
           ? "t"
           : "f"
@@ -254,7 +256,9 @@ export const kinds: Record<string, Migration.KindRenderer> = {
               : [],
         ),
       ];
-      return actions.length > 0 ? [`ALTER TYPE ${qn(after)} ${actions.join(", ")} CASCADE`] : [];
+      return Arr.isReadonlyArrayNonEmpty(actions)
+        ? [`ALTER TYPE ${qn(after)} ${actions.join(", ")} CASCADE`]
+        : [];
     },
   },
 };

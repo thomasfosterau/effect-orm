@@ -18,6 +18,7 @@
 import { Dialect, SchemaObject } from "@thomasfosterau/effect-orm";
 import type { Migration, Snapshot } from "@thomasfosterau/effect-orm";
 import type { PgFunction } from "./Function.ts";
+import * as Arr from "effect/Array";
 
 /** The DDL events an event trigger fires on. */
 export type Event =
@@ -62,7 +63,7 @@ export const make = (name: string, options: Options): EventTrigger =>
             options.execute.namespace,
             options.execute.name,
           ),
-          ...(options.tags !== undefined && options.tags.length > 0
+          ...(options.tags !== undefined && Arr.isReadonlyArrayNonEmpty(options.tags)
             ? { tags: [...options.tags] }
             : {}),
           enabled: options.enabled !== false,

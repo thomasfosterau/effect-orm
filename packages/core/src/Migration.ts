@@ -29,6 +29,8 @@ import type * as Database from "./Database.ts";
 import { type Dialect, quoteQualified } from "./Dialect.ts";
 import * as Snapshot from "./Snapshot.ts";
 import type { IndexDefinition } from "./TableIndex.ts";
+import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
 
 // ---------------------------------------------------------------------------
 // Renderers
@@ -107,7 +109,7 @@ export const defaultKinds = (dialect: Dialect): Record<string, KindRenderer> => 
         const d = o.definition as IndexDefinition;
         const params = d.with
           ? ` WITH (${Object.entries(d.with)
-              .map(([k, v]) => `${k} = ${typeof v === "string" ? dialect.literal(v) : String(v)}`)
+              .map(([k, v]) => `${k} = ${P.isString(v) ? dialect.literal(v) : String(v)}`)
               .join(", ")})`
           : "";
         // An index lives in its table's namespace: the name is not qualified here.
@@ -443,7 +445,7 @@ export const make = (options: MigratorOptions): Migrator => {
         `SELECT ${q("snapshot")} FROM ${q(stateTable)} WHERE ${q("database")} = ${d.placeholder(0)} ORDER BY ${q("id")} DESC LIMIT 1`,
         [database],
       ).withoutTransform;
-      if (rows.length === 0) return Snapshot.empty;
+      if (Arr.isReadonlyArrayEmpty(rows)) return Snapshot.empty;
       return yield* Schema.decodeUnknownEffect(Snapshot.SnapshotFromJson)(rows[0]!.snapshot).pipe(
         Effect.mapError((cause) => new StateError({ database, cause })),
       );
@@ -499,10 +501,10 @@ export const make = (options: MigratorOptions): Migrator => {
         }
         return recorded;
       }
-      if (from.objects.length === 0) return 0;
+      if (Arr.isReadonlyArrayEmpty(from.objects)) return 0;
       // Migrated before it had a chain: find the version it is at.
       for (let i = steps; i >= 0; i--) {
-        if (Snapshot.diff(from, versions[i]!).length === 0) return i;
+        if (Arr.isReadonlyArrayEmpty(Snapshot.diff(from, versions[i]!))) return i;
       }
       return yield* new ChainStateError({
         database: database.name,
@@ -518,7 +520,7 @@ export const make = (options: MigratorOptions): Migrator => {
       const to = Snapshot.fromDatabase(database, d);
       const chain = database.steps;
       let at = 0;
-      if (chain.length > 0) {
+      if (Arr.isReadonlyArrayNonEmpty(chain)) {
         yield* ensureStepsTable(sql);
         const versions = [...chain.map((s) => Snapshot.fromDatabase(s.before, d)), to];
         at = yield* position(sql, database, from, versions);
@@ -580,7 +582,7 @@ export const make = (options: MigratorOptions): Migrator => {
             }
           } else if (options.begin) yield* options.begin(sql);
           const p = yield* makePlan(sql, database);
-          if (p.changes.length === 0 && p.steps.length === 0) return p;
+          if (Arr.isReadonlyArrayEmpty(p.changes) && Arr.isReadonlyArrayEmpty(p.steps)) return p;
           if (p.destructive && !applyOptions?.allowDestructive) {
             return yield* new DestructiveMigrationError({
               database: database.name,
@@ -626,9 +628,9 @@ export const make = (options: MigratorOptions): Migrator => {
           yield* ensureStateTable(sql);
           const snapshot = Snapshot.fromDatabase(database, d);
           const from = yield* currentSnapshot(sql, database.name);
-          if (from.objects.length > 0) {
+          if (Arr.isReadonlyArrayNonEmpty(from.objects)) {
             const changes = Snapshot.diff(from, snapshot);
-            if (changes.length > 0) {
+            if (Arr.isReadonlyArrayNonEmpty(changes)) {
               return yield* new BaselineError({ database: database.name, changes });
             }
             return { recorded: false, snapshot };
@@ -637,7 +639,7 @@ export const make = (options: MigratorOptions): Migrator => {
             `INSERT INTO ${q(stateTable)} (${q("database")}, ${q("snapshot")}, ${q("statements")}, ${q("applied_at")}) VALUES (${[0, 1, 2, 3].map(d.placeholder).join(", ")})`,
             [database.name, JSON.stringify(snapshot), "[]", Date.now()],
           );
-          if (database.steps.length > 0) {
+          if (Arr.isReadonlyArrayNonEmpty(database.steps)) {
             yield* ensureStepsTable(sql);
             yield* recordStep(sql, database.name, database.steps.length);
           }

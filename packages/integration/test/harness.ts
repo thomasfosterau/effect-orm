@@ -40,6 +40,7 @@ import * as Pg from "@thomasfosterau/effect-orm-pg";
 import { it } from "vite-plus/test";
 import { affecting, type BugId } from "./bugs.ts";
 import * as Sqlite from "@thomasfosterau/effect-orm-sqlite";
+import * as Arr from "effect/Array";
 
 type Codec<T> = Schema.Codec<T, any, never, never>;
 
@@ -292,7 +293,7 @@ export const register = (
   bugs?: ReadonlyArray<BugId>,
 ) => {
   const open = affecting(h, bugs);
-  if (open.length === 0) return it(name, body, TIMEOUT);
+  if (Arr.isReadonlyArrayEmpty(open)) return it(name, body, TIMEOUT);
   // KNOWN_BUGS=show runs them as ordinary tests, to see how they fail.
   if (process.env.KNOWN_BUGS === "show")
     return it(`${name} [known bug ${open.join(", ")}]`, body, TIMEOUT);

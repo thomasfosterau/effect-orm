@@ -43,6 +43,9 @@ import {
 import { integer } from "./Column.ts";
 import * as Extension from "./Extension.ts";
 import * as VirtualTable from "./VirtualTable.ts";
+import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
+import * as Str from "effect/String";
 
 const quote = Dialect.sqlite.quote;
 const literal = (s: string) => `'${s.replaceAll("'", "''")}'`;
@@ -132,7 +135,7 @@ const tableOf =
     const prefix =
       options.prefix === undefined
         ? undefined
-        : typeof options.prefix === "number"
+        : P.isNumber(options.prefix)
           ? [options.prefix]
           : options.prefix;
     const args = [
@@ -310,8 +313,8 @@ export const phrase = (text: string): string => `"${text.replaceAll('"', '""')}"
  * `prefix` is set, for search as you type. An empty input matches nothing.
  */
 export const terms = (text: string, options?: { readonly prefix?: boolean }): string => {
-  const words = text.split(/\s+/).filter((w) => w.length > 0);
-  if (words.length === 0) return '""';
+  const words = text.split(/\s+/).filter((w) => Str.isNonEmpty(w));
+  if (Arr.isReadonlyArrayEmpty(words)) return '""';
   return words
     .map((w, i) => `${phrase(w)}${options?.prefix && i === words.length - 1 ? " *" : ""}`)
     .join(" ");

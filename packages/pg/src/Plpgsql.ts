@@ -48,6 +48,8 @@ import { Dialect, Expr, Query, type Table } from "@thomasfosterau/effect-orm";
 import type { AnyCodec } from "@thomasfosterau/effect-orm/Column";
 import * as Function from "./Function.ts";
 import { nullable, type OrNullable } from "@thomasfosterau/effect-orm/Expr";
+import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
 
 // ---------------------------------------------------------------------------
 // Statements
@@ -107,7 +109,7 @@ const renderStmt = (ctx: RenderContext, s: Stmt): ReadonlyArray<string> => {
 };
 
 const renderList = (ctx: RenderContext, list: ReadonlyArray<Stmt>): Array<string> =>
-  list.length === 0 ? ["NULL;"] : list.flatMap((s) => renderStmt(ctx, s));
+  Arr.isReadonlyArrayEmpty(list) ? ["NULL;"] : list.flatMap((s) => renderStmt(ctx, s));
 
 /** Bare values become literals encoded with `schema`; expressions are inlined. */
 const operand = (value: unknown, schema: AnyCodec): Expr.Node =>
@@ -351,7 +353,7 @@ export const perform = (value: Expr.AnyExpr | Query.Embeddable): Statement =>
 /** A statement written as SQL: text, or `sql\`...\`` with typed interpolations. */
 export const raw = (value: string | Expr.AnyExpr): Statement =>
   statement((ctx) => {
-    const text = typeof value === "string" ? value : ctx.expr(value.node);
+    const text = P.isString(value) ? value : ctx.expr(value.node);
     return [text.trimEnd().endsWith(";") ? text.trim() : `${text.trim()};`];
   });
 
@@ -692,7 +694,7 @@ export interface RaiseAt {
 const raiseAt =
   (level: Level): RaiseAt =>
   (message: string | TemplateStringsArray, ...values: ReadonlyArray<unknown>) => {
-    if (typeof message === "string") return makeRaise(level, message.replace(/%/g, "%%"), [], {});
+    if (P.isString(message)) return makeRaise(level, message.replace(/%/g, "%%"), [], {});
     const format = message.map((s) => s.replace(/%/g, "%%")).join("%");
     return makeRaise(level, format, values, {});
   };

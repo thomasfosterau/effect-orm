@@ -13,6 +13,7 @@ import { describe, expect } from "vite-plus/test";
 import { Client, desc, Resolver, Table } from "@thomasfosterau/effect-orm";
 import { type Harness, register } from "../harness.ts";
 import { fixture } from "../schema.ts";
+import * as P from "effect/Predicate";
 
 /** Run `effect`, counting the SELECT statements it sends. */
 const countingSelects = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -49,7 +50,7 @@ export const parametersPerStatement = <A, E, R>(effect: Effect.Effect<A, E, R>) 
     const result = yield* Effect.withTracer(effect, tracer);
     const statements = spans.flatMap((span) => {
       const text = span.attributes.get("db.query.text");
-      return typeof text === "string" ? [text] : [];
+      return P.isString(text) ? [text] : [];
     });
     return {
       result,
@@ -156,7 +157,7 @@ export const resolver = (h: Harness) => {
         );
         expect(parameters).toEqual([100, 50]);
         expect(result[0]!.map((p) => p.title)).toEqual(["Effect"]);
-        expect(result.slice(1).every((posts) => posts.length === 0)).toBe(true);
+        expect(result.slice(1).every((posts) => Arr.isReadonlyArrayEmpty(posts))).toBe(true);
       }),
     );
 

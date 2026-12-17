@@ -32,6 +32,7 @@ import * as Extension from "./Extension.ts";
 import * as Pgvector from "./Pgvector.ts";
 import { withLocalSettings } from "./internal/settings.ts";
 import { type OrNullable } from "@thomasfosterau/effect-orm/Expr";
+import * as Arr from "effect/Array";
 
 /** The `vectorscale` extension. It needs pgvector, which the migrator creates first. */
 export const extension: Extension.Extension<"vectorscale", "vector"> = Extension.make(
@@ -86,7 +87,7 @@ export const diskann = <const N extends string, T extends Table.AnyTable>(
     ],
     {
       using: "diskann",
-      ...(Object.keys(withOptions).length > 0 ? { with: withOptions } : {}),
+      ...(Arr.isReadonlyArrayNonEmpty(Object.keys(withOptions)) ? { with: withOptions } : {}),
       ...(options.where !== undefined ? { where: options.where as never } : {}),
       requires: [extension],
     },

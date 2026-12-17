@@ -15,6 +15,8 @@
  * precedence rules.
  */
 import * as Option from "effect/Option";
+import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
 
 export const TypeId: unique symbol = Symbol.for("effect-orm-pg/Tinql");
 
@@ -104,10 +106,10 @@ export const phrase = (
   words: string | ReadonlyArray<string | Option.Option<string> | ReadonlyArray<string>>,
   options?: { readonly slop?: number },
 ): Query => {
-  const parts = (typeof words === "string" ? words.trim().split(/\s+/) : words).map((w) =>
+  const parts = (P.isString(words) ? words.trim().split(/\s+/) : words).map((w) =>
     Option.isOption(w)
       ? Option.match(w, { onNone: () => "_", onSome: phraseWord })
-      : typeof w === "string"
+      : P.isString(w)
         ? phraseWord(w)
         : `[${w.map(phraseWord).join(" ")}]`,
   );
@@ -168,7 +170,7 @@ export const boost = (query: Input, factor: number): Query =>
 
 const join = (op: string, inputs: ReadonlyArray<Input>): Query => {
   const parts = operands(inputs);
-  return parts.length === 0
+  return Arr.isReadonlyArrayEmpty(parts)
     ? make("")
     : parts.length === 1
       ? make(parts[0]!)
@@ -180,7 +182,7 @@ export const and = (...queries: ReadonlyArray<Input | Not>): Query => {
   const positive = queries.filter((q): q is Input => !isNot(q));
   const negative = queries.filter(isNot);
   const base = join("AND", positive).text;
-  if (negative.length === 0) return make(base);
+  if (Arr.isReadonlyArrayEmpty(negative)) return make(base);
   if (base === "") throw new Error("TINQL: NOT needs something to exclude from");
   return make(`(${base}${negative.map((n) => ` AND NOT ${of(n.query).text}`).join("")})`);
 };
@@ -215,7 +217,7 @@ export const atLeast = (
   ...queries: ReadonlyArray<Input>
 ): Query =>
   make(
-    `AT LEAST ${typeof count === "number" ? int(count) : `${num(count.percent, 0, 100)}%`} OF [${operands(queries).join(" ")}]`,
+    `AT LEAST ${P.isNumber(count) ? int(count) : `${num(count.percent, 0, 100)}%`} OF [${operands(queries).join(" ")}]`,
   );
 
 /** Every word of free text (typically a search box), as terms: `allWords("fuji apple")` is `fuji AND apple`. */

@@ -44,6 +44,7 @@ import {
   resultOf,
 } from "@thomasfosterau/effect-orm/Expr";
 import * as Extension from "./Extension.ts";
+import * as P from "effect/Predicate";
 
 /** The `roaringbitmap` extension. */
 export const extension: Extension.Extension<"roaringbitmap"> = Extension.make("roaringbitmap");
@@ -58,7 +59,7 @@ const SERIAL_COOKIE = 12347;
 /** Decode Roaring's portable serialization (what `bytea` output holds). */
 export const deserialize = (bytes: Uint8Array): Array<number> | undefined => {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (bytes.length < 4) return bytes.length === 0 ? [] : undefined;
+  if (bytes.length < 4) return bytes.byteLength === 0 ? [] : undefined;
   let pos = 0;
   const u16 = () => {
     const v = view.getUint16(pos, true);
@@ -248,7 +249,7 @@ type Test<X> = <B extends BitmapArg<string>, O extends X>(
 ) => Expr<NullIf<TypeOf<B> | TypeOf<O>, boolean>, TablesOf<B> | TablesOf<O> | PostgresOnly>;
 
 const otherNode = (o: IntArg<string> | BitmapArg<string>): Node =>
-  typeof o === "number"
+  P.isNumber(o)
     ? intNode(o)
     : Array.isArray(o)
       ? bitmapNode(o as Bitmap)

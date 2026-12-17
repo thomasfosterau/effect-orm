@@ -19,6 +19,7 @@
 import { Dialect, Migration, SchemaObject, type Snapshot } from "@thomasfosterau/effect-orm";
 import type { CollationRef } from "@thomasfosterau/effect-orm/Column";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
+import * as P from "effect/Predicate";
 
 export interface Options {
   /** `icu` or `libc` (Postgres's default); `builtin` on Postgres 17+. */
@@ -83,7 +84,7 @@ export const copy = (
   options?: { readonly namespace?: string },
 ): Collation =>
   declare(name, options?.namespace, {
-    from: typeof from === "string" ? Dialect.postgres.quote(from) : from.collation,
+    from: P.isString(from) ? Dialect.postgres.quote(from) : from.collation,
   });
 
 const lit = Dialect.postgres.literal;

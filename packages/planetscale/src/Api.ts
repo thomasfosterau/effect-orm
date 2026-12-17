@@ -22,6 +22,7 @@ import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
+import * as Arr from "effect/Array";
 
 /** A PlanetScale API call failed. */
 export class PlanetScaleError extends Data.TaggedError("PlanetScaleError")<{
@@ -90,7 +91,7 @@ export const make = (options: ApiOptions): Effect.Effect<ApiShape, never, HttpCl
       const query = Object.entries(opts.query ?? {}).filter(
         (e): e is [string, string] => e[1] !== undefined,
       );
-      if (query.length > 0) req = HttpClientRequest.setUrlParams(req, query);
+      if (Arr.isReadonlyArrayNonEmpty(query)) req = HttpClientRequest.setUrlParams(req, query);
       if (opts.body !== undefined) req = HttpClientRequest.bodyJsonUnsafe(req, opts.body);
       return http.execute(req).pipe(
         Effect.mapError((cause) =>

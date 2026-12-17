@@ -246,7 +246,7 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
     update: (row) => {
       const { id, set } = split(row);
       // Nothing to change: just read the row, so a missing one still fails.
-      if (Object.keys(set).length === 0)
+      if (Arr.isReadonlyArrayEmpty(Object.keys(set)))
         return b.select().from(t).where(byId(id)).one().pipe(span("update", id));
       return b
         .update(t)
@@ -255,14 +255,14 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
         .returning()
         .pipe(
           Effect.flatMap((rows) =>
-            rows.length > 0 ? Effect.succeed(rows[0]) : Effect.fail(missing(id)),
+            Arr.isReadonlyArrayNonEmpty(rows) ? Effect.succeed(rows[0]) : Effect.fail(missing(id)),
           ),
           span("update", id),
         ) as any;
     },
     updateVoid: (row) => {
       const { id, set } = split(row);
-      if (Object.keys(set).length === 0) return Effect.void;
+      if (Arr.isReadonlyArrayEmpty(Object.keys(set))) return Effect.void;
       return b.update(t).set(set).where(byId(id)).asEffect().pipe(span("updateVoid", id));
     },
     findById,

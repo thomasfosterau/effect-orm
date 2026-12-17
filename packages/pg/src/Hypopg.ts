@@ -23,6 +23,7 @@ import type { SqlError } from "effect/sql/SqlError";
 import { Dialect, Migration, SchemaObject, Snapshot } from "@thomasfosterau/effect-orm";
 import * as Extension from "./Extension.ts";
 import { renderer } from "./Migrator.ts";
+import * as P from "effect/Predicate";
 
 /** The `hypopg` extension. */
 export const extension: Extension.Extension<"hypopg"> = Extension.make("hypopg");
@@ -73,7 +74,7 @@ const indexNames = (plan: unknown, acc: Array<string> = []): Array<string> => {
   if (Array.isArray(plan)) for (const p of plan) indexNames(p, acc);
   else if (typeof plan === "object" && plan !== null) {
     for (const [k, v] of Object.entries(plan)) {
-      if (k === "Index Name" && typeof v === "string") acc.push(v);
+      if (k === "Index Name" && P.isString(v)) acc.push(v);
       else indexNames(v, acc);
     }
   }
@@ -114,23 +115,21 @@ export const explain = (
           });
         }
         for (const hidden of options.hide ?? []) {
-          const name = typeof hidden === "string" ? hidden : hidden.name;
+          const name = P.isString(hidden) ? hidden : hidden.name;
           yield* sql`SELECT hypopg_hide_index(${name}::regclass::oid)`;
         }
-        const rows =
-          typeof query === "string"
-            ? yield* sql.unsafe<{ "QUERY PLAN": unknown }>(`EXPLAIN (FORMAT JSON) ${query}`)
-            : yield* sql<{ "QUERY PLAN": unknown }>`EXPLAIN (FORMAT JSON) ${query}`;
+        const rows = P.isString(query)
+          ? yield* sql.unsafe<{ "QUERY PLAN": unknown }>(`EXPLAIN (FORMAT JSON) ${query}`)
+          : yield* sql<{ "QUERY PLAN": unknown }>`EXPLAIN (FORMAT JSON) ${query}`;
         const raw = rows[0]?.["QUERY PLAN"];
-        const plan: unknown = typeof raw === "string" ? JSON.parse(raw) : raw;
+        const plan: unknown = P.isString(raw) ? JSON.parse(raw) : raw;
         const byHypoName = new Map(hypothetical.map((h) => [h.hypoName, h.index.name]));
         const used = indexNames(plan).map((n) => byHypoName.get(n) ?? n);
         return {
           plan,
           cost: totalCost(plan),
           indexes: [...new Set(used)],
-          uses: (index: AnyIndex | string) =>
-            used.includes(typeof index === "string" ? index : index.name),
+          uses: (index: AnyIndex | string) => used.includes(P.isString(index) ? index : index.name),
           hypothetical,
         } satisfies ExplainResult;
       }).pipe(

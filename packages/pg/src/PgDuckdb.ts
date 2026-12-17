@@ -29,6 +29,7 @@ import { type Node, raw } from "@thomasfosterau/effect-orm/Expr";
 import * as Extension from "./Extension.ts";
 import { withLocalSettings } from "./internal/settings.ts";
 import * as PgTable from "./Table.ts";
+import * as P from "effect/Predicate";
 
 const pg = Dialect.postgres;
 
@@ -41,7 +42,7 @@ export type ReaderOptions = Readonly<Record<string, string | number | boolean>>;
 const literal = (v: string | number | boolean | ReadonlyArray<string>) =>
   Array.isArray(v)
     ? `ARRAY[${v.map((x) => pg.literal(x)).join(", ")}]`
-    : typeof v === "string"
+    : P.isString(v)
       ? pg.literal(v)
       : String(v);
 

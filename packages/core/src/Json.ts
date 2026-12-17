@@ -57,6 +57,7 @@ import {
 } from "./Expr.ts";
 import { type ColumnBuilder, custom } from "./Column.ts";
 import { type Column as TableColumn, TableTypeId, type Table } from "./Table.ts";
+import * as Arr from "effect/Array";
 
 export const JsonTypeId: unique symbol = Symbol.for("effect-orm/Json");
 export type JsonTypeId = typeof JsonTypeId;
@@ -267,14 +268,15 @@ const stepAst = (ast: AST.AST, key: Key, path: ReadonlyArray<Key>): Located => {
       if (typeof key !== "string") return fail();
       const ps = a.propertySignatures.find((p) => p.name === key);
       if (ps) return { ast: ps.type, nullable: AST.isOptional(ps.type) };
-      if (a.indexSignatures.length > 0) return { ast: a.indexSignatures[0]!.type, nullable: true };
+      if (Arr.isReadonlyArrayNonEmpty(a.indexSignatures))
+        return { ast: a.indexSignatures[0]!.type, nullable: true };
       return fail();
     }
     case "Arrays": {
       if (typeof key !== "number") return fail();
       if (key < a.elements.length)
         return { ast: a.elements[key]!, nullable: AST.isOptional(a.elements[key]!) };
-      if (a.rest.length > 0) return { ast: a.rest[0]!, nullable: true };
+      if (Arr.isReadonlyArrayNonEmpty(a.rest)) return { ast: a.rest[0]!, nullable: true };
       return fail();
     }
     case "Union": {
@@ -295,7 +297,7 @@ const stepAst = (ast: AST.AST, key: Key, path: ReadonlyArray<Key>): Located => {
           nullable = true;
         }
       }
-      if (found.length === 0) return fail();
+      if (Arr.isReadonlyArrayEmpty(found)) return fail();
       return { ast: found.length === 1 ? found[0]! : new AST.Union(found), nullable };
     }
     case "Unknown":

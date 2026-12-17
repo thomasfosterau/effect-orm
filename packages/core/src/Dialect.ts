@@ -9,6 +9,8 @@
 import * as Schema from "effect/Schema";
 import type * as Statement from "effect/sql/Statement";
 import type { FragmentNode, Node, ParamNode } from "./Expr.ts";
+import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
 
 export interface Dialect {
   readonly name: string;
@@ -83,7 +85,7 @@ const checkValues = (options: TransactionOptions): void => {
     if (value !== undefined && !(allowed[key] as ReadonlyArray<string>).includes(value))
       throw new TransactionOptionsError(`Invalid transaction option ${key}: ${String(value)}`);
   }
-  if (options.deferrable !== undefined && typeof options.deferrable !== "boolean")
+  if (options.deferrable !== undefined && !P.isBoolean(options.deferrable))
     throw new TransactionOptionsError(
       `Invalid transaction option deferrable: ${String(options.deferrable)}`,
     );
@@ -115,12 +117,12 @@ const literalWith =
   ) =>
   (value: unknown): string => {
     if (value === null || value === undefined) return "NULL";
-    if (typeof value === "number") return Number.isFinite(value) ? String(value) : nonFinite(value);
-    if (typeof value === "bigint") return String(value);
-    if (typeof value === "boolean") return bool(value);
+    if (P.isNumber(value)) return Number.isFinite(value) ? String(value) : nonFinite(value);
+    if (P.isBigInt(value)) return String(value);
+    if (P.isBoolean(value)) return bool(value);
     if (value instanceof Date) return quoteString(value.toISOString());
     if (value instanceof Uint8Array) return bytes(value);
-    return quoteString(typeof value === "string" ? value : JSON.stringify(value));
+    return quoteString(P.isString(value) ? value : JSON.stringify(value));
   };
 
 /** SQLite reads an overflowing REAL literal as ±Inf, and has no NaN (it stores NULL). */
@@ -134,7 +136,7 @@ export const sqlite: Dialect = {
   quote: doubleQuote,
   placeholder: () => "?",
   bind: (value) =>
-    typeof value === "boolean" ? (value ? 1 : 0) : value instanceof Date ? value.getTime() : value,
+    P.isBoolean(value) ? (value ? 1 : 0) : value instanceof Date ? value.getTime() : value,
   literal: (value) =>
     value instanceof Date
       ? String(value.getTime())
@@ -194,7 +196,7 @@ export const postgres: Dialect = {
     if (options.accessMode !== undefined) modes.push(options.accessMode.toUpperCase());
     if (options.deferrable !== undefined)
       modes.push(options.deferrable ? "DEFERRABLE" : "NOT DEFERRABLE");
-    return modes.length === 0 ? undefined : `BEGIN ${modes.join(", ")}`;
+    return Arr.isReadonlyArrayEmpty(modes) ? undefined : `BEGIN ${modes.join(", ")}`;
   },
 };
 
@@ -333,9 +335,7 @@ export class Compiler {
         this.slots.push(node);
         return marker(this.slots.length - 1);
       case "Raw":
-        return node.parts
-          .map((p) => (typeof p === "string" ? noNul(p) : this.node(p, qualify)))
-          .join("");
+        return node.parts.map((p) => (P.isString(p) ? noNul(p) : this.node(p, qualify))).join("");
       case "Identifier":
         return this.quote(node.name);
       case "Subquery":

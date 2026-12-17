@@ -9,6 +9,7 @@ import { Compiler, postgres } from "@thomasfosterau/effect-orm/Dialect";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
 import * as Table from "@thomasfosterau/effect-orm/Table";
 import { schemaRule } from "./Column.ts";
+import * as Arr from "effect/Array";
 
 export * from "@thomasfosterau/effect-orm/Table";
 
@@ -84,7 +85,8 @@ export const partitionBy = <T extends Table.AnyTable>(
     Expr<unknown, Table.Scope<T>> | ((table: T) => Expr<unknown, Table.Scope<T>>)
   >,
 ): T => {
-  if (keys.length === 0) throw new Error(`Table ${Table.meta(table).sqlName}: no partition keys`);
+  if (Arr.isReadonlyArrayEmpty(keys))
+    throw new Error(`Table ${Table.meta(table).sqlName}: no partition keys`);
   const c = new Compiler(postgres, true);
   const partition: PartitionBy = {
     method: method.toUpperCase() as PartitionBy["method"],
@@ -225,7 +227,11 @@ export const storage = <T extends Table.AnyTable>(
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([k, v]) => [k, String(v)]),
   );
-  return withOption(table, "storage", Object.keys(set).length > 0 ? set : undefined);
+  return withOption(
+    table,
+    "storage",
+    Arr.isReadonlyArrayNonEmpty(Object.keys(set)) ? set : undefined,
+  );
 };
 
 /** A table's storage parameters as SQL values, by name (see `storage`). */
@@ -267,7 +273,7 @@ export const inherits = <T extends Table.AnyTable, const P extends ReadonlyArray
     const m = Table.meta(p);
     return m.namespace === undefined ? [m.sqlName] : [m.namespace, m.sqlName];
   });
-  const t = withOption(table, "inherits", names.length > 0 ? names : undefined);
+  const t = withOption(table, "inherits", Arr.isReadonlyArrayNonEmpty(names) ? names : undefined);
   return Table.requires(t, ...parents);
 };
 

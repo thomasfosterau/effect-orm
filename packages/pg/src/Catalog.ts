@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { Dialect, Migration, Snapshot, type Database } from "@thomasfosterau/effect-orm";
 import * as DrizzleKit from "./DrizzleKit.ts";
+import * as P from "effect/Predicate";
 
 /** Tables that hold migration bookkeeping, not the schema. */
 const bookkeeping = [Migration.stateTable, "__alchemy_migrations", "__drizzle_migrations"];
@@ -163,7 +164,7 @@ export const read = Effect.gen(function* () {
     null;
   // Arrays arrive as JS arrays from most drivers, and as Postgres array text from some.
   const list = <A>(value: unknown): Array<A> =>
-    Array.isArray(value) ? value : typeof value === "string" ? (parseArray(value) as Array<A>) : [];
+    Array.isArray(value) ? value : P.isString(value) ? (parseArray(value) as Array<A>) : [];
 
   const rows: Array<DrizzleKit.Row> = [
     ...tables.map((t) => ({

@@ -55,6 +55,7 @@ import {
   nullable,
 } from "@thomasfosterau/effect-orm/Expr";
 import * as Extension from "./Extension.ts";
+import * as P from "effect/Predicate";
 
 const pg = Dialect.postgres;
 const lit = (v: string) => pg.literal(v);
@@ -274,7 +275,7 @@ const relationOf = (table: Table.AnyTable) => {
 };
 
 const before = (older: Interval | Date): string =>
-  typeof older === "string"
+  P.isString(older)
     ? `older_than => INTERVAL ${lit(older)}`
     : `older_than => ${lit(older.toISOString())}::timestamptz`;
 

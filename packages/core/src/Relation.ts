@@ -64,6 +64,7 @@ import * as Query from "./Query.ts";
 import * as Resolver from "./Resolver.ts";
 import * as Table from "./Table.ts";
 import { defined } from "./internal/defined.ts";
+import * as P from "effect/Predicate";
 
 export const TypeId: unique symbol = Symbol.for("effect-orm/Relation");
 export type TypeId = typeof TypeId;
@@ -447,7 +448,7 @@ const loadOne = (
       unbounded,
     );
   }
-  if (Object.keys(relation.nested).length === 0) return values;
+  if (Arr.isReadonlyArrayEmpty(Object.keys(relation.nested))) return values;
   // One more round per nested relation, over every related row at once.
   return Effect.flatMap(values, (vs) => {
     const flat: Array<Row> = [];
@@ -504,7 +505,7 @@ const loadThrough = (
           .filter((k) => k !== undefined),
       ),
     ];
-    if (keys.length === 0) return parents.map(() => []);
+    if (Arr.isReadonlyArrayEmpty(keys)) return parents.map(() => []);
     const where = (predicate: Predicate<string>) =>
       db
         .select()
@@ -542,7 +543,8 @@ const loadRows = (
   spec: Spec,
 ): Effect.Effect<ReadonlyArray<Row>, QueryError> => {
   const names = Object.keys(spec);
-  if (rows.length === 0 || names.length === 0) return Effect.succeed(rows);
+  if (Arr.isReadonlyArrayEmpty(rows) || Arr.isReadonlyArrayEmpty(names))
+    return Effect.succeed(rows);
   return Effect.map(
     Effect.forEach(names, (name) => loadOne(db, rows, spec[name]!), unbounded),
     (columns) =>
@@ -626,7 +628,7 @@ const retarget = (node: Node, from: string, to: string): Node => {
     case "Column":
       return node.table === from ? { ...node, table: to } : node;
     case "Raw":
-      return raw(...node.parts.map((p) => (typeof p === "string" ? p : retarget(p, from, to))));
+      return raw(...node.parts.map((p) => (P.isString(p) ? p : retarget(p, from, to))));
     case "Variant":
       return variant(
         Object.fromEntries(

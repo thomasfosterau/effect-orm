@@ -44,6 +44,8 @@ import {
 } from "@thomasfosterau/effect-orm/Expr";
 import * as Extension from "./Extension.ts";
 import * as Tinql from "./Tinql.ts";
+import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
 
 /** The `tin` extension. */
 export const extension: Extension.Extension<"tin"> = Extension.make("tin");
@@ -78,7 +80,7 @@ const real = (n: number | undefined): Node | undefined =>
 const texts = (values: ReadonlyArray<string> | undefined): Node | undefined =>
   values === undefined
     ? undefined
-    : values.length === 0
+    : Arr.isReadonlyArrayEmpty(values)
       ? raw("ARRAY[]::text[]")
       : raw("ARRAY[", ...values.flatMap((v, i) => [i ? ", " : "", param(v, Schema.String)]), "]");
 
@@ -101,7 +103,7 @@ export const searchAny = <T extends OrNullable<string>, L extends string>(
   column: Expr<T, L>,
   queries: ReadonlyArray<Tinql.Query | string>,
 ): Expr<NullIf<T, boolean>, L | PostgresOnly> =>
-  queries.length === 0
+  Arr.isReadonlyArrayEmpty(queries)
     ? make(raw("FALSE"), resultOf(SqlBoolean, column))
     : make(
         raw(
@@ -333,7 +335,7 @@ export const index = <const N extends string, T extends Table.AnyTable>(
   }
   return Index.make(name, table, [column], {
     using: "tin",
-    ...(Object.keys(withOptions).length > 0 ? { with: withOptions } : {}),
+    ...(Arr.isReadonlyArrayNonEmpty(Object.keys(withOptions)) ? { with: withOptions } : {}),
     ...(options.where !== undefined ? { where: options.where as never } : {}),
     requires: [extension],
   }) as Index.Index<N, "tin">;
@@ -357,7 +359,7 @@ export const scoreInspect = (
   SqlClient.SqlClient
 > =>
   Effect.flatMap(SqlClient.SqlClient, (sql) => {
-    const name = typeof index === "string" ? index : index.name;
+    const name = P.isString(index) ? index : index.name;
     const text = Tinql.isQuery(query) ? query.text : query;
     const args = [
       sql`${name}::regclass`,

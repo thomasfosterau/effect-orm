@@ -27,6 +27,7 @@
  * definition changes, and recreates it when the table is rebuilt.
  */
 import { Dialect, Expr, Query, SchemaObject, Table } from "@thomasfosterau/effect-orm";
+import * as P from "effect/Predicate";
 
 type Event = "INSERT" | "DELETE" | "UPDATE" | { readonly update: ReadonlyArray<Table.AnyColumn> };
 
@@ -126,16 +127,15 @@ export function make(
 ): SchemaObject.SchemaObject {
   const ctx = { NEW: row(options.table, "new"), OLD: row(options.table, "old") } as any;
   const statements = body?.(ctx);
-  const when = typeof options.when === "function" ? options.when(ctx) : options.when;
+  const when = P.isFunction(options.when) ? options.when(ctx) : options.when;
   return SchemaObject.make({
     kind: "trigger",
     name,
     snapshot: (snap) => {
       const m = Table.meta(options.table);
-      const event =
-        typeof options.event === "string"
-          ? options.event
-          : `UPDATE OF ${options.event.update.map((c) => snap.dialect.quote(c.name)).join(", ")}`;
+      const event = P.isString(options.event)
+        ? options.event
+        : `UPDATE OF ${options.event.update.map((c) => snap.dialect.quote(c.name)).join(", ")}`;
       const sources = new Set<string>();
       const rendered = statements
         ? statements.map((s) => {
@@ -146,14 +146,10 @@ export function make(
           })
         : (() => {
             const b = (options as TriggerOptions<Table.AnyTable>).body;
-            return typeof b === "string" ? [b] : b;
+            return P.isString(b) ? [b] : b;
           })();
       const whenSql =
-        when === undefined
-          ? undefined
-          : typeof when === "string"
-            ? when
-            : render(snap.dialect, when.node);
+        when === undefined ? undefined : P.isString(when) ? when : render(snap.dialect, when.node);
       const definition: TriggerDefinition = {
         table: m.sqlName,
         timing: options.timing,

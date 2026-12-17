@@ -35,6 +35,8 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { Dialect, Table } from "@thomasfosterau/effect-orm";
+import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
 
 type Session<A> = Effect.Effect<A, SqlError, SqlClient.SqlClient>;
 
@@ -82,9 +84,7 @@ export const setRole = (
   options?: { readonly local?: boolean },
 ): Session<void> =>
   Effect.asVoid(
-    run(
-      `SET${options?.local ? " LOCAL" : ""} ROLE ${q(typeof role === "string" ? role : role.name)}`,
-    ),
+    run(`SET${options?.local ? " LOCAL" : ""} ROLE ${q(P.isString(role) ? role : role.name)}`),
   );
 
 /** `RESET ROLE`: back to the role that connected. */
@@ -115,7 +115,7 @@ export const lockTable = (
   mode: LockMode = "access exclusive",
   options?: { readonly nowait?: boolean },
 ): Session<void> => {
-  if (tables.length === 0) return Effect.void;
+  if (Arr.isReadonlyArrayEmpty(tables)) return Effect.void;
   const names = tables.map((t) => {
     const m = Table.meta(t);
     return Dialect.quoteQualified(Dialect.postgres, m.namespace, m.sqlName);
@@ -135,7 +135,7 @@ export const lockTable = (
 export type AdvisoryKey = number | bigint | string | readonly [number, number];
 
 const keyArgs = (key: AdvisoryKey): { sql: string; params: ReadonlyArray<unknown> } =>
-  typeof key === "string"
+  P.isString(key)
     ? { sql: "hashtext($1)", params: [key] }
     : typeof key === "object"
       ? { sql: "$1::int4, $2::int4", params: [key[0], key[1]] }

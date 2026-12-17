@@ -74,6 +74,7 @@ import type * as DateTime from "effect/DateTime";
 import * as Column from "./Column.ts";
 import type { PgSchema } from "./PgSchema.ts";
 import * as PgTable from "./Table.ts";
+import * as Arr from "effect/Array";
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -201,7 +202,7 @@ const isArrayIndex = (name: string): boolean => /^(?:0|[1-9]\d*)$/.test(name);
 export const define = <const S extends Spec<S>>(spec: S): Tree<S> => {
   const entries = spec as Readonly<Record<string, LevelSpec>>;
   const names = Object.keys(entries);
-  if (names.length === 0) fail("a tree needs at least one level");
+  if (Arr.isReadonlyArrayEmpty(names)) fail("a tree needs at least one level");
   for (const name of names) {
     if (name === "" || isArrayIndex(name)) {
       fail(`level name "${name}" is not allowed: an empty name or an array index loses its order`);
@@ -232,18 +233,18 @@ export const define = <const S extends Spec<S>>(spec: S): Tree<S> => {
     const entry = entries[name]!;
     const isLeaf = entry.leaf !== undefined;
     const subtreeLeaves = subtreeLeavesOf(name);
-    if (!isLeaf && subtreeLeaves.length === 0) {
+    if (!isLeaf && Arr.isReadonlyArrayEmpty(subtreeLeaves)) {
       fail(`marker level "${name}" has no leaf below it, so its type CHECK would admit nothing`);
     }
     if (entry.keyed !== undefined) {
       if (!isLeaf) fail(`marker level "${name}" declares a keyed level; only a leaf can`);
       if (entry.keyed.name === "") fail(`leaf "${name}" declares a keyed level with no name`);
-      if (Object.keys(entry.keyed.columns).length === 0) {
+      if (Arr.isReadonlyArrayEmpty(Object.keys(entry.keyed.columns))) {
         fail(`leaf "${name}"'s keyed level "${entry.keyed.name}" declares no columns`);
       }
     }
     const factScoped = entry.kind === "fact-scoped";
-    if (factScoped && Object.keys({ ...entry.columns, ...entry.leaf }).length === 0) {
+    if (factScoped && Arr.isReadonlyArrayEmpty(Object.keys({ ...entry.columns, ...entry.leaf }))) {
       fail(`fact-scoped level "${name}" declares no columns to keep in fact tables`);
     }
     return {
@@ -1019,7 +1020,7 @@ export const views = <
   const factTables = (levels: ReadonlyArray<string>) =>
     levels.flatMap((name) => Object.values(factsOf(name)));
   const withStable = (levels: ReadonlyArray<string>) =>
-    levels.filter((name) => Object.keys(stableExtras(name)).length > 0);
+    levels.filter((name) => Arr.isReadonlyArrayNonEmpty(Object.keys(stableExtras(name))));
 
   /** Merge a view's selection parts in order, failing on a key two parts share. */
   const merge = (

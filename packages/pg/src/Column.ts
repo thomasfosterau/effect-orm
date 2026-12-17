@@ -29,6 +29,7 @@ import * as Interval from "./Interval.ts";
 import * as Postgis from "./Postgis.ts";
 import * as Range from "./Range.ts";
 import * as Roaringbitmap from "./Roaringbitmap.ts";
+import * as P from "effect/Predicate";
 
 export * from "@thomasfosterau/effect-orm/Column";
 
@@ -91,7 +92,7 @@ const isMaxChars = (length: number) =>
  * fail to encode, before the database would reject them.
  */
 export const varchar = (length?: number | { readonly length?: number }) => {
-  const n = typeof length === "number" ? length : length?.length;
+  const n = P.isNumber(length) ? length : length?.length;
   return n === undefined
     ? custom("varchar", Schema.String)
     : custom(`varchar(${n})`, Schema.String.check(isMaxChars(n)));
@@ -134,7 +135,7 @@ const DateString: Schema.Codec<string, string | Date> = Schema.Union([
   Schema.decodeTo(
     Schema.String,
     SchemaTransformation.transform({
-      decode: (value) => (typeof value === "string" ? value : dateText(value)),
+      decode: (value) => (P.isString(value) ? value : dateText(value)),
       encode: (value) => value,
     }),
   ),
@@ -476,7 +477,7 @@ const BytesFromBytea: Schema.Codec<Uint8Array, Uint8Array | string> = Schema.Uni
     Schema.Uint8Array,
     SchemaTransformation.transformEffect({
       decode: (value) =>
-        typeof value === "string"
+        P.isString(value)
           ? Option.match(hexBytes(value), {
               onNone: () =>
                 Effect.fail(new SchemaIssue.InvalidValue({ message: "Expected bytea hex" }, value)),
