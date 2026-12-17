@@ -144,8 +144,7 @@ export const makeBody = <R>(options: {
   sources: options.sources ?? (() => []),
 });
 
-export const isBody = (u: unknown): u is Body<unknown> =>
-  typeof u === "object" && u !== null && BodyTypeId in u;
+export const isBody = (u: unknown): u is Body<unknown> => P.isObjectOrArray(u) && BodyTypeId in u;
 
 const renderExpr = (dialect: Dialect.Dialect, node: Expr.Node): string =>
   new Dialect.Compiler(dialect, true).node(node);
@@ -638,7 +637,7 @@ export interface RowRef<out T extends Table.AnyTable> {
 }
 
 export const isRowRef = (u: unknown): u is RowRef<Table.AnyTable> =>
-  typeof u === "object" && u !== null && RowRefTypeId in u;
+  P.isObjectOrArray(u) && RowRefTypeId in u;
 
 type ColumnTypes<T extends Table.AnyTable> = {
   readonly [K in keyof Table.Columns<T>]: Table.ColumnType<Table.Columns<T>[K]>;

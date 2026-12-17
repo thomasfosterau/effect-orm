@@ -73,7 +73,7 @@ export interface ExplainResult {
 /** Every `Index Name` in a JSON plan. */
 const indexNames = (plan: unknown, acc: Array<string> = []): Array<string> => {
   if (Array.isArray(plan)) for (const p of plan) indexNames(p, acc);
-  else if (typeof plan === "object" && plan !== null) {
+  else if (P.isObject(plan)) {
     for (const [k, v] of R.toEntries(plan)) {
       if (k === "Index Name" && P.isString(v)) acc.push(v);
       else indexNames(v, acc);

@@ -20,6 +20,7 @@ import * as SchemaIssue from "effect/SchemaIssue";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import type { AnyCodec } from "@thomasfosterau/effect-orm/Column";
 import { nonNull } from "@thomasfosterau/effect-orm/Expr";
+import * as P from "effect/Predicate";
 
 /** Which bounds are inclusive: `[` and `]` include, `(` and `)` exclude. */
 export type Bounds = "[)" | "[]" | "(]" | "()";
@@ -55,8 +56,7 @@ export const empty: Range<never> = "empty";
 
 /** Whether a value is a range (rather than one of its elements). */
 export const isRange = (u: unknown): u is Range<unknown> =>
-  u === "empty" ||
-  (typeof u === "object" && u !== null && "bounds" in u && "lower" in u && "upper" in u);
+  u === "empty" || (P.isObjectOrArray(u) && "bounds" in u && "lower" in u && "upper" in u);
 
 // ---------------------------------------------------------------------------
 // Text format

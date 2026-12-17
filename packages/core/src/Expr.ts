@@ -22,6 +22,7 @@ import * as Statement from "effect/sql/Statement";
 import type { Compiler, PostgresOnly } from "./Dialect.ts";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
+import * as P from "effect/Predicate";
 
 export const ExprTypeId: unique symbol = Symbol.for("effect-orm/Expr");
 export type ExprTypeId = typeof ExprTypeId;
@@ -214,8 +215,7 @@ export const make = <T, Tables extends string = never>(
   propagatesNull = true,
 ): Expr<T, Tables> => ({ [ExprTypeId]: phantom, node, schema, propagatesNull });
 
-export const isExpr = (u: unknown): u is AnyExpr =>
-  typeof u === "object" && u !== null && ExprTypeId in u;
+export const isExpr = (u: unknown): u is AnyExpr => P.isObjectOrArray(u) && ExprTypeId in u;
 
 // ---------------------------------------------------------------------------
 // NULL
@@ -485,7 +485,7 @@ export interface Subquery<out Row, out Outer extends string = never> {
 export type AnySubquery = Subquery<any, string>;
 
 export const isSubquery = (u: unknown): u is AnySubquery =>
-  typeof u === "object" && u !== null && SubqueryTypeId in u;
+  P.isObjectOrArray(u) && SubqueryTypeId in u;
 
 export type SubqueryOuter<Q> = Q extends Subquery<any, infer O> ? O : never;
 

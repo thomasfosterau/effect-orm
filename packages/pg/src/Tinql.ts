@@ -32,8 +32,7 @@ export type Input = Query | string;
 
 const make = (text: string): Query => ({ [TypeId]: TypeId, text });
 
-export const isQuery = (u: unknown): u is Query =>
-  typeof u === "object" && u !== null && TypeId in u;
+export const isQuery = (u: unknown): u is Query => P.isObjectOrArray(u) && TypeId in u;
 
 /** TINQL's keywords, which a term must quote to mean the word. */
 const keywords = new Set([
@@ -198,7 +197,7 @@ export interface Not {
   readonly query: Input;
 }
 
-const isNot = (u: unknown): u is Not => typeof u === "object" && u !== null && NotTypeId in u;
+const isNot = (u: unknown): u is Not => P.isObjectOrArray(u) && NotTypeId in u;
 
 /** Exclude documents matching `query`, inside `and(...)`: `and("apple", not("peel"))`. */
 export const not = (query: Input): Not => ({ [NotTypeId]: NotTypeId, query });

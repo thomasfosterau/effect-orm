@@ -31,6 +31,7 @@ import * as SchemaObject from "./SchemaObject.ts";
 import * as Table from "./Table.ts";
 import type { ViewTypeId } from "./View.ts";
 import * as R from "effect/Record";
+import * as P from "effect/Predicate";
 
 export const TypeId: unique symbol = Symbol.for("effect-orm/Database");
 export type TypeId = typeof TypeId;
@@ -183,8 +184,7 @@ export type CheckItems<I extends ReadonlyArray<Item>> = {
   readonly [K in keyof I]: I[K] & ItemCovered<I[K], Requirement.ProvidedBy<Flatten<I[number]>>>;
 };
 
-const isGroup = (u: unknown): u is Group<any> =>
-  typeof u === "object" && u !== null && GroupTypeId in u;
+const isGroup = (u: unknown): u is Group<any> => P.isObjectOrArray(u) && GroupTypeId in u;
 
 const flatten = (items: ReadonlyArray<unknown>): Array<object> =>
   items.flatMap((i) => (isGroup(i) ? flatten(i.objects) : [i as object]));
@@ -376,5 +376,4 @@ export const table = <D extends AnyDatabase>(
   );
 };
 
-export const isDatabase = (u: unknown): u is AnyDatabase =>
-  typeof u === "object" && u !== null && TypeId in u;
+export const isDatabase = (u: unknown): u is AnyDatabase => P.isObjectOrArray(u) && TypeId in u;

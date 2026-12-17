@@ -81,8 +81,7 @@ export type AnyExtension = Extension<string, any>;
 export const TypeId: unique symbol = Symbol.for("effect-orm/sqlite/Extension");
 
 /** Whether `u` is a SQLite extension. */
-export const isExtension = (u: unknown): u is AnyExtension =>
-  typeof u === "object" && u !== null && TypeId in u;
+export const isExtension = (u: unknown): u is AnyExtension => P.isObjectOrArray(u) && TypeId in u;
 
 const resolve = (load: ExtensionOptions["load"]): Load | undefined => {
   const l = P.isFunction(load) ? load() : load;

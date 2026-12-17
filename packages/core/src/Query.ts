@@ -501,8 +501,7 @@ export interface Embeddable {
   readonly [EmbedId]: () => Embedded;
 }
 
-export const isEmbeddable = (u: unknown): u is Embeddable =>
-  typeof u === "object" && u !== null && EmbedId in u;
+export const isEmbeddable = (u: unknown): u is Embeddable => P.isObjectOrArray(u) && EmbedId in u;
 
 const embedFields = (plan: Plan): Embedded["fields"] =>
   plan.fields.map((f) => [f.alias, plan.fieldSchemas[f.alias] ?? Schema.Unknown] as const);

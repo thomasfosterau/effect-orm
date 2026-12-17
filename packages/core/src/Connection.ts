@@ -213,8 +213,7 @@ export const clientFor = (conn: Connection, access: Access): Effect.Effect<SqlCl
   });
 
 const isConnectionError = (error: unknown): boolean =>
-  typeof error === "object" &&
-  error !== null &&
+  P.isObjectOrArray(error) &&
   (error as { readonly _tag?: unknown })._tag === "SqlError" &&
   (error as { readonly reason?: { readonly _tag?: unknown } }).reason?._tag === "ConnectionError";
 
@@ -402,9 +401,7 @@ const failureOf = (exit: Exit.Exit<unknown, unknown>): string | undefined => {
   return Option.match(Cause.findErrorOption(exit.cause), {
     onNone: () => (Cause.hasInterrupts(exit.cause) ? "Interrupted" : "Defect"),
     onSome: (error) =>
-      typeof error === "object" && error !== null && "_tag" in error && P.isString(error._tag)
-        ? error._tag
-        : "Error",
+      P.isObjectOrArray(error) && "_tag" in error && P.isString(error._tag) ? error._tag : "Error",
   });
 };
 
@@ -537,8 +534,7 @@ export interface Batchable<A = any, E = any, R = any> extends Effect.Effect<A, E
   readonly [BatchStepId]: () => BatchStep<A>;
 }
 
-export const isBatchable = (u: unknown): u is Batchable =>
-  typeof u === "object" && u !== null && BatchStepId in u;
+export const isBatchable = (u: unknown): u is Batchable => P.isObjectOrArray(u) && BatchStepId in u;
 
 /**
  * Drivers whose `sql.batch` is one round trip and one implicit transaction.

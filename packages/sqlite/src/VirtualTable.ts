@@ -63,7 +63,7 @@ export type VirtualTable<
 export const isVirtualTable = (
   u: unknown,
 ): u is Table.AnyTable & { readonly [TypeId]: VirtualTableConfig } =>
-  typeof u === "object" && u !== null && TypeId in u;
+  P.isObjectOrArray(u) && TypeId in u;
 
 export interface Options<B, Ext extends AnyExtension> {
   /** The extension that provides the module. */

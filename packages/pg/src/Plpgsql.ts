@@ -89,7 +89,7 @@ const statement = <R = never>(
 ): Statement<R> => ({ [StatementTypeId]: { R: undefined as never, render } });
 
 export const isStatement = (u: unknown): u is Statement<unknown> =>
-  typeof u === "object" && u !== null && StatementTypeId in u;
+  P.isObjectOrArray(u) && StatementTypeId in u;
 
 const indent = (lines: ReadonlyArray<string>): Array<string> => lines.map((l) => `  ${l}`);
 

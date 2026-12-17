@@ -22,6 +22,7 @@ import { SelectBuilder, type SelectQuery, type Selection, SourceKeys } from "./Q
 import * as SchemaObject from "./SchemaObject.ts";
 import * as Table from "./Table.ts";
 import { defined, definedKeys } from "./internal/defined.ts";
+import * as P from "effect/Predicate";
 
 export const ViewTypeId: unique symbol = Symbol.for("effect-orm/View");
 export type ViewTypeId = typeof ViewTypeId;
@@ -42,7 +43,7 @@ export type View<Name extends string, Row> = Table.Table<Name, Table.DerivedColu
 export const isView = (
   u: unknown,
 ): u is Table.AnyTable & SchemaObject.SchemaObject & { readonly [ViewTypeId]: ViewConfig } =>
-  typeof u === "object" && u !== null && ViewTypeId in u;
+  P.isObjectOrArray(u) && ViewTypeId in u;
 
 /** The view's name, query and sources (Drizzle's `getViewConfig`). Its columns: `Table.getColumns`. */
 export const getConfig = (view: { readonly [ViewTypeId]: ViewConfig }): ViewConfig =>

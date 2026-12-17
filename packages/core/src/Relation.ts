@@ -348,8 +348,7 @@ export const on: {
   return eq(arg as Expr<any, string>, referencedBy(arg) as Expr<any, string>);
 };
 
-export const isRelation = (u: unknown): u is AnyRelation =>
-  typeof u === "object" && u !== null && TypeId in u;
+export const isRelation = (u: unknown): u is AnyRelation => P.isObjectOrArray(u) && TypeId in u;
 
 // ---------------------------------------------------------------------------
 // Loading
@@ -645,8 +644,7 @@ const retargetExpr = <E extends AnyExpr>(expr: E, from: string, to: string): E =
   selectNode: expr.selectNode && retarget(expr.selectNode, from, to),
 });
 
-const isOrderTerm = (u: unknown): u is OrderTerm<any> =>
-  typeof u === "object" && u !== null && (u as OrderTerm<any>)._tag === "OrderTerm";
+const isOrderTerm = (u: unknown): u is OrderTerm<any> => P.isTagged(u, "OrderTerm");
 
 /** The column of `aliased` declared under `column`'s key. */
 const aliasedColumn = (aliased: Table.AnyTable, column: Table.AnyColumn): AnyExpr =>

@@ -141,7 +141,7 @@ const toText = (value: unknown): string =>
         ? value
           ? "t"
           : "f"
-        : typeof value === "object" && value !== null
+        : P.isObjectOrArray(value)
           ? JSON.stringify(value)
           : String(value);
 

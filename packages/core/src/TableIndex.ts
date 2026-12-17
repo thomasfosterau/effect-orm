@@ -28,6 +28,7 @@ import type * as Requirement from "./Requirement.ts";
 import * as SchemaObject from "./SchemaObject.ts";
 import * as Table from "./Table.ts";
 import * as Arr from "effect/Array";
+import * as P from "effect/Predicate";
 
 export const KeyTypeId: unique symbol = Symbol.for("effect-orm/IndexKey");
 
@@ -81,8 +82,7 @@ const makeKey = <N extends string>(s: KeyState<N>): Key<N> => ({
 export const key = <N extends string>(expr: Expr<unknown, N>): Key<N> =>
   makeKey({ expr, opclass: undefined, order: undefined, nulls: undefined, collation: undefined });
 
-const isKey = (u: unknown): u is Key<string> =>
-  typeof u === "object" && u !== null && KeyTypeId in u;
+const isKey = (u: unknown): u is Key<string> => P.isObjectOrArray(u) && KeyTypeId in u;
 
 export interface IndexOptions<N extends string> {
   readonly unique?: boolean;

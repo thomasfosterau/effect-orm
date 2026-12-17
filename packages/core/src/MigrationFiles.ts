@@ -215,8 +215,7 @@ export interface StoredSnapshot {
 
 /** drizzle-kit's snapshots carry an `id` and a `dialect`; ours have neither. */
 const isDrizzleKitSnapshot = (u: unknown): boolean =>
-  typeof u === "object" &&
-  u !== null &&
+  P.isObjectOrArray(u) &&
   P.isString((u as { id?: unknown }).id) &&
   P.isString((u as { dialect?: unknown }).dialect);
 

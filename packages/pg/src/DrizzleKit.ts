@@ -87,7 +87,7 @@ interface Parsed {
 }
 
 const isRecord = (u: unknown): u is Record<string, unknown> =>
-  typeof u === "object" && u !== null && !Array.isArray(u);
+  P.isObjectOrArray(u) && !Array.isArray(u);
 
 /**
  * Whether a parsed `snapshot.json` was written by drizzle-kit, of any

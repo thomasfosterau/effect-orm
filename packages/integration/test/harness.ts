@@ -42,6 +42,7 @@ import { affecting, type BugId } from "./bugs.ts";
 import * as Sqlite from "@thomasfosterau/effect-orm-sqlite";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
+import * as P from "effect/Predicate";
 
 type Codec<T> = Schema.Codec<T, any, never, never>;
 
@@ -272,11 +273,7 @@ export const rawQuery = <A extends object = Record<string, unknown>>(
 export const plain = (value: unknown): any => {
   if (Option.isOption(value)) return Option.isSome(value) ? plain(value.value) : null;
   if (Array.isArray(value)) return value.map(plain);
-  if (
-    value !== null &&
-    typeof value === "object" &&
-    Object.getPrototypeOf(value) === Object.prototype
-  )
+  if (P.isObject(value) && Object.getPrototypeOf(value) === Object.prototype)
     return R.fromEntries(R.toEntries(value).map(([k, v]) => [k, plain(v)]));
   return value;
 };

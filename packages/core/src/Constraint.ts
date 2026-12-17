@@ -26,6 +26,7 @@ import type { AnyCodec, ColumnRef, ReferentialAction } from "./Column.ts";
 import { Compiler, type Dialect, type PostgresOnly, type SqliteOnly } from "./Dialect.ts";
 import type { AnyExpr, Expr } from "./Expr.ts";
 import * as Arr from "effect/Array";
+import * as P from "effect/Predicate";
 
 export type { ReferentialAction } from "./Column.ts";
 
@@ -294,8 +295,7 @@ export const exclude = (
   },
 });
 
-export const isConstraint = (u: unknown): u is AnyConstraint =>
-  typeof u === "object" && u !== null && TypeId in u;
+export const isConstraint = (u: unknown): u is AnyConstraint => P.isObjectOrArray(u) && TypeId in u;
 
 // ---------------------------------------------------------------------------
 // Snapshots
