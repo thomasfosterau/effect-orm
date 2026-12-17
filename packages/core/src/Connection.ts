@@ -481,16 +481,33 @@ export const executeDecoded = <A>(
     decodeRows(prepare, schema)(rows, sql),
   );
 
+/**
+ * Each row schema's array decoder. Effect caches a compiled parser by AST, so
+ * a new `Schema.Array` per query would compile its decoder again every time.
+ */
+const rowsDecoders = new WeakMap<
+  Schema.Top,
+  (input: unknown) => Effect.Effect<ReadonlyArray<unknown>, Schema.SchemaError>
+>();
+
+const rowsDecoder = <A>(schema: Schema.Codec<A, any, never, never>) => {
+  let decoder = rowsDecoders.get(schema);
+  if (decoder === undefined) {
+    decoder = Schema.decodeUnknownEffect(Schema.Array(schema));
+    rowsDecoders.set(schema, decoder);
+  }
+  return decoder as (input: unknown) => Effect.Effect<ReadonlyArray<A>, Schema.SchemaError>;
+};
+
 /** Decode raw rows with a selection's schema. */
-export const decodeRows =
-  <A>(
-    prepare: (rows: RawRows) => ReadonlyArray<unknown>,
-    schema: Schema.Codec<A, any, never, never>,
-  ) =>
-  (rows: RawRows, sql: string): Effect.Effect<ReadonlyArray<A>, DecodeError> =>
-    Schema.decodeUnknownEffect(Schema.Array(schema))(prepare(rows)).pipe(
-      Effect.mapError((cause) => new DecodeError({ cause, sql })),
-    );
+export const decodeRows = <A>(
+  prepare: (rows: RawRows) => ReadonlyArray<unknown>,
+  schema: Schema.Codec<A, any, never, never>,
+) => {
+  const decode = rowsDecoder(schema);
+  return (rows: RawRows, sql: string): Effect.Effect<ReadonlyArray<A>, DecodeError> =>
+    decode(prepare(rows)).pipe(Effect.mapError((cause) => new DecodeError({ cause, sql })));
+};
 
 // ---------------------------------------------------------------------------
 // Batches

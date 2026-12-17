@@ -845,11 +845,22 @@ const isOptionalOnInsert = (c: AnyColumn) =>
   c.config.defaultSql !== undefined ||
   c.config.defaultFn !== undefined;
 
-/** The decoded row as a Schema. Its `Encoded` side is the driver row. */
+const selectSchemas = new WeakMap<AnyTable, Schema.Top>();
+
+/**
+ * The decoded row as a Schema. Its `Encoded` side is the driver row. One
+ * schema per table, so its compiled decoder is reused.
+ */
 export const selectSchema = <T extends AnyTable>(
   table: T,
-): Schema.Struct<SelectFields<Columns<T>>> =>
-  Schema.Struct(mapColumns(table, (c) => c.schema)) as any;
+): Schema.Struct<SelectFields<Columns<T>>> => {
+  let schema = selectSchemas.get(table);
+  if (schema === undefined) {
+    schema = Schema.Struct(mapColumns(table, (c) => c.schema));
+    selectSchemas.set(table, schema);
+  }
+  return schema as any;
+};
 
 /** The insert payload as a Schema, e.g. to validate an HTTP request body. */
 export const insertSchema = <T extends AnyTable>(
