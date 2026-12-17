@@ -71,10 +71,12 @@ jobs:
           cache: false
           run-install: |
             - args: ["--frozen-lockfile", "--ignore-scripts"]
+      # Formats the CHANGELOGs it writes: a multi-paragraph changeset leaves
+      # whitespace-only lines that fail `vp check`.
       - name: Create or update the Version Packages PR
         uses: changesets/action/version@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
         with:
-          script: pnpm changeset version
+          script: pnpm version-packages
           commit-message: Version Packages
           pr-title: Version Packages
 
