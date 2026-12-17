@@ -16,7 +16,7 @@
  * changed in place: changing one needs a hand-written migration, since the
  * columns and indexes that use it would have to be rebuilt.
  */
-import { Dialect, Migration, SchemaObject, type Snapshot } from "@thomasfosterau/effect-orm";
+import { Dialect, Migration, SchemaObject } from "@thomasfosterau/effect-orm";
 import type { CollationRef } from "@thomasfosterau/effect-orm/Column";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as P from "effect/Predicate";

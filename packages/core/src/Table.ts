@@ -997,7 +997,7 @@ export const constraints = (table: AnyTable): ReadonlyArray<AnyConstraint> =>
 export const primaryKeyColumns = (table: AnyTable): ReadonlyArray<AnyColumn> => {
   const m = meta(table);
   const all = R.values(m.columns);
-  const pk = constraints(table).find((c) => c._tag === "PrimaryKey");
+  const pk = constraints(table).find((c) => P.isTagged(c, "PrimaryKey"));
   if (pk) return pk.columns.map((k) => all.find((c) => c.name === k.name)!);
   return all.filter((c) => c.config.primaryKey);
 };
@@ -1053,7 +1053,7 @@ export const getConfig = <T extends AnyTable>(table: T): TableConfig<T> => {
         .filter((c) => c.config.unique)
         .map((c) => ({ name: undefined, columns: [c], nullsNotDistinct: false })),
       ...declared.flatMap((c) =>
-        c._tag === "Unique"
+        P.isTagged(c, "Unique")
           ? [
               {
                 name: c.name,
@@ -1079,7 +1079,7 @@ export const getConfig = <T extends AnyTable>(table: T): TableConfig<T> => {
         ];
       }),
       ...declared.flatMap((c) =>
-        c._tag === "ForeignKey"
+        P.isTagged(c, "ForeignKey")
           ? [
               {
                 name: c.name,
@@ -1092,7 +1092,7 @@ export const getConfig = <T extends AnyTable>(table: T): TableConfig<T> => {
           : [],
       ),
     ],
-    checks: declared.filter((c): c is Check => c._tag === "Check"),
+    checks: declared.filter((c): c is Check => P.isTagged(c, "Check")),
   };
 };
 

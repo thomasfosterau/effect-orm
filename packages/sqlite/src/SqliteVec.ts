@@ -22,7 +22,6 @@
  * and are sent as sqlite-vec's binary form. Vector columns also work in
  * ordinary tables (stored as BLOBs), with the distance functions.
  */
-import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import type * as Dialect from "@thomasfosterau/effect-orm/Dialect";
 import type { SqliteOnly } from "@thomasfosterau/effect-orm/Dialect";

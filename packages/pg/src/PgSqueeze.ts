@@ -26,7 +26,6 @@ import {
   Migration,
   type Requirement,
   SchemaObject,
-  type Snapshot,
   Table,
 } from "@thomasfosterau/effect-orm";
 import * as Extension from "./Extension.ts";

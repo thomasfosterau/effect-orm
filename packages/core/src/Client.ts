@@ -92,6 +92,7 @@ import * as Table from "./Table.ts";
 import * as Arr from "effect/Array";
 import { definedEntries } from "./internal/defined.ts";
 import * as R from "effect/Record";
+import * as Option from "effect/Option";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -192,8 +193,8 @@ export interface DatabaseClient<D extends Database.AnyDatabase> extends Builders
    *     db.transaction(transfer, { isolationLevel: "serializable" }).pipe(
    *       Effect.retry({
    *         while: (e) =>
-   *           e._tag === "SqlError" &&
-   *           (e.reason._tag === "SerializationError" || e.reason._tag === "DeadlockError"),
+   *           P.isTagged(e, "SqlError") &&
+   *           (P.isTagged(e.reason, "SerializationError") || P.isTagged(e.reason, "DeadlockError")),
    *         times: 5,
    *         schedule: Schedule.exponential("10 millis").pipe(Schedule.jittered),
    *       }),
@@ -375,7 +376,7 @@ const fallbackReactivity = new WeakMap<SqlClient.SqlClient, Reactivity.Reactivit
 
 const reactivityFor = (primary: SqlClient.SqlClient): Effect.Effect<Reactivity.Reactivity> =>
   Effect.flatMap(Effect.serviceOption(Reactivity.Reactivity), (found) => {
-    if (found._tag === "Some") return Effect.succeed(found.value);
+    if (Option.isSome(found)) return Effect.succeed(found.value);
     const cached = fallbackReactivity.get(primary);
     if (cached) return Effect.succeed(cached);
     return Effect.tap(Reactivity.make, (r) =>
@@ -428,7 +429,7 @@ const transaction = <A, E, R>(
   if (!hasOptions(options)) return conn.primary.withTransaction(effect);
   return Effect.gen(function* () {
     const outer = yield* Effect.serviceOption(conn.primary.transactionService);
-    if (outer._tag === "Some")
+    if (Option.isSome(outer))
       return yield* Effect.die(
         new TransactionOptionsError(
           "Transaction options apply only to the outermost transaction, and this one is nested",

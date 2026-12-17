@@ -23,14 +23,7 @@ import {
   sql,
   Table,
 } from "@thomasfosterau/effect-orm";
-import {
-  failure,
-  type Harness,
-  setup,
-  test as registerTest,
-  plain,
-  failureTagged,
-} from "../harness.ts";
+import { failure, type Harness, setup, test as registerTest, failureTagged } from "../harness.ts";
 import { fixture } from "../schema.ts";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";

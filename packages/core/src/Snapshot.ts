@@ -19,6 +19,7 @@ import { encoderFor } from "./Expr.ts";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
+import * as Match from "effect/Match";
 
 export type ObjectSnapshot = SchemaObject.ObjectSnapshot;
 export type ConstraintSnapshot = Constraint.ConstraintSnapshot;
@@ -420,8 +421,8 @@ export const dataKinds: ReadonlySet<string> = new Set(["table", "virtual_table"]
 
 /** Changes that can lose data. Migrators refuse them unless asked. */
 export const isDestructive = (change: Change): boolean =>
-  (change._tag === "Drop" && dataKinds.has(change.object.kind)) ||
-  (change._tag === "AlterTable" && change.columns.some((c) => c._tag === "DropColumn"));
+  (P.isTagged(change, "Drop") && dataKinds.has(change.object.kind)) ||
+  (P.isTagged(change, "AlterTable") && change.columns.some((c) => P.isTagged(c, "DropColumn")));
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -498,30 +499,33 @@ export const diff = (from: Snapshot, to: Snapshot): ReadonlyArray<Change> => {
 
 /** A one-line, human readable description of a change. */
 export const describe = (change: Change): string => {
-  switch (change._tag) {
-    case "Create":
-      return `create ${change.object.kind} ${change.object.name}`;
-    case "Drop":
-      return `drop ${change.object.kind} ${change.object.name}`;
-    case "Replace":
-      return `replace ${change.after.kind} ${change.after.name}`;
-    case "AlterTable": {
-      const t = change.after.name;
+  return Match.valueTags(change, {
+    Create: (ch) => {
+      return `create ${ch.object.kind} ${ch.object.name}`;
+    },
+    Drop: (ch) => {
+      return `drop ${ch.object.kind} ${ch.object.name}`;
+    },
+    Replace: (ch) => {
+      return `replace ${ch.after.kind} ${ch.after.name}`;
+    },
+    AlterTable: (ch) => {
+      const t = ch.after.name;
       return [
-        ...change.columns.map((c) =>
-          c._tag === "AddColumn"
+        ...ch.columns.map((c) =>
+          P.isTagged(c, "AddColumn")
             ? `add column ${t}.${c.column.name}`
-            : c._tag === "DropColumn"
+            : P.isTagged(c, "DropColumn")
               ? `drop column ${t}.${c.column.name}`
               : `alter column ${t}.${c.after.name}`,
         ),
-        ...change.constraints.map(
+        ...ch.constraints.map(
           (c) =>
-            `${c._tag === "AddConstraint" ? "add" : "drop"} constraint ${t}.${c.constraint.name}`,
+            `${P.isTagged(c, "AddConstraint") ? "add" : "drop"} constraint ${t}.${c.constraint.name}`,
         ),
       ].join(", ");
-    }
-  }
+    },
+  });
 };
 
 // ---------------------------------------------------------------------------

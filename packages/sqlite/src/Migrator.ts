@@ -30,6 +30,7 @@ import * as Extension from "./Extension.ts";
 import type { TriggerDefinition } from "./Trigger.ts";
 import type { VirtualTableDefinition } from "./VirtualTable.ts";
 import * as Arr from "effect/Array";
+import * as P from "effect/Predicate";
 
 /**
  * `SqliteClient` of `@effect/sql-sqlite-node`, found by its key rather than
@@ -57,7 +58,7 @@ const alterTable = (
 ) => {
   const changes = columnChanges.filter(
     (c) =>
-      c._tag !== "AlterColumn" ||
+      !P.isTagged(c, "AlterColumn") ||
       JSON.stringify(uncommented(c.before)) !== JSON.stringify(uncommented(c.after)),
   );
   // SQLite cannot add or drop a constraint in place.
@@ -65,11 +66,11 @@ const alterTable = (
     Arr.isReadonlyArrayNonEmpty(constraints) ||
     JSON.stringify(before.definition.options ?? {}) !==
       JSON.stringify(table.definition.options ?? {}) ||
-    changes.some((c) => c._tag !== "AddColumn" || !canAddInPlace(c.column));
+    changes.some((c) => !P.isTagged(c, "AddColumn") || !canAddInPlace(c.column));
   if (!rebuild) {
     return {
       statements: changes.map((c) =>
-        c._tag === "AddColumn"
+        P.isTagged(c, "AddColumn")
           ? `ALTER TABLE ${quote(table.name)} ADD COLUMN ${columnDefinition(c.column, isStrict(table))}`
           : "",
       ),
@@ -78,7 +79,7 @@ const alterTable = (
   }
   const skip = new Set(
     changes.flatMap((c) =>
-      c._tag === "AddColumn" || c._tag === "DropColumn" ? [c.column.name] : [],
+      P.isTagged(c, "AddColumn") || P.isTagged(c, "DropColumn") ? [c.column.name] : [],
     ),
   );
   // Columns on both sides are copied; added columns take their default, and

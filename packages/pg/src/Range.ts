@@ -11,7 +11,6 @@
  *
  *     const week = Range.make("2024-01-01", "2024-01-08") // daterange [2024-01-01, 2024-01-08)
  */
-import * as Arr from "effect/Array";
 import * as BigDecimal from "effect/BigDecimal";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -158,7 +157,7 @@ const element = <T>(e: ElementType<T>) => e;
 const parseInstant = (text: string): DateTime.Utc | undefined => {
   const iso = text.replace(" ", "T").replace(/([+-]\d\d)$/, "$1:00");
   const dt = DateTime.make(iso);
-  return dt._tag === "Some" ? DateTime.toUtc(dt.value) : undefined;
+  return Option.isSome(dt) ? DateTime.toUtc(dt.value) : undefined;
 };
 
 const elements = {
@@ -185,7 +184,7 @@ const elements = {
     schema: Schema.BigDecimal,
     parse: (s) => {
       const d = BigDecimal.fromString(s);
-      return d._tag === "Some" ? d.value : undefined;
+      return Option.isSome(d) ? d.value : undefined;
     },
     format: BigDecimal.format,
   }),

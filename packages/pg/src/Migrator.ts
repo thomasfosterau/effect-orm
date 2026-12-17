@@ -48,6 +48,8 @@ import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
 import { numericLiteral } from "@thomasfosterau/effect-orm/internal/numeric";
+import * as P from "effect/Predicate";
+import * as Match from "effect/Match";
 
 const pg = Dialect.postgres;
 const q = pg.quote;
@@ -393,11 +395,13 @@ const alterTable: Migration.TableRenderer["alter"] = (
   const others = constraints.filter((c) => c.constraint.type !== "primaryKey");
   // A constraint that only stops being NOT VALID is validated, not recreated.
   const added = new Map(
-    others.flatMap((c) => (c._tag === "AddConstraint" ? [[c.constraint.name, c.constraint]] : [])),
+    others.flatMap((c) =>
+      P.isTagged(c, "AddConstraint") ? [[c.constraint.name, c.constraint]] : [],
+    ),
   );
   const validated = new Set(
     others.flatMap((c) => {
-      if (c._tag !== "DropConstraint" || !c.constraint.notValid) return [];
+      if (!P.isTagged(c, "DropConstraint") || !c.constraint.notValid) return [];
       const next = added.get(c.constraint.name);
       if (!next || next.notValid) return [];
       const { notValid: _b, ...before } = c.constraint;
@@ -409,30 +413,33 @@ const alterTable: Migration.TableRenderer["alter"] = (
     ...partition.detach,
     ...(pkChanged && pkBefore ? [`${t} DROP CONSTRAINT IF EXISTS ${q(pkBefore.name)}`] : []),
     ...others.flatMap((c) =>
-      c._tag === "DropConstraint" && !validates(c.constraint)
+      P.isTagged(c, "DropConstraint") && !validates(c.constraint)
         ? [`${t} DROP CONSTRAINT IF EXISTS ${q(c.constraint.name)}`]
         : [],
     ),
     ...changes.flatMap((change): ReadonlyArray<string> => {
-      switch (change._tag) {
-        case "AddColumn":
+      return Match.valueTags(change, {
+        AddColumn: (ch) => {
           return [
-            `${t} ADD COLUMN ${columnDefinition({ ...change.column, primaryKey: false })}`,
-            ...(change.column.comment !== undefined
-              ? [columnComment(table, change.column.name, change.column.comment)]
+            `${t} ADD COLUMN ${columnDefinition({ ...ch.column, primaryKey: false })}`,
+            ...(ch.column.comment !== undefined
+              ? [columnComment(table, ch.column.name, ch.column.comment)]
               : []),
           ];
-        case "DropColumn":
-          return [`${t} DROP COLUMN ${q(change.column.name)}`];
-        case "AlterColumn":
-          return alterColumn(table, change.before, change.after);
-      }
+        },
+        DropColumn: (ch) => {
+          return [`${t} DROP COLUMN ${q(ch.column.name)}`];
+        },
+        AlterColumn: (ch) => {
+          return alterColumn(table, ch.before, ch.after);
+        },
+      });
     }),
     ...(pkChanged && pkAfter
       ? [`${t} ADD CONSTRAINT ${q(pkAfter.name)} PRIMARY KEY (${columnList(pkAfter.columns)})`]
       : []),
     ...others.flatMap((c) =>
-      c._tag !== "AddConstraint"
+      !P.isTagged(c, "AddConstraint")
         ? []
         : validated.has(c.constraint.name)
           ? [`${t} VALIDATE CONSTRAINT ${q(c.constraint.name)}`]
@@ -445,8 +452,8 @@ const alterTable: Migration.TableRenderer["alter"] = (
   // Postgres refuses to change the type of, or drop, a column a view reads.
   const breaksViews = changes.some(
     (c) =>
-      c._tag === "DropColumn" ||
-      (c._tag === "AlterColumn" &&
+      P.isTagged(c, "DropColumn") ||
+      (P.isTagged(c, "AlterColumn") &&
         (c.before.type !== c.after.type ||
           (c.after.generated !== undefined && !sameGenerated(c.before, c.after)))),
   );

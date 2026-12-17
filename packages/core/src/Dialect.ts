@@ -298,7 +298,7 @@ export const inlineSql = (compiled: Compiled, dialect: Dialect): string =>
     compiled,
     (t) => t,
     (slot) =>
-      slot._tag === "Param"
+      P.isTagged(slot, "Param")
         ? dialect.literal(Schema.encodeUnknownSync(slot.encoder)(slot.value))
         : renderFragment(dialect, slot.fragment, (v) => dialect.literal(v), true),
   ).join("");
@@ -359,7 +359,7 @@ export class Compiler {
       partial,
       (t) => t,
       (slot) =>
-        slot._tag === "Param"
+        P.isTagged(slot, "Param")
           ? bind(slot.value)
           : renderFragment(this.dialect, slot.fragment, bind, false),
     ).join("");

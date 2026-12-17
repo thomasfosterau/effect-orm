@@ -13,7 +13,7 @@
  * casts the binary representation as it is. A changed cast is recreated.
  */
 import { Dialect, SchemaObject } from "@thomasfosterau/effect-orm";
-import { Migration, type Snapshot } from "@thomasfosterau/effect-orm";
+import { Migration } from "@thomasfosterau/effect-orm";
 import type { AnyBuilder, PgFunction } from "./Function.ts";
 
 export interface Options {

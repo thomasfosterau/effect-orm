@@ -88,7 +88,7 @@ export type Keys = ReadonlyArray<unknown> | Readonly<Record<string, ReadonlyArra
  */
 export const invalidate = (conn: Connection, keys: Keys): Effect.Effect<void> =>
   Effect.flatMap(Effect.serviceOption(conn.primary.transactionService), (tx) =>
-    tx._tag === "Some"
+    Option.isSome(tx)
       ? conn.primary.afterCommit(Effect.sync(() => conn.reactivity.invalidateUnsafe(keys)))
       : conn.reactivity.invalidate(keys),
   );
@@ -172,10 +172,13 @@ type Target_ = { readonly _tag: "primary" } | { readonly _tag: "replica"; readon
 
 const primaryTarget: Target_ = { _tag: "primary" };
 
+const isPrimary = (target: Target_): target is Extract<Target_, { readonly _tag: "primary" }> =>
+  P.isTagged(target, "primary");
+
 /** Should this read go to the primary? Writes always do, and count towards read-your-writes. */
 const routesToPrimary = (conn: Connection, access: Access): Effect.Effect<boolean> =>
   Effect.gen(function* () {
-    if (access._tag === "write") {
+    if (P.isTagged(access, "write")) {
       yield* recordWrite(conn, access.table);
       return true;
     }
@@ -183,7 +186,7 @@ const routesToPrimary = (conn: Connection, access: Access): Effect.Effect<boolea
       return true;
     // Inside a transaction, read what the transaction wrote.
     const tx = yield* Effect.serviceOption(conn.primary.transactionService);
-    if (tx._tag === "Some") return true;
+    if (Option.isSome(tx)) return true;
     // Read your writes: this request wrote one of the tables.
     const written = (yield* RequestWrites)?.get(conn.primary);
     return written !== undefined && access.tables.some((t) => written.has(t));
@@ -203,7 +206,7 @@ const nextReplica = (conn: Connection, now: number, tried: ReadonlySet<number>):
 };
 
 const clientOf = (conn: Connection, target: Target_): SqlClient.SqlClient =>
-  target._tag === "primary" ? conn.primary : Arr.getUnsafe(conn.replicas, target.index);
+  P.isTagged(target, "replica") ? Arr.getUnsafe(conn.replicas, target.index) : conn.primary;
 
 /** The client a statement should run on. */
 export const clientFor = (conn: Connection, access: Access): Effect.Effect<SqlClient.SqlClient> =>
@@ -231,7 +234,7 @@ export const withClient = <A, E, R>(
     if (yield* routesToPrimary(conn, access)) return yield* use(conn.primary);
     const tried = new Set<number>();
     const attempt = (target: Target_): Effect.Effect<A, E, R> =>
-      target._tag === "primary"
+      isPrimary(target)
         ? use(conn.primary)
         : use(clientOf(conn, target)).pipe(
             Effect.catchIf(isConnectionError, (error) =>
@@ -329,7 +332,7 @@ export const toFragment = (compiled: Compiled): Effect.Effect<Statement.Fragment
         compiled,
         (text) => Effect.succeed([Statement.literal(text)]),
         (slot) =>
-          slot._tag === "Param"
+          P.isTagged(slot, "Param")
             ? Effect.map(Schema.encodeUnknownEffect(slot.encoder)(slot.value), (v) => [
                 Statement.parameter(compiled.bind ? compiled.bind(v) : v),
               ])

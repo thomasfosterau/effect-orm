@@ -16,7 +16,7 @@
  * disables it in place.
  */
 import { Dialect, SchemaObject } from "@thomasfosterau/effect-orm";
-import { Migration, type Snapshot } from "@thomasfosterau/effect-orm";
+import { Migration } from "@thomasfosterau/effect-orm";
 import type { PgFunction } from "./Function.ts";
 import * as Arr from "effect/Array";
 

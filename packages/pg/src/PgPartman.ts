@@ -32,7 +32,6 @@ import {
   Migration,
   type Requirement,
   SchemaObject,
-  type Snapshot,
   Table,
 } from "@thomasfosterau/effect-orm";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";

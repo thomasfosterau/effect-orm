@@ -25,6 +25,7 @@ import * as Api from "./Api.ts";
 import type { BranchRef } from "./Credentials.ts";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
+import * as P from "effect/Predicate";
 
 // ---------------------------------------------------------------------------
 // Catalog
@@ -254,7 +255,7 @@ export const waitForChange = (ref: BranchRef, id: string, options: WaitOptions =
       change.state === "completed" ? Effect.succeed(change) : Effect.fail(failed(change.state)),
     ),
     Effect.retry({
-      while: (e) => e._tag === "ClusterChangeError" && e.state !== "canceled",
+      while: (e) => P.isTagged(e, "ClusterChangeError") && e.state !== "canceled",
       schedule: Schedule.spaced(options.interval ?? Duration.seconds(5)),
     }),
     Effect.timeoutOrElse({

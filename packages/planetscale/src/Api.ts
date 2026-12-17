@@ -24,6 +24,8 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
+import * as P from "effect/Predicate";
+import * as Option from "effect/Option";
 
 /** A PlanetScale API call failed. */
 export class PlanetScaleError extends Data.TaggedError("PlanetScaleError")<{
@@ -113,9 +115,9 @@ export const make = (options: ApiOptions): Effect.Effect<ApiShape, never, HttpCl
                   });
             if (response.status >= 200 && response.status < 300) return json;
             const body = Schema.decodeUnknownOption(ErrorBody)(json);
-            const code = body._tag === "Some" ? body.value.code : undefined;
+            const code = Option.isSome(body) ? body.value.code : undefined;
             const message =
-              body._tag === "Some" && body.value.message !== undefined
+              Option.isSome(body) && body.value.message !== undefined
                 ? body.value.message
                 : `HTTP ${response.status}`;
             return yield* Effect.fail(fail(response.status, code, message));
@@ -145,7 +147,7 @@ export const layerConfig: Layer.Layer<Api, Config.ConfigError, HttpClient.HttpCl
         definedKeys({
           organization,
           token,
-          tokenId: tokenId._tag === "Some" ? tokenId.value : undefined,
+          tokenId: Option.isSome(tokenId) ? tokenId.value : undefined,
         }),
       );
     }),
@@ -274,7 +276,7 @@ export const waitForBranch = (database: string, branch: string, options: WaitOpt
         : Effect.fail(new BranchNotReadyError({ database, branch })),
     ),
     Effect.retry({
-      while: (e) => e._tag === "BranchNotReadyError",
+      while: (e) => P.isTagged(e, "BranchNotReadyError"),
       schedule: Schedule.spaced(options.interval ?? Duration.seconds(2)),
     }),
     Effect.timeoutOrElse({

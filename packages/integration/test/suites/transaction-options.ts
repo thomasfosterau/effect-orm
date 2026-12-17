@@ -9,18 +9,20 @@ import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import { describe, expect } from "vite-plus/test";
 import { Client, count, eq } from "@thomasfosterau/effect-orm";
 import { type Harness, rawQuery } from "../harness.ts";
 import { fixture } from "../schema.ts";
+import * as P from "effect/Predicate";
 
 /** The defect an effect died with. */
 const defect = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.map(Effect.exit(effect), (exit) => {
     if (Exit.isSuccess(exit)) throw new Error("Expected a defect, got a success");
     const die = Cause.findDefect(exit.cause);
-    if (die._tag !== "Success")
+    if (!Result.isSuccess(die))
       throw new Error(`Expected a defect, got ${Cause.pretty(exit.cause)}`);
     return die.success;
   });
@@ -161,8 +163,9 @@ export const transactionOptions = (h: Harness) => {
               .pipe(
                 Effect.retry({
                   while: (e) =>
-                    e._tag === "SqlError" &&
-                    (e.reason._tag === "SerializationError" || e.reason._tag === "DeadlockError"),
+                    P.isTagged(e, "SqlError") &&
+                    (P.isTagged(e.reason, "SerializationError") ||
+                      P.isTagged(e.reason, "DeadlockError")),
                   times: 5,
                   schedule: Schedule.exponential("10 millis").pipe(Schedule.jittered),
                 }),

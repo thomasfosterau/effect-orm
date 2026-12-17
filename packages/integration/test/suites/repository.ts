@@ -2,7 +2,6 @@
  * Repositories (`Repository.make`): CRUD by primary key, soft deletes,
  * joining transactions, and routing to replicas and the right database.
  */
-import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

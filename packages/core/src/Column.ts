@@ -688,8 +688,8 @@ export const composeStorage = (storage: AnyCodec, field: AnyCodec): AnyCodec =>
   storage.pipe(Schema.decodeTo(field as Schema.Codec<unknown, unknown>));
 
 const literalKind = (ast: SchemaAST.AST): "string" | "number" | "boolean" | undefined => {
-  const literals = ast._tag === "Literal" ? [ast] : ast._tag === "Union" ? ast.types : [];
-  if (Arr.isReadonlyArrayEmpty(literals) || !literals.every((t) => t._tag === "Literal"))
+  const literals = SchemaAST.isLiteral(ast) ? [ast] : SchemaAST.isUnion(ast) ? ast.types : [];
+  if (Arr.isReadonlyArrayEmpty(literals) || !literals.every((t) => SchemaAST.isLiteral(t)))
     return undefined;
   const kinds = new Set(literals.map((t) => typeof t.literal));
   if (kinds.size !== 1) return undefined;
@@ -702,23 +702,23 @@ const portable = (field: AnyCodec, ast: SchemaAST.AST): AnyColumnBuilder | undef
   const store = (builder: AnyColumnBuilder, sqlType = builder.config.sqlType) =>
     new ColumnBuilder(composeStorage(builder.schema, field), { ...builder.config, sqlType });
   const literal = literalKind(ast);
-  if (ast._tag === "String" || literal === "string") {
+  if (SchemaAST.isString(ast) || literal === "string") {
     const max = checkIds(ast).find((r) => r.id === "effect/schema/isMaxLength");
     return store(text(), max ? `varchar(${max.payload.maxLength})` : "text");
   }
-  if (ast._tag === "Number" || literal === "number") {
+  if (SchemaAST.isNumber(ast) || literal === "number") {
     const isInt =
       ids.includes("effect/schema/isInt") ||
       ids.includes("effect/schema/isInt32") ||
       (literal === "number" &&
-        (ast._tag === "Literal" ? [ast] : (ast as SchemaAST.Union).types).every((t) =>
+        (SchemaAST.isLiteral(ast) ? [ast] : (ast as SchemaAST.Union).types).every((t) =>
           Number.isInteger((t as SchemaAST.Literal).literal),
         ));
     return store(isInt ? integer() : real());
   }
-  if (ast._tag === "Boolean" || literal === "boolean") return store(boolean());
-  if (ast._tag === "BigInt") return store(bigint());
-  if (ast._tag === "Declaration" && ids.includes("effect/schema/DateTimeUtc"))
+  if (SchemaAST.isBoolean(ast) || literal === "boolean") return store(boolean());
+  if (SchemaAST.isBigInt(ast)) return store(bigint());
+  if (SchemaAST.isDeclaration(ast) && ids.includes("effect/schema/DateTimeUtc"))
     return store(timestamp());
   return undefined;
 };
@@ -779,7 +779,7 @@ export const fromSchemaWith = (
   let inner = field;
   let ast = SchemaAST.toEncoded(field.ast);
   let nullable = false;
-  if (ast._tag === "Union" && ast.types.some((t) => t._tag === "Null")) {
+  if (SchemaAST.isUnion(ast) && ast.types.some((t) => SchemaAST.isNull(t))) {
     const from = (field as unknown as { readonly from?: { readonly members?: unknown } }).from;
     const members = (from?.members ?? undefined) as ReadonlyArray<AnyCodec> | undefined;
     const rest = members?.filter((m) => SchemaAST.toEncoded(m.ast)._tag !== "Null");

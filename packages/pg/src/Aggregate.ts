@@ -21,7 +21,6 @@
  * named arguments for an aggregate). The result is the state's type, or
  * `returns` with a `final` function. A changed aggregate is recreated.
  */
-import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import { Dialect, Expr, SchemaObject } from "@thomasfosterau/effect-orm";
 import { Migration, type Snapshot } from "@thomasfosterau/effect-orm";

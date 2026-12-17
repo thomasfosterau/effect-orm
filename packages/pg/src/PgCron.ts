@@ -27,13 +27,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
-import {
-  Dialect,
-  Migration,
-  type Requirement,
-  SchemaObject,
-  type Snapshot,
-} from "@thomasfosterau/effect-orm";
+import { Dialect, Migration, type Requirement, SchemaObject } from "@thomasfosterau/effect-orm";
 import { type Expr, isExpr } from "@thomasfosterau/effect-orm/Expr";
 import * as Column from "./Column.ts";
 import * as Extension from "./Extension.ts";

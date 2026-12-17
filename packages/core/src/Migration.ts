@@ -32,6 +32,7 @@ import type { IndexDefinition } from "./TableIndex.ts";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
+import * as Match from "effect/Match";
 
 // ---------------------------------------------------------------------------
 // Renderers
@@ -217,7 +218,7 @@ export const render = (
   }
   const oldByKey = new Map(from.objects.map((o) => [key(o), o]));
   const changed = new Set(
-    changes.map((c) => key(c._tag === "Create" || c._tag === "Drop" ? c.object : c.after)),
+    changes.map((c) => key(P.isTagged(c, "Create") || P.isTagged(c, "Drop") ? c.object : c.after)),
   );
 
   const dropFirst = new Set<string>(); // keys of old objects to drop in phase 1
@@ -245,37 +246,34 @@ export const render = (
   };
 
   for (const c of changes) {
-    switch (c._tag) {
-      case "Create":
-        break;
-      case "Drop":
-        dropFirst.add(key(c.object));
-        break;
-      case "Replace": {
+    Match.valueTags(c, {
+      Create: () => {},
+      Drop: (ch) => {
+        dropFirst.add(key(ch.object));
+      },
+      Replace: (ch) => {
         if (
-          same(c.before.definition, c.after.definition) &&
-          same(c.before.dependsOn, c.after.dependsOn)
+          same(ch.before.definition, ch.after.definition) &&
+          same(ch.before.dependsOn, ch.after.dependsOn)
         ) {
           // Only the comment changed.
-          inPlace.set(key(c.after), commentChange(c.before, c.after));
-          break;
+          inPlace.set(key(ch.after), commentChange(ch.before, ch.after));
+          return;
         }
-        const replaced = kind(c.after).replace?.(c.before, c.after);
-        const statements = replaced && [...replaced, ...commentChange(c.before, c.after)];
-        if (statements) inPlace.set(key(c.after), statements);
+        const replaced = kind(ch.after).replace?.(ch.before, ch.after);
+        const statements = replaced && [...replaced, ...commentChange(ch.before, ch.after)];
+        if (statements) inPlace.set(key(ch.after), statements);
         else {
-          dropFirst.add(key(c.before));
-          invalidate(key(c.after));
+          dropFirst.add(key(ch.before));
+          invalidate(key(ch.after));
         }
-        break;
-      }
-      case "AlterTable": {
-        const r = renderer.table.alter(c.before, c.after, c.columns, c.constraints);
-        alters.set(key(c.after), [...r.statements, ...commentChange(c.before, c.after)]);
-        invalidate(key(c.after), r.invalidates);
-        break;
-      }
-    }
+      },
+      AlterTable: (ch) => {
+        const r = renderer.table.alter(ch.before, ch.after, ch.columns, ch.constraints);
+        alters.set(key(ch.after), [...r.statements, ...commentChange(ch.before, ch.after)]);
+        invalidate(key(ch.after), r.invalidates);
+      },
+    });
   }
   // A changed object that also has to be recreated is simply dropped and created.
   for (const k of recreate) if (changed.has(k)) recreate.delete(k);
@@ -285,7 +283,7 @@ export const render = (
 
   const statements: Array<string> = [];
   for (const o of Arr.reverse(from.objects)) if (dropFirst.has(key(o))) statements.push(...drop(o));
-  const created = new Set(changes.flatMap((c) => (c._tag === "Create" ? [key(c.object)] : [])));
+  const created = new Set(changes.flatMap((c) => (P.isTagged(c, "Create") ? [key(c.object)] : [])));
   for (const o of to.objects) {
     const k = key(o);
     if (created.has(k) || (dropFirst.has(k) && !alters.has(k))) statements.push(...create(o));

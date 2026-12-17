@@ -28,7 +28,7 @@
  * drops and recreates it.
  */
 import { Dialect, SchemaObject, Table } from "@thomasfosterau/effect-orm";
-import { Migration, type Snapshot } from "@thomasfosterau/effect-orm";
+import { Migration } from "@thomasfosterau/effect-orm";
 import { Compiler } from "@thomasfosterau/effect-orm/Dialect";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
 import type { Role } from "./Role.ts";

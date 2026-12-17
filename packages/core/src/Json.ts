@@ -59,6 +59,7 @@ import { type ColumnBuilder, custom } from "./Column.ts";
 import { type Column as TableColumn, TableTypeId, type Table } from "./Table.ts";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
+import * as Match from "effect/Match";
 
 export const JsonTypeId: unique symbol = Symbol.for("effect-orm/Json");
 export type JsonTypeId = typeof JsonTypeId;
@@ -244,8 +245,8 @@ type Key = string | number;
 const structural = (ast: AST.AST): AST.AST => {
   let a: AST.AST = ast;
   for (let i = 0; i < 32; i++) {
-    if (a._tag === "Suspend") a = a.thunk();
-    else if (a.encoding && a._tag !== "Objects" && a._tag !== "Arrays")
+    if (AST.isSuspend(a)) a = a.thunk();
+    else if (a.encoding && !AST.isObjects(a) && !AST.isArrays(a))
       a = a.encoding[a.encoding.length - 1]!.to;
     else return a;
   }
@@ -264,31 +265,31 @@ const stepAst = (ast: AST.AST, key: Key, path: ReadonlyArray<Key>): Located => {
   const fail = () => {
     throw new PathError(`JSON path ${JSON.stringify(path)}: cannot read ${JSON.stringify(key)}`);
   };
-  switch (a._tag) {
-    case "Objects": {
+  return Match.value(a).pipe(
+    Match.tag("Objects", (x) => {
       if (typeof key !== "string") return fail();
-      const ps = a.propertySignatures.find((p) => p.name === key);
+      const ps = x.propertySignatures.find((p) => p.name === key);
       if (ps) return { ast: ps.type, nullable: AST.isOptional(ps.type) };
-      if (Arr.isReadonlyArrayNonEmpty(a.indexSignatures))
-        return { ast: a.indexSignatures[0].type, nullable: true };
+      if (Arr.isReadonlyArrayNonEmpty(x.indexSignatures))
+        return { ast: x.indexSignatures[0].type, nullable: true };
       return fail();
-    }
-    case "Arrays": {
+    }),
+    Match.tag("Arrays", (x) => {
       if (typeof key !== "number") return fail();
-      if (key < a.elements.length)
+      if (key < x.elements.length)
         return {
-          ast: Arr.getUnsafe(a.elements, key),
-          nullable: AST.isOptional(Arr.getUnsafe(a.elements, key)),
+          ast: Arr.getUnsafe(x.elements, key),
+          nullable: AST.isOptional(Arr.getUnsafe(x.elements, key)),
         };
-      if (Arr.isReadonlyArrayNonEmpty(a.rest)) return { ast: a.rest[0], nullable: true };
+      if (Arr.isReadonlyArrayNonEmpty(x.rest)) return { ast: x.rest[0], nullable: true };
       return fail();
-    }
-    case "Union": {
+    }),
+    Match.tag("Union", (x) => {
       const found: Array<AST.AST> = [];
       let nullable = false;
-      for (const member of a.types) {
+      for (const member of x.types) {
         const m = structural(member);
-        if (m._tag === "Null" || m._tag === "Undefined") {
+        if (AST.isNull(m) || AST.isUndefined(m)) {
           nullable = true;
           continue;
         }
@@ -303,13 +304,14 @@ const stepAst = (ast: AST.AST, key: Key, path: ReadonlyArray<Key>): Located => {
       }
       if (Arr.isReadonlyArrayEmpty(found)) return fail();
       return { ast: found.length === 1 ? Arr.getUnsafe(found, 0) : new AST.Union(found), nullable };
-    }
-    case "Unknown":
-    case "Any":
-      return { ast: a, nullable: true };
-    default:
+    }),
+    Match.tag("Unknown", "Any", (x) => {
+      return { ast: x, nullable: true };
+    }),
+    Match.orElse(() => {
       return fail();
-  }
+    }),
+  );
 };
 
 const locate = (info: JsonInfo, path: ReadonlyArray<Key>): Located => {
@@ -468,35 +470,43 @@ const scalarOf = (ast: AST.AST): Scalar | undefined => {
   const e = AST.toEncoded(ast);
   const kinds = new Set<Scalar>();
   const visit = (a: AST.AST): boolean => {
-    switch (a._tag) {
-      case "String":
-      case "TemplateLiteral":
+    return Match.value(a).pipe(
+      Match.tag("String", "TemplateLiteral", () => {
         kinds.add("string");
         return true;
-      case "Number":
+      }),
+      Match.tag("Number", () => {
         kinds.add("number");
         return true;
-      case "Boolean":
+      }),
+      Match.tag("Boolean", () => {
         kinds.add("boolean");
         return true;
-      case "Literal":
-        if (typeof a.literal === "string") kinds.add("string");
-        else if (typeof a.literal === "number") kinds.add("number");
-        else if (typeof a.literal === "boolean") kinds.add("boolean");
+      }),
+      Match.tag("Literal", (x) => {
+        if (typeof x.literal === "string") kinds.add("string");
+        else if (typeof x.literal === "number") kinds.add("number");
+        else if (typeof x.literal === "boolean") kinds.add("boolean");
         else return false;
         return true;
-      case "Enum":
-        for (const [, v] of a.enums) kinds.add(typeof v === "number" ? "number" : "string");
+      }),
+      Match.tag("Enum", (x) => {
+        for (const [, v] of x.enums) kinds.add(typeof v === "number" ? "number" : "string");
         return true;
-      case "Null":
+      }),
+      Match.tag("Null", () => {
         return true;
-      case "Union":
-        return a.types.every(visit);
-      case "Suspend":
-        return visit(a.thunk());
-      default:
+      }),
+      Match.tag("Union", (x) => {
+        return x.types.every(visit);
+      }),
+      Match.tag("Suspend", (x) => {
+        return visit(x.thunk());
+      }),
+      Match.orElse(() => {
         return false;
-    }
+      }),
+    );
   };
   return visit(e) && kinds.size === 1 ? [...kinds][0] : undefined;
 };
@@ -952,7 +962,7 @@ export const entries = <J extends JsonInput, const A extends string>(
   const i = info(json);
   const s = structural(i.schema.ast);
   let valueAst: AST.AST;
-  if (s._tag === "Objects") {
+  if (AST.isObjects(s)) {
     const types = [
       ...s.propertySignatures.map((p) => p.type),
       ...s.indexSignatures.map((x) => x.type),

@@ -643,9 +643,10 @@ export const now = (): DateTime.Utc => DateTime.nowUnsafe();
 // ---------------------------------------------------------------------------
 
 const isJson = (ast: SchemaAST.AST): boolean =>
-  ast._tag === "Objects" ||
-  ast._tag === "Arrays" ||
-  (ast._tag === "Union" && ast.types.every((t) => t._tag === "Objects" || t._tag === "Arrays"));
+  SchemaAST.isObjects(ast) ||
+  SchemaAST.isArrays(ast) ||
+  (SchemaAST.isUnion(ast) &&
+    ast.types.every((t) => SchemaAST.isObjects(t) || SchemaAST.isArrays(t)));
 
 /**
  * What Postgres stores beyond the portable columns: a UUID string
@@ -655,11 +656,11 @@ const isJson = (ast: SchemaAST.AST): boolean =>
  */
 export const schemaRule: Core.SchemaRule = (field, ast) => {
   const ids = Core.schemaIds(ast);
-  if (ast._tag === "String" && ids.includes("effect/schema/isUUID"))
+  if (SchemaAST.isString(ast) && ids.includes("effect/schema/isUUID"))
     return custom("uuid", Core.composeStorage(Schema.String, field));
-  if (ast._tag === "Declaration" && ids.includes("effect/schema/Date"))
+  if (SchemaAST.isDeclaration(ast) && ids.includes("effect/schema/Date"))
     return custom("timestamptz", Core.composeStorage(Schema.Date, field));
-  if (ast._tag === "Declaration" && ids.includes("effect/schema/Uint8Array"))
+  if (SchemaAST.isDeclaration(ast) && ids.includes("effect/schema/Uint8Array"))
     return custom("bytea", Core.composeStorage(BytesFromBytea, field));
   if (isJson(ast)) return jsonb(Schema.toCodecJson(field) as AnyCodec);
   return undefined;

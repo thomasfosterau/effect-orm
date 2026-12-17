@@ -4,6 +4,7 @@ import * as Layer from "effect/Layer";
 import { describe, expect, it } from "vite-plus/test";
 import { Client, Database, eq } from "@thomasfosterau/effect-orm";
 import { Column, Migrator, VersionChain, VersionTree } from "../src/index.ts";
+import * as Result from "effect/Result";
 
 // `entity` is a leaf with a leaf below it; a refinable `entity` lets a node
 // move from one to the other by updating its identity row's `type`.
@@ -40,7 +41,7 @@ const refine = (refinable: boolean) => {
 describe("VersionTree refinable levels", () => {
   it("cascades a node's new type down its levels", async () => {
     const result = await refine(true);
-    expect(result._tag === "Success" && result.success).toEqual([{ type: "person" }]);
+    expect(Result.isSuccess(result) && result.success).toEqual([{ type: "person" }]);
   });
 
   it("refuses the move when no level on the path is refinable", async () => {

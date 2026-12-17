@@ -39,7 +39,6 @@ import {
   Migration,
   type Requirement,
   SchemaObject,
-  type Snapshot,
   Table,
 } from "@thomasfosterau/effect-orm";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";

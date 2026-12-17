@@ -442,7 +442,11 @@ export const fromSqlError = (
   tables: ReadonlyArray<Table.AnyTable> = [],
 ): ConstraintViolation | undefined => {
   const reason = error.reason;
-  if (reason._tag !== "UniqueViolation" && reason._tag !== "ConstraintError") return undefined;
+  if (
+    !Predicate.isTagged(reason, "UniqueViolation") &&
+    !Predicate.isTagged(reason, "ConstraintError")
+  )
+    return undefined;
   const parsed =
     dialect.name === "postgres" ? parsePostgres(reason.cause) : parseSqlite(reason.cause);
   if (!parsed) return undefined;

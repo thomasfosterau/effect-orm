@@ -106,6 +106,7 @@ import { definedKeys } from "./internal/defined.ts";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 import * as Order from "effect/Order";
+import * as Match from "effect/Match";
 
 type Simplify<A> = { [K in keyof A]: A[K] } & {};
 
@@ -234,11 +235,19 @@ export const natural = (): NaturalJoin => ({ _tag: "NaturalJoin" });
 const joinCondition = (
   condition: AnyExpr | JoinUsing<string> | NaturalJoin,
 ): { on: Node | undefined; using?: ReadonlyArray<string>; natural?: boolean } =>
-  "_tag" in condition && condition._tag === "JoinUsing"
+  isJoinUsing(condition)
     ? { on: undefined, using: condition.keys }
-    : "_tag" in condition && condition._tag === "NaturalJoin"
+    : isNaturalJoin(condition)
       ? { on: undefined, natural: true }
       : { on: condition.node };
+
+function isJoinUsing(c: AnyExpr | JoinUsing<string> | NaturalJoin): c is JoinUsing<string> {
+  return P.isTagged(c, "JoinUsing");
+}
+
+function isNaturalJoin(c: AnyExpr | NaturalJoin): c is NaturalJoin {
+  return P.isTagged(c, "NaturalJoin");
+}
 
 /** The SQL names of join `i`'s USING columns, checked against the tables before it. */
 const usingNames = (s: SelectState, i: number): ReadonlyArray<string> => {
@@ -630,7 +639,7 @@ export class ReturningQuery<Row, D extends string = never> extends Effectable.Cl
       decode: plan.decode as BatchStep<ReadonlyArray<Row>>["decode"],
       keys: this.keys as BatchStep<unknown>["keys"],
       table: this.table,
-      writes: this.access._tag === "write" ? this.access.table : undefined,
+      writes: P.isTagged(this.access, "write") ? this.access.table : undefined,
     });
   }
 }
@@ -680,19 +689,19 @@ const sourceKeys = (table: Table.AnyTable): ReadonlyArray<string> => {
 
 /** `pk = v` or `pk IN (v, ...)` with bound values, or a conjunction containing one. */
 const pinnedIds = (pk: Table.AnyColumn, node: Node): ReadonlyArray<unknown> | undefined => {
-  if (node._tag !== "Raw") return undefined;
+  if (!P.isTagged(node, "Raw")) return undefined;
   const parts = node.parts;
   const isPk = (p: string | Node | undefined) =>
-    typeof p === "object" && p._tag === "Column" && p.table === pk.table && p.name === pk.name;
+    typeof p === "object" && P.isTagged(p, "Column") && p.table === pk.table && p.name === pk.name;
   if (parts.length === 3 && isPk(parts[0]) && parts[1] === " = ") {
     const v = parts[2]!;
-    return typeof v === "object" && v._tag === "Param" ? [v.value] : undefined;
+    return typeof v === "object" && P.isTagged(v, "Param") ? [v.value] : undefined;
   }
   if (isPk(parts[0]) && parts[1] === " IN (" && parts[parts.length - 1] === ")") {
     const values: Array<unknown> = [];
     for (let i = 2; i < parts.length - 1; i += 2) {
       const v = parts[i]!;
-      if (typeof v !== "object" || v._tag !== "Param") return undefined;
+      if (typeof v !== "object" || !P.isTagged(v, "Param")) return undefined;
       if (i + 1 < parts.length - 1 && parts[i + 1] !== ", ") return undefined;
       values.push(v.value);
     }
@@ -1703,7 +1712,7 @@ const keysetKeys = (s: SelectState): ReadonlyArray<KeysetKey> | undefined => {
   if (Arr.isReadonlyArrayEmpty(pk)) return undefined;
   const columns = R.values(m.columns);
   const columnOf = (node: Node) =>
-    node._tag === "Column" && node.table === m.name
+    P.isTagged(node, "Column") && node.table === m.name
       ? columns.find((c) => c.name === node.name)
       : undefined;
   const keys: Array<KeysetKey> = [];
@@ -1878,11 +1887,11 @@ const operandOf = (q: AnySetOperand): Operand =>
     : { _tag: "Select", state: q["state"] };
 
 const operandKeys = (o: Operand): ReadonlyArray<string> =>
-  o._tag === "Compound" ? o.state.keys : R.keys(o.state.selection ?? {});
+  P.isTagged(o, "Compound") ? o.state.keys : R.keys(o.state.selection ?? {});
 
 const renderOperand = (c: Compiler, o: Operand, keys: ReadonlyArray<string>, i: number): string => {
   const columns = () => keys.map((k) => c.quote(k)).join(", ");
-  if (o._tag === "Compound")
+  if (P.isTagged(o, "Compound"))
     return `SELECT ${columns()} FROM (${renderCompound(c, o.state)}) AS ${c.quote(`_s${i}`)}`;
   const s = o.state;
   const sql = renderSelect(c, s, planOrdered(s, keys));
@@ -1908,7 +1917,7 @@ const renderCompound = (c: Compiler, s: CompoundState): string => {
 };
 
 const operandSources = (o: Operand): ReadonlyArray<string> =>
-  o._tag === "Select" ? sourcesOf(o.state) : compoundSources(o.state);
+  P.isTagged(o, "Select") ? sourcesOf(o.state) : compoundSources(o.state);
 
 const compoundSources = (s: CompoundState): ReadonlyArray<string> => [
   ...new Set([s.first, ...s.parts.map((p) => p.operand)].flatMap(operandSources)),
@@ -1918,7 +1927,7 @@ const compoundSources = (s: CompoundState): ReadonlyArray<string> => [
 const compoundKeys = (s: CompoundState): ReadonlyArray<string> => [
   ...new Set(
     [s.first, ...s.parts.map((p) => p.operand)].flatMap((o) =>
-      o._tag === "Select" ? keysOf(o.state) : compoundKeys(o.state),
+      P.isTagged(o, "Select") ? keysOf(o.state) : compoundKeys(o.state),
     ),
   ),
 ];
@@ -1934,7 +1943,7 @@ const compoundStart = (first: Operand, conn: Connection): CompoundState => {
   return {
     conn,
     keys,
-    plan: first._tag === "Compound" ? first.state.plan : planOrdered(first.state, keys),
+    plan: P.isTagged(first, "Compound") ? first.state.plan : planOrdered(first.state, keys),
     first,
     parts: [],
     orderBy: [],
@@ -1947,7 +1956,7 @@ const compoundStart = (first: Operand, conn: Connection): CompoundState => {
 const combine = (left: Operand, op: SetOperator, right: AnySetOperand): CompoundQuery<any, any> => {
   const conn = left.state.conn;
   let base: CompoundState;
-  if (left._tag === "Select") base = compoundStart(left, conn);
+  if (P.isTagged(left, "Select")) base = compoundStart(left, conn);
   else {
     const s = left.state;
     // INTERSECT binds tighter than UNION and EXCEPT, and ORDER BY / LIMIT apply to the whole.
@@ -1959,7 +1968,7 @@ const combine = (left: Operand, op: SetOperator, right: AnySetOperand): Compound
     base = wrap ? compoundStart(left, conn) : s;
   }
   const operand = operandOf(right);
-  if (operand._tag === "Select") planOrdered(operand.state, base.keys);
+  if (P.isTagged(operand, "Select")) planOrdered(operand.state, base.keys);
   return new CompoundQuery({ ...base, parts: [...base.parts, { op, operand }] });
 };
 
@@ -2596,10 +2605,9 @@ const renderInsert = (c: Compiler, s: InsertState, returning: Plan | undefined):
       target = ` ON CONSTRAINT ${c.quote(oc.constraint)}`;
     }
     if (oc.targetWhere) target += ` WHERE ${c.node(oc.targetWhere, false)}`;
-    sql +=
-      oc._tag === "Nothing"
-        ? ` ON CONFLICT${target} DO NOTHING`
-        : ` ON CONFLICT${target} DO UPDATE SET ${renderSet(c, s.table, oc.set, true)}${oc.setWhere ? ` WHERE ${c.node(oc.setWhere)}` : ""}`;
+    sql += P.isTagged(oc, "Nothing")
+      ? ` ON CONFLICT${target} DO NOTHING`
+      : ` ON CONFLICT${target} DO UPDATE SET ${renderSet(c, s.table, oc.set, true)}${oc.setWhere ? ` WHERE ${c.node(oc.setWhere)}` : ""}`;
   }
   if (returning) sql += ` RETURNING ${renderFields(c, returning, false)}`;
   return sql;
@@ -3274,16 +3282,20 @@ const renderMergeInsert = (c: Compiler, table: Table.AnyTable, values: Record<st
 };
 
 const renderMergeAct = (c: Compiler, table: Table.AnyTable, act: MergeAct): string => {
-  switch (act._tag) {
-    case "Update":
-      return `UPDATE SET ${renderSet(c, table, act.set, true)}`;
-    case "Insert":
-      return renderMergeInsert(c, table, act.values);
-    case "Delete":
+  return Match.valueTags(act, {
+    Update: (a) => {
+      return `UPDATE SET ${renderSet(c, table, a.set, true)}`;
+    },
+    Insert: (a) => {
+      return renderMergeInsert(c, table, a.values);
+    },
+    Delete: () => {
       return "DELETE";
-    case "Nothing":
+    },
+    Nothing: () => {
       return "DO NOTHING";
-  }
+    },
+  });
 };
 
 /** The statement's SQL, rendered with `c` (a statement's own, or an outer one's for a CTE). */
@@ -3312,9 +3324,9 @@ const mergeSources = (s: MergeState) => [
       s.on,
       ...s.clauses.flatMap((cl) => [
         ...(cl.and ? [cl.and] : []),
-        ...(cl.act._tag === "Update"
+        ...(P.isTagged(cl.act, "Update")
           ? valueNodes(cl.act.set)
-          : cl.act._tag === "Insert"
+          : P.isTagged(cl.act, "Insert")
             ? valueNodes(cl.act.values)
             : []),
       ]),
