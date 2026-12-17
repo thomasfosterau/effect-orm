@@ -193,9 +193,9 @@ const branchPath = (ref: BranchRef, ...rest: ReadonlyArray<string>) =>
     .join("");
 
 const decode =
-  <S extends Schema.Top>(schema: S, request: string) =>
+  <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S, request: string) =>
   (json: unknown) =>
-    Schema.decodeUnknownEffect(schema as any)(json).pipe(
+    Schema.decodeUnknownEffect(schema)(json).pipe(
       Effect.mapError(
         (cause) =>
           new Api.PlanetScaleError({
@@ -206,7 +206,7 @@ const decode =
             cause,
           }),
       ),
-    ) as Effect.Effect<S["Type"], Api.PlanetScaleError>;
+    );
 
 /** The extensions a branch's cluster can enable, and whether each is. */
 export const list = (ref: BranchRef) =>

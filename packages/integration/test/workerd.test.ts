@@ -71,7 +71,9 @@ const config :Workerd.Config = (
   ))],
 );`,
         );
-        await promisify(execFile)(workerd, ["test", join(dir, "config.capnp")]);
+        await expect(
+          promisify(execFile)(workerd, ["test", join(dir, "config.capnp")]),
+        ).resolves.toBeDefined();
       } finally {
         await rm(dir, { recursive: true, force: true });
       }

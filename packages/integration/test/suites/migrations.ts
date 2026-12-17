@@ -565,9 +565,9 @@ export const migrations = (h: Harness) => {
 
     test("migrates many versions in a row", () =>
       Effect.gen(function* () {
-        let cols: Record<string, ReturnType<typeof c.text>> = {};
+        const cols: Record<string, ReturnType<typeof c.text>> = {};
         for (let i = 0; i < 8; i++) {
-          cols = { ...cols, [`c${i}`]: c.text().nullable() as never };
+          cols[`c${i}`] = c.text().nullable() as never;
           const t = Table.make("wide", { id: c.integer().autoIncrement(), ...cols });
           yield* m.apply(Database.make("lib", { wide: t }));
           yield* rawQuery(`INSERT INTO wide (c${i}) VALUES ('v${i}')`);

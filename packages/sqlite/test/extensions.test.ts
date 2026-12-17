@@ -326,7 +326,7 @@ describe("sqlite-vec", () => {
   it("reports a missing library", () =>
     expect(
       run(Effect.void, [Extension.make("nope", { load: "/nonexistent/nope" })]),
-    ).rejects.toThrow());
+    ).rejects.toThrow(/Failed to load extension/));
 });
 
 describe("Extension", () => {

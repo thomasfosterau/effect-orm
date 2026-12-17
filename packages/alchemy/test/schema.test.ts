@@ -418,8 +418,8 @@ describe("Generate.baseline", () => {
 
 describe("Generate.check", () => {
   const problems = (e: { readonly _tag: string }) => {
-    expect(e._tag).toBe("MigrationCheckError");
-    return (e as Generate.MigrationCheckError).problems;
+    expect(e).toBeInstanceOf(Generate.MigrationCheckError);
+    return e instanceof Generate.MigrationCheckError ? e.problems : [];
   };
   const pgV3 = (() => {
     const users = Table.make("users", {

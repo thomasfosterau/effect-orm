@@ -1,0 +1,68 @@
+/**
+ * Hold the lint warnings to `lint-budget.json`: fail when a rule warns more
+ * often than its budget, or less often without the budget being lowered, so
+ * the counts only go down.
+ *
+ *     node scripts/lint-budget.ts            # check against the budget
+ *     node scripts/lint-budget.ts --update   # write the current counts
+ */
+import { execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+
+const isRecord = (u: unknown): u is Readonly<Record<string, unknown>> =>
+  typeof u === "object" && u !== null;
+
+const parse = (text: string): unknown => JSON.parse(text);
+
+const budgetPath = new URL("../lint-budget.json", import.meta.url);
+
+const lint = (): string => {
+  try {
+    return execFileSync("vp", ["lint", "--format", "json"], {
+      encoding: "utf8",
+      maxBuffer: 256 * 1024 * 1024,
+    });
+  } catch (error) {
+    // Errors fail `vp check` on their own; their warnings still count here.
+    const stdout = isRecord(error) ? error["stdout"] : undefined;
+    if (typeof stdout === "string" && stdout !== "") return stdout;
+    throw error;
+  }
+};
+
+const report = parse(lint());
+const diagnostics = isRecord(report) ? report["diagnostics"] : undefined;
+if (!Array.isArray(diagnostics)) throw new Error("vp lint --format json printed no diagnostics");
+const counts: Record<string, number> = {};
+for (const d of diagnostics as ReadonlyArray<unknown>) {
+  if (isRecord(d) && d["severity"] === "warning" && typeof d["code"] === "string") {
+    counts[d["code"]] = (counts[d["code"]] ?? 0) + 1;
+  }
+}
+const current = Object.fromEntries(Object.entries(counts).sort(([a], [b]) => a.localeCompare(b)));
+
+if (process.argv.includes("--update")) {
+  writeFileSync(budgetPath, JSON.stringify(current, null, 2) + "\n");
+  console.log("Lint budget updated:", current);
+} else {
+  const parsed = parse(readFileSync(budgetPath, "utf8"));
+  const budget: Record<string, number> = {};
+  if (isRecord(parsed)) {
+    for (const [rule, n] of Object.entries(parsed)) if (typeof n === "number") budget[rule] = n;
+  }
+  const rules = [...new Set([...Object.keys(budget), ...Object.keys(current)])].sort();
+  const over = rules.filter((r) => (current[r] ?? 0) > (budget[r] ?? 0));
+  const under = rules.filter((r) => (current[r] ?? 0) < (budget[r] ?? 0));
+  const line = (r: string) => `  ${r}: ${current[r] ?? 0} (budget ${budget[r] ?? 0})`;
+  if (over.length > 0) {
+    console.error(`More lint warnings than lint-budget.json allows:\n${over.map(line).join("\n")}`);
+    console.error("Fix the new findings; run `vp lint` to list them.");
+    process.exit(1);
+  }
+  if (under.length > 0) {
+    console.error(`Fewer lint warnings than budgeted:\n${under.map(line).join("\n")}`);
+    console.error("Lower the budget: node scripts/lint-budget.ts --update");
+    process.exit(1);
+  }
+  console.log("Lint warnings within budget:", current);
+}

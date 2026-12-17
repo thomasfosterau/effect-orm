@@ -93,7 +93,9 @@ describe("insert", () => {
       }),
     );
     expect(Exit.isFailure(exit)).toBe(true);
-    if (Exit.isFailure(exit)) expect(String(exit.cause)).toMatch(/SqlError|UniqueViolation|UNIQUE/);
+    expect(Exit.isFailure(exit) ? String(exit.cause) : "").toMatch(
+      /SqlError|UniqueViolation|UNIQUE/,
+    );
   });
 
   it("fails with an EncodeError when a value violates the column schema", async () => {
