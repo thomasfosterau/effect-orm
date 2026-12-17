@@ -233,7 +233,7 @@ export const bm25 = <T extends Table.AnyTable>(
   ...weights: ReadonlyArray<number>
 ): Expr<number, NameOf<T> | SqliteOnly> =>
   makeExpr(
-    raw("bm25(", self(table), ...weights.flatMap((w) => [", ", param(w, Schema.Number)]), ")"),
+    raw("bm25(", self(table), ...weights.flatMap((w) => [", ", param(w, Schema.Finite)]), ")"),
     SqlNumber,
   );
 
@@ -299,7 +299,7 @@ export const snippet = <T extends Table.AnyTable>(
       ", ",
       param(options.ellipsis ?? "…", Schema.String),
       ", ",
-      param(options.tokens ?? 16, Schema.Number),
+      param(options.tokens ?? 16, Schema.Int),
       ")",
     ),
     nullable(Schema.String),

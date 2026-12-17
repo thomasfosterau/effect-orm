@@ -22,7 +22,7 @@ class Member extends Schema.Class<Member>("Member")({
   bio: Schema.OptionFromNullOr(Schema.String),
   admin: Schema.Boolean,
   role: Schema.Literals(["member", "owner"]),
-  score: Schema.Number,
+  score: Schema.Finite,
   visits: Schema.BigInt,
   joinedAt: Schema.DateTimeUtc,
   // stored as text, read as a DateTime: the field's encoded side is stored

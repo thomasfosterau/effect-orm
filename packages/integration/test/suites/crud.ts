@@ -218,7 +218,7 @@ export const crud = (h: Harness) => {
           .values({ id: 1, authorId: 1, title: "ignored" })
           .onConflictDoUpdate({
             target: s.posts.id,
-            set: { status: "archived", views: sql`${s.posts.views} + 1`.as(Schema.Number) },
+            set: { status: "archived", views: sql`${s.posts.views} + 1`.as(Schema.Finite) },
           })
           .returning({ title: s.posts.title, status: s.posts.status, views: s.posts.views });
         expect(row).toEqual({ title: "Effect", status: "archived", views: 101 });
@@ -250,7 +250,7 @@ export const crud = (h: Harness) => {
       Effect.gen(function* () {
         yield* db
           .update(s.posts)
-          .set({ views: sql`${s.posts.views} * 2 + 1`.as(Schema.Number), title: s.posts.title })
+          .set({ views: sql`${s.posts.views} * 2 + 1`.as(Schema.Finite), title: s.posts.title })
           .where(gt(s.posts.views, 20));
         const rows = yield* db
           .select({ title: s.posts.title, views: s.posts.views })

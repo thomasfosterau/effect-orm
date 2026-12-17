@@ -10,6 +10,7 @@ import {
   param,
   raw,
 } from "@thomasfosterau/effect-orm/Expr";
+import { Float } from "@thomasfosterau/effect-orm/internal/float";
 
 /** A number argument: an expression, or a value sent as a parameter. */
 export type Num<L extends string = string> = Expr<OrNullable<number>, L> | number;
@@ -31,11 +32,11 @@ export const node = (value: Arg): Node => {
   if (isExpr(value)) return value.node;
   switch (typeof value) {
     case "number":
-      return param(value, Schema.Number);
+      return param(value, Float);
     case "bigint":
       return param(value, Schema.BigInt);
     case "boolean":
-      return param(value ? 1 : 0, Schema.Number);
+      return param(value ? 1 : 0, Schema.Int);
     case "string":
       return param(value, Schema.String);
     default:

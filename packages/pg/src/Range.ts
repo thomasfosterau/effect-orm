@@ -21,6 +21,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 import type { AnyCodec } from "@thomasfosterau/effect-orm/Column";
 import { nonNull } from "@thomasfosterau/effect-orm/Expr";
 import * as P from "effect/Predicate";
+import { Float } from "@thomasfosterau/effect-orm/internal/float";
 
 /** Which bounds are inclusive: `[` and `]` include, `(` and `)` exclude. */
 export type Bounds = "[)" | "[]" | "(]" | "()";
@@ -163,7 +164,7 @@ const parseInstant = (text: string): DateTime.Utc | undefined => {
 const elements = {
   int4range: element<number>({
     sqlType: "integer",
-    schema: Schema.Number,
+    schema: Schema.Int,
     parse: (s) => (Number.isFinite(Number(s)) ? Number(s) : undefined),
     format: String,
   }),
@@ -221,7 +222,7 @@ const subtypes = {
   timestamptz: elements.tstzrange,
   "double precision": element<number>({
     sqlType: "double precision",
-    schema: Schema.Number,
+    schema: Float,
     parse: (s) =>
       s === "Infinity" || s === "-Infinity" || Number.isFinite(Number(s)) ? Number(s) : undefined,
     format: String,

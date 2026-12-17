@@ -37,10 +37,10 @@ const pgDocs = Table.make("pg_docs", {
 const liteDocs = Table.make("lite_docs", {
   id: Sqlite.Column.integer().autoIncrement(),
   title: Sqlite.Column.text(),
-  meta: Sqlite.Column.json(Schema.Struct({ a: Schema.Number })),
+  meta: Sqlite.Column.json(Schema.Struct({ a: Schema.Finite })),
 });
 const plainDocs = Table.make("plain_docs", {
-  id: custom("integer", Schema.Number),
+  id: custom("integer", Schema.Int),
   title: custom("text", Schema.String),
 });
 const pgApp = Database.make("pg", { pgDocs, plainDocs });
@@ -238,8 +238,8 @@ export const dialectTypeTests = () => {
   check("Identity columns and sequences are Postgres only", () => {
     const seq = Pg.Sequence.make("n");
     const ids = Table.make("ids", {
-      always: custom("integer", Schema.Number).identity({ always: true }),
-      byDefault: custom("integer", Schema.Number).identity({ start: 10 }),
+      always: custom("integer", Schema.Int).identity({ always: true }),
+      byDefault: custom("integer", Schema.Int).identity({ start: 10 }),
       next: custom("bigint", Schema.BigInt).defaultSql(Pg.Sequence.nextvalDefault(seq)),
       name: custom("text", Schema.String),
     });

@@ -135,7 +135,7 @@ export const streaming = (h: Harness) => {
     seeded("a database error is a SqlError, not a defect", (db, s) =>
       Effect.gen(function* () {
         const bad = db
-          .select({ x: sql`no_such_column`.as(Schema.Number) })
+          .select({ x: sql`no_such_column`.as(Schema.Finite) })
           .from(s.users)
           .stream();
         const err = yield* failure(Stream.runCollect(bad));

@@ -41,7 +41,7 @@ const notes = Table.make("notes", {
   body: Sqlite.Column.text(),
 });
 const plain = Table.make("plain", {
-  id: custom("integer", Schema.Number),
+  id: custom("integer", Schema.Int),
   title: custom("text", Schema.String),
 });
 const app = Database.make("app", folders, files, plain);

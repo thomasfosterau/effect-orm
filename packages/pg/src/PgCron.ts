@@ -181,7 +181,7 @@ export const runTable = PgTable.makeIn("cron")("job_run_details", {
 });
 
 const JobRow = Schema.Struct({
-  jobid: Schema.Union([Schema.Number, Schema.NumberFromString, Schema.BigInt]),
+  jobid: Schema.Union([Schema.Int, Schema.FiniteFromString, Schema.BigInt]),
   jobname: Schema.OptionFromNullOr(Schema.String),
   schedule: Schema.String,
   command: Schema.String,

@@ -151,7 +151,7 @@ export const postgresColumns = (h: Harness) => {
           const rows = yield* db
             .select({ embedding: items.embedding })
             .from(items)
-            .orderBy(sql`${items.embedding} <-> ${"[1,2,3]"}`.as(Schema.Number));
+            .orderBy(sql`${items.embedding} <-> ${"[1,2,3]"}`.as(Schema.Finite));
           expect(rows).toEqual([{ embedding: [1, 2, 3] }, { embedding: [0.5, 0, -1] }]);
           const wrong = yield* failure(db.insert(items).values({ embedding: [1, 2] }));
           expect(wrong._tag).toBe("EncodeError");

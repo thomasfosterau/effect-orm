@@ -16,6 +16,7 @@ import * as Json from "@thomasfosterau/effect-orm/Json";
 import * as Geopoly from "./Geopoly.ts";
 import * as SqliteVec from "./SqliteVec.ts";
 import * as SchemaAST from "effect/SchemaAST";
+import { Float } from "@thomasfosterau/effect-orm/internal/float";
 
 export * from "@thomasfosterau/effect-orm/Column";
 
@@ -53,7 +54,7 @@ export const integer = () => custom("INTEGER", SqlInt);
  * `SqlClient.SafeIntegers` on, since otherwise the driver reads a number.
  */
 export const bigint = () => custom("INTEGER", Schema.Union([Schema.BigInt, BigIntFromInt]));
-export const real = () => custom("REAL", Schema.Number);
+export const real = () => custom("REAL", Float);
 export const text = () => custom("TEXT", Schema.String);
 /** `BLOB`: bytes, as a `Uint8Array`. */
 export const blob = () => custom("BLOB", Schema.Uint8Array);

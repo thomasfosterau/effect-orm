@@ -934,8 +934,8 @@ const renderSelect = (c: Compiler, s: SelectState, plan: Plan): string => {
   if (s.orderBy.length)
     sql += ` ORDER BY ${s.orderBy.map((o) => `${c.node(o.node)}${orderSuffix(o)}`).join(", ")}`;
   if (s.limit !== undefined || s.offset !== undefined) {
-    sql += ` LIMIT ${s.limit === undefined ? c.dialect.noLimit : c.node(param(s.limit, Schema.Number))}`;
-    if (s.offset !== undefined) sql += ` OFFSET ${c.node(param(s.offset, Schema.Number))}`;
+    sql += ` LIMIT ${s.limit === undefined ? c.dialect.noLimit : c.node(param(s.limit, Schema.Int))}`;
+    if (s.offset !== undefined) sql += ` OFFSET ${c.node(param(s.offset, Schema.Int))}`;
   }
   if (s.lock) sql += renderLock(c, s.lock);
   return sql;
@@ -1910,8 +1910,8 @@ const renderCompound = (c: Compiler, s: CompoundState): string => {
   if (s.orderBy.length)
     sql += ` ORDER BY ${s.orderBy.map((o) => `${c.quote(o.key)} ${o.direction}`).join(", ")}`;
   if (s.limit !== undefined || s.offset !== undefined) {
-    sql += ` LIMIT ${s.limit === undefined ? c.dialect.noLimit : c.node(param(s.limit, Schema.Number))}`;
-    if (s.offset !== undefined) sql += ` OFFSET ${c.node(param(s.offset, Schema.Number))}`;
+    sql += ` LIMIT ${s.limit === undefined ? c.dialect.noLimit : c.node(param(s.limit, Schema.Int))}`;
+    if (s.offset !== undefined) sql += ` OFFSET ${c.node(param(s.offset, Schema.Int))}`;
   }
   return sql;
 };

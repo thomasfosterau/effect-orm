@@ -21,6 +21,7 @@ import * as SchemaAST from "effect/SchemaAST";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import type * as Dialect from "./Dialect.ts";
 import { BigIntFromInt, type Expr, orBigInt, SqlInt } from "./Expr.ts";
+import { Float, FloatOrText } from "./internal/float.ts";
 import type { JsonCodec, JsonInfo } from "./Json.ts";
 import type * as Requirement from "./Requirement.ts";
 import { defined } from "./internal/defined.ts";
@@ -391,7 +392,7 @@ const BigIntValue = Schema.Union([Schema.BigInt, Schema.BigIntFromString, BigInt
 /** A 64-bit integer, decoded as a `bigint`. */
 export const bigint = () => custom("bigint", BigIntValue);
 
-const Real = Schema.Union([Schema.Number, Schema.NumberFromString]);
+const Real = FloatOrText;
 
 /** A double-precision float (`REAL` affinity on SQLite). */
 export const real = () => custom("double precision", Real);
@@ -497,7 +498,7 @@ export const date = () => custom("date", DateText);
 
 const DecimalText: Schema.Codec<string, string | number> = Schema.Union([
   Schema.String,
-  Schema.Number,
+  Float,
 ]).pipe(
   Schema.decodeTo(
     Schema.String,

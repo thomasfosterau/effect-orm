@@ -29,7 +29,7 @@ export const postgresComments = (h: Harness) => {
       Function.make(
         "double_it",
         { args: { n: Column.integer() }, returns: Column.integer(), volatility: "immutable" },
-        ({ n }) => Function.sql(sql`${n} * 2`.as(Schema.Number)),
+        ({ n }) => Function.sql(sql`${n} * 2`.as(Schema.Finite)),
       ),
       "Twice n",
     );

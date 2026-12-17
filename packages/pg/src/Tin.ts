@@ -76,7 +76,7 @@ const named = (name: string, value: Node | undefined): Node | undefined =>
   value === undefined ? undefined : raw(`${name} => `, value);
 
 const real = (n: number | undefined): Node | undefined =>
-  n === undefined ? undefined : raw(param(n, Schema.Number), "::real");
+  n === undefined ? undefined : raw(param(n, Schema.Finite), "::real");
 
 const texts = (values: ReadonlyArray<string> | undefined): Node | undefined =>
   values === undefined
@@ -239,7 +239,7 @@ export const highlightAnsi = <
         "wrap_to",
         options.wrapTo === undefined
           ? undefined
-          : raw(param(options.wrapTo, Schema.Number), "::integer"),
+          : raw(param(options.wrapTo, Schema.Int), "::integer"),
       ),
       named("query", options.query === undefined ? undefined : queryNode(options.query)),
     ]),

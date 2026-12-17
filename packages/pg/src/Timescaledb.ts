@@ -257,9 +257,9 @@ export const histogram = <L extends string>(
   make(
     call("histogram", [
       value.node,
-      param(min, Schema.Number),
-      param(max, Schema.Number),
-      raw(param(buckets, Schema.Number), "::integer"),
+      param(min, Schema.Finite),
+      param(max, Schema.Finite),
+      raw(param(buckets, Schema.Int), "::integer"),
     ]),
     nullable(Schema.Array(SqlNumber)),
     false,

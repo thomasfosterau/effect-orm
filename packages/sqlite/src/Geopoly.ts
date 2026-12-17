@@ -61,7 +61,7 @@ const close = (p: Polygon): Polygon => {
   return first && last && (first[0] !== last[0] || first[1] !== last[1]) ? [...p, first] : p;
 };
 
-const Vertices = Schema.Array(Schema.Tuple([Schema.Number, Schema.Number]));
+const Vertices = Schema.Array(Schema.Tuple([Schema.Finite, Schema.Finite]));
 
 /** A polygon as Geopoly's JSON text. Encoding closes it (repeats the first vertex). */
 export const PolygonFromJson: Schema.Codec<Polygon, string> = Schema.String.pipe(

@@ -281,7 +281,7 @@ export const subvector = <V extends VectorArg<string>>(
   count: number,
 ): Expr<NullIf<TypeOf<V>, ReadonlyArray<number>>, TablesOf<V> | PostgresOnly> =>
   vectorExpr(
-    call("subvector", [vectorNode(v), param(start, Schema.Number), param(count, Schema.Number)]),
+    call("subvector", [vectorNode(v), param(start, Schema.Int), param(count, Schema.Int)]),
     resultOf(vectorText, v, start, count),
     vectorTypeOf(v),
   );

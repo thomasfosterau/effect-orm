@@ -24,8 +24,8 @@ export const PostMeta = Schema.Struct({
 
 export const Payload = Schema.Struct({
   text: Schema.String,
-  n: Schema.Number,
-  nested: Schema.Struct({ list: Schema.Array(Schema.NullOr(Schema.Number)) }),
+  n: Schema.Finite,
+  nested: Schema.Struct({ list: Schema.Array(Schema.NullOr(Schema.Finite)) }),
   flag: Schema.Boolean,
 });
 
@@ -108,7 +108,7 @@ export const makeSchema = (c: Columns) => {
     id: c.integer().autoIncrement(),
     payload: c.json(Payload).nullable(),
     meta: c.json(PostMeta).default({ tags: ["x"], featured: true }),
-    list: c.json(Schema.Array(Schema.Number)).nullable(),
+    list: c.json(Schema.Array(Schema.Finite)).nullable(),
   });
 
   const app = Database.make("app", { users, posts, comments, samples, defaults, documents });

@@ -31,6 +31,7 @@ import * as Range from "./Range.ts";
 import * as Roaringbitmap from "./Roaringbitmap.ts";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
+import { Float, FloatOrText } from "@thomasfosterau/effect-orm/internal/float";
 
 export * from "@thomasfosterau/effect-orm/Column";
 
@@ -50,7 +51,7 @@ export const integer = () => custom("integer", SqlInt);
 const BigIntInt8 = Schema.Union([Schema.BigInt, Schema.BigIntFromString, BigIntFromInt]);
 
 /** int8 as a `number`, from a number, `bigint` or string; exact up to `Number.MAX_SAFE_INTEGER`. */
-const NumberFromInt8 = Schema.Union([Schema.Int, NumberFromBigInt, Schema.NumberFromString]).check(
+const NumberFromInt8 = Schema.Union([Schema.Int, NumberFromBigInt, Schema.FiniteFromString]).check(
   Schema.isInt(),
 );
 /**
@@ -76,9 +77,9 @@ export const smallint = () =>
   custom("smallint", SqlInt.check(Schema.isBetween({ minimum: -32768, maximum: 32767 })));
 
 /** float4. Values are rounded to single precision by Postgres. */
-export const real = () => custom("real", Schema.Union([Schema.Number, Schema.NumberFromString]));
+export const real = () => custom("real", FloatOrText);
 
-export const doublePrecision = () => custom("double precision", Schema.Number);
+export const doublePrecision = () => custom("double precision", Float);
 export const text = () => custom("text", Schema.String);
 
 /** At most `length` characters, counted as Postgres counts them (code points). */
@@ -384,7 +385,7 @@ export const multirangeOf = <S extends Range.Subtype>(type: RangeType<S>) => {
 /** Drivers return numeric as text, to keep its precision; some give a number. */
 const NumericText: Schema.Codec<string, string | number> = Schema.Union([
   Schema.String,
-  Schema.Number,
+  Float,
 ]).pipe(
   Schema.decodeTo(
     Schema.String,

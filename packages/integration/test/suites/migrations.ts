@@ -587,7 +587,7 @@ export const migrations = (h: Harness) => {
         });
         yield* m.apply(Database.make("lib", { seq }));
         const rows = yield* rawQuery<{ n: unknown }>(`SELECT n FROM ten`);
-        expect(Schema.decodeUnknownSync(Schema.Number)(Number(Arr.getUnsafe(rows, 0).n))).toBe(10);
+        expect(Schema.decodeUnknownSync(Schema.Finite)(Number(Arr.getUnsafe(rows, 0).n))).toBe(10);
       }));
 
     test("an effect/sql Migrator loader as a version step, recorded in its table", () =>

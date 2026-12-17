@@ -23,11 +23,11 @@ import { type Env, type Harness, plain, setup, test as registerTest } from "../h
 
 const Pet = Schema.Struct({ kind: Schema.Literals(["cat", "dog"]), name: Schema.String });
 const Profile = Schema.Struct({
-  age: Schema.Number,
+  age: Schema.Finite,
   active: Schema.Boolean,
   address: Schema.Struct({ city: Schema.String, zip: Schema.optionalKey(Schema.String) }),
   tags: Schema.Array(Schema.String),
-  scores: Schema.Record(Schema.String, Schema.Number),
+  scores: Schema.Record(Schema.String, Schema.Finite),
   pets: Schema.Array(Pet),
   nickname: Schema.optionalKey(Schema.String),
   joined: Schema.DateTimeUtcFromString,

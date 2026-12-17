@@ -193,7 +193,7 @@ export const dialectFunctions = (h: Harness) => {
             .where(gt(posts.views, Postgres.all(ages)))
             .orderBy(posts.title);
           expect(popular.map((r) => r.title)).toEqual(["Effect", "Prisma"]);
-          const picks = sql`ARRAY[10, 30]`.as(Schema.Array(Schema.Number));
+          const picks = sql`ARRAY[10, 30]`.as(Schema.Array(Schema.Finite));
           const picked = yield* db
             .select({ title: posts.title })
             .from(posts)

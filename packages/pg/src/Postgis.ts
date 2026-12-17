@@ -170,7 +170,7 @@ export const dwithin = <A extends Operand<string>, B extends Operand<string>>(
   distance: number,
 ): Expr<NullIf<TypeOf<A> | TypeOf<B>, boolean>, TablesOf<A> | TablesOf<B> | PostgresOnly> =>
   make(
-    call("ST_DWithin", [...pairNodes(a, b), param(distance, Schema.Number)]),
+    call("ST_DWithin", [...pairNodes(a, b), param(distance, Schema.Finite)]),
     resultOf(SqlBoolean, a, b),
   );
 
@@ -184,8 +184,8 @@ export const distance = <A extends Operand<string>, B extends Operand<string>>(
 /** `ST_SetSRID(ST_MakePoint(x, y), srid)`: a point, as a value to compare with. */
 export const makePoint = (x: number, y: number, srid = 4326): Expr<Point, PostgresOnly> => {
   const node = call("ST_SetSRID", [
-    call("ST_MakePoint", [param(x, Schema.Number), param(y, Schema.Number)]),
-    param(srid, Schema.Number),
+    call("ST_MakePoint", [param(x, Schema.Finite), param(y, Schema.Finite)]),
+    param(srid, Schema.Int),
   ]);
   // Selected as text (hex EWKB), which every driver can read.
   return { ...make<Point>(node, pointCodec(srid)), selectNode: raw("CAST(", node, " AS text)") };

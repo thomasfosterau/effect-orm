@@ -130,8 +130,8 @@ export const substr = <
     call(
       "substr",
       length === undefined
-        ? [s.node, arg(start, Schema.Number)]
-        : [s.node, arg(start, Schema.Number), arg(length, Schema.Number)],
+        ? [s.node, arg(start, Schema.Int)]
+        : [s.node, arg(start, Schema.Int), arg(length, Schema.Int)],
     ),
     text(s, start, length),
   );
@@ -172,7 +172,7 @@ export const left = <T extends Str, L extends string, const N extends Arg<number
   s: Expr<T, L>,
   n: N,
 ): Result<Nullable<T | ArgType<N>, string>, L | ArgTables<N>> => {
-  const count = arg(n, Schema.Number);
+  const count = arg(n, Schema.Int);
   return make(
     variant({
       postgres: call("left", [s.node, count]),
@@ -187,7 +187,7 @@ export const right = <T extends Str, L extends string, const N extends Arg<numbe
   s: Expr<T, L>,
   n: N,
 ): Result<Nullable<T | ArgType<N>, string>, L | ArgTables<N>> => {
-  const count = arg(n, Schema.Number);
+  const count = arg(n, Schema.Int);
   return make(
     variant({
       postgres: call("right", [s.node, count]),
@@ -260,7 +260,7 @@ export const round = <T extends Num, L extends string, const D extends Arg<numbe
       }),
       number(x),
     );
-  const d = arg(digits, Schema.Number);
+  const d = arg(digits, Schema.Int);
   return make(
     variant({
       postgres: raw("round(CAST(", x.node, " AS numeric), CAST(", d, " AS integer))"),
@@ -276,7 +276,7 @@ const math2 =
     x: Expr<T, L>,
     y: Y,
   ): Result<Nullable<T | ArgType<Y>, number>, L | ArgTables<Y>> =>
-    make(render(x.node, arg(y, Schema.Number)), number(x, y));
+    make(render(x.node, arg(y, Schema.Finite)), number(x, y));
 
 /** `x` to the power `y`. */
 export const power = math2((a, b) => call("power", [a, b]));

@@ -555,7 +555,7 @@ const srfCalls = new WeakMap<
 >();
 
 const seriesNumber = (n: number, type: string): Node =>
-  raw("CAST(", param(n, Schema.Number), ` AS ${type})`);
+  raw("CAST(", param(n, Schema.Finite), ` AS ${type})`);
 
 /**
  * `generate_series(start, stop, step)` as a source named `alias`: the
@@ -864,9 +864,9 @@ export const tableSample = <T extends Table.AnyTable>(
     render: (c) => {
       let sql = (m.namespace ? `${c.quote(m.namespace)}.` : "") + c.quote(m.sqlName);
       if (m.name !== m.sqlName) sql += ` AS ${c.quote(m.name)}`;
-      sql += ` TABLESAMPLE ${method.toUpperCase()} (${c.node(param(percent, Schema.Number))})`;
+      sql += ` TABLESAMPLE ${method.toUpperCase()} (${c.node(param(percent, Schema.Finite))})`;
       if (options?.repeatable !== undefined)
-        sql += ` REPEATABLE (${c.node(param(options.repeatable, Schema.Number))})`;
+        sql += ` REPEATABLE (${c.node(param(options.repeatable, Schema.Finite))})`;
       return sql;
     },
     sources: [real],

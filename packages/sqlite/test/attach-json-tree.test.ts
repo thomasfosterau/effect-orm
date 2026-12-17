@@ -13,7 +13,7 @@ const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
 const Meta = Schema.Struct({
   title: Schema.String,
   tags: Schema.Array(Schema.String),
-  stats: Schema.Struct({ views: Schema.Number }),
+  stats: Schema.Struct({ views: Schema.Finite }),
 });
 const posts = Table.make("posts", {
   id: Column.integer().primaryKey(),

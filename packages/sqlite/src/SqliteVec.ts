@@ -57,6 +57,7 @@ import * as Extension from "./Extension.ts";
 import { call, type TablesOf } from "./internal/fn.ts";
 import * as VirtualTable from "./VirtualTable.ts";
 import * as R from "effect/Record";
+import { Float } from "@thomasfosterau/effect-orm/internal/float";
 
 /** vec0 doesn't parse quoted names, so column names must be plain identifiers. */
 const quote = (name: string): string => {
@@ -80,7 +81,7 @@ const bytes = (u: Uint8Array): ArrayBuffer => {
 /** A float32 vector, as its binary form (a BLOB) or JSON text. */
 export const Float32: Schema.Codec<ReadonlyArray<number>, Uint8Array> = Schema.Uint8Array.pipe(
   Schema.decodeTo(
-    Schema.Array(Schema.Number),
+    Schema.Array(Float),
     SchemaTransformation.transform<ReadonlyArray<number>, Uint8Array>({
       decode: (u) => Array.from(new Float32Array(bytes(u))),
       encode: (v) => new Uint8Array(Float32Array.from(v).buffer),
@@ -147,7 +148,7 @@ export interface TableOptions<K extends string> {
 }
 
 /** An integer, bound as a bigint and read as a number. */
-const BoundInt: AnyCodec = Schema.Union([NumberFromBigInt, Schema.Number]);
+const BoundInt: AnyCodec = Schema.Union([NumberFromBigInt, Schema.Int]);
 
 /** The SQL type of a metadata, partition key or auxiliary column. */
 const scalarType = (c: AnyColumnBuilder, key: string): string => {

@@ -13,11 +13,11 @@ import * as Pg from "@thomasfosterau/effect-orm-pg";
 import * as Sqlite from "@thomasfosterau/effect-orm-sqlite";
 
 const Profile = Schema.Struct({
-  age: Schema.Number,
+  age: Schema.Finite,
   address: Schema.Struct({ city: Schema.String, zip: Schema.optionalKey(Schema.String) }),
   tags: Schema.Array(Schema.String),
-  scores: Schema.Record(Schema.String, Schema.Number),
-  pair: Schema.Tuple([Schema.String, Schema.Number]),
+  scores: Schema.Record(Schema.String, Schema.Finite),
+  pair: Schema.Tuple([Schema.String, Schema.Finite]),
   joined: Schema.DateTimeUtcFromString,
   nickname: Schema.optionalKey(Schema.String),
   pets: Schema.Array(Schema.Struct({ name: Schema.String })),

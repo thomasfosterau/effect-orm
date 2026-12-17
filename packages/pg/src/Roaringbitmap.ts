@@ -182,7 +182,7 @@ const bitmapNode = (b: BitmapArg<string>): Node =>
   isExpr(b) ? b.node : raw(param(b, codec), "::roaringbitmap");
 
 const intNode = (n: IntArg<string>): Node =>
-  isExpr(n) ? n.node : raw(param(n, Schema.Number), "::integer");
+  isExpr(n) ? n.node : raw(param(n, Schema.Int), "::integer");
 
 const call = (name: string, args: ReadonlyArray<Node>): Node => {
   const parts: Array<string | Node> = [`${name}(`];
@@ -327,8 +327,8 @@ export const range = <B extends BitmapArg<string>>(
   bitmap(
     call("rb_range", [
       bitmapNode(b),
-      raw(param(start, Schema.Number), "::bigint"),
-      raw(param(end, Schema.Number), "::bigint"),
+      raw(param(start, Schema.Int), "::bigint"),
+      raw(param(end, Schema.Int), "::bigint"),
     ]),
     resultOf(codec, b),
   );
@@ -342,8 +342,8 @@ export const rangeCardinality = <B extends BitmapArg<string>>(
   make(
     call("rb_range_cardinality", [
       bitmapNode(b),
-      raw(param(start, Schema.Number), "::bigint"),
-      raw(param(end, Schema.Number), "::bigint"),
+      raw(param(start, Schema.Int), "::bigint"),
+      raw(param(end, Schema.Int), "::bigint"),
     ]),
     resultOf(SqlNumber, b, start, end),
   );

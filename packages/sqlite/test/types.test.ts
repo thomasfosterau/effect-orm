@@ -108,7 +108,7 @@ export const typeTests = () => {
   // Bound to the client's connection: nothing left to provide.
   expectTypeOf<Requires<typeof allUsers>>().toEqualTypeOf<never>();
 
-  const partial = db.select({ id: users.id, n: sql`1`.as(Schema.Number) }).from(users);
+  const partial = db.select({ id: users.id, n: sql`1`.as(Schema.Finite) }).from(users);
   expectTypeOf<Success<typeof partial>>().toEqualTypeOf<
     ReadonlyArray<{ readonly id: number; readonly n: number }>
   >();

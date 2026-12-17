@@ -124,7 +124,7 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
     mood: Pg.Column.enumOf(mood),
     email: Pg.Column.domainOf(email),
     at: Pg.Column.timestamp(),
-    doc: Pg.Column.jsonb(Schema.Struct({ a: Schema.Number })).nullable(),
+    doc: Pg.Column.jsonb(Schema.Struct({ a: Schema.Finite })).nullable(),
     flag: Pg.Column.boolean(),
   });
   expectTypeOf<Table.Select<typeof pgTable>>().toEqualTypeOf<{
@@ -227,7 +227,7 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
   // --- raw sql -------------------------------------------------------------------
 
   const raw = sql`length(${s.users.name})`;
-  expectTypeOf(raw.as(Schema.Number)).toEqualTypeOf<
+  expectTypeOf(raw.as(Schema.Finite)).toEqualTypeOf<
     import("@thomasfosterau/effect-orm/Expr").Expr<number, "users">
   >();
   // A raw fragment over posts still cannot sneak into a users query.
@@ -413,7 +413,7 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
     Expr<unknown, "users" | "posts">
   >();
   expectTypeOf(sql.join([1, 2], sql`${s.comments.id}`)).toExtend<Expr<unknown, "comments">>();
-  expectTypeOf(sql`${s.users.id}`.mapWith(Schema.Number)).toEqualTypeOf<Expr<number, "users">>();
+  expectTypeOf(sql`${s.users.id}`.mapWith(Schema.Finite)).toEqualTypeOf<Expr<number, "users">>();
   expectTypeOf(sql`EXISTS ${commented}`).toExtend<Expr<unknown, "posts">>();
 
   // --- more operators ----------------------------------------------------------------

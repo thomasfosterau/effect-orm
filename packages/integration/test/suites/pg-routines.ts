@@ -79,7 +79,7 @@ export const postgresRoutines = (h: Harness) => {
       Plpgsql.block([
         q
           .update(posts)
-          .set({ views: sql`${posts.views} + ${by}`.as(Schema.Number) })
+          .set({ views: sql`${posts.views} + ${by}`.as(Schema.Finite) })
           .where(eq(posts.id, post)),
       ]),
   );
@@ -190,7 +190,7 @@ export const postgresRoutines = (h: Harness) => {
         const levelRank = Function.make(
           "level_rank",
           { args: { l: Column.enumOf(level) }, returns: Column.integer(), volatility: "immutable" },
-          ({ l }) => Function.sql(sql`CASE ${l} WHEN 'low' THEN 1 ELSE 2 END`.as(Schema.Number)),
+          ({ l }) => Function.sql(sql`CASE ${l} WHEN 'low' THEN 1 ELSE 2 END`.as(Schema.Finite)),
         );
         const rank = Cast.make(Column.enumOf(level), Column.integer(), { function: levelRank });
         const tagged = Table.make("tagged", {

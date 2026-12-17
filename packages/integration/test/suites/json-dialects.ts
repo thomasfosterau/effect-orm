@@ -15,8 +15,8 @@ import { type Env, type Harness, setup, test as registerTest, plain } from "../h
 const Item = Schema.Struct({
   sku: Schema.String,
   tags: Schema.Array(Schema.String),
-  price: Schema.Number,
-  dims: Schema.optionalKey(Schema.Struct({ w: Schema.Number, h: Schema.Number })),
+  price: Schema.Finite,
+  dims: Schema.optionalKey(Schema.Struct({ w: Schema.Finite, h: Schema.Finite })),
   note: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 
@@ -98,7 +98,7 @@ export const postgresJson = (h: Harness) => {
         const found = yield* c
           .select({
             tags: Pg.Json.pathQuery(items.doc, "$.tags[*]", Schema.String),
-            first: Pg.Json.pathQueryFirst(items.doc, "$.dims.w", Schema.Number),
+            first: Pg.Json.pathQueryFirst(items.doc, "$.dims.w", Schema.Finite),
           })
           .from(items)
           .orderBy(items.id);

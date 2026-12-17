@@ -278,7 +278,7 @@ export const errors = (h: Harness) => {
     seeded("a raw expression with the wrong schema is a DecodeError carrying the SQL", (db, s) =>
       Effect.gen(function* () {
         const err = yield* failure(
-          db.select({ n: sql`${s.users.name}`.as(Schema.Number) }).from(s.users),
+          db.select({ n: sql`${s.users.name}`.as(Schema.Finite) }).from(s.users),
         );
         expect(err).toMatchObject({ _tag: "DecodeError", sql: expect.stringMatching(/SELECT/) });
       }),
@@ -316,7 +316,7 @@ export const errors = (h: Harness) => {
     seeded("DecodeError survives a round trip through its schema", (db, s) =>
       Effect.gen(function* () {
         const err = yield* failureTagged(
-          db.select({ n: sql`${s.users.name}`.as(Schema.Number) }).from(s.users),
+          db.select({ n: sql`${s.users.name}`.as(Schema.Finite) }).from(s.users),
           "DecodeError",
         );
         const json = Schema.encodeSync(Schema.toCodecJson(DecodeError))(err);
@@ -332,7 +332,7 @@ export const errors = (h: Harness) => {
     test("a syntax error in raw SQL is a SqlError", (db, s) =>
       Effect.gen(function* () {
         const err = yield* failure(
-          db.select({ x: sql`this is not sql`.as(Schema.Number) }).from(s.users),
+          db.select({ x: sql`this is not sql`.as(Schema.Finite) }).from(s.users),
         );
         expect(err._tag).toBe("SqlError");
       }));

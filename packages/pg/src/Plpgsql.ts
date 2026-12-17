@@ -471,8 +471,7 @@ function for_<const S extends ReadonlyArray<Stmt>>(
     Expr.SqlInt as AnyCodec,
   );
   const list = body(i);
-  const bound = (v: number | Expr.Expr<number, PostgresOnly>) =>
-    operand(v, Schema.Number as AnyCodec);
+  const bound = (v: number | Expr.Expr<number, PostgresOnly>) => operand(v, Schema.Int as AnyCodec);
   return statement((ctx) =>
     renderLoop(
       ctx,

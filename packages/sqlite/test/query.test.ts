@@ -242,7 +242,7 @@ describe("select", () => {
       Effect.gen(function* () {
         yield* seed(db);
         const rows = yield* db
-          .select({ len: sql`length(${users.name})`.as(Schema.Number) })
+          .select({ len: sql`length(${users.name})`.as(Schema.Finite) })
           .from(users)
           .where(inArray(users.name, ["Ada"]));
         expect(rows).toEqual([{ len: 3 }]);

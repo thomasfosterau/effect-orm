@@ -23,6 +23,7 @@ import type { Compiler, PostgresOnly } from "./Dialect.ts";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
 import * as P from "effect/Predicate";
+import { FloatOrText } from "./internal/float.ts";
 
 export const ExprTypeId: unique symbol = Symbol.for("effect-orm/Expr");
 export type ExprTypeId = typeof ExprTypeId;
@@ -284,7 +285,7 @@ export const nullableIf = (schema: AnyCodec, ...when: ReadonlyArray<AnyCodec>): 
  */
 export const NumberFromBigInt = Schema.BigInt.pipe(
   Schema.decodeTo(
-    Schema.Number,
+    Schema.Finite,
     SchemaTransformation.transform({
       decode: (n: bigint) => Number(n),
       encode: (n: number) => BigInt(n),
@@ -312,7 +313,7 @@ export const BigIntFromInt = Schema.Int.pipe(
  * node-postgres int8 as a string.
  */
 export const SqlNumber: Schema.Codec<number, number | string | bigint, never, never> = Schema.Union(
-  [Schema.Number, Schema.NumberFromString, NumberFromBigInt],
+  [FloatOrText, NumberFromBigInt],
 );
 
 /**
@@ -326,7 +327,7 @@ export const SqlNumber: Schema.Codec<number, number | string | bigint, never, ne
 export const orBigInt = <S extends Schema.Codec<any, number, never, never>>(
   schema: S,
 ): Schema.Codec<S["Type"], S["Encoded"] | bigint, never, never> =>
-  Schema.Union([Schema.Number, NumberFromBigInt]).pipe(
+  Schema.Union([Schema.Finite, NumberFromBigInt]).pipe(
     Schema.decodeTo(schema, SchemaTransformation.passthrough({ strict: false })),
   );
 

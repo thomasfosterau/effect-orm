@@ -87,7 +87,7 @@ export const match = <T extends Table.AnyTable, W extends Text>(
   const t = Table.meta(table).name;
   const col = (name: string) => ({ _tag: "Column" as const, table: t, name });
   const extra = (name: string, value: number | undefined) =>
-    value === undefined ? [] : [" AND ", col(name), " = ", param(value, Schema.Number)];
+    value === undefined ? [] : [" AND ", col(name), " = ", param(value, Schema.Int)];
   return make(
     raw(
       "(",

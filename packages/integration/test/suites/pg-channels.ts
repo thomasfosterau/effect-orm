@@ -14,7 +14,7 @@ export const postgresChannels = (h: Harness) => {
   const orders = Table.make("orders", { id: Column.integer().primaryKey() });
   const app = Database.make("pgchannels", { orders });
   const unique = () => `orders_${Math.random().toString(36).slice(2, 10)}`;
-  const Order = Schema.Struct({ id: Schema.Number, total: Schema.Number });
+  const Order = Schema.Struct({ id: Schema.Finite, total: Schema.Finite });
 
   // Listen, give LISTEN time to register, then send.
   const exchange = <A, E, R, R2>(
