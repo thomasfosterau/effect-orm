@@ -401,10 +401,14 @@ export interface Migrator {
   /** Migrations applied to a database, oldest first. */
   readonly history: (
     database: Database.AnyDatabase,
-  ) => Effect.Effect<ReadonlyArray<HistoryEntry>, SqlError, SqlClient.SqlClient>;
+  ) => Effect.Effect<ReadonlyArray<HistoryEntry>, SqlError | StateError, SqlClient.SqlClient>;
 }
 
 export const stateTable = "_effect_orm_schema";
+
+const decodeStatements = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Array(Schema.String)),
+);
 
 /** Which version steps each database has run. */
 export const stepsTable = "_effect_orm_steps";
@@ -668,11 +672,16 @@ export const make = (options: MigratorOptions): Migrator => {
         `SELECT ${q("id")}, ${q("statements")}, ${q("applied_at")} FROM ${q(stateTable)} WHERE ${q("database")} = ${d.placeholder(0)} ORDER BY ${q("id")}`,
         [database.name],
       ).withoutTransform;
-      return rows.map((r) => ({
-        id: Number(r.id),
-        statements: JSON.parse(r.statements) as ReadonlyArray<string>,
-        appliedAt: new Date(Number(r.applied_at)),
-      }));
+      return yield* Effect.forEach(rows, (r) =>
+        decodeStatements(r.statements).pipe(
+          Effect.map((statements) => ({
+            id: Number(r.id),
+            statements,
+            appliedAt: new Date(Number(r.applied_at)),
+          })),
+          Effect.mapError((cause) => new StateError({ database: database.name, cause })),
+        ),
+      );
     });
 
   return {

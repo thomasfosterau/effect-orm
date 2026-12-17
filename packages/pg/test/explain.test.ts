@@ -1,0 +1,35 @@
+import { Cause, Effect, Exit } from "effect";
+import { describe, expect, it } from "vite-plus/test";
+import { Explain } from "../src/index.ts";
+
+const run = (json: unknown) => Effect.runSyncExit(Explain.fromJson(json));
+const failsTyped = (exit: Exit.Exit<unknown, unknown>) =>
+  Exit.isFailure(exit) && !Cause.hasDies(exit.cause);
+
+describe("Explain.fromJson", () => {
+  it("reads a plan from text or parsed JSON", () => {
+    const output = [
+      {
+        Plan: {
+          "Node Type": "Nested Loop",
+          "Total Cost": 2,
+          Plans: [{ "Node Type": "Index Scan", "Index Name": "posts_author_idx" }],
+        },
+        "Planning Time": 0.1,
+      },
+    ];
+    for (const json of [output, JSON.stringify(output)]) {
+      const exit = run(json);
+      expect(Exit.isSuccess(exit)).toBe(true);
+      if (Exit.isSuccess(exit)) {
+        expect(exit.value.root.plans[0]?.indexName).toBe("posts_author_idx");
+        expect(exit.value.indexes).toEqual(["posts_author_idx"]);
+      }
+    }
+  });
+
+  it("fails with a schema error on output it does not recognise", () => {
+    expect(failsTyped(run("not json"))).toBe(true);
+    expect(failsTyped(run([{ Plan: { "Node Type": 1 } }]))).toBe(true);
+  });
+});
