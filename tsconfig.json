@@ -20,8 +20,8 @@
         // effect-orm is built on these: the SQL client, its drivers and
         // Reactivity, Model, and the CLI, HTTP and platform modules the bin,
         // middleware and migration files use, and @effect/vitest for the tests.
-        // The pinned Effect marks them
-        // unstable, and the catalog moves them together with `effect`.
+        // The pinned Effect marks them unstable, and the catalog moves them
+        // together with `effect`.
         "allowedUnstableApis": [
           "effect/sql",
           "effect/reactivity",
