@@ -10,7 +10,7 @@ import * as Schema from "effect/Schema";
 import * as Model from "effect/schema/Model";
 import * as SqlModel from "effect/sql/SqlModel";
 import * as TestClock from "effect/testing/TestClock";
-import { describe, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
 import { Client, Column, Database, eq, Relation, Table } from "@thomasfosterau/effect-orm";
 import * as Pg from "@thomasfosterau/effect-orm-pg";
 import * as Sqlite from "@thomasfosterau/effect-orm-sqlite";

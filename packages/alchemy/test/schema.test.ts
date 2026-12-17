@@ -595,14 +595,14 @@ describe("EffectOrm.Schema provider", () => {
           expect(created.out).toBe(relativeOut);
           expect(created.migrations).toHaveLength(1);
 
-          const read = yield* (yield* Effect.fromNullishOr(provider.read))({
+          const read = yield* (yield* Effect.fromNullishOr(provider.read?.bind(provider)))({
             ...base,
             olds: props(pgV1),
             output: created,
           });
           expect(read).toEqual(created);
 
-          const unchanged = yield* (yield* Effect.fromNullishOr(provider.diff))({
+          const unchanged = yield* (yield* Effect.fromNullishOr(provider.diff?.bind(provider)))({
             ...base,
             olds: props(pgV1),
             news: props(pgV1),
@@ -612,7 +612,7 @@ describe("EffectOrm.Schema provider", () => {
           });
           expect(unchanged).toBeUndefined();
 
-          const changed = yield* (yield* Effect.fromNullishOr(provider.diff))({
+          const changed = yield* (yield* Effect.fromNullishOr(provider.diff?.bind(provider)))({
             ...base,
             olds: props(pgV1),
             news: props(pgV2),
@@ -656,7 +656,7 @@ describe("EffectOrm.Schema provider", () => {
             news: SchemaProps,
             output: Effect.Success<ReturnType<typeof provider.reconcile>>,
           ) =>
-            Effect.flatMap(Effect.fromNullishOr(provider.diff), (diff) =>
+            Effect.flatMap(Effect.fromNullishOr(provider.diff?.bind(provider)), (diff) =>
               diff({ ...base, olds: news, news, output, oldBindings: [], newBindings: [] }),
             );
 

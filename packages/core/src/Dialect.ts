@@ -165,6 +165,7 @@ export const sqlite: Dialect = {
 };
 
 const pgElementText = (v: unknown): string =>
+  // oxlint-disable-next-line typescript/no-base-to-string -- the Date and object cases are handled above, so only primitives reach String, and those never use Object's default toString.
   v instanceof Date ? v.toISOString() : typeof v === "object" ? JSON.stringify(v) : String(v);
 
 /** A Postgres array value in its text form: `{"a","b"}`, nested for more dimensions. */

@@ -19,11 +19,13 @@
         "name": "@effect/language-service",
         // effect-orm is built on these: the SQL client, its drivers and
         // Reactivity, Model, and the CLI, HTTP and platform modules the bin,
-        // middleware and migration files use, and @effect/vitest for the tests.
+        // middleware and migration files use, and @effect/vitest and Arbitrary
+        // for the tests.
         // The pinned Effect marks them unstable, and the catalog moves them
         // together with `effect`.
         "allowedUnstableApis": [
           "effect/sql",
+          "effect/Arbitrary",
           "effect/reactivity",
           "effect/schema/Model",
           "effect/schema/VariantSchema",

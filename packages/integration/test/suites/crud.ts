@@ -392,7 +392,7 @@ export const crud = (h: Harness) => {
         yield* db
           .update(users)
           .set({ bio: "new" })
-          .where(eq(column(users, "email"), "eve@example.com"));
+          .where(eq(yield* column("email"), "eve@example.com"));
         const row = yield* db
           .select({ bio: yield* column("bio") })
           .from(users)

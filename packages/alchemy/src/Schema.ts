@@ -13,7 +13,6 @@ import * as Generate from "./Generate.ts";
 import type { Providers } from "./Providers.ts";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as Arr from "effect/Array";
-import * as R from "effect/Record";
 
 export type Dialect = Generate.Dialect;
 

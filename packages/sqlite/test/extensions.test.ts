@@ -1,5 +1,6 @@
 import * as Arr from "effect/Array";
 import { plain as plainValues } from "./plain.ts";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
@@ -341,10 +342,15 @@ describe("sqlite-vec", () => {
     ),
   );
 
-  it("reports a missing library", () =>
-    expect(
-      run(Effect.void, [Extension.make("nope", { load: "/nonexistent/nope" })]),
-    ).rejects.toThrow(/Failed to load extension/));
+  it.effect("reports a missing library", () =>
+    Effect.gen(function* () {
+      const exit = yield* Effect.exit(
+        run(Effect.void, [Extension.make("nope", { load: "/nonexistent/nope" })]),
+      );
+      assert(Exit.isFailure(exit));
+      expect(Cause.pretty(exit.cause)).toMatch(/Failed to load extension/);
+    }),
+  );
 });
 
 describe("Extension", () => {

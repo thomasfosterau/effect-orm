@@ -175,7 +175,7 @@ describe("variadic Database.make and groups", () => {
         yield* db.insert(notes).values({ title: "hello" });
         expect(yield* db.select({ title: notes.title }).from(notes)).toEqual([{ title: "hello" }]);
         // @ts-expect-error: places is not part of app
-        expectTypeOf(db.insert).toBeCallableWith(places);
+        expectTypeOf(db.insert.bind(db)).toBeCallableWith(places);
       }),
     ),
   );

@@ -6,6 +6,7 @@
 import * as Arbitrary from "effect/Arbitrary";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { describe } from "vite-plus/test";
@@ -187,7 +188,7 @@ export const properties = (h: Harness) => {
                   .one(),
               ),
             );
-            if (Exit.isSuccess(exit)) return exit.value.v === n;
+            if (Exit.isSuccess(exit)) return Option.contains(exit.value.v, n);
             // SQLite's path syntax has no escape for a double quote.
             return !isPostgres && (outer.includes('"') || inner.includes('"'));
           }),
@@ -225,7 +226,7 @@ export const properties = (h: Harness) => {
                     .one(),
                 ),
               );
-              if (Exit.isSuccess(exit)) return exit.value.v === n;
+              if (Exit.isSuccess(exit)) return Option.contains(exit.value.v, n);
               // NUL in the key means the SQL text refuses it at compile time.
               return outer.includes("\u0000") || inner.includes("\u0000");
             }),

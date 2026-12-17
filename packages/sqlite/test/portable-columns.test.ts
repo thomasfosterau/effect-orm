@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import { Column as Portable } from "@thomasfosterau/effect-orm";
 
-const decodeFailure = <I>(schema: Schema.Codec<unknown, unknown>, input: I) =>
+const decodeFailure = (schema: Schema.Codec<unknown, unknown>, input: unknown) =>
   Result.match(Schema.decodeUnknownResult(schema)(input), {
     onSuccess: () => "decoded",
     onFailure: (error) => error.message,

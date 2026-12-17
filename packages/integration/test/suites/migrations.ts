@@ -6,10 +6,10 @@
  * Each test declares successive versions of a database and applies them in
  * turn, like a deploy would.
  */
+import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as R from "effect/Record";
 import * as Option from "effect/Option";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";

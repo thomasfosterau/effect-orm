@@ -2,7 +2,7 @@ import * as Arr from "effect/Array";
 /**
  * pnpm --filter @thomasfosterau/effect-orm-sqlite example   (or: vpx packages/sqlite/examples/basic.ts)
  */
-import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
+import { NodeRuntime } from "@effect/platform-node";
 import * as Console from "effect/Console";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

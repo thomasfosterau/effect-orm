@@ -49,7 +49,7 @@ export const RoleBody = Schema.Struct({
   ttl: Schema.optionalKey(Schema.Finite),
 });
 
-const decode = <S extends Schema.Decoder<unknown>, B>(schema: S, body: B) =>
+const decode = <S extends Schema.Decoder<unknown>>(schema: S, body: unknown) =>
   Schema.decodeUnknownEffect(schema)(body).pipe(Effect.orDie);
 
 export interface FakeOptions {

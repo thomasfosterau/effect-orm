@@ -28,7 +28,6 @@ import * as Extension from "./Extension.ts";
 import { renderer } from "./Migrator.ts";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
-import * as R from "effect/Record";
 
 /** The `hypopg` extension. */
 export const extension: Extension.Extension<"hypopg"> = Extension.make("hypopg");

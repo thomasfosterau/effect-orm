@@ -26,7 +26,6 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import type * as Statement from "effect/sql/Statement";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
 
 /** A statement `explain` accepts. */
 export type Explainable<E = never> =
