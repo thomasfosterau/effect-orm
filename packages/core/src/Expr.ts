@@ -21,6 +21,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Statement from "effect/sql/Statement";
 import type { Compiler, PostgresOnly } from "./Dialect.ts";
 import * as Arr from "effect/Array";
+import * as R from "effect/Record";
 
 export const ExprTypeId: unique symbol = Symbol.for("effect-orm/Expr");
 export type ExprTypeId = typeof ExprTypeId;
@@ -142,7 +143,7 @@ export const tablesOf = (node: Node, acc: Set<string> = new Set()): Set<string> 
       for (const p of node.parts) if (typeof p !== "string") tablesOf(p, acc);
       break;
     case "Variant":
-      for (const v of Object.values(node.variants)) tablesOf(v, acc);
+      for (const v of R.values(node.variants)) tablesOf(v, acc);
       break;
   }
   return acc;
@@ -158,7 +159,7 @@ export const subquerySources = (node: Node, acc: Set<string> = new Set()): Set<s
       for (const p of node.parts) if (typeof p !== "string") subquerySources(p, acc);
       break;
     case "Variant":
-      for (const v of Object.values(node.variants)) subquerySources(v, acc);
+      for (const v of R.values(node.variants)) subquerySources(v, acc);
       break;
   }
   return acc;

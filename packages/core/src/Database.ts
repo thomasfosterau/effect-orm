@@ -30,6 +30,7 @@ import type * as Requirement from "./Requirement.ts";
 import * as SchemaObject from "./SchemaObject.ts";
 import * as Table from "./Table.ts";
 import type { ViewTypeId } from "./View.ts";
+import * as R from "effect/Record";
 
 export const TypeId: unique symbol = Symbol.for("effect-orm/Database");
 export type TypeId = typeof TypeId;
@@ -247,7 +248,7 @@ export const make: {
     !isGroup(args[0]);
   const objects: Record<string, object> = record
     ? (args[0] as Record<string, object>)
-    : Object.fromEntries(
+    : R.fromEntries(
         flatten(args).map((o) => {
           const key = keyOf(o);
           return [Table.isTable(o) && !key.includes(".") ? Table.meta(o).sqlName : key, o];
@@ -263,7 +264,7 @@ const fromRecord = <Name extends string, O extends Objects>(
 ): Database<Name, O> => {
   const seen = new Set<string>();
   const tables: Record<string, Table.AnyTable> = {};
-  for (const [key, object] of Object.entries(objects)) {
+  for (const [key, object] of R.toEntries(objects)) {
     let id: string;
     if (Table.isTable(object)) {
       const m = Table.meta(object);
@@ -371,7 +372,7 @@ export const table = <D extends AnyDatabase>(
   const tables = database.tables as Record<string, Table.AnyTable>;
   const byKey = Object.hasOwn(tables, name) ? tables[name] : undefined;
   return Option.fromUndefinedOr(
-    byKey ?? Object.values(tables).find((t) => Table.meta(t).sqlName === name),
+    byKey ?? R.values(tables).find((t) => Table.meta(t).sqlName === name),
   );
 };
 

@@ -31,6 +31,7 @@ import * as Snapshot from "./Snapshot.ts";
 import type { IndexDefinition } from "./TableIndex.ts";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
+import * as R from "effect/Record";
 
 // ---------------------------------------------------------------------------
 // Renderers
@@ -108,7 +109,7 @@ export const defaultKinds = (dialect: Dialect): Record<string, KindRenderer> => 
       create: (o) => {
         const d = o.definition as IndexDefinition;
         const params = d.with
-          ? ` WITH (${Object.entries(d.with)
+          ? ` WITH (${R.toEntries(d.with)
               .map(([k, v]) => `${k} = ${P.isString(v) ? dialect.literal(v) : String(v)}`)
               .join(", ")})`
           : "";

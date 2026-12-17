@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import { describe, expect, expectTypeOf, it } from "vite-plus/test";
 import { Client, Database, sql, Table } from "@thomasfosterau/effect-orm";
 import { Column, Migrator, VersionChain, VersionTree } from "../src/index.ts";
+import * as R from "effect/Record";
 
 // A fact-scoped level between a branch root and its leaves: each of its
 // columns lives in a fact table keyed `(id, version)`.
@@ -46,7 +47,7 @@ const run = <A, E>(effect: Effect.Effect<A, E, Db>) =>
 
 describe("VersionTree fact-scoped levels", () => {
   it("keeps the level's columns in fact tables, and its version table as a spine", () => {
-    expect(Object.keys(Table.getColumns(tables.levels.manifestation.version))).toEqual([
+    expect(R.keys(Table.getColumns(tables.levels.manifestation.version))).toEqual([
       "id",
       "version",
     ]);
@@ -54,13 +55,13 @@ describe("VersionTree fact-scoped levels", () => {
     expect(Table.getName(tables.facts.manifestation.publisher)).toBe(
       "manifestation_publisher_name",
     );
-    expect(Object.keys(Table.getColumns(tables.facts.manifestation.isbn))).toEqual([
+    expect(R.keys(Table.getColumns(tables.facts.manifestation.isbn))).toEqual([
       "id",
       "version",
       "isbn",
     ]);
     expect(tables.facts.book).toEqual({});
-    expect(Object.keys(Table.getColumns(views.leaves.book))).toEqual([
+    expect(R.keys(Table.getColumns(views.leaves.book))).toEqual([
       "id",
       "version",
       "action",

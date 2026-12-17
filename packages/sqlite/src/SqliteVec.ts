@@ -56,6 +56,7 @@ import { integer } from "./Column.ts";
 import * as Extension from "./Extension.ts";
 import { call, type TablesOf } from "./internal/fn.ts";
 import * as VirtualTable from "./VirtualTable.ts";
+import * as R from "effect/Record";
 
 /** vec0 doesn't parse quoted names, so column names must be plain identifiers. */
 const quote = (name: string): string => {
@@ -179,7 +180,7 @@ const tableOf =
     const partition = new Set<string>(options.partitionKeys ?? []);
     const auxiliary = new Set<string>(options.auxiliary ?? []);
     const metric = (options.distanceMetric ?? {}) as Record<string, DistanceMetric | undefined>;
-    const keys = Object.keys(columns);
+    const keys = R.keys(columns);
     const pk = keys.find((k) => columns[k]!.config.primaryKey && k !== "rowid");
     const args = keys.map((k) => {
       const c = columns[k]!;
@@ -198,8 +199,8 @@ const tableOf =
     // vec0 only takes integers bound as integers, and node:sqlite binds a
     // number as a float: bind integer columns as bigints.
     const all = pk === undefined ? { rowid: rowid(), ...columns } : columns;
-    const bound = Object.fromEntries(
-      Object.entries(all).map(([k, c]) => [
+    const bound = R.fromEntries(
+      R.toEntries(all).map(([k, c]) => [
         k,
         c.config.sqlType.toUpperCase() === "INTEGER" ? new ColumnBuilder(BoundInt, c.config) : c,
       ]),
@@ -209,7 +210,7 @@ const tableOf =
       module: "vec0",
       columns: bound,
       args,
-      copyColumns: Object.values(names),
+      copyColumns: R.values(names),
       rowid: pk === undefined,
     }) as never;
   };

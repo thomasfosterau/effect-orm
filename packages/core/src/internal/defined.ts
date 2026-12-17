@@ -1,3 +1,7 @@
+import * as R from "effect/Record";
+import * as Arr from "effect/Array";
+import * as Result from "effect/Result";
+import * as Struct from "effect/Struct";
 /**
  * Objects for types with optional keys (`exactOptionalPropertyTypes`): a key
  * whose value is `undefined` is left out rather than set to `undefined`.
@@ -18,9 +22,22 @@ type Loose<T> = { readonly [K in Exclude<keyof T, OptionalKeys<T>>]: T[K] } & {
 
 /** `fields` without the keys whose value is `undefined`. */
 export const definedKeys = <A extends object>(fields: A): DefinedKeys<A> =>
-  Object.fromEntries(
-    Object.entries(fields).filter(([, value]) => value !== undefined),
-  ) as DefinedKeys<A>;
+  R.fromEntries(R.toEntries(fields).filter(([, value]) => value !== undefined)) as DefinedKeys<A>;
 
 /** A `T` from fields whose optional keys may be `undefined`, those keys left out. */
 export const defined = <T extends object>(fields: Loose<T>): T => definedKeys(fields) as T;
+
+/** The entries of `fields` whose value is not `undefined`, for objects with optional keys. */
+export const definedEntries = <A extends object>(
+  fields: A,
+): Array<[keyof A & string, Exclude<A[keyof A], undefined>]> =>
+  Arr.filterMap(Struct.keys(fields), (key) => {
+    const value = fields[key];
+    // SAFETY: `value` was just checked not to be `undefined`.
+    return value === undefined
+      ? Result.failVoid
+      : Result.succeed([key, value as Exclude<A[keyof A], undefined>] as [
+          keyof A & string,
+          Exclude<A[keyof A], undefined>,
+        ]);
+  });

@@ -54,6 +54,7 @@ import {
 } from "./Expr.ts";
 import * as Resolver from "./Resolver.ts";
 import * as Table from "./Table.ts";
+import * as R from "effect/Record";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -246,7 +247,7 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
     update: (row) => {
       const { id, set } = split(row);
       // Nothing to change: just read the row, so a missing one still fails.
-      if (Arr.isReadonlyArrayEmpty(Object.keys(set)))
+      if (Arr.isReadonlyArrayEmpty(R.keys(set)))
         return b.select().from(t).where(byId(id)).one().pipe(span("update", id));
       return b
         .update(t)
@@ -262,7 +263,7 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
     },
     updateVoid: (row) => {
       const { id, set } = split(row);
-      if (Arr.isReadonlyArrayEmpty(Object.keys(set))) return Effect.void;
+      if (Arr.isReadonlyArrayEmpty(R.keys(set))) return Effect.void;
       return b.update(t).set(set).where(byId(id)).asEffect().pipe(span("updateVoid", id));
     },
     findById,

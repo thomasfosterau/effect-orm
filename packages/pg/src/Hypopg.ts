@@ -24,6 +24,7 @@ import { Dialect, Migration, SchemaObject, Snapshot } from "@thomasfosterau/effe
 import * as Extension from "./Extension.ts";
 import { renderer } from "./Migrator.ts";
 import * as P from "effect/Predicate";
+import * as R from "effect/Record";
 
 /** The `hypopg` extension. */
 export const extension: Extension.Extension<"hypopg"> = Extension.make("hypopg");
@@ -73,7 +74,7 @@ export interface ExplainResult {
 const indexNames = (plan: unknown, acc: Array<string> = []): Array<string> => {
   if (Array.isArray(plan)) for (const p of plan) indexNames(p, acc);
   else if (typeof plan === "object" && plan !== null) {
-    for (const [k, v] of Object.entries(plan)) {
+    for (const [k, v] of R.toEntries(plan)) {
       if (k === "Index Name" && P.isString(v)) acc.push(v);
       else indexNames(v, acc);
     }

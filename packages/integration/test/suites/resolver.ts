@@ -14,6 +14,7 @@ import { Client, desc, Resolver, Table } from "@thomasfosterau/effect-orm";
 import { type Harness, register } from "../harness.ts";
 import { fixture } from "../schema.ts";
 import * as P from "effect/Predicate";
+import * as R from "effect/Record";
 
 /** Run `effect`, counting the SELECT statements it sends. */
 const countingSelects = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -120,7 +121,7 @@ export const resolver = (h: Harness) => {
     seeded("batchSize splits a large batch over several queries", (db, s, people) =>
       Effect.gen(function* () {
         const userById = Resolver.findById(db, s.users, { batchSize: 2 });
-        const ids = Object.values(people).map((p) => p.id);
+        const ids = R.values(people).map((p) => p.id);
         const { result, selects } = yield* countingSelects(
           Effect.forEach(ids, userById.execute, unbounded),
         );

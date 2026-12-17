@@ -19,6 +19,7 @@ import {
 import { Column } from "../src/index.ts";
 import { posts, users } from "./schema.ts";
 import { run } from "./setup.ts";
+import * as R from "effect/Record";
 
 const published = View.make("published", (q) =>
   q
@@ -48,7 +49,7 @@ const page = <Q extends Query.AnySelect>(query: Q, number: number, size: number)
 describe("introspection", () => {
   it("getColumns and getName read tables, aliases and views", () => {
     const author = Table.alias(users, "author");
-    expect(Object.keys(Table.getColumns(users))).toEqual([
+    expect(R.keys(Table.getColumns(users))).toEqual([
       "id",
       "name",
       "email",
@@ -59,7 +60,7 @@ describe("introspection", () => {
     expect(Table.getColumns(users).createdAt.name).toBe("created_at");
     expect(Table.getName(author)).toBe("users");
     expect(Table.getColumns(author).id.table).toBe("author");
-    expect(Object.keys(Table.getColumns(published))).toEqual(["id", "title", "author"]);
+    expect(R.keys(Table.getColumns(published))).toEqual(["id", "title", "author"]);
     expectTypeOf(Table.getColumns(published).author).toExtend<Expr.Expr<string, "published">>();
   });
 

@@ -43,6 +43,7 @@ import type { AnyCodec, ColumnBuilder } from "@thomasfosterau/effect-orm/Column"
 import { nullable, encoderFor } from "@thomasfosterau/effect-orm/Expr";
 import { defined, definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as P from "effect/Predicate";
+import * as R from "effect/Record";
 
 // ---------------------------------------------------------------------------
 // Definitions (what the migrator stores and renders)
@@ -256,7 +257,7 @@ const defaultOf = (dialect: Dialect.Dialect, b: AnyBuilder): string | undefined 
 };
 
 const renderArgs = (dialect: Dialect.Dialect, args: Args, defaults = true): string =>
-  Object.entries(args)
+  R.toEntries(args)
     .map(([name, b]) => {
       const d = defaults ? defaultOf(dialect, b) : undefined;
       return `${dialect.quote(name)} ${b.config.sqlType}${d === undefined ? "" : ` DEFAULT ${d}`}`;
@@ -273,7 +274,7 @@ const optionsDefinition = (
     : {}),
   ...(d.leakproof ? { leakproof: true as const } : {}),
   ...(d.cost !== undefined ? { cost: d.cost } : {}),
-  ...(d.set && Object.keys(d.set).length ? { set: d.set } : {}),
+  ...(d.set && R.keys(d.set).length ? { set: d.set } : {}),
 });
 
 /** Build a schema object for a function whose body has been built. */
@@ -289,7 +290,7 @@ const declare = (
     name,
     namespace: d.namespace,
     snapshot: (ctx) => {
-      const builders = [...Object.values(d.args ?? {}), ...(d.returns ? [d.returns] : [])];
+      const builders = [...R.values(d.args ?? {}), ...(d.returns ? [d.returns] : [])];
       const objects = [
         ...(d.dependsOn ?? []),
         ...extraDependsOn,
@@ -323,7 +324,7 @@ const callNode = (
   if (namespace !== undefined) parts.push(Expr.identifier(namespace), ".");
   parts.push(Expr.identifier(name), "(");
   let first = true;
-  for (const [key, value] of Object.entries(given)) {
+  for (const [key, value] of R.toEntries(given)) {
     if (value === undefined) continue;
     const b = args[key];
     if (!b) throw new Error(`Function ${name} has no argument ${key}`);
@@ -375,8 +376,8 @@ export function make(
   if (body === undefined) return makeUntyped(name, options as FunctionOptions);
   const d = options as Declaration<Args, AnyBuilder | undefined>;
   const args = d.args ?? {};
-  const exprs = Object.fromEntries(
-    Object.entries(args).map(([key, b]) => [key, Expr.make(argRef(name, key), codecOf(b))]),
+  const exprs = R.fromEntries(
+    R.toEntries(args).map(([key, b]) => [key, Expr.make(argRef(name, key), codecOf(b))]),
   );
   const built = body(exprs);
   return callable(
@@ -462,8 +463,8 @@ export const table = <const A extends Args = {}, const R extends TableReturns = 
   body: (args: ArgExprs<A>) => Body<unknown>,
 ): TableFunction<A, RowOf<R>> => {
   const args = declaration.args ?? ({} as A);
-  const exprs = Object.fromEntries(
-    Object.entries(args).map(([key, b]) => [key, Expr.make(argRef(name, key), codecOf(b))]),
+  const exprs = R.fromEntries(
+    R.toEntries(args).map(([key, b]) => [key, Expr.make(argRef(name, key), codecOf(b))]),
   ) as ArgExprs<A>;
   const built = body(exprs);
   const returns = declaration.returns;
@@ -472,17 +473,17 @@ export const table = <const A extends Args = {}, const R extends TableReturns = 
   const extra: Array<object> = [];
   if (Table.isTable(returns)) {
     const m = Table.meta(returns);
-    for (const [k, c] of Object.entries(m.columns)) fields[k] = c.schema;
+    for (const [k, c] of R.toEntries(m.columns)) fields[k] = c.schema;
     returnsSql = (dialect) => `SETOF ${Dialect.quoteQualified(dialect, m.namespace, m.sqlName)}`;
     extra.push(returns);
   } else {
     const columns = returns as Readonly<Record<string, AnyBuilder>>;
-    for (const [k, b] of Object.entries(columns)) {
+    for (const [k, b] of R.toEntries(columns)) {
       fields[k] = codecOf(b);
       extra.push(...b.config.dependsOn);
     }
     returnsSql = (dialect) =>
-      `TABLE(${Object.entries(columns)
+      `TABLE(${R.toEntries(columns)
         .map(([k, b]) => `${dialect.quote(k)} ${b.config.sqlType}`)
         .join(", ")})`;
   }
@@ -502,7 +503,7 @@ export const table = <const A extends Args = {}, const R extends TableReturns = 
       };
     },
   };
-  const columnNames = Object.keys(fields).map((k) => Expr.identifier(k));
+  const columnNames = R.keys(fields).map((k) => Expr.identifier(k));
   const fn = (alias: string, given: Readonly<Record<string, unknown>> = {}) => {
     const call = callNode(name, declaration.namespace, args, given);
     const names: Array<string | Expr.Node> = [];
@@ -557,8 +558,8 @@ export const procedure = <const A extends Args = {}>(
   body: (args: ArgExprs<A>) => Body<unknown>,
 ): Procedure<A> => {
   const args = declaration.args ?? ({} as A);
-  const exprs = Object.fromEntries(
-    Object.entries(args).map(([key, b]) => [key, Expr.make(argRef(name, key), codecOf(b))]),
+  const exprs = R.fromEntries(
+    R.toEntries(args).map(([key, b]) => [key, Expr.make(argRef(name, key), codecOf(b))]),
   ) as ArgExprs<A>;
   const definition = declare(name, declaration, "", body(exprs));
   return SchemaObject.make(
@@ -685,7 +686,7 @@ const rowRef = (table: Table.AnyTable, name: "new" | "old", assignable: boolean)
   const fields: Record<string | symbol, unknown> = {
     [RowRefTypeId]: { table, node: Expr.identifier(name) },
   };
-  for (const col of Object.values(Table.meta(table).columns)) {
+  for (const col of R.values(Table.meta(table).columns)) {
     const node = Expr.raw(Expr.identifier(name), ".", Expr.identifier(col.name));
     fields[col.key] = assignable ? makeVar(node, col.schema) : Expr.make(node, col.schema);
   }

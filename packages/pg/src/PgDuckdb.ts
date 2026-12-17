@@ -30,6 +30,7 @@ import * as Extension from "./Extension.ts";
 import { withLocalSettings } from "./internal/settings.ts";
 import * as PgTable from "./Table.ts";
 import * as P from "effect/Predicate";
+import * as R from "effect/Record";
 
 const pg = Dialect.postgres;
 
@@ -66,10 +67,10 @@ const source = <const A extends string, const B extends Record<string, AnyColumn
   const q = pg.quote(alias);
   const args = [
     literal(path),
-    ...Object.entries(options).map(([k, v]) => `${k} := ${literal(v)}`),
+    ...R.toEntries(options).map(([k, v]) => `${k} := ${literal(v)}`),
   ].join(", ");
   const rebound: Record<string, unknown> = {};
-  for (const [key, column] of Object.entries(m.columns)) {
+  for (const [key, column] of R.toEntries(m.columns)) {
     const c = column as unknown as {
       readonly name: string;
       readonly config: { readonly sqlType: string; readonly readAs?: string };

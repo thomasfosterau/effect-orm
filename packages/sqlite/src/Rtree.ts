@@ -28,6 +28,7 @@ import type { AnyColumnBuilder } from "@thomasfosterau/effect-orm/Column";
 import { Dialect } from "@thomasfosterau/effect-orm";
 import * as Extension from "./Extension.ts";
 import * as VirtualTable from "./VirtualTable.ts";
+import * as R from "effect/Record";
 
 const quote = Dialect.sqlite.quote;
 
@@ -48,7 +49,7 @@ const tableOf =
   (extension: Extension.AnyExtension): TableFn =>
   (name, columns, options = {}) => {
     const names = VirtualTable.columnNames(columns);
-    const keys = Object.keys(columns);
+    const keys = R.keys(columns);
     const auxiliary = new Set<string>(options.auxiliary ?? []);
     const [id, ...rest] = keys;
     const coordinates = rest.filter((k) => !auxiliary.has(k));
@@ -80,7 +81,7 @@ export type Box<T extends Table.AnyTable> = { readonly [K in keyof ColumnsOf<T>]
 
 /** The box's coordinate columns, as min/max pairs in the table's column order. */
 const pairs = <T extends Table.AnyTable>(table: T, box: Box<T>) => {
-  const columns = Object.entries(Table.getColumns(table)).filter(
+  const columns = R.toEntries(Table.getColumns(table)).filter(
     ([k]) => (box as Record<string, number | undefined>)[k] !== undefined,
   );
   if (columns.length % 2 !== 0) throw new Error("R*Tree: a box needs both ends of each dimension");

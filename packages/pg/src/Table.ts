@@ -10,6 +10,8 @@ import type { Expr } from "@thomasfosterau/effect-orm/Expr";
 import * as Table from "@thomasfosterau/effect-orm/Table";
 import { schemaRule } from "./Column.ts";
 import * as Arr from "effect/Array";
+import * as R from "effect/Record";
+import { definedEntries } from "@thomasfosterau/effect-orm/internal/defined";
 
 export * from "@thomasfosterau/effect-orm/Table";
 
@@ -221,17 +223,12 @@ export const storage = <T extends Table.AnyTable>(
   table: T & Postgresable<T>,
   parameters: StorageParameters,
 ): Of<T> => {
-  const set = Object.fromEntries(
-    Object.entries(parameters)
-      .filter(([, v]) => v !== undefined)
+  const set = R.fromEntries(
+    definedEntries(parameters)
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([k, v]) => [k, String(v)]),
   );
-  return withOption(
-    table,
-    "storage",
-    Arr.isReadonlyArrayNonEmpty(Object.keys(set)) ? set : undefined,
-  );
+  return withOption(table, "storage", Arr.isReadonlyArrayNonEmpty(R.keys(set)) ? set : undefined);
 };
 
 /** A table's storage parameters as SQL values, by name (see `storage`). */

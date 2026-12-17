@@ -49,6 +49,7 @@ import {
 } from "./Expr.ts";
 import type * as Dialect from "./Dialect.ts";
 import type * as Requirement from "./Requirement.ts";
+import * as R from "effect/Record";
 
 export const TableTypeId: unique symbol = Symbol.for("effect-orm/Table");
 export type TableTypeId = typeof TableTypeId;
@@ -277,7 +278,7 @@ const build = (
   namespace?: string,
 ) => {
   const columns: Record<string, AnyColumn> = {};
-  for (const [key, def] of Object.entries(defs))
+  for (const [key, def] of R.toEntries(defs))
     columns[key] = bindColumn(name, namespace, key, def.schema, def.config);
   let built: ReadonlyArray<AnyConstraint> | undefined;
   const table: Record<string | symbol, unknown> = {
@@ -290,7 +291,7 @@ const build = (
       ...(constraintsOf ? { constraints: () => (built ??= constraintsOf(table)) } : {}),
     },
   };
-  for (const c of Object.values(columns)) tables.set(c, table as unknown as AnyTable);
+  for (const c of R.values(columns)) tables.set(c, table as unknown as AnyTable);
   return table;
 };
 
@@ -551,7 +552,7 @@ const fromFields = (
       ? builder
       : builder.named(nameOf(key));
   const builders: Record<string, AnyColumnBuilder> = {};
-  for (const [key, field] of Object.entries(schema.fields)) {
+  for (const [key, field] of R.toEntries(schema.fields)) {
     const override = overrides?.[key];
     if (override !== undefined && typeof override !== "function") {
       // a replacement keeps the field's name annotation, unless it names itself
@@ -767,7 +768,7 @@ export const alias = <T extends AnyTable, const A extends string>(
 ): Table<A, RebindColumns<A, Columns<T>>, SqlName<T>> & DialectOf<T> => {
   const m = meta(table);
   const defs: Record<string, { schema: AnyCodec; config: ColumnConfig }> = {};
-  for (const [key, col] of Object.entries(m.columns))
+  for (const [key, col] of R.toEntries(m.columns))
     defs[key] = { schema: col.codec, config: col.config };
   return build(alias, m.sqlName, defs, undefined, m.namespace) as any;
 };
@@ -847,7 +848,7 @@ const mapColumns = (
   writableOnly = false,
 ): Record<string, Schema.Top> => {
   const out: Record<string, Schema.Top> = {};
-  for (const [k, c] of Object.entries(meta(table).columns)) {
+  for (const [k, c] of R.toEntries(meta(table).columns)) {
     if (writableOnly && writtenByDatabase(c)) continue;
     out[k] = f(c);
   }
@@ -965,7 +966,7 @@ export type ModelFields<T extends AnyTable> = {
  */
 export const modelFields = <T extends AnyTable>(table: T): ModelFields<T> => {
   const out: Record<string, unknown> = {};
-  for (const [k, c] of Object.entries(meta(table).columns)) {
+  for (const [k, c] of R.toEntries(meta(table).columns)) {
     const json = jsonOf(c.schema);
     out[k] = writtenByDatabase(c)
       ? Model.Field({ select: c.schema, json })
@@ -995,7 +996,7 @@ export const constraints = (table: AnyTable): ReadonlyArray<AnyConstraint> =>
  */
 export const primaryKeyColumns = (table: AnyTable): ReadonlyArray<AnyColumn> => {
   const m = meta(table);
-  const all = Object.values(m.columns);
+  const all = R.values(m.columns);
   const pk = constraints(table).find((c) => c._tag === "PrimaryKey");
   if (pk) return pk.columns.map((k) => all.find((c) => c.name === k.name)!);
   return all.filter((c) => c.config.primaryKey);
@@ -1038,7 +1039,7 @@ export interface TableConfig<T extends AnyTable> {
 
 export const getConfig = <T extends AnyTable>(table: T): TableConfig<T> => {
   const m = meta(table);
-  const all = Object.values(m.columns);
+  const all = R.values(m.columns);
   const own = (keys: ReadonlyArray<KeyColumn>) =>
     keys.map((k) => all.find((c) => c.name === k.name)!);
   const declared = constraints(table);
@@ -1102,7 +1103,7 @@ export const getConfig = <T extends AnyTable>(table: T): TableConfig<T> => {
 export const column = <T extends AnyTable>(table: T, name: string): Option.Option<AnyColumn> => {
   const columns = meta(table).columns;
   const byKey = Object.hasOwn(columns, name) ? columns[name] : undefined;
-  return Option.fromUndefinedOr(byKey ?? Object.values(columns).find((c) => c.name === name));
+  return Option.fromUndefinedOr(byKey ?? R.values(columns).find((c) => c.name === name));
 };
 
 /** The primary key column, if the key is a single column. */
@@ -1151,7 +1152,7 @@ export const unsafeMakeDerived = (
   } = { sqlName: name },
 ): AnyTable => {
   const defs: Record<string, { schema: AnyCodec; config: ColumnConfig }> = {};
-  for (const [key, schema] of Object.entries(columns))
+  for (const [key, schema] of R.toEntries(columns))
     defs[key] = { schema, config: derivedConfig(key) };
   const table = build(name, options.sqlName, defs, undefined, options.namespace);
   return {

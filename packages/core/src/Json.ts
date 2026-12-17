@@ -58,6 +58,7 @@ import {
 import { type ColumnBuilder, custom } from "./Column.ts";
 import { type Column as TableColumn, TableTypeId, type Table } from "./Table.ts";
 import * as Arr from "effect/Array";
+import * as R from "effect/Record";
 
 export const JsonTypeId: unique symbol = Symbol.for("effect-orm/Json");
 export type JsonTypeId = typeof JsonTypeId;
@@ -709,7 +710,7 @@ export const object = <const F extends Record<string, AnyExpr>>(
 ): JsonExpr<FieldsType<F>, ExprTables<F[keyof F]>, "jsonb"> => {
   const parts: Array<string | Node> = [];
   const schemas: Record<string, AnyCodec> = {};
-  Object.entries(fields).forEach(([k, e], idx) => {
+  R.toEntries(fields).forEach(([k, e], idx) => {
     if (idx > 0) parts.push(", ");
     parts.push(`${quoteString(k)}, `, jsonArg(e));
     schemas[k] = elementSchema(e);
@@ -854,7 +855,7 @@ export type Source<A extends string, Cols, Deps extends string> = Table<A, Cols,
 
 const sourceTable = (alias: string, columns: Record<string, AnyExpr>, source: Node): any => {
   const cols: Record<string, unknown> = {};
-  for (const [key, c] of Object.entries(columns))
+  for (const [key, c] of R.toEntries(columns))
     cols[key] = {
       ...c,
       _tag: "Column",

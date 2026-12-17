@@ -104,6 +104,7 @@ import type * as Json from "./Json.ts";
 import * as Table from "./Table.ts";
 import { definedKeys } from "./internal/defined.ts";
 import * as P from "effect/Predicate";
+import * as R from "effect/Record";
 
 type Simplify<A> = { [K in keyof A]: A[K] } & {};
 
@@ -300,7 +301,7 @@ const isNested = (field: SelectionField): field is NestedSelection =>
 
 /** Only expressions: no whole tables and no nested objects. */
 export const isFlatSelection = (selection: Selection): boolean =>
-  Object.values(selection).every((f) => !Table.isTable(f) && !isNested(f));
+  R.values(selection).every((f) => !Table.isTable(f) && !isNested(f));
 
 /**
  * Plans with the default aliases, by selection shape: a trie walked by each
@@ -329,7 +330,7 @@ const planNode = (selection: Selection): PlanNode => {
     node = next;
   };
   const walk = (sel: Selection) => {
-    for (const [key, field] of Object.entries(sel)) {
+    for (const [key, field] of R.toEntries(sel)) {
       if (isNested(field)) {
         step(key, nestedStart);
         walk(field);
@@ -379,10 +380,10 @@ const buildPlan = (
   } => {
     const shapers: Array<(raw: Record<string, unknown>, out: Record<string, unknown>) => void> = [];
     const schemaFields: Record<string, Schema.Top> = {};
-    for (const [key, field] of Object.entries(sel)) {
+    for (const [key, field] of R.toEntries(sel)) {
       if (Table.isTable(field)) {
         const m = Table.meta(field);
-        const cols = Object.values(m.columns).map((c) => {
+        const cols = R.values(m.columns).map((c) => {
           const alias = aliasFor ? aliasFor([...path, key, c.key]) : nextAlias();
           fields.push({ alias, node: c.selectNode ?? c.node });
           return { key: c.key, alias };
@@ -514,7 +515,7 @@ const writeSources = (table: Table.AnyTable, nodes: ReadonlyArray<Node>) => {
 };
 
 const valueNodes = (values: Record<string, unknown>): Array<Node> =>
-  Object.values(values).flatMap((v) => (isExpr(v) ? [v.node] : []));
+  R.values(values).flatMap((v) => (isExpr(v) ? [v.node] : []));
 
 // ---------------------------------------------------------------------------
 // Returning queries (shared by insert / update / delete)
@@ -961,7 +962,7 @@ const subqueryKeys = (node: Node, acc: Set<string> = new Set()): Set<string> => 
       for (const p of node.parts) if (!P.isString(p)) subqueryKeys(p, acc);
       break;
     case "Variant":
-      for (const v of Object.values(node.variants)) subqueryKeys(v, acc);
+      for (const v of R.values(node.variants)) subqueryKeys(v, acc);
       break;
   }
   return acc;
@@ -990,7 +991,7 @@ const readsOf = (
     ...(Array.isArray(s.distinct) ? s.distinct : []),
   ];
   const exprs = (sel: Selection): ReadonlyArray<AnyExpr> =>
-    Object.values(sel).flatMap((f) => (Table.isTable(f) ? [] : isNested(f) ? exprs(f) : [f]));
+    R.values(sel).flatMap((f) => (Table.isTable(f) ? [] : isNested(f) ? exprs(f) : [f]));
   for (const field of exprs(effectiveSelection(s))) nodes.push(field.selectNode ?? field.node);
   for (const n of nodes) walk(n, acc);
   return [...acc];
@@ -1478,7 +1479,7 @@ export class SelectQuery<
     return {
       node: subqueryNode(this.state, plan),
       // A whole table is several columns, whatever its key count.
-      columns: flat ? Object.values(plan.fieldSchemas) : [],
+      columns: flat ? R.values(plan.fieldSchemas) : [],
     } as any;
   }
 
@@ -1700,7 +1701,7 @@ const keysetKeys = (s: SelectState): ReadonlyArray<KeysetKey> | undefined => {
   if (m.source) return undefined;
   const pk = Table.primaryKeyColumns(s.from);
   if (Arr.isReadonlyArrayEmpty(pk)) return undefined;
-  const columns = Object.values(m.columns);
+  const columns = R.values(m.columns);
   const columnOf = (node: Node) =>
     node._tag === "Column" && node.table === m.name
       ? columns.find((c) => c.name === node.name)
@@ -1860,7 +1861,7 @@ const planOrdered = (s: SelectState, keys: ReadonlyArray<string>): Plan => {
   if (!selection || !isFlatSelection(selection)) {
     throw new Error("A set operation needs flat selections: select({ a: t.a, ... })");
   }
-  const own = Object.keys(selection);
+  const own = R.keys(selection);
   if (own.length !== keys.length || own.some((k) => !keys.includes(k))) {
     throw new Error(
       `A set operation's queries must select the same fields: ${keys.join(", ")} / ${own.join(", ")}`,
@@ -1877,7 +1878,7 @@ const operandOf = (q: AnySetOperand): Operand =>
     : { _tag: "Select", state: q["state"] };
 
 const operandKeys = (o: Operand): ReadonlyArray<string> =>
-  o._tag === "Compound" ? o.state.keys : Object.keys(o.state.selection ?? {});
+  o._tag === "Compound" ? o.state.keys : R.keys(o.state.selection ?? {});
 
 const renderOperand = (c: Compiler, o: Operand, keys: ReadonlyArray<string>, i: number): string => {
   const columns = () => keys.map((k) => c.quote(k)).join(", ");
@@ -2065,7 +2066,7 @@ export const values = <const A extends string, const C extends Record<string, Va
   columns: C,
   rows: ReadonlyArray<ValuesRow<C>>,
 ): Derived<A, ValuesRow<C>, never, DialectTypes.DialectsOf<C[keyof C]["schema"]>> => {
-  const keys = Object.keys(columns);
+  const keys = R.keys(columns);
   if (Arr.isReadonlyArrayEmpty(keys)) throw new Error(`Query.values("${alias}") needs a column`);
   const codec = (k: string): AnyCodec => {
     const col = columns[k]!;
@@ -2103,7 +2104,7 @@ export const values = <const A extends string, const C extends Record<string, Va
     postgres: raw("(", list(true), ") AS ", identifier(alias), "(", ...commaNames, ")"),
     sqlite: raw("(", sqliteBody, ") AS ", identifier(alias)),
   });
-  const table = Table.unsafeMakeDerived(alias, Object.fromEntries(keys.map((k) => [k, codec(k)])), {
+  const table = Table.unsafeMakeDerived(alias, R.fromEntries(keys.map((k) => [k, codec(k)])), {
     sqlName: "",
     source,
   });
@@ -2331,7 +2332,7 @@ export class CompoundQuery<Row, Outer extends string, A extends string = AnyMark
   get [SubqueryTypeId](): Subquery<Row, Outer>[SubqueryTypeId] {
     return {
       node: compoundNode(this.state),
-      columns: Object.values(this.state.plan.fieldSchemas),
+      columns: R.values(this.state.plan.fieldSchemas),
     } as any;
   }
 
@@ -2527,22 +2528,22 @@ const insertInto = (c: Compiler, s: InsertState) =>
 const insertSelection = (s: SelectState): Record<string, AnyExpr> => {
   const selection: Selection =
     s.selection ?? (Arr.isReadonlyArrayEmpty(s.joins) ? Table.meta(s.from).columns : {});
-  if (Arr.isReadonlyArrayEmpty(Object.keys(selection)) || !isFlatSelection(selection))
+  if (Arr.isReadonlyArrayEmpty(R.keys(selection)) || !isFlatSelection(selection))
     throw new Error("insert(...).select(query) needs a flat selection: select({ a: t.a, ... })");
-  return Object.fromEntries(
-    Object.entries(selection).map(([k, e]) => [k, { ...(e as AnyExpr), selectNode: undefined }]),
+  return R.fromEntries(
+    R.toEntries(selection).map(([k, e]) => [k, { ...(e as AnyExpr), selectNode: undefined }]),
   );
 };
 
 const renderInsertSelect = (c: Compiler, s: InsertState, select: SelectState): string => {
   const m = Table.meta(s.table);
   const selection = insertSelection(select);
-  const columns = Object.keys(selection).map((key) => {
+  const columns = R.keys(selection).map((key) => {
     const col = m.columns[key];
     if (!col) throw new Error(`${key} is not a column of ${m.sqlName}`);
     return col;
   });
-  for (const col of Object.values(m.columns))
+  for (const col of R.values(m.columns))
     if (col.config.defaultFn && !(col.key in selection))
       throw new Error(
         `insert(${m.sqlName}).select(...) can't run ${col.key}'s defaultFn in the database: select a value for it`,
@@ -2573,7 +2574,7 @@ const renderSet = (
 ) => {
   const cols = Table.meta(table).columns;
   const parts: Array<string> = [];
-  for (const [key, value] of Object.entries(values)) {
+  for (const [key, value] of R.toEntries(values)) {
     const col = cols[key];
     if (!col || value === undefined) continue;
     const rhs = isExpr(value) ? value.node : bindTo(col, value);
@@ -2618,14 +2619,12 @@ const insertValues = (c: Compiler, s: InsertState): string => {
   // Apply application-side defaults first, then pick every column some row provides.
   const rows = s.rows.map((row) => {
     const out: Record<string, unknown> = { ...row };
-    for (const col of Object.values(m.columns)) {
+    for (const col of R.values(m.columns)) {
       if (out[col.key] === undefined && col.config.defaultFn) out[col.key] = col.config.defaultFn();
     }
     return out;
   });
-  const columns = Object.values(m.columns).filter((col) =>
-    rows.some((r) => r[col.key] !== undefined),
-  );
+  const columns = R.values(m.columns).filter((col) => rows.some((r) => r[col.key] !== undefined));
   // A row that omits a column another row provides gets that column's default.
   // SQLite has no `DEFAULT` keyword inside VALUES, so defaults are inlined there
   // (an omitted INTEGER PRIMARY KEY given NULL is still assigned a rowid).
@@ -3262,10 +3261,10 @@ interface MergeState {
 const renderMergeInsert = (c: Compiler, table: Table.AnyTable, values: Record<string, unknown>) => {
   const m = Table.meta(table);
   const row: Record<string, unknown> = { ...values };
-  for (const col of Object.values(m.columns)) {
+  for (const col of R.values(m.columns)) {
     if (row[col.key] === undefined && col.config.defaultFn) row[col.key] = col.config.defaultFn();
   }
-  const columns = Object.values(m.columns).filter((col) => row[col.key] !== undefined);
+  const columns = R.values(m.columns).filter((col) => row[col.key] !== undefined);
   if (Arr.isReadonlyArrayEmpty(columns)) return "INSERT DEFAULT VALUES";
   const exprs = columns.map((col) => {
     const v = row[col.key];

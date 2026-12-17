@@ -46,6 +46,7 @@ import type { DomainDefinition, EnumDefinition, RangeDefinition } from "./Type.t
 import * as Sequence from "./Sequence.ts";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as Arr from "effect/Array";
+import * as R from "effect/Record";
 
 const pg = Dialect.postgres;
 const q = pg.quote;
@@ -183,7 +184,7 @@ const tableOptions = (table: Snapshot.TableSnapshot): TableOptions =>
 const qualified = (name: ReadonlyArray<string>): string => name.map(q).join(".");
 
 const storageList = (storage: Readonly<Record<string, string>>): string =>
-  Object.entries(storage)
+  R.toEntries(storage)
     .map(([k, v]) => `${k} = ${v}`)
     .join(", ");
 
@@ -195,7 +196,7 @@ export const createTable = (table: Snapshot.TableSnapshot): string => {
     }
   }
   const inherits = o.inherits?.length ? ` INHERITS (${o.inherits.map(qualified).join(", ")})` : "";
-  const storage = o.storage && Arr.isReadonlyArrayNonEmpty(Object.keys(o.storage));
+  const storage = o.storage && Arr.isReadonlyArrayNonEmpty(R.keys(o.storage));
   const tail = `${partitionClause(table)}${storage ? ` WITH (${storageList(o.storage)})` : ""}${
     o.tablespace ? ` TABLESPACE ${q(o.tablespace)}` : ""
   }`;
@@ -250,9 +251,9 @@ const alterOptions = (
   }
   const sb = before.storage ?? {};
   const sa = after.storage ?? {};
-  const set = Object.fromEntries(Object.entries(sa).filter(([k, v]) => sb[k] !== v));
-  const reset = Object.keys(sb).filter((k) => !(k in sa));
-  if (Arr.isReadonlyArrayNonEmpty(Object.keys(set))) out.push(`${t} SET (${storageList(set)})`);
+  const set = R.fromEntries(R.toEntries(sa).filter(([k, v]) => sb[k] !== v));
+  const reset = R.keys(sb).filter((k) => !(k in sa));
+  if (Arr.isReadonlyArrayNonEmpty(R.keys(set))) out.push(`${t} SET (${storageList(set)})`);
   if (Arr.isReadonlyArrayNonEmpty(reset)) out.push(`${t} RESET (${reset.join(", ")})`);
   if (before.tablespace !== after.tablespace) {
     out.push(`${t} SET TABLESPACE ${q(after.tablespace ?? "pg_default")}`);
@@ -538,7 +539,7 @@ const functionOptions = (d: FunctionDefinition): string =>
     d.parallel ? ` PARALLEL ${d.parallel}` : "",
     d.leakproof ? " LEAKPROOF" : "",
     d.cost !== undefined ? ` COST ${Number(d.cost)}` : "",
-    ...Object.entries(d.set ?? {}).map(([name, value]) => ` SET ${q(name)} = ${pg.literal(value)}`),
+    ...R.toEntries(d.set ?? {}).map(([name, value]) => ` SET ${q(name)} = ${pg.literal(value)}`),
   ].join("");
 
 /** A dollar quote the body does not contain. */
@@ -560,7 +561,7 @@ const createProcedure = (o: Snapshot.ObjectSnapshot, d: ProcedureDefinition) => 
   const dq = dollarQuote(d.body);
   const options = [
     ...(d.security ? [` SECURITY ${d.security}`] : []),
-    ...Object.entries(d.set ?? {}).map(([k, v]) => ` SET ${q(k)} = ${pg.literal(v)}`),
+    ...R.toEntries(d.set ?? {}).map(([k, v]) => ` SET ${q(k)} = ${pg.literal(v)}`),
   ].join("");
   return `CREATE OR REPLACE PROCEDURE ${qn(o)}(${d.args}) LANGUAGE ${d.language}${options} AS ${dq}\n${d.body}\n${dq}`;
 };

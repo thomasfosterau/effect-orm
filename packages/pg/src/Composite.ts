@@ -30,6 +30,7 @@ import { nullable } from "@thomasfosterau/effect-orm/Expr";
 import { defined, definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
+import * as R from "effect/Record";
 
 type AnyBuilder = ColumnBuilder<AnyCodec, boolean, boolean, boolean, boolean>;
 
@@ -147,9 +148,9 @@ const toText = (value: unknown): string =>
 const fieldCodec = (b: AnyBuilder): AnyCodec => (b.config.notNull ? b.schema : nullable(b.schema));
 
 const codecFor = <F extends Fields>(name: string, fields: F) => {
-  const entries = Object.entries(fields);
+  const entries = R.toEntries(fields);
   const typeSchema = Schema.Struct(
-    Object.fromEntries(entries.map(([k, b]) => [k, Schema.toType(fieldCodec(b))])),
+    R.fromEntries(entries.map(([k, b]) => [k, Schema.toType(fieldCodec(b))])),
   ) as unknown as Schema.Codec<Value<F>, Value<F>, never, never>;
   return Schema.String.pipe(
     Schema.decodeTo(
@@ -168,7 +169,7 @@ const codecFor = <F extends Fields>(name: string, fields: F) => {
               );
             }),
             (values) =>
-              Object.fromEntries(entries.map(([k], i) => [k, values[i]])) as unknown as Value<F>,
+              R.fromEntries(entries.map(([k], i) => [k, values[i]])) as unknown as Value<F>,
           );
         },
         encode: (value: Value<F>) =>
@@ -199,9 +200,9 @@ export const make = <const F extends Fields>(
       name,
       namespace: options?.namespace,
       snapshot: (ctx) => ({
-        dependsOn: Object.values(fields).flatMap((b) => b.config.dependsOn.map(ctx.keyOf)),
+        dependsOn: R.values(fields).flatMap((b) => b.config.dependsOn.map(ctx.keyOf)),
         definition: {
-          fields: Object.entries(fields).map(([k, b]) => [k, b.config.sqlType] as const),
+          fields: R.toEntries(fields).map(([k, b]) => [k, b.config.sqlType] as const),
         } satisfies CompositeDefinition,
       }),
     }),

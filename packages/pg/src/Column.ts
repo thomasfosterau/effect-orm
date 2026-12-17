@@ -30,6 +30,7 @@ import * as Postgis from "./Postgis.ts";
 import * as Range from "./Range.ts";
 import * as Roaringbitmap from "./Roaringbitmap.ts";
 import * as P from "effect/Predicate";
+import * as R from "effect/Record";
 
 export * from "@thomasfosterau/effect-orm/Column";
 
@@ -577,14 +578,14 @@ const HstoreFromText: Schema.Codec<
     Schema.Record(Schema.String, Schema.Option(Schema.String)),
     SchemaTransformation.transform({
       decode: (text) =>
-        Object.fromEntries(
+        R.fromEntries(
           [...text.matchAll(hstorePair)].map((m) => [
             unquote(m[1]!),
             Option.map(Option.fromUndefinedOr(m[2]), unquote),
           ]),
         ),
       encode: (map) =>
-        Object.entries(map)
+        R.toEntries(map)
           .map(
             ([k, v]) => `${quote(k)}=>${Option.match(v, { onNone: () => "NULL", onSome: quote })}`,
           )

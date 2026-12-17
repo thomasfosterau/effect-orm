@@ -22,9 +22,10 @@ import {
   Tin,
 } from "@thomasfosterau/effect-orm-pg";
 import { type Harness, rawQuery, test } from "../harness.ts";
+import * as R from "effect/Record";
 
 const typed = new Set<string>([
-  ...Object.values(Extensions).map((extension) => extension.name),
+  ...R.values(Extensions).map((extension) => extension.name),
   ...[
     Postgis,
     Pgvector,

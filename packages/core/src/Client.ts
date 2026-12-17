@@ -90,6 +90,8 @@ import {
 } from "./Query.ts";
 import * as Table from "./Table.ts";
 import * as Arr from "effect/Array";
+import { definedEntries } from "./internal/defined.ts";
+import * as R from "effect/Record";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -383,9 +385,7 @@ const reactivityFor = (primary: SqlClient.SqlClient): Effect.Effect<Reactivity.R
 
 const databaseClient = (database: Database.AnyDatabase, conn: Connection): DatabaseClient<any> => {
   const names = new Set(
-    (Object.values(database.tables) as ReadonlyArray<Table.AnyTable>).map((t) =>
-      Table.qualifiedName(t),
-    ),
+    (R.values(database.tables) as ReadonlyArray<Table.AnyTable>).map((t) => Table.qualifiedName(t)),
   );
   return {
     ...builders((table) => {
@@ -418,7 +418,7 @@ const databaseClient = (database: Database.AnyDatabase, conn: Connection): Datab
 };
 
 const hasOptions = (options: TransactionOptions | undefined): options is TransactionOptions =>
-  options !== undefined && Object.values(options).some((v) => v !== undefined);
+  options !== undefined && Arr.isArrayNonEmpty(definedEntries(options));
 
 const transaction = <A, E, R>(
   conn: Connection,
@@ -479,7 +479,7 @@ export const make = <const I extends ReadonlyArray<Input>>(
       };
       const client = databaseClient(database, conn);
       clients[database.name] = client;
-      for (const t of Object.values(database.tables) as ReadonlyArray<Table.AnyTable>) {
+      for (const t of R.values(database.tables) as ReadonlyArray<Table.AnyTable>) {
         const name = Table.qualifiedName(t);
         owners.set(name, [...(owners.get(name) ?? []), conn]);
       }
@@ -502,7 +502,7 @@ export const make = <const I extends ReadonlyArray<Input>>(
       }
       return found[0]!;
     });
-    const single = inputs.length === 1 ? Object.values(clients)[0] : undefined;
+    const single = inputs.length === 1 ? R.values(clients)[0] : undefined;
     return { ...single, ...routed, ...clients, databases: clients } as any;
   }) as any;
 

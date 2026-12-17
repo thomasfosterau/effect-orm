@@ -44,12 +44,15 @@ import * as Option from "effect/Option";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import { Dialect, Expr, Query, type Table } from "@thomasfosterau/effect-orm";
 import type { AnyCodec } from "@thomasfosterau/effect-orm/Column";
 import * as Function from "./Function.ts";
 import { nullable, type OrNullable } from "@thomasfosterau/effect-orm/Expr";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
+import * as R from "effect/Record";
+import { definedEntries } from "@thomasfosterau/effect-orm/internal/defined";
 
 // ---------------------------------------------------------------------------
 // Statements
@@ -217,9 +220,9 @@ const makeBlock = <R>(
       }
     }
     lines.push("BEGIN", ...indent(renderList(ctx, body)));
-    if (handlers && Object.keys(handlers).length) {
+    if (handlers && R.keys(handlers).length) {
       lines.push("EXCEPTION");
-      for (const [condition, list] of Object.entries(handlers))
+      for (const [condition, list] of R.toEntries(handlers))
         lines.push(
           `  WHEN ${renderCondition(ctx.dialect, condition)} THEN`,
           ...indent(indent(renderList(ctx, list))),
@@ -281,11 +284,9 @@ export function block(
   if (Array.isArray(first))
     return makeBlock(undefined, [], first as ReadonlyArray<Stmt>, undefined);
   const options = first as BlockOptions<Declarations, Handlers>;
-  const declarations = Object.entries(options.declare ?? {}) as Array<
-    [string, Function.AnyBuilder]
-  >;
+  const declarations = R.toEntries(options.declare ?? {}) as Array<[string, Function.AnyBuilder]>;
   const label = checkLabel(options.label) ?? (declarations.length ? token() : undefined);
-  const vars = Object.fromEntries(
+  const vars = R.fromEntries(
     declarations.map(([name, b]) => [
       name,
       Function.makeVar(
@@ -430,7 +431,7 @@ export const forEach = <Q extends Query.Embeddable, const S extends ReadonlyArra
 ): Statement<Results<S>> => {
   const e = query[Query.EmbedId]();
   const record = token("r");
-  const row = Object.fromEntries(
+  const row = R.fromEntries(
     e.fields.map(([key, codec]) => [
       key,
       Expr.make(Expr.raw(Expr.identifier(record), ".", Expr.identifier(key)), codec),
@@ -633,7 +634,8 @@ export const onEvent = <
   ctx: Function.TriggerContext<T, E, F>,
   handlers: H,
 ): Statement<HandlerResults<H>> => {
-  const branches = Object.entries(handlers).map(([event, f]) => {
+  const branches = Struct.keys(handlers).map((event) => {
+    const f = handlers[event];
     const list = (f as (ctx: unknown) => ReadonlyArray<Stmt>)(Function.narrow(ctx, event as E));
     return [Expr.raw("TG_OP = ", literalOf(event)), list] as const;
   });
@@ -669,9 +671,9 @@ const makeRaise = (
   options: RaiseOptions,
 ): Raise => {
   const s = statement((ctx) => {
-    const using = Object.entries(options)
-      .filter(([, v]) => v !== undefined)
-      .map(([k, v]) => `${k.toUpperCase()} = ${ctx.expr(operand(v, Schema.String as AnyCodec))}`);
+    const using = definedEntries(options).map(
+      ([k, v]) => `${k.toUpperCase()} = ${ctx.expr(operand(v, Schema.String as AnyCodec))}`,
+    );
     const params = args
       .map((a) => `, ${ctx.expr(operand(a, Schema.Unknown as AnyCodec))}`)
       .join("");

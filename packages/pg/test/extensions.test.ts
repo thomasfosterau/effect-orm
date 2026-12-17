@@ -14,6 +14,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect, expectTypeOf, it } from "vite-plus/test";
 import { Client, Database, eq, SchemaObject, Table } from "@thomasfosterau/effect-orm";
 import { Column, Extension, Extensions, Migrator, Pgvector, Postgis } from "../src/index.ts";
+import * as R from "effect/Record";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
   Effect.runPromise(
@@ -35,7 +36,7 @@ describe("Extensions", () => {
   });
 
   it("cover every extension once", () => {
-    const names = Object.values(Extensions).map((extension) => extension.name);
+    const names = R.values(Extensions).map((extension) => extension.name);
     expect(new Set(names).size).toBe(names.length);
     expect(names).toEqual(expect.arrayContaining(["pg_trgm", "plpgsql", "postgres_fdw"]));
     expectTypeOf(Extensions.hstorePlpython3u).toEqualTypeOf<

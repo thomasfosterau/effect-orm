@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import { Client, Database, sql, Table, View } from "@thomasfosterau/effect-orm";
 import { Column, Migrator, PgSchema, VersionTree } from "../src/index.ts";
+import * as R from "effect/Record";
 
 const catalogue = PgSchema.make("catalogue");
 
@@ -55,7 +56,7 @@ describe("VersionTree", () => {
     expect(Table.getName(tables.levels.book.version)).toBe("book_version");
     expect(Table.getName(tables.keyed.book)).toBe("book_locale");
     expect(Table.getName(tables.pointers.live)).toBe("live_pointer");
-    expect(Object.keys(Table.getColumns(views.leaves.book))).toEqual([
+    expect(R.keys(Table.getColumns(views.leaves.book))).toEqual([
       "id",
       "version",
       "action",
@@ -65,7 +66,7 @@ describe("VersionTree", () => {
       "timestamp",
       "createdAt",
     ]);
-    expect(Object.keys(Table.getColumns(views.branches.work))).toEqual([
+    expect(R.keys(Table.getColumns(views.branches.work))).toEqual([
       "id",
       "version",
       "action",

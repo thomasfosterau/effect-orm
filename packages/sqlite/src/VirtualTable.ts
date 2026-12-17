@@ -23,6 +23,7 @@ import { Table, type Requirement, SchemaObject } from "@thomasfosterau/effect-or
 import type { AnyColumnBuilder } from "@thomasfosterau/effect-orm/Column";
 import type { AnyExtension } from "./Extension.ts";
 import * as P from "effect/Predicate";
+import * as R from "effect/Record";
 
 export const TypeId: unique symbol = Symbol.for("effect-orm/sqlite/VirtualTable");
 export type TypeId = typeof TypeId;
@@ -87,7 +88,7 @@ export interface Options<B, Ext extends AnyExtension> {
 
 /** The SQL name of each column of `columns`, by key. */
 export const columnNames = (columns: Record<string, AnyColumnBuilder>): Record<string, string> =>
-  Object.fromEntries(Object.entries(columns).map(([k, c]) => [k, c.config.name ?? k]));
+  R.fromEntries(R.toEntries(columns).map(([k, c]) => [k, c.config.name ?? k]));
 
 /** A virtual table of any module. */
 export const make = <
@@ -99,7 +100,7 @@ export const make = <
   options: Options<B, Ext>,
 ): VirtualTable<Name, Table.BindColumns<Name, B>, Ext["name"]> => {
   const table = Table.make(name, options.columns) as unknown as Record<string | symbol, unknown>;
-  const names = Object.values(columnNames(options.columns));
+  const names = R.values(columnNames(options.columns));
   const definition = SchemaObject.make({
     kind: "virtual_table",
     name,

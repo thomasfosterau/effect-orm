@@ -37,6 +37,7 @@ import { definedKeys } from "./internal/defined.ts";
 import * as Table from "./Table.ts";
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
+import * as R from "effect/Record";
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -244,7 +245,7 @@ const knownConstraints = (table: Table.AnyTable, dialect: Dialect): ReadonlyArra
   if (list) return list;
   const m = Table.meta(table);
   const out: Array<Known> = [];
-  for (const col of Object.values(m.columns)) {
+  for (const col of R.values(m.columns)) {
     const cfg = col.config;
     if (cfg.primaryKey)
       out.push({

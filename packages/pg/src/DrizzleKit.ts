@@ -13,6 +13,7 @@ import * as MigrationFiles from "@thomasfosterau/effect-orm/MigrationFiles";
 import type { EnumDefinition } from "./Type.ts";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
+import * as R from "effect/Record";
 
 /** One drizzle-kit entity: a table, column, index, constraint, enum, view... */
 export interface Row {
@@ -515,7 +516,7 @@ const declaredIndexKey = (sql: string): string => {
 const withFact = (w: Readonly<Record<string, string | number | boolean>> | undefined) =>
   w === undefined
     ? ""
-    : Object.entries(w)
+    : R.toEntries(w)
         .map(([k, v]) => `${k}=${String(v)}`)
         .sort()
         .join(",")

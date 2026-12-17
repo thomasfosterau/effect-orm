@@ -18,6 +18,7 @@ import * as Tracer from "effect/Tracer";
 import { describe, expect, expectTypeOf } from "vite-plus/test";
 import { Client, Database, eq, Repository, Table } from "@thomasfosterau/effect-orm";
 import { type Env, type Harness, register, setup, test as registerTest } from "../harness.ts";
+import * as R from "effect/Record";
 
 /** Run `effect`, counting the SELECT statements it sends. */
 const countingSelects = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -330,7 +331,7 @@ export const repository = (h: Harness) => {
       const listen = (...keys: ReadonlyArray<string>) =>
         Effect.gen(function* () {
           const reactivity = yield* Reactivity.Reactivity;
-          const counts: Record<string, number> = Object.fromEntries(keys.map((k) => [k, 0]));
+          const counts: Record<string, number> = R.fromEntries(keys.map((k) => [k, 0]));
           for (const key of keys) {
             const cancel = reactivity.registerUnsafe([key], () => counts[key]!++);
             yield* Effect.addFinalizer(() => Effect.sync(cancel));

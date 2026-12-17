@@ -9,6 +9,7 @@ import { describe, expect } from "vite-plus/test";
 import { comment, Database, sql, Table, View } from "@thomasfosterau/effect-orm";
 import { Column, Function, Sequence } from "@thomasfosterau/effect-orm-pg";
 import { type Harness, rawQuery, setup, test } from "../harness.ts";
+import * as R from "effect/Record";
 
 export const postgresComments = (h: Harness) => {
   const schema = (v: 1 | 2) => {
@@ -54,7 +55,7 @@ export const postgresComments = (h: Harness) => {
              UNION ALL SELECT 'titles', obj_description(to_regclass('book_titles'), 'pg_class')
              UNION ALL SELECT 'isbn', obj_description(to_regclass('isbn_seq'), 'pg_class')
              UNION ALL SELECT 'double', obj_description(to_regprocedure('double_it(integer)'), 'pg_proc')`,
-          ).pipe(Effect.map((rows) => Object.fromEntries(rows.map((r) => [r.name, r.comment]))));
+          ).pipe(Effect.map((rows) => R.fromEntries(rows.map((r) => [r.name, r.comment]))));
         expect(yield* comments()).toEqual({
           books: "One row per edition",
           title: "As printed on the cover",

@@ -9,6 +9,7 @@ import * as Redacted from "effect/Redacted";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Api from "../src/Api.ts";
+import * as R from "effect/Record";
 
 export interface Call {
   readonly method: string;
@@ -99,7 +100,7 @@ export const make = (options: FakeOptions = {}) => {
         method: request.method,
         path: url.pathname,
         body,
-        query: Object.fromEntries(url.searchParams),
+        query: R.fromEntries(url.searchParams),
         authorization: request.headers["authorization"],
       };
       fake.calls.push(call);

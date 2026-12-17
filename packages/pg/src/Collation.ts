@@ -20,6 +20,8 @@ import { Dialect, Migration, SchemaObject, type Snapshot } from "@thomasfosterau
 import type { CollationRef } from "@thomasfosterau/effect-orm/Column";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as P from "effect/Predicate";
+import * as R from "effect/Record";
+import { definedEntries } from "@thomasfosterau/effect-orm/internal/defined";
 
 export interface Options {
   /** `icu` or `libc` (Postgres's default); `builtin` on Postgres 17+. */
@@ -73,7 +75,7 @@ const declare = (name: string, namespace: string | undefined, definition: Collat
 export const make = (name: string, options: Options): Collation => {
   const { namespace, ...rest } = options;
   const definition: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(rest)) if (v !== undefined) definition[k] = v;
+  for (const [k, v] of definedEntries(rest)) definition[k] = v;
   return declare(name, namespace, definition);
 };
 

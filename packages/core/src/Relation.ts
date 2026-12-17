@@ -65,6 +65,7 @@ import * as Resolver from "./Resolver.ts";
 import * as Table from "./Table.ts";
 import { defined } from "./internal/defined.ts";
 import * as P from "effect/Predicate";
+import * as R from "effect/Record";
 
 export const TypeId: unique symbol = Symbol.for("effect-orm/Relation");
 export type TypeId = typeof TypeId;
@@ -448,7 +449,7 @@ const loadOne = (
       unbounded,
     );
   }
-  if (Arr.isReadonlyArrayEmpty(Object.keys(relation.nested))) return values;
+  if (Arr.isReadonlyArrayEmpty(R.keys(relation.nested))) return values;
   // One more round per nested relation, over every related row at once.
   return Effect.flatMap(values, (vs) => {
     const flat: Array<Row> = [];
@@ -542,7 +543,7 @@ const loadRows = (
   rows: ReadonlyArray<Row>,
   spec: Spec,
 ): Effect.Effect<ReadonlyArray<Row>, QueryError> => {
-  const names = Object.keys(spec);
+  const names = R.keys(spec);
   if (Arr.isReadonlyArrayEmpty(rows) || Arr.isReadonlyArrayEmpty(names))
     return Effect.succeed(rows);
   return Effect.map(
@@ -631,9 +632,7 @@ const retarget = (node: Node, from: string, to: string): Node => {
       return raw(...node.parts.map((p) => (P.isString(p) ? p : retarget(p, from, to))));
     case "Variant":
       return variant(
-        Object.fromEntries(
-          Object.entries(node.variants).map(([k, v]) => [k, retarget(v, from, to)]),
-        ),
+        R.fromEntries(R.toEntries(node.variants).map(([k, v]) => [k, retarget(v, from, to)])),
       );
     default:
       return node;
@@ -662,7 +661,7 @@ const jsonOf = (relation: AnyRelation, outer: string, depth: number): AnyExpr =>
   const target = Table.alias(relation.target, name);
   const targetName = Table.meta(relation.target).name;
   const fields: Record<string, AnyExpr> = { ...(Table.getColumns(target) as any) };
-  for (const [key, nested] of Object.entries(relation.nested)) {
+  for (const [key, nested] of R.toEntries(relation.nested)) {
     fields[key] = jsonOf(nested, name, depth + 1);
   }
   const object = Json.object(fields);

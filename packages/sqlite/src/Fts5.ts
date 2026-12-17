@@ -46,6 +46,7 @@ import * as VirtualTable from "./VirtualTable.ts";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
+import * as R from "effect/Record";
 
 const quote = Dialect.sqlite.quote;
 const literal = (s: string) => `'${s.replaceAll("'", "''")}'`;
@@ -115,7 +116,7 @@ const tableOf =
   (extension: Extension.AnyExtension): TableFn =>
   (name, columns, options = {}) => {
     const names = VirtualTable.columnNames(columns);
-    const own = Object.keys(columns).filter((k) => k !== "rowid");
+    const own = R.keys(columns).filter((k) => k !== "rowid");
     const ftsColumns = own.map((k) => quote(names[k]!));
     const unindexed = new Set<string>(options.unindexed ?? []);
     const content = options.content;
@@ -123,7 +124,7 @@ const tableOf =
     const contentTable = external ? Table.getName(content) : undefined;
     const rowid = external ? columnName(options.contentRowid ?? contentKey(content)) : undefined;
     if (external) {
-      const available = new Set(Object.values(Table.getColumns(content)).map((c) => c.name));
+      const available = new Set(R.values(Table.getColumns(content)).map((c) => c.name));
       for (const k of own) {
         if (!available.has(names[k]!)) {
           throw new Error(
@@ -239,7 +240,7 @@ export const bm25 = <T extends Table.AnyTable>(
 /** A column's position among the table's FTS5 columns, as `highlight` and `snippet` take it. */
 const columnIndex = (table: Table.AnyTable, column: AnyExpr | undefined): Node => {
   if (column === undefined) return raw("-1");
-  const own = Object.values(Table.getColumns(table)).filter((c) => c.key !== "rowid");
+  const own = R.values(Table.getColumns(table)).filter((c) => c.key !== "rowid");
   const i = own.findIndex(
     (c) => c.node === column.node || c.name === (column.node as { name?: string }).name,
   );

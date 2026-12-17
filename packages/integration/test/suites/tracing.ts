@@ -10,6 +10,7 @@ import { describe, expect } from "vite-plus/test";
 import { Client, eq } from "@thomasfosterau/effect-orm";
 import type { Harness } from "../harness.ts";
 import { fixture } from "../schema.ts";
+import * as R from "effect/Record";
 
 interface Recorded {
   readonly name: string;
@@ -33,7 +34,7 @@ const recording = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     return { result, spans };
   });
 
-const attributes = (span: Tracer.Span) => Object.fromEntries(span.attributes);
+const attributes = (span: Tracer.Span) => R.fromEntries(span.attributes);
 
 /** The query span named `name`, and the driver span below it. */
 const querySpan = (spans: ReadonlyArray<Recorded>, name: string) => {

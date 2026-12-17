@@ -19,6 +19,7 @@ import {
 } from "@thomasfosterau/effect-orm-pg";
 import * as ClusterExtensions from "../src/ClusterExtensions.ts";
 import * as Fake from "./fake.ts";
+import * as R from "effect/Record";
 
 const ref = { database: "app", branch: "main" };
 
@@ -78,7 +79,7 @@ const cluster = (enabled: ReadonlyArray<string>, polls = 1) => {
 describe("ClusterExtensions", () => {
   it("has a typed extension value for every extension PlanetScale offers", () => {
     const typed = new Set<string>([
-      ...Object.values(Extensions).map((e) => e.name),
+      ...R.values(Extensions).map((e) => e.name),
       ...[
         Postgis,
         Pgvector,
@@ -94,7 +95,7 @@ describe("ClusterExtensions", () => {
         Tin,
       ].map((m) => m.extension.name),
     ]);
-    const missing = Object.entries(ClusterExtensions.catalog)
+    const missing = R.toEntries(ClusterExtensions.catalog)
       .filter(([name, entry]) => !("clusterOnly" in entry) && !typed.has(name))
       .map(([name]) => name);
     expect(missing).toEqual([]);

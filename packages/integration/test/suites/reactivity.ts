@@ -15,12 +15,13 @@ import { describe, expect } from "vite-plus/test";
 import { Client, count, Database, eq, exists, inArray, View } from "@thomasfosterau/effect-orm";
 import { type Harness, setup, test as registerTest } from "../harness.ts";
 import { fixture, makeSchema } from "../schema.ts";
+import * as R from "effect/Record";
 
 /** Count the invalidations of each key, synchronously as they happen. */
 const listen = (...keys: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const reactivity = yield* Reactivity.Reactivity;
-    const counts: Record<string, number> = Object.fromEntries(keys.map((k) => [k, 0]));
+    const counts: Record<string, number> = R.fromEntries(keys.map((k) => [k, 0]));
     for (const key of keys) {
       const cancel = reactivity.registerUnsafe([key], () => counts[key]!++);
       yield* Effect.addFinalizer(() => Effect.sync(cancel));

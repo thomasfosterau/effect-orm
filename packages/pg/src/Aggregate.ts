@@ -30,6 +30,7 @@ import type { AnyCodec } from "@thomasfosterau/effect-orm/Column";
 import type { AnyBuilder, Args, CallArgs, PgFunction, TypeOf } from "./Function.ts";
 import { nullable } from "@thomasfosterau/effect-orm/Expr";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
+import * as R from "effect/Record";
 
 export interface Options<A extends Args, S extends AnyBuilder, R extends AnyBuilder | undefined> {
   readonly args: A;
@@ -85,7 +86,7 @@ export const make = <
   name: string,
   options: Options<A, S, R>,
 ): Aggregate<A, R extends AnyBuilder ? TypeOf<R> : TypeOf<S>> => {
-  const keys = Object.keys(options.args);
+  const keys = R.keys(options.args);
   const result = options.returns ?? options.state;
   const call = (given: Readonly<Record<string, unknown>>) => {
     const parts: Array<string | Expr.Node> = [];
@@ -114,7 +115,7 @@ export const make = <
             f ? [ctx.keyOf(f)] : [],
           ),
           ...[
-            ...Object.values(options.args),
+            ...R.values(options.args),
             options.state,
             ...(options.returns ? [options.returns] : []),
           ]

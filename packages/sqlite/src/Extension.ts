@@ -29,6 +29,7 @@ import type { SqlError } from "effect/sql/SqlError";
 import type { Requirement } from "@thomasfosterau/effect-orm";
 import { Database, SchemaObject } from "@thomasfosterau/effect-orm";
 import * as P from "effect/Predicate";
+import * as R from "effect/Record";
 
 /** Where a loadable extension's shared library is, for `sqlite3_load_extension`. */
 export interface Load {
@@ -134,7 +135,7 @@ export const collect = (
   };
   for (const item of items) {
     if (Database.isDatabase(item)) {
-      for (const o of Object.values(item.objects)) if (isExtension(o)) visit(o);
+      for (const o of R.values(item.objects)) if (isExtension(o)) visit(o);
     } else visit(item);
   }
   return out;

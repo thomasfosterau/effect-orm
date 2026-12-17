@@ -7,6 +7,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect, expectTypeOf, it } from "vite-plus/test";
 import { Client, Database, Index, Table } from "@thomasfosterau/effect-orm";
 import { Column, Extensions, Migrator, Pgvector, Postgis } from "../src/index.ts";
+import * as R from "effect/Record";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
   Effect.runPromise(
@@ -148,8 +149,8 @@ describe("variadic Database.make and groups", () => {
     const app = Database.make("app", search, geo);
     expectTypeOf<Database.TableNames<typeof app>>().toEqualTypeOf<"notes" | "places">();
     expectTypeOf(app.tables["notes"]).toEqualTypeOf<typeof notes | typeof places | undefined>();
-    expect(Object.keys(app.tables).sort()).toEqual(["notes", "places"]);
-    expect(Object.keys(app.objects).sort()).toEqual([
+    expect(R.keys(app.tables).sort()).toEqual(["notes", "places"]);
+    expect(R.keys(app.objects).sort()).toEqual([
       "extension:citext",
       "extension:pg_trgm",
       "extension:postgis",

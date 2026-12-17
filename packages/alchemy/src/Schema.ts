@@ -12,6 +12,7 @@ import type { Providers } from "./Providers.ts";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
+import * as R from "effect/Record";
 
 export type Dialect = Generate.Dialect;
 
@@ -59,7 +60,7 @@ const pickExport = (
       ? value
       : fail(`export "${source.export}" of ${source.module} is not a Database`);
   }
-  const databases = Object.entries(module).filter(
+  const databases = R.toEntries(module).filter(
     ([name, value]) => name !== "default" && Database.isDatabase(value),
   );
   if (databases.length === 1) return databases[0]![1] as Database.AnyDatabase;

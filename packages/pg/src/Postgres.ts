@@ -60,6 +60,7 @@ import {
   type MergeAction,
 } from "@thomasfosterau/effect-orm/Query";
 import * as Arr from "effect/Array";
+import * as R from "effect/Record";
 
 /** A result: Postgres only. `NoInfer`, as in core's functions. */
 type Result<T, L extends string> = NoInfer<Expr<T, L | PostgresOnly>>;
@@ -640,7 +641,7 @@ export const unnest = <
   },
   options?: { readonly ordinality?: O },
 ): NoInfer<Derived<A, UnnestRow<C, O>, never, "postgres">> => {
-  const keys = Object.keys(columns);
+  const keys = R.keys(columns);
   if (Arr.isReadonlyArrayEmpty(keys)) throw new Error(`unnest("${alias}") needs a column`);
   const codec = (k: string): AnyCodec => {
     const col = columns[k]!;
@@ -654,7 +655,7 @@ export const unnest = <
   const args = casts.flatMap((cast, i) => (i ? [", ", cast] : [cast]));
   const ordinality = options?.ordinality;
   const names = [...keys, ...(ordinality ? [ordinality] : [])].map(quoteId).join(", ");
-  const fields: Record<string, AnyCodec> = Object.fromEntries(keys.map((k) => [k, codec(k)]));
+  const fields: Record<string, AnyCodec> = R.fromEntries(keys.map((k) => [k, codec(k)]));
   const columnFields = { ...fields };
   if (ordinality) fields[ordinality] = SqlInt;
   const table = Table.unsafeMakeDerived(alias, fields, {
@@ -732,9 +733,7 @@ export const rowsFrom = <
     }
   }
   const ordinality = options?.ordinality;
-  const names = [...Object.keys(fields), ...(ordinality ? [ordinality] : [])]
-    .map(quoteId)
-    .join(", ");
+  const names = [...R.keys(fields), ...(ordinality ? [ordinality] : [])].map(quoteId).join(", ");
   if (ordinality) fields[ordinality] = SqlInt;
   return Table.unsafeMakeDerived(alias, fields, {
     sqlName: "",
@@ -1361,7 +1360,7 @@ export const withSettings = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
   settings: Readonly<Record<string, string>>,
 ): Effect.Effect<A, E | SqlError, R | SqlClient.SqlClient> =>
-  withLocalSettings(effect, Object.entries(settings));
+  withLocalSettings(effect, R.toEntries(settings));
 
 /** `current_user`: the role the query runs as (after `SET ROLE`). */
 export const currentUser = (): Result<string, never> => make(raw("current_user"), Schema.String);

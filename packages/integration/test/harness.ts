@@ -41,6 +41,7 @@ import { it } from "vite-plus/test";
 import { affecting, type BugId } from "./bugs.ts";
 import * as Sqlite from "@thomasfosterau/effect-orm-sqlite";
 import * as Arr from "effect/Array";
+import * as R from "effect/Record";
 
 type Codec<T> = Schema.Codec<T, any, never, never>;
 
@@ -276,7 +277,7 @@ export const plain = (value: unknown): any => {
     typeof value === "object" &&
     Object.getPrototypeOf(value) === Object.prototype
   )
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, plain(v)]));
+    return R.fromEntries(R.toEntries(value).map(([k, v]) => [k, plain(v)]));
   return value;
 };
 

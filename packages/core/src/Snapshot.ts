@@ -18,6 +18,7 @@ import { isView } from "./View.ts";
 import { encoderFor } from "./Expr.ts";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
+import * as R from "effect/Record";
 
 export type ObjectSnapshot = SchemaObject.ObjectSnapshot;
 export type ConstraintSnapshot = Constraint.ConstraintSnapshot;
@@ -195,7 +196,7 @@ export const primaryKeyOf = (
 
 /** Snapshot a declaration, rendering SQL (views, index expressions) for `dialect`. */
 export const fromDatabase = (database: Database.AnyDatabase, dialect: Dialect): Snapshot => {
-  const objects = Object.values(database.objects);
+  const objects = R.values(database.objects);
   const relations = new Map<string, string>();
   for (const o of objects) {
     if (Table.isTable(o)) {
@@ -231,7 +232,7 @@ export const fromDatabase = (database: Database.AnyDatabase, dialect: Dialect): 
     if (isView(o) || SchemaObject.isSchemaObject(o)) return SchemaObject.snapshot(o, ctx);
     if (Table.isTable(o)) {
       const m = Table.meta(o);
-      const cols = Object.values(m.columns);
+      const cols = R.values(m.columns);
       const constraints = Table.constraints(o).map((c) =>
         Constraint.snapshot(c, m.name, m.sqlName, dialect),
       );
@@ -272,7 +273,7 @@ export const fromDatabase = (database: Database.AnyDatabase, dialect: Dialect): 
         definition: {
           columns: cols.map((c) => columnSnapshot(c, dialect)),
           ...(Arr.isReadonlyArrayNonEmpty(constraints) ? { constraints } : {}),
-          ...(m.options !== undefined && Arr.isReadonlyArrayNonEmpty(Object.keys(m.options))
+          ...(m.options !== undefined && Arr.isReadonlyArrayNonEmpty(R.keys(m.options))
             ? { options: m.options }
             : {}),
         } satisfies TableDefinition,

@@ -46,6 +46,7 @@ import * as Extension from "./Extension.ts";
 import * as Tinql from "./Tinql.ts";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
+import * as R from "effect/Record";
 
 /** The `tin` extension. */
 export const extension: Extension.Extension<"tin"> = Extension.make("tin");
@@ -328,14 +329,14 @@ export const index = <const N extends string, T extends Table.AnyTable>(
   options: IndexOptions = {},
 ): Index.Index<N, "tin"> => {
   const withOptions: Record<string, string | number> = {};
-  for (const [key, sqlName] of Object.entries(optionNames)) {
+  for (const [key, sqlName] of R.toEntries(optionNames)) {
     const value = options[key as keyof typeof optionNames];
     if (value === undefined) continue;
     withOptions[sqlName] = Array.isArray(value) ? value.join(",") : (value as string | number);
   }
   return Index.make(name, table, [column], {
     using: "tin",
-    ...(Arr.isReadonlyArrayNonEmpty(Object.keys(withOptions)) ? { with: withOptions } : {}),
+    ...(Arr.isReadonlyArrayNonEmpty(R.keys(withOptions)) ? { with: withOptions } : {}),
     ...(options.where !== undefined ? { where: options.where as never } : {}),
     requires: [extension],
   }) as Index.Index<N, "tin">;

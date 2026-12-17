@@ -53,6 +53,8 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import * as Extension from "./Extension.ts";
 import { withLocalSettings } from "./internal/settings.ts";
+import * as R from "effect/Record";
+import { definedEntries } from "@thomasfosterau/effect-orm/internal/defined";
 
 export { cosineDistance, l1Distance, l2Distance, negativeInnerProduct } from "./Search.ts";
 
@@ -158,7 +160,7 @@ export const sparseCodec = (dimensions?: number): Schema.Codec<SparseVector, str
         },
         encode: (v) =>
           Effect.succeed(
-            `{${Object.entries(v.values)
+            `{${R.toEntries(v.values)
               .map(([i, x]) => `${i}:${x}`)
               .join(",")}}/${v.dimensions}`,
           ),
@@ -454,7 +456,7 @@ export const withSearch: {
     ? (effect: Effect.Effect<any, any, any>) => withSearch(effect, args[0])
     : withLocalSettings(
         args[0],
-        Object.entries(args[1] as SearchSettings).map(([k, v]) => [
+        definedEntries(args[1] as SearchSettings).map(([k, v]) => [
           settingNames[k as keyof SearchSettings],
           String(v),
         ]),

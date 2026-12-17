@@ -14,6 +14,7 @@ import {
   View,
 } from "@thomasfosterau/effect-orm";
 import { Column, Migrator } from "../src/index.ts";
+import * as R from "effect/Record";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
   Effect.runPromise(effect.pipe(Effect.provide(TestPglite.layer())));
@@ -55,8 +56,8 @@ describe("Generated columns (Postgres)", () => {
         });
         yield* db.update(docs).set({ title: "Bye" }).where(eq(docs.id, 1));
         expect(yield* db.select({ slug: titles.slug }).from(titles)).toEqual([{ slug: "bye" }]);
-        expect(Object.keys(Table.insertSchema(docs).fields)).toEqual(["id", "title"]);
-        expect(Object.keys(Table.updateSchema(docs).fields)).toEqual(["id", "title"]);
+        expect(R.keys(Table.insertSchema(docs).fields)).toEqual(["id", "title"]);
+        expect(R.keys(Table.updateSchema(docs).fields)).toEqual(["id", "title"]);
       }),
     ));
 

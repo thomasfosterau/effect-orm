@@ -9,11 +9,12 @@
 import { PgliteClient } from "@effect/sql-pglite";
 import { PGlite, type Extensions } from "@electric-sql/pglite";
 import * as Effect from "effect/Effect";
+import * as R from "effect/Record";
 
 const templates = new Map<string, Promise<PGlite>>();
 
 const template = (extensions: Extensions) => {
-  const key = Object.keys(extensions).sort().join(",");
+  const key = R.keys(extensions).sort().join(",");
   let instance = templates.get(key);
   if (instance === undefined) {
     instance = PGlite.create({ extensions });

@@ -42,6 +42,7 @@ import { integer } from "./Column.ts";
 import * as Extension from "./Extension.ts";
 import { call, list, type Num, type TablesOf } from "./internal/fn.ts";
 import * as VirtualTable from "./VirtualTable.ts";
+import * as R from "effect/Record";
 
 const quote = Dialect.sqlite.quote;
 
@@ -116,8 +117,8 @@ const tableOf =
       extension,
       module: "geopoly",
       columns: { rowid: rowid(), shape: shapeColumn(), ...auxiliary },
-      args: Object.values(names).map(quote),
-      copyColumns: ["_shape", ...Object.values(names)],
+      args: R.values(names).map(quote),
+      copyColumns: ["_shape", ...R.values(names)],
       rowid: true,
     }) as unknown as { shape: { node: ReturnType<typeof call>; selectNode?: unknown } };
     // `_shape` reads as a blob: select it as JSON.

@@ -1,4 +1,5 @@
 import * as Option from "effect/Option";
+import * as R from "effect/Record";
 
 /** Options replaced by their value or `null`, so expectations can be written as plain data. */
 export const plain = (value: unknown): any => {
@@ -9,6 +10,6 @@ export const plain = (value: unknown): any => {
     typeof value === "object" &&
     Object.getPrototypeOf(value) === Object.prototype
   )
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, plain(v)]));
+    return R.fromEntries(R.toEntries(value).map(([k, v]) => [k, plain(v)]));
   return value;
 };

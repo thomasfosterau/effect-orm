@@ -27,6 +27,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Statement from "effect/sql/Statement";
 import * as Arr from "effect/Array";
+import * as R from "effect/Record";
 
 export type Tags = Readonly<Record<string, string>>;
 
@@ -49,7 +50,7 @@ export const invalid = (key: string, value: string): string | undefined => {
 };
 
 const validate = (tags: Tags): void => {
-  for (const [key, value] of Object.entries(tags)) {
+  for (const [key, value] of R.toEntries(tags)) {
     const reason = invalid(key, value);
     if (reason !== undefined) throw new InvalidTagError({ key, value, reason });
   }
@@ -60,7 +61,7 @@ const validate = (tags: Tags): void => {
  * URL-encoded, values in single quotes. Empty for no tags.
  */
 export const comment = (tags: Tags): string => {
-  const keys = Object.keys(tags).sort();
+  const keys = R.keys(tags).sort();
   if (Arr.isReadonlyArrayEmpty(keys)) return "";
   const pairs = keys.map((k) => `${encodeURIComponent(k)}='${encodeURIComponent(tags[k]!)}'`);
   return `/*${pairs.join(",")}*/`;

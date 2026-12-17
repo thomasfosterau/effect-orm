@@ -43,6 +43,7 @@ import {
   VersionTreeError,
 } from "./VersionTree.ts";
 import * as Arr from "effect/Array";
+import * as R from "effect/Record";
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -367,14 +368,14 @@ const UUID = /^(?:\{[0-9a-f]{4}(?:-?[0-9a-f]{4}){7}\}|[0-9a-f]{4}(?:-?[0-9a-f]{4
 export const isNodeId = (id: string): boolean => UUID.test(id);
 
 const present = (patch: Row): Row =>
-  Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined));
+  R.fromEntries(R.toEntries(patch).filter(([, value]) => value !== undefined));
 
 const applyKeyed = (
   level: KeyedRows,
   patch: Readonly<Record<string, Option.Option<Row> | undefined>> | undefined,
 ): KeyedRows => {
   const next: Record<string, Row> = { ...level };
-  for (const [key, change] of Object.entries(patch ?? {})) {
+  for (const [key, change] of R.toEntries(patch ?? {})) {
     if (change === undefined) continue;
     if (Option.isNone(change)) delete next[key];
     else next[key] = { ...next[key], ...present(change.value) };
@@ -422,11 +423,11 @@ export const make = <S, T extends AnyTables, I>(config: {
       });
     })();
   const keysOf = (table: Table.AnyTable, drop: ReadonlyArray<string>) =>
-    Object.keys(Table.getColumns(table)).filter((key) => !drop.includes(key));
+    R.keys(Table.getColumns(table)).filter((key) => !drop.includes(key));
   // Generated columns are read back but never written: Postgres refuses a
   // non-DEFAULT value for one.
   const writableKeysOf = (table: Table.AnyTable, drop: ReadonlyArray<string>) =>
-    Object.entries(Table.getColumns(table))
+    R.toEntries(Table.getColumns(table))
       .filter(([key, column]) => !drop.includes(key) && column.config.generated === undefined)
       .map(([key]) => key);
 
@@ -438,7 +439,7 @@ export const make = <S, T extends AnyTables, I>(config: {
       keys: keysOf(levelTables(name).version, ["id", "version"]),
       writableKeys: writableKeysOf(levelTables(name).version, ["id", "version"]),
       stableKeys: writableKeysOf(levelTables(name).stable, ["id", "type"]),
-      facts: Object.entries(tables.facts[name] ?? {}),
+      facts: R.toEntries(tables.facts[name] ?? {}),
     }));
     const keyedSpec = tree.level(leaf).keyed;
     const keyed = keyedSpec
@@ -459,7 +460,7 @@ export const make = <S, T extends AnyTables, I>(config: {
           };
         })()
       : undefined;
-    const state = Object.fromEntries(
+    const state = R.fromEntries(
       levels.flatMap((level) => [
         ...level.keys.map((key) => [key, columnOf(level.version, key)] as const),
         ...level.facts.map(([key, fact]) => [key, columnOf(fact, key)] as const),
@@ -490,14 +491,14 @@ export const make = <S, T extends AnyTables, I>(config: {
       const rows: ReadonlyArray<Row & { readonly __key: string }> = yield* db
         .select({
           __key: keyed.key,
-          ...Object.fromEntries(keyed.columns.map((key) => [key, columnOf(keyed.table, key)])),
+          ...R.fromEntries(keyed.columns.map((key) => [key, columnOf(keyed.table, key)])),
         })
         .from(keyed.table)
         .where(
           and(eq(columnOf(keyed.table, "id"), id), eq(columnOf(keyed.table, "version"), version)),
         )
         .orderBy(asc(keyed.key));
-      return Object.fromEntries(rows.map(({ __key, ...values }) => [__key, values])) as KeyedRows;
+      return R.fromEntries(rows.map(({ __key, ...values }) => [__key, values])) as KeyedRows;
     });
 
     /** The state at `(id, version)`, or at the head (read in the same statement). */
@@ -577,8 +578,8 @@ export const make = <S, T extends AnyTables, I>(config: {
         .insert(rootVersion)
         .values({ ...who.root, id, version, action, actor: Option.fromUndefinedOr(who.actor) });
       for (const level of levels) {
-        const values = Object.fromEntries(
-          Object.entries(content.state).filter(([key]) => level.writableKeys.includes(key)),
+        const values = R.fromEntries(
+          R.toEntries(content.state).filter(([key]) => level.writableKeys.includes(key)),
         );
         yield* db.insert(level.version).values({ ...values, id, version });
         for (const [key, fact] of level.facts) {
@@ -590,10 +591,10 @@ export const make = <S, T extends AnyTables, I>(config: {
         }
       }
       if (keyed !== undefined) {
-        for (const [key, values] of Object.entries(content.keyed)) {
+        for (const [key, values] of R.toEntries(content.keyed)) {
           yield* db.insert(keyed.table).values({
-            ...Object.fromEntries(
-              Object.entries(values).filter(([column]) => keyed.writableColumns.includes(column)),
+            ...R.fromEntries(
+              R.toEntries(values).filter(([column]) => keyed.writableColumns.includes(column)),
             ),
             id,
             version,
@@ -661,9 +662,7 @@ export const make = <S, T extends AnyTables, I>(config: {
         const stable = present(input.stable ?? {});
         for (const level of levels) {
           yield* db.insert(level.stable).values({
-            ...Object.fromEntries(
-              Object.entries(stable).filter(([key]) => level.stableKeys.includes(key)),
-            ),
+            ...R.fromEntries(R.toEntries(stable).filter(([key]) => level.stableKeys.includes(key))),
             id,
             type: leaf,
           });
@@ -674,8 +673,8 @@ export const make = <S, T extends AnyTables, I>(config: {
           "create",
           {
             state: present(input.state),
-            keyed: Object.fromEntries(
-              Object.entries(input.keyed ?? {}).map(([key, values]) => [key, present(values)]),
+            keyed: R.fromEntries(
+              R.toEntries(input.keyed ?? {}).map(([key, values]) => [key, present(values)]),
             ),
           },
           input,
@@ -816,7 +815,7 @@ export const make = <S, T extends AnyTables, I>(config: {
     };
   };
 
-  return Object.fromEntries(
+  return R.fromEntries(
     tree.leaves.map((leaf) => [leaf, leafChain(leaf)]),
   ) as unknown as VersionChain<S, T, I>;
 };

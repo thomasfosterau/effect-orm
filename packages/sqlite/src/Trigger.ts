@@ -28,6 +28,7 @@
  */
 import { Dialect, Expr, Query, SchemaObject, Table } from "@thomasfosterau/effect-orm";
 import * as P from "effect/Predicate";
+import * as R from "effect/Record";
 
 type Event = "INSERT" | "DELETE" | "UPDATE" | { readonly update: ReadonlyArray<Table.AnyColumn> };
 
@@ -92,8 +93,8 @@ const render = (dialect: Dialect.Dialect, node: Expr.Node): string =>
   new Dialect.Compiler(dialect, true).node(node);
 
 const row = (table: Table.AnyTable, name: "new" | "old"): Record<string, Expr.AnyExpr> =>
-  Object.fromEntries(
-    Object.values(Table.meta(table).columns).map((col) => [
+  R.fromEntries(
+    R.values(Table.meta(table).columns).map((col) => [
       col.key,
       Expr.make(Expr.raw(Expr.identifier(name), ".", Expr.identifier(col.name)), col.schema),
     ]),

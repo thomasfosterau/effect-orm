@@ -23,6 +23,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { Table } from "@thomasfosterau/effect-orm";
 import * as P from "effect/Predicate";
+import * as R from "effect/Record";
 
 /** The output plugin's name, as `pg_create_logical_replication_slot` takes it. */
 export const plugin = "wal2json";
@@ -212,7 +213,7 @@ export const isFor = (
 };
 
 const record = (columns: ReadonlyArray<Column> | undefined): Record<string, unknown> =>
-  Object.fromEntries((columns ?? []).map((c) => [c.name, c.value]));
+  R.fromEntries((columns ?? []).map((c) => [c.name, c.value]));
 
 /** The new row of an insert or update, as column name to value. */
 export const row = (change: Insert | Update): Record<string, unknown> => record(change.columns);
