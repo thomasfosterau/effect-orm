@@ -1,3 +1,4 @@
+export * as Attach from "./Attach.ts";
 export * as Column from "./Column.ts";
 export * as Ddl from "./Ddl.ts";
 export * as Explain from "./Explain.ts";

@@ -11,9 +11,14 @@ import {
   type Predicate,
   raw,
   SqlBoolean,
+  SqlInt,
+  SqlNumber,
+  variant,
   make as makeExpr,
 } from "@thomasfosterau/effect-orm/Expr";
 import * as Json from "@thomasfosterau/effect-orm/Json";
+import * as Table from "@thomasfosterau/effect-orm/Table";
+import { Dialect } from "@thomasfosterau/effect-orm";
 
 /** A JSON Merge Patch (RFC 7396) for a `T`: nested partial objects, `null` deletes a key. */
 export type MergePatch<T> =
@@ -50,3 +55,55 @@ export const patch = <J extends Json.JsonInput>(
 /** `json_valid`: the column holds well-formed JSON (useful for data written outside the ORM). */
 export const valid = <J extends Json.JsonInput>(json: J): Predicate<ExprTables<J> | SqliteOnly> =>
   makeExpr(raw("json_valid(", json.node, ")"), SqlBoolean);
+
+/** What `json_tree` reports for each node. */
+export type NodeType = "null" | "true" | "false" | "integer" | "real" | "text" | "array" | "object";
+
+const treeFields = {
+  /** The node's key in its parent: a property name, an array index, or null at the root. */
+  key: Schema.NullOr(Schema.Union([Schema.String, SqlInt])),
+  /** A scalar's value (booleans as 1 / 0); null for arrays and objects. */
+  atom: Schema.NullOr(Schema.Union([Schema.String, SqlNumber])),
+  type: Schema.Literals(["null", "true", "false", "integer", "real", "text", "array", "object"]),
+  id: SqlInt,
+  /** The parent node's `id`, or null at the root. */
+  parent: Schema.NullOr(SqlInt),
+  /** The node's path from the root: `$.tags[0]`. */
+  fullkey: Schema.String,
+  /** The parent's path. */
+  path: Schema.String,
+};
+
+/** The columns of a `json_tree` source. */
+export interface TreeRow {
+  readonly key: string | number | null;
+  readonly atom: string | number | null;
+  readonly type: NodeType;
+  readonly id: number;
+  readonly parent: number | null;
+  readonly fullkey: string;
+  readonly path: string;
+}
+
+/**
+ * `json_tree`: every node of a JSON document, depth first, as a source to
+ * join (SQLite only; compiling it for Postgres throws). Unlike
+ * `Json.elements` / `Json.entries` it walks nested arrays and objects.
+ *
+ *     const node = Json.tree(posts.meta, "node")
+ *     db.select({ path: node.fullkey, atom: node.atom })
+ *       .from(posts)
+ *       .crossJoin(node)
+ *       .where(eq(node.type, "text"))
+ */
+export const tree = <J extends Json.JsonInput, const A extends string>(
+  json: J,
+  alias: A,
+): Json.Source<A, Table.DerivedColumns<A, TreeRow>, ExprTables<J>> =>
+  // The dependency on `json`'s tables is in the type only, as for `Json.elements`.
+  Table.unsafeMakeDerived(alias, treeFields, {
+    sqlName: "",
+    source: variant({
+      sqlite: raw("json_tree(", json.node, `) AS ${Dialect.sqlite.quote(alias)}`),
+    }),
+  }) as never;
