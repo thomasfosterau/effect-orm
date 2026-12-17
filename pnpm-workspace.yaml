@@ -1,7 +1,12 @@
 packages:
   - packages/*
 
-catalogMode: prefer
+catalogMode: strict
+
+# A new release waits a day before it installs, matching Dependabot's cooldown.
+minimumReleaseAge: 1440
+minimumReleaseAgeExclude:
+  - "@thomasfosterau/*"
 
 # Dependency build scripts pnpm may run. workerd's postinstall only fetches a
 # binary that the alchemy tests don't use, so it stays off.

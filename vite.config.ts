@@ -1,6 +1,9 @@
 import { defineConfig } from "vite-plus";
 
 export default defineConfig({
+  staged: {
+    "*.{js,ts,json,md,yml,yaml}": "vp check --fix",
+  },
   lint: {
     options: {
       typeAware: true,
