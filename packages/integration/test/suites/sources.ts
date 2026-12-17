@@ -56,7 +56,7 @@ export const sources = (h: Harness) => {
       }),
     );
 
-    if (h.dialect.name === "sqlite") {
+    describe.runIf(h.dialect.name === "sqlite")("on SQLite", () => {
       seeded("a Postgres source throws when compiled for SQLite", (db, s) =>
         Effect.sync(() => {
           expect(() =>
@@ -68,9 +68,9 @@ export const sources = (h: Harness) => {
           ).toThrow("not supported on sqlite");
         }),
       );
-    }
+    });
 
-    if (h.dialect.name === "postgres") {
+    describe.runIf(h.dialect.name === "postgres")("on Postgres", () => {
       const { Postgres } = Pg;
 
       seeded("generate_series counts, by a step (Postgres)", (db) =>
@@ -188,6 +188,6 @@ export const sources = (h: Harness) => {
           expect(joined.n).toBe(5);
         }),
       );
-    }
+    });
   });
 };

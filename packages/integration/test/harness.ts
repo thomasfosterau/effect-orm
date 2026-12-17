@@ -259,6 +259,22 @@ export const failure = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.flip,
   );
 
+/** The effect's failure, which must carry `tag`; any other outcome is a defect. */
+export const failureTagged = <A, E extends { readonly _tag: string }, R, K extends E["_tag"]>(
+  effect: Effect.Effect<A, E, R>,
+  tag: K,
+): Effect.Effect<Extract<E, { readonly _tag: K }>, never, R> =>
+  Effect.flatMap(failure(effect), (e) =>
+    isTag<E, K>(e, tag)
+      ? Effect.succeed(e)
+      : Effect.die(new Error(`Expected a ${tag}, got ${e._tag}`)),
+  );
+
+const isTag = <E extends { readonly _tag: string }, K extends E["_tag"]>(
+  e: E,
+  tag: K,
+): e is Extract<E, { readonly _tag: K }> => P.isTagged(e, tag);
+
 /** Raw rows from the current connection. */
 export const rawQuery = <A extends object = Record<string, unknown>>(
   statement: string,

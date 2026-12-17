@@ -123,7 +123,7 @@ export const postgresSearch = (h: Harness) => {
     );
 
     // pg_trgm and pgvector are not in PGlite; the CI servers have both.
-    if (h.name === "postgres") {
+    describe.runIf(h.name === "postgres")("on Postgres", () => {
       const trgm = Extensions.pgTrgm.with({ schema: "public" });
       const pgvector = Pgvector.extension.with({ schema: "public" });
       const items = Table.make("items", {
@@ -190,6 +190,6 @@ export const postgresSearch = (h: Harness) => {
           expect(plain(self.d)).toBe(0);
         }),
       );
-    }
+    });
   });
 };

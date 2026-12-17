@@ -359,8 +359,11 @@ export const migrations = (h: Harness) => {
         yield* m.apply(lib);
         const db = yield* Client.make(lib);
         const [row] = yield* db.insert(limits).values({}).returning();
-        expect(row).toMatchObject({ hi: Infinity, lo: -Infinity });
-        if (h.dialect.name === "postgres") expect(row).toHaveProperty("nan", NaN);
+        expect(row).toMatchObject(
+          h.dialect.name === "postgres"
+            ? { hi: Infinity, lo: -Infinity, nan: NaN }
+            : { hi: Infinity, lo: -Infinity },
+        );
       }));
 
     test("adds a foreign key to an existing table", () =>
@@ -634,7 +637,7 @@ export const migrations = (h: Harness) => {
         expect(pages.map((r) => Number(r.pages))).toEqual([387, 0]);
       }));
 
-    if (h.name === "postgres") {
+    describe.runIf(h.name === "postgres")("on Postgres", () => {
       test('lock: "fail" gives a LockedError while another migration holds the lock', () =>
         Effect.gen(function* () {
           const other = yield* h.connect;
@@ -658,6 +661,6 @@ export const migrations = (h: Harness) => {
           yield* m.apply(v1, { lock: "fail" });
           expect(yield* relations).toEqual(["authors", "books"]);
         }));
-    }
+    });
   });
 };

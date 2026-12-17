@@ -167,7 +167,7 @@ export const sqliteOnly = (h: Harness) => {
       }),
     );
 
-    if (h.safeIntegers)
+    describe.runIf(h.safeIntegers)("under SafeIntegers", () => {
       scoresTest("bigint columns are exact past 2^53 under SafeIntegers", (db) =>
         Effect.gen(function* () {
           const big = 9_007_199_254_740_993n; // 2^53 + 1
@@ -179,6 +179,7 @@ export const sqliteOnly = (h: Harness) => {
           expect(rows).toEqual([{ points: big }]);
         }),
       );
+    });
 
     test("foreign keys are enforced", (db) =>
       Effect.gen(function* () {

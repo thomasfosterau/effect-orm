@@ -166,7 +166,7 @@ export const ctes = (h: Harness) => {
       }),
     );
 
-    if (h.dialect.name === "postgres") {
+    describe.runIf(h.dialect.name === "postgres")("on Postgres", () => {
       seeded("a recursive CTE with SEARCH and CYCLE (Postgres)", (db, s) =>
         Effect.gen(function* () {
           const users = Pg.Table.of(s.users);
@@ -285,6 +285,6 @@ export const ctes = (h: Harness) => {
           expect(after.map((r) => r.name)).toEqual(["ADA", "BOB", "Cy", "Dee"]);
         }),
       );
-    }
+    });
   });
 };

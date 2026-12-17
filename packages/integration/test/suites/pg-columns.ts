@@ -136,7 +136,7 @@ export const postgresColumns = (h: Harness) => {
     );
 
     // pgvector is not in PGlite; the CI servers run the pgvector image.
-    if (h.name === "postgres") {
+    describe.runIf(h.name === "postgres")("on Postgres", () => {
       const pgvector = Pgvector.extension.with({ schema: "public" });
       const items = Table.make("items", {
         id: Column.integer().autoIncrement(),
@@ -157,7 +157,7 @@ export const postgresColumns = (h: Harness) => {
           expect(wrong._tag).toBe("EncodeError");
         }),
       );
-    }
+    });
   });
 
   const kinds = Table.make("kinds", {

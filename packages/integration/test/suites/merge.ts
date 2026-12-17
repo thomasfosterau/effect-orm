@@ -49,7 +49,7 @@ export const merge = (h: Harness) => {
       }),
     );
 
-    if (h.dialect.name === "postgres") {
+    describe.runIf(h.dialect.name === "postgres")("on Postgres", () => {
       seeded("MERGE updates matched rows and inserts unmatched ones (Postgres 15+)", (db, s) =>
         Effect.gen(function* () {
           if ((yield* serverVersion(db.sql)) < 150000) return;
@@ -165,6 +165,6 @@ export const merge = (h: Harness) => {
             expect(plain(deleted.map((r) => r.int))).toEqual([99]);
           }),
       );
-    }
+    });
   });
 };

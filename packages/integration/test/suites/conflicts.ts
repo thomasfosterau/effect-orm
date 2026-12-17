@@ -14,7 +14,7 @@ export const conflicts = (h: Harness) => {
   const { seeded } = fixture(h);
 
   describe("conflict handling", () => {
-    if (h.dialect.name === "sqlite") {
+    describe.runIf(h.dialect.name === "sqlite")("on SQLite", () => {
       seeded("INSERT OR IGNORE skips the rows that break a constraint (SQLite)", (db, s) =>
         Effect.gen(function* () {
           const users = Sqlite.Table.of(s.users);
@@ -75,9 +75,9 @@ export const conflicts = (h: Harness) => {
           expect(failed._tag).toBe("UniqueViolation");
         }),
       );
-    }
+    });
 
-    if (h.dialect.name === "postgres") {
+    describe.runIf(h.dialect.name === "postgres")("on Postgres", () => {
       seeded("ON CONFLICT ON CONSTRAINT names the constraint (Postgres)", (db, s) =>
         Effect.gen(function* () {
           const users = Pg.Table.of(s.users);
@@ -100,6 +100,6 @@ export const conflicts = (h: Harness) => {
           expect(rows.map((r) => r.name)).toEqual(["Ada Lovelace", "Bob", "Cy", "Dee"]);
         }),
       );
-    }
+    });
   });
 };

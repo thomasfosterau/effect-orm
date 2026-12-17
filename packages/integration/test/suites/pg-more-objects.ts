@@ -83,11 +83,12 @@ export const postgresMoreObjects = (h: Harness) => {
         expect(plan.statements).toContain(
           `ALTER PUBLICATION "${name}" SET (publish = 'insert, update', publish_via_partition_root = false)`,
         );
-        if (filtered) {
-          expect(plan.statements).toContain(
+        // Column lists and row filters need Postgres 15.
+        expect(
+          plan.statements.includes(
             `ALTER PUBLICATION "${name}" SET TABLE "addresses" ("id", "total") WHERE ("addresses"."total" > 0)`,
-          );
-        }
+          ),
+        ).toBe(filtered);
         const [row] = yield* rawQuery<{ ins: boolean; del: boolean }>(
           `SELECT pubinsert AS ins, pubdelete AS del FROM pg_publication WHERE pubname = '${name}'`,
         );

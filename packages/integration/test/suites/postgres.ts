@@ -269,7 +269,7 @@ END`,
       }));
   });
 
-  if (h.name === "postgres") {
+  describe.runIf(h.name === "postgres")("on Postgres", () => {
     describe("postgres server", () => {
       it(
         "concurrent migrators serialise on the advisory lock: one applies, the other has nothing to do",
@@ -288,5 +288,5 @@ END`,
         TIMEOUT,
       );
     });
-  }
+  });
 };

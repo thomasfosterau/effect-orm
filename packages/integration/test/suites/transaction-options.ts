@@ -30,7 +30,7 @@ export const transactionOptions = (h: Harness) => {
   const isPostgres = h.dialect.name === "postgres";
 
   describe("transaction options", () => {
-    if (isPostgres) {
+    describe.runIf(isPostgres)("on Postgres", () => {
       test("isolationLevel goes into BEGIN", (db) =>
         Effect.gen(function* () {
           const level = (options?: Client.TransactionOptions) =>
@@ -78,7 +78,8 @@ export const transactionOptions = (h: Harness) => {
           const error = yield* defect(db.transaction(Effect.void, { behavior: "exclusive" }));
           expect(error).toBeInstanceOf(Client.TransactionOptionsError);
         }));
-    } else {
+    });
+    describe.skipIf(isPostgres)("not on Postgres", () => {
       test("behavior picks the BEGIN and commits", (db, s) =>
         Effect.gen(function* () {
           for (const behavior of ["deferred", "immediate", "exclusive"] as const) {
@@ -103,7 +104,7 @@ export const transactionOptions = (h: Harness) => {
             yield* defect(db.transaction(Effect.void, { accessMode: "read only" })),
           ).toBeInstanceOf(Client.TransactionOptionsError);
         }));
-    }
+    });
 
     test("a value outside the declared ones is a defect, never SQL", (db) =>
       Effect.gen(function* () {
@@ -137,7 +138,7 @@ export const transactionOptions = (h: Harness) => {
         expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 1 });
       }));
 
-    if (h.name === "postgres") {
+    describe.runIf(h.name === "postgres")("on Postgres", () => {
       test("retrying serialization failures, as documented", (db, s) =>
         Effect.gen(function* () {
           // Write skew: two transactions each read the count, then insert.
@@ -173,7 +174,7 @@ export const transactionOptions = (h: Harness) => {
           expect(attempts).toBeGreaterThanOrEqual(3);
           expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 2 });
         }));
-    }
+    });
   });
 
   describe("db.batch", () => {

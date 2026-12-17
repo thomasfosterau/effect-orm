@@ -98,8 +98,8 @@ describe("insert", () => {
         yield* db.insert(users).values({ name: "Ada 2", email: "ada@example.com" });
       }),
     );
-    expect(Exit.isFailure(exit)).toBe(true);
-    if (Exit.isFailure(exit)) expect(String(exit.cause)).toMatch(/SqlError|UniqueViolation|UNIQUE/);
+    assert(Exit.isFailure(exit));
+    expect(String(exit.cause)).toMatch(/SqlError|UniqueViolation|UNIQUE/);
   });
 
   it("fails with an EncodeError when a value violates the column schema", async () => {

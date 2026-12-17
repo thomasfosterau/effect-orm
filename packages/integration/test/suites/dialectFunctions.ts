@@ -19,7 +19,7 @@ const at = DateTime.makeUnsafe("2026-03-15T13:45:30.250Z");
 export const dialectFunctions = (h: Harness) => {
   const { seeded, test } = fixture(h);
 
-  if (h.dialect.name === "postgres") {
+  describe.runIf(h.dialect.name === "postgres")("on Postgres", () => {
     const { Postgres } = Pg;
     describe("Postgres functions", () => {
       seeded("strings", (db, s) =>
@@ -123,9 +123,9 @@ export const dialectFunctions = (h: Harness) => {
           expect(row?.n).toBeLessThan(1);
         }));
     });
-  }
+  });
 
-  if (h.dialect.name === "postgres") {
+  describe.runIf(h.dialect.name === "postgres")("on Postgres", () => {
     const { Postgres } = Pg;
     describe("Postgres aggregates", () => {
       seeded("statistics and ordered-set aggregates", (db, s) =>
@@ -327,9 +327,9 @@ export const dialectFunctions = (h: Harness) => {
         }),
       );
     });
-  }
+  });
 
-  if (h.dialect.name === "sqlite") {
+  describe.runIf(h.dialect.name === "sqlite")("on SQLite", () => {
     const { Sqlite: Lite } = Sqlite;
     describe("SQLite functions", () => {
       test("time", (db, s) =>
@@ -412,5 +412,5 @@ export const dialectFunctions = (h: Harness) => {
           expect(row?.blob).toHaveLength(4);
         }));
     });
-  }
+  });
 };

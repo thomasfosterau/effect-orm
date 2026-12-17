@@ -171,7 +171,7 @@ export const fromSchema = (h: Harness) => {
 
     // SqlModel decodes with the model's own schemas, so a driver's bigint
     // integers (SafeIntegers) fail there; the table's columns decode them.
-    if (!h.safeIntegers)
+    describe.skipIf(h.safeIntegers)("without SafeIntegers", () => {
       registerTest(h, "the same class works with SqlModel.makeRepository", () =>
         Effect.gen(function* () {
           yield* h.migrator.apply(modelApp);
@@ -191,6 +191,7 @@ export const fromSchema = (h: Harness) => {
           expect(row).toEqual({ title: "Via SqlModel", ref: inserted.ref });
         }),
       );
+    });
   });
 
   describe("tables from schemas: annotations", () => {
@@ -236,95 +237,93 @@ export const fromSchema = (h: Harness) => {
     );
   });
 
-  if (h.dialect.name === "postgres")
-    describe("tables from schemas: Postgres types", () => {
-      const Upload = Schema.Struct({
-        id: Schema.String.check(Schema.isUUID()),
-        takenAt: Schema.Date,
-        data: Schema.Uint8Array,
-      });
-      const uploads = Pg.Table.fromSchema("uploads", Upload, { id: (c) => c.primaryKey() });
-      const docs = Pg.Table.fromSchema("docs", Note, { id: (c) => c.primaryKey() });
-      const pgApp = Database.make("app", { uploads, docs });
-
-      registerTest(h, "stores arrays and structs as jsonb", () =>
-        Effect.gen(function* () {
-          expect(Table.getColumns(docs).tags.config.sqlType).toBe("jsonb");
-          yield* h.migrator.apply(pgApp);
-          const db = yield* Client.make(pgApp);
-          const row = {
-            id: 1,
-            memberId: 1,
-            body: "a",
-            tags: ["x"],
-            meta: Option.some({ pinned: true, at }),
-          };
-          yield* db.insert(docs).values([row, { ...row, id: 2, meta: Option.none() }]);
-          expect(yield* db.select().from(docs).orderBy(docs.id)).toEqual([
-            row,
-            { ...row, id: 2, meta: Option.none() },
-          ]);
-        }),
-      );
-
-      registerTest(h, "stores UUIDs, Dates and bytes", () =>
-        Effect.gen(function* () {
-          expect(R.values(Table.getColumns(uploads)).map((c) => c.config.sqlType)).toEqual([
-            "uuid",
-            "timestamptz",
-            "bytea",
-          ]);
-          yield* h.migrator.apply(pgApp);
-          const db = yield* Client.make(pgApp);
-          const row = {
-            id: "0b5e3f1c-4b5e-4c6a-9d7e-2f8a1b3c4d5e",
-            takenAt: new Date("2026-12-12T01:02:03.000Z"),
-            data: new Uint8Array([1, 2, 255]),
-          };
-          yield* db.insert(uploads).values(row);
-          const rows = yield* db.select().from(uploads);
-          expect(rows).toEqual([row]);
-        }),
-      );
+  describe.runIf(h.dialect.name === "postgres")("tables from schemas: Postgres types", () => {
+    const Upload = Schema.Struct({
+      id: Schema.String.check(Schema.isUUID()),
+      takenAt: Schema.Date,
+      data: Schema.Uint8Array,
     });
-  else
-    describe("tables from schemas: SQLite types", () => {
-      const Blob = Schema.Struct({ id: Schema.Int, data: Schema.Uint8Array });
-      const blobs = Sqlite.Table.fromSchema("blobs", Blob, { id: (c) => c.primaryKey() });
-      const docs = Sqlite.Table.fromSchema("docs", Note, { id: (c) => c.primaryKey() });
-      const liteApp = Database.make("app", { blobs, docs });
+    const uploads = Pg.Table.fromSchema("uploads", Upload, { id: (c) => c.primaryKey() });
+    const docs = Pg.Table.fromSchema("docs", Note, { id: (c) => c.primaryKey() });
+    const pgApp = Database.make("app", { uploads, docs });
 
-      registerTest(h, "stores arrays and structs as JSON text", () =>
-        Effect.gen(function* () {
-          expect(Table.getColumns(docs).tags.config.sqlType).toBe("TEXT");
-          yield* h.migrator.apply(liteApp);
-          const db = yield* Client.make(liteApp);
-          const row = {
-            id: 1,
-            memberId: 1,
-            body: "a",
-            tags: ["x"],
-            meta: Option.some({ pinned: true, at }),
-          };
-          yield* db.insert(docs).values([row, { ...row, id: 2, meta: Option.none() }]);
-          expect(yield* db.select().from(docs).orderBy(docs.id)).toEqual([
-            row,
-            { ...row, id: 2, meta: Option.none() },
-          ]);
-        }),
-      );
+    registerTest(h, "stores arrays and structs as jsonb", () =>
+      Effect.gen(function* () {
+        expect(Table.getColumns(docs).tags.config.sqlType).toBe("jsonb");
+        yield* h.migrator.apply(pgApp);
+        const db = yield* Client.make(pgApp);
+        const row = {
+          id: 1,
+          memberId: 1,
+          body: "a",
+          tags: ["x"],
+          meta: Option.some({ pinned: true, at }),
+        };
+        yield* db.insert(docs).values([row, { ...row, id: 2, meta: Option.none() }]);
+        expect(yield* db.select().from(docs).orderBy(docs.id)).toEqual([
+          row,
+          { ...row, id: 2, meta: Option.none() },
+        ]);
+      }),
+    );
 
-      registerTest(h, "stores bytes as a BLOB", () =>
-        Effect.gen(function* () {
-          expect(Table.getColumns(blobs).data.config.sqlType).toBe("BLOB");
-          yield* h.migrator.apply(liteApp);
-          const db = yield* Client.make(liteApp);
-          yield* db.insert(blobs).values({ id: 1, data: new Uint8Array([1, 2, 255]) });
-          const rows = yield* db.select().from(blobs);
-          expect(rows).toEqual([{ id: 1, data: new Uint8Array([1, 2, 255]) }]);
-        }),
-      );
-    });
+    registerTest(h, "stores UUIDs, Dates and bytes", () =>
+      Effect.gen(function* () {
+        expect(R.values(Table.getColumns(uploads)).map((c) => c.config.sqlType)).toEqual([
+          "uuid",
+          "timestamptz",
+          "bytea",
+        ]);
+        yield* h.migrator.apply(pgApp);
+        const db = yield* Client.make(pgApp);
+        const row = {
+          id: "0b5e3f1c-4b5e-4c6a-9d7e-2f8a1b3c4d5e",
+          takenAt: new Date("2026-12-12T01:02:03.000Z"),
+          data: new Uint8Array([1, 2, 255]),
+        };
+        yield* db.insert(uploads).values(row);
+        const rows = yield* db.select().from(uploads);
+        expect(rows).toEqual([row]);
+      }),
+    );
+  });
+  describe.skipIf(h.dialect.name === "postgres")("tables from schemas: SQLite types", () => {
+    const Blob = Schema.Struct({ id: Schema.Int, data: Schema.Uint8Array });
+    const blobs = Sqlite.Table.fromSchema("blobs", Blob, { id: (c) => c.primaryKey() });
+    const docs = Sqlite.Table.fromSchema("docs", Note, { id: (c) => c.primaryKey() });
+    const liteApp = Database.make("app", { blobs, docs });
+
+    registerTest(h, "stores arrays and structs as JSON text", () =>
+      Effect.gen(function* () {
+        expect(Table.getColumns(docs).tags.config.sqlType).toBe("TEXT");
+        yield* h.migrator.apply(liteApp);
+        const db = yield* Client.make(liteApp);
+        const row = {
+          id: 1,
+          memberId: 1,
+          body: "a",
+          tags: ["x"],
+          meta: Option.some({ pinned: true, at }),
+        };
+        yield* db.insert(docs).values([row, { ...row, id: 2, meta: Option.none() }]);
+        expect(yield* db.select().from(docs).orderBy(docs.id)).toEqual([
+          row,
+          { ...row, id: 2, meta: Option.none() },
+        ]);
+      }),
+    );
+
+    registerTest(h, "stores bytes as a BLOB", () =>
+      Effect.gen(function* () {
+        expect(Table.getColumns(blobs).data.config.sqlType).toBe("BLOB");
+        yield* h.migrator.apply(liteApp);
+        const db = yield* Client.make(liteApp);
+        yield* db.insert(blobs).values({ id: 1, data: new Uint8Array([1, 2, 255]) });
+        const rows = yield* db.select().from(blobs);
+        expect(rows).toEqual([{ id: 1, data: new Uint8Array([1, 2, 255]) }]);
+      }),
+    );
+  });
 
   describe("Column.fromSchema", () => {
     registerTest(h, "throws, naming the field, when there is no column", () =>

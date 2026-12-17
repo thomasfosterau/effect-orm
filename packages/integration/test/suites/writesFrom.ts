@@ -138,7 +138,7 @@ export const writesFrom = (h: Harness) => {
       }),
     );
 
-    if (h.dialect.name === "postgres") {
+    describe.runIf(h.dialect.name === "postgres")("on Postgres", () => {
       seeded("deleteFrom(...).using(...) deletes rows matching another table (Postgres)", (db, s) =>
         Effect.gen(function* () {
           const comments = Pg.Table.of(s.comments);
@@ -180,6 +180,6 @@ export const writesFrom = (h: Harness) => {
             ).toEqual(["+1", "Welcome"]);
           }),
       );
-    }
+    });
   });
 };
