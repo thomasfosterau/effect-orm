@@ -1,5 +1,69 @@
 # @thomasfosterau/effect-orm-pg
 
+## 0.3.0
+
+### Minor Changes
+
+- 44a422a: `Aggregate.make` (`CREATE AGGREGATE`, callable in queries with `.filter` and `.over`), `Operator.make` (`CREATE OPERATOR`, callable with typed operands) and `Cast.make` (`CREATE CAST`).
+- fc5d19f: Comments: `comment(object, text)` on tables, views and every other schema object, and `.comment(text)` on columns. The Postgres migrator writes `COMMENT ON` after creating an object and changes or clears it in place; SQLite keeps no comments and leaves them out.
+- 9001ede: Postgres composite types: `Composite.make(name, fields)` and `Column.compositeOf(type)`, read and written as typed objects, with `Composite.value` for parameters. The migrator adds and drops fields in place.
+- ea3ce6b: Constraint options: `Constraint.exclude(...).on([expr, op], ...).where(...)` (Postgres `EXCLUDE`), `.deferrable({ initiallyDeferred })`, `.notValid()` with the migrator running `VALIDATE CONSTRAINT` once it is dropped, and SQLite's `.onConflict(resolution)` on primary keys and unique constraints. Dialect-only options are type errors on other tables.
+- d578233: Server-side cursors: `Cursor.stream(query, { batchSize })` streams a built query with `DECLARE` / `FETCH`, and `Cursor.open(query, { scroll })` gives a scoped cursor with `fetch` and `move`, rows decoded like the query's.
+- 27f9ec5: Custom range types: `Type.range(name, subtype, options)` (`CREATE TYPE ... AS RANGE`), with `Column.rangeOf` and `Column.multirangeOf` decoding to `Range` values that the `Postgres.range*` operators accept.
+- 153e74a: Typed query plans: `Explain.explain` on Postgres (`EXPLAIN (FORMAT JSON)`, with `analyze`, `buffers` and a `rollback` option for writes) and `Explain.queryPlan` on SQLite (`EXPLAIN QUERY PLAN` as a tree of steps).
+- 25021d3: Index options: `Index.key(expr).collate(name)`, `include: [cols]` (`INCLUDE`), `nullsNotDistinct`, and `concurrently: true` with `Pg.Index.buildConcurrently(index)`, which builds the index with `CREATE INDEX CONCURRENTLY` ahead of the migration (the migration then creates it `IF NOT EXISTS`). `NULLS FIRST/LAST` in an index key is now refused on SQLite, which has no such syntax there.
+- 8f3cecb: `LISTEN` / `NOTIFY` with typed payloads: `Channel.json`, `Channel.text` and `Channel.make` declare a channel, `Channel.notify` sends (on commit inside a transaction) and `Channel.listen` is a `Stream` of decoded payloads.
+- b13cbf8: Maintenance statements: Postgres `Maintenance.vacuum`, `analyze`, `reindex` and `cluster` on declared tables and indexes; typed SQLite `Pragma`s (`foreign_keys`, `journal_mode`, `user_version`, `table_info`, `integrity_check`, `quick_check`, `foreign_key_check`, `optimize`) with `vacuum`, `analyze` and `reindex`.
+- 01dcd9e: More column types. Postgres: `interval` (as an `Interval`, or a `Duration` with `{ mode: "duration" }`), `time`, `timetz`, `localTimestamp`, `char`, `inet`, `cidr`, `macaddr`, `macaddr8`, `money` (`BigDecimal`), `bit`, `varbit`, `xml`, and the geometric types `point`, `line`, `lseg`, `box`, `path`, `polygon` and `circle` (new `Interval` and `Geometric` modules). SQLite: `blob` (`Uint8Array`).
+- 01dcd9e: `VersionTree` takes fact-scoped levels (`kind: "fact-scoped"`): each of the level's columns lives in a `${level}_${column}` fact table keyed `(id, version)`, the views LEFT JOIN them, and `VersionChain` writes a fact only at the versions that hold a value and reads its absence as `NULL`. A level's `refinable` hook puts `ON UPDATE CASCADE` on the `(id, type)` foreign keys of it and every level below it, so a node's `type` can move to a leaf further down its path.
+- 01dcd9e: `Pg.Session`: `set` / `show` / `reset` for configuration parameters (`SET [LOCAL]`), `setRole` / `resetRole`, `lockTable` (`LOCK TABLE ... IN <mode> MODE [NOWAIT]`), and advisory locks (`advisoryXactLock`, `tryAdvisoryXactLock`, `advisoryLock`, `tryAdvisoryLock`, `advisoryUnlock`, `advisoryUnlockAll`, each shared or exclusive).
+- 01dcd9e: Postgres range and multirange types: `Column.int4range()`, `int8range`, `numrange`, `daterange`, `tsrange`, `tstzrange` and their multiranges decode to typed `Range<T>` values (`Range.make`, `Range.empty`), and `Postgres.rangeContains`, `rangeContainedBy`, `rangeOverlaps`, `rangeAdjacent`, `rangeBefore`, `rangeAfter`, `rangeUnion`, `rangeIntersection`, `rangeDifference`, `rangeLower`, `rangeUpper`, `rangeIsEmpty` (and the other bound flags), `rangeMerge` and `range(...)` are typed by the element type.
+- 01dcd9e: Postgres sequences and identity columns: `Pg.Sequence.make` (and `PgSchema.sequence`), migrated in place; `Sequence.nextvalDefault(seq)` for column defaults, and `defaultSql(sql, { dependsOn })` for any default that needs a schema object; `Postgres.nextval`, `currval`, `setval` and `lastval`; `.identity({ always, start, increment, ... })` for `GENERATED ALWAYS | BY DEFAULT AS IDENTITY`, which the migrator adds, drops and alters in place (it used to refuse identity changes). Drizzle Kit comparisons now tell `ALWAYS` from `BY DEFAULT`.
+- 01dcd9e: Postgres arrays as values: `Postgres.array(...)` (`ARRAY[...]`), `Postgres.at` (subscripts) and `Postgres.slice`, and `arrayLength`, `cardinality`, `arrayPosition`, `arrayAppend`, `arrayPrepend`, `arrayCat`, `arrayRemove` and `arrayToString`, typed by the array's element type.
+- 01dcd9e: Row-level security: `Table.rowLevelSecurity(table, { force })` and `Policy.make(name, table, { as, for, to, using, withCheck })`, with conditions typed to the table's own columns, migrated in place (`ALTER POLICY`, `ENABLE`/`FORCE ROW LEVEL SECURITY`). `Postgres.currentSetting`, `setConfig`, `currentUser` and `sessionUser`.
+- 01dcd9e: `MigrationFiles.applyFolder(out)` runs a migration folder against a fresh database, for test databases. effect-orm-pg's new `Testing` module runs a test in a transaction that always rolls back (`rolledBack`, retrying connect failures), checks a failing write inside a savepoint (`attempt`), and tells a connect failure from a test's own error (`isRetryableConnectFailure`).
+- 01dcd9e: Collations: `.collate(name)` on columns (both dialects, changed in place on Postgres), a flat `collate(expr, name)` for `COLLATE` in expressions, and `Pg.Collation.make` / `Collation.copy` (and `PgSchema.collation`) for `CREATE COLLATION`.
+- 86b282c: Row-level security fails closed by default.
+
+  - `Postgres.setConfig(name, value)` now sets the parameter for the current transaction (`set_config(..., true)`, as `SET LOCAL`). A session-level setting outlives the request on a pooled connection, so the next request to borrow it could run as the previous user. Pass `{ session: true }` for the old behaviour; the `local` option is gone (`{ local: true }` is now the default, so drop it).
+  - New `Postgres.withSettings(effect, { "app.user": userId })` runs `effect` in a transaction with the settings set for that transaction only: the way to tell policies who is asking.
+  - `Policy.make` throws when its table is not wrapped in `Table.rowLevelSecurity`, instead of creating a policy that never applies.
+  - `Table.rowLevelSecurity(table)` now forces row-level security (`FORCE ROW LEVEL SECURITY`), so the table's owner is held to its policies too. On the next migration, tables declared without `force` get `ALTER TABLE ... FORCE ROW LEVEL SECURITY`. To keep the owner bypassing the policies, declare `Table.rowLevelSecurity(table, { force: false })`.
+
+- f2beadb: Set-returning functions and procedures: `Function.table` declares `RETURNS TABLE (...)` or `RETURNS SETOF table` functions, queried as typed sources (lateral when an argument reads another table); `Plpgsql.returnQuery` and `returnNext`; `Function.procedure` declares a procedure and `Function.call` runs it with `CALL`.
+- 9d4c51d: `Statistics.make` (`CREATE STATISTICS` over typed columns and expressions), `Publication.make` (`CREATE PUBLICATION`, with typed per-table column lists and row filters) and `EventTrigger.make` (`CREATE EVENT TRIGGER`). The migrator changes statistics targets, publication tables and actions, and event trigger enablement in place.
+- 70a9eef: Table options: Postgres `Table.unlogged`, `Table.storage` (storage parameters), `Table.tablespace`, `Table.inherits` and partitions (`Table.partitionOf(table, parent, bound)` with range, list, hash and default bounds), and SQLite `Table.strict` and `Table.withoutRowid`. Each makes the table one of its dialect (a table of the other dialect is a type error). The Postgres migrator changes them in place (`SET LOGGED`, `SET (...)`/`RESET (...)`, `SET TABLESPACE`, `INHERIT`/`NO INHERIT`, `DETACH`/`ATTACH PARTITION`), and the SQLite migrator rebuilds the table.
+
+### Patch Changes
+
+- 9aad330: `Catalog.verify` (and `Migrator.dialect.verify`) works over `@effect/sql-pg`. It read the catalogs' `"char"` columns (`attidentity`, `attgenerated`, `contype` and the foreign-key actions) without a cast, so the binary protocol returned a NUL byte for an empty one and decoding failed. They are now read as `text`.
+
+  It also works on Postgres 14: it read `pg_index.indnullsnotdistinct`, which arrived in Postgres 15.
+
+  Its comparison no longer reports what Postgres adds when it stores an expression: a default or partial-index predicate whose literal is cast to a schema-qualified type (`'a'::core.mood`) matches the declared `'a'`, and a check or index that a declared raw object creates under its own name is no longer "in the database, but not declared".
+
+- bcbc21e: `Postgres.withSettings`, `Pgvector.withSearch` and `Pgvectorscale.withSearch` set all their parameters in one `SELECT set_config(...), set_config(...)` statement instead of one round trip each. They are still local to the transaction.
+- 86b282c: Refuse text that could forge or escape SQL structure. Names, inlined literals and raw text (JSON path keys among them) containing a NUL character now throw when compiled, since compiled SQL marks its parameter slots with NUL. `PgHintPlan` throws on hint text containing `/*` or `*/` instead of stripping `*/` once (which `**//` survived), and `PgHintPlan.set` accepts only plain values (`64MB`, `off`, `0.5`), now written unquoted.
+- ad36a2c: `VersionChain` no longer writes generated columns. It read them back into a node's state and then wrote them into the next version (an update, delete or restore), which Postgres refuses with "cannot insert a non-DEFAULT value into column". Generated columns on a level, its stable table or its keyed table are still read back.
+
+  `create`'s `keyed` input is typed by the keyed table's insert shape, so a generated (or defaulted) keyed column is no longer required there.
+
+- Updated dependencies [fc5d19f]
+- Updated dependencies [ea3ce6b]
+- Updated dependencies [25021d3]
+- Updated dependencies [05c7c19]
+- Updated dependencies [030f576]
+- Updated dependencies [8d92338]
+- Updated dependencies [030f576]
+- Updated dependencies [01dcd9e]
+- Updated dependencies [01dcd9e]
+- Updated dependencies [01dcd9e]
+- Updated dependencies [bcbc21e]
+- Updated dependencies [bcbc21e]
+- Updated dependencies [8d92338]
+- Updated dependencies [86b282c]
+  - @thomasfosterau/effect-orm@0.3.0
+
 ## 0.2.0
 
 ### Minor Changes
