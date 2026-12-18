@@ -663,6 +663,9 @@ export interface ServiceClass<
   readonly primary: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
 }
 
+const sqlOf = (layer: Layer.Layer<SqlClient.SqlClient, any, any>) =>
+  Effect.map(Layer.build(layer), (context) => Context.get(context, SqlClient.SqlClient));
+
 /**
  * Declare a client service over one or more databases:
  *
@@ -692,8 +695,6 @@ export const Service =
     if (Arr.isReadonlyArrayEmpty(databases))
       throw new Error(`Client.Service "${id}" declares no databases`);
     const Tag = Context.Service<Self, Client<Dbs[number]>>()(id);
-    const sqlOf = (layer: Layer.Layer<SqlClient.SqlClient, any, any>) =>
-      Effect.map(Layer.build(layer), (context) => Context.get(context, SqlClient.SqlClient));
     const layer = (config: Record<string, Layer.Any | DatabaseConfig<any, any>>) =>
       Layer.effectContext(
         Effect.gen(function* () {

@@ -347,7 +347,7 @@ export type VersionChain<S, T extends AnyTables, I> = {
 
 /** The client operations the chain uses: any `Client` over a database declaring the tree's tables. */
 export type ChainClient = Pick<
-  Client.DatabaseClient<any>,
+  Client.AnyDatabaseClient,
   "select" | "insert" | "update" | "deleteFrom" | "transaction"
 >;
 
@@ -369,6 +369,16 @@ export const isNodeId = (id: string): boolean => UUID.test(id);
 
 const present = (patch: Row): Row =>
   R.fromEntries(R.toEntries(patch).filter(([, value]) => value !== undefined));
+
+const keysOf = (table: Table.AnyTable, drop: ReadonlyArray<string>) =>
+  R.keys(Table.getColumns(table)).filter((key) => !drop.includes(key));
+
+// Generated columns are read back but never written: Postgres refuses a
+// non-DEFAULT value for one.
+const writableKeysOf = (table: Table.AnyTable, drop: ReadonlyArray<string>) =>
+  R.toEntries(Table.getColumns(table))
+    .filter(([key, column]) => !drop.includes(key) && column.config.generated === undefined)
+    .map(([key]) => key);
 
 const applyKeyed = (
   level: KeyedRows,
@@ -422,14 +432,16 @@ export const make = <S, T extends AnyTables, I>(config: {
         message: `VersionChain: level "${name}" has no tables; were they built from this tree?`,
       });
     })();
-  const keysOf = (table: Table.AnyTable, drop: ReadonlyArray<string>) =>
-    R.keys(Table.getColumns(table)).filter((key) => !drop.includes(key));
-  // Generated columns are read back but never written: Postgres refuses a
-  // non-DEFAULT value for one.
-  const writableKeysOf = (table: Table.AnyTable, drop: ReadonlyArray<string>) =>
-    R.toEntries(Table.getColumns(table))
-      .filter(([key, column]) => !drop.includes(key) && column.config.generated === undefined)
-      .map(([key]) => key);
+  /** Run a write in a transaction (a savepoint inside the caller's), a race for its version a `VersionConflict`. */
+  // The erased client's queries type their requirements as `unknown`; they need only `I`.
+  const atomically = <A, E>(id: string, version: bigint, write: Effect.Effect<A, E, unknown>) =>
+    Effect.flatMap(client, (db) =>
+      (db.transaction(write) as Effect.Effect<A, E | SqlError, I>).pipe(
+        Effect.catchIf(isUniqueOn(rootVersionKey), () =>
+          Effect.fail(new VersionConflict({ id, version })),
+        ),
+      ),
+    );
 
   const leafChain = (leaf: string) => {
     const path = [...tree.level(leaf).ancestors, leaf];
@@ -603,17 +615,6 @@ export const make = <S, T extends AnyTables, I>(config: {
         }
       }
     });
-
-    /** Run a write in a transaction (a savepoint inside the caller's), a race for its version a `VersionConflict`. */
-    // The erased client's queries type their requirements as `unknown`; they need only `I`.
-    const atomically = <A, E>(id: string, version: bigint, write: Effect.Effect<A, E, unknown>) =>
-      Effect.flatMap(client, (db) =>
-        (db.transaction(write) as Effect.Effect<A, E | SqlError, I>).pipe(
-          Effect.catchIf(isUniqueOn(rootVersionKey), () =>
-            Effect.fail(new VersionConflict({ id, version })),
-          ),
-        ),
-      );
 
     const checkPrecondition = (id: string, current: bigint, { expectedVersion }: Precondition) =>
       expectedVersion === undefined || expectedVersion === current

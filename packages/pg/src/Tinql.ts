@@ -157,9 +157,10 @@ export const fuzzy = (
 export const matches = (regex: string): Query => make(`MATCHES ${regex.replace(/\s/g, "\\$&")}`);
 
 /** `a TO b`: terms in the dictionary between `from` and `to`, inclusive. `Option.none()` leaves a bound open. */
+const end = (bound: Option.Option<string>) =>
+  Option.match(bound, { onNone: () => "*", onSome: (b) => term(b).text });
+
 export const range = (from: Option.Option<string>, to: Option.Option<string>): Query => {
-  const end = (bound: Option.Option<string>) =>
-    Option.match(bound, { onNone: () => "*", onSome: (b) => term(b).text });
   return make(`(${end(from)} TO ${end(to)})`);
 };
 

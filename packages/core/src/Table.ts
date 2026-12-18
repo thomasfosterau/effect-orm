@@ -1107,7 +1107,7 @@ export const getConfig = <T extends AnyTable>(table: T): TableConfig<T> => {
  * A column by its key in the table definition or its SQL name, for code that
  * only knows names at run time. See `Database.table`.
  */
-export const column = <T extends AnyTable>(table: T, name: string): Option.Option<AnyColumn> => {
+export const column = (table: AnyTable, name: string): Option.Option<AnyColumn> => {
   const columns = meta(table).columns;
   const byKey = Object.hasOwn(columns, name) ? columns[name] : undefined;
   return Option.fromUndefinedOr(byKey ?? R.values(columns).find((c) => c.name === name));

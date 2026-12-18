@@ -278,6 +278,8 @@ const nameOf = (name: string) => qualified(...splitName(name));
 
 const notColumns = new Set(["constraint", "primary", "unique", "check", "foreign", "exclude"]);
 
+const re = (pattern: string) => new RegExp(`^${pattern}`, "i");
+
 /**
  * What a migration's SQL creates or changes: tables, columns, constraints,
  * indexes, views, enums and schemas. Read with patterns, not a parser, so
@@ -297,7 +299,6 @@ export const touchedBy = (sql: string): Touches => {
   const statements = stripComments(sql)
     .split(";")
     .map((s) => s.replace(/\s+/g, " ").trim());
-  const re = (pattern: string) => new RegExp(`^${pattern}`, "i");
   for (const s of statements) {
     let m: RegExpExecArray | null;
     if (
@@ -465,17 +466,16 @@ const setConstraint = (f: Facts, table: string, key: string, value: string) => {
   f.constraintTables.set(key, table);
 };
 
+const fkAction = (on: string, a: string | undefined) =>
+  a === undefined || a.toLowerCase() === "no action" ? "" : ` on ${on} ${a.toLowerCase()}`;
+
 /** A foreign key's target and actions, with `NO ACTION` (the default) left out. */
 const foreignKeyFact = (
   table: string,
   columns: ReadonlyArray<string>,
   onDelete: string | undefined,
   onUpdate: string | undefined,
-) => {
-  const action = (on: string, a: string | undefined) =>
-    a === undefined || a.toLowerCase() === "no action" ? "" : ` on ${on} ${a.toLowerCase()}`;
-  return `${table}${cols(columns)}${action("delete", onDelete)}${action("update", onUpdate)}`;
-};
+) => `${table}${cols(columns)}${fkAction("delete", onDelete)}${fkAction("update", onUpdate)}`;
 
 const columnFact = (
   type: string,
@@ -675,10 +675,11 @@ const declaredFacts = (snapshot: Snapshot.Snapshot, unchecked: Array<string>): F
   return f;
 };
 
+const tableOf = (r: Row) => qualified(r.schema, r.table);
+
 const stateFacts = (state: State, unchecked: Array<string>): Facts => {
   const f = emptyFacts();
   const of = (type: string) => state.rows.filter((r) => r.entityType === type);
-  const tableOf = (r: Row) => qualified(r.schema, r.table);
 
   for (const t of of("tables")) {
     const name = qualified(t.schema, t.name);
@@ -688,7 +689,7 @@ const stateFacts = (state: State, unchecked: Array<string>): Facts => {
   for (const c of of("columns")) {
     const table = tableOf(c);
     const type = `${c.typeSchema === null || c.typeSchema === undefined ? "" : qualified(c.typeSchema, "")}${String(c.type)}${"[]".repeat(Number(c.dimensions ?? 0))}`;
-    const identity = !isRecord(c.identity)
+    const identityKind = !isRecord(c.identity)
       ? false
       : (c.identity as { type?: string }).type === "always"
         ? "always"
@@ -700,7 +701,7 @@ const stateFacts = (state: State, unchecked: Array<string>): Facts => {
       .get(table)
       ?.set(
         c.name as string,
-        columnFact(type, c.notNull === true, def, identity, generated?.type ?? undefined),
+        columnFact(type, c.notNull === true, def, identityKind, generated?.type ?? undefined),
       );
   }
   for (const pk of of("pks")) {
@@ -807,6 +808,8 @@ const compareMaps = (
   }
 };
 
+const schemas = (from: Set<string>) => new Map([...from].map((v) => [v, ""]));
+
 /**
  * Compare a declaration, as `Snapshot.fromDatabase` renders it for Postgres,
  * with the state drizzle-kit left, in every schema. Names, types,
@@ -850,7 +853,6 @@ export const compare = (declared: Snapshot.Snapshot, state: State): Comparison =
   );
   compareMaps("enum ", d.enums, s.enums, differences);
   compareMaps("view ", d.views, s.views, differences);
-  const schemas = (from: Set<string>) => new Map([...from].map((v) => [v, ""]));
   compareMaps("schema ", schemas(d.schemas), schemas(s.schemas), differences);
   if (state.extensions) {
     // An extension declared without a schema may be in any.

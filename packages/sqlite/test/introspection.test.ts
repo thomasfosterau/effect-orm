@@ -38,9 +38,9 @@ class UnknownSortKey extends Schema.TaggedError<UnknownSortKey>("sqlite-test/Unk
 ) {}
 
 /** A JSON:API-style sort: `-title` is descending, keys are property names. */
-const sortBy = <Q extends Query.AnySelect, T extends Table.AnyTable>(
+const sortBy = <Q extends Query.AnySelect>(
   query: Q,
-  table: T,
+  table: Table.AnyTable,
   sort: ReadonlyArray<string>,
 ): Q => {
   const columns: Record<string, Expr.AnyExpr> = Table.getColumns(table);

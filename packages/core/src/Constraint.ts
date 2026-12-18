@@ -387,6 +387,8 @@ export const snapshot = (
   ...optionsSnapshot(constraint),
 });
 
+const sqlExpr = (dialect: Dialect, e: AnyExpr) => new Compiler(dialect, true).node(e.node, false);
+
 const shape = (
   constraint: AnyConstraint,
   table: string,
@@ -395,7 +397,6 @@ const shape = (
 ): ConstraintSnapshot => {
   return Match.valueTags(constraint, {
     Exclude: (k): ConstraintSnapshot => {
-      const sql = (e: AnyExpr) => new Compiler(dialect, true).node(e.node, false);
       const columns = k.elements.map(([e]) =>
         P.isTagged(e.node, "Column") ? e.node.name : undefined,
       );
@@ -407,10 +408,12 @@ const shape = (
         name: k.name ?? `${sqlName}_${columns.join("_")}_excl`,
         using: k.using,
         elements: k.elements.map(([e, operator]) => ({
-          expression: P.isTagged(e.node, "Column") ? sql(e) : `(${sql(e)})`,
+          expression: P.isTagged(e.node, "Column")
+            ? sqlExpr(dialect, e)
+            : `(${sqlExpr(dialect, e)})`,
           operator,
         })),
-        ...(k.where !== undefined ? { where: sql(k.where) } : {}),
+        ...(k.where !== undefined ? { where: sqlExpr(dialect, k.where) } : {}),
       };
     },
     PrimaryKey: (k): ConstraintSnapshot => {

@@ -1,5 +1,6 @@
 import { plain } from "./plain.ts";
 import { PgliteClient } from "@effect/sql-pglite";
+import type { SqlClient } from "effect/sql";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -43,8 +44,8 @@ const views = VersionTree.views(tree, tables, {
 
 const app = Database.make("app", catalogue, VersionTree.group(tables, views));
 
-const run = <A, E>(effect: Effect.Effect<A, E, any>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(PgliteClient.layer())) as Effect.Effect<A, E>);
+const run = <A, E>(effect: Effect.Effect<A, E, PgliteClient.PgliteClient | SqlClient.SqlClient>) =>
+  Effect.runPromise(Effect.provide(effect, PgliteClient.layer()));
 
 const id = "6d4a8a5c-0b0e-4f5a-9b67-1f6f0f0c1d2e";
 const other = "7e5b9b6d-1c1f-4a6b-8c78-2a7a1a1d2e3f";
@@ -132,9 +133,9 @@ describe("VersionTree", () => {
         const books = yield* db.select().from(views.leaves.book);
         expect(
           plain(
-            books.map(({ id, version, action, title, pages, slug }) => ({
-              id,
-              version,
+            books.map(({ id: rowId, version: rowVersion, action, title, pages, slug }) => ({
+              id: rowId,
+              version: rowVersion,
               action,
               title,
               pages,

@@ -1053,8 +1053,8 @@ export const arrayToString = <A extends OrNullable<ReadonlyArray<unknown>>, L ex
 // ---------------------------------------------------------------------------
 
 /** A range-valued expression, selected as text (which every driver returns alike). */
-const rangeValued = <T>(node: Node, schema: AnyCodec): any => ({
-  ...make<T>(node, schema),
+const rangeValued = (node: Node, schema: AnyCodec): any => ({
+  ...make(node, schema),
   selectNode: raw("CAST(", node, " AS text)"),
 });
 

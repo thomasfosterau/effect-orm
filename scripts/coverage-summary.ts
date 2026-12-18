@@ -16,9 +16,18 @@ interface Metric {
 type Metrics = Record<"lines" | "statements" | "functions" | "branches", Metric>;
 
 const keys = ["lines", "statements", "functions", "branches"] as const;
-const summary: Record<string, Metrics> = JSON.parse(
-  readFileSync("coverage/coverage-summary.json", "utf8"),
-);
+const isRecord = (u: unknown): u is Record<string, unknown> => typeof u === "object" && u !== null;
+const isMetric = (u: unknown): u is Metric =>
+  isRecord(u) && typeof u.total === "number" && typeof u.covered === "number";
+const isMetrics = (u: unknown): u is Metrics => isRecord(u) && keys.every((k) => isMetric(u[k]));
+
+const parsed: unknown = JSON.parse(readFileSync("coverage/coverage-summary.json", "utf8"));
+const summary: Record<string, Metrics> = {};
+if (isRecord(parsed)) {
+  for (const [file, metrics] of Object.entries(parsed)) {
+    if (isMetrics(metrics)) summary[file] = metrics;
+  }
+}
 
 const packages = new Map<string, Metrics>();
 for (const [file, metrics] of Object.entries(summary)) {

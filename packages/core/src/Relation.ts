@@ -651,6 +651,8 @@ const isOrderTerm = (u: unknown): u is OrderTerm<any> => P.isTagged(u, "OrderTer
 const aliasedColumn = (aliased: Table.AnyTable, column: Table.AnyColumn): AnyExpr =>
   (Table.getColumns(aliased) as Record<string, AnyExpr>)[column.key]!;
 
+const valueOf = (json: AnyExpr) => makeExpr(json.node, json.schema);
+
 /**
  * `relation`'s value for each row of `outer` (the table, or alias, the
  * enclosing query reads the source rows from), as a correlated subquery.
@@ -669,7 +671,6 @@ const jsonOf = (relation: AnyRelation, outer: string, depth: number): AnyExpr =>
 
   // The subquery yields the JSON value itself (not the `::text` a JSON
   // field is selected as), so it nests in the enclosing JSON as JSON.
-  const value = (json: AnyExpr) => makeExpr(json.node, json.schema);
   let query: any;
   if (relation.junction === undefined) {
     const selection =
@@ -677,7 +678,7 @@ const jsonOf = (relation: AnyRelation, outer: string, depth: number): AnyExpr =>
         ? Json.agg(object, { orderBy: orderOf(relation, targetName, name) as any })
         : object;
     query = Query.unbound
-      .select({ value: value(selection) })
+      .select({ value: valueOf(selection) })
       .from(target)
       .where(eq(aliasedColumn(target, relation.targetKey) as any, parentKey as any));
   } else {
@@ -686,7 +687,7 @@ const jsonOf = (relation: AnyRelation, outer: string, depth: number): AnyExpr =>
     const junction: any = Table.alias(j.table, junctionName);
     query = Query.unbound
       .select({
-        value: value(Json.agg(object, { orderBy: orderOf(relation, targetName, name) as any })),
+        value: valueOf(Json.agg(object, { orderBy: orderOf(relation, targetName, name) as any })),
       })
       .from(target)
       .innerJoin(

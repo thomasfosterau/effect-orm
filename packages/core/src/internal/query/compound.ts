@@ -349,7 +349,7 @@ export class CompoundQuery<
   }
 
   /** The combined rows as a source for FROM or a join, under `alias`. */
-  as<const A extends string>(alias: A, options?: CteOptions): Derived<A, Row, Outer> {
+  as<const Alias extends string>(alias: Alias, options?: CteOptions): Derived<Alias, Row, Outer> {
     const body = compoundNode(this.state);
     const source = raw("(", body, ") AS ", identifier(alias));
     const table = Table.unsafeMakeDerived(alias, this.state.plan.fieldSchemas, {

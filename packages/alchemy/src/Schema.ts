@@ -270,7 +270,7 @@ export const schemaProps = (options: SchemaOptions) => {
     };
   };
   let declared:
-    | { database: Output.Output<string>; snapshot: Output.Output<Snapshot.Snapshot> }
+    | { database: Output.Output<string, never>; snapshot: Output.Output<Snapshot.Snapshot, never> }
     | { database: string; snapshot: Snapshot.Snapshot };
   if (isDatabaseSource(options.database)) {
     // Loaded when the plan first resolves either prop, and kept. Outputs from

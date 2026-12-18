@@ -31,6 +31,12 @@ import {
 } from "@thomasfosterau/effect-orm";
 import { type Env, failure, type Harness, rawQuery, test as registerTest } from "../harness.ts";
 
+const versionColumns = (c: Harness["columns"]) => ({
+  id: c.integer(),
+  version: c.integer(),
+  words: c.integer().default(0),
+});
+
 export const migrations = (h: Harness) => {
   const c = h.columns;
   const m = h.migrator;
@@ -412,12 +418,7 @@ export const migrations = (h: Harness) => {
 
     test("table-level constraints: composite keys, checks and cascades, added and changed", () =>
       Effect.gen(function* () {
-        const versionColumns = () => ({
-          id: c.integer(),
-          version: c.integer(),
-          words: c.integer().default(0),
-        });
-        const versions1 = Table.make("versions", versionColumns(), (t) => [
+        const versions1 = Table.make("versions", versionColumns(c), (t) => [
           Constraint.primaryKey({ columns: [t.id, t.version] }),
           Constraint.check("versions_words_check", gte(t.words, 0)),
         ]);
@@ -454,7 +455,7 @@ export const migrations = (h: Harness) => {
         expect(rows.map((r) => [Number(r.version), r.url])).toEqual([[2, "a"]]);
 
         // v2: a stricter check, no unique constraint, a RESTRICT foreign key.
-        const versions2 = Table.make("versions", versionColumns(), (t) => [
+        const versions2 = Table.make("versions", versionColumns(c), (t) => [
           Constraint.primaryKey({ columns: [t.id, t.version] }),
           Constraint.check("versions_words_check", gte(t.words, 1)),
         ]);

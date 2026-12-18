@@ -16,17 +16,24 @@ const bookkeeping = [Migration.stateTable, "__alchemy_migrations", "__drizzle_mi
 
 const userSchemas = `n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\\_%'`;
 
+const notExtension = (oid: string, catalog: string) =>
+  `NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = ${oid} AND d.classid = '${catalog}'::regclass AND d.deptype = 'e')`;
+
 /**
  * Read the database's schemas, tables, columns, constraints, indexes, enums
  * and views from the catalogs, skipping system schemas, extension-owned objects
  * and migration bookkeeping tables.
  */
+const action = (code: string) =>
+  ({ a: "NO ACTION", r: "RESTRICT", c: "CASCADE", n: "SET NULL", d: "SET DEFAULT" })[code] ?? null;
+
+const list = <A>(value: unknown): Array<A> =>
+  Array.isArray(value) ? value : P.isString(value) ? (parseArray(value) as Array<A>) : [];
+
 export const read = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const query = <A extends object>(text: string) =>
     sql.unsafe<A>(text).withoutTransform.pipe(Effect.map((rows) => [...rows]));
-  const notExtension = (oid: string, catalog: string) =>
-    `NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = ${oid} AND d.classid = '${catalog}'::regclass AND d.deptype = 'e')`;
 
   const tables = yield* query<{ schema: string; name: string; rls: boolean }>(`
     SELECT n.nspname AS schema, c.relname AS name, c.relrowsecurity AS rls
@@ -159,12 +166,7 @@ export const read = Effect.gen(function* () {
     SELECT n.nspname AS name FROM pg_namespace n
     WHERE ${userSchemas} AND n.nspname <> 'public' AND ${notExtension("n.oid", "pg_namespace")}`);
 
-  const action = (code: string) =>
-    ({ a: "NO ACTION", r: "RESTRICT", c: "CASCADE", n: "SET NULL", d: "SET DEFAULT" })[code] ??
-    null;
   // Arrays arrive as JS arrays from most drivers, and as Postgres array text from some.
-  const list = <A>(value: unknown): Array<A> =>
-    Array.isArray(value) ? value : P.isString(value) ? (parseArray(value) as Array<A>) : [];
 
   const rows: Array<DrizzleKit.Row> = [
     ...tables.map((t) => ({

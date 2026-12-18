@@ -656,8 +656,8 @@ describe("EffectOrm.Schema provider", () => {
             news: SchemaProps,
             output: Effect.Success<ReturnType<typeof provider.reconcile>>,
           ) =>
-            Effect.flatMap(Effect.fromNullishOr(provider.diff?.bind(provider)), (diff) =>
-              diff({ ...base, olds: news, news, output, oldBindings: [], newBindings: [] }),
+            Effect.flatMap(Effect.fromNullishOr(provider.diff?.bind(provider)), (diffFn) =>
+              diffFn({ ...base, olds: news, news, output, oldBindings: [], newBindings: [] }),
             );
 
           const refused = yield* Effect.flip(

@@ -12,7 +12,7 @@ import * as fixtures from "./fixtures/databases.ts";
 const fixture = (file: string) =>
   path.relative(process.cwd(), path.join(import.meta.dirname, "fixtures", file));
 
-const evaluate = <A>(value: Output.Output<A> | A) =>
+const evaluate = <A>(value: Output.Output<A, never> | A) =>
   Output.evaluate(value, {}).pipe(Effect.provide(State.inMemoryState()));
 
 const message = (source: Parameters<typeof loadDatabase>[0]) =>

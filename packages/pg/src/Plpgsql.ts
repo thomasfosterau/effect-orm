@@ -452,6 +452,8 @@ export const forEach = <Q extends Query.Embeddable, const S extends ReadonlyArra
   });
 };
 
+const bound = (v: number | Expr.Expr<number, PostgresOnly>) => operand(v, Schema.Int as AnyCodec);
+
 /**
  * An integer `FOR` loop: `FOR i IN from..to [BY by] LOOP`, or downwards with
  * `reverse` (then `from` is the larger bound).
@@ -471,7 +473,6 @@ function for_<const S extends ReadonlyArray<Stmt>>(
     Expr.SqlInt as AnyCodec,
   );
   const list = body(i);
-  const bound = (v: number | Expr.Expr<number, PostgresOnly>) => operand(v, Schema.Int as AnyCodec);
   return statement((ctx) =>
     renderLoop(
       ctx,

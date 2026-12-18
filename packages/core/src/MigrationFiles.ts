@@ -364,7 +364,7 @@ export const generate = Effect.fn("effect-orm.generate")(function* (options: Gen
     migrations: yield* listMigrations(options.out),
     written,
     snapshotHash: yield* sha256(snapshotJson(options.snapshot)),
-  } as Generated;
+  };
 });
 
 /** Version steps run only through a migrator: a migration folder holds SQL. */
