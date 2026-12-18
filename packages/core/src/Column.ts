@@ -6,7 +6,7 @@
  * drives row decoding, parameter encoding and the derived table schemas.
  *
  * Columns are NOT NULL by default (unlike Drizzle). Call `.nullable()` to opt
- * in to `null`.
+ * in to NULL, which reads and writes as `Option.none()`.
  *
  * This module's types are the SQL-standard ones every dialect has
  * (`integer`, `text`, `boolean`, `timestamp`...), stored and read the same
@@ -22,8 +22,11 @@ import * as SchemaAST from "effect/SchemaAST";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import type * as Dialect from "./Dialect.ts";
 import { BigIntFromInt, type Expr, orBigInt, SqlInt } from "./Expr.ts";
+import { Float, FloatOrText } from "./internal/float.ts";
 import type { JsonCodec, JsonInfo } from "./Json.ts";
 import type * as Requirement from "./Requirement.ts";
+import { defined } from "./internal/defined.ts";
+import * as Arr from "effect/Array";
 
 /** A codec with no service requirements. */
 export type AnyCodec = Schema.Codec<any, any, never, never>;
@@ -33,7 +36,7 @@ export interface ColumnRef<out T> {
   readonly _tag: "Column";
   readonly table: string;
   /** The Postgres schema of the column's table, if not the default one. */
-  readonly namespace?: string | undefined;
+  readonly namespace?: string;
   readonly name: string;
   readonly codec: Schema.Codec<T, any, never, never>;
 }
@@ -42,10 +45,10 @@ export interface ColumnRef<out T> {
 export type ReferentialAction = "cascade" | "restrict" | "no action" | "set null" | "set default";
 
 export interface ReferenceOptions {
-  readonly onDelete?: ReferentialAction | undefined;
-  readonly onUpdate?: ReferentialAction | undefined;
+  readonly onDelete?: ReferentialAction;
+  readonly onUpdate?: ReferentialAction;
   /** The constraint's name. Defaults to Postgres's `<table>_<column>_fkey`. */
-  readonly name?: string | undefined;
+  readonly name?: string;
 }
 
 /**
@@ -53,14 +56,14 @@ export interface ReferenceOptions {
  * column's sequence). Left out, each takes Postgres's default.
  */
 export interface SequenceOptions {
-  readonly increment?: number | bigint | undefined;
-  readonly minValue?: number | bigint | undefined;
-  readonly maxValue?: number | bigint | undefined;
-  readonly start?: number | bigint | undefined;
+  readonly increment?: number | bigint;
+  readonly minValue?: number | bigint;
+  readonly maxValue?: number | bigint;
+  readonly start?: number | bigint;
   /** How many values to preallocate. */
-  readonly cache?: number | bigint | undefined;
+  readonly cache?: number | bigint;
   /** Wrap around at the limit instead of failing. */
-  readonly cycle?: boolean | undefined;
+  readonly cycle?: boolean;
 }
 
 /** A Postgres identity column (see `ColumnBuilder.identity`). */
@@ -70,7 +73,7 @@ export interface IdentityOptions extends SequenceOptions {
    * column is left out of inserts and updates. The default is `BY DEFAULT`,
    * where an insert may give one.
    */
-  readonly always?: boolean | undefined;
+  readonly always?: boolean;
 }
 
 export interface ColumnConfig {
@@ -80,11 +83,11 @@ export interface ColumnConfig {
   readonly primaryKey: boolean;
   readonly autoIncrement: boolean;
   /** The column's collation as SQL (`collate(...)`). */
-  readonly collation?: string | undefined;
+  readonly collation?: string;
   /** The column's comment (`comment(...)`). */
-  readonly comment?: string | undefined;
+  readonly comment?: string;
   /** Set for Postgres identity columns (`identity(...)`). */
-  readonly identity?: IdentityOptions | undefined;
+  readonly identity?: IdentityOptions;
   readonly unique: boolean;
   /** Encoded once at DDL time and used as the SQL `DEFAULT`. */
   readonly defaultValue: { readonly value: unknown } | undefined;
@@ -95,14 +98,14 @@ export interface ColumnConfig {
   /** Application side default as an effect, run for every inserted row when the insert runs. */
   readonly defaultEffect?: Effect.Effect<unknown> | undefined;
   readonly references: (() => ColumnRef<unknown>) | undefined;
-  readonly referenceOptions?: ReferenceOptions | undefined;
+  readonly referenceOptions?: ReferenceOptions;
   /**
    * Schema objects the column's type needs, e.g. a Postgres enum type. The
    * migrator creates them before the table.
    */
   readonly dependsOn: ReadonlyArray<object>;
   /** Set for JSON columns: what the typed functions in `Json` need. */
-  readonly json?: JsonInfo | undefined;
+  readonly json?: JsonInfo;
   /** Set for generated columns. */
   readonly generated?:
     | {
@@ -115,7 +118,7 @@ export interface ColumnConfig {
    * parse (e.g. `tsvector` or `vector` on `@effect/sql-pg`): the codec then
    * decodes the cast's text.
    */
-  readonly readAs?: string | undefined;
+  readonly readAs?: string;
 }
 
 export class ColumnBuilder<
@@ -149,12 +152,17 @@ export class ColumnBuilder<
     return this.with({ name });
   }
 
-  /** Allow `NULL`: the column decodes to `T | null` and becomes optional on insert. */
+  /**
+   * Allow `NULL`: the column decodes to `Option<T>` (`Option.none()` for NULL),
+   * is written as an `Option`, and becomes optional on insert.
+   */
   nullable(): ColumnBuilder<S, false, HasDefault, PrimaryKey, Generated, Ref> {
-    return this.with({
-      notNull: false,
-      json: this.config.json ? { ...this.config.json, nullable: true } : undefined,
-    });
+    return this.with(
+      defined<Partial<ColumnConfig>>({
+        notNull: false,
+        json: this.config.json ? { ...this.config.json, nullable: true } : undefined,
+      }),
+    );
   }
 
   primaryKey(): ColumnBuilder<S, NotNull, HasDefault, true, Generated, Ref> {
@@ -180,7 +188,7 @@ export class ColumnBuilder<
     options: IdentityOptions & { readonly always: true },
   ): ColumnBuilder<Dialect.With<S, "postgres">, NotNull, HasDefault, PrimaryKey, true, Ref>;
   identity(
-    options?: IdentityOptions & { readonly always?: false | undefined },
+    options?: IdentityOptions & { readonly always?: false },
   ): ColumnBuilder<Dialect.With<S, "postgres">, NotNull, true, PrimaryKey, Generated, Ref>;
   identity(options: IdentityOptions = {}): unknown {
     return this.with({ identity: options });
@@ -238,7 +246,9 @@ export class ColumnBuilder<
     ];
     return this.with({
       defaultSql: sql,
-      ...(deps.length > 0 ? { dependsOn: [...this.config.dependsOn, ...deps] } : {}),
+      ...(Arr.isReadonlyArrayNonEmpty(deps)
+        ? { dependsOn: [...this.config.dependsOn, ...deps] }
+        : {}),
     });
   }
 
@@ -273,11 +283,14 @@ export class ColumnBuilder<
     ref: () => R,
     options?: ReferenceOptions,
   ): ColumnBuilder<S, NotNull, HasDefault, PrimaryKey, Generated, R> {
-    return new ColumnBuilder(this.schema, {
-      ...this.config,
-      references: ref,
-      referenceOptions: options,
-    });
+    return new ColumnBuilder(
+      this.schema,
+      defined<ColumnConfig>({
+        ...this.config,
+        references: ref,
+        referenceOptions: options,
+      }),
+    );
   }
 
   /**
@@ -295,11 +308,14 @@ export class ColumnBuilder<
     Generated,
     Ref
   > {
-    return new ColumnBuilder(Schema.Array(this.schema) as any, {
-      ...this.config,
-      sqlType: `${this.config.sqlType}[]`,
-      json: undefined,
-    });
+    return new ColumnBuilder(
+      Schema.Array(this.schema) as any,
+      defined<ColumnConfig>({
+        ...this.config,
+        sqlType: `${this.config.sqlType}[]`,
+        json: undefined,
+      }),
+    );
   }
 
   /**
@@ -369,12 +385,15 @@ export const custom = <S extends AnyCodec>(
     readonly readAs?: string;
   },
 ): ColumnBuilder<S> =>
-  new ColumnBuilder(schema, {
-    ...base(sqlType),
-    dependsOn: options?.dependsOn ?? [],
-    readAs: options?.readAs,
-    json: options?.json ? { ...options.json, nullable: false } : undefined,
-  });
+  new ColumnBuilder(
+    schema,
+    defined<ColumnConfig>({
+      ...base(sqlType),
+      dependsOn: options?.dependsOn ?? [],
+      readAs: options?.readAs,
+      json: options?.json ? { ...options.json, nullable: false } : undefined,
+    }),
+  );
 
 // ---------------------------------------------------------------------------
 // SQL-standard types
@@ -393,7 +412,7 @@ const BigIntValue = Schema.Union([Schema.BigInt, Schema.BigIntFromString, BigInt
 /** A 64-bit integer, decoded as a `bigint`. */
 export const bigint = () => custom("bigint", BigIntValue);
 
-const Real = Schema.Union([Schema.Number, Schema.NumberFromString]);
+const Real = FloatOrText;
 
 /** A double-precision float (`REAL` affinity on SQLite). */
 export const real = () => custom("double precision", Real);
@@ -499,7 +518,7 @@ export const date = () => custom("date", DateText);
 
 const DecimalText: Schema.Codec<string, string | number> = Schema.Union([
   Schema.String,
-  Schema.Number,
+  Float,
 ]).pipe(
   Schema.decodeTo(
     Schema.String,
@@ -545,8 +564,8 @@ export const numeric = (precision?: number, scale?: number) =>
  * references stay in `fromSchema`'s overrides.
  */
 export interface ColumnAnnotation {
-  readonly name?: string | undefined;
-  readonly type?: string | undefined;
+  readonly name?: string;
+  readonly type?: string;
 }
 
 /**
@@ -557,14 +576,14 @@ export interface ColumnAnnotation {
  *     class User extends Schema.Class<User>("User")({ ... }, { sqlTable: { naming: "snake_case" } }) {}
  */
 export interface TableAnnotation {
-  readonly naming?: "snake_case" | ((key: string) => string) | undefined;
+  readonly naming?: "snake_case" | ((key: string) => string);
 }
 
 declare module "effect/Schema" {
   namespace Annotations {
     interface Annotations {
-      readonly sqlColumn?: ColumnAnnotation | undefined;
-      readonly sqlTable?: TableAnnotation | undefined;
+      readonly sqlColumn?: ColumnAnnotation;
+      readonly sqlTable?: TableAnnotation;
     }
   }
 }
@@ -602,8 +621,8 @@ export interface Unsupported<D extends Target, Encoded> {
   readonly encoded: Encoded;
 }
 
-/** `Schema.NullOr(X)` as `X`: a column's codec never includes `null`. */
-export type NonNull<S> = S extends Schema.NullOr<infer X extends AnyCodec> ? X : S;
+/** `Schema.OptionFromNullOr(X)` as `X`: a column's codec never includes NULL. */
+export type NonNull<S> = S extends Schema.OptionFromNullOr<infer X extends AnyCodec> ? X : S;
 
 type IsOptional<S> = S extends { readonly "~type.optionality": "optional" }
   ? true
@@ -646,14 +665,14 @@ type Stored<S extends AnyCodec, E, D extends Target> =
 
 /**
  * The column `fromSchema` makes of a field, typed: its codec is the field
- * (without `NullOr`), nullable when the field encodes `null`. `Unsupported`
- * when the field can't be stored in `D` without saying how.
+ * (without `OptionFromNullOr`), nullable when the field encodes `null`.
+ * `Unsupported` when the field can't be stored in `D` without saying how.
  */
 export type FromSchema<S extends AnyCodec, D extends Target = "portable"> =
   IsOptional<S> extends true
     ? Unsupported<D, S["Encoded"]>
     : null extends S["Encoded"]
-      ? S extends Schema.NullOr<any>
+      ? S extends Schema.OptionFromNullOr<any>
         ? [Stored<S, Exclude<S["Encoded"], null>, D>] extends [never]
           ? Unsupported<D, S["Encoded"]>
           : ColumnBuilder<Stored<S, Exclude<S["Encoded"], null>, D>, false>
@@ -664,7 +683,7 @@ export type FromSchema<S extends AnyCodec, D extends Target = "portable"> =
 
 /**
  * A dialect's own rule for `fromSchema`: the column for a field (never
- * `NullOr`) whose encoded side is `encoded`, or `undefined` to fall back to
+ * `OptionFromNullOr`) whose encoded side is `encoded`, or `undefined` to fall back to
  * the portable rules.
  */
 export type SchemaRule = (field: AnyCodec, encoded: SchemaAST.AST) => AnyColumnBuilder | undefined;
@@ -687,12 +706,13 @@ export const schemaIds = (ast: SchemaAST.AST): ReadonlyArray<string> => {
 
 /** `storage`, decoding on to `field` (whose encoded side is `storage`'s decoded side). */
 export const composeStorage = (storage: AnyCodec, field: AnyCodec): AnyCodec =>
-  storage.pipe(Schema.decodeTo(field as Schema.Codec<unknown, unknown>)) as unknown as AnyCodec;
+  storage.pipe(Schema.decodeTo(field as Schema.Codec<unknown, unknown>));
 
 const literalKind = (ast: SchemaAST.AST): "string" | "number" | "boolean" | undefined => {
-  const literals = ast._tag === "Literal" ? [ast] : ast._tag === "Union" ? ast.types : [];
-  if (literals.length === 0 || !literals.every((t) => t._tag === "Literal")) return undefined;
-  const kinds = new Set(literals.map((t) => typeof (t as SchemaAST.Literal).literal));
+  const members = SchemaAST.isLiteral(ast) ? [ast] : SchemaAST.isUnion(ast) ? ast.types : [];
+  if (Arr.isReadonlyArrayEmpty(members) || !members.every((t) => SchemaAST.isLiteral(t)))
+    return undefined;
+  const kinds = new Set(members.map((t) => typeof t.literal));
   if (kinds.size !== 1) return undefined;
   const [kind] = kinds;
   return kind === "string" || kind === "number" || kind === "boolean" ? kind : undefined;
@@ -703,23 +723,23 @@ const portable = (field: AnyCodec, ast: SchemaAST.AST): AnyColumnBuilder | undef
   const store = (builder: AnyColumnBuilder, sqlType = builder.config.sqlType) =>
     new ColumnBuilder(composeStorage(builder.schema, field), { ...builder.config, sqlType });
   const literal = literalKind(ast);
-  if (ast._tag === "String" || literal === "string") {
+  if (SchemaAST.isString(ast) || literal === "string") {
     const max = checkIds(ast).find((r) => r.id === "effect/schema/isMaxLength");
     return store(text(), max ? `varchar(${max.payload.maxLength})` : "text");
   }
-  if (ast._tag === "Number" || literal === "number") {
+  if (SchemaAST.isNumber(ast) || literal === "number") {
     const isInt =
       ids.includes("effect/schema/isInt") ||
       ids.includes("effect/schema/isInt32") ||
       (literal === "number" &&
-        (ast._tag === "Literal" ? [ast] : (ast as SchemaAST.Union).types).every((t) =>
+        (SchemaAST.isLiteral(ast) ? [ast] : (ast as SchemaAST.Union).types).every((t) =>
           Number.isInteger((t as SchemaAST.Literal).literal),
         ));
     return store(isInt ? integer() : real());
   }
-  if (ast._tag === "Boolean" || literal === "boolean") return store(boolean());
-  if (ast._tag === "BigInt") return store(bigint());
-  if (ast._tag === "Declaration" && ids.includes("effect/schema/DateTimeUtc"))
+  if (SchemaAST.isBoolean(ast) || literal === "boolean") return store(boolean());
+  if (SchemaAST.isBigInt(ast)) return store(bigint());
+  if (SchemaAST.isDeclaration(ast) && ids.includes("effect/schema/DateTimeUtc"))
     return store(timestamp());
   return undefined;
 };
@@ -752,7 +772,7 @@ const withAnnotation = (
  * | `boolean`                               | `boolean` (0/1 on SQLite)   |
  * | `bigint`                                | `bigint`                    |
  * | `DateTime.Utc` (`Schema.DateTimeUtc`)   | `timestamp with time zone`  |
- * | `X \| null` (`Schema.NullOr(X)`)        | X's column, `.nullable()`   |
+ * | `Option<X>` (`Schema.OptionFromNullOr(X)`) | X's column, `.nullable()` |
  *
  * The column decodes to the field's type, so `Schema.DateTimeUtcFromString`
  * is a `text` column read as a `DateTime.Utc`. `Pg.Column.fromSchema` and
@@ -775,19 +795,20 @@ export const fromSchemaWith = (
   const where = key === undefined ? "" : ` for field ${JSON.stringify(key)}`;
   if (field.ast.context?.isOptional)
     throw new Error(
-      `Column.fromSchema${where}: an optional field has no column; make it Schema.NullOr(...) or override it`,
+      `Column.fromSchema${where}: an optional field has no column; make it Schema.OptionFromNullOr(...) or override it`,
     );
   let inner = field;
   let ast = SchemaAST.toEncoded(field.ast);
   let nullable = false;
-  if (ast._tag === "Union" && ast.types.some((t) => t._tag === "Null")) {
-    const members = (field as unknown as { readonly members?: ReadonlyArray<AnyCodec> }).members;
+  if (SchemaAST.isUnion(ast) && ast.types.some((t) => SchemaAST.isNull(t))) {
+    const from = (field as unknown as { readonly from?: { readonly members?: unknown } }).from;
+    const members = (from?.members ?? undefined) as ReadonlyArray<AnyCodec> | undefined;
     const rest = members?.filter((m) => SchemaAST.toEncoded(m.ast)._tag !== "Null");
     if (members === undefined || rest === undefined || rest.length !== 1)
       throw new Error(
-        `Column.fromSchema${where}: a field that encodes null must be Schema.NullOr(...), or overridden`,
+        `Column.fromSchema${where}: a field that encodes null must be Schema.OptionFromNullOr(...), or overridden`,
       );
-    inner = rest[0]!;
+    inner = Arr.getUnsafe(rest, 0);
     ast = SchemaAST.toEncoded(inner.ast);
     nullable = true;
   }

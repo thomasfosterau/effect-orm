@@ -2,6 +2,7 @@
  * Type-level tests for tables made from Effect Schemas (`Table.fromSchema`,
  * `Pg.Table.fromSchema`, `Sqlite.Table.fromSchema`), checked by `vp check`.
  */
+import * as Option from "effect/Option";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import * as Model from "effect/schema/Model";
@@ -14,7 +15,7 @@ class User extends Schema.Class<User>("User")({
   id: Schema.Int,
   email: Schema.String.check(Schema.isMaxLength(320)),
   name: Schema.String,
-  bio: Schema.NullOr(Schema.String),
+  bio: Schema.OptionFromNullOr(Schema.String),
   admin: Schema.Boolean,
   role: Schema.Literals(["member", "owner"]),
   joinedAt: Schema.DateTimeUtc,
@@ -39,7 +40,7 @@ describe("Table.fromSchema", () => {
       readonly id: number;
       readonly email: string;
       readonly name: string;
-      readonly bio: string | null;
+      readonly bio: Option.Option<string>;
       readonly admin: boolean;
       readonly role: "member" | "owner";
       readonly joinedAt: DateTime.Utc;
@@ -55,7 +56,7 @@ describe("Table.fromSchema", () => {
       readonly admin: boolean;
       readonly role: "member" | "owner";
       readonly id?: number;
-      readonly bio?: string | null;
+      readonly bio?: string | Option.Option<string>;
       readonly joinedAt?: DateTime.Utc;
     }>();
   });
@@ -90,7 +91,7 @@ describe("Table.fromSchema", () => {
       label: (c) => c.nullable(),
     });
     // a nullable field may get a NOT NULL column
-    Table.fromSchema("notes", Schema.Struct({ body: Schema.NullOr(Schema.String) }), {
+    Table.fromSchema("notes", Schema.Struct({ body: Schema.OptionFromNullOr(Schema.String) }), {
       body: Column.text(),
     });
   });

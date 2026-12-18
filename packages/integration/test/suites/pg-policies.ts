@@ -2,11 +2,20 @@
  * Row-level security: policies with typed conditions, enforced for a role,
  * and changed in place by the migrator.
  */
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";
 import { asc, Database, eq, gt } from "@thomasfosterau/effect-orm";
 import { Column, Policy, Postgres, Role, Table } from "@thomasfosterau/effect-orm-pg";
-import { failure, type Harness, rawQuery, setup, test } from "../harness.ts";
+import { failure, type Harness, rawQuery, rootCause, setup, test } from "../harness.ts";
+
+/** Run as `rls_author` with `app.user` set, in a transaction. */
+const as = <A, E, R>(user: string, effect: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    yield* rawQuery(`SET LOCAL ROLE rls_author`);
+    yield* rawQuery(`SELECT set_config('app.user', $1, true)`, [user]);
+    return yield* effect;
+  });
 
 export const postgresPolicies = (h: Harness) => {
   const author = Role.make("rls_author");
@@ -37,14 +46,6 @@ export const postgresPolicies = (h: Harness) => {
     grant: Role.grant(author, ["SELECT", "INSERT", "UPDATE", "DELETE"], [notes]),
   });
 
-  /** Run as `rls_author` with `app.user` set, in a transaction. */
-  const as = <A, E, R>(user: string, effect: Effect.Effect<A, E, R>) =>
-    Effect.gen(function* () {
-      yield* rawQuery(`SET LOCAL ROLE rls_author`);
-      yield* rawQuery(`SELECT set_config('app.user', $1, true)`, [user]);
-      return yield* effect;
-    });
-
   describe("postgres row-level security", () => {
     test(h, "policies decide which rows a role sees and writes", () =>
       Effect.gen(function* () {
@@ -67,10 +68,8 @@ export const postgresPolicies = (h: Harness) => {
         const err = yield* failure(
           db.transaction(as("ann", db.insert(notes).values({ id: 4, owner: "bob", body: "x" }))),
         );
-        let cause: any = err;
-        while (cause?.cause && typeof cause.cause === "object") cause = cause.cause;
         // insufficient_privilege: new row violates row-level security policy
-        expect(cause?.code).toBe("42501");
+        expect(rootCause(err).code).toEqual(Option.some("42501"));
         // Updates only reach visible rows of her own.
         yield* db.transaction(
           as("ann", db.update(notes).set({ body: "edited" }).where(gt(notes.id, 0))),

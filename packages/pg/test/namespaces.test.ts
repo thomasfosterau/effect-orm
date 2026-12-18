@@ -2,7 +2,8 @@ import * as TestPglite from "./pglite.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { assert, describe, expect } from "vite-plus/test";
 import {
   Client,
   Constraint,
@@ -15,7 +16,7 @@ import {
 import { Column, Migrator, PgSchema, Trigger } from "../src/index.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(TestPglite.layer())));
+  effect.pipe(Effect.provide(TestPglite.layer()));
 
 const objectsIn = (namespace: string) =>
   Effect.flatMap(
@@ -114,7 +115,7 @@ const app = Database.make("app", {
 });
 
 describe("Postgres schemas", () => {
-  it("creates each schema before what is in it, and qualifies every name", () =>
+  it.effect("creates each schema before what is in it, and qualifies every name", () =>
     run(
       Effect.gen(function* () {
         const plan = yield* Migrator.apply(app);
@@ -150,17 +151,19 @@ describe("Postgres schemas", () => {
         expect(yield* objectsIn("archive")).toEqual(["schema:archive", "table:nodes"]);
         expect((yield* Migrator.apply(app)).changes).toEqual([]);
       }),
-    ));
+    ),
+  );
 
-  it("runs queries against tables and views in a schema", () =>
+  it.effect("runs queries against tables and views in a schema", () =>
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(app);
         const db = yield* Client.make(app);
         const [ada] = yield* db.insert(users).values({ name: "Ada" }).returning();
+        assert.isDefined(ada);
         yield* db.insert(nodes).values([
-          { id: 1, kind: "block", ownerId: ada!.id, title: "One" },
-          { id: 2, kind: "inline", ownerId: ada!.id, title: "Two" },
+          { id: 1, kind: "block", ownerId: ada.id, title: "One" },
+          { id: 2, kind: "inline", ownerId: ada.id, title: "Two" },
         ]);
         yield* db.insert(edges).values({ fromId: 1, fromVersion: 1 });
         yield* db.insert(archivedNodes).values({ id: 1, title: "Old" });
@@ -176,14 +179,15 @@ describe("Postgres schemas", () => {
         expect(yield* db.select({ title: archivedNodes.title }).from(archivedNodes)).toEqual([
           { title: "Old" },
         ]);
-        yield* db.deleteFrom(users).where(eq(users.id, ada!.id));
+        yield* db.deleteFrom(users).where(eq(users.id, ada.id));
         expect(yield* db.select().from(nodes)).toEqual([]);
         expect(yield* db.select().from(edges)).toEqual([]);
         expect(yield* db.select().from(archivedNodes)).toHaveLength(1);
       }),
-    ));
+    ),
+  );
 
-  it("drops a schema nothing uses any more, after its objects", () =>
+  it.effect("drops a schema nothing uses any more, after its objects", () =>
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(app);
@@ -195,19 +199,23 @@ describe("Postgres schemas", () => {
         ]);
         expect(yield* objectsIn("archive")).toEqual([]);
       }),
-    ));
+    ),
+  );
 
-  it("creates a declared schema even while it is empty", () =>
+  it.effect("creates a declared schema even while it is empty", () =>
     run(
       Effect.gen(function* () {
         const plan = yield* Migrator.apply(Database.make("x", { archive }));
         expect(plan.statements).toEqual([`CREATE SCHEMA IF NOT EXISTS "archive"`]);
       }),
-    ));
+    ),
+  );
 
   it("keeps namespaces through the stored snapshot", () => {
     const snapshot = Snapshot.fromDatabase(app, Migrator.renderer.dialect);
-    const stored = Schema.decodeUnknownSync(Snapshot.SnapshotFromJson)(JSON.stringify(snapshot));
+    const stored = Schema.decodeUnknownSync(Snapshot.SnapshotFromJson)(
+      Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))(snapshot),
+    );
     expect(stored).toEqual(snapshot);
     expect(stored.objects.find((o) => o.kind === "table" && o.name === "nodes")?.namespace).toBe(
       "core",

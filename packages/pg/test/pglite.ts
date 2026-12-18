@@ -6,27 +6,48 @@
  * template per set of extensions, and every `layer()` gets its own clone,
  * so tests stay as isolated as with `PgliteClient.layer()`.
  */
+import * as Option from "effect/Option";
+import * as MutableHashMap from "effect/MutableHashMap";
 import { PgliteClient } from "@effect/sql-pglite";
 import { PGlite, type Extensions } from "@electric-sql/pglite";
 import * as Effect from "effect/Effect";
+import * as R from "effect/Record";
+import * as Arr from "effect/Array";
+import * as Order from "effect/Order";
+import * as Schema from "effect/Schema";
 
-const templates = new Map<string, Promise<PGlite>>();
+/** A test database could not be started or stopped. */
+class PgliteError extends Schema.TaggedError<PgliteError>("pg/test/PgliteError")("PgliteError", {
+  message: Schema.String,
+}) {}
+
+const templates = MutableHashMap.empty<string, Promise<PGlite>>();
 
 const template = (extensions: Extensions) => {
-  const key = Object.keys(extensions).sort().join(",");
-  let instance = templates.get(key);
-  if (instance === undefined) {
-    instance = PGlite.create({ extensions });
-    templates.set(key, instance);
-  }
-  return instance;
+  const key = Arr.sort(R.keys(extensions), Order.String).join(",");
+  return Option.getOrElse(MutableHashMap.get(templates, key), () => {
+    const instance = PGlite.create({ extensions });
+    MutableHashMap.set(templates, key, instance);
+    return instance;
+  });
 };
 
 /** Like `PgliteClient.layer({ extensions })`, from a clone of a template. */
 export const layer = (options: { readonly extensions?: Extensions } = {}) =>
   PgliteClient.layerFrom(
     Effect.acquireRelease(
-      Effect.promise(async () => (await template(options.extensions ?? {})).clone()),
-      (instance) => Effect.promise(() => instance.close()),
-    ).pipe(Effect.flatMap((liveClient) => PgliteClient.fromClient({ liveClient }))),
+      Effect.tryPromise({
+        try: async () => (await template(options.extensions ?? {})).clone(),
+        catch: (cause) => new PgliteError({ message: `PGlite failed to start: ${String(cause)}` }),
+      }),
+      (instance) =>
+        Effect.tryPromise({
+          try: () => instance.close(),
+          catch: (cause) =>
+            new PgliteError({ message: `PGlite failed to close: ${String(cause)}` }),
+        }).pipe(Effect.ignore),
+    ).pipe(
+      Effect.orDie,
+      Effect.flatMap((liveClient) => PgliteClient.fromClient({ liveClient })),
+    ),
   );

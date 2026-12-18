@@ -16,30 +16,33 @@
  * changed in place: changing one needs a hand-written migration, since the
  * columns and indexes that use it would have to be rebuilt.
  */
-import { Dialect, Migration, SchemaObject, type Snapshot } from "@thomasfosterau/effect-orm";
+import { Dialect, Migration, SchemaObject } from "@thomasfosterau/effect-orm";
 import type { CollationRef } from "@thomasfosterau/effect-orm/Column";
+import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
+import * as P from "effect/Predicate";
+import { definedEntries } from "@thomasfosterau/effect-orm/internal/defined";
 
 export interface Options {
   /** `icu` or `libc` (Postgres's default); `builtin` on Postgres 17+. */
-  readonly provider?: "icu" | "libc" | "builtin" | undefined;
+  readonly provider?: "icu" | "libc" | "builtin";
   /** The locale, for both `LC_COLLATE` and `LC_CTYPE`. */
-  readonly locale?: string | undefined;
-  readonly lcCollate?: string | undefined;
-  readonly lcCtype?: string | undefined;
+  readonly locale?: string;
+  readonly lcCollate?: string;
+  readonly lcCtype?: string;
   /**
    * `false` for a nondeterministic collation (ICU only), where strings that
    * compare equal need not be identical: case- or accent-insensitive ones.
    */
-  readonly deterministic?: boolean | undefined;
+  readonly deterministic?: boolean;
   /** ICU tailoring rules (Postgres 16+). */
-  readonly rules?: string | undefined;
+  readonly rules?: string;
   /** The Postgres schema the collation lives in, if not the default one. */
-  readonly namespace?: string | undefined;
+  readonly namespace?: string;
 }
 
 export interface Collation extends SchemaObject.SchemaObject, CollationRef {
   readonly name: string;
-  readonly namespace?: string | undefined;
+  readonly namespace?: string;
 }
 
 export interface CollationDefinition {
@@ -55,12 +58,12 @@ export interface CollationDefinition {
 
 const declare = (name: string, namespace: string | undefined, definition: CollationDefinition) =>
   SchemaObject.make(
-    {
+    definedKeys({
       kind: "collation",
       name,
       namespace,
       snapshot: () => ({ dependsOn: [], definition }),
-    },
+    }),
     {
       name,
       namespace,
@@ -71,7 +74,7 @@ const declare = (name: string, namespace: string | undefined, definition: Collat
 export const make = (name: string, options: Options): Collation => {
   const { namespace, ...rest } = options;
   const definition: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(rest)) if (v !== undefined) definition[k] = v;
+  for (const [k, v] of definedEntries(rest)) definition[k] = v;
   return declare(name, namespace, definition);
 };
 
@@ -79,19 +82,19 @@ export const make = (name: string, options: Options): Collation => {
 export const copy = (
   name: string,
   from: string | CollationRef,
-  options?: { readonly namespace?: string | undefined },
+  options?: { readonly namespace?: string },
 ): Collation =>
   declare(name, options?.namespace, {
-    from: typeof from === "string" ? Dialect.postgres.quote(from) : from.collation,
+    from: P.isString(from) ? Dialect.postgres.quote(from) : from.collation,
   });
 
 const lit = Dialect.postgres.literal;
 
 /** The migrator's renderer for `collation` objects. */
 export const kinds: Record<string, Migration.KindRenderer> = {
-  collation: {
-    create: (o: Snapshot.ObjectSnapshot) => {
-      const d = o.definition as CollationDefinition;
+  collation: Migration.kind<CollationDefinition>({
+    create: (o) => {
+      const d = o.definition;
       const name = Dialect.quoteQualified(Dialect.postgres, o.namespace, o.name);
       if (d.from !== undefined) return [`CREATE COLLATION ${name} FROM ${d.from}`];
       const options = [
@@ -104,12 +107,12 @@ export const kinds: Record<string, Migration.KindRenderer> = {
       ].filter((x) => x !== undefined);
       return [`CREATE COLLATION ${name} (${options.join(", ")})`];
     },
-    drop: (o: Snapshot.ObjectSnapshot) => [
+    drop: (o) => [
       `DROP COLLATION IF EXISTS ${Dialect.quoteQualified(Dialect.postgres, o.namespace, o.name)}`,
     ],
     replace: (_before, after) =>
       Migration.unsupported(
         `Collation ${after.name}: changing a collation needs a hand-written migration (the columns and indexes that use it must be rebuilt)`,
       ),
-  },
+  }),
 };

@@ -27,6 +27,10 @@ import type { SqlError } from "effect/sql/SqlError";
 import type * as Database from "./Database.ts";
 import * as Migration from "./Migration.ts";
 import * as Snapshot from "./Snapshot.ts";
+import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
+import * as Str from "effect/String";
+import * as Order from "effect/Order";
 
 /** How a declaration compares with a database it did not migrate. */
 export interface Comparison {
@@ -47,7 +51,7 @@ export interface SnapshotFile {
    * The folder's `migration.sql`, when it has one: what a custom migration
    * (`drizzle-kit generate --custom`) ran, which its snapshot does not record.
    */
-  readonly sql?: string | undefined;
+  readonly sql?: string;
 }
 
 /** drizzle-kit's migration history could not be read. */
@@ -98,7 +102,7 @@ export interface GenerateOptions {
   /** Absolute path of the migrations folder. */
   readonly out: string;
   /** Allow migrations that drop tables or columns. */
-  readonly allowDestructive?: boolean | undefined;
+  readonly allowDestructive?: boolean;
 }
 
 /** A pending migration that would drop tables or columns. Nothing was written. */
@@ -203,7 +207,10 @@ const parentOf = (
 export const listMigrations = Effect.fn("effect-orm.listMigrations")(function* (out: string) {
   const fs = yield* FileSystem.FileSystem;
   if (!(yield* fs.exists(out))) return [];
-  return (yield* fs.readDirectory(out)).filter((name) => migrationDir.test(name)).sort();
+  return Arr.sort(
+    (yield* fs.readDirectory(out)).filter((name) => migrationDir.test(name)),
+    Order.String,
+  );
 });
 
 /** A migration's `snapshot.json`, parsed, and who wrote it. */
@@ -216,10 +223,9 @@ export interface StoredSnapshot {
 
 /** drizzle-kit's snapshots carry an `id` and a `dialect`; ours have neither. */
 const isDrizzleKitSnapshot = (u: unknown): boolean =>
-  typeof u === "object" &&
-  u !== null &&
-  typeof (u as { id?: unknown }).id === "string" &&
-  typeof (u as { dialect?: unknown }).dialect === "string";
+  P.isObjectOrArray(u) &&
+  P.isString((u as { id?: unknown }).id) &&
+  P.isString((u as { dialect?: unknown }).dialect);
 
 /** Every migration's `snapshot.json` under `out`, oldest first. Folders without one are skipped. */
 export const readSnapshots = Effect.fn("effect-orm.readSnapshots")(function* (out: string) {
@@ -241,7 +247,7 @@ export const readSnapshots = Effect.fn("effect-orm.readSnapshots")(function* (ou
       json,
     });
   }
-  return stored as ReadonlyArray<StoredSnapshot>;
+  return stored;
 });
 
 const decodeStored = (stored: StoredSnapshot) =>
@@ -270,7 +276,7 @@ export const readLatestSnapshot = Effect.fn("effect-orm.readLatestSnapshot")(fun
 export const pending = Effect.fn("effect-orm.pending")(function* (options: GenerateOptions) {
   const { snapshot: from } = yield* readLatestSnapshot(options.out);
   const changes = Snapshot.diff(from, options.snapshot);
-  if (changes.length === 0) return { changes, statements: [], destructive: false } as Pending;
+  if (Arr.isReadonlyArrayEmpty(changes)) return { changes, statements: [], destructive: false };
   const { statements } = yield* Effect.try({
     try: () => Migration.render(options.dialect.renderer, from, options.snapshot, changes),
     catch: (e) =>
@@ -282,7 +288,7 @@ export const pending = Effect.fn("effect-orm.pending")(function* (options: Gener
     changes,
     statements,
     destructive: changes.some(Snapshot.isDestructive),
-  } as Pending;
+  };
 });
 
 const pad = (n: number, width = 2) => String(n).padStart(width, "0");
@@ -337,7 +343,7 @@ const writeMigration = Effect.fn("effect-orm.writeMigration")(function* (
 export const generate = Effect.fn("effect-orm.generate")(function* (options: GenerateOptions) {
   const next = yield* pending(options);
   let written: string | undefined;
-  if (next.changes.length > 0) {
+  if (Arr.isReadonlyArrayNonEmpty(next.changes)) {
     if (next.destructive && !options.allowDestructive) {
       return yield* new DestructiveMigrationError({
         database: options.database,
@@ -373,7 +379,7 @@ export class VersionStepsError extends Data.TaggedError("VersionStepsError")<{
 
 /** Fail with `VersionStepsError` when the database has version steps. */
 export const withoutSteps = (database: Database.AnyDatabase) =>
-  database.steps.length === 0
+  Arr.isReadonlyArrayEmpty(database.steps)
     ? Effect.void
     : Effect.fail(new VersionStepsError({ database: database.name, steps: database.steps.length }));
 
@@ -437,7 +443,7 @@ export interface BaselineOptions {
   /** Absolute path of the migrations folder drizzle-kit wrote. */
   readonly out: string;
   /** Write the baseline even when the declaration does not match drizzle-kit's state. */
-  readonly force?: boolean | undefined;
+  readonly force?: boolean;
 }
 
 export interface Baselined {
@@ -472,7 +478,7 @@ export const needsBaseline = Effect.fn("effect-orm.needsBaseline")(function* (ou
 export const baseline = Effect.fn("effect-orm.baseline")(function* (options: BaselineOptions) {
   const stored = yield* readSnapshots(options.out);
   if (stored.at(-1)?.writer !== "drizzle-kit") {
-    return { written: undefined, comparison: undefined } as Baselined;
+    return { written: undefined, comparison: undefined };
   }
   const read = options.dialect.drizzleKit;
   if (!read) {
@@ -493,7 +499,7 @@ export const baseline = Effect.fn("effect-orm.baseline")(function* (options: Bas
     try: () => read(files, options.snapshot),
     catch: (e) => (e instanceof DrizzleKitError ? e : new DrizzleKitError({ reason: String(e) })),
   });
-  if (comparison.differences.length > 0 && !options.force) {
+  if (Arr.isReadonlyArrayNonEmpty(comparison.differences) && !options.force) {
     return yield* new BaselineMismatchError({
       database: options.database,
       differences: comparison.differences,
@@ -505,7 +511,7 @@ export const baseline = Effect.fn("effect-orm.baseline")(function* (options: Bas
     `-- effect-orm baseline: the declaration of "${options.database}" takes over from drizzle-kit\n-- after snapshot ${id}. Nothing to run.\n`,
     options.snapshot,
   );
-  return { written, comparison } as Baselined;
+  return { written, comparison };
 });
 
 // ---------------------------------------------------------------------------
@@ -553,7 +559,7 @@ export const check = Effect.fn("effect-orm.check")(function* (options: GenerateO
     } else {
       const parent = (s.json as { parent?: unknown }).parent;
       const expected = yield* parentOf(previous);
-      if (typeof parent === "string" && parent !== expected) {
+      if (P.isString(parent) && parent !== expected) {
         problems.push(
           `${s.dir}: generated from another snapshot than ${previous?.dir ?? "an empty folder"}'s, so it misses changes (two branches each added a migration). Delete it and generate it again`,
         );
@@ -567,13 +573,13 @@ export const check = Effect.fn("effect-orm.check")(function* (options: GenerateO
     );
   } else {
     const next = yield* pending(options);
-    if (next.changes.length > 0) {
+    if (Arr.isReadonlyArrayNonEmpty(next.changes)) {
       problems.push(
         `the declaration has changes without a migration: ${next.changes.map(Snapshot.describe).join(", ")}. Generate it`,
       );
     }
   }
-  if (problems.length > 0) {
+  if (Arr.isReadonlyArrayNonEmpty(problems)) {
     return yield* new MigrationCheckError({ database: options.database, problems });
   }
 });
@@ -600,7 +606,7 @@ export const readFolder = Effect.fn("effect-orm.readFolder")(function* (out: str
     const statements = (yield* fs.readFileString(file))
       .split(statementBreakpoint)
       .map((statement) => statement.trim())
-      .filter((statement) => statement.length > 0);
+      .filter((statement) => Str.isNonEmpty(statement));
     migrations.push({ dir, statements });
   }
   return migrations;

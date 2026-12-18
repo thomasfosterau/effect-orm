@@ -147,7 +147,7 @@ A foreign key is the relation: there is no separate declaration. Use the column 
 import { asc, Relation } from "@thomasfosterau/effect-orm";
 
 // Relation values: define them once (next to your tables) and reuse them.
-export const authorOf = Relation.one(posts.authorId); // a post's author (`| null` if the key is nullable)
+export const authorOf = Relation.one(posts.authorId); // a post's author (an `Option` if the key is nullable)
 export const postsOf = Relation.many(posts.authorId, { orderBy: [asc(posts.id)] }); // a user's posts
 export const tagsOf = Relation.through(postTags.postId, postTags.tagId); // a post's tags, via a junction table
 export const commentsOf = Relation.many(comments.postId);
@@ -534,7 +534,7 @@ const audit = Function.trigger(
         INSERT: ({ NEW }) => [q.insert(postLog).values({ postId: NEW.id, action: "created" })],
         DELETE: ({ OLD }) => [q.insert(postLog).values({ postId: OLD.id, action: "deleted" })],
       }),
-      Plpgsql.return(null),
+      Plpgsql.return(Option.none()),
     ]),
 );
 ```
@@ -1031,7 +1031,7 @@ db.select({
   about: coalesce(users.bio, users.name), // Expr<string>: one argument is never NULL
   age: coalesce(users.age, 0),
   views: nullif(posts.views, 0), // NULL when 0
-  heat: caseWhen(gte(posts.views, 100), "hot").when(gte(posts.views, 10), "warm").else("cold"), // Expr<string>; without else, string | null
+  heat: caseWhen(gte(posts.views, 100), "hot").when(gte(posts.views, 10), "warm").else("cold"), // Expr<string>; without else, Option<string>
   rank: caseOf(posts.status).when("draft", 0).when("published", 1).else(2),
   label: cast(posts.views, Pg.Column.text()), // CAST(... AS text), typed by the column
   best: greatest(posts.rating, 4), // NULLs ignored on both dialects
@@ -1071,7 +1071,7 @@ db.select()
 db.select({
   author: posts.authorId,
   published: count().filter(eq(posts.status, "published")),
-  titles: stringAgg(posts.title, ", ", { orderBy: [asc(posts.title)] }), // string | null
+  titles: stringAgg(posts.title, ", ", { orderBy: [asc(posts.title)] }), // Option<string>
 })
   .from(posts)
   .groupBy(posts.authorId);
@@ -1490,7 +1490,7 @@ All of these are asserted in `packages/sqlite/test/types.test.ts`, either with `
 
 - **Scope.** `where`, `orderBy`, `groupBy`, `having` and join conditions only accept expressions over tables that are already in the query, or that a subquery `correlate`s with. A correlated subquery requires `TableNotInQuery<...>` until it is used in a query that has those tables.
 - **Tables you forgot to join.** Selecting `posts.title` from `users` alone shows up as an unsatisfiable requirement, `TableNotInQuery<"posts">`, so the effect can't be run until you join `posts`.
-- **Outer joins.** A left join makes the joined table's columns nullable, a right join the columns of every table joined before it, and a full join both. `count` stays non-null, while `sum` and `max` become nullable. See `join-types.test.ts`.
+- **Outer joins.** A left join makes the joined table's columns `Option`s, a right join the columns of every table joined before it, and a full join both; a whole table selected from the nullable side is an `Option` of its row. `count` stays a plain number, while `sum` and `max` become `Option`s. See `join-types.test.ts`.
 - **Self joins.** Joining the same table twice is rejected unless you use `Table.alias`.
 - **Comparisons.** Values are typed against the column, and comparing columns of different types is an error.
 - **Inserts and updates.** Required columns are enforced, unknown keys are rejected, and JSON columns are typed by their schema. `set` expressions must be over the updated table.
@@ -1553,6 +1553,7 @@ packages/integration  one integration suite run against SQLite, PGlite and real 
 ## Design notes
 
 - **Columns are NOT NULL by default**, the reverse of Drizzle. Use `.nullable()` to allow nulls.
+- **SQL NULL is `Option`.** A nullable column, an outer-joined column and any expression that can be NULL read as `Option<T>` (`Schema.OptionFromNullOr`), never `T | null`. Writes take a bare value or an `Option`, and `Option.none()` writes NULL. Wire shapes that spell null themselves (a JSON document's own `null`, a `Schema.NullOr` field of `Table.fromSchema`) keep it.
 - **Inserts and SQL defaults.** SQLite has no `DEFAULT` inside `VALUES`, so when rows in a batch provide different columns, the missing ones get their default inlined.
 - **No relational query API for now.** There is no `findMany({ with })`. Joins go through the builder.
 - **Concurrent migrations.** Postgres migrators take an advisory lock. On SQLite, the write lock serialises migrations, but a second process only reads the state once it gets the lock, so a real version would `BEGIN IMMEDIATE`.

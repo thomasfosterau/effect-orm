@@ -43,9 +43,18 @@ import type * as Client from "./Client.ts";
 import type { EncodeError, QueryError, WriteError } from "./Connection.ts";
 import type { ConstraintViolation } from "./DatabaseError.ts";
 import type * as Database from "./Database.ts";
-import { and, eq, type ExprType, isNull, type Predicate } from "./Expr.ts";
+import {
+  and,
+  eq,
+  type ExprType,
+  type IsNullable,
+  isNull,
+  type NonNull,
+  type Predicate,
+} from "./Expr.ts";
 import * as Resolver from "./Resolver.ts";
 import * as Table from "./Table.ts";
+import * as R from "effect/Record";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -61,7 +70,7 @@ export type PrimaryKey<T extends Table.AnyTable> = {
 }[keyof Table.Columns<T>];
 
 /** The type of the table's primary key. */
-export type Id<T extends Table.AnyTable> = NonNullable<ExprType<Table.Columns<T>[PrimaryKey<T>]>>;
+export type Id<T extends Table.AnyTable> = NonNull<ExprType<Table.Columns<T>[PrimaryKey<T>]>>;
 
 /**
  * `unknown` when `T` has exactly one primary key column, otherwise a message
@@ -80,8 +89,8 @@ export type Update<T extends Table.AnyTable> = {
 
 /** Columns that can mark a row as deleted: a nullable timestamp. */
 export type SoftDeleteColumn<T extends Table.AnyTable> = {
-  [K in keyof Table.Columns<T>]: null extends ExprType<Table.Columns<T>[K]>
-    ? DateTime.Utc extends ExprType<Table.Columns<T>[K]>
+  [K in keyof Table.Columns<T>]: IsNullable<ExprType<Table.Columns<T>[K]>> extends true
+    ? Option.Option<DateTime.Utc> extends ExprType<Table.Columns<T>[K]>
       ? Table.Columns<T>[K]
       : never
     : never;
@@ -205,7 +214,7 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
       .pipe(
         Effect.map(
           softDelete
-            ? Option.filter((row: any) => row[softDelete.key] === null)
+            ? Option.filter((row: any) => Option.isNone(row[softDelete.key]))
             : (row: Option.Option<any>) => row,
         ),
       );
@@ -231,14 +240,14 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
         .values(row)
         .returning()
         .pipe(
-          Effect.map((rows) => rows[0]!),
+          Effect.map((rows) => Arr.getUnsafe(rows, 0)),
           span("insert"),
         ),
     insertVoid: (row) => b.insert(t).values(row).asEffect().pipe(span("insertVoid")),
     update: (row) => {
       const { id, set } = split(row);
       // Nothing to change: just read the row, so a missing one still fails.
-      if (Object.keys(set).length === 0)
+      if (Arr.isReadonlyArrayEmpty(R.keys(set)))
         return b.select().from(t).where(byId(id)).one().pipe(span("update", id));
       return b
         .update(t)
@@ -247,14 +256,14 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
         .returning()
         .pipe(
           Effect.flatMap((rows) =>
-            rows.length > 0 ? Effect.succeed(rows[0]) : Effect.fail(missing(id)),
+            Arr.isReadonlyArrayNonEmpty(rows) ? Effect.succeed(rows[0]) : Effect.fail(missing(id)),
           ),
           span("update", id),
         ) as any;
     },
     updateVoid: (row) => {
       const { id, set } = split(row);
-      if (Object.keys(set).length === 0) return Effect.void;
+      if (Arr.isReadonlyArrayEmpty(R.keys(set))) return Effect.void;
       return b.update(t).set(set).where(byId(id)).asEffect().pipe(span("updateVoid", id));
     },
     findById,
@@ -264,7 +273,7 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
         ? Effect.flatMap(DateTime.now, (now) =>
             b
               .update(t)
-              .set({ [softDelete.key]: now })
+              .set({ [softDelete.key]: Option.some(now) })
               .where(byId(id))
               .asEffect(),
           )

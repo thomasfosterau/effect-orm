@@ -1,7 +1,9 @@
+import { plain } from "./plain.ts";
 import * as TestPglite from "./pglite.ts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
-import { describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { describe, expect } from "vite-plus/test";
 import {
   between,
   Client,
@@ -18,7 +20,7 @@ import {
 import { Catalog, Column, Migrator } from "../src/index.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(TestPglite.layer())));
+  effect.pipe(Effect.provide(TestPglite.layer()));
 
 const constraintsOf = (table: string) =>
   Effect.flatMap(
@@ -70,8 +72,17 @@ const revisions = Table.make("revisions", revisionsColumns(), (t) => [
 
 const app = Database.make("app", { revisions, notes, owners });
 
+const snapshot = (objects: Database.Objects) =>
+  Snapshot.fromDatabase(Database.make("x", objects), Dialect.postgres);
+
+const failed = <A, E extends { readonly _tag: string }, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(
+    Effect.flip,
+    Effect.map((e) => e._tag),
+  );
+
 describe("Postgres constraints", () => {
-  it("creates composite keys, unique, check and foreign key constraints", () =>
+  it.effect("creates composite keys, unique, check and foreign key constraints", () =>
     run(
       Effect.gen(function* () {
         const plan = yield* Migrator.apply(app);
@@ -103,9 +114,10 @@ describe("Postgres constraints", () => {
         expect(Table.primaryKey(notes)).toBeUndefined();
         expect(Table.primaryKey(owners)?.name).toBe("id");
       }),
-    ));
+    ),
+  );
 
-  it("verifies them against the catalogs, and finds an action that differs", () =>
+  it.effect("verifies them against the catalogs, and finds an action that differs", () =>
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(app);
@@ -120,12 +132,12 @@ describe("Postgres constraints", () => {
             onDelete: "restrict",
           }),
         ]);
-        const plain = Table.make("notes", notesColumns(), (t) => [
+        const plainNotes = Table.make("notes", notesColumns(), (t) => [
           Constraint.primaryKey({ columns: [t.id, t.version] }),
           Constraint.unique("notes_owner_slug_key").on(t.ownerId, t.slug),
         ]);
         const changed = yield* Catalog.verify(
-          Database.make("app", { revisions: restrict, notes: plain, owners }),
+          Database.make("app", { revisions: restrict, notes: plainNotes, owners }),
         );
         expect(changed.differences).toEqual([
           "unique notes(owner_id, slug): declared as is, but the database has nulls not distinct",
@@ -133,9 +145,10 @@ describe("Postgres constraints", () => {
           "check notes_words_check on notes: in the database, but not declared",
         ]);
       }),
-    ));
+    ),
+  );
 
-  it("enforces them", () =>
+  it.effect("enforces them", () =>
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(app);
@@ -144,13 +157,6 @@ describe("Postgres constraints", () => {
         yield* db.insert(notes).values({ id: 1, version: 1, ownerId: 1, slug: "a" });
         yield* db.insert(revisions).values({ noteId: 1, noteVersion: 1, body: "first" });
 
-        const failed = <A, E extends { readonly _tag: string }, R>(
-          effect: Effect.Effect<A, E, R>,
-        ) =>
-          effect.pipe(
-            Effect.flip,
-            Effect.map((e) => e._tag),
-          );
         // CHECK
         expect(yield* failed(db.insert(notes).values({ id: 2, version: 1, words: -1 }))).toBe(
           "CheckViolation",
@@ -185,17 +191,20 @@ describe("Postgres constraints", () => {
         // ON DELETE SET NULL, then ON DELETE CASCADE.
         yield* db.deleteFrom(owners).where(eq(owners.id, 1));
         expect(
-          yield* db
-            .select({ owner: notes.ownerId, words: notes.words })
-            .from(notes)
-            .where(eq(notes.id, 1)),
+          plain(
+            yield* db
+              .select({ owner: notes.ownerId, words: notes.words })
+              .from(notes)
+              .where(eq(notes.id, 1)),
+          ),
         ).toEqual([{ owner: null, words: 5 }]);
         yield* db.deleteFrom(notes).where(eq(notes.id, 1));
         expect(yield* db.select().from(revisions)).toEqual([]);
       }),
-    ));
+    ),
+  );
 
-  it("drops and adds constraints whose definition changes, by name", () =>
+  it.effect("drops and adds constraints whose definition changes, by name", () =>
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(app);
@@ -251,9 +260,10 @@ describe("Postgres constraints", () => {
         ]);
         expect((yield* Migrator.apply(v2)).changes).toEqual([]);
       }),
-    ));
+    ),
+  );
 
-  it("moves a primary key from a column to a composite constraint", () =>
+  it.effect("moves a primary key from a column to a composite constraint", () =>
     run(
       Effect.gen(function* () {
         const tags1 = Table.make("tags", {
@@ -276,15 +286,14 @@ describe("Postgres constraints", () => {
           { name: "tags_pkey", def: "PRIMARY KEY (id, lang)" },
         ]);
       }),
-    ));
+    ),
+  );
 
   it("rejects constraints that cannot be right", () => {
-    const snapshot = (objects: Database.Objects) =>
-      Snapshot.fromDatabase(Database.make("x", objects), Dialect.postgres);
     const other = Table.make("other", { id: Column.integer().primaryKey() });
+    // @ts-expect-error a column of another table: snapshot checks at run time too.
     const a = Table.make("a", { id: Column.integer() }, () => [
-      // A column of another table: also a type error, hence the cast.
-      Constraint.primaryKey({ columns: [other.id] }) as never,
+      Constraint.primaryKey({ columns: [other.id] }),
     ]);
     expect(() => snapshot({ a, other })).toThrow("column other.id is from another table");
     const b = Table.make("b", { id: Column.integer().primaryKey() }, (t) => [

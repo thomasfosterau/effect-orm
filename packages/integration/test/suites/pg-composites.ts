@@ -3,31 +3,32 @@
  * field), and their fields changed in place; custom range types.
  */
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { describe, expect } from "vite-plus/test";
 import { asc, Database, eq, Table } from "@thomasfosterau/effect-orm";
 import { Column, Composite, Postgres, Range, Type } from "@thomasfosterau/effect-orm-pg";
 import { type Harness, setup, test } from "../harness.ts";
 
-export const postgresComposites = (h: Harness) => {
-  const address = (v: 1 | 2) =>
-    Composite.make(
-      "address",
-      v === 1
-        ? {
-            street: Column.text(),
-            city: Column.text(),
-            postcode: Column.integer().nullable(),
-            verified: Column.boolean(),
-          }
-        : {
-            street: Column.text(),
-            city: Column.text(),
-            postcode: Column.integer().nullable(),
-            verified: Column.boolean(),
-            note: Column.text().nullable(),
-          },
-    );
+const address = (v: 1 | 2) =>
+  Composite.make(
+    "address",
+    v === 1
+      ? {
+          street: Column.text(),
+          city: Column.text(),
+          postcode: Column.integer().nullable(),
+          verified: Column.boolean(),
+        }
+      : {
+          street: Column.text(),
+          city: Column.text(),
+          postcode: Column.integer().nullable(),
+          verified: Column.boolean(),
+          note: Column.text().nullable(),
+        },
+  );
 
+export const postgresComposites = (h: Harness) => {
   describe("postgres composite types", () => {
     test(h, "composite columns round-trip, and fields change in place", () =>
       Effect.gen(function* () {
@@ -45,15 +46,20 @@ export const postgresComposites = (h: Harness) => {
         const tricky = {
           street: `1 "Main", St\\ (rear)`,
           city: "",
-          postcode: null,
+          postcode: Option.none(),
           verified: true,
         };
         yield* db.insert(people).values([
           {
             id: 1,
-            home: { street: "1 Main St", city: "Melbourne", postcode: 3000, verified: false },
+            home: {
+              street: "1 Main St",
+              city: "Melbourne",
+              postcode: Option.some(3000),
+              verified: false,
+            },
           },
-          { id: 2, home: tricky, work: null },
+          { id: 2, home: tricky, work: Option.none() },
         ]);
         const rows = yield* db
           .select({ id: people.id, home: people.home, work: people.work })
@@ -62,10 +68,15 @@ export const postgresComposites = (h: Harness) => {
         expect(rows).toEqual([
           {
             id: 1,
-            home: { street: "1 Main St", city: "Melbourne", postcode: 3000, verified: false },
-            work: null,
+            home: {
+              street: "1 Main St",
+              city: "Melbourne",
+              postcode: Option.some(3000),
+              verified: false,
+            },
+            work: Option.none(),
           },
-          { id: 2, home: tricky, work: null },
+          { id: 2, home: tricky, work: Option.none() },
         ]);
         // A composite value as a parameter.
         const found = yield* db
@@ -91,9 +102,9 @@ export const postgresComposites = (h: Harness) => {
         expect(first?.home).toEqual({
           street: "1 Main St",
           city: "Melbourne",
-          postcode: 3000,
+          postcode: Option.some(3000),
           verified: false,
-          note: null,
+          note: Option.none(),
         });
       }),
     );
@@ -113,20 +124,24 @@ export const postgresComposites = (h: Harness) => {
         expect(plan.statements).toEqual([]);
         yield* db.insert(readings).values([
           { id: 1, band: Range.make(1.5, 2.5), gaps: [Range.make(0, 1), Range.make(3, 4)] },
-          { id: 2, band: Range.make(10, null, "[)"), gaps: null },
+          { id: 2, band: Range.make(10, Option.none(), "[)"), gaps: Option.none() },
           { id: 3, band: "empty", gaps: [] },
         ]);
         expect(yield* db.select().from(readings).orderBy(asc(readings.id))).toEqual([
           {
             id: 1,
-            band: { lower: 1.5, upper: 2.5, bounds: "[)" },
-            gaps: [
-              { lower: 0, upper: 1, bounds: "[)" },
-              { lower: 3, upper: 4, bounds: "[)" },
-            ],
+            band: { lower: Option.some(1.5), upper: Option.some(2.5), bounds: "[)" },
+            gaps: Option.some([
+              { lower: Option.some(0), upper: Option.some(1), bounds: "[)" },
+              { lower: Option.some(3), upper: Option.some(4), bounds: "[)" },
+            ]),
           },
-          { id: 2, band: { lower: 10, upper: null, bounds: "[)" }, gaps: null },
-          { id: 3, band: "empty", gaps: [] },
+          {
+            id: 2,
+            band: { lower: Option.some(10), upper: Option.none(), bounds: "[)" },
+            gaps: Option.none(),
+          },
+          { id: 3, band: "empty", gaps: Option.some([]) },
         ]);
         // The range operators take the custom type's elements and ranges.
         const hit = yield* db
@@ -141,8 +156,8 @@ export const postgresComposites = (h: Harness) => {
           .where(Postgres.rangeOverlaps(readings.band, Range.make(2, 20)))
           .orderBy(asc(readings.id));
         expect(overlapping).toEqual([
-          { id: 1, lower: 1.5 },
-          { id: 2, lower: 10 },
+          { id: 1, lower: Option.some(1.5) },
+          { id: 2, lower: Option.some(10) },
         ]);
       }),
     );

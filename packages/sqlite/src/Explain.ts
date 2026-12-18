@@ -16,6 +16,8 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import type * as Statement from "effect/sql/Statement";
+import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
+import * as P from "effect/Predicate";
 
 /** A statement `queryPlan` accepts. */
 export type Explainable<E = never> =
@@ -31,9 +33,9 @@ export interface Step {
   /** The detail's first word(s): `SCAN`, `SEARCH`, `USE TEMP B-TREE`, `CO-ROUTINE`... */
   readonly operation: string;
   /** The table (or alias) a `SCAN` or `SEARCH` reads. */
-  readonly table?: string | undefined;
+  readonly table?: string;
   /** The index a step uses (`USING [COVERING] INDEX name`). */
-  readonly index?: string | undefined;
+  readonly index?: string;
   /** Whether the step looks rows up by primary key or rowid. */
   readonly primaryKey: boolean;
   readonly children: ReadonlyArray<Step>;
@@ -58,12 +60,19 @@ interface Row {
   readonly detail: string;
 }
 
+/** A row as the driver gives it: integers are `bigint` on a safe-integer connection. */
+interface DriverRow {
+  readonly id: number | bigint;
+  readonly parent: number | bigint;
+  readonly detail: string;
+}
+
 const parseStep = (row: Row, children: ReadonlyArray<Step>): Step => {
   const detail = row.detail;
   const access = /^(SCAN|SEARCH)\s+(?:TABLE\s+)?(\S+)/.exec(detail);
   const index = /USING (?:COVERING )?INDEX (\S+)/.exec(detail);
   const operation = access?.[1] ?? /^([A-Z][A-Z-]*(?: [A-Z][A-Z-]*)*)/.exec(detail)?.[1] ?? detail;
-  return {
+  return definedKeys({
     id: row.id,
     detail,
     operation,
@@ -71,7 +80,7 @@ const parseStep = (row: Row, children: ReadonlyArray<Step>): Step => {
     index: index?.[1],
     primaryKey: /USING (?:INTEGER )?PRIMARY KEY/.test(detail),
     children,
-  };
+  });
 };
 
 /** A plan from `EXPLAIN QUERY PLAN`'s rows (`id`, `parent`, `detail`). */
@@ -90,7 +99,7 @@ export const fromRows = (rows: ReadonlyArray<Row>): QueryPlan => {
     steps,
     all,
     indexes,
-    uses: (index) => indexes.includes(typeof index === "string" ? index : index.name),
+    uses: (index) => indexes.includes(P.isString(index) ? index : index.name),
     fullScans: all.flatMap((s) =>
       s.operation === "SCAN" && s.index === undefined && s.table !== undefined ? [s.table] : [],
     ),
@@ -103,14 +112,16 @@ export const queryPlan = <E = never>(
 ): Effect.Effect<QueryPlan, SqlError | E, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const fragment: Statement.Fragment | string =
-      typeof query === "string" ? query : "toFragment" in query ? yield* query.toFragment() : query;
+    const fragment: Statement.Fragment | string = P.isString(query)
+      ? query
+      : "toFragment" in query
+        ? yield* query.toFragment()
+        : query;
     const head = "EXPLAIN QUERY PLAN ";
-    const rows =
-      typeof fragment === "string"
-        ? yield* sql.unsafe<Row>(head + fragment).withoutTransform
-        : yield* sql<Row>`${sql.literal(head)}${fragment}`.withoutTransform;
+    const rows = P.isString(fragment)
+      ? yield* sql.unsafe<DriverRow>(head + fragment).withoutTransform
+      : yield* sql<DriverRow>`${sql.literal(head)}${fragment}`.withoutTransform;
     return fromRows(
-      rows.map((r) => ({ id: Number(r.id), parent: Number(r.parent), detail: String(r.detail) })),
+      rows.map((r) => ({ id: Number(r.id), parent: Number(r.parent), detail: r.detail })),
     );
   });

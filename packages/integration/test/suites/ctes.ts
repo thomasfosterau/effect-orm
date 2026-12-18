@@ -6,7 +6,7 @@ import { describe, expect, expectTypeOf } from "vite-plus/test";
 import { asc, count, eq, gt, inArray, lt, Query, sql, upper } from "@thomasfosterau/effect-orm";
 import * as Pg from "@thomasfosterau/effect-orm-pg";
 import { SqlInt } from "@thomasfosterau/effect-orm/Expr";
-import type { Harness } from "../harness.ts";
+import { type Harness, plain } from "../harness.ts";
 import { fixture } from "../schema.ts";
 
 export const ctes = (h: Harness) => {
@@ -166,7 +166,7 @@ export const ctes = (h: Harness) => {
       }),
     );
 
-    if (h.dialect.name === "postgres") {
+    describe.runIf(h.dialect.name === "postgres")("on Postgres", () => {
       seeded("a recursive CTE with SEARCH and CYCLE (Postgres)", (db, s) =>
         Effect.gen(function* () {
           const users = Pg.Table.of(s.users);
@@ -227,9 +227,9 @@ export const ctes = (h: Harness) => {
             Query.recursive(
               "bad",
               db.select({ n: users.id }).from(users),
+              // @ts-expect-error the cycle column is not one of its fields: Query.recursive checks at run time too.
               (self) => db.select({ n: self.n }).from(self),
-              // Not one of its fields: a type error too (see cte-types.test.ts).
-              { cycle: { by: ["m"], set: "c", using: "p" } } as never,
+              { cycle: { by: ["m"], set: "c", using: "p" } },
             ),
           ).toThrow("m is not one of its fields");
         }),
@@ -259,7 +259,7 @@ export const ctes = (h: Harness) => {
             .select({ text: samples.text, int: samples.int })
             .from(samples)
             .orderBy(asc(samples.text));
-          expect(archived).toEqual([
+          expect(plain(archived)).toEqual([
             { text: "Drizzle", int: 10 },
             { text: "Prisma", int: 50 },
           ]);
@@ -285,6 +285,6 @@ export const ctes = (h: Harness) => {
           expect(after.map((r) => r.name)).toEqual(["ADA", "BOB", "Cy", "Dee"]);
         }),
       );
-    }
+    });
   });
 };

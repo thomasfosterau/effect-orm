@@ -30,6 +30,10 @@ import type * as Database from "./Database.ts";
 import { type Dialect, quoteQualified } from "./Dialect.ts";
 import * as Snapshot from "./Snapshot.ts";
 import type { IndexDefinition } from "./TableIndex.ts";
+import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
+import * as R from "effect/Record";
+import * as Match from "effect/Match";
 
 // ---------------------------------------------------------------------------
 // Renderers
@@ -49,6 +53,26 @@ export interface KindRenderer {
     after: ObjectSnapshot,
   ) => ReadonlyArray<string> | undefined;
 }
+
+/** A renderer for a kind whose snapshots all hold a `D` definition. */
+export interface TypedKindRenderer<D> {
+  readonly create: (object: ObjectSnapshot & { readonly definition: D }) => ReadonlyArray<string>;
+  readonly drop: (object: ObjectSnapshot & { readonly definition: D }) => ReadonlyArray<string>;
+  readonly replace?: (
+    before: ObjectSnapshot & { readonly definition: D },
+    after: ObjectSnapshot & { readonly definition: D },
+  ) => ReadonlyArray<string> | undefined;
+}
+
+/**
+ * A kind's renderer, typed by the definition its objects' `snapshot` writes.
+ * The engine only hands a renderer snapshots of its own kind, stored by that
+ * kind's `snapshot`.
+ */
+export const kind = <D>(renderer: TypedKindRenderer<D>): KindRenderer =>
+  // SAFETY: snapshots reach a renderer only through their own `kind`, and every
+  // snapshot of a kind was written by that kind's `snapshot`, which returns a `D`.
+  renderer as KindRenderer;
 
 export interface TableRenderer {
   readonly create: (table: Snapshot.TableSnapshot) => ReadonlyArray<string>;
@@ -107,8 +131,8 @@ export const defaultKinds = (dialect: Dialect): Record<string, KindRenderer> => 
       create: (o) => {
         const d = o.definition as IndexDefinition;
         const params = d.with
-          ? ` WITH (${Object.entries(d.with)
-              .map(([k, v]) => `${k} = ${typeof v === "string" ? dialect.literal(v) : String(v)}`)
+          ? ` WITH (${R.toEntries(d.with)
+              .map(([k, v]) => `${k} = ${P.isString(v) ? dialect.literal(v) : String(v)}`)
               .join(", ")})`
           : "";
         // An index lives in its table's namespace: the name is not qualified here.
@@ -171,7 +195,7 @@ export const render = (
   changes: ReadonlyArray<Snapshot.Change>,
 ): { readonly statements: ReadonlyArray<string>; readonly recreated: ReadonlyArray<string> } => {
   const kinds = { ...defaultKinds(renderer.dialect), ...renderer.kinds };
-  const kind = (o: ObjectSnapshot): KindRenderer => {
+  const renderKind = (o: ObjectSnapshot): KindRenderer => {
     const k = kinds[o.kind];
     if (!k) return unsupported(`${renderer.dialect.name} has no ${o.kind} objects (${o.name})`);
     return k;
@@ -179,14 +203,14 @@ export const render = (
   const commentOn = (o: ObjectSnapshot, text: string | undefined) =>
     renderer.comment?.(o, text) ?? [];
   const create = (o: ObjectSnapshot) => [
-    ...(Snapshot.isTable(o) ? renderer.table.create(o) : kind(o).create(o)),
+    ...(Snapshot.isTable(o) ? renderer.table.create(o) : renderKind(o).create(o)),
     ...(o.comment !== undefined ? commentOn(o, o.comment) : []),
   ];
   const commentChange = (before: ObjectSnapshot, after: ObjectSnapshot) =>
     before.comment === after.comment ? [] : commentOn(after, after.comment);
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
   const drop = (o: ObjectSnapshot) =>
-    Snapshot.isTable(o) ? renderer.table.drop(o) : kind(o).drop(o);
+    Snapshot.isTable(o) ? renderer.table.drop(o) : renderKind(o).drop(o);
 
   const key = Snapshot.keyOf;
   const dependents = new Map<string, Array<ObjectSnapshot>>();
@@ -195,7 +219,7 @@ export const render = (
   }
   const oldByKey = new Map(from.objects.map((o) => [key(o), o]));
   const changed = new Set(
-    changes.map((c) => key(c._tag === "Create" || c._tag === "Drop" ? c.object : c.after)),
+    changes.map((c) => key(P.isTagged(c, "Create") || P.isTagged(c, "Drop") ? c.object : c.after)),
   );
 
   const dropFirst = new Set<string>(); // keys of old objects to drop in phase 1
@@ -223,37 +247,34 @@ export const render = (
   };
 
   for (const c of changes) {
-    switch (c._tag) {
-      case "Create":
-        break;
-      case "Drop":
-        dropFirst.add(key(c.object));
-        break;
-      case "Replace": {
+    Match.valueTags(c, {
+      Create: () => {},
+      Drop: (ch) => {
+        dropFirst.add(key(ch.object));
+      },
+      Replace: (ch) => {
         if (
-          same(c.before.definition, c.after.definition) &&
-          same(c.before.dependsOn, c.after.dependsOn)
+          same(ch.before.definition, ch.after.definition) &&
+          same(ch.before.dependsOn, ch.after.dependsOn)
         ) {
           // Only the comment changed.
-          inPlace.set(key(c.after), commentChange(c.before, c.after));
-          break;
+          inPlace.set(key(ch.after), commentChange(ch.before, ch.after));
+          return;
         }
-        const replaced = kind(c.after).replace?.(c.before, c.after);
-        const statements = replaced && [...replaced, ...commentChange(c.before, c.after)];
-        if (statements) inPlace.set(key(c.after), statements);
+        const replaced = renderKind(ch.after).replace?.(ch.before, ch.after);
+        const statements = replaced && [...replaced, ...commentChange(ch.before, ch.after)];
+        if (statements) inPlace.set(key(ch.after), statements);
         else {
-          dropFirst.add(key(c.before));
-          invalidate(key(c.after));
+          dropFirst.add(key(ch.before));
+          invalidate(key(ch.after));
         }
-        break;
-      }
-      case "AlterTable": {
-        const r = renderer.table.alter(c.before, c.after, c.columns, c.constraints);
-        alters.set(key(c.after), [...r.statements, ...commentChange(c.before, c.after)]);
-        invalidate(key(c.after), r.invalidates);
-        break;
-      }
-    }
+      },
+      AlterTable: (ch) => {
+        const r = renderer.table.alter(ch.before, ch.after, ch.columns, ch.constraints);
+        alters.set(key(ch.after), [...r.statements, ...commentChange(ch.before, ch.after)]);
+        invalidate(key(ch.after), r.invalidates);
+      },
+    });
   }
   // A changed object that also has to be recreated is simply dropped and created.
   for (const k of recreate) if (changed.has(k)) recreate.delete(k);
@@ -262,9 +283,8 @@ export const render = (
   }
 
   const statements: Array<string> = [];
-  for (const o of [...from.objects].reverse())
-    if (dropFirst.has(key(o))) statements.push(...drop(o));
-  const created = new Set(changes.flatMap((c) => (c._tag === "Create" ? [key(c.object)] : [])));
+  for (const o of Arr.reverse(from.objects)) if (dropFirst.has(key(o))) statements.push(...drop(o));
+  const created = new Set(changes.flatMap((c) => (P.isTagged(c, "Create") ? [key(c.object)] : [])));
   for (const o of to.objects) {
     const k = key(o);
     if (created.has(k) || (dropFirst.has(k) && !alters.has(k))) statements.push(...create(o));
@@ -448,10 +468,10 @@ export const make = (options: MigratorOptions): Migrator => {
         `SELECT ${q("snapshot")} FROM ${q(stateTable)} WHERE ${q("database")} = ${d.placeholder(0)} ORDER BY ${q("id")} DESC LIMIT 1`,
         [database],
       ).withoutTransform;
-      if (rows.length === 0) return Snapshot.empty;
-      return yield* Schema.decodeUnknownEffect(Snapshot.SnapshotFromJson)(rows[0]!.snapshot).pipe(
-        Effect.mapError((cause) => new StateError({ database, cause })),
-      );
+      if (Arr.isReadonlyArrayEmpty(rows)) return Snapshot.empty;
+      return yield* Schema.decodeUnknownEffect(Snapshot.SnapshotFromJson)(
+        Arr.getUnsafe(rows, 0).snapshot,
+      ).pipe(Effect.mapError((cause) => new StateError({ database, cause })));
     });
 
   const ensureStepsTable = (sql: SqlClient.SqlClient) =>
@@ -506,10 +526,10 @@ export const make = (options: MigratorOptions): Migrator => {
         }
         return recorded;
       }
-      if (from.objects.length === 0) return 0;
+      if (Arr.isReadonlyArrayEmpty(from.objects)) return 0;
       // Migrated before it had a chain: find the version it is at.
       for (let i = steps; i >= 0; i--) {
-        if (Snapshot.diff(from, versions[i]!).length === 0) return i;
+        if (Arr.isReadonlyArrayEmpty(Snapshot.diff(from, Arr.getUnsafe(versions, i)))) return i;
       }
       return yield* new ChainStateError({
         database: database.name,
@@ -525,19 +545,19 @@ export const make = (options: MigratorOptions): Migrator => {
       const to = Snapshot.fromDatabase(database, d);
       const chain = database.steps;
       let at = 0;
-      if (chain.length > 0) {
+      if (Arr.isReadonlyArrayNonEmpty(chain)) {
         yield* ensureStepsTable(sql);
         const versions = [...chain.map((s) => Snapshot.fromDatabase(s.before, d)), to];
         at = yield* position(sql, database, from, versions);
         if (at < chain.length) {
-          const catchUp = yield* renderEffect(from, versions[at]!);
+          const catchUp = yield* renderEffect(from, Arr.getUnsafe(versions, at));
           const changes = [...catchUp.changes];
           const recreated = [...catchUp.recreated];
           const statements = [...catchUp.statements];
           const steps: Array<PlanStep> = [];
           for (let i = at; i < chain.length; i++) {
-            const middle = Snapshot.expand(versions[i]!, versions[i + 1]!);
-            const expand = yield* renderEffect(versions[i]!, middle);
+            const middle = Snapshot.expand(Arr.getUnsafe(versions, i), versions[i + 1]!);
+            const expand = yield* renderEffect(Arr.getUnsafe(versions, i), middle);
             const contract = yield* renderEffect(middle, versions[i + 1]!);
             changes.push(...expand.changes, ...contract.changes);
             recreated.push(...expand.recreated, ...contract.recreated);
@@ -587,7 +607,7 @@ export const make = (options: MigratorOptions): Migrator => {
             }
           } else if (options.begin) yield* options.begin(sql);
           const p = yield* makePlan(sql, database);
-          if (p.changes.length === 0 && p.steps.length === 0) return p;
+          if (Arr.isReadonlyArrayEmpty(p.changes) && Arr.isReadonlyArrayEmpty(p.steps)) return p;
           if (p.destructive && !applyOptions?.allowDestructive) {
             return yield* new DestructiveMigrationError({
               database: database.name,
@@ -638,9 +658,9 @@ export const make = (options: MigratorOptions): Migrator => {
           yield* ensureStateTable(sql);
           const snapshot = Snapshot.fromDatabase(database, d);
           const from = yield* currentSnapshot(sql, database.name);
-          if (from.objects.length > 0) {
+          if (Arr.isReadonlyArrayNonEmpty(from.objects)) {
             const changes = Snapshot.diff(from, snapshot);
-            if (changes.length > 0) {
+            if (Arr.isReadonlyArrayNonEmpty(changes)) {
               return yield* new BaselineError({ database: database.name, changes });
             }
             return { recorded: false, snapshot };
@@ -649,7 +669,7 @@ export const make = (options: MigratorOptions): Migrator => {
             `INSERT INTO ${q(stateTable)} (${q("database")}, ${q("snapshot")}, ${q("statements")}, ${q("applied_at")}) VALUES (${[0, 1, 2, 3].map(d.placeholder).join(", ")})`,
             [database.name, JSON.stringify(snapshot), "[]", yield* Clock.currentTimeMillis],
           );
-          if (database.steps.length > 0) {
+          if (Arr.isReadonlyArrayNonEmpty(database.steps)) {
             yield* ensureStepsTable(sql);
             yield* recordStep(sql, database.name, database.steps.length);
           }
@@ -665,7 +685,7 @@ export const make = (options: MigratorOptions): Migrator => {
       const sql = yield* SqlClient.SqlClient;
       yield* ensureStateTable(sql);
       const rows = yield* sql.unsafe<{
-        id: number;
+        id: number | bigint | string;
         statements: string;
         applied_at: number | string;
       }>(

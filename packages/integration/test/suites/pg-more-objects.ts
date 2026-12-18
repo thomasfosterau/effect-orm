@@ -3,6 +3,7 @@
  * triggers. Publications and event triggers are named database-wide, so
  * their names are random and they are dropped at the end.
  */
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";
 import { Database, gt, Table } from "@thomasfosterau/effect-orm";
@@ -32,11 +33,12 @@ export const postgresMoreObjects = (h: Harness) => {
   describe("more postgres objects", () => {
     test(h, "CREATE STATISTICS, with its target changed in place", () =>
       Effect.gen(function* () {
+        const columns = [addresses.city, addresses.zip];
+        const kinds = ["ndistinct", "dependencies"] as const;
         const stats = (target?: number) =>
-          Statistics.make("addresses_city_zip", addresses, [addresses.city, addresses.zip], {
-            kinds: ["ndistinct", "dependencies"],
-            target,
-          });
+          target === undefined
+            ? Statistics.make("addresses_city_zip", addresses, columns, { kinds })
+            : Statistics.make("addresses_city_zip", addresses, columns, { kinds, target });
         const plan = yield* h.migrator.plan(
           Database.make("pgstats", { addresses, stats: stats() }),
         );
@@ -51,7 +53,7 @@ export const postgresMoreObjects = (h: Harness) => {
         expect(plan2.statements).toEqual([
           `ALTER STATISTICS "addresses_city_zip" SET STATISTICS 500`,
         ]);
-        const [row] = yield* rawQuery<{ target: number | null }>(
+        const [row] = yield* rawQuery<{ target: Option.Option<number> }>(
           `SELECT stxstattarget AS target FROM pg_statistic_ext WHERE stxname = 'addresses_city_zip'`,
         );
         expect(Number(row?.target)).toBe(500);
@@ -63,30 +65,30 @@ export const postgresMoreObjects = (h: Harness) => {
         const name = `pub_${suffix()}`;
         const filtered = (yield* serverVersion) >= 150000;
         const pub = (v: 1 | 2) =>
-          Publication.make(name, {
-            tables:
-              v === 1
-                ? [addresses]
-                : [
-                    filtered
-                      ? Publication.table(addresses, {
-                          columns: [addresses.id, addresses.total],
-                          where: (t) => gt(t.total, 0),
-                        })
-                      : addresses,
-                  ],
-            ...(v === 2 ? { publish: ["insert", "update"] as const } : {}),
-          });
+          v === 1
+            ? Publication.make(name, { tables: [addresses] })
+            : Publication.make(name, {
+                tables: [
+                  filtered
+                    ? Publication.table(addresses, {
+                        columns: [addresses.id, addresses.total],
+                        where: (t) => gt(t.total, 0),
+                      })
+                    : addresses,
+                ],
+                publish: ["insert", "update"],
+              });
         yield* setup(h, Database.make("pgpubs", { addresses, pub: pub(1) }));
         const plan = yield* h.migrator.apply(Database.make("pgpubs", { addresses, pub: pub(2) }));
         expect(plan.statements).toContain(
           `ALTER PUBLICATION "${name}" SET (publish = 'insert, update', publish_via_partition_root = false)`,
         );
-        if (filtered) {
-          expect(plan.statements).toContain(
+        // Column lists and row filters need Postgres 15.
+        expect(
+          plan.statements.includes(
             `ALTER PUBLICATION "${name}" SET TABLE "addresses" ("id", "total") WHERE ("addresses"."total" > 0)`,
-          );
-        }
+          ),
+        ).toBe(filtered);
         const [row] = yield* rawQuery<{ ins: boolean; del: boolean }>(
           `SELECT pubinsert AS ins, pubdelete AS del FROM pg_publication WHERE pubname = '${name}'`,
         );

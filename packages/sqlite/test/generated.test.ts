@@ -1,15 +1,16 @@
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
-import { describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { describe, expect } from "vite-plus/test";
 import { Client, Database, Table } from "@thomasfosterau/effect-orm";
 import { Column, Migrator } from "../src/index.ts";
 import { layer } from "../src/Client.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(layer({ filename: ":memory:" }))));
+  effect.pipe(Effect.provide(layer({ filename: ":memory:" })));
 
 describe("Generated columns (SQLite)", () => {
-  it("creates stored and virtual columns, and rebuilds a table to add one", () =>
+  it.effect("creates stored and virtual columns, and rebuilds a table to add one", () =>
     run(
       Effect.gen(function* () {
         const items1 = Table.make("items", {
@@ -44,5 +45,6 @@ describe("Generated columns (SQLite)", () => {
           { id: 2, price: 5, qty: 2, total: 10, label: "#2" },
         ]);
       }),
-    ));
+    ),
+  );
 });

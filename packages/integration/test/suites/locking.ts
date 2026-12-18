@@ -4,6 +4,7 @@
  * two transactions can hold connections at once.
  */
 import * as Deferred from "effect/Deferred";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -12,6 +13,8 @@ import { Dialect, eq, gt } from "@thomasfosterau/effect-orm";
 import * as Pg from "@thomasfosterau/effect-orm-pg";
 import { failure, type Harness } from "../harness.ts";
 import { fixture } from "../schema.ts";
+
+const tail = (sql: string) => sql.slice(sql.indexOf(" LIMIT"));
 
 export const locking = (h: Harness) => {
   const { seeded, test } = fixture(h);
@@ -24,7 +27,6 @@ export const locking = (h: Harness) => {
           .from(Pg.Table.of(s.posts))
           .where(gt(s.posts.id, 1))
           .limit(2);
-        const tail = (sql: string) => sql.slice(sql.indexOf(" LIMIT"));
         const pg = Dialect.postgres;
         expect(tail(q.for("update").toSQL(pg).sql)).toBe(" LIMIT $2 FOR UPDATE");
         expect(tail(q.for("no key update", { noWait: true }).toSQL(pg).sql)).toBe(
@@ -52,16 +54,16 @@ export const locking = (h: Harness) => {
             .where(eq(s.posts.id, 1))
             .for("update"),
         );
-        if (h.dialect.name === "sqlite") {
-          const exit = yield* Effect.exit(read);
-          expect(Exit.isFailure(exit) && Exit.hasDies(exit)).toBe(true);
-        } else {
-          expect(yield* read).toEqual([{ title: "Effect" }]);
-        }
+        // SQLite has no row locks, so the query dies before it runs.
+        const outcome = Exit.match(yield* Effect.exit(read), {
+          onSuccess: (rows): ReadonlyArray<unknown> | string => rows,
+          onFailure: (cause) => (Cause.hasDies(cause) ? "died" : "failed"),
+        });
+        expect(outcome).toEqual(h.dialect.name === "sqlite" ? "died" : [{ title: "Effect" }]);
       }),
     );
 
-    if (h.name === "postgres") {
+    describe.runIf(h.name === "postgres")("on Postgres", () => {
       seeded("skipLocked skips rows another transaction holds; noWait fails on them", (db, s) =>
         Effect.gen(function* () {
           const held = yield* Deferred.make<void>();
@@ -105,6 +107,6 @@ export const locking = (h: Harness) => {
           yield* Fiber.join(holder);
         }),
       );
-    }
+    });
   });
 };

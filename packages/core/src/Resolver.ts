@@ -34,7 +34,7 @@ import * as Schema from "effect/Schema";
 import * as SqlResolver from "effect/sql/SqlResolver";
 import { type QueryError, ReadFromPrimary, RequestWrites } from "./Connection.ts";
 import type * as Database from "./Database.ts";
-import { type Expr, inArray, type OrderTerm, type Predicate } from "./Expr.ts";
+import { type Expr, inArray, type NonNull, type OrderTerm, type Predicate } from "./Expr.ts";
 import { keyPredicates } from "./internal/keys.ts";
 import type { SelectBuilder } from "./Query.ts";
 import * as Table from "./Table.ts";
@@ -42,6 +42,10 @@ import * as Table from "./Table.ts";
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
+
+/** A key column's value, unwrapped from the `Option` a nullable column reads as. */
+const keyOf = (value: unknown): unknown =>
+  Option.isOption(value) ? Option.getOrUndefined(value) : value;
 
 /** Anything with Drizzle-style `select()`: a `Client`, or one of its `databases`. */
 export interface Queryable<Dbs extends Database.AnyDatabase> {
@@ -76,7 +80,7 @@ export interface Options {
    * other keys are listed in `IN (...)` chunks that stay within D1's 100
    * bound parameters.
    */
-  readonly batchSize?: number | undefined;
+  readonly batchSize?: number;
 }
 
 /** A batched lookup of one row by a unique key. */
@@ -124,8 +128,8 @@ const byReadTarget = <A extends Request.Any>(
 ): RequestResolver.RequestResolver<A> =>
   RequestResolver.grouped(resolver, (entry) => [
     resolver.batchKey(entry),
-    Context.get(entry.context as Context.Context<never>, ReadFromPrimary as any) as boolean,
-    Context.get(entry.context as Context.Context<never>, RequestWrites as any) as unknown,
+    Context.get(entry.context, ReadFromPrimary),
+    Context.get(entry.context, RequestWrites),
   ]);
 
 const limit = <A extends Request.Any>(
@@ -201,14 +205,14 @@ export const findBy = <
   table: T & Target<T, Dbs>,
   column: C,
   options?: Options,
-): FindBy<NonNullable<Table.ColumnType<C>>, Table.Select<T>> => {
+): FindBy<NonNull<Table.ColumnType<C>>, Table.Select<T>> => {
   const col = columnOf(table, column);
   const query = selectWhereIn(db, table, col, []);
   const resolver = limit(
     SqlResolver.findById({
       Id: passthrough<unknown>(),
       Result: passthrough<Record<string, unknown>>(),
-      ResultId: (row) => row[col.key],
+      ResultId: (row) => keyOf(row[col.key]),
       execute: query,
     }),
     options,
@@ -271,7 +275,7 @@ export const grouped = <
   table: T & Target<T, Dbs>,
   column: C,
   options?: GroupedOptions<T>,
-): Grouped<NonNullable<Table.ColumnType<C>>, Table.Select<T>> => {
+): Grouped<NonNull<Table.ColumnType<C>>, Table.Select<T>> => {
   const col = columnOf(table, column);
   const query = selectWhereIn(db, table, col, options?.orderBy ?? []);
   const resolver = limit(
@@ -279,7 +283,7 @@ export const grouped = <
       Request: passthrough<unknown>(),
       RequestGroupKey: (key) => key,
       Result: passthrough<Record<string, unknown>>(),
-      ResultGroupKey: (row) => row[col.key],
+      ResultGroupKey: (row) => keyOf(row[col.key]),
       execute: query,
     }),
     options,

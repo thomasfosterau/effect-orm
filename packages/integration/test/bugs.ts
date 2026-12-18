@@ -14,6 +14,8 @@ export const bugs = {
 
 export type BugId = keyof typeof bugs;
 
+const lists: Readonly<Record<string, ReadonlyArray<string>>> = bugs;
+
 /** The known bugs among `ids` that affect `h`. */
 export const affecting = (h: Harness, ids: ReadonlyArray<BugId> = []): ReadonlyArray<BugId> =>
-  ids.filter((id) => (bugs[id] as ReadonlyArray<string>).includes(h.name));
+  ids.filter((id) => lists[id]?.includes(h.name) ?? false);

@@ -7,7 +7,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { assert, describe, expect } from "vite-plus/test";
 import { Client, Database, eq, inArray, like, min, sql, Table } from "@thomasfosterau/effect-orm";
 import { Catalog, Column, Function, Migrator, Trigger, Type } from "@thomasfosterau/effect-orm-pg";
 import type { BugId } from "../bugs.ts";
@@ -19,7 +20,9 @@ import {
   run,
   test as registerTest,
   TIMEOUT,
+  plain,
 } from "../harness.ts";
+import * as Arr from "effect/Array";
 
 export const postgresOnly = (h: Harness) => {
   const status = Type.enum("ticket_status", ["open", "in_progress", "closed"]);
@@ -93,12 +96,12 @@ END`,
             { code: "A-2", reporter: "b@x.io" },
           ])
           .returning({ id: tickets.id });
-        expect(rows[0]!.id).toMatch(/^[0-9a-f-]{36}$/);
-        expect(rows[0]!.id).not.toBe(rows[1]!.id);
+        expect(Arr.getUnsafe(rows, 0).id).toMatch(/^[0-9a-f-]{36}$/);
+        expect(Arr.getUnsafe(rows, 0).id).not.toBe(Arr.getUnsafe(rows, 1).id);
         const found = yield* db
           .select({ code: tickets.code })
           .from(tickets)
-          .where(eq(tickets.id, rows[1]!.id))
+          .where(eq(tickets.id, Arr.getUnsafe(rows, 1).id))
           .one();
         expect(found.code).toBe("A-2");
       }));
@@ -146,14 +149,16 @@ END`,
           .insert(tickets)
           .values({ code: "T-1", reporter: "a@x.io" })
           .returning();
-        expect(t!.updatedAt).toBeNull();
+        assert.isDefined(t);
+        expect(plain(t.updatedAt)).toBeNull();
         const [u] = yield* db
           .update(tickets)
           .set({ status: "in_progress" })
           .where(eq(tickets.code, "T-1"))
           .returning({ updatedAt: tickets.updatedAt });
-        expect(u!.updatedAt).not.toBeNull();
-        expect(DateTime.isDateTime(u!.updatedAt)).toBe(true);
+        assert.isDefined(u);
+        expect(plain(u.updatedAt)).not.toBeNull();
+        expect(DateTime.isDateTime(plain(u.updatedAt))).toBe(true);
       }));
 
     registerTest(h, "a trigger's function is created even when only the trigger is declared", () =>
@@ -235,7 +240,7 @@ END`,
           .where(eq(scores.points, big));
         expect(rows).toEqual([{ points: big }]);
         const [lowest] = yield* db.select({ m: min(scores.points) }).from(scores);
-        expect(lowest).toEqual({ m: -big });
+        expect(plain(lowest)).toEqual({ m: -big });
       }));
 
     test("LIKE is case-sensitive on Postgres", (db) =>
@@ -251,13 +256,13 @@ END`,
         // One transaction, so the setting applies to the connection the queries use.
         const row = yield* db.transaction(
           Effect.gen(function* () {
-            const sql = yield* SqlClient.SqlClient;
-            yield* sql.unsafe(`SET LOCAL TIME ZONE 'Australia/Sydney'`);
+            const client = yield* SqlClient.SqlClient;
+            yield* client.unsafe(`SET LOCAL TIME ZONE 'Australia/Sydney'`);
             yield* db.insert(tickets).values({ code: "Z-1", reporter: "a@x.io", createdAt: at });
-            const zone = yield* sql.unsafe<{ tz: string }>(
+            const zone = yield* client.unsafe<{ tz: string }>(
               `SELECT current_setting('TimeZone') AS tz`,
             );
-            expect(zone[0]!.tz).toBe("Australia/Sydney");
+            expect(Arr.getUnsafe(zone, 0).tz).toBe("Australia/Sydney");
             return yield* db.select({ at: tickets.createdAt }).from(tickets).one();
           }),
         );
@@ -265,9 +270,9 @@ END`,
       }));
   });
 
-  if (h.name === "postgres") {
+  describe.runIf(h.name === "postgres")("on Postgres", () => {
     describe("postgres server", () => {
-      it(
+      it.live(
         "concurrent migrators serialise on the advisory lock: one applies, the other has nothing to do",
         () =>
           run(
@@ -276,7 +281,7 @@ END`,
               const plans = yield* Effect.all([Migrator.apply(app), Migrator.apply(app)], {
                 concurrency: 2,
               });
-              const applied = plans.filter((p) => p.statements.length > 0);
+              const applied = plans.filter((p) => Arr.isReadonlyArrayNonEmpty(p.statements));
               expect(applied).toHaveLength(1);
               expect(yield* Migrator.history(app)).toHaveLength(1);
             }),
@@ -284,5 +289,5 @@ END`,
         TIMEOUT,
       );
     });
-  }
+  });
 };

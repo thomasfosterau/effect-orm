@@ -1,4 +1,4 @@
-import { Cause, Effect, Exit } from "effect";
+import { Cause, Effect, Exit, Option } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 import { Explain } from "../src/index.ts";
 
@@ -22,7 +22,7 @@ describe("Explain.fromJson", () => {
       const exit = run(json);
       expect(Exit.isSuccess(exit)).toBe(true);
       const plan = Exit.isSuccess(exit) ? exit.value : undefined;
-      expect(plan?.root.plans[0]?.indexName).toBe("posts_author_idx");
+      expect(plan?.root.plans[0]?.indexName).toEqual(Option.some("posts_author_idx"));
       expect(plan?.indexes).toEqual(["posts_author_idx"]);
     }
   });

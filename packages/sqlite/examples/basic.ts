@@ -1,6 +1,8 @@
+import * as Arr from "effect/Array";
 /**
  * pnpm --filter @thomasfosterau/effect-orm-sqlite example   (or: vpx packages/sqlite/examples/basic.ts)
  */
+import { NodeRuntime } from "@effect/platform-node";
 import * as Console from "effect/Console";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -66,18 +68,20 @@ class Db extends Context.Service<Db, Client.Client<typeof app>>()("example/Db") 
 const program = Effect.gen(function* () {
   const db = yield* Db;
 
-  const [ada, bob] = yield* db
+  const inserted = yield* db
     .insert(users)
     .values([
       { name: "Ada", email: "ada@example.com", isAdmin: true },
       { name: "Bob", email: "bob@example.com" },
     ])
     .returning();
+  const ada = Arr.getUnsafe(inserted, 0);
+  const bob = Arr.getUnsafe(inserted, 1);
 
   yield* db.insert(posts).values([
-    { authorId: ada!.id, title: "Notes on the Analytical Engine", tags: ["math"], views: 120 },
-    { authorId: ada!.id, title: "On Bernoulli numbers", views: 30 },
-    { authorId: bob!.id, title: "Hello", views: 3 },
+    { authorId: ada.id, title: "Notes on the Analytical Engine", tags: ["math"], views: 120 },
+    { authorId: ada.id, title: "On Bernoulli numbers", views: 30 },
+    { authorId: bob.id, title: "Hello", views: 3 },
   ]);
 
   const popular = yield* db.select().from(popularPosts).orderBy(desc(popularPosts.views));
@@ -93,13 +97,15 @@ const program = Effect.gen(function* () {
   yield* db
     .update(posts)
     .set({ views: sql`${posts.views} + 1`.as(Schema.Int) })
-    .where(eq(posts.authorId, bob!.id));
+    .where(eq(posts.authorId, bob.id));
 
   // Typed constraint errors from effect/sql.
   yield* db
     .insert(users)
     .values({ name: "Ada again", email: "ada@example.com" })
-    .pipe(Effect.catchTag("SqlError", (e) => Console.log("insert failed:", e.reason._tag)));
+    .pipe(
+      Effect.catchTag("UniqueViolation", (e) => Console.log("insert failed:", e._tag, e.columns)),
+    );
 });
 
 const main = Effect.gen(function* () {
@@ -108,7 +114,4 @@ const main = Effect.gen(function* () {
   yield* program.pipe(Effect.provide(Db.layer));
 });
 
-Effect.runPromise(main.pipe(Effect.provide(layer({ filename: ":memory:" })))).catch((e) => {
-  console.error(e);
-  process.exitCode = 1;
-});
+NodeRuntime.runMain(main.pipe(Effect.provide(layer({ filename: ":memory:" }))));

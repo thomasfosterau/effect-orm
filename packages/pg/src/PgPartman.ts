@@ -32,12 +32,12 @@ import {
   Migration,
   type Requirement,
   SchemaObject,
-  type Snapshot,
   Table,
 } from "@thomasfosterau/effect-orm";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
 import * as Extension from "./Extension.ts";
 import { partitioning } from "./Table.ts";
+import { numericLiteral } from "@thomasfosterau/effect-orm/internal/numeric";
 
 const pg = Dialect.postgres;
 const lit = (v: string) => pg.literal(v);
@@ -167,7 +167,7 @@ const parentName = (d: ParentDefinition) => nameSql(d.namespace, d.table);
 /** The `part_config` settings a definition gives, all of them, for an UPDATE. */
 const configSet = (d: ParentDefinition): string =>
   [
-    `premake = ${Number(d.premake ?? 4)}`,
+    `premake = ${numericLiteral(d.premake ?? 4)}`,
     `automatic_maintenance = ${lit(d.automaticMaintenance ?? "on")}`,
     `retention = ${d.retention === undefined ? "NULL" : lit(d.retention)}`,
     `retention_keep_table = ${d.retentionKeepTable ? "true" : "false"}`,
@@ -182,7 +182,7 @@ const createParent = (d: ParentDefinition): Array<string> => {
     `p_parent_table => ${parentName(d)}`,
     `p_control => ${lit(d.control)}`,
     `p_interval => ${lit(d.interval)}`,
-    ...(d.premake !== undefined ? [`p_premake => ${Number(d.premake)}`] : []),
+    ...(d.premake !== undefined ? [`p_premake => ${numericLiteral(d.premake)}`] : []),
     ...(d.startPartition !== undefined ? [`p_start_partition => ${lit(d.startPartition)}`] : []),
     ...(d.defaultTable === false ? [`p_default_table => false`] : []),
     ...(d.automaticMaintenance !== undefined
@@ -207,16 +207,16 @@ const createParent = (d: ParentDefinition): Array<string> => {
 
 /** The migrator's renderer for `partmanParent` objects. */
 export const kinds: Record<string, Migration.KindRenderer> = {
-  partmanParent: {
-    create: (o: Snapshot.ObjectSnapshot) => createParent(o.definition as ParentDefinition),
+  partmanParent: Migration.kind<ParentDefinition>({
+    create: (o) => createParent(o.definition),
     // Stops managing the table; its partitions stay (dropping the table drops them).
-    drop: (o: Snapshot.ObjectSnapshot) => {
-      const d = o.definition as ParentDefinition;
+    drop: (o) => {
+      const d = o.definition;
       return [`DELETE FROM ${configTable(d)} WHERE parent_table = ${parentName(d)}`];
     },
     replace: (before, after) => {
-      const b = before.definition as ParentDefinition;
-      const a = after.definition as ParentDefinition;
+      const b = before.definition;
+      const a = after.definition;
       if (
         a.control !== b.control ||
         a.interval !== b.interval ||
@@ -229,7 +229,7 @@ export const kinds: Record<string, Migration.KindRenderer> = {
       }
       return [`UPDATE ${configTable(a)} SET ${configSet(a)} WHERE parent_table = ${parentName(a)}`];
     },
-  },
+  }),
 };
 
 // ---------------------------------------------------------------------------
@@ -292,7 +292,7 @@ export const partitionData = (
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     sql
       .unsafe<{ moved: number | string | bigint | null }>(
-        `SELECT partman.partition_data_${options.kind}(${qualified(table)}, p_batch_count => ${Number(options.batches ?? 1)}) AS moved`,
+        `SELECT partman.partition_data_${options.kind}(${qualified(table)}, p_batch_count => ${numericLiteral(options.batches ?? 1)}) AS moved`,
       )
       .pipe(Effect.map((rows) => Number(rows[0]?.moved ?? 0))),
   );

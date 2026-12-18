@@ -4,14 +4,16 @@ import * as TestPglite from "./pglite.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { describe, expect, expectTypeOf, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { describe, expect, expectTypeOf } from "vite-plus/test";
 import { Client, Database, Index, Table } from "@thomasfosterau/effect-orm";
 import { Column, Extensions, Migrator, Pgvector, Postgis } from "../src/index.ts";
+import * as R from "effect/Record";
+import * as Arr from "effect/Array";
+import * as Order from "effect/Order";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
-  Effect.runPromise(
-    effect.pipe(Effect.provide(TestPglite.layer({ extensions: { citext, pg_trgm } }))),
-  );
+  effect.pipe(Effect.provide(TestPglite.layer({ extensions: { citext, pg_trgm } })));
 
 const postgis = Postgis.extension;
 const ci = Extensions.citext;
@@ -69,7 +71,7 @@ describe("extension requirements", () => {
     >().toEqualTypeOf<unknown>();
   });
 
-  it("checks needs added with Table.requires, and creates them first", () =>
+  it.effect("checks needs added with Table.requires, and creates them first", () =>
     run(
       Effect.gen(function* () {
         const notes = Table.requires(
@@ -87,9 +89,10 @@ describe("extension requirements", () => {
         expect(plan.statements[0]).toBe(`CREATE EXTENSION IF NOT EXISTS "pg_trgm"`);
         expect(plan.statements[1]).toMatch(/^CREATE TABLE "notes"/);
       }),
-    ));
+    ),
+  );
 
-  it("checks an index's needs, and creates them before the index", () =>
+  it.effect("checks an index's needs, and creates them before the index", () =>
     run(
       Effect.gen(function* () {
         const notes = Table.make("notes", {
@@ -118,12 +121,14 @@ describe("extension requirements", () => {
           plan.statements.findIndex((s) => s.startsWith("CREATE INDEX")),
         );
       }),
-    ));
+    ),
+  );
 
   it("checks every version of a version chain", () => {
     const v1 = Database.make("app", { postgis, ci, places });
     // @ts-expect-error: the next version drops postgis while places still needs it
     Database.add(v1, { ci, places }, () => Effect.void);
+    expectTypeOf(Database.add(v1, { postgis, ci, places }, () => Effect.void)).not.toBeNever();
   });
 });
 
@@ -148,8 +153,8 @@ describe("variadic Database.make and groups", () => {
     const app = Database.make("app", search, geo);
     expectTypeOf<Database.TableNames<typeof app>>().toEqualTypeOf<"notes" | "places">();
     expectTypeOf(app.tables["notes"]).toEqualTypeOf<typeof notes | typeof places | undefined>();
-    expect(Object.keys(app.tables).sort()).toEqual(["notes", "places"]);
-    expect(Object.keys(app.objects).sort()).toEqual([
+    expect(Arr.sort(R.keys(app.tables), Order.String)).toEqual(["notes", "places"]);
+    expect(Arr.sort(R.keys(app.objects), Order.String)).toEqual([
       "extension:citext",
       "extension:pg_trgm",
       "extension:postgis",
@@ -161,7 +166,7 @@ describe("variadic Database.make and groups", () => {
     expectTypeOf<Database.TableNames<typeof empty>>().toEqualTypeOf<never>();
   });
 
-  it("routes queries by the tables a variadic database declares", () =>
+  it.effect("routes queries by the tables a variadic database declares", () =>
     run(
       Effect.gen(function* () {
         const app = Database.make("app", notes);
@@ -170,9 +175,10 @@ describe("variadic Database.make and groups", () => {
         yield* db.insert(notes).values({ title: "hello" });
         expect(yield* db.select({ title: notes.title }).from(notes)).toEqual([{ title: "hello" }]);
         // @ts-expect-error: places is not part of app
-        const _rejected = () => db.insert(places);
+        expectTypeOf(db.insert.bind(db)).toBeCallableWith(places);
       }),
-    ));
+    ),
+  );
 
   it("rejects the argument that needs an undeclared extension", () => {
     Database.make("app", postgis, ci, places);
@@ -194,16 +200,17 @@ describe("variadic Database.make and groups", () => {
     expect(() => Database.make("app", notes, Database.group(notes))).toThrow(/declared twice/);
   });
 
-  it("migrates a variadic database, and chains versions", () =>
+  it.effect("migrates a variadic database, and chains versions", () =>
     run(
       Effect.gen(function* () {
         const v1 = Database.make("app", notes);
         const v2 = Database.add(v1, Database.make("app", trgm, notes, byTitle), () => Effect.void);
         const plan = yield* Migrator.apply(v2);
         expect(plan.statements.some((s) => s.startsWith("CREATE INDEX"))).toBe(true);
-        expect(() =>
-          Database.add(v1, Database.make("other", notes) as never, () => Effect.void),
-        ).toThrow(/not a version of/);
+        expect(() => Database.add(v1, Database.make("other", notes), () => Effect.void)).toThrow(
+          /not a version of/,
+        );
       }),
-    ));
+    ),
+  );
 });

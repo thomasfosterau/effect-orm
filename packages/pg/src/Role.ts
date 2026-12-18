@@ -33,14 +33,10 @@
  * role creates there later (`ALTER DEFAULT PRIVILEGES`). Identity columns
  * need no sequence privileges; `serial` columns' sequences are not covered.
  */
-import {
-  Dialect,
-  type Migration,
-  SchemaObject,
-  type Snapshot,
-  Table,
-} from "@thomasfosterau/effect-orm";
+import { Dialect, Migration, SchemaObject, type Snapshot, Table } from "@thomasfosterau/effect-orm";
 import type { PgSchema } from "./PgSchema.ts";
+import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
 
 /** Table privileges a grant can give. */
 export type Privilege =
@@ -98,10 +94,10 @@ const isRelations = (on: GrantTarget): on is ReadonlyArray<Table.AnyTable> => Ar
  * role and target; changing its privileges changes it in place.
  */
 export const grant = (role: Role, privileges: ReadonlyArray<Privilege>, on: GrantTarget): Grant => {
-  if (privileges.length === 0) throw new Error(`Grant to ${role.name}: no privileges`);
+  if (Arr.isReadonlyArrayEmpty(privileges)) throw new Error(`Grant to ${role.name}: no privileges`);
   const sorted = privilegeOrder.filter((p) => privileges.includes(p));
   const relations = isRelations(on) ? on : undefined;
-  if (relations !== undefined && relations.length === 0) {
+  if (relations !== undefined && Arr.isReadonlyArrayEmpty(relations)) {
     throw new Error(`Grant to ${role.name}: no tables`);
   }
   const schemaName =
@@ -200,16 +196,16 @@ export const kinds: Record<string, Migration.KindRenderer> = {
     drop: (o: Snapshot.ObjectSnapshot) => [`DROP ROLE IF EXISTS ${q(o.name)}`],
     replace: () => [],
   },
-  grant: {
-    create: (o) => grantStatements(o.definition as GrantDefinition),
-    drop: (o) => revokeStatements(o.definition as GrantDefinition),
+  grant: Migration.kind<GrantDefinition>({
+    create: (o) => grantStatements(o.definition),
+    drop: (o) => revokeStatements(o.definition),
     replace: (before, after) => [
-      ...revokeStatements(before.definition as GrantDefinition),
-      ...grantStatements(after.definition as GrantDefinition),
+      ...revokeStatements(before.definition),
+      ...grantStatements(after.definition),
     ],
-  },
+  }),
 };
 
 /** `GRANT <roles> TO <member>`: make a login role a member of declared roles. */
 export const grantTo = (roles: ReadonlyArray<Role | string>, member: string): string =>
-  `GRANT ${roles.map((r) => q(typeof r === "string" ? r : r.name)).join(", ")} TO ${q(member)}`;
+  `GRANT ${roles.map((r) => q(P.isString(r) ? r : r.name)).join(", ")} TO ${q(member)}`;

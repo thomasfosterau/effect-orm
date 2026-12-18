@@ -29,6 +29,9 @@ import * as Interval from "./Interval.ts";
 import * as Postgis from "./Postgis.ts";
 import * as Range from "./Range.ts";
 import * as Roaringbitmap from "./Roaringbitmap.ts";
+import * as P from "effect/Predicate";
+import * as R from "effect/Record";
+import { Float, FloatOrText } from "@thomasfosterau/effect-orm/internal/float";
 
 export * from "@thomasfosterau/effect-orm/Column";
 
@@ -48,7 +51,7 @@ export const integer = () => custom("integer", SqlInt);
 const BigIntInt8 = Schema.Union([Schema.BigInt, Schema.BigIntFromString, BigIntFromInt]);
 
 /** int8 as a `number`, from a number, `bigint` or string; exact up to `Number.MAX_SAFE_INTEGER`. */
-const NumberFromInt8 = Schema.Union([Schema.Int, NumberFromBigInt, Schema.NumberFromString]).check(
+const NumberFromInt8 = Schema.Union([Schema.Int, NumberFromBigInt, Schema.FiniteFromString]).check(
   Schema.isInt(),
 );
 /**
@@ -74,9 +77,9 @@ export const smallint = () =>
   custom("smallint", SqlInt.check(Schema.isBetween({ minimum: -32768, maximum: 32767 })));
 
 /** float4. Values are rounded to single precision by Postgres. */
-export const real = () => custom("real", Schema.Union([Schema.Number, Schema.NumberFromString]));
+export const real = () => custom("real", FloatOrText);
 
-export const doublePrecision = () => custom("double precision", Schema.Number);
+export const doublePrecision = () => custom("double precision", Float);
 export const text = () => custom("text", Schema.String);
 
 /** At most `length` characters, counted as Postgres counts them (code points). */
@@ -90,8 +93,8 @@ const isMaxChars = (length: number) =>
  * `varchar(length)`, or `varchar` with no limit. Values longer than `length`
  * fail to encode, before the database would reject them.
  */
-export const varchar = (length?: number | { readonly length?: number | undefined }) => {
-  const n = typeof length === "number" ? length : length?.length;
+export const varchar = (length?: number | { readonly length?: number }) => {
+  const n = P.isNumber(length) ? length : length?.length;
   return n === undefined
     ? custom("varchar", Schema.String)
     : custom(`varchar(${n})`, Schema.String.check(isMaxChars(n)));
@@ -134,7 +137,7 @@ const DateString: Schema.Codec<string, string | Date> = Schema.Union([
   Schema.decodeTo(
     Schema.String,
     SchemaTransformation.transform({
-      decode: (value) => (typeof value === "string" ? value : dateText(value)),
+      decode: (value) => (P.isString(value) ? value : dateText(value)),
       encode: (value) => value,
     }),
   ),
@@ -382,7 +385,7 @@ export const multirangeOf = <S extends Range.Subtype>(type: RangeType<S>) => {
 /** Drivers return numeric as text, to keep its precision; some give a number. */
 const NumericText: Schema.Codec<string, string | number> = Schema.Union([
   Schema.String,
-  Schema.Number,
+  Float,
 ]).pipe(
   Schema.decodeTo(
     Schema.String,
@@ -395,10 +398,10 @@ const BigDecimalFromNumeric: Schema.Codec<BigDecimal.BigDecimal, string | number
     Schema.decodeTo(
       Schema.BigDecimal,
       SchemaTransformation.transformEffect({
-        decode: (text) =>
-          Option.match(BigDecimal.fromString(text), {
+        decode: (str) =>
+          Option.match(BigDecimal.fromString(str), {
             onNone: () =>
-              Effect.fail(new SchemaIssue.InvalidValue({ message: "Expected a numeric" }, text)),
+              Effect.fail(new SchemaIssue.InvalidValue({ message: "Expected a numeric" }, str)),
             onSome: Effect.succeed,
           }),
         encode: (value) => Effect.succeed(BigDecimal.format(value)),
@@ -456,11 +459,11 @@ export function numeric(
 // bytea, tsvector
 // ---------------------------------------------------------------------------
 
-const hexBytes = (text: string): Option.Option<Uint8Array> => {
-  if (!/^\\x([0-9a-fA-F]{2})*$/.test(text)) return Option.none();
-  const out = new Uint8Array((text.length - 2) / 2);
+const hexBytes = (str: string): Option.Option<Uint8Array> => {
+  if (!/^\\x([0-9a-fA-F]{2})*$/.test(str)) return Option.none();
+  const out = new Uint8Array((str.length - 2) / 2);
   for (let i = 0; i < out.length; i++)
-    out[i] = Number.parseInt(text.slice(2 + i * 2, 4 + i * 2), 16);
+    out[i] = Number.parseInt(str.slice(2 + i * 2, 4 + i * 2), 16);
   return Option.some(out);
 };
 
@@ -476,7 +479,7 @@ const BytesFromBytea: Schema.Codec<Uint8Array, Uint8Array | string> = Schema.Uni
     Schema.Uint8Array,
     SchemaTransformation.transformEffect({
       decode: (value) =>
-        typeof value === "string"
+        P.isString(value)
           ? Option.match(hexBytes(value), {
               onNone: () =>
                 Effect.fail(new SchemaIssue.InvalidValue({ message: "Expected bytea hex" }, value)),
@@ -563,34 +566,36 @@ export const citext = (): ColumnBuilder<
   Dialect.With<Requirement.With<typeof Schema.String, "citext">, "postgres">
 > => Extensions.citext.type("citext", Schema.String);
 
-const unquote = (text: string) => text.replace(/\\(.)/g, "$1");
-const quote = (text: string) => `"${text.replace(/["\\]/g, "\\$&")}"`;
+const unquote = (str: string) => str.replace(/\\(.)/g, "$1");
+const quote = (str: string) => `"${str.replace(/["\\]/g, "\\$&")}"`;
 const hstorePair = /"((?:[^"\\]|\\.)*)"\s*=>\s*(?:NULL|"((?:[^"\\]|\\.)*)")/g;
 
 /** `hstore`'s text form, `"a"=>"1", "b"=>NULL`. */
 const HstoreFromText: Schema.Codec<
-  Readonly<Record<string, string | null>>,
+  Readonly<Record<string, Option.Option<string>>>,
   string
 > = Schema.String.pipe(
   Schema.decodeTo(
-    Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
+    Schema.Record(Schema.String, Schema.Option(Schema.String)),
     SchemaTransformation.transform({
-      decode: (text) =>
-        Object.fromEntries(
-          [...text.matchAll(hstorePair)].map((m) => [
+      decode: (str) =>
+        R.fromEntries(
+          [...str.matchAll(hstorePair)].map((m) => [
             unquote(m[1]!),
-            m[2] === undefined ? null : unquote(m[2]),
+            Option.map(Option.fromUndefinedOr(m[2]), unquote),
           ]),
         ),
       encode: (map) =>
-        Object.entries(map)
-          .map(([k, v]) => `${quote(k)}=>${v === null ? "NULL" : quote(v)}`)
+        R.toEntries(map)
+          .map(
+            ([k, v]) => `${quote(k)}=>${Option.match(v, { onNone: () => "NULL", onSome: quote })}`,
+          )
           .join(", "),
     }),
   ),
 );
 
-/** `hstore`: string keys to string (or `null`) values. Requires `Extensions.hstore`. */
+/** `hstore`: string keys to string values (`Option.none()` for NULL). Requires `Extensions.hstore`. */
 export const hstore = (): ColumnBuilder<
   Dialect.With<Requirement.With<typeof HstoreFromText, "hstore">, "postgres">
 > => Extensions.hstore.type("hstore", HstoreFromText, { readAs: "text" });
@@ -639,9 +644,10 @@ export const now = (): DateTime.Utc => DateTime.nowUnsafe();
 // ---------------------------------------------------------------------------
 
 const isJson = (ast: SchemaAST.AST): boolean =>
-  ast._tag === "Objects" ||
-  ast._tag === "Arrays" ||
-  (ast._tag === "Union" && ast.types.every((t) => t._tag === "Objects" || t._tag === "Arrays"));
+  SchemaAST.isObjects(ast) ||
+  SchemaAST.isArrays(ast) ||
+  (SchemaAST.isUnion(ast) &&
+    ast.types.every((t) => SchemaAST.isObjects(t) || SchemaAST.isArrays(t)));
 
 /**
  * What Postgres stores beyond the portable columns: a UUID string
@@ -651,11 +657,11 @@ const isJson = (ast: SchemaAST.AST): boolean =>
  */
 export const schemaRule: Core.SchemaRule = (field, ast) => {
   const ids = Core.schemaIds(ast);
-  if (ast._tag === "String" && ids.includes("effect/schema/isUUID"))
+  if (SchemaAST.isString(ast) && ids.includes("effect/schema/isUUID"))
     return custom("uuid", Core.composeStorage(Schema.String, field));
-  if (ast._tag === "Declaration" && ids.includes("effect/schema/Date"))
+  if (SchemaAST.isDeclaration(ast) && ids.includes("effect/schema/Date"))
     return custom("timestamptz", Core.composeStorage(Schema.Date, field));
-  if (ast._tag === "Declaration" && ids.includes("effect/schema/Uint8Array"))
+  if (SchemaAST.isDeclaration(ast) && ids.includes("effect/schema/Uint8Array"))
     return custom("bytea", Core.composeStorage(BytesFromBytea, field));
   if (isJson(ast)) return jsonb(Schema.toCodecJson(field) as AnyCodec);
   return undefined;

@@ -2,10 +2,11 @@
  * `EXPLAIN` with a typed plan (`Explain.explain`).
  */
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { describe, expect } from "vite-plus/test";
 import { Database, eq, Index, Table } from "@thomasfosterau/effect-orm";
 import { Column, Explain } from "@thomasfosterau/effect-orm-pg";
-import { type Harness, rawQuery, setup, test } from "../harness.ts";
+import { type Harness, rawQuery, setup, test, plain } from "../harness.ts";
 
 export const postgresExplain = (h: Harness) => {
   const posts = Table.make("posts", {
@@ -28,20 +29,20 @@ export const postgresExplain = (h: Harness) => {
         const query = db.select({ title: posts.title }).from(posts).where(eq(posts.author, 42));
         const plan = yield* Explain.explain(query);
         expect(plan.uses(byAuthor)).toBe(true);
-        expect(plan.nodes.some((n) => n.relationName === "posts")).toBe(true);
-        expect(plan.root.totalCost).toBeGreaterThan(0);
-        expect(plan.executionTime).toBeUndefined();
+        expect(plan.nodes.some((n) => Option.contains(n.relationName, "posts"))).toBe(true);
+        expect(plain(plan.root.totalCost)).toBeGreaterThan(0);
+        expect(plan.executionTime).toEqual(Option.none());
 
         const analyzed = yield* Explain.explain(query, { analyze: true, buffers: true });
-        const scan = analyzed.nodes.find((n) => n.relationName === "posts");
-        expect(scan?.actualRows).toBe(10);
-        expect(analyzed.executionTime).toBeGreaterThanOrEqual(0);
-        expect(analyzed.planningTime).toBeGreaterThanOrEqual(0);
+        const scan = analyzed.nodes.find((n) => Option.contains(n.relationName, "posts"));
+        expect(scan?.actualRows).toEqual(Option.some(10));
+        expect(yield* Effect.fromOption(analyzed.executionTime)).toBeGreaterThanOrEqual(0);
+        expect(yield* Effect.fromOption(analyzed.planningTime)).toBeGreaterThanOrEqual(0);
 
         // A sequential scan of the whole table, from SQL text.
         const all = yield* Explain.explain(`SELECT count(*) FROM posts`, { costs: false });
         expect(all.nodes.map((n) => n.nodeType)).toContain("Aggregate");
-        expect(all.root.totalCost).toBeUndefined();
+        expect(all.root.totalCost).toEqual(Option.none());
       }),
     );
 

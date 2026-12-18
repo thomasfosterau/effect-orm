@@ -2,6 +2,7 @@
  * Selections and the type-level scope rules: which tables a query has, what its
  * clauses accept, and the requirement a field from a missing table adds.
  */
+import * as Option from "effect/Option";
 import type * as DialectTypes from "../../Dialect.ts";
 import type {
   Aggregate,
@@ -9,6 +10,7 @@ import type {
   Expr,
   ExprTables,
   ExprTypeId,
+  Nullable as NullableValue,
   Node,
   WindowMarker,
 } from "../../Expr.ts";
@@ -42,14 +44,14 @@ export type SelectionTables<S> = { [K in keyof S]: FieldTables<S[K]> }[keyof S];
 
 export type FieldResult<F, Nullable extends string> = F extends Table.AnyTable
   ? Table.Name<F> extends Nullable
-    ? Table.Select<F> | null
+    ? Option.Option<Table.Select<F>>
     : Table.Select<F>
   : F extends Aggregate<infer T, any>
     ? T
     : F extends Expr<infer T, infer Tb>
       ? [Extract<Tb, Nullable>] extends [never]
         ? T
-        : T | null
+        : NullableValue<T>
       : F extends NestedSelection
         ? SelectionResult<F, Nullable>
         : never;

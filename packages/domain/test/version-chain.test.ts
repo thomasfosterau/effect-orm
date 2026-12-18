@@ -1,9 +1,11 @@
+import { plain } from "./plain.ts";
 import { PgliteClient } from "@effect/sql-pglite";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { describe, expect } from "vite-plus/test";
 import { Client, Database } from "@thomasfosterau/effect-orm";
 import { Column, Migrator, PgSchema } from "@thomasfosterau/effect-orm-pg";
 import { VersionChain, VersionTree } from "../src/index.ts";
@@ -33,15 +35,13 @@ class Db extends Client.Service<Db>()("test/Db", [app]) {}
 const chain = VersionChain.make({ tree, tables, client: Db });
 
 const run = <A, E>(effect: Effect.Effect<A, E, Db>) =>
-  Effect.runPromise(
-    Effect.gen(function* () {
-      yield* Migrator.apply(app);
-      return yield* effect;
-    }).pipe(Effect.provide(Db.layerFromEnv.pipe(Layer.provideMerge(PgliteClient.layer())))),
-  );
+  Effect.gen(function* () {
+    yield* Migrator.apply(app);
+    return yield* effect;
+  }).pipe(Effect.provide(Db.layerFromEnv.pipe(Layer.provideMerge(PgliteClient.layer()))));
 
 describe("VersionChain", () => {
-  it("creates, appends, reads back and keeps its history", () =>
+  it.effect("creates, appends, reads back and keeps its history", () =>
     run(
       Effect.gen(function* () {
         const { id, version } = yield* chain.book.create({
@@ -54,7 +54,7 @@ describe("VersionChain", () => {
         const next = yield* chain.book.update({
           id,
           patch: { pages: 896 },
-          keyed: { en: { blurb: "Spice" }, fr: null },
+          keyed: { en: Option.some({ blurb: "Spice" }), fr: Option.none() },
           actor: "ada",
           root: { proposedBy: "bea" },
           expectedVersion: 0n,
@@ -63,23 +63,23 @@ describe("VersionChain", () => {
 
         const head = yield* chain.book.load(id);
         expect(
-          Option.map(head, ({ version, action, state, keyed }) => ({
-            version,
-            action,
-            state,
-            keyed,
-          })),
-        ).toEqual(
-          Option.some({
-            version: 1n,
-            action: "update",
-            state: { title: "Dune", pages: 896 },
-            keyed: { en: { blurb: "Spice" } },
-          }),
-        );
+          plain(
+            Option.map(head, ({ version: ver, action, state, keyed }) => ({
+              version: ver,
+              action,
+              state,
+              keyed,
+            })),
+          ),
+        ).toEqual({
+          version: 1n,
+          action: "update",
+          state: { title: "Dune", pages: 896 },
+          keyed: { en: { blurb: "Spice" } },
+        });
         const v0 = yield* chain.book.getVersion(id, 0n);
-        expect(v0.state).toEqual({ title: "Dune", pages: 412 });
-        expect(v0.keyed).toEqual({ fr: { blurb: "Épice" } });
+        expect(plain(v0.state)).toEqual({ title: "Dune", pages: 412 });
+        expect(plain(v0.keyed)).toEqual({ fr: { blurb: "Épice" } });
         expect(DateTime.isDateTime(v0.timestamp)).toBe(true);
 
         const stale = yield* Effect.flip(
@@ -101,10 +101,13 @@ describe("VersionChain", () => {
         );
         const restored = yield* chain.book.restoreVersion(id, 0n, { actor: "ada" });
         expect(restored.version).toBe(3n);
-        expect((yield* chain.book.getVersion(id, 3n)).state).toEqual({ title: "Dune", pages: 412 });
+        expect(plain((yield* chain.book.getVersion(id, 3n)).state)).toEqual({
+          title: "Dune",
+          pages: 412,
+        });
 
         const history = yield* chain.book.history(id);
-        expect(history.map(({ version, action }) => [version, action])).toEqual([
+        expect(history.map(({ version: ver, action }) => [ver, action])).toEqual([
           [0n, "create"],
           [1n, "update"],
           [2n, "delete"],
@@ -119,9 +122,10 @@ describe("VersionChain", () => {
         );
         expect(yield* chain.book.head("not-a-uuid")).toEqual(Option.none());
       }),
-    ));
+    ),
+  );
 
-  it("refuses a taken id, keeps the caller's transaction usable, and moves pointers", () =>
+  it.effect("refuses a taken id, keeps the caller's transaction usable, and moves pointers", () =>
     run(
       Effect.gen(function* () {
         const db = yield* Db;
@@ -165,7 +169,8 @@ describe("VersionChain", () => {
           ),
         ).toEqual(new VersionChain.VersionNotFound({ type: "book", id: book.id, version: 5n }));
       }),
-    ));
+    ),
+  );
 });
 
 describe("VersionChain with generated columns", () => {
@@ -205,31 +210,26 @@ describe("VersionChain with generated columns", () => {
     client: ArchiveDb,
   });
 
-  it("reads generated columns back and leaves them out of every write", () =>
-    Effect.runPromise(
-      Effect.gen(function* () {
-        yield* Migrator.apply(generatedApp);
-        const { id } = yield* generatedChain.memo.create({
-          state: { title: "Spice", body: "a" },
-          keyed: { en: { blurb: "melange" } },
-          actor: undefined,
-        });
-        // The update carries the head forward, generated values included.
-        yield* generatedChain.memo.update({ id, patch: { body: "b" }, actor: undefined });
-        yield* generatedChain.memo.delete(id, { actor: undefined });
-        yield* generatedChain.memo.restoreVersion(id, 0n, { actor: undefined });
-        const head = yield* generatedChain.memo.load(id);
-        expect(
-          Option.map(head, ({ version, state, keyed }) => ({ version, state, keyed })),
-        ).toEqual(
-          Option.some({
-            version: 3n,
-            state: { title: "Spice", shout: "SPICE", body: "a" },
-            keyed: { en: { blurb: "melange", blurbLength: 7 } },
-          }),
-        );
-      }).pipe(
-        Effect.provide(ArchiveDb.layerFromEnv.pipe(Layer.provideMerge(PgliteClient.layer()))),
-      ),
-    ));
+  it.live("reads generated columns back and leaves them out of every write", () =>
+    Effect.gen(function* () {
+      yield* Migrator.apply(generatedApp);
+      const { id } = yield* generatedChain.memo.create({
+        state: { title: "Spice", body: "a" },
+        keyed: { en: { blurb: "melange" } },
+        actor: undefined,
+      });
+      // The update carries the head forward, generated values included.
+      yield* generatedChain.memo.update({ id, patch: { body: "b" }, actor: undefined });
+      yield* generatedChain.memo.delete(id, { actor: undefined });
+      yield* generatedChain.memo.restoreVersion(id, 0n, { actor: undefined });
+      const head = yield* generatedChain.memo.load(id);
+      expect(
+        plain(Option.map(head, ({ version, state, keyed }) => ({ version, state, keyed }))),
+      ).toEqual({
+        version: 3n,
+        state: { title: "Spice", shout: "SPICE", body: "a" },
+        keyed: { en: { blurb: "melange", blurbLength: 7 } },
+      });
+    }).pipe(Effect.provide(ArchiveDb.layerFromEnv.pipe(Layer.provideMerge(PgliteClient.layer())))),
+  );
 });

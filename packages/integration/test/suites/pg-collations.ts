@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";
 import { asc, collate, Database, eq, Table } from "@thomasfosterau/effect-orm";
 import { Collation, Column } from "@thomasfosterau/effect-orm-pg";
-import { type Harness, rawQuery, setup, test } from "../harness.ts";
+import { type Harness, rawQuery, setup, test, plain } from "../harness.ts";
 
 export const postgresCollations = (h: Harness) => {
   // A copy of the byte-order "C" collation: every server has it.
@@ -36,7 +36,7 @@ export const postgresCollations = (h: Harness) => {
           .select({ w: words.plain })
           .from(words)
           .orderBy(asc(collate(words.plain, "C")));
-        expect(byC.map((r) => r.w)).toEqual(["Apple", "apple", "banana"]);
+        expect(plain(byC.map((r) => r.w))).toEqual(["Apple", "apple", "banana"]);
         const same = yield* db
           .select({ id: words.id })
           .from(words)

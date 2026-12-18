@@ -38,6 +38,7 @@ import {
   type EncodeError,
   toFragment,
 } from "@thomasfosterau/effect-orm/Connection";
+import * as P from "effect/Predicate";
 
 type Row<Q> = Q extends Batchable<ReadonlyArray<infer A>> ? A : never;
 
@@ -54,7 +55,7 @@ export type Direction =
   | { readonly backward: number };
 
 const directionSql = (d: Direction): string => {
-  if (typeof d === "string") return d.toUpperCase();
+  if (P.isString(d)) return d.toUpperCase();
   if ("absolute" in d) return `ABSOLUTE ${Math.trunc(d.absolute)}`;
   if ("relative" in d) return `RELATIVE ${Math.trunc(d.relative)}`;
   if ("forward" in d) return `FORWARD ${Math.trunc(d.forward)}`;

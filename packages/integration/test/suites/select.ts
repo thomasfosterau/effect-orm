@@ -33,6 +33,8 @@ import { type Predicate, SqlBoolean, SqlInt } from "@thomasfosterau/effect-orm/E
 import { failure, type Harness } from "../harness.ts";
 import { fixture } from "../schema.ts";
 
+const names = (rows: ReadonlyArray<{ readonly name: string }>) => rows.map((r) => r.name);
+
 export const select = (h: Harness) => {
   const { seeded } = fixture(h);
 
@@ -47,10 +49,15 @@ export const select = (h: Harness) => {
           title: "Effect",
           status: "published",
           views: 100,
-          rating: 4.5,
-          reviewerId: null,
+          rating: Option.some(4.5),
+          reviewerId: Option.none(),
         });
-        expect(rows[1]).toMatchObject({ status: "draft", views: 10, rating: null, reviewerId: 2 });
+        expect(rows[1]).toMatchObject({
+          status: "draft",
+          views: 10,
+          rating: Option.none(),
+          reviewerId: Option.some(2),
+        });
       }),
     );
 
@@ -87,7 +94,7 @@ export const select = (h: Harness) => {
           .where(eq(s.users.id, 2))
           .one();
         expect(row.n).toBe(1);
-        expect(row.user).toMatchObject({ id: 2, name: "Bob", bio: null });
+        expect(row.user).toMatchObject({ id: 2, name: "Bob", bio: Option.none() });
       }),
     );
 
@@ -136,20 +143,18 @@ export const select = (h: Harness) => {
   });
 
   describe("filters", () => {
-    const names = (rows: ReadonlyArray<{ readonly name: string }>) => rows.map((r) => r.name);
-
-    seeded("comparison operators", (db, s) =>
-      Effect.gen(function* () {
-        const q = (p: Predicate<"users">) =>
-          db.select({ name: s.users.name }).from(s.users).where(p).orderBy(s.users.id);
+    seeded("comparison operators", (db, s) => {
+      const q = (p: Predicate<"users">) =>
+        db.select({ name: s.users.name }).from(s.users).where(p).orderBy(s.users.id);
+      return Effect.gen(function* () {
         expect(names(yield* q(eq(s.users.age, 36)))).toEqual(["Ada"]);
         expect(names(yield* q(ne(s.users.age, 36)))).toEqual(["Bob", "Dee"]);
         expect(names(yield* q(gt(s.users.age, 36)))).toEqual(["Dee"]);
         expect(names(yield* q(gte(s.users.age, 36)))).toEqual(["Ada", "Dee"]);
         expect(names(yield* q(lt(s.users.age, 36)))).toEqual(["Bob"]);
         expect(names(yield* q(lte(s.users.age, 36)))).toEqual(["Ada", "Bob"]);
-      }),
-    );
+      });
+    });
 
     seeded("comparisons between two columns", (db, s) =>
       Effect.gen(function* () {
@@ -195,20 +200,20 @@ export const select = (h: Harness) => {
       }),
     );
 
-    seeded("like matches % and _ wildcards", (db, s) =>
-      Effect.gen(function* () {
-        const q = (pattern: string) =>
-          db
-            .select({ title: s.posts.title })
-            .from(s.posts)
-            .where(like(s.posts.title, pattern))
-            .orderBy(s.posts.id);
+    seeded("like matches % and _ wildcards", (db, s) => {
+      const q = (pattern: string) =>
+        db
+          .select({ title: s.posts.title })
+          .from(s.posts)
+          .where(like(s.posts.title, pattern))
+          .orderBy(s.posts.id);
+      return Effect.gen(function* () {
         expect((yield* q("%o%")).map((r) => r.title)).toEqual(["Hello world"]);
         expect((yield* q("_QL")).map((r) => r.title)).toEqual(["SQL"]);
         expect((yield* q("P%")).map((r) => r.title)).toEqual(["Prisma"]);
         expect((yield* q("Nope%")).map((r) => r.title)).toEqual([]);
-      }),
-    );
+      });
+    });
 
     seeded("inArray, including an empty list (matches nothing)", (db, s) =>
       Effect.gen(function* () {
@@ -390,11 +395,11 @@ export const select = (h: Harness) => {
           .from(s.users)
           .orderBy(s.users.id);
         expect(rows).toEqual([
-          { name: "Ada", old: true, known: true },
-          { name: "Bob", old: false, known: true },
+          { name: "Ada", old: Option.some(true), known: true },
+          { name: "Bob", old: Option.some(false), known: true },
           // `NULL > 30` is NULL: the predicate's type should allow it.
-          { name: "Cy", old: null, known: false },
-          { name: "Dee", old: true, known: true },
+          { name: "Cy", old: Option.none(), known: false },
+          { name: "Dee", old: Option.some(true), known: true },
         ]);
       }),
     );
@@ -448,6 +453,7 @@ export const select = (h: Harness) => {
           .select({ name: s.users.name })
           .from(s.users)
           .where(
+            // SAFETY: the fragment reads only users.id, which is in the query.
             sql`${s.users.id} IN (${sql.join(ids, sql`, `)})`.mapWith(
               SqlBoolean,
             ) as Predicate<"users">,
@@ -517,22 +523,22 @@ export const select = (h: Harness) => {
       }),
     );
 
-    seeded("limit, offset, and offset without limit", (db, s) =>
-      Effect.gen(function* () {
-        const page = (limit: number | undefined, offset: number | undefined) => {
-          let q = db.select({ id: s.posts.id }).from(s.posts).orderBy(s.posts.id);
-          if (limit !== undefined) q = q.limit(limit);
-          if (offset !== undefined) q = q.offset(offset);
-          return Effect.map(q, (rows) => rows.map((r) => r.id));
-        };
-        expect(yield* page(2, undefined)).toEqual([1, 2]);
-        expect(yield* page(2, 2)).toEqual([3, 4]);
-        expect(yield* page(2, 4)).toEqual([5]);
-        expect(yield* page(2, 10)).toEqual([]);
-        expect(yield* page(undefined, 3)).toEqual([4, 5]);
-        expect(yield* page(0, undefined)).toEqual([]);
-      }),
-    );
+    seeded("limit, offset, and offset without limit", (db, s) => {
+      const page = (options: { readonly limit?: number; readonly offset?: number }) => {
+        let q = db.select({ id: s.posts.id }).from(s.posts).orderBy(s.posts.id);
+        if (options.limit !== undefined) q = q.limit(options.limit);
+        if (options.offset !== undefined) q = q.offset(options.offset);
+        return Effect.map(q, (rows) => rows.map((r) => r.id));
+      };
+      return Effect.gen(function* () {
+        expect(yield* page({ limit: 2 })).toEqual([1, 2]);
+        expect(yield* page({ limit: 2, offset: 2 })).toEqual([3, 4]);
+        expect(yield* page({ limit: 2, offset: 4 })).toEqual([5]);
+        expect(yield* page({ limit: 2, offset: 10 })).toEqual([]);
+        expect(yield* page({ offset: 3 })).toEqual([4, 5]);
+        expect(yield* page({ limit: 0 })).toEqual([]);
+      });
+    });
 
     seeded("first() is an Option, one() fails with NoSuchElementError", (db, s) =>
       Effect.gen(function* () {

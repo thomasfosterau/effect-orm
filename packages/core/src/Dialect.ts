@@ -9,6 +9,8 @@
 import * as Schema from "effect/Schema";
 import type * as Statement from "effect/sql/Statement";
 import type { FragmentNode, Node, ParamNode } from "./Expr.ts";
+import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
 
 export interface Dialect {
   readonly name: string;
@@ -19,7 +21,7 @@ export interface Dialect {
    * the codecs encode (SQLite binds booleans as 0/1 and dates as epoch
    * milliseconds).
    */
-  readonly bind?: ((value: unknown) => unknown) | undefined;
+  readonly bind?: (value: unknown) => unknown;
   /** An already encoded value as a SQL literal, for DDL and view definitions. */
   readonly literal: (value: unknown) => string;
   /** What follows LIMIT when only an OFFSET is given. */
@@ -51,15 +53,15 @@ export interface TransactionOptions {
     | "serializable"
     | undefined;
   /** Postgres: `READ WRITE` or `READ ONLY`. */
-  readonly accessMode?: "read write" | "read only" | undefined;
+  readonly accessMode?: "read write" | "read only";
   /**
    * Postgres: `DEFERRABLE` / `NOT DEFERRABLE`. A serializable, read-only,
    * deferrable transaction waits for a safe snapshot and then cannot fail
    * with a serialization error.
    */
-  readonly deferrable?: boolean | undefined;
+  readonly deferrable?: boolean;
   /** SQLite: when the transaction takes its locks. */
-  readonly behavior?: "deferred" | "immediate" | "exclusive" | undefined;
+  readonly behavior?: "deferred" | "immediate" | "exclusive";
 }
 
 /** Transaction options the database does not support. */
@@ -81,9 +83,9 @@ const checkValues = (options: TransactionOptions): void => {
   for (const key of ["isolationLevel", "accessMode", "behavior"] as const) {
     const value = options[key];
     if (value !== undefined && !(allowed[key] as ReadonlyArray<string>).includes(value))
-      throw new TransactionOptionsError(`Invalid transaction option ${key}: ${String(value)}`);
+      throw new TransactionOptionsError(`Invalid transaction option ${key}: ${value}`);
   }
-  if (options.deferrable !== undefined && typeof options.deferrable !== "boolean")
+  if (options.deferrable !== undefined && !P.isBoolean(options.deferrable))
     throw new TransactionOptionsError(
       `Invalid transaction option deferrable: ${String(options.deferrable)}`,
     );
@@ -126,7 +128,7 @@ const literalWith =
     if (typeof value === "boolean") return bool(value);
     if (value instanceof Date) return quoteString(value.toISOString());
     if (value instanceof Uint8Array) return bytes(value);
-    return quoteString(typeof value === "string" ? value : JSON.stringify(value));
+    return quoteString(P.isString(value) ? value : JSON.stringify(value));
   };
 
 /** SQLite reads an overflowing REAL literal as ±Inf, and has no NaN (it stores NULL). */
@@ -140,7 +142,7 @@ export const sqlite: Dialect = {
   quote: doubleQuote,
   placeholder: () => "?",
   bind: (value) =>
-    typeof value === "boolean" ? (value ? 1 : 0) : value instanceof Date ? value.getTime() : value,
+    P.isBoolean(value) ? (value ? 1 : 0) : value instanceof Date ? value.getTime() : value,
   literal: (value) =>
     value instanceof Date
       ? String(value.getTime())
@@ -163,11 +165,8 @@ export const sqlite: Dialect = {
 };
 
 const pgElementText = (v: unknown): string =>
-  v instanceof Date
-    ? v.toISOString()
-    : typeof v === "object"
-      ? JSON.stringify(v)
-      : String(v as string | number | bigint | boolean);
+  // oxlint-disable-next-line typescript/no-base-to-string -- the Date and object cases are handled above, so only primitives reach String, and those never use Object's default toString.
+  v instanceof Date ? v.toISOString() : typeof v === "object" ? JSON.stringify(v) : String(v);
 
 /** A Postgres array value in its text form: `{"a","b"}`, nested for more dimensions. */
 const pgArrayText = (values: ReadonlyArray<unknown>): string =>
@@ -204,7 +203,7 @@ export const postgres: Dialect = {
     if (options.accessMode !== undefined) modes.push(options.accessMode.toUpperCase());
     if (options.deferrable !== undefined)
       modes.push(options.deferrable ? "DEFERRABLE" : "NOT DEFERRABLE");
-    return modes.length === 0 ? undefined : `BEGIN ${modes.join(", ")}`;
+    return Arr.isReadonlyArrayEmpty(modes) ? undefined : `BEGIN ${modes.join(", ")}`;
   },
 };
 
@@ -306,7 +305,7 @@ export const inlineSql = (compiled: Compiled, dialect: Dialect): string =>
     compiled,
     (t) => t,
     (slot) =>
-      slot._tag === "Param"
+      P.isTagged(slot, "Param")
         ? dialect.literal(Schema.encodeUnknownSync(slot.encoder)(slot.value))
         : renderFragment(dialect, slot.fragment, (v) => dialect.literal(v), true),
   ).join("");
@@ -343,9 +342,7 @@ export class Compiler {
         this.slots.push(node);
         return marker(this.slots.length - 1);
       case "Raw":
-        return node.parts
-          .map((p) => (typeof p === "string" ? noNul(p) : this.node(p, qualify)))
-          .join("");
+        return node.parts.map((p) => (P.isString(p) ? noNul(p) : this.node(p, qualify))).join("");
       case "Identifier":
         return this.quote(node.name);
       case "Subquery":
@@ -369,7 +366,7 @@ export class Compiler {
       partial,
       (t) => t,
       (slot) =>
-        slot._tag === "Param"
+        P.isTagged(slot, "Param")
           ? bind(slot.value)
           : renderFragment(this.dialect, slot.fragment, bind, false),
     ).join("");

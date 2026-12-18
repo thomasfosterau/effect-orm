@@ -136,9 +136,9 @@ export const format = (interval: Interval): string => {
 };
 
 const IntervalStruct = Schema.Struct({
-  months: Schema.Number,
-  days: Schema.Number,
-  microseconds: Schema.Number,
+  months: Schema.Int,
+  days: Schema.Int,
+  microseconds: Schema.Int,
 });
 
 /** `interval` as an `Interval`, from Postgres's text output. @internal */

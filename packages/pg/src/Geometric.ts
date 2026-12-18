@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 import * as SchemaTransformation from "effect/SchemaTransformation";
+import { Float } from "@thomasfosterau/effect-orm/internal/float";
 
 export interface Point {
   readonly x: number;
@@ -54,7 +55,7 @@ const points = (ns: ReadonlyArray<number>): Array<Point> => {
 
 const pt = (p: Point) => `(${p.x},${p.y})`;
 
-const PointStruct = Schema.Struct({ x: Schema.Number, y: Schema.Number });
+const PointStruct = Schema.Struct({ x: Float, y: Float });
 
 const textCodec = <T>(
   name: string,
@@ -91,7 +92,7 @@ export const PointFromText = textCodec<Point>(
 /** @internal */
 export const LineFromText = textCodec<Line>(
   "line",
-  Schema.Struct({ a: Schema.Number, b: Schema.Number, c: Schema.Number }),
+  Schema.Struct({ a: Float, b: Float, c: Float }),
   (t) => {
     const [a, b, c] = numbers(t);
     return c === undefined ? undefined : { a: a!, b: b!, c };
@@ -143,7 +144,7 @@ export const PolygonFromText = textCodec<Polygon>(
 /** @internal */
 export const CircleFromText = textCodec<Circle>(
   "circle",
-  Schema.Struct({ center: PointStruct, radius: Schema.Number }),
+  Schema.Struct({ center: PointStruct, radius: Float }),
   (t) => {
     const [x, y, radius] = numbers(t);
     return radius === undefined ? undefined : { center: { x: x!, y: y! }, radius };

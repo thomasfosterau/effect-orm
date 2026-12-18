@@ -1,3 +1,5 @@
+import * as Order from "effect/Order";
+import * as Arr from "effect/Array";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import {
@@ -27,9 +29,9 @@ const column = (
   type: string,
   extra: Partial<{
     notNull: boolean;
-    default: string | null;
+    default: string;
     identity: unknown;
-    typeSchema: string | null;
+    typeSchema: string;
     generated: unknown;
   }> = {},
 ) => ({
@@ -74,7 +76,7 @@ const index = (tableName: string, name: string, columns: Array<string>, extra = 
   ...extra,
 });
 const key = (entityType: string, ...identity: Array<string>) =>
-  `${entityType}\0${JSON.stringify(["public", ...identity])}`;
+  `${entityType}\0${Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))(["public", ...identity])}`;
 
 const identity = { name: "users_id_seq", type: "byDefault" };
 
@@ -151,14 +153,18 @@ describe("DrizzleKit.reconstruct", () => {
   it("replays deltas over the base, merging both parents of a merge", () => {
     const state = DrizzleKit.reconstruct(files);
     expect(state.id).toBe("d");
-    const columns = state.rows.filter((r) => r.entityType === "columns").map((r) => r.name);
-    expect(new Set(columns)).toEqual(new Set(["active", "handle", "id", "name"]));
+    const columns = state.rows.flatMap((r) =>
+      r.entityType === "columns" && typeof r.name === "string" ? [r.name] : [],
+    );
+    expect(Arr.sort(columns, Order.String)).toEqual(["active", "handle", "id", "name"]);
     expect(state.rows.some((r) => r.name === "users_name_idx")).toBe(true);
   });
 
   it("refuses unmerged heads, missing parents and pre-1.0 folders", () => {
     expect(() => DrizzleKit.reconstruct(files.slice(0, 3))).toThrow(/2 heads/);
-    expect(() => DrizzleKit.reconstruct([files[0]!, files[3]!])).toThrow(/parent b .* missing/);
+    expect(() =>
+      DrizzleKit.reconstruct([Arr.getUnsafe(files, 0), Arr.getUnsafe(files, 3)]),
+    ).toThrow(/parent b .* missing/);
     expect(() =>
       DrizzleKit.reconstruct([
         {
@@ -172,7 +178,10 @@ describe("DrizzleKit.reconstruct", () => {
   it("refuses two migrations creating different entities under one name", () => {
     const clash = diff("b", ["a"], [{ op: "create", row: column("users", "name", "integer") }]);
     expect(() =>
-      DrizzleKit.reconstruct([files[0]!, { folder: "20260102000000_x", snapshot: clash }]),
+      DrizzleKit.reconstruct([
+        Arr.getUnsafe(files, 0),
+        { folder: "20260102000000_x", snapshot: clash },
+      ]),
     ).toThrow(/creates columns .* already exists/);
   });
 });
@@ -326,13 +335,15 @@ describe("DrizzleKit.compare over what Postgres stores", () => {
     };
     const core = PgSchema.make("core");
     const mood = core.enum("mood", ["a", "b"]);
-    const users = core.table("users", { mood: Column.enumOf(mood).default("a") });
+    const coreUsers = core.table("users", { mood: Column.enumOf(mood).default("a") });
     const result = DrizzleKit.compare(
       declared(
         Database.make("app", {
           mood,
-          users,
-          byA: Index.make("users_a_idx", users, [users.mood], { where: eq(users.mood, "a") }),
+          users: coreUsers,
+          byA: Index.make("users_a_idx", coreUsers, [coreUsers.mood], {
+            where: eq(coreUsers.mood, "a"),
+          }),
           check: SchemaObject.raw("users_mood_set", {
             create: `ALTER TABLE core.users ADD CONSTRAINT users_mood_set CHECK (mood IS NOT NULL)`,
             drop: `ALTER TABLE core.users DROP CONSTRAINT users_mood_set`,

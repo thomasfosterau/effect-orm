@@ -16,6 +16,7 @@
  * Hypothetical indexes belong to one connection: `explain` creates them,
  * plans the query and removes them inside one transaction.
  */
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
 import type * as Statement from "effect/sql/Statement";
@@ -25,6 +26,8 @@ import { Dialect, Migration, SchemaObject, Snapshot } from "@thomasfosterau/effe
 import * as Explain from "./Explain.ts";
 import * as Extension from "./Extension.ts";
 import { renderer } from "./Migrator.ts";
+import * as Option from "effect/Option";
+import * as P from "effect/Predicate";
 
 /** The `hypopg` extension. */
 export const extension: Extension.Extension<"hypopg"> = Extension.make("hypopg");
@@ -45,7 +48,7 @@ export const createIndexSql = (index: AnyIndex): string => {
   const { statements } = Migration.render(renderer, Snapshot.empty, to, [
     { _tag: "Create", object },
   ]);
-  return statements[0]!;
+  return Arr.getUnsafe(statements, 0);
 };
 
 export interface Hypothetical {
@@ -99,7 +102,7 @@ export const explain = (
           });
         }
         for (const hidden of options.hide ?? []) {
-          const name = typeof hidden === "string" ? hidden : hidden.name;
+          const name = P.isString(hidden) ? hidden : hidden.name;
           yield* sql`SELECT hypopg_hide_index(${name}::regclass::oid)`;
         }
         const rows =
@@ -111,10 +114,9 @@ export const explain = (
         const used = plan.indexes.map((n) => byHypoName.get(n) ?? n);
         return {
           plan: plan.json,
-          cost: plan.root.totalCost ?? Number.NaN,
+          cost: Option.getOrElse(plan.root.totalCost, () => Number.NaN),
           indexes: [...new Set(used)],
-          uses: (index: AnyIndex | string) =>
-            used.includes(typeof index === "string" ? index : index.name),
+          uses: (index: AnyIndex | string) => used.includes(P.isString(index) ? index : index.name),
           hypothetical,
         } satisfies ExplainResult;
       }).pipe(

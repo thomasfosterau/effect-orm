@@ -3,6 +3,7 @@
  * runtime body is empty): Postgres-only expressions and clauses fail to type
  * check in a query over SQLite tables, and the other way round.
  */
+import * as Option from "effect/Option";
 import type * as Effect from "effect/Effect";
 import type * as BigDecimal from "effect/BigDecimal";
 import type * as Duration from "effect/Duration";
@@ -32,14 +33,15 @@ const pgDocs = Table.make("pg_docs", {
   title: Pg.Column.text(),
   tags: Pg.Column.text().array(),
   search: Pg.Column.tsvector(),
+  meta: Pg.Column.jsonb(Schema.Struct({ a: Schema.Finite })),
 });
 const liteDocs = Table.make("lite_docs", {
   id: Sqlite.Column.integer().autoIncrement(),
   title: Sqlite.Column.text(),
-  meta: Sqlite.Column.json(Schema.Struct({ a: Schema.Number })),
+  meta: Sqlite.Column.json(Schema.Struct({ a: Schema.Finite })),
 });
 const plainDocs = Table.make("plain_docs", {
-  id: custom("integer", Schema.Number),
+  id: custom("integer", Schema.Int),
   title: custom("text", Schema.String),
 });
 const pgApp = Database.make("pg", { pgDocs, plainDocs });
@@ -101,7 +103,7 @@ export const dialectTypeTests = () => {
 
   check("SQLite-only expressions", () => {
     lite.select({ m: Sqlite.Json.patch(liteDocs.meta, { a: 1 }) }).from(liteDocs);
-    const q = pg.select({ ok: Sqlite.Json.valid(pgDocs.title as never) }).from(pgDocs);
+    const q = pg.select({ ok: Sqlite.Json.valid(pgDocs.meta) }).from(pgDocs);
     expectTypeOf<Run<typeof q>>().toEqualTypeOf<TableNotInQuery<SqliteOnly>>();
     // SQLite extension functions, and their virtual tables, are SQLite's.
     lite.select({ n: Sqlite.MathFunctions.sqrt(liteDocs.id) }).from(liteDocs);
@@ -192,13 +194,13 @@ export const dialectTypeTests = () => {
       slots: Pg.Column.int4multirange(),
     });
     expectTypeOf(Postgres.rangeLower(spans.seats)).toEqualTypeOf<
-      Expr<number | null, "spans" | PostgresOnly>
+      Expr<Option.Option<number>, "spans" | PostgresOnly>
     >();
     expectTypeOf(Postgres.rangeContains(spans.seats, 3)).toEqualTypeOf<
       Expr<boolean, "spans" | PostgresOnly>
     >();
     expectTypeOf(Postgres.rangeIsEmpty(spans.during)).toEqualTypeOf<
-      Expr<boolean | null, "spans" | PostgresOnly>
+      Expr<Option.Option<boolean>, "spans" | PostgresOnly>
     >();
     Postgres.rangeOverlaps(spans.seats, Range.make(1, 2));
     Postgres.rangeContains(spans.slots, Range.make(1, 2));
@@ -229,7 +231,7 @@ export const dialectTypeTests = () => {
     expectTypeOf<Row["wait"]>().toEqualTypeOf<Duration.Duration>();
     expectTypeOf<Row["cost"]>().toEqualTypeOf<BigDecimal.BigDecimal>();
     expectTypeOf<Row["spot"]>().toEqualTypeOf<Pg.Geometric.Point>();
-    expectTypeOf<Row["ring"]>().toEqualTypeOf<Pg.Geometric.Circle | null>();
+    expectTypeOf<Row["ring"]>().toEqualTypeOf<Option.Option<Pg.Geometric.Circle>>();
     expectTypeOf<Row["host"]>().toEqualTypeOf<string>();
     expectTypeOf<Table.Dialects<typeof kinds>>().toEqualTypeOf<"postgres">();
   });
@@ -237,8 +239,8 @@ export const dialectTypeTests = () => {
   check("Identity columns and sequences are Postgres only", () => {
     const seq = Pg.Sequence.make("n");
     const ids = Table.make("ids", {
-      always: custom("integer", Schema.Number).identity({ always: true }),
-      byDefault: custom("integer", Schema.Number).identity({ start: 10 }),
+      always: custom("integer", Schema.Int).identity({ always: true }),
+      byDefault: custom("integer", Schema.Int).identity({ start: 10 }),
       next: custom("bigint", Schema.BigInt).defaultSql(Pg.Sequence.nextvalDefault(seq)),
       name: custom("text", Schema.String),
     });
@@ -301,7 +303,7 @@ export const dialectTypeTests = () => {
     const t = titled("t", { min: 1 });
     const q = pg.select({ id: t.id, title: t.title }).from(t);
     expectTypeOf<Effect.Success<ReturnType<typeof q.asEffect>>>().toEqualTypeOf<
-      ReadonlyArray<{ readonly id: number; readonly title: string | null }>
+      ReadonlyArray<{ readonly id: number; readonly title: Option.Option<string> }>
     >();
     // @ts-expect-error a wrong argument type
     titled("t", { min: "one" });
@@ -328,7 +330,7 @@ export const dialectTypeTests = () => {
     });
     type ValueOf<E> = E extends Expr<infer T, any> ? T : never;
     expectTypeOf<ValueOf<ReturnType<typeof agg<{ v: typeof pgDocs.id }>>>>().toEqualTypeOf<
-      bigint | null
+      Option.Option<bigint>
     >();
   });
 

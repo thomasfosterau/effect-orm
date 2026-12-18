@@ -28,10 +28,13 @@
  * drops and recreates it.
  */
 import { Dialect, SchemaObject, Table } from "@thomasfosterau/effect-orm";
-import type { Migration, Snapshot } from "@thomasfosterau/effect-orm";
+import { Migration } from "@thomasfosterau/effect-orm";
 import { Compiler } from "@thomasfosterau/effect-orm/Dialect";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
 import type { Role } from "./Role.ts";
+import { type OrNullable } from "@thomasfosterau/effect-orm/Expr";
+import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
 
 /** The commands a policy applies to. */
 export type Command = "all" | "select" | "insert" | "update" | "delete";
@@ -46,23 +49,23 @@ export type Grantee =
   | (string & {});
 
 type Condition<T extends Table.AnyTable> =
-  | Expr<boolean | null, Table.Scope<T>>
-  | ((table: T) => Expr<boolean | null, Table.Scope<T>>);
+  | Expr<OrNullable<boolean>, Table.Scope<T>>
+  | ((table: T) => Expr<OrNullable<boolean>, Table.Scope<T>>);
 
 export interface Options<T extends Table.AnyTable> {
   /**
    * `permissive` (the default): a row passes if any permissive policy lets
    * it. `restrictive`: every restrictive policy must also let it.
    */
-  readonly as?: "permissive" | "restrictive" | undefined;
+  readonly as?: "permissive" | "restrictive";
   /** The command it applies to. Defaults to `"all"`. */
-  readonly for?: Command | undefined;
+  readonly for?: Command;
   /** The roles it applies to. Defaults to every role (`PUBLIC`). */
-  readonly to?: ReadonlyArray<Grantee> | undefined;
+  readonly to?: ReadonlyArray<Grantee>;
   /** Which existing rows are visible (and can be updated or deleted). */
-  readonly using?: Condition<T> | undefined;
+  readonly using?: Condition<T>;
   /** Which new rows (inserted, or updated to) are allowed. */
-  readonly withCheck?: Condition<T> | undefined;
+  readonly withCheck?: Condition<T>;
 }
 
 export interface PolicyDefinition {
@@ -85,7 +88,7 @@ export interface Policy<T extends Table.AnyTable = Table.AnyTable>
 const keywords = new Set(["public", "current_user", "current_role", "session_user"]);
 
 const roleSql = (g: Grantee): string =>
-  typeof g !== "string"
+  !P.isString(g)
     ? Dialect.postgres.quote(g.name)
     : keywords.has(g.toLowerCase())
       ? g.toUpperCase()
@@ -110,7 +113,7 @@ export const make = <T extends Table.AnyTable>(
   }
   const condition = (c: Condition<T> | undefined): string | undefined => {
     if (c === undefined) return undefined;
-    const e = typeof c === "function" ? c(table) : c;
+    const e = P.isFunction(c) ? c(table) : c;
     return new Compiler(Dialect.postgres, true).node(e.node);
   };
   const m = Table.meta(table);
@@ -125,7 +128,7 @@ export const make = <T extends Table.AnyTable>(
         return {
           dependsOn: [
             ctx.keyOf(table),
-            ...(options.to ?? []).flatMap((g) => (typeof g === "string" ? [] : [ctx.keyOf(g)])),
+            ...(options.to ?? []).flatMap((g) => (P.isString(g) ? [] : [ctx.keyOf(g)])),
           ],
           definition: {
             policy: name,
@@ -155,21 +158,19 @@ const on = (d: PolicyDefinition) =>
 
 /** The migrator's renderer for `policy` objects. */
 export const kinds: Record<string, Migration.KindRenderer> = {
-  policy: {
-    create: (o: Snapshot.ObjectSnapshot) => {
-      const d = o.definition as PolicyDefinition;
+  policy: Migration.kind<PolicyDefinition>({
+    create: (o) => {
+      const d = o.definition;
       return [
         `CREATE POLICY ${on(d)} AS ${d.as} FOR ${d.for} TO ${d.to.join(", ")}${d.using !== undefined ? ` USING (${d.using})` : ""}${d.withCheck !== undefined ? ` WITH CHECK (${d.withCheck})` : ""}`,
       ];
     },
-    drop: (o: Snapshot.ObjectSnapshot) => [
-      `DROP POLICY IF EXISTS ${on(o.definition as PolicyDefinition)}`,
-    ],
+    drop: (o) => [`DROP POLICY IF EXISTS ${on(o.definition)}`],
     // ALTER POLICY changes roles and conditions; a condition can't be
     // removed, and the command and kind can't change: recreate for those.
     replace: (before, after) => {
-      const b = before.definition as PolicyDefinition;
-      const a = after.definition as PolicyDefinition;
+      const b = before.definition;
+      const a = after.definition;
       if (
         a.as !== b.as ||
         a.for !== b.for ||
@@ -183,7 +184,7 @@ export const kinds: Record<string, Migration.KindRenderer> = {
         ...(a.using !== b.using ? [`USING (${a.using})`] : []),
         ...(a.withCheck !== b.withCheck ? [`WITH CHECK (${a.withCheck})`] : []),
       ];
-      return parts.length === 0 ? [] : [`ALTER POLICY ${on(a)} ${parts.join(" ")}`];
+      return Arr.isReadonlyArrayEmpty(parts) ? [] : [`ALTER POLICY ${on(a)} ${parts.join(" ")}`];
     },
-  },
+  }),
 };

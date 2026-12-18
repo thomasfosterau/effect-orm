@@ -21,6 +21,7 @@
  * The coordinate columns are the columns after the first one that aren't
  * auxiliary, in order: min, max, min, max...
  */
+import * as Arr from "effect/Array";
 import type { SqliteOnly } from "@thomasfosterau/effect-orm/Dialect";
 import { and, gte, lte, Table } from "@thomasfosterau/effect-orm";
 import type { Predicate } from "@thomasfosterau/effect-orm/Expr";
@@ -28,14 +29,15 @@ import type { AnyColumnBuilder } from "@thomasfosterau/effect-orm/Column";
 import { Dialect } from "@thomasfosterau/effect-orm";
 import * as Extension from "./Extension.ts";
 import * as VirtualTable from "./VirtualTable.ts";
+import * as R from "effect/Record";
 
 const quote = Dialect.sqlite.quote;
 
 export interface TableOptions<K extends string> {
   /** Columns stored beside the box but not indexed (`+name`), by key. */
-  readonly auxiliary?: ReadonlyArray<K> | undefined;
+  readonly auxiliary?: ReadonlyArray<K>;
   /** `rtree_i32`: store coordinates as 32-bit integers rather than 32-bit floats. */
-  readonly int32?: boolean | undefined;
+  readonly int32?: boolean;
 }
 
 type TableFn = <const Name extends string, const B extends Record<string, AnyColumnBuilder>>(
@@ -48,7 +50,7 @@ const tableOf =
   (extension: Extension.AnyExtension): TableFn =>
   (name, columns, options = {}) => {
     const names = VirtualTable.columnNames(columns);
-    const keys = Object.keys(columns);
+    const keys = R.keys(columns);
     const auxiliary = new Set<string>(options.auxiliary ?? []);
     const [id, ...rest] = keys;
     const coordinates = rest.filter((k) => !auxiliary.has(k));
@@ -80,13 +82,13 @@ export type Box<T extends Table.AnyTable> = { readonly [K in keyof ColumnsOf<T>]
 
 /** The box's coordinate columns, as min/max pairs in the table's column order. */
 const pairs = <T extends Table.AnyTable>(table: T, box: Box<T>) => {
-  const columns = Object.entries(Table.getColumns(table)).filter(
+  const columns = R.toEntries(Table.getColumns(table)).filter(
     ([k]) => (box as Record<string, number | undefined>)[k] !== undefined,
   );
   if (columns.length % 2 !== 0) throw new Error("R*Tree: a box needs both ends of each dimension");
   const out: Array<[min: Table.AnyColumn, max: Table.AnyColumn, lo: number, hi: number]> = [];
   for (let i = 0; i < columns.length; i += 2) {
-    const [minKey, min] = columns[i]!;
+    const [minKey, min] = Arr.getUnsafe(columns, i);
     const [maxKey, max] = columns[i + 1]!;
     const b = box as Record<string, number>;
     out.push([min, max, b[minKey]!, b[maxKey]!]);

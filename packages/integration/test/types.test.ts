@@ -85,6 +85,9 @@ export const pgColumns: Columns = {
 const s = makeSchema(sqliteColumns);
 const p = makeSchema(pgColumns);
 
+/** A client over any declared database, for types only. */
+declare const clientOf: <D extends Database.AnyDatabase>(database: D) => Client.Client<D>;
+
 // Never called: only type checked.
 export const typeTests = (db: Client.Client<typeof s.app>) => {
   // --- the shared schema has the same row types on both dialects -------------
@@ -93,12 +96,12 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
   expectTypeOf<Table.Insert<typeof s.posts>>().toEqualTypeOf<Table.Insert<typeof p.posts>>();
   expectTypeOf<Table.Select<typeof s.samples>>().toEqualTypeOf<{
     readonly id: number;
-    readonly int: number | null;
-    readonly real: number | null;
-    readonly text: string | null;
-    readonly bool: boolean | null;
-    readonly ts: DateTime.Utc | null;
-    readonly choice: "a" | "b" | "c" | null;
+    readonly int: Option.Option<number>;
+    readonly real: Option.Option<number>;
+    readonly text: Option.Option<string>;
+    readonly bool: Option.Option<boolean>;
+    readonly ts: Option.Option<DateTime.Utc>;
+    readonly choice: Option.Option<"a" | "b" | "c">;
   }>();
 
   // Everything with a default, autoIncrement, defaultFn or NULL is optional on insert.
@@ -110,7 +113,7 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
     readonly real?: number;
     readonly sqlTs?: DateTime.Utc;
     readonly fnText?: string;
-    readonly maybe?: string | null;
+    readonly maybe?: string | Option.Option<string>;
   }>();
 
   // --- Postgres column types ---------------------------------------------------
@@ -124,7 +127,7 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
     mood: Pg.Column.enumOf(mood),
     email: Pg.Column.domainOf(email),
     at: Pg.Column.timestamp(),
-    doc: Pg.Column.jsonb(Schema.Struct({ a: Schema.Number })).nullable(),
+    doc: Pg.Column.jsonb(Schema.Struct({ a: Schema.Finite })).nullable(),
     flag: Pg.Column.boolean(),
   });
   expectTypeOf<Table.Select<typeof pgTable>>().toEqualTypeOf<{
@@ -134,7 +137,7 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
     readonly mood: "happy" | "sad";
     readonly email: string;
     readonly at: DateTime.Utc;
-    readonly doc: { readonly a: number } | null;
+    readonly doc: Option.Option<{ readonly a: number }>;
     readonly flag: boolean;
   }>();
   // @ts-expect-error not an enum value
@@ -143,19 +146,19 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
   // --- operators -----------------------------------------------------------------
 
   // Comparisons are NULL when an operand can be (three-valued logic).
-  expectTypeOf(eq(s.users.age, 3)).toEqualTypeOf<Expr<boolean | null, "users">>();
+  expectTypeOf(eq(s.users.age, 3)).toEqualTypeOf<Expr<Option.Option<boolean>, "users">>();
   expectTypeOf(eq(s.users.id, 3)).toEqualTypeOf<Expr<boolean, "users">>();
   expectTypeOf(eq(s.posts.reviewerId, s.users.id)).toEqualTypeOf<
-    Expr<boolean | null, "posts" | "users">
+    Expr<Option.Option<boolean>, "posts" | "users">
   >();
   expectTypeOf(isNull(s.users.age)).toEqualTypeOf<Expr<boolean, "users">>();
   expectTypeOf(and(eq(s.users.id, 1), eq(s.posts.id, 2))).toEqualTypeOf<
     Expr<boolean, "users" | "posts">
   >();
   expectTypeOf(or(eq(s.users.id, 1), gt(s.users.age, 2))).toEqualTypeOf<
-    Expr<boolean | null, "users">
+    Expr<Option.Option<boolean>, "users">
   >();
-  expectTypeOf(not(like(s.users.bio, "%"))).toEqualTypeOf<Expr<boolean | null, "users">>();
+  expectTypeOf(not(like(s.users.bio, "%"))).toEqualTypeOf<Expr<Option.Option<boolean>, "users">>();
   expectTypeOf(or()).toEqualTypeOf<Expr<boolean, never>>();
   // Every comparison is a Predicate, so where() takes it.
   expectTypeOf(eq(s.users.age, 3)).toExtend<Predicate<"users">>();
@@ -195,10 +198,10 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
       readonly n: number;
       readonly c: number;
       readonly d: number;
-      readonly sum: number | null;
-      readonly avg: number | null;
-      readonly min: string | null;
-      readonly max: DateTime.Utc | null;
+      readonly sum: Option.Option<number>;
+      readonly avg: Option.Option<number>;
+      readonly min: Option.Option<string>;
+      readonly max: Option.Option<DateTime.Utc>;
     }>
   >();
   // @ts-expect-error sum is for numbers
@@ -227,7 +230,7 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
   // --- raw sql -------------------------------------------------------------------
 
   const raw = sql`length(${s.users.name})`;
-  expectTypeOf(raw.as(Schema.Number)).toEqualTypeOf<
+  expectTypeOf(raw.as(Schema.Finite)).toEqualTypeOf<
     import("@thomasfosterau/effect-orm/Expr").Expr<number, "users">
   >();
   // A raw fragment over posts still cannot sneak into a users query.
@@ -261,7 +264,7 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
     .where(eq(s.users.id, 1))
     .returning({ id: s.users.id, bio: s.users.bio });
   expectTypeOf<Success<typeof ret>>().toEqualTypeOf<
-    ReadonlyArray<{ readonly id: number; readonly bio: string | null }>
+    ReadonlyArray<{ readonly id: number; readonly bio: Option.Option<string> }>
   >();
   expectTypeOf<Requires<typeof ret>>().toEqualTypeOf<never>();
 
@@ -276,7 +279,8 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
   // --- derived schemas -----------------------------------------------------------
 
   const insert = Table.insertSchema(s.users);
-  expectTypeOf<typeof insert.Type>().toEqualTypeOf<Table.Insert<typeof s.users>>();
+  // The schema takes nullable columns as an `Option`; `Table.Insert` also takes the value.
+  expectTypeOf<typeof insert.Type>().toExtend<Table.Insert<typeof s.users>>();
   const update = Table.updateSchema(s.posts);
   expectTypeOf<keyof typeof update.Type>().toEqualTypeOf<keyof Table.Select<typeof s.posts>>();
 
@@ -295,7 +299,7 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
     readonly n: number;
   }>();
   const withView = Database.make("v", { ...s.app.objects, published });
-  const vdb = null as unknown as Client.Client<typeof withView>;
+  const vdb = clientOf(withView);
   vdb.select().from(published);
   // @ts-expect-error views cannot be written to
   vdb.insert(published);
@@ -313,7 +317,7 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
   // Selected comparisons are NULL when their operand can be (fixed bug B2).
   expectTypeOf<Success<typeof selected>>().toEqualTypeOf<
     ReadonlyArray<{
-      readonly old: boolean | null;
+      readonly old: Option.Option<boolean>;
       readonly id: boolean;
       readonly known: boolean;
     }>
@@ -347,14 +351,14 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
       .correlate(s.posts)
       .where(eq(s.comments.postId, s.posts.id)),
   );
-  expectTypeOf(n).toEqualTypeOf<Expr<number | null, "posts">>();
+  expectTypeOf(n).toEqualTypeOf<Expr<Option.Option<number>, "posts">>();
   // @ts-expect-error two fields
   scalar(db.select({ a: s.users.id, b: s.users.name }).from(s.users));
 
   // inArray / notInArray take a one-field subquery of the same type.
   const ids = db.select({ id: s.comments.authorId }).from(s.comments);
-  expectTypeOf(inArray(s.users.id, ids)).toEqualTypeOf<Expr<boolean | null, "users">>();
-  expectTypeOf(notInArray(s.users.id, ids)).toEqualTypeOf<Expr<boolean | null, "users">>();
+  expectTypeOf(inArray(s.users.id, ids)).toEqualTypeOf<Expr<Option.Option<boolean>, "users">>();
+  expectTypeOf(notInArray(s.users.id, ids)).toEqualTypeOf<Expr<Option.Option<boolean>, "users">>();
   // @ts-expect-error the subquery selects numbers
   inArray(s.users.name, ids);
 
@@ -365,18 +369,18 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
     .groupBy(s.posts.authorId)
     .as("top");
   expectTypeOf(top.views).toEqualTypeOf<
-    Table.Column<"top", Schema.Codec<number | null, any, never, never>, true, false>
+    Table.Column<"top", Schema.Codec<Option.Option<number>, any, never, never>, true, false>
   >();
   const joinedTop = db
     .select({ name: s.users.name, views: top.views })
     .from(s.users)
     .innerJoin(top, eq(top.authorId, s.users.id));
   expectTypeOf<Success<typeof joinedTop>>().toEqualTypeOf<
-    ReadonlyArray<{ readonly name: string; readonly views: number | null }>
+    ReadonlyArray<{ readonly name: string; readonly views: Option.Option<number> }>
   >();
   const fromTop = db.select().from(top);
   expectTypeOf<Success<typeof fromTop>>().toEqualTypeOf<
-    ReadonlyArray<{ readonly authorId: number; readonly views: number | null }>
+    ReadonlyArray<{ readonly authorId: number; readonly views: Option.Option<number> }>
   >();
   // A correlated subquery can only be joined laterally.
   const lateral = commented.as("c");
@@ -412,19 +416,21 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
     Expr<unknown, "users" | "posts">
   >();
   expectTypeOf(sql.join([1, 2], sql`${s.comments.id}`)).toExtend<Expr<unknown, "comments">>();
-  expectTypeOf(sql`${s.users.id}`.mapWith(Schema.Number)).toEqualTypeOf<Expr<number, "users">>();
+  expectTypeOf(sql`${s.users.id}`.mapWith(Schema.Finite)).toEqualTypeOf<Expr<number, "users">>();
   expectTypeOf(sql`EXISTS ${commented}`).toExtend<Expr<unknown, "posts">>();
 
   // --- more operators ----------------------------------------------------------------
 
-  expectTypeOf(ilike(s.users.bio, "%x%")).toEqualTypeOf<Expr<boolean | null, "users">>();
+  expectTypeOf(ilike(s.users.bio, "%x%")).toEqualTypeOf<Expr<Option.Option<boolean>, "users">>();
   expectTypeOf(notIlike(s.users.name, "%x%")).toEqualTypeOf<Expr<boolean, "users">>();
   expectTypeOf(notLike(s.users.name, "%x%")).toEqualTypeOf<Expr<boolean, "users">>();
-  expectTypeOf(notBetween(s.users.age, 1, 2)).toEqualTypeOf<Expr<boolean | null, "users">>();
+  expectTypeOf(notBetween(s.users.age, 1, 2)).toEqualTypeOf<
+    Expr<Option.Option<boolean>, "users">
+  >();
   // @ts-expect-error ilike takes text
   ilike(s.users.id, "1");
   // A comparison with a nullable expression is NULL when it is.
-  expectTypeOf(eq(s.posts.views, n)).toEqualTypeOf<Expr<boolean | null, "posts">>();
+  expectTypeOf(eq(s.posts.views, n)).toEqualTypeOf<Expr<Option.Option<boolean>, "posts">>();
 
   // --- repositories --------------------------------------------------------------
 
@@ -465,7 +471,7 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
     (t) => [Constraint.primaryKey({ columns: [t.a, t.b] })],
   );
   const keyed = Database.make("k", { keyless, pair, tableKeyed });
-  const kdb = null as unknown as Client.Client<typeof keyed>;
+  const kdb = clientOf(keyed);
   // @ts-expect-error a repository needs a primary key
   Repository.make(kdb, keyless);
   // @ts-expect-error composite primary keys are not supported yet
@@ -530,21 +536,19 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
   // --- tables and columns by name ------------------------------------------------------
 
   // Every builder takes a table looked up by name; rows and values are untyped.
-  const byName = Option.getOrThrow(Database.table(s.app, "users"));
-  const emailColumn = Option.getOrThrow(Table.column(byName, "email"));
-  const foundByName = db
-    .select()
-    .from(byName)
-    .where(eq(emailColumn, "a@example.com" as unknown));
-  expectTypeOf<Requires<typeof foundByName>>().toEqualTypeOf<never>();
-  db.insert(byName).values({ email: "x" } as Record<string, unknown>);
-  db.update(byName)
-    .set({ email: "x" } as Record<string, unknown>)
-    .where(eq(emailColumn, "x"));
-  db.deleteFrom(byName).where(inArray(emailColumn, ["x"]));
-  const other = Database.make("other", { t: Table.make("t", {}) });
-  // @ts-expect-error a table of another database
-  db.select().from(Option.getOrThrow(Database.table(other, "t")));
+  Effect.gen(function* () {
+    const byName = yield* Effect.fromOption(Database.table(s.app, "users"));
+    const emailColumn = yield* Effect.fromOption(Table.column(byName, "email"));
+    const anyEmail: unknown = "a@example.com";
+    const foundByName = db.select().from(byName).where(eq(emailColumn, anyEmail));
+    expectTypeOf<Requires<typeof foundByName>>().toEqualTypeOf<never>();
+    db.insert(byName).values({ email: "x" });
+    db.update(byName).set({ email: "x" }).where(eq(emailColumn, "x"));
+    db.deleteFrom(byName).where(inArray(emailColumn, ["x"]));
+    const other = Database.make("other", { t: Table.make("t", {}) });
+    // @ts-expect-error a table of another database
+    db.select().from(yield* Effect.fromOption(Database.table(other, "t")));
+  });
 };
 
 // ---------------------------------------------------------------------------
@@ -580,7 +584,7 @@ export const serviceTypes = () => {
   // @ts-expect-error a database the service does not declare
   ServiceDb.layer({ app: appPrimary, analytics: appPrimary, billing: appPrimary });
 
-  const serviceProgram = Effect.gen(function* () {
+  const serviceProgram = Effect.fn("serviceProgram")(function* () {
     const db = yield* ServiceDb;
     expectTypeOf(db.app.sql).toEqualTypeOf<SqlClient.SqlClient>();
     expectTypeOf(db.analytics.database).toEqualTypeOf<typeof serviceAnalytics>();
@@ -589,5 +593,5 @@ export const serviceTypes = () => {
     db.analytics.select().from(serviceSchema.users);
     return yield* db.select().from(serviceEvents);
   });
-  expectTypeOf<Requires<typeof serviceProgram>>().toEqualTypeOf<ServiceDb>();
+  expectTypeOf<Requires<ReturnType<typeof serviceProgram>>>().toEqualTypeOf<ServiceDb>();
 };

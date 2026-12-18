@@ -1,12 +1,13 @@
 import * as TestPglite from "./pglite.ts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
-import { describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { describe, expect } from "vite-plus/test";
 import { Database, Table } from "@thomasfosterau/effect-orm";
 import { Column, Migrator, PgSchema, Role } from "../src/index.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(TestPglite.layer({}))));
+  effect.pipe(Effect.provide(TestPglite.layer({})));
 
 const query = <A extends object>(text: string) =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
@@ -33,7 +34,7 @@ const reader = Role.make("app_reader");
 const writer = Role.make("app_writer");
 
 describe("Postgres roles and grants", () => {
-  it("creates roles before their grants, and grants on tables", () =>
+  it.effect("creates roles before their grants, and grants on tables", () =>
     run(
       Effect.gen(function* () {
         const plan = yield* Migrator.apply(
@@ -62,9 +63,10 @@ describe("Postgres roles and grants", () => {
         );
         expect(login).toEqual([{ rolcanlogin: false }]);
       }),
-    ));
+    ),
+  );
 
-  it("changes privileges in place, keeping the role's members", () =>
+  it.effect("changes privileges in place, keeping the role's members", () =>
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(
@@ -89,9 +91,10 @@ describe("Postgres roles and grants", () => {
         ]);
         expect(yield* privileges("service", "users")).toEqual(["SELECT", "UPDATE"]);
       }),
-    ));
+    ),
+  );
 
-  it("revokes grants before dropping their role", () =>
+  it.effect("revokes grants before dropping their role", () =>
     run(
       Effect.gen(function* () {
         const v1 = Table.make("users", { id: Column.integer(), email: Column.text() });
@@ -105,9 +108,10 @@ describe("Postgres roles and grants", () => {
         ]);
         expect(yield* query(`SELECT 1 FROM pg_roles WHERE rolname = 'app_reader'`)).toEqual([]);
       }),
-    ));
+    ),
+  );
 
-  it("grants on a whole schema, including tables created later", () =>
+  it.effect("grants on a whole schema, including tables created later", () =>
     run(
       Effect.gen(function* () {
         const core = PgSchema.make("core");
@@ -133,9 +137,10 @@ describe("Postgres roles and grants", () => {
         );
         expect(usage).toEqual([{ ok: true }]);
       }),
-    ));
+    ),
+  );
 
-  it("grants USAGE on the schema of tables it grants on", () =>
+  it.effect("grants USAGE on the schema of tables it grants on", () =>
     run(
       Effect.gen(function* () {
         const core = PgSchema.make("core");
@@ -146,9 +151,10 @@ describe("Postgres roles and grants", () => {
         expect(plan.statements).toContain(`GRANT USAGE ON SCHEMA "core" TO "app_reader"`);
         expect(plan.statements).toContain(`GRANT SELECT ON "core"."nodes" TO "app_reader"`);
       }),
-    ));
+    ),
+  );
 
-  it("adopts a role that already exists", () =>
+  it.effect("adopts a role that already exists", () =>
     run(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
@@ -158,7 +164,8 @@ describe("Postgres roles and grants", () => {
         );
         expect(yield* privileges("app_reader", "users")).toEqual(["SELECT"]);
       }),
-    ));
+    ),
+  );
 
   it("rejects an empty grant", () => {
     expect(() => Role.grant(reader, [], [users])).toThrow(/no privileges/);

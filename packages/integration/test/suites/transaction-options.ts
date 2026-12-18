@@ -1,3 +1,5 @@
+import * as Arr from "effect/Array";
+import * as Option from "effect/Option";
 /**
  * Transaction options (isolation level, access mode, deferrable on
  * Postgres; locking behavior on SQLite), the retry pattern for
@@ -7,20 +9,25 @@ import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import { describe, expect } from "vite-plus/test";
 import { Client, count, eq } from "@thomasfosterau/effect-orm";
-import { type Harness, rawQuery } from "../harness.ts";
+import { ExpectationError, type Harness, rawQuery } from "../harness.ts";
 import { fixture } from "../schema.ts";
+import * as P from "effect/Predicate";
 
 /** The defect an effect died with. */
 const defect = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  Effect.map(Effect.exit(effect), (exit) => {
-    if (Exit.isSuccess(exit)) throw new Error("Expected a defect, got a success");
+  Effect.flatMap(Effect.exit(effect), (exit) => {
+    if (Exit.isSuccess(exit))
+      return Effect.die(new ExpectationError({ message: "Expected a defect, got a success" }));
     const die = Cause.findDefect(exit.cause);
-    if (die._tag !== "Success")
-      throw new Error(`Expected a defect, got ${Cause.pretty(exit.cause)}`);
-    return die.success;
+    return Result.isSuccess(die)
+      ? Effect.succeed(die.success)
+      : Effect.die(
+          new ExpectationError({ message: `Expected a defect, got ${Cause.pretty(exit.cause)}` }),
+        );
   });
 
 export const transactionOptions = (h: Harness) => {
@@ -28,16 +35,14 @@ export const transactionOptions = (h: Harness) => {
   const isPostgres = h.dialect.name === "postgres";
 
   describe("transaction options", () => {
-    if (isPostgres) {
-      test("isolationLevel goes into BEGIN", (db) =>
-        Effect.gen(function* () {
-          const level = (options?: Client.TransactionOptions) =>
-            db.transaction(
-              rawQuery<{ level: string }>(
-                "SELECT current_setting('transaction_isolation') AS level",
-              ),
-              options,
-            );
+    describe.runIf(isPostgres)("on Postgres", () => {
+      test("isolationLevel goes into BEGIN", (db) => {
+        const level = (options?: Client.TransactionOptions) =>
+          db.transaction(
+            rawQuery<{ level: string }>("SELECT current_setting('transaction_isolation') AS level"),
+            options,
+          );
+        return Effect.gen(function* () {
           expect(yield* level()).toEqual([{ level: "read committed" }]);
           expect(yield* level({ isolationLevel: "repeatable read" })).toEqual([
             { level: "repeatable read" },
@@ -45,7 +50,8 @@ export const transactionOptions = (h: Harness) => {
           expect(yield* level({ isolationLevel: "serializable" })).toEqual([
             { level: "serializable" },
           ]);
-        }));
+        });
+      });
 
       test("accessMode read only rejects writes", (db, s) =>
         Effect.gen(function* () {
@@ -76,15 +82,19 @@ export const transactionOptions = (h: Harness) => {
           const error = yield* defect(db.transaction(Effect.void, { behavior: "exclusive" }));
           expect(error).toBeInstanceOf(Client.TransactionOptionsError);
         }));
-    } else {
+    });
+    describe.skipIf(isPostgres)("not on Postgres", () => {
       test("behavior picks the BEGIN and commits", (db, s) =>
         Effect.gen(function* () {
-          for (const behavior of ["deferred", "immediate", "exclusive"] as const) {
-            yield* db.transaction(
-              db.insert(s.users).values({ name: behavior, email: `${behavior}@x` }),
-              { behavior },
-            );
-          }
+          yield* Effect.forEach(
+            ["deferred", "immediate", "exclusive"] as const,
+            (behavior) =>
+              db.transaction(
+                db.insert(s.users).values({ name: behavior, email: `${behavior}@x` }),
+                { behavior },
+              ),
+            { concurrency: 1, discard: true },
+          );
           expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 3 });
         }));
 
@@ -101,12 +111,13 @@ export const transactionOptions = (h: Harness) => {
             yield* defect(db.transaction(Effect.void, { accessMode: "read only" })),
           ).toBeInstanceOf(Client.TransactionOptionsError);
         }));
-    }
+    });
 
     test("a value outside the declared ones is a defect, never SQL", (db) =>
       Effect.gen(function* () {
         const error = yield* defect(
-          db.transaction(Effect.void, { isolationLevel: "serializable; DROP TABLE users" as any }),
+          // @ts-expect-error not an isolation level: transaction checks at run time too.
+          db.transaction(Effect.void, { isolationLevel: "serializable; DROP TABLE users" }),
         );
         expect(error).toBeInstanceOf(Client.TransactionOptionsError);
       }));
@@ -159,7 +170,7 @@ export const transactionOptions = (h: Harness) => {
         expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 1 });
       }));
 
-    if (h.name === "postgres") {
+    describe.runIf(h.name === "postgres")("on Postgres", () => {
       test("retrying serialization failures, as documented", (db, s) =>
         Effect.gen(function* () {
           // Write skew: two transactions each read the count, then insert.
@@ -182,8 +193,9 @@ export const transactionOptions = (h: Harness) => {
               .pipe(
                 Effect.retry({
                   while: (e) =>
-                    e._tag === "SqlError" &&
-                    (e.reason._tag === "SerializationError" || e.reason._tag === "DeadlockError"),
+                    P.isTagged(e, "SqlError") &&
+                    (P.isTagged(e.reason, "SerializationError") ||
+                      P.isTagged(e.reason, "DeadlockError")),
                   times: 5,
                   schedule: Schedule.exponential("10 millis").pipe(Schedule.jittered),
                 }),
@@ -195,7 +207,7 @@ export const transactionOptions = (h: Harness) => {
           expect(attempts).toBeGreaterThanOrEqual(3);
           expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 2 });
         }));
-    }
+    });
   });
 
   describe("db.batch", () => {
@@ -211,7 +223,7 @@ export const transactionOptions = (h: Harness) => {
         expect(rows).toEqual([{ name: "Ada" }, { name: "Bob" }]);
         expect(none).toEqual([]);
         // The result types follow the queries.
-        const name: string = rows[0]!.name;
+        const name: string = Arr.getUnsafe(rows, 0).name;
         expect(name).toBe("Ada");
       }));
 
@@ -225,7 +237,7 @@ export const transactionOptions = (h: Harness) => {
           db.deleteFrom(s.posts).all(),
           db.select({ n: count() }).from(s.posts),
         ]);
-        expect(updated).toEqual([{ age: 99 }]);
+        expect(updated).toEqual([{ age: Option.some(99) }]);
         expect(remaining).toEqual([{ n: 0 }]);
       }),
     );

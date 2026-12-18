@@ -19,9 +19,12 @@
  * ... SET`).
  */
 import { Dialect, SchemaObject, Table } from "@thomasfosterau/effect-orm";
-import type { Migration, Snapshot } from "@thomasfosterau/effect-orm";
+import { Migration } from "@thomasfosterau/effect-orm";
 import { Compiler } from "@thomasfosterau/effect-orm/Dialect";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
+import { type OrNullable } from "@thomasfosterau/effect-orm/Expr";
+import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
 
 export type Action = "insert" | "update" | "delete" | "truncate";
 
@@ -35,20 +38,20 @@ export interface PublishedTable {
 export const table = <T extends Table.AnyTable>(
   t: T,
   options: {
-    readonly columns?: ReadonlyArray<Table.Columns<T>[keyof Table.Columns<T>]> | undefined;
+    readonly columns?: ReadonlyArray<Table.Columns<T>[keyof Table.Columns<T>]>;
     readonly where?:
-      | Expr<boolean | null, Table.Scope<T>>
-      | ((table: T) => Expr<boolean | null, Table.Scope<T>>)
+      | Expr<OrNullable<boolean>, Table.Scope<T>>
+      | ((table: T) => Expr<OrNullable<boolean>, Table.Scope<T>>)
       | undefined;
   } = {},
 ): PublishedTable => ({
   table: t,
   sql: (c) => {
     const m = Table.meta(t);
-    const where = typeof options.where === "function" ? options.where(t) : options.where;
+    const where = P.isFunction(options.where) ? options.where(t) : options.where;
     const columns = options.columns as ReadonlyArray<{ readonly name: string }> | undefined;
     return `${Dialect.quoteQualified(Dialect.postgres, m.namespace, m.sqlName)}${
-      columns && columns.length > 0
+      columns && Arr.isReadonlyArrayNonEmpty(columns)
         ? ` (${columns.map((col) => Dialect.postgres.quote(col.name)).join(", ")})`
         : ""
     }${where ? ` WHERE (${c.node(where.node)})` : ""}`;
@@ -59,9 +62,9 @@ export interface Options {
   /** The tables, or `"all"` for every table in the database (`FOR ALL TABLES`). */
   readonly tables: ReadonlyArray<PublishedTable | Table.AnyTable> | "all";
   /** What to publish. Defaults to every action. */
-  readonly publish?: ReadonlyArray<Action> | undefined;
+  readonly publish?: ReadonlyArray<Action>;
   /** Publish a partitioned table's changes as its own, not its partitions'. */
-  readonly viaRoot?: boolean | undefined;
+  readonly viaRoot?: boolean;
 }
 
 export interface PublicationDefinition {
@@ -110,32 +113,33 @@ const withClause = (d: PublicationDefinition, reset: boolean): string => {
       : []),
     ...(d.viaRoot || reset ? [`publish_via_partition_root = ${d.viaRoot === true}`] : []),
   ];
-  return params.length > 0 ? ` WITH (${params.join(", ")})` : "";
+  return Arr.isReadonlyArrayNonEmpty(params) ? ` WITH (${params.join(", ")})` : "";
 };
 
 const target = (d: PublicationDefinition) =>
   d.tables === "ALL TABLES"
     ? "FOR ALL TABLES"
-    : d.tables.length > 0
+    : Arr.isReadonlyArrayNonEmpty(d.tables)
       ? `FOR TABLE ${d.tables.join(", ")}`
       : "";
 
 /** The migrator's renderer for `publication` objects. */
 export const kinds: Record<string, Migration.KindRenderer> = {
-  publication: {
-    create: (o: Snapshot.ObjectSnapshot) => {
-      const d = o.definition as PublicationDefinition;
+  publication: Migration.kind<PublicationDefinition>({
+    create: (o) => {
+      const d = o.definition;
       const t = target(d);
       return [`CREATE PUBLICATION ${q(o.name)}${t ? ` ${t}` : ""}${withClause(d, false)}`];
     },
-    drop: (o: Snapshot.ObjectSnapshot) => [`DROP PUBLICATION IF EXISTS ${q(o.name)}`],
+    drop: (o) => [`DROP PUBLICATION IF EXISTS ${q(o.name)}`],
     replace: (before, after) => {
-      const b = before.definition as PublicationDefinition;
-      const a = after.definition as PublicationDefinition;
+      const b = before.definition;
+      const a = after.definition;
       // FOR ALL TABLES can't be changed in place, nor every table removed.
       if (a.tables === "ALL TABLES" || b.tables === "ALL TABLES") {
         if (a.tables !== b.tables) return undefined;
-      } else if (a.tables.length === 0 && b.tables.length > 0) return undefined;
+      } else if (Arr.isReadonlyArrayEmpty(a.tables) && Arr.isReadonlyArrayNonEmpty(b.tables))
+        return undefined;
       const out: Array<string> = [];
       if (JSON.stringify(a.tables) !== JSON.stringify(b.tables)) {
         out.push(
@@ -149,5 +153,5 @@ export const kinds: Record<string, Migration.KindRenderer> = {
       }
       return out;
     },
-  },
+  }),
 };

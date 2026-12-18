@@ -1,8 +1,10 @@
+import { plain } from "./plain.ts";
 import * as TestPglite from "./pglite.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { assert, describe, expect } from "vite-plus/test";
 import {
   Client,
   count,
@@ -26,7 +28,7 @@ import {
 } from "./schema.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(TestPglite.layer())));
+  effect.pipe(Effect.provide(TestPglite.layer()));
 
 const objects = Effect.flatMap(
   SqlClient.SqlClient,
@@ -44,38 +46,41 @@ const objects = Effect.flatMap(
 const head = (statement: string) => statement.split(/[\s(]/).slice(0, 3).join(" ");
 
 describe("Postgres migrator", () => {
-  it("creates types and functions before the tables, views, indexes and triggers that use them", () =>
-    run(
-      Effect.gen(function* () {
-        const plan = yield* Migrator.apply(app);
-        expect(plan.statements.map(head)).toEqual([
-          `CREATE DOMAIN "email"`,
-          `CREATE TYPE "mood"`,
-          `CREATE TABLE "people"`,
-          `CREATE TABLE "notes"`,
-          `CREATE VIEW "happy_people"`,
-          `CREATE INDEX "notes_person_idx"`,
-          `CREATE OR REPLACE`,
-          `CREATE TRIGGER "people_touch"`,
-        ]);
-        expect(plan.statements[0]).toBe(
-          `CREATE DOMAIN "email" AS text CONSTRAINT "email_check" CHECK (VALUE ~ '^[^@]+@[^@]+$')`,
-        );
-        expect(yield* objects).toEqual([
-          "function:touch_updated_at",
-          "index:notes_person_idx",
-          "table:notes",
-          "table:people",
-          "trigger:people_touch",
-          "type:email",
-          "type:mood",
-          "view:happy_people",
-        ]);
-        expect((yield* Migrator.apply(app)).changes).toEqual([]);
-      }),
-    ));
+  it.effect(
+    "creates types and functions before the tables, views, indexes and triggers that use them",
+    () =>
+      run(
+        Effect.gen(function* () {
+          const plan = yield* Migrator.apply(app);
+          expect(plan.statements.map(head)).toEqual([
+            `CREATE DOMAIN "email"`,
+            `CREATE TYPE "mood"`,
+            `CREATE TABLE "people"`,
+            `CREATE TABLE "notes"`,
+            `CREATE VIEW "happy_people"`,
+            `CREATE INDEX "notes_person_idx"`,
+            `CREATE OR REPLACE`,
+            `CREATE TRIGGER "people_touch"`,
+          ]);
+          expect(plan.statements[0]).toBe(
+            `CREATE DOMAIN "email" AS text CONSTRAINT "email_check" CHECK (VALUE ~ '^[^@]+@[^@]+$')`,
+          );
+          expect(yield* objects).toEqual([
+            "function:touch_updated_at",
+            "index:notes_person_idx",
+            "table:notes",
+            "table:people",
+            "trigger:people_touch",
+            "type:email",
+            "type:mood",
+            "view:happy_people",
+          ]);
+          expect((yield* Migrator.apply(app)).changes).toEqual([]);
+        }),
+      ),
+  );
 
-  it("runs typed queries: enums, domains, jsonb, timestamps and triggers", () =>
+  it.effect("runs typed queries: enums, domains, jsonb, timestamps and triggers", () =>
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(app);
@@ -84,11 +89,16 @@ describe("Postgres migrator", () => {
           .insert(people)
           .values({ name: "Ada", email: "ada@example.com", age: 36 })
           .returning();
-        expect(ada).toMatchObject({ mood: "happy", settings: { theme: "light" }, updatedAt: null });
+        assert.isDefined(ada);
+        expect(plain(ada)).toMatchObject({
+          mood: "happy",
+          settings: { theme: "light" },
+          updatedAt: null,
+        });
         yield* db.insert(people).values({ name: "Bob", email: "bob@example.com", mood: "sad" });
         yield* db.insert(notes).values([
-          { personId: ada!.id, body: "one", pinned: true },
-          { personId: ada!.id, body: "two" },
+          { personId: ada.id, body: "one", pinned: true },
+          { personId: ada.id, body: "two" },
         ]);
 
         // The domain's CHECK holds.
@@ -99,12 +109,15 @@ describe("Postgres migrator", () => {
         const [updated] = yield* db
           .update(people)
           .set({ settings: { theme: "dark" } })
-          .where(eq(people.id, ada!.id))
+          .where(eq(people.id, ada.id))
           .returning({ settings: people.settings, updatedAt: people.updatedAt });
-        expect(updated!.settings).toEqual({ theme: "dark" });
-        expect(updated!.updatedAt).not.toBeNull();
+        assert.isDefined(updated);
+        expect(updated.settings).toEqual({ theme: "dark" });
+        expect(updated.updatedAt).not.toBeNull();
 
-        expect(yield* db.select().from(happyPeople)).toEqual([{ id: 1, name: "Ada", age: 36 }]);
+        expect(plain(yield* db.select().from(happyPeople))).toEqual([
+          { id: 1, name: "Ada", age: 36 },
+        ]);
         const counts = yield* db
           .select({ name: people.name, notes: count(notes.id) })
           .from(people)
@@ -125,9 +138,10 @@ describe("Postgres migrator", () => {
           .returning({ id: people.id, name: people.name });
         expect(upserted).toEqual({ id: 1, name: "Ada Lovelace" });
       }),
-    ));
+    ),
+  );
 
-  it("adds enum values in place, and refuses to remove them", () =>
+  it.effect("adds enum values in place, and refuses to remove them", () =>
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(app);
@@ -150,52 +164,56 @@ describe("Postgres migrator", () => {
         expect(error._tag).toBe("UnsupportedChangeError");
         expect(error.message).toContain("values can only be added");
       }),
-    ));
+    ),
+  );
 
-  it("replaces function bodies in place, and recreates functions whose signature changes", () =>
-    run(
-      Effect.gen(function* () {
-        yield* Migrator.apply(app);
-        const touch2 = Function.trigger(
-          "touch_updated_at",
-          `BEGIN
+  it.effect(
+    "replaces function bodies in place, and recreates functions whose signature changes",
+    () =>
+      run(
+        Effect.gen(function* () {
+          yield* Migrator.apply(app);
+          const touch2 = Function.trigger(
+            "touch_updated_at",
+            `BEGIN
   NEW.updated_at := now() + interval '1 second';
   RETURN NEW;
 END`,
-        );
-        const trigger2 = Trigger.make("people_touch", {
-          table: people,
-          timing: "BEFORE",
-          events: ["UPDATE"],
-          function: touch2,
-        });
-        const plan = yield* Migrator.apply(redeclare({ touch: touch2, peopleTouch: trigger2 }));
-        expect(plan.statements.map(head)).toEqual([`CREATE OR REPLACE`]);
-        expect(plan.recreated).toEqual([]);
+          );
+          const trigger2 = Trigger.make("people_touch", {
+            table: people,
+            timing: "BEFORE",
+            events: ["UPDATE"],
+            function: touch2,
+          });
+          const plan = yield* Migrator.apply(redeclare({ touch: touch2, peopleTouch: trigger2 }));
+          expect(plan.statements.map(head)).toEqual([`CREATE OR REPLACE`]);
+          expect(plan.recreated).toEqual([]);
 
-        // A new signature: the function is dropped and created.
-        const audit = Function.make("audit", {
-          args: "msg text",
-          returns: "void",
-          language: "sql",
-          body: "SELECT 1",
-        });
-        const audit2 = Function.make("audit", {
-          args: "msg text, level int",
-          returns: "void",
-          language: "sql",
-          body: "SELECT 1",
-        });
-        yield* Migrator.apply(redeclare({ audit }));
-        const plan2 = yield* Migrator.apply(redeclare({ audit: audit2 }));
-        expect(plan2.statements).toEqual([
-          `DROP FUNCTION IF EXISTS "audit"(msg text)`,
-          expect.stringMatching(/^CREATE OR REPLACE FUNCTION "audit"\(msg text, level int\)/),
-        ]);
-      }),
-    ));
+          // A new signature: the function is dropped and created.
+          const audit = Function.make("audit", {
+            args: "msg text",
+            returns: "void",
+            language: "sql",
+            body: "SELECT 1",
+          });
+          const audit2 = Function.make("audit", {
+            args: "msg text, level int",
+            returns: "void",
+            language: "sql",
+            body: "SELECT 1",
+          });
+          yield* Migrator.apply(redeclare({ audit }));
+          const plan2 = yield* Migrator.apply(redeclare({ audit: audit2 }));
+          expect(plan2.statements).toEqual([
+            `DROP FUNCTION IF EXISTS "audit"(msg text)`,
+            expect.stringMatching(/^CREATE OR REPLACE FUNCTION "audit"\(msg text, level int\)/),
+          ]);
+        }),
+      ),
+  );
 
-  it("recreates views around a column type change, keeping the data", () =>
+  it.effect("recreates views around a column type change, keeping the data", () =>
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(app);
@@ -219,11 +237,12 @@ END`,
           expect.stringMatching(/^CREATE VIEW "happy_people"/),
         ]);
         const db2 = yield* Client.make(redeclare({ people: people2, happyPeople: view2 }));
-        expect(yield* db2.select().from(view2)).toEqual([{ id: 1, name: "Ada", age: 36n }]);
+        expect(plain(yield* db2.select().from(view2))).toEqual([{ id: 1, name: "Ada", age: 36n }]);
       }),
-    ));
+    ),
+  );
 
-  it("alters domains in place", () =>
+  it.effect("alters domains in place", () =>
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(app);
@@ -239,15 +258,19 @@ END`,
         ]);
         void email;
       }),
-    ));
+    ),
+  );
 
-  it("baselines a database another tool migrated, so the next plan is empty", () =>
+  it.effect("baselines a database another tool migrated, so the next plan is empty", () =>
     run(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         // As another tool would have left it: the statements, but no state.
         const first = yield* Migrator.plan(app);
-        for (const statement of first.statements) yield* sql.unsafe(statement);
+        yield* Effect.forEach(first.statements, (statement) => sql.unsafe(statement), {
+          concurrency: 1,
+          discard: true,
+        });
 
         const baselined = yield* Migrator.baseline(app);
         expect(baselined.recorded).toBe(true);
@@ -264,7 +287,8 @@ END`,
         expect(refused._tag).toBe("BaselineError");
         expect(refused.message).toContain("add column people.nickname");
       }),
-    ));
+    ),
+  );
 });
 
 // --- helpers -----------------------------------------------------------------
@@ -297,7 +321,7 @@ function redeclare(overrides: Record<string, object>) {
 }
 
 describe("Catalog.verify", () => {
-  it("finds no drift after apply, and reports changes made behind the migrator's back", () =>
+  it.effect("finds no drift after apply, and reports changes made behind the migrator's back", () =>
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(app);
@@ -317,5 +341,6 @@ describe("Catalog.verify", () => {
           "index people_age_idx: in the database (on people age desc), but not declared",
         ]);
       }),
-    ));
+    ),
+  );
 });

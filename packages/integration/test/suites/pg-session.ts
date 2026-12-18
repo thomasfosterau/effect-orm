@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";
 import { Database, Table } from "@thomasfosterau/effect-orm";
 import { Column, Postgres, Role, Session } from "@thomasfosterau/effect-orm-pg";
-import { type Harness, rawQuery, setup, test } from "../harness.ts";
+import { type Harness, rawQuery, setup, test, plain } from "../harness.ts";
 
 export const postgresSession = (h: Harness) => {
   const ledger = Table.make("ledger", { id: Column.integer().primaryKey() });
@@ -30,7 +30,7 @@ export const postgresSession = (h: Harness) => {
         const db = yield* setup(h, app);
         const seen = yield* db.transaction(
           Effect.gen(function* () {
-            expect(yield* Session.show("app.tenant")).toBe(null);
+            expect(plain(yield* Session.show("app.tenant"))).toBe(null);
             yield* Session.set("app.tenant", "acme", { local: true });
             yield* Session.set("statement_timeout", "5s", { local: true });
             const tenant = yield* Session.show("app.tenant");
@@ -48,7 +48,7 @@ export const postgresSession = (h: Harness) => {
             };
           }),
         );
-        expect(seen).toEqual({ tenant: "acme", timeout: "5s", inQuery: "acme", after: "0" });
+        expect(plain(seen)).toEqual({ tenant: "acme", timeout: "5s", inQuery: "acme", after: "0" });
       }),
     );
 
@@ -66,9 +66,9 @@ export const postgresSession = (h: Harness) => {
             return { as, user };
           }),
         );
-        expect(roles.as).toBe("session_reader");
-        expect(roles.user?.u).toBe("session_reader");
-        expect(roles.user?.s).not.toBe("session_reader");
+        expect(plain(roles.as)).toBe("session_reader");
+        expect(plain(roles.user?.u)).toBe("session_reader");
+        expect(plain(roles.user?.s)).not.toBe("session_reader");
       }),
     );
 

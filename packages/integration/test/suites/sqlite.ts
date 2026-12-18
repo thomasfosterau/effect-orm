@@ -4,7 +4,8 @@
  */
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { describe, expect } from "vite-plus/test";
+import * as Option from "effect/Option";
+import { assert, describe, expect } from "vite-plus/test";
 import {
   asc,
   Client,
@@ -19,7 +20,14 @@ import {
 } from "@thomasfosterau/effect-orm";
 import { Column, Migrator, Trigger } from "@thomasfosterau/effect-orm-sqlite";
 import type { BugId } from "../bugs.ts";
-import { type Env, failure, type Harness, rawQuery, test as registerTest } from "../harness.ts";
+import {
+  type Env,
+  failure,
+  type Harness,
+  rawQuery,
+  rootCause,
+  test as registerTest,
+} from "../harness.ts";
 
 export const sqliteOnly = (h: Harness) => {
   const users = Table.make("users", {
@@ -108,8 +116,8 @@ export const sqliteOnly = (h: Harness) => {
       Effect.gen(function* () {
         yield* db.insert(scores).values({ badge: new Uint8Array([0, 1, 254, 255]) });
         const row = yield* db.select({ badge: scores.badge }).from(scores).one();
-        expect(row.badge).toEqual(new Uint8Array([0, 1, 254, 255]));
-        expect(row.badge?.constructor).toBe(Uint8Array);
+        expect(row.badge).toEqual(Option.some(new Uint8Array([0, 1, 254, 255])));
+        expect((yield* Effect.fromOption(row.badge)).constructor).toBe(Uint8Array);
       }),
     );
 
@@ -121,18 +129,18 @@ export const sqliteOnly = (h: Harness) => {
           .select({ nick: scores.nick })
           .from(scores)
           .where(eq(scores.nick, "ADA"));
-        expect(found).toEqual([{ nick: "ada" }]);
+        expect(found).toEqual([{ nick: Option.some("ada") }]);
         // BINARY sorts uppercase first; the column's NOCASE does not.
         const binary = yield* db
           .select({ nick: scores.nick })
           .from(scores)
           .orderBy(asc(collate(scores.nick, "BINARY")));
-        expect(binary.map((r) => r.nick)).toEqual(["ADA2", "Bob", "ada"]);
+        expect(binary.map((r) => Option.getOrNull(r.nick))).toEqual(["ADA2", "Bob", "ada"]);
         const nocase = yield* db
           .select({ nick: scores.nick })
           .from(scores)
           .orderBy(asc(scores.nick));
-        expect(nocase.map((r) => r.nick)).toEqual(["ada", "ADA2", "Bob"]);
+        expect(nocase.map((r) => Option.getOrNull(r.nick))).toEqual(["ada", "ADA2", "Bob"]);
       }),
     );
 
@@ -143,8 +151,9 @@ export const sqliteOnly = (h: Harness) => {
         const [raw] = yield* rawQuery<{ active: number | bigint; seen_at: number | bigint }>(
           `SELECT active, seen_at FROM users`,
         );
+        assert.isDefined(raw);
         // As bigints when the harness turns SqlClient.SafeIntegers on.
-        expect({ active: Number(raw!.active), seen_at: Number(raw!.seen_at) }).toEqual({
+        expect({ active: Number(raw.active), seen_at: Number(raw.seen_at) }).toEqual({
           active: 0,
           seen_at: DateTime.toEpochMillis(at),
         });
@@ -161,11 +170,11 @@ export const sqliteOnly = (h: Harness) => {
           .where(eq(scores.points, 3_000_000_000n));
         expect(hit).toEqual([{ id: 1 }]);
         const [lowest] = yield* db.select({ m: min(scores.points) }).from(scores);
-        expect(lowest).toEqual({ m: -1n });
+        expect(lowest).toEqual({ m: Option.some(-1n) });
       }),
     );
 
-    if (h.safeIntegers)
+    describe.runIf(h.safeIntegers)("under SafeIntegers", () => {
       scoresTest("bigint columns are exact past 2^53 under SafeIntegers", (db) =>
         Effect.gen(function* () {
           const big = 9_007_199_254_740_993n; // 2^53 + 1
@@ -177,6 +186,7 @@ export const sqliteOnly = (h: Harness) => {
           expect(rows).toEqual([{ points: big }]);
         }),
       );
+    });
 
     test("foreign keys are enforced", (db) =>
       Effect.gen(function* () {
@@ -203,9 +213,8 @@ export const sqliteOnly = (h: Harness) => {
         expect(
           yield* db.select({ before: renames.before, after: renames.after }).from(renames),
         ).toEqual([{ before: "Ada", after: "Ada L." }]);
-        let err: any = yield* failure(db.insert(users).values({ name: "root" }));
-        while (err.cause && typeof err.cause === "object") err = err.cause;
-        expect(err.message).toContain("root is reserved");
+        const err = yield* failure(db.insert(users).values({ name: "root" }));
+        expect(rootCause(err).message).toContain("root is reserved");
       }),
     );
 

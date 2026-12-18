@@ -1,13 +1,15 @@
+import * as Arr from "effect/Array";
 import * as TestPglite from "./pglite.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { describe, expect } from "vite-plus/test";
 import { Client, Database, Dialect, Index, Snapshot, sql, Table } from "@thomasfosterau/effect-orm";
 import { Column, MaterializedView, Migrator, PgSchema } from "../src/index.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(TestPglite.layer())));
+  effect.pipe(Effect.provide(TestPglite.layer()));
 
 const indexdefs = (table: string) =>
   Effect.flatMap(
@@ -43,7 +45,7 @@ const indexes = {
 };
 
 describe("Postgres index options", () => {
-  it("renders methods, operator classes, ordering, expressions and storage parameters", () =>
+  it.effect("renders methods, operator classes, ordering, expressions and storage parameters", () =>
     run(
       Effect.gen(function* () {
         const plan = yield* Migrator.apply(Database.make("app", { docs, ...indexes }));
@@ -76,7 +78,8 @@ describe("Postgres index options", () => {
           `CREATE INDEX "docs_recent_idx" ON "docs" ("published_at" ASC)`,
         ]);
       }),
-    ));
+    ),
+  );
 
   it("keeps Postgres-only options out of SQLite", () => {
     const db = Database.make("app", { docs, body: indexes.body });
@@ -97,12 +100,14 @@ const tagged = MaterializedView.make("tagged_docs", (q) =>
 const taggedById = Index.make("tagged_docs_id_idx", tagged, [tagged.id], { unique: true });
 
 describe("Postgres materialized views", () => {
-  it("creates one after its tables, indexes it, reads it and refreshes it", () =>
+  it.effect("creates one after its tables, indexes it, reads it and refreshes it", () =>
     run(
       Effect.gen(function* () {
         const app = Database.make("app", { tagged, taggedById, docs });
         const plan = yield* Migrator.apply(app);
-        expect(plan.statements.map((s) => s.split(" AS ")[0]!.split(" (")[0])).toEqual([
+        expect(
+          plan.statements.map((s) => Arr.getUnsafe(s.split(" AS "), 0).split(" (")[0]),
+        ).toEqual([
           `CREATE TABLE "docs"`,
           `CREATE MATERIALIZED VIEW "tagged_docs"`,
           `CREATE UNIQUE INDEX "tagged_docs_id_idx" ON "tagged_docs"`,
@@ -119,9 +124,10 @@ describe("Postgres materialized views", () => {
         yield* MaterializedView.refresh(tagged);
         expect(yield* db.select().from(tagged)).toEqual([{ id: 1, title: "One" }]);
       }),
-    ));
+    ),
+  );
 
-  it("is recreated, with its indexes, when a table it reads changes a column's type", () =>
+  it.effect("is recreated, with its indexes, when a table it reads changes a column's type", () =>
     run(
       Effect.gen(function* () {
         const sales = Table.make("sales", {
@@ -156,7 +162,9 @@ describe("Postgres materialized views", () => {
         const plan = yield* Migrator.apply(
           Database.make("app", { sales: sales2, totals: totals2, totalsById: totals2ById }),
         );
-        expect(plan.statements.map((s) => s.split(" AS ")[0]!.split(" (")[0])).toEqual([
+        expect(
+          plan.statements.map((s) => Arr.getUnsafe(s.split(" AS "), 0).split(" (")[0]),
+        ).toEqual([
           `DROP INDEX IF EXISTS "sales_totals_idx"`,
           `DROP MATERIALIZED VIEW IF EXISTS "sales_totals"`,
           `ALTER TABLE "sales" ALTER COLUMN "amount" TYPE bigint USING "amount"::bigint`,
@@ -165,9 +173,10 @@ describe("Postgres materialized views", () => {
         ]);
         expect(plan.statements[3]).toMatch(/ WITH NO DATA$/);
       }),
-    ));
+    ),
+  );
 
-  it("lives in a schema too", () =>
+  it.effect("lives in a schema too", () =>
     run(
       Effect.gen(function* () {
         const core = PgSchema.make("core");
@@ -181,7 +190,8 @@ describe("Postgres materialized views", () => {
         );
         yield* MaterializedView.refresh(view);
       }),
-    ));
+    ),
+  );
 });
 
 // Never called: type checked only.

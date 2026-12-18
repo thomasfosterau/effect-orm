@@ -26,13 +26,18 @@
  * connection) stays a `SqlError` with `effect/sql`'s reason; see
  * {@link isRetryable}.
  */
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { isSqlError, SqlError } from "effect/sql/SqlError";
 import * as Constraint from "./Constraint.ts";
 import type { Dialect } from "./Dialect.ts";
+import { definedKeys } from "./internal/defined.ts";
 import * as Table from "./Table.ts";
+import * as Arr from "effect/Array";
+import * as Str from "effect/String";
+import * as R from "effect/Record";
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -45,31 +50,30 @@ const fields = {
    * up in the table's declaration, and a check constraint's is parsed from
    * the message. Unknown for foreign keys on SQLite.
    */
-  constraint: Schema.optional(Schema.String),
+  constraint: Schema.OptionFromOptionalKey(Schema.String),
   /** The table the violating row belongs to (the referencing table for foreign keys). */
-  table: Schema.optional(Schema.String),
+  table: Schema.OptionFromOptionalKey(Schema.String),
   /** The table's Postgres schema. */
-  schema: Schema.optional(Schema.String),
+  schema: Schema.OptionFromOptionalKey(Schema.String),
   /** The constrained columns of `table`, by database name, when known. */
   columns: Schema.Array(Schema.String),
   /** Postgres's `DETAIL`, e.g. `Key (email)=(ada@example.com) already exists.` */
-  detail: Schema.optional(Schema.String),
+  detail: Schema.OptionFromOptionalKey(Schema.String),
   /** The driver's error, as `effect/sql` reported it. */
   cause: SqlError,
 };
 
 const describe = (self: {
   readonly _tag: string;
-  readonly constraint?: string | undefined;
-  readonly table?: string | undefined;
+  readonly constraint: Option.Option<string>;
+  readonly table: Option.Option<string>;
   readonly cause: SqlError;
 }) => {
   const original = self.cause.reason.cause;
-  const text = Predicate.hasProperty(original, "message") ? String(original.message) : undefined;
-  return (
-    text ??
-    `${self._tag}${self.table ? ` on ${self.table}` : ""}${self.constraint ? ` (${self.constraint})` : ""}`
-  );
+  if (Predicate.hasProperty(original, "message")) return String(original.message);
+  const table = Option.match(self.table, { onNone: () => "", onSome: (t) => ` on ${t}` });
+  const constraint = Option.match(self.constraint, { onNone: () => "", onSome: (c) => ` (${c})` });
+  return `${self._tag}${table}${constraint}`;
 };
 
 /** A row would duplicate a unique constraint's or a primary key's key. */
@@ -158,7 +162,7 @@ export const isConstraintViolation = (u: unknown): u is ConstraintViolation =>
   u instanceof CheckViolation ||
   u instanceof ExclusionViolation ||
   (Predicate.hasProperty(u, "_tag") &&
-    typeof u._tag === "string" &&
+    Predicate.isString(u._tag) &&
     violationTags.has(u._tag) &&
     Predicate.hasProperty(u, "cause") &&
     isSqlError(u.cause));
@@ -195,8 +199,9 @@ export const mapConstraint =
   <const H extends Handlers>(handlers: H) =>
   <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E | ReturnType<H[keyof H]>, R> =>
     Effect.mapError(self, (e): E | ReturnType<H[keyof H]> => {
-      if (!isConstraintViolation(e) || e.constraint === undefined) return e;
-      const handler = Object.hasOwn(handlers, e.constraint) ? handlers[e.constraint] : undefined;
+      if (!isConstraintViolation(e) || Option.isNone(e.constraint)) return e;
+      const name = e.constraint.value;
+      const handler = Object.hasOwn(handlers, name) ? handlers[name] : undefined;
       return handler ? (handler(e) as ReturnType<H[keyof H]>) : e;
     });
 
@@ -216,11 +221,11 @@ const classes = {
 
 interface Parsed {
   readonly kind: Kind;
-  readonly constraint?: string | undefined;
-  readonly table?: string | undefined;
-  readonly schema?: string | undefined;
+  readonly constraint?: string;
+  readonly table?: string;
+  readonly schema?: string;
   readonly columns: ReadonlyArray<string>;
-  readonly detail?: string | undefined;
+  readonly detail?: string;
   /** SQLite primary key: the name is the table's primary key's. */
   readonly primaryKey?: boolean;
 }
@@ -240,7 +245,7 @@ const knownConstraints = (table: Table.AnyTable, dialect: Dialect): ReadonlyArra
   if (list) return list;
   const m = Table.meta(table);
   const out: Array<Known> = [];
-  for (const col of Object.values(m.columns)) {
+  for (const col of R.values(m.columns)) {
     const cfg = col.config;
     if (cfg.primaryKey)
       out.push({
@@ -274,7 +279,7 @@ const knownConstraints = (table: Table.AnyTable, dialect: Dialect): ReadonlyArra
 const str = (u: unknown, key: string): string | undefined => {
   if (!Predicate.hasProperty(u, key)) return undefined;
   const v = u[key];
-  return typeof v === "string" && v.length > 0 ? v : undefined;
+  return Predicate.isString(v) && Str.isNonEmpty(v) ? v : undefined;
 };
 
 /** `Key (a, b)=(1, 2) already exists.` → `["a", "b"]`. Names are unquoted when quoted. */
@@ -300,7 +305,7 @@ const parsePostgres = (cause: unknown): Parsed | undefined => {
   if (kind === undefined) return undefined;
   const detail = str(cause, "detail");
   const column = str(cause, "column");
-  return {
+  return definedKeys({
     kind,
     constraint: str(cause, "constraint"),
     table: str(cause, "table"),
@@ -313,7 +318,7 @@ const parsePostgres = (cause: unknown): Parsed | undefined => {
         ? []
         : detailColumns(detail),
     detail,
-  };
+  });
 };
 
 /** SQLite extended result codes. */
@@ -335,8 +340,8 @@ const sqliteCode = (cause: unknown): number | undefined => {
   for (const key of ["errcode", "errno", "code", "extendedCode"]) {
     if (!Predicate.hasProperty(cause, key)) continue;
     const v = cause[key];
-    if (typeof v === "number") return v;
-    if (typeof v === "string" && v in sqliteCodes) return sqliteCodes[v];
+    if (Predicate.isNumber(v)) return v;
+    if (Predicate.isString(v) && v in sqliteCodes) return sqliteCodes[v];
   }
   return undefined;
 };
@@ -371,24 +376,24 @@ const parseSqlite = (cause: unknown): Parsed | undefined => {
     unique !== undefined
   ) {
     const index = unique?.match(/^index '(.*)'$/);
-    if (index) return { kind: "unique", constraint: index[1], columns: [] };
-    return {
-      kind: "unique",
+    if (index) return definedKeys({ kind: "unique" as const, constraint: index[1], columns: [] });
+    return definedKeys({
+      kind: "unique" as const,
       ...sqliteColumns(unique ?? ""),
       primaryKey: code === SQLITE_CONSTRAINT_PRIMARYKEY,
-    };
+    });
   }
   const notNull = after("NOT NULL constraint failed:");
   if (code === SQLITE_CONSTRAINT_NOTNULL || notNull !== undefined)
-    return { kind: "notNull", ...sqliteColumns(notNull ?? "") };
+    return definedKeys({ kind: "notNull" as const, ...sqliteColumns(notNull ?? "") });
   const check = after("CHECK constraint failed:");
   if (code === SQLITE_CONSTRAINT_CHECK || check !== undefined)
     // Named checks report their name; unnamed ones their expression.
-    return {
-      kind: "check",
+    return definedKeys({
+      kind: "check" as const,
       constraint: check && /^\w+$/.test(check) ? check : undefined,
       columns: [],
-    };
+    });
   if (code === SQLITE_CONSTRAINT_FOREIGNKEY || message.includes("FOREIGN KEY constraint failed"))
     return { kind: "foreignKey", columns: [] };
   return undefined;
@@ -408,11 +413,11 @@ const resolve = (
   );
   const constraints = candidates.flatMap((t) => knownConstraints(t, dialect));
   if (parsed.constraint !== undefined) {
-    if (parsed.columns.length > 0) return parsed;
+    if (Arr.isReadonlyArrayNonEmpty(parsed.columns)) return parsed;
     const match = constraints.find((c) => c.name === parsed.constraint);
     return match ? { ...parsed, columns: match.columns } : parsed;
   }
-  if (parsed.kind !== "unique" || parsed.columns.length === 0) return parsed;
+  if (parsed.kind !== "unique" || Arr.isReadonlyArrayEmpty(parsed.columns)) return parsed;
   const match = constraints.find(
     (c) =>
       (parsed.primaryKey
@@ -437,17 +442,21 @@ export const fromSqlError = (
   tables: ReadonlyArray<Table.AnyTable> = [],
 ): ConstraintViolation | undefined => {
   const reason = error.reason;
-  if (reason._tag !== "UniqueViolation" && reason._tag !== "ConstraintError") return undefined;
+  if (
+    !Predicate.isTagged(reason, "UniqueViolation") &&
+    !Predicate.isTagged(reason, "ConstraintError")
+  )
+    return undefined;
   const parsed =
     dialect.name === "postgres" ? parsePostgres(reason.cause) : parseSqlite(reason.cause);
   if (!parsed) return undefined;
   const p = resolve(parsed, tables, dialect);
   return new classes[p.kind]({
-    ...(p.constraint !== undefined ? { constraint: p.constraint } : {}),
-    ...(p.table !== undefined ? { table: p.table } : {}),
-    ...(p.schema !== undefined ? { schema: p.schema } : {}),
+    constraint: Option.fromUndefinedOr(p.constraint),
+    table: Option.fromUndefinedOr(p.table),
+    schema: Option.fromUndefinedOr(p.schema),
     columns: p.columns,
-    ...(p.detail !== undefined ? { detail: p.detail } : {}),
+    detail: Option.fromUndefinedOr(p.detail),
     cause: error,
   });
 };

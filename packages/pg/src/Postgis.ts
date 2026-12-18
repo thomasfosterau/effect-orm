@@ -38,8 +38,12 @@ import {
   raw,
   SqlBoolean,
   SqlNumber,
+  type OrNullable,
+  type NullableIf,
+  resultOf,
 } from "@thomasfosterau/effect-orm/Expr";
 import * as Extension from "./Extension.ts";
+import * as P from "effect/Predicate";
 
 /**
  * The `postgis` extension. Declare it (or `Postgis.extension.with(...)`) in
@@ -126,11 +130,11 @@ export const point = (
  * A geometry argument: an expression, or a value sent as a parameter. A
  * point or WKT value takes the SRID of the expression it is compared with.
  */
-export type Operand<L extends string> = Expr<Geometry | Point | null, L> | Geometry | Point;
+export type Operand<L extends string> = Expr<OrNullable<Geometry | Point>, L> | Geometry | Point;
 
 type TablesOf<A> = A extends Expr<any, infer L> ? L : never;
 type TypeOf<A> = A extends Expr<infer T, any> ? T : A;
-type NullIf<Inputs, T> = null extends Inputs ? T | null : T;
+type NullIf<Inputs, T> = NullableIf<Inputs, T>;
 
 const call = (name: string, args: ReadonlyArray<Node>): Node => {
   const parts: Array<string | Node> = [`${name}(`];
@@ -140,7 +144,7 @@ const call = (name: string, args: ReadonlyArray<Node>): Node => {
 
 /** A value operand, as `geometry`. Without an SRID of its own, it takes `srid`'s. */
 const valueNode = (value: Geometry | Point, srid?: Node): Node => {
-  const text = typeof value === "string" ? value : `POINT(${value.x} ${value.y})`;
+  const text = P.isString(value) ? value : `POINT(${value.x} ${value.y})`;
   const node = raw(param(text, Schema.String), "::geometry");
   return srid === undefined || /^SRID=/i.test(text) || !/^[A-Za-z]/.test(text)
     ? node
@@ -165,20 +169,23 @@ export const dwithin = <A extends Operand<string>, B extends Operand<string>>(
   b: B,
   distance: number,
 ): Expr<NullIf<TypeOf<A> | TypeOf<B>, boolean>, TablesOf<A> | TablesOf<B> | PostgresOnly> =>
-  make(call("ST_DWithin", [...pairNodes(a, b), param(distance, Schema.Number)]), SqlBoolean);
+  make(
+    call("ST_DWithin", [...pairNodes(a, b), param(distance, Schema.Finite)]),
+    resultOf(SqlBoolean, a, b),
+  );
 
 /** `ST_Distance(a, b)`, in the units of their SRID. */
 export const distance = <A extends Operand<string>, B extends Operand<string>>(
   a: A,
   b: B,
 ): Expr<NullIf<TypeOf<A> | TypeOf<B>, number>, TablesOf<A> | TablesOf<B> | PostgresOnly> =>
-  make(call("ST_Distance", pairNodes(a, b)), Schema.NullOr(SqlNumber));
+  make(call("ST_Distance", pairNodes(a, b)), resultOf(SqlNumber, a, b));
 
 /** `ST_SetSRID(ST_MakePoint(x, y), srid)`: a point, as a value to compare with. */
 export const makePoint = (x: number, y: number, srid = 4326): Expr<Point, PostgresOnly> => {
   const node = call("ST_SetSRID", [
-    call("ST_MakePoint", [param(x, Schema.Number), param(y, Schema.Number)]),
-    param(srid, Schema.Number),
+    call("ST_MakePoint", [param(x, Schema.Finite), param(y, Schema.Finite)]),
+    param(srid, Schema.Int),
   ]);
   // Selected as text (hex EWKB), which every driver can read.
   return { ...make<Point>(node, pointCodec(srid)), selectNode: raw("CAST(", node, " AS text)") };
@@ -188,4 +195,4 @@ export const makePoint = (x: number, y: number, srid = 4326): Expr<Point, Postgr
 export const asText = <A extends Operand<string>>(
   g: A,
 ): Expr<NullIf<TypeOf<A>, string>, TablesOf<A> | PostgresOnly> =>
-  make(call("ST_AsText", [operandNode(g)]), Schema.NullOr(Schema.String));
+  make(call("ST_AsText", [operandNode(g)]), resultOf(Schema.String, g));

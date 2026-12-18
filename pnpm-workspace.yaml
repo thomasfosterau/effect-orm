@@ -12,6 +12,8 @@ minimumReleaseAgeExclude:
 # binary that the alchemy tests don't use, so it stays off.
 allowBuilds:
   workerd: false
+  "@effect/tsgo": true
+  fallow: true
 
 # Vite+ manages Node.js (.node-version) and pnpm (packageManager), so pnpm
 # doesn't download its own copies.
@@ -28,7 +30,17 @@ catalog:
   sqlite-vec: 0.1.9
   typescript: ^7.0.2
   "@changesets/cli": ^3.0.3
-  vite-plus: ^1.11.0
+  # `effect-tsgo patch` supports only the TypeScript, oxlint and tsrs versions
+  # in its `components` table; move it together with vite-plus and typescript.
+  "@effect/tsgo": 0.78.0
+  # Moves with `effect`.
+  "@effect/vitest": ^4.2.1
+  "@enfect/oxlint": ^0.11.0
+  fallow: 3.58.0
+  # Exact: `effect-tsgo patch` hard-errors on the oxlint and tsrs that
+  # vite-plus 1.11.0 bundles (oxlint 1.98.0, tsrs 7.1.0-rc.5); 1.10.0 bundles
+  # oxlint 1.97.0 and tsrs 7.1.0-rc.1, which @effect/tsgo 0.78.0 supports.
+  vite-plus: 1.10.0
   # Must match the Vitest that vite-plus bundles exactly.
   "@vitest/coverage-v8": 5.1.2
   "@alchemy.run/cloudflare": 2.0.0-beta.88
@@ -42,3 +54,9 @@ catalog:
   # The kernel whose VersionTree model effect-orm-domain stores.
   "@thomasfosterau/effect-domain": ^0.1.0
   workerd: ^1.20261214.1
+
+# Agent skills dependencies ship (pnpm 12.11+). Only `fallow` is linked, since
+# the repository is already set up.
+permissions:
+  fallow:
+    skills: [fallow]

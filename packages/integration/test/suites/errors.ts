@@ -9,7 +9,7 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { describe, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
 import * as Exit from "effect/Exit";
 import {
   Constraint,
@@ -23,8 +23,10 @@ import {
   sql,
   Table,
 } from "@thomasfosterau/effect-orm";
-import { failure, type Harness, setup, test as registerTest } from "../harness.ts";
+import { failure, type Harness, setup, test as registerTest, failureTagged } from "../harness.ts";
 import { fixture } from "../schema.ts";
+import * as Arr from "effect/Array";
+import * as Order from "effect/Order";
 
 class EmailTaken extends Schema.TaggedError<EmailTaken>()("EmailTaken", {
   email: Schema.String,
@@ -32,6 +34,12 @@ class EmailTaken extends Schema.TaggedError<EmailTaken>()("EmailTaken", {
 class NoSuchAuthor extends Schema.TaggedError<NoSuchAuthor>()("NoSuchAuthor", {}) {}
 
 /** Table-level constraints: a composite key, a named unique and a check. */
+/** Encode a value to a JSON string and decode it back, as it would cross an RPC boundary. */
+const roundTrip = <S extends Schema.Codec<unknown, unknown>>(schema: S, value: S["Type"]) => {
+  const wire = Schema.fromJsonString(Schema.toCodecJson(schema));
+  return Schema.encodeEffect(wire)(value).pipe(Effect.flatMap(Schema.decodeEffect(wire)));
+};
+
 const makeMemberships = (h: Harness) => {
   const c = h.columns;
   const memberships = Table.make(
@@ -59,15 +67,15 @@ export const errors = (h: Harness) => {
       "a unique violation is a UniqueViolation naming the constraint, and inserts nothing",
       (db, s) =>
         Effect.gen(function* () {
-          const err = yield* failure(
+          const err = yield* failureTagged(
             db.insert(s.users).values([
               { name: "New", email: "new@example.com" },
               { name: "Dup", email: "ada@example.com" },
             ]),
+            "UniqueViolation",
           );
-          if (err._tag !== "UniqueViolation") return expect.fail(`got ${err._tag}`);
-          expect(err.constraint).toBe("users_email_key");
-          expect(err.table).toBe("users");
+          expect(err.constraint).toEqual(Option.some("users_email_key"));
+          expect(err.table).toEqual(Option.some("users"));
           expect(err.columns).toEqual(["email"]);
           expect(err.cause._tag).toBe("SqlError");
           expect(err.message).toMatch(/unique/i);
@@ -80,54 +88,65 @@ export const errors = (h: Harness) => {
         const err = yield* failure(
           db.update(s.users).set({ email: "ada@example.com" }).where(eq(s.users.name, "Bob")),
         );
-        expect(err._tag).toBe("UniqueViolation");
-        if (err._tag === "UniqueViolation") expect(err.constraint).toBe("users_email_key");
+        expect(err).toMatchObject({
+          _tag: "UniqueViolation",
+          constraint: Option.some("users_email_key"),
+        });
       }),
     );
 
     seeded("a primary key violation is a UniqueViolation on <table>_pkey", (db, s) =>
       Effect.gen(function* () {
         const err = yield* failure(db.insert(s.users).values({ id: 1, name: "X", email: "x@x" }));
-        if (err._tag !== "UniqueViolation") return expect.fail(`got ${err._tag}`);
-        expect(err.constraint).toBe("users_pkey");
-        expect(err.columns).toEqual(["id"]);
+        expect(err).toMatchObject({
+          _tag: "UniqueViolation",
+          constraint: Option.some("users_pkey"),
+          columns: ["id"],
+        });
       }),
     );
 
     seeded("a foreign key violation on insert is a ForeignKeyViolation", (db, s) =>
       Effect.gen(function* () {
         const err = yield* failure(db.insert(s.posts).values({ authorId: 999, title: "orphan" }));
-        if (err._tag !== "ForeignKeyViolation") return expect.fail(`got ${err._tag}`);
         // SQLite does not say which foreign key failed.
-        if (h.dialect.name === "postgres") {
-          expect(err.constraint).toBe("posts_author_id_fkey");
-          expect(err.table).toBe("posts");
-          expect(err.columns).toEqual(["author_id"]);
-        }
+        expect(err).toMatchObject(
+          h.dialect.name === "postgres"
+            ? {
+                _tag: "ForeignKeyViolation",
+                constraint: Option.some("posts_author_id_fkey"),
+                table: Option.some("posts"),
+                columns: ["author_id"],
+              }
+            : { _tag: "ForeignKeyViolation" },
+        );
         expect(yield* db.select({ n: count() }).from(s.posts).one()).toEqual({ n: 5 });
       }),
     );
 
     seeded("deleting a referenced row is a ForeignKeyViolation", (db, s) =>
       Effect.gen(function* () {
-        const err = yield* failure(db.deleteFrom(s.users).where(eq(s.users.name, "Ada")));
-        if (err._tag !== "ForeignKeyViolation") return expect.fail(`got ${err._tag}`);
-        if (h.dialect.name === "postgres") expect(err.table).toMatch(/^(posts|comments)$/);
+        const err = yield* failureTagged(
+          db.deleteFrom(s.users).where(eq(s.users.name, "Ada")),
+          "ForeignKeyViolation",
+        );
+        // SQLite does not say which table refers to the row.
+        expect(Option.getOrElse(err.table, () => "posts")).toMatch(/^(posts|comments)$/);
         expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 4 });
       }),
     );
 
     seeded("a NOT NULL violation is a NotNullViolation naming the column", (db, s) =>
       Effect.gen(function* () {
-        const err = yield* failure(
+        const err = yield* failureTagged(
           db
             .update(s.users)
             // An expression, so the column's schema does not reject the NULL first.
             .set({ name: sql`NULL`.as(Schema.String) })
             .where(eq(s.users.name, "Bob")),
+          "NotNullViolation",
         );
-        if (err._tag !== "NotNullViolation") return expect.fail(`got ${err._tag}`);
-        expect(err.table).toBe("users");
+        expect(err.table).toEqual(Option.some("users"));
         expect(err.columns).toEqual(["name"]);
       }),
     );
@@ -138,14 +157,14 @@ export const errors = (h: Harness) => {
           db.insert(s.users).values({ name: "Dup", email: "bob@example.com" }).returning(),
         );
         expect(ret._tag).toBe("UniqueViolation");
-        const batch = yield* failure(
+        const batch = yield* failureTagged(
           db.batch([
             db.insert(s.users).values({ name: "Eve", email: "eve@example.com" }),
             db.insert(s.users).values({ name: "Dup", email: "cy@example.com" }),
           ]),
+          "UniqueViolation",
         );
-        if (batch._tag !== "UniqueViolation") return expect.fail(`got ${batch._tag}`);
-        expect(batch.constraint).toBe("users_email_key");
+        expect(batch.constraint).toEqual(Option.some("users_email_key"));
         expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 4 });
       }),
     );
@@ -157,7 +176,8 @@ export const errors = (h: Harness) => {
             .transaction(
               Effect.gen(function* () {
                 const [u] = yield* db.insert(s.users).values({ name: "N", email }).returning();
-                yield* db.insert(s.posts).values({ authorId: authorId || u!.id, title: "t" });
+                assert.isDefined(u);
+                yield* db.insert(s.posts).values({ authorId: authorId || u.id, title: "t" });
               }),
             )
             .pipe(
@@ -168,9 +188,9 @@ export const errors = (h: Harness) => {
             );
         const taken = yield* failure(insert("ada@example.com", 0));
         expect(taken).toBeInstanceOf(EmailTaken);
-        if (h.dialect.name === "postgres") {
-          expect(yield* failure(insert("new@example.com", 999))).toBeInstanceOf(NoSuchAuthor);
-        }
+        // SQLite does not name the foreign key, so only Postgres maps it.
+        const orphan = yield* failure(insert("new@example.com", 999));
+        expect(orphan instanceof NoSuchAuthor).toBe(h.dialect.name === "postgres");
         // Unmapped violations and successes pass through.
         expect(yield* Effect.exit(insert("fresh@example.com", 0))).toEqual(Exit.void);
       }),
@@ -181,37 +201,39 @@ export const errors = (h: Harness) => {
         const { memberships, teams } = makeMemberships(h);
         const db = yield* setup(h, teams);
         yield* db.insert(memberships).values({ teamId: 1, userId: 1, handle: "ada", seats: 1 });
-        const pk = yield* failure(
+        const pk = yield* failureTagged(
           db.insert(memberships).values({ teamId: 1, userId: 1, handle: "bob", seats: 1 }),
+          "UniqueViolation",
         );
-        if (pk._tag !== "UniqueViolation") return expect.fail(`got ${pk._tag}`);
-        expect(pk.constraint).toBe("memberships_pkey");
-        expect([...pk.columns].sort()).toEqual(["team_id", "user_id"]);
-        const unique = yield* failure(
+        expect(pk.constraint).toEqual(Option.some("memberships_pkey"));
+        expect(Arr.sort(pk.columns, Order.String)).toEqual(["team_id", "user_id"]);
+        const unique = yield* failureTagged(
           db.insert(memberships).values({ teamId: 1, userId: 2, handle: "ada", seats: 1 }),
+          "UniqueViolation",
         );
-        if (unique._tag !== "UniqueViolation") return expect.fail(`got ${unique._tag}`);
-        expect(unique.constraint).toBe("memberships_handle_unique");
-        const check = yield* failure(
+        expect(unique.constraint).toEqual(Option.some("memberships_handle_unique"));
+        const check = yield* failureTagged(
           db.insert(memberships).values({ teamId: 1, userId: 3, handle: "cy", seats: -1 }),
+          "CheckViolation",
         );
-        if (check._tag !== "CheckViolation") return expect.fail(`got ${check._tag}`);
-        expect(check.constraint).toBe("memberships_seats_check");
+        expect(check.constraint).toEqual(Option.some("memberships_seats_check"));
       }),
     );
 
-    if (h.dialect.name === "postgres") {
+    describe.runIf(h.dialect.name === "postgres")("on Postgres", () => {
       test("an exclusion constraint violation is an ExclusionViolation", (db, s) =>
         Effect.gen(function* () {
           yield* db.sql.unsafe(
             `ALTER TABLE users ADD CONSTRAINT users_name_excl EXCLUDE USING btree (name WITH =)`,
           );
           yield* db.insert(s.users).values({ name: "Ada", email: "a@x" });
-          const err = yield* failure(db.insert(s.users).values({ name: "Ada", email: "b@x" }));
-          if (err._tag !== "ExclusionViolation") return expect.fail(`got ${err._tag}`);
-          expect(err.constraint).toBe("users_name_excl");
+          const err = yield* failureTagged(
+            db.insert(s.users).values({ name: "Ada", email: "b@x" }),
+            "ExclusionViolation",
+          );
+          expect(err.constraint).toEqual(Option.some("users_name_excl"));
         }));
-    }
+    });
 
     test("a NOT NULL violation from raw SQL stays a SqlError", (db) =>
       Effect.gen(function* () {
@@ -227,14 +249,13 @@ export const errors = (h: Harness) => {
     test("violations survive a round trip through their schema", (db, s) =>
       Effect.gen(function* () {
         yield* db.insert(s.users).values({ name: "Ada", email: "a@x" });
-        const err = yield* failure(db.insert(s.users).values({ name: "Ada", email: "a@x" }));
-        if (!DatabaseError.isConstraintViolation(err)) return expect.fail(`got ${err._tag}`);
-        const codec = Schema.toCodecJson(DatabaseError.ConstraintViolation);
-        const back = Schema.decodeUnknownSync(codec)(
-          JSON.parse(JSON.stringify(Schema.encodeSync(codec)(err))),
+        const err = yield* failureTagged(
+          db.insert(s.users).values({ name: "Ada", email: "a@x" }),
+          "UniqueViolation",
         );
+        const back = yield* roundTrip(DatabaseError.ConstraintViolation, err);
         expect(back).toBeInstanceOf(DatabaseError.UniqueViolation);
-        expect(back.constraint).toBe("users_email_key");
+        expect(back.constraint).toEqual(Option.some("users_email_key"));
         expect(back.columns).toEqual(["email"]);
         expect(DatabaseError.isConstraintViolation(back)).toBe(true);
       }));
@@ -244,8 +265,10 @@ export const errors = (h: Harness) => {
         const err = yield* failure(
           db.insert(s.users).values({ name: "Ada", email: "a@x", age: 1.5 }),
         );
-        expect(err._tag).toBe("EncodeError");
-        if (err._tag === "EncodeError") expect(err.sql).toMatch(/INSERT INTO/);
+        expect(err).toMatchObject({
+          _tag: "EncodeError",
+          sql: expect.stringMatching(/INSERT INTO/),
+        });
         expect(yield* db.select().from(s.users)).toEqual([]);
       }));
 
@@ -258,10 +281,9 @@ export const errors = (h: Harness) => {
     seeded("a raw expression with the wrong schema is a DecodeError carrying the SQL", (db, s) =>
       Effect.gen(function* () {
         const err = yield* failure(
-          db.select({ n: sql`${s.users.name}`.as(Schema.Number) }).from(s.users),
+          db.select({ n: sql`${s.users.name}`.as(Schema.Finite) }).from(s.users),
         );
-        expect(err._tag).toBe("DecodeError");
-        if (err._tag === "DecodeError") expect(err.sql).toMatch(/SELECT/);
+        expect(err).toMatchObject({ _tag: "DecodeError", sql: expect.stringMatching(/SELECT/) });
       }),
     );
 
@@ -281,14 +303,11 @@ export const errors = (h: Harness) => {
 
     test("EncodeError survives a round trip through its schema", (db, s) =>
       Effect.gen(function* () {
-        const err = yield* failure(
+        const err = yield* failureTagged(
           db.insert(s.users).values({ name: "Ada", email: "a@x", age: 1.5 }),
+          "EncodeError",
         );
-        if (err._tag !== "EncodeError") return expect.fail(`expected EncodeError, got ${err._tag}`);
-        const json = Schema.encodeSync(Schema.toCodecJson(EncodeError))(err);
-        const back = Schema.decodeUnknownSync(Schema.toCodecJson(EncodeError))(
-          JSON.parse(JSON.stringify(json)),
-        );
+        const back = yield* roundTrip(EncodeError, err);
         expect(back).toBeInstanceOf(EncodeError);
         expect(back.sql).toBe(err.sql);
         expect(back.message).toBe(err.message);
@@ -296,14 +315,11 @@ export const errors = (h: Harness) => {
 
     seeded("DecodeError survives a round trip through its schema", (db, s) =>
       Effect.gen(function* () {
-        const err = yield* failure(
-          db.select({ n: sql`${s.users.name}`.as(Schema.Number) }).from(s.users),
+        const err = yield* failureTagged(
+          db.select({ n: sql`${s.users.name}`.as(Schema.Finite) }).from(s.users),
+          "DecodeError",
         );
-        if (err._tag !== "DecodeError") return expect.fail(`expected DecodeError, got ${err._tag}`);
-        const json = Schema.encodeSync(Schema.toCodecJson(DecodeError))(err);
-        const back = Schema.decodeUnknownSync(Schema.toCodecJson(DecodeError))(
-          JSON.parse(JSON.stringify(json)),
-        );
+        const back = yield* roundTrip(DecodeError, err);
         expect(back).toBeInstanceOf(DecodeError);
         expect(back.sql).toBe(err.sql);
         expect(back.message).toBe(err.message);
@@ -313,7 +329,7 @@ export const errors = (h: Harness) => {
     test("a syntax error in raw SQL is a SqlError", (db, s) =>
       Effect.gen(function* () {
         const err = yield* failure(
-          db.select({ x: sql`this is not sql`.as(Schema.Number) }).from(s.users),
+          db.select({ x: sql`this is not sql`.as(Schema.Finite) }).from(s.users),
         );
         expect(err._tag).toBe("SqlError");
       }));

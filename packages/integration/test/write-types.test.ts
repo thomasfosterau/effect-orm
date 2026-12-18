@@ -5,7 +5,9 @@
  * conflict clauses (`INSERT OR ...`, `ON CONFLICT ON CONSTRAINT`); and
  * Postgres `MERGE`.
  */
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { describe, expectTypeOf, it } from "vite-plus/test";
 import type { MergeAction, TableNotInQuery } from "@thomasfosterau/effect-orm/Query";
 import { and, type Client, Column, Database, eq, gt, Table } from "@thomasfosterau/effect-orm";
@@ -147,7 +149,7 @@ export const writeTypeTests = () => {
       .whenMatched(gt(stock.qty, pgUsers.id))
       .delete()
       .whenMatched()
-      .update({ qty: pgUsers.id, note: null })
+      .update({ qty: pgUsers.id, note: Option.none() })
       .whenNotMatched(gt(pgUsers.id, 0))
       .insert({ item: pgUsers.name, qty: pgUsers.id })
       .whenNotMatchedBySource(gt(stock.qty, 0))
@@ -156,8 +158,8 @@ export const writeTypeTests = () => {
       .doNothing();
     q.returning({ item: stock.item, action: Pg.Postgres.mergeAction() }).pipe(
       Effect.map((rows) => {
-        const action: "INSERT" | "UPDATE" | "DELETE" = rows[0]!.action;
-        const item: string = rows[0]!.item;
+        const action: "INSERT" | "UPDATE" | "DELETE" = Arr.getUnsafe(rows, 0).action;
+        const item: string = Arr.getUnsafe(rows, 0).item;
         return [action, item];
       }),
     );

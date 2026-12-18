@@ -2,11 +2,13 @@
  * Postgres sequences and identity columns: declared, migrated in place, and
  * read and moved with `nextval` / `currval` / `setval` / `lastval`.
  */
+import * as Option from "effect/Option";
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import { describe, expect, expectTypeOf } from "vite-plus/test";
 import { asc, Database, Table } from "@thomasfosterau/effect-orm";
 import { Column, PgSchema, Postgres, Sequence } from "@thomasfosterau/effect-orm-pg";
-import { failure, type Harness, rawQuery, setup, test } from "../harness.ts";
+import { failure, type Harness, rawQuery, rootCause, setup, test, plain } from "../harness.ts";
 
 export const postgresSequences = (h: Harness) => {
   const orderNo = Sequence.make("order_no", { start: 1000, increment: 10 });
@@ -28,17 +30,15 @@ export const postgresSequences = (h: Harness) => {
           .select({ no: orders.no, id: orders.id, ref: orders.ref, item: orders.item })
           .from(orders)
           .orderBy(asc(orders.no));
-        expectTypeOf(rows[0]!.no).toEqualTypeOf<bigint>();
+        expectTypeOf(Arr.getUnsafe(rows, 0).no).toEqualTypeOf<bigint>();
         expect(rows).toEqual([
           { no: 1000n, id: 5, ref: 1, item: "a" },
           { no: 1010n, id: 6, ref: 100, item: "b" },
         ]);
         // GENERATED ALWAYS refuses a value.
         const err = yield* failure(rawQuery(`INSERT INTO "orders" ("id", "item") VALUES (1, 'c')`));
-        let cause: any = err;
-        while (cause?.cause && typeof cause.cause === "object") cause = cause.cause;
         // generated_always
-        expect(cause?.code).toBe("428C9");
+        expect(rootCause(err).code).toEqual(Option.some("428C9"));
       }),
     );
 
@@ -111,7 +111,7 @@ export const postgresSequences = (h: Harness) => {
           .select({ no: orders2.no, id: orders2.id, ref: orders2.ref })
           .from(orders2)
           .orderBy(asc(orders2.no));
-        expect(rows).toEqual([
+        expect(plain(rows)).toEqual([
           { no: 1000n, id: 1, ref: null },
           { no: 1005n, id: 5, ref: null },
         ]);

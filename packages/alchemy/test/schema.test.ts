@@ -1,3 +1,5 @@
+import * as Schema from "effect/Schema";
+import { plain } from "./plain.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { PgliteClient } from "@effect/sql-pglite";
 import { SqliteClient } from "@effect/sql-sqlite-node";
@@ -6,8 +8,11 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
-import { describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { Report } from "alchemy";
+import { describe, expect } from "vite-plus/test";
 import {
   Client,
   Database,
@@ -93,43 +98,60 @@ const options = (
   dialect: Generate.Dialect,
   out: string,
   allowDestructive?: boolean,
-): Generate.GenerateOptions => ({
-  database: database.name,
-  dialect,
-  snapshot: Snapshot.fromDatabase(
-    database,
-    dialect === "postgres" ? Dialect.postgres : Dialect.sqlite,
-  ),
-  out,
-  allowDestructive,
-});
+): Generate.GenerateOptions => {
+  const generate: Generate.GenerateOptions = {
+    database: database.name,
+    dialect,
+    snapshot: Snapshot.fromDatabase(
+      database,
+      dialect === "postgres" ? Dialect.postgres : Dialect.sqlite,
+    ),
+    out,
+  };
+  return allowDestructive === undefined ? generate : { ...generate, allowDestructive };
+};
 
-/** Run with a fresh temporary migrations folder. */
-const run = <A, E, R>(
+const tempDir = Effect.flatMap(FileSystem.FileSystem, (fs) =>
+  fs.makeTempDirectoryScoped({ prefix: "effect-orm-alchemy-" }),
+);
+
+type Run<A, E, R> = Effect.Effect<
+  A,
+  E | Effect.Error<typeof tempDir>,
+  Exclude<R, FileSystem.FileSystem | Path.Path | Scope.Scope>
+>;
+
+/** Run with a fresh temporary migrations folder; `layer` provides what the test needs besides the file system. */
+function run<A, E, R>(f: (out: string) => Effect.Effect<A, E, R>): Run<A, E, R>;
+function run<A, E, R, ROut, LE>(
   f: (out: string) => Effect.Effect<A, E, R>,
-  /** Provides `R`, besides the file system. */
-  layer?: Layer.Layer<any, any>,
-) =>
-  Effect.runPromise(
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "effect-orm-alchemy-" });
-      return yield* f(path.join(dir, "migrations"));
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(layer ? Layer.merge(NodeServices.layer, layer) : NodeServices.layer),
-    ) as Effect.Effect<A, E>,
+  layer: Layer.Layer<ROut, LE>,
+): Run<A, E | LE, Exclude<R, ROut>>;
+function run<A, E, R, ROut, LE>(
+  f: (out: string) => Effect.Effect<A, E, R>,
+  layer?: Layer.Layer<ROut, LE>,
+) {
+  return Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const dir = yield* tempDir;
+    return yield* f(path.join(dir, "migrations"));
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      layer === undefined ? NodeServices.layer : Layer.merge(NodeServices.layer, layer),
+    ),
   );
+}
 
 const readFile = (file: string) =>
   Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(file));
+
+const fail = (cause: unknown) => new MigrationError({ message: String(cause), cause });
 
 /** Alchemy's migration runner, over the `SqlClient` in the environment. */
 const applyWithAlchemy = (out: string, dialect: "postgres" | "sqlite") =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const fail = (cause: unknown) => new MigrationError({ message: String(cause), cause });
     const executor: SqlExecutor = {
       dialect,
       query: (q, params) =>
@@ -139,7 +161,9 @@ const applyWithAlchemy = (out: string, dialect: "postgres" | "sqlite") =>
         ),
       batch: (statements) =>
         sql
-          .withTransaction(Effect.forEach(statements, (s) => sql.unsafe(s), { discard: true }))
+          .withTransaction(
+            Effect.forEach(statements, (s) => sql.unsafe(s), { concurrency: 1, discard: true }),
+          )
           .pipe(Effect.mapError(fail)),
     };
     yield* applyMigrations({ resolved: { dir: out, table: "__alchemy_migrations" }, executor });
@@ -150,7 +174,7 @@ const applyWithAlchemy = (out: string, dialect: "postgres" | "sqlite") =>
 // ---------------------------------------------------------------------------
 
 describe("Generate", () => {
-  it("writes the first migration, then nothing while the declaration is unchanged", () =>
+  it.live("writes the first migration, then nothing while the declaration is unchanged", () =>
     run((out) =>
       Effect.gen(function* () {
         const first = yield* Generate.generate(options(pgV1, "postgres", out));
@@ -170,9 +194,10 @@ describe("Generate", () => {
         expect(again.snapshotHash).toBe(first.snapshotHash);
         expect((yield* Generate.readLatestSnapshot(out)).hash).toBe(first.snapshotHash);
       }),
-    ));
+    ),
+  );
 
-  it("writes the next migration after the newest one, even within the same second", () =>
+  it.live("writes the next migration after the newest one, even within the same second", () =>
     run((out) =>
       Effect.gen(function* () {
         const first = yield* Generate.generate(options(pgV1, "postgres", out));
@@ -181,15 +206,16 @@ describe("Generate", () => {
 
         const second = yield* Generate.generate(options(pgV2, "postgres", out));
         expect(second.migrations).toEqual([first.written, second.written]);
-        expect(second.written! > first.written!).toBe(true);
+        expect((second.written ?? "") > (first.written ?? "")).toBe(true);
         expect(yield* readFile(`${out}/${second.written}/migration.sql`)).toBe(
           `ALTER TABLE "users" ADD COLUMN "email" text;\n`,
         );
         expect(second.snapshotHash).not.toBe(first.snapshotHash);
       }),
-    ));
+    ),
+  );
 
-  it("refuses destructive migrations unless allowed", () =>
+  it.live("refuses destructive migrations unless allowed", () =>
     run((out) =>
       Effect.gen(function* () {
         yield* Generate.generate(options(pgV1, "postgres", out));
@@ -201,9 +227,10 @@ describe("Generate", () => {
         const allowed = yield* Generate.generate(options(pgDropped, "postgres", out, true));
         expect(allowed.migrations).toHaveLength(2);
       }),
-    ));
+    ),
+  );
 
-  it("writes Postgres migrations that Alchemy's runner applies", () =>
+  it.live("writes Postgres migrations that Alchemy's runner applies", () =>
     run(
       (out) =>
         Effect.gen(function* () {
@@ -216,7 +243,7 @@ describe("Generate", () => {
 
           const db = yield* Client.make(pgV2);
           yield* db.insert(pgUsersV2).values({ name: "Ada", email: "ada@example.com" });
-          expect(yield* db.select().from(pgUsersV2)).toEqual([
+          expect(plain(yield* db.select().from(pgUsersV2))).toEqual([
             { id: 1, name: "Ada", active: true, email: "ada@example.com" },
           ]);
           const sql = yield* SqlClient.SqlClient;
@@ -225,9 +252,10 @@ describe("Generate", () => {
           ).toHaveLength(2);
         }),
       PgliteClient.layer(),
-    ));
+    ),
+  );
 
-  it("writes SQLite migrations, table rebuilds included, that Alchemy's runner applies", () =>
+  it.live("writes SQLite migrations, table rebuilds included, that Alchemy's runner applies", () =>
     run(
       (out) =>
         Effect.gen(function* () {
@@ -248,7 +276,8 @@ describe("Generate", () => {
           ]);
         }),
       SqliteClient.layer({ filename: ":memory:" }),
-    ));
+    ),
+  );
 });
 
 // A folder drizzle-kit 1.0 wrote for the same schema as `pgV1`.
@@ -273,7 +302,10 @@ const writeDrizzleKitFolder = (out: string) =>
       Effect.gen(function* () {
         yield* fs.makeDirectory(`${out}/${dir}`, { recursive: true });
         yield* fs.writeFileString(`${out}/${dir}/migration.sql`, sql);
-        yield* fs.writeFileString(`${out}/${dir}/snapshot.json`, JSON.stringify(snapshot));
+        yield* fs.writeFileString(
+          `${out}/${dir}/snapshot.json`,
+          Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))(snapshot),
+        );
       });
     yield* write(
       "20260101000000_init",
@@ -349,7 +381,7 @@ const writeDrizzleKitFolder = (out: string) =>
   });
 
 describe("Generate.baseline", () => {
-  it("takes a drizzle-kit folder over: the next migration holds only the next change", () =>
+  it.live("takes a drizzle-kit folder over: the next migration holds only the next change", () =>
     run(
       (out) =>
         Effect.gen(function* () {
@@ -397,9 +429,10 @@ describe("Generate.baseline", () => {
           ]);
         }),
       PgliteClient.layer(),
-    ));
+    ),
+  );
 
-  it("refuses a declaration that does not match, unless forced", () =>
+  it.live("refuses a declaration that does not match, unless forced", () =>
     run((out) =>
       Effect.gen(function* () {
         yield* writeDrizzleKitFolder(out);
@@ -413,14 +446,16 @@ describe("Generate.baseline", () => {
         expect(forced.written).toBeDefined();
         expect(forced.comparison?.differences).toHaveLength(1);
       }),
-    ));
+    ),
+  );
 });
 
+const problems = (e: Effect.Error<ReturnType<typeof Generate.check>>) => {
+  expect(e._tag).toBe("MigrationCheckError");
+  return e._tag === "MigrationCheckError" ? e.problems : [];
+};
+
 describe("Generate.check", () => {
-  const problems = (e: { readonly _tag: string }) => {
-    expect(e).toBeInstanceOf(Generate.MigrationCheckError);
-    return e instanceof Generate.MigrationCheckError ? e.problems : [];
-  };
   const pgV3 = (() => {
     const users = Table.make("users", {
       id: Pg.integer().autoIncrement(),
@@ -434,7 +469,7 @@ describe("Generate.check", () => {
     });
   })();
 
-  it("passes while every change has its migration, and fails on one without", () =>
+  it.live("passes while every change has its migration, and fails on one without", () =>
     run((out) =>
       Effect.gen(function* () {
         yield* Generate.generate(options(pgV1, "postgres", out));
@@ -446,9 +481,10 @@ describe("Generate.check", () => {
         yield* Generate.generate(options(pgV2, "postgres", out));
         yield* Generate.check(options(pgV2, "postgres", out));
       }),
-    ));
+    ),
+  );
 
-  it("finds a migration generated on a branch that missed another branch's migration", () =>
+  it.live("finds a migration generated on a branch that missed another branch's migration", () =>
     run((out) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -462,7 +498,7 @@ describe("Generate.check", () => {
         yield* fs.remove(`${out}/${a.written}`, { recursive: true });
         const b = yield* Generate.generate(options(pgV3, "postgres", out));
         // Merging both branches: a's folder comes back, ordered before b's.
-        const aDir = `${b.written!.slice(0, 14)}_a`;
+        const aDir = `${(b.written ?? "").slice(0, 14)}_a`;
         yield* fs.makeDirectory(`${out}/${aDir}`);
         yield* fs.writeFileString(`${out}/${aDir}/migration.sql`, aFiles.sql);
         yield* fs.writeFileString(`${out}/${aDir}/snapshot.json`, aFiles.snapshot);
@@ -472,9 +508,10 @@ describe("Generate.check", () => {
           `${b.written}: generated from another snapshot than ${aDir}'s, so it misses changes (two branches each added a migration). Delete it and generate it again`,
         ]);
       }),
-    ));
+    ),
+  );
 
-  it("flags a drizzle-kit folder that is not taken over yet", () =>
+  it.live("flags a drizzle-kit folder that is not taken over yet", () =>
     run((out) =>
       Effect.gen(function* () {
         yield* writeDrizzleKitFolder(out);
@@ -489,11 +526,12 @@ describe("Generate.check", () => {
         });
         yield* Generate.check(options(pgV1, "postgres", out));
       }),
-    ));
+    ),
+  );
 });
 
 describe("Generate.custom", () => {
-  it("writes an empty migration that runs after the schema and leaves the diff alone", () =>
+  it.live("writes an empty migration that runs after the schema and leaves the diff alone", () =>
     run(
       (out) =>
         Effect.gen(function* () {
@@ -503,7 +541,7 @@ describe("Generate.custom", () => {
           const first = yield* Generate.generate(options(pgV1, "postgres", out));
           const seed = yield* Generate.custom({ out, name: "seed-users" });
           expect(seed).toMatch(/^\d{14}_seed-users$/);
-          expect(seed > first.written!).toBe(true);
+          expect(seed > (first.written ?? "")).toBe(true);
           const fs = yield* FileSystem.FileSystem;
           yield* fs.writeFileString(
             `${out}/${seed}/migration.sql`,
@@ -524,14 +562,15 @@ describe("Generate.custom", () => {
           ]);
         }),
       PgliteClient.layer(),
-    ));
+    ),
+  );
 });
 
 describe("EffectOrm.Schema provider", () => {
-  const session = { note: () => Effect.void } as any;
+  const session = Report.noopSession;
   const base = { id: "app-schema", fqn: "app-schema", instanceId: "1" };
 
-  it("updates only when there is a migration to write, and writes it on reconcile", () =>
+  it.live("updates only when there is a migration to write, and writes it on reconcile", () =>
     run(
       (out) =>
         Effect.gen(function* () {
@@ -551,14 +590,19 @@ describe("EffectOrm.Schema provider", () => {
             olds: undefined,
             output: undefined,
             session,
-          } as any);
+            bindings: [],
+          });
           expect(created.out).toBe(relativeOut);
           expect(created.migrations).toHaveLength(1);
 
-          const read = yield* provider.read!({ ...base, olds: props(pgV1), output: created });
+          const read = yield* (yield* Effect.fromNullishOr(provider.read?.bind(provider)))({
+            ...base,
+            olds: props(pgV1),
+            output: created,
+          });
           expect(read).toEqual(created);
 
-          const unchanged = yield* provider.diff!({
+          const unchanged = yield* (yield* Effect.fromNullishOr(provider.diff?.bind(provider)))({
             ...base,
             olds: props(pgV1),
             news: props(pgV1),
@@ -568,7 +612,7 @@ describe("EffectOrm.Schema provider", () => {
           });
           expect(unchanged).toBeUndefined();
 
-          const changed = yield* provider.diff!({
+          const changed = yield* (yield* Effect.fromNullishOr(provider.diff?.bind(provider)))({
             ...base,
             olds: props(pgV1),
             news: props(pgV2),
@@ -584,28 +628,37 @@ describe("EffectOrm.Schema provider", () => {
             olds: props(pgV1),
             output: created,
             session,
-          } as any);
+            bindings: [],
+          });
           expect(updated.migrations).toHaveLength(2);
           expect(updated.snapshotHash).not.toBe(created.snapshotHash);
         }),
       SchemaProvider().pipe(Layer.provide(NodeServices.layer)),
-    ));
+    ),
+  );
 
-  it("baselines a drizzle-kit folder when asked, then generates as usual", () =>
+  it.live("baselines a drizzle-kit folder when asked, then generates as usual", () =>
     run(
       (out) =>
         Effect.gen(function* () {
           yield* writeDrizzleKitFolder(out);
           const provider = yield* SchemaResource.Provider;
-          const props = (baseline?: boolean): SchemaProps => ({
-            database: "app",
-            dialect: "postgres",
-            snapshot: Snapshot.fromDatabase(pgV1, Dialect.postgres),
-            out,
-            baseline,
-          });
-          const diff = (news: SchemaProps, output: any) =>
-            provider.diff!({ ...base, olds: news, news, output, oldBindings: [], newBindings: [] });
+          const props = (baseline?: boolean): SchemaProps => {
+            const schema: SchemaProps = {
+              database: "app",
+              dialect: "postgres",
+              snapshot: Snapshot.fromDatabase(pgV1, Dialect.postgres),
+              out,
+            };
+            return baseline === undefined ? schema : { ...schema, baseline };
+          };
+          const diff = (
+            news: SchemaProps,
+            output: Effect.Success<ReturnType<typeof provider.reconcile>>,
+          ) =>
+            Effect.flatMap(Effect.fromNullishOr(provider.diff?.bind(provider)), (diff) =>
+              diff({ ...base, olds: news, news, output, oldBindings: [], newBindings: [] }),
+            );
 
           const refused = yield* Effect.flip(
             provider.reconcile({
@@ -614,7 +667,8 @@ describe("EffectOrm.Schema provider", () => {
               olds: undefined,
               output: undefined,
               session,
-            } as any),
+              bindings: [],
+            }),
           );
           expect(refused._tag).toBe("DrizzleKitFolderError");
 
@@ -624,17 +678,19 @@ describe("EffectOrm.Schema provider", () => {
             olds: undefined,
             output: undefined,
             session,
-          } as any);
+            bindings: [],
+          });
           expect(created.migrations).toHaveLength(3);
           expect(created.migrations[2]).toMatch(/_app_baseline$/);
           expect(yield* diff(props(true), created)).toBeUndefined();
         }),
       SchemaProvider().pipe(Layer.provide(NodeServices.layer)),
-    ));
+    ),
+  );
 });
 
 describe("LibSQL binding", () => {
-  it("opens a client for a declared database", () =>
+  it.live("opens a client for a declared database", () =>
     run((out) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -646,5 +702,6 @@ describe("LibSQL binding", () => {
         yield* db.insert(liteUsersV1).values({ name: "Ada" });
         expect(yield* db.select().from(liteUsersV1)).toEqual([{ id: 1, name: "Ada" }]);
       }),
-    ));
+    ),
+  );
 });

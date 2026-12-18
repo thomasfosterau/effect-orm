@@ -21,21 +21,18 @@
  * the cluster first (see `ClusterExtensions` in the PlanetScale package).
  * To run a job in another database, set `database`.
  */
+import * as Arr from "effect/Array";
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
-import {
-  Dialect,
-  type Migration,
-  type Requirement,
-  SchemaObject,
-  type Snapshot,
-} from "@thomasfosterau/effect-orm";
+import { Dialect, Migration, type Requirement, SchemaObject } from "@thomasfosterau/effect-orm";
 import { type Expr, isExpr } from "@thomasfosterau/effect-orm/Expr";
 import * as Column from "./Column.ts";
 import * as Extension from "./Extension.ts";
 import * as PgTable from "./Table.ts";
+import * as P from "effect/Predicate";
 
 const pg = Dialect.postgres;
 const lit = (v: string) => pg.literal(v);
@@ -135,22 +132,20 @@ const scheduleSql = (name: string, d: JobDefinition): Array<string> => {
 
 /** The migrator's renderer for `cronJob` objects. */
 export const kinds: Record<string, Migration.KindRenderer> = {
-  cronJob: {
-    create: (o: Snapshot.ObjectSnapshot) => scheduleSql(o.name, o.definition as JobDefinition),
-    drop: (o: Snapshot.ObjectSnapshot) => [
-      `SELECT cron.unschedule(jobid) FROM cron.job WHERE jobname = ${lit(o.name)}`,
-    ],
+  cronJob: Migration.kind<JobDefinition>({
+    create: (o) => scheduleSql(o.name, o.definition),
+    drop: (o) => [`SELECT cron.unschedule(jobid) FROM cron.job WHERE jobname = ${lit(o.name)}`],
     // Scheduling a name again updates that job, keeping its id and history.
     replace: (before, after) => {
-      const b = before.definition as JobDefinition;
-      const a = after.definition as JobDefinition;
+      const b = before.definition;
+      const a = after.definition;
       if (a.database !== b.database || a.username !== b.username) return undefined;
       const out = scheduleSql(after.name, a);
       return b.active === false && a.active !== false
         ? [...out, `SELECT cron.alter_job(${jobId(after.name)}, active => true)`]
         : out;
     },
-  },
+  }),
 };
 
 // ---------------------------------------------------------------------------
@@ -186,8 +181,8 @@ export const runTable = PgTable.makeIn("cron")("job_run_details", {
 });
 
 const JobRow = Schema.Struct({
-  jobid: Schema.Union([Schema.Number, Schema.NumberFromString, Schema.BigInt]),
-  jobname: Schema.NullOr(Schema.String),
+  jobid: Schema.Union([Schema.Int, Schema.FiniteFromString, Schema.BigInt]),
+  jobname: Schema.OptionFromNullOr(Schema.String),
   schedule: Schema.String,
   command: Schema.String,
   database: Schema.String,
@@ -197,7 +192,7 @@ const JobRow = Schema.Struct({
 
 export interface JobInfo {
   readonly id: number;
-  readonly name: string | null;
+  readonly name: Option.Option<string>;
   readonly schedule: string;
   readonly command: string;
   readonly database: string;
@@ -229,15 +224,15 @@ export const jobs: Effect.Effect<
 
 export interface RunInfo {
   readonly runId: number;
-  readonly status: string | null;
-  readonly message: string | null;
-  readonly start: Date | null;
-  readonly end: Date | null;
+  readonly status: Option.Option<string>;
+  readonly message: Option.Option<string>;
+  readonly start: Option.Option<Date>;
+  readonly end: Option.Option<Date>;
 }
 
 /** A job's latest runs, newest first. */
 export const runs = (
-  job: Job | string,
+  jobRef: Job | string,
   options: { readonly limit?: number } = {},
 ): Effect.Effect<ReadonlyArray<RunInfo>, SqlError, SqlClient.SqlClient> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
@@ -249,15 +244,15 @@ export const runs = (
       end_time: Date | string | null;
     }>`SELECT d.runid, d.status, d.return_message, d.start_time, d.end_time
       FROM cron.job_run_details d JOIN cron.job j ON j.jobid = d.jobid
-      WHERE j.jobname = ${typeof job === "string" ? job : job.name}
+      WHERE j.jobname = ${P.isString(jobRef) ? jobRef : jobRef.name}
       ORDER BY d.runid DESC LIMIT ${options.limit ?? 20}`.pipe(
       Effect.map((rows) =>
         rows.map((r) => ({
           runId: Number(r.runid),
-          status: r.status,
-          message: r.return_message,
-          start: r.start_time === null ? null : new Date(r.start_time),
-          end: r.end_time === null ? null : new Date(r.end_time),
+          status: Option.fromNullOr(r.status),
+          message: Option.fromNullOr(r.return_message),
+          start: Option.map(Option.fromNullOr(r.start_time), (t) => new Date(t)),
+          end: Option.map(Option.fromNullOr(r.end_time), (t) => new Date(t)),
         })),
       ),
     ),
@@ -266,14 +261,14 @@ export const runs = (
 /** Schedule a job now, outside migrations (`cron.schedule`). Returns its id. */
 export const schedule = (
   name: string,
-  schedule: Schedule,
+  cron: Schedule,
   command: string | Expr<unknown, string>,
 ): Effect.Effect<number, SqlError, SqlClient.SqlClient> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     sql<{
       id: number | string | bigint;
-    }>`SELECT cron.schedule(${name}, ${schedule}, ${commandSql(command)}) AS id`.pipe(
-      Effect.map((rows) => Number(rows[0]!.id)),
+    }>`SELECT cron.schedule(${name}, ${cron}, ${commandSql(command)}) AS id`.pipe(
+      Effect.map((rows) => Number(Arr.getUnsafe(rows, 0).id)),
     ),
   );
 

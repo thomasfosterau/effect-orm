@@ -1,12 +1,13 @@
+import * as Option from "effect/Option";
 /**
  * Transactions: commit, rollback on failure and on defects, nested
  * transactions as savepoints, reads inside a transaction.
  */
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { describe, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
 import { count, eq } from "@thomasfosterau/effect-orm";
-import type { Harness } from "../harness.ts";
+import { ExpectationError, type Harness } from "../harness.ts";
 import { fixture } from "../schema.ts";
 
 export const transactions = (h: Harness) => {
@@ -21,8 +22,9 @@ export const transactions = (h: Harness) => {
               .insert(s.users)
               .values({ name: "Ada", email: "a@x" })
               .returning({ id: s.users.id });
-            yield* db.insert(s.posts).values({ authorId: u!.id, title: "t" });
-            return u!.id;
+            assert.isDefined(u);
+            yield* db.insert(s.posts).values({ authorId: u.id, title: "t" });
+            return u.id;
           }),
         );
         expect(id).toBe(1);
@@ -64,7 +66,7 @@ export const transactions = (h: Harness) => {
           db.transaction(
             Effect.gen(function* () {
               yield* db.insert(s.users).values({ name: "Ada", email: "a@x" });
-              return yield* Effect.die(new Error("defect"));
+              return yield* Effect.die(new ExpectationError({ message: "defect" }));
             }),
           ),
         );
@@ -170,7 +172,7 @@ export const transactions = (h: Harness) => {
           .from(s.users)
           .where(eq(s.users.name, "Bob"))
           .one();
-        expect(bob.bio).toBe("changed");
+        expect(bob.bio).toEqual(Option.some("changed"));
       }),
     );
   });

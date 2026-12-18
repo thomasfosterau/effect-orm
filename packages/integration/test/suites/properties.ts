@@ -6,9 +6,11 @@
 import * as Arbitrary from "effect/Arbitrary";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import { describe } from "vite-plus/test";
-import { Database, Json, Table, eq } from "@thomasfosterau/effect-orm";
+import { Database, Json, Snapshot, Table, eq } from "@thomasfosterau/effect-orm";
 import { type Harness, rawQuery, setup, test } from "../harness.ts";
 
 const runs = 100;
@@ -74,7 +76,7 @@ const numbers = Arbitrary.all([
     1e-7,
   ]),
   Arbitrary.schema(Schema.Boolean),
-]).pipe(Arbitrary.map(([generated, edge, pick]) => (pick ? edge : generated)));
+]).pipe(Arbitrary.map(([generated, edge, useEdge]) => (useEdge ? edge : generated)));
 
 const int64 = Arbitrary.schema(Schema.BigInt).pipe(
   Arbitrary.filter((n) => n >= -(2n ** 63n) && n < 2n ** 63n),
@@ -186,11 +188,138 @@ export const properties = (h: Harness) => {
                   .one(),
               ),
             );
-            if (Exit.isSuccess(exit)) return exit.value.v === n;
+            if (Exit.isSuccess(exit)) return Option.contains(exit.value.v, n);
             // SQLite's path syntax has no escape for a double quote.
             return !isPostgres && (outer.includes('"') || inner.includes('"'));
           }),
         );
+      }),
+    );
+
+    test(h, "a path read with a NUL key returns the value or is refused early", () =>
+      Effect.gen(function* () {
+        const db = yield* setup(h, app);
+        // A key that contains NUL, unlike `text` which filters it out.
+        const nulKey = Arbitrary.all([
+          Arbitrary.array(pick(tricky), { maxLength: 4 }),
+          Arbitrary.schema(Schema.String),
+        ]).pipe(
+          Arbitrary.map(([parts, rest]) => parts.join("") + rest + "\u0000"),
+          Arbitrary.filter((s) => !/\p{Cs}/u.test(s)),
+        );
+        yield* check(
+          Arbitrary.all([nulKey, key, Arbitrary.schema(Schema.Int)]),
+          ([outer, inner, n]) =>
+            Effect.gen(function* () {
+              const doc = { [outer]: { [inner]: n, [`${inner}x`]: n + 1 }, [`${outer}x`]: {} };
+              const insertExit = yield* Effect.exit(
+                Effect.suspend(() => db.insert(docs).values({ doc }).returning({ id: docs.id })),
+              );
+              if (Exit.isFailure(insertExit)) return true;
+              const row = insertExit.value[0]!;
+              const exit = yield* Effect.exit(
+                Effect.suspend(() =>
+                  db
+                    .select({ v: Json.get(docs.doc, outer, inner) })
+                    .from(docs)
+                    .where(eq(docs.id, row.id))
+                    .one(),
+                ),
+              );
+              if (Exit.isSuccess(exit)) return Option.contains(exit.value.v, n);
+              // NUL in the key means the SQL text refuses it at compile time.
+              return outer.includes("\u0000") || inner.includes("\u0000");
+            }),
+        );
+      }),
+    );
+  });
+
+  // An identifier with no NUL (SQL text refuses NUL) and no lone surrogate
+  // (the database or driver may mangle it).
+  const identifier = text.pipe(Arbitrary.filter((s) => !/\p{Cs}/u.test(s)));
+
+  describe("properties: identifiers round-trip through the catalog", () => {
+    test(h, "CREATE TABLE with a quoted name introspects back as exactly that name", () =>
+      Effect.gen(function* () {
+        yield* check(identifier, (name) =>
+          Effect.gen(function* () {
+            const quoted = d.quote(name);
+            const create = `CREATE TABLE ${quoted} ("v" integer NOT NULL)`;
+            const exit = yield* Effect.exit(
+              Effect.flatMap(SqlClient.SqlClient, (sql) => sql.unsafe(create)),
+            );
+            if (Exit.isFailure(exit)) return true;
+            const tables =
+              d.name === "sqlite"
+                ? yield* rawQuery<{ name: string }>(
+                    `SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${d.literal(name)}`,
+                  )
+                : yield* rawQuery<{ name: string }>(
+                    `SELECT table_name AS name FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = $1`,
+                    [name],
+                  );
+            yield* Effect.ignore(
+              Effect.flatMap(SqlClient.SqlClient, (sql) => sql.unsafe(`DROP TABLE ${quoted}`)),
+            );
+            return tables.length === 1 && tables[0]!.name === name;
+          }),
+        );
+      }),
+    );
+  });
+
+  describe("properties: inlineSql equals parameterised", () => {
+    const items = Table.make("prop_items", {
+      id: c.integer().autoIncrement(),
+      label: c.text(),
+      qty: c.integer(),
+    });
+    const itemsDb = Database.make("properties_inline", { items });
+
+    test(h, "an inlined SELECT returns the same rows as the parameterised one", () =>
+      Effect.gen(function* () {
+        const db = yield* setup(h, itemsDb);
+        yield* db.insert(items).values([
+          { label: "alpha", qty: 1 },
+          { label: "beta", qty: 2 },
+          { label: "gamma", qty: 3 },
+        ]);
+        yield* check(text, (label) =>
+          Effect.gen(function* () {
+            const q = db
+              .select({ id: items.id, label: items.label, qty: items.qty })
+              .from(items)
+              .where(eq(items.label, label));
+            const preview = q.toSQL();
+            const paramRows = yield* rawQuery(preview.sql, preview.params);
+            // Inline each placeholder as a literal of its bound parameter.
+            let i = 0;
+            const inlined = preview.sql.replace(isPostgres ? /\$\d+/g : /\?/g, () =>
+              d.literal(d.bind ? d.bind(preview.params[i++]) : preview.params[i++]),
+            );
+            const inlineRows = yield* rawQuery(inlined, []);
+            return canonical(paramRows) === canonical(inlineRows);
+          }),
+        );
+      }),
+    );
+  });
+
+  describe("properties: snapshots", () => {
+    test(h, "decode(encode(s)) = s for SnapshotFromJson", () =>
+      Effect.sync(() => {
+        const snap = Snapshot.fromDatabase(app, d);
+        const encoded = Schema.encodeSync(Snapshot.SnapshotFromJson)(snap);
+        const decoded = Schema.decodeSync(Snapshot.SnapshotFromJson)(encoded);
+        return canonical(decoded) === canonical(snap);
+      }),
+    );
+
+    test(h, "diff(s, s) is empty", () =>
+      Effect.sync(() => {
+        const snap = Snapshot.fromDatabase(app, d);
+        return Snapshot.diff(snap, snap).length === 0;
       }),
     );
   });

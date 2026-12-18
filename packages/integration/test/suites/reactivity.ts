@@ -6,24 +6,32 @@
  */
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Reactivity from "effect/reactivity/Reactivity";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
-import { describe, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
 import { Client, count, Database, eq, exists, inArray, View } from "@thomasfosterau/effect-orm";
 import { type Harness, setup, test as registerTest } from "../harness.ts";
 import { fixture, makeSchema } from "../schema.ts";
+import * as R from "effect/Record";
 
 /** Count the invalidations of each key, synchronously as they happen. */
 const listen = (...keys: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const reactivity = yield* Reactivity.Reactivity;
-    const counts: Record<string, number> = Object.fromEntries(keys.map((k) => [k, 0]));
-    for (const key of keys) {
-      const cancel = reactivity.registerUnsafe([key], () => counts[key]!++);
-      yield* Effect.addFinalizer(() => Effect.sync(cancel));
-    }
+    const counts: Record<string, number> = R.fromEntries(keys.map((k) => [k, 0]));
+    yield* Effect.forEach(
+      keys,
+      (key) => {
+        const cancel = reactivity.registerUnsafe([key], () => {
+          counts[key] = (counts[key] ?? 0) + 1;
+        });
+        return Effect.addFinalizer(() => Effect.sync(cancel));
+      },
+      { concurrency: 1, discard: true },
+    );
     return counts;
   });
 
@@ -46,9 +54,10 @@ export const reactivity = (h: Harness) => {
           .insert(s.users)
           .values({ name: "Bob", email: "b@x" })
           .returning({ id: s.users.id });
+        assert.isDefined(bob);
         expect((yield* Queue.take(results)).length).toBe(2);
 
-        yield* db.deleteFrom(s.users).where(eq(s.users.id, bob!.id)).returning();
+        yield* db.deleteFrom(s.users).where(eq(s.users.id, bob.id)).returning();
         expect(yield* Queue.take(results)).toEqual([{ name: "Ada L." }]);
       }));
 
@@ -182,10 +191,11 @@ export const reactivity = (h: Harness) => {
               .insert(s.users)
               .values({ name: "Ada", email: "a@x" })
               .returning();
+            assert.isDefined(ada);
             yield* db
               .transaction(
                 Effect.gen(function* () {
-                  yield* db.insert(s.posts).values({ authorId: ada!.id, title: "t" });
+                  yield* db.insert(s.posts).values({ authorId: ada.id, title: "t" });
                   return yield* Effect.fail("inner" as const);
                 }),
               )
@@ -243,10 +253,16 @@ export const reactivity = (h: Harness) => {
           .from(s.users)
           .where(eq(s.users.id, ada.id))
           .reactiveMailbox({ keys: [`users:${ada.id}`] });
-        expect(yield* Queue.take(results)).toEqual([{ age: 36 }]);
-        yield* db.update(s.users).set({ age: 99 }).where(eq(s.users.id, bob.id));
-        yield* db.update(s.users).set({ age: 37 }).where(eq(s.users.id, ada.id));
-        expect(yield* Queue.take(results)).toEqual([{ age: 37 }]);
+        expect(yield* Queue.take(results)).toEqual([{ age: Option.some(36) }]);
+        yield* db
+          .update(s.users)
+          .set({ age: Option.some(99) })
+          .where(eq(s.users.id, bob.id));
+        yield* db
+          .update(s.users)
+          .set({ age: Option.some(37) })
+          .where(eq(s.users.id, ada.id));
+        expect(yield* Queue.take(results)).toEqual([{ age: Option.some(37) }]);
         expect(yield* Queue.size(results)).toBe(0);
       }),
     );
@@ -269,8 +285,9 @@ export const reactivity = (h: Harness) => {
         const results = yield* db.select().from(named).reactiveMailbox();
         expect(yield* Queue.take(results)).toEqual([]);
         const [ada] = yield* db.insert(s.users).values({ name: "Ada", email: "a@x" }).returning();
+        assert.isDefined(ada);
         expect(yield* Queue.take(results)).toEqual([]);
-        yield* db.insert(s.posts).values({ authorId: ada!.id, title: "Effect" });
+        yield* db.insert(s.posts).values({ authorId: ada.id, title: "Effect" });
         expect(yield* Queue.take(results)).toEqual([{ title: "Effect" }]);
       }),
     );
@@ -294,20 +311,24 @@ export const reactivity = (h: Harness) => {
           expect(yield* Queue.take(results)).toEqual([{ n: 1 }]);
         }),
     );
-    test("a RETURNING write invalidates the returned rows' keys", (db, s) =>
+    test("a RETURNING write invalidates the returned rows' keys", (db, defs) =>
       Effect.gen(function* () {
         const counts = yield* listen("users", "users:1", "users:2");
         // The id is generated, so only the returned row names it.
-        yield* db.insert(s.users).values({ name: "Ada", email: "a@x" }).returning();
+        yield* db.insert(defs.users).values({ name: "Ada", email: "a@x" }).returning();
         expect(counts).toEqual({ users: 1, "users:1": 1, "users:2": 0 });
         // Without the whole row there is no id to go on: table only.
         yield* db
-          .insert(s.users)
+          .insert(defs.users)
           .values({ name: "Bob", email: "b@x" })
-          .returning({ n: s.users.name });
+          .returning({ n: defs.users.name });
         expect(counts).toEqual({ users: 2, "users:1": 1, "users:2": 0 });
         // An update by another column names the rows it returns.
-        yield* db.update(s.users).set({ bio: "hi" }).where(eq(s.users.name, "Bob")).returning();
+        yield* db
+          .update(defs.users)
+          .set({ bio: "hi" })
+          .where(eq(defs.users.name, "Bob"))
+          .returning();
         expect(counts).toEqual({ users: 3, "users:1": 1, "users:2": 1 });
       }));
   });

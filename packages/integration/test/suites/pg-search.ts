@@ -3,10 +3,16 @@
  * distance where the extensions exist (the real servers, not PGlite).
  */
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { describe, expect } from "vite-plus/test";
 import { Database, desc, eq, Table } from "@thomasfosterau/effect-orm";
 import { Column, Extensions, Pgvector, Search } from "@thomasfosterau/effect-orm-pg";
-import { type Harness, setup, test } from "../harness.ts";
+import { type Harness, setup, test, plain } from "../harness.ts";
+import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
+import * as Order from "effect/Order";
+
+const byTitle = (rows: ReadonlyArray<{ readonly title: string }>) => rows.map((r) => r.title);
 
 export const postgresSearch = (h: Harness) => {
   const docs = Table.make("docs", {
@@ -42,11 +48,13 @@ export const postgresSearch = (h: Harness) => {
           .from(docs)
           .where(Search.matches(docs.search, q))
           .orderBy(desc(rank), docs.id);
-        expect(rows.map((r) => r.title).sort()).toEqual([
-          "Cats and rats",
-          "The fat cat sat on the mat",
-        ]);
-        expect(rows.every((r) => typeof r.rank === "number" && r.rank > 0)).toBe(true);
+        expect(
+          Arr.sort(
+            rows.map((r) => r.title),
+            Order.String,
+          ),
+        ).toEqual(["Cats and rats", "The fat cat sat on the mat"]);
+        expect(rows.every((r) => P.isNumber(plain(r.rank)) && plain(r.rank) > 0)).toBe(true);
         const config = yield* db
           .select({ config: docs.config })
           .from(docs)
@@ -66,8 +74,6 @@ export const postgresSearch = (h: Harness) => {
             .from(docs)
             .where(Search.matches(Search.toTsvector("english", docs.title), q))
             .orderBy(docs.id);
-        const byTitle = (rows: ReadonlyArray<{ readonly title: string }>) =>
-          rows.map((r) => r.title);
         expect(byTitle(yield* titles(Search.toTsquery("english", "fat & cat")))).toEqual([
           "The fat cat sat on the mat",
         ]);
@@ -117,7 +123,7 @@ export const postgresSearch = (h: Harness) => {
     );
 
     // pg_trgm and pgvector are not in PGlite; the CI servers have both.
-    if (h.name === "postgres") {
+    describe.runIf(h.name === "postgres")("on Postgres", () => {
       const trgm = Extensions.pgTrgm.with({ schema: "public" });
       const pgvector = Pgvector.extension.with({ schema: "public" });
       const items = Table.make("items", {
@@ -140,7 +146,7 @@ export const postgresSearch = (h: Harness) => {
             .where(Search.similar(items.name, "postgre"))
             .orderBy(desc(score));
           expect(rows.map((r) => r.name)).toEqual(["postgres", "postgis"]);
-          expect(rows[0]!.score).toBeGreaterThan(rows[1]!.score);
+          expect(Arr.getUnsafe(rows, 0).score).toBeGreaterThan(Arr.getUnsafe(rows, 1).score);
           const words = yield* db
             .select({ name: items.name, score: Search.wordSimilarity("lite", items.name) })
             .from(items)
@@ -155,7 +161,7 @@ export const postgresSearch = (h: Harness) => {
           yield* db.insert(items).values([
             { name: "east", embedding: [1, 0] },
             { name: "north", embedding: [0, 2] },
-            { name: "none", embedding: null },
+            { name: "none", embedding: Option.none() },
           ]);
           const near = yield* db
             .select({
@@ -166,7 +172,7 @@ export const postgresSearch = (h: Harness) => {
             })
             .from(items)
             .orderBy(Search.l2Distance(items.embedding, [1, 0]));
-          expect(near).toEqual([
+          expect(plain(near)).toEqual([
             { name: "east", l2: 0, cosine: expect.closeTo(1 - Math.SQRT1_2, 6), ip: -1 },
             {
               name: "north",
@@ -181,9 +187,9 @@ export const postgresSearch = (h: Harness) => {
             .from(items)
             .where(eq(items.name, "north"))
             .one();
-          expect(self.d).toBe(0);
+          expect(plain(self.d)).toBe(0);
         }),
       );
-    }
+    });
   });
 };

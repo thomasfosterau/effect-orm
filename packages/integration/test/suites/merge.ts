@@ -4,18 +4,21 @@
  * BY SOURCE` clauses and `RETURNING`.
  */
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect } from "vite-plus/test";
 import { and, asc, count, Dialect, eq, gt, isNotNull } from "@thomasfosterau/effect-orm";
 import * as Pg from "@thomasfosterau/effect-orm-pg";
-import type { Harness } from "../harness.ts";
+import { type Harness, plain } from "../harness.ts";
 import { fixture } from "../schema.ts";
+import * as Arr from "effect/Array";
+import * as Order from "effect/Order";
 
 /** The server's `server_version_num` (150000 for 15.0). */
 const serverVersion = (sql: SqlClient.SqlClient) =>
   sql
-    .unsafe<{ v: number }>(`SELECT current_setting('server_version_num')::int AS v`)
-    .pipe(Effect.map((rows) => Number(rows[0]!.v)));
+    .unsafe<{ v: number | string }>(`SELECT current_setting('server_version_num')::int AS v`)
+    .pipe(Effect.map((rows) => Number(Arr.getUnsafe(rows, 0).v)));
 
 export const merge = (h: Harness) => {
   const { seeded } = fixture(h);
@@ -46,7 +49,7 @@ export const merge = (h: Harness) => {
       }),
     );
 
-    if (h.dialect.name === "postgres") {
+    describe.runIf(h.dialect.name === "postgres")("on Postgres", () => {
       seeded("MERGE updates matched rows and inserts unmatched ones (Postgres 15+)", (db, s) =>
         Effect.gen(function* () {
           if ((yield* serverVersion(db.sql)) < 150000) return;
@@ -70,7 +73,7 @@ export const merge = (h: Harness) => {
             .select({ int: samples.int, text: samples.text })
             .from(samples)
             .orderBy(asc(samples.int));
-          expect(rows).toEqual([
+          expect(plain(rows)).toEqual([
             { int: 1, text: "Ada" },
             { int: 2, text: "Bob" },
             { int: 3, text: "Cy" },
@@ -106,7 +109,7 @@ export const merge = (h: Harness) => {
             .from(posts)
             .orderBy(asc(posts.id));
           // Ada's draft (2) is gone; her other posts are reviewed by her.
-          expect(rows).toEqual([
+          expect(plain(rows)).toEqual([
             { id: 1, reviewer: 1 },
             { id: 3, reviewer: null },
             { id: 4, reviewer: null },
@@ -140,11 +143,18 @@ export const merge = (h: Harness) => {
                 text: samples.text,
                 action: Pg.Postgres.mergeAction(),
               });
-            expect([...rows].sort((a, b) => a.int! - b.int!)).toEqual([
-              { int: 1, text: "Ada", action: "UPDATE" },
-              { int: 2, text: "Bob", action: "INSERT" },
-              { int: 4, text: "Dee", action: "INSERT" },
-              { int: 99, text: "gone", action: "UPDATE" },
+            expect(
+              Arr.sort(
+                rows,
+                Order.mapInput(Order.Number, (r: (typeof rows)[number]) =>
+                  Option.getOrElse(r.int, () => 0),
+                ),
+              ),
+            ).toEqual([
+              { int: Option.some(1), text: Option.some("Ada"), action: "UPDATE" },
+              { int: Option.some(2), text: Option.some("Bob"), action: "INSERT" },
+              { int: Option.some(4), text: Option.some("Dee"), action: "INSERT" },
+              { int: Option.some(99), text: Option.some("gone"), action: "UPDATE" },
             ]);
             const deleted = yield* db
               .mergeInto(samples)
@@ -152,9 +162,9 @@ export const merge = (h: Harness) => {
               .whenNotMatchedBySource()
               .delete()
               .returning();
-            expect(deleted.map((r) => r.int)).toEqual([99]);
+            expect(plain(deleted.map((r) => r.int))).toEqual([99]);
           }),
       );
-    }
+    });
   });
 };

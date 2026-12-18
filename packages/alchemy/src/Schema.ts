@@ -4,12 +4,15 @@ import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as P from "effect/Predicate";
 import * as Data from "effect/Data";
 import * as Generate from "./Generate.ts";
 import type { Providers } from "./Providers.ts";
+import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
+import * as Arr from "effect/Array";
 
 export type Dialect = Generate.Dialect;
 
@@ -28,7 +31,7 @@ export type Dialect = Generate.Dialect;
 export type DatabaseSource =
   | {
       readonly module: string;
-      readonly export?: string | undefined;
+      readonly export?: string;
     }
   | (() => Database.AnyDatabase | PromiseLike<Database.AnyDatabase>);
 
@@ -40,12 +43,12 @@ export class DatabaseSourceError extends Data.TaggedError("DatabaseSourceError")
 }> {}
 
 const describeSource = (source: DatabaseSource) =>
-  typeof source === "function"
+  P.isFunction(source)
     ? "database thunk"
     : `${source.module}${source.export !== undefined ? `#${source.export}` : ""}`;
 
 const pickExport = (
-  source: { readonly module: string; readonly export?: string | undefined },
+  source: { readonly module: string; readonly export?: string },
   module: Record<string, unknown>,
 ): Database.AnyDatabase => {
   const fail = (message: string): never => {
@@ -63,7 +66,7 @@ const pickExport = (
   if (databases.length === 1) return databases[0]![1];
   if (Database.isDatabase(module.default)) return module.default;
   return fail(
-    databases.length === 0
+    Arr.isReadonlyArrayEmpty(databases)
       ? `${source.module} exports no Database`
       : `${source.module} exports ${databases.length} databases (${databases.map(([n]) => n).join(", ")}): name one with \`export\``,
   );
@@ -78,7 +81,7 @@ export const loadDatabase = (
 ): Effect.Effect<Database.AnyDatabase, DatabaseSourceError> =>
   Effect.tryPromise({
     try: async () => {
-      if (typeof source === "function") {
+      if (P.isFunction(source)) {
         const database = await source();
         if (!Database.isDatabase(database)) {
           throw new DatabaseSourceError({
@@ -130,7 +133,7 @@ export interface SchemaOptions {
    *
    * @default "postgres"
    */
-  readonly dialect?: Dialect | undefined;
+  readonly dialect?: Dialect;
   /**
    * Output directory for migrations, relative to the current working
    * directory, in drizzle-kit's v1 layout:
@@ -138,14 +141,14 @@ export interface SchemaOptions {
    *
    * @default "./migrations"
    */
-  readonly out?: string | undefined;
+  readonly out?: string;
   /**
    * Generate migrations that drop tables or columns. Renames are not
    * detected, so a renamed table or column is a drop plus a create.
    *
    * @default false
    */
-  readonly allowDestructive?: boolean | undefined;
+  readonly allowDestructive?: boolean;
   /**
    * Take `out` over from drizzle-kit (1.0, Postgres): when its newest
    * snapshot is drizzle-kit's, check the declaration against the state its
@@ -156,7 +159,7 @@ export interface SchemaOptions {
    *
    * @default false
    */
-  readonly baseline?: boolean | "force" | undefined;
+  readonly baseline?: boolean | "force";
 }
 
 /** The resource's stored props: the declaration as plain JSON. */
@@ -166,9 +169,9 @@ export interface SchemaProps {
   readonly dialect: Dialect;
   /** `Snapshot.fromDatabase(database, dialect)`. */
   readonly snapshot: Snapshot.Snapshot;
-  readonly out?: string | undefined;
-  readonly allowDestructive?: boolean | undefined;
-  readonly baseline?: boolean | "force" | undefined;
+  readonly out?: string;
+  readonly allowDestructive?: boolean;
+  readonly baseline?: boolean | "force";
 }
 
 export type Schema = Resource<
@@ -252,7 +255,7 @@ export const Schema = (id: string, options: SchemaOptions) =>
 export const schemaProps = (options: SchemaOptions) => {
   const dialect = options.dialect ?? "postgres";
   const declare = (database: Database.AnyDatabase) => {
-    if (database.steps.length > 0) {
+    if (Arr.isReadonlyArrayNonEmpty(database.steps)) {
       throw new Generate.VersionStepsError({
         database: database.name,
         steps: database.steps.length,
@@ -270,10 +273,20 @@ export const schemaProps = (options: SchemaOptions) => {
     | { database: Output.Output<string>; snapshot: Output.Output<Snapshot.Snapshot> }
     | { database: string; snapshot: Snapshot.Snapshot };
   if (isDatabaseSource(options.database)) {
-    // Loaded once, when the plan first resolves either prop. Outputs from
+    // Loaded when the plan first resolves either prop, and kept. Outputs from
     // `Output.fromEffect` never run inside a deployed Worker.
-    const loaded = Effect.runSync(
-      Effect.cached(loadDatabase(options.database).pipe(Effect.map(declare), Effect.orDie)),
+    const source = options.database;
+    let kept = Option.none<ReturnType<typeof declare>>();
+    const loaded = Effect.suspend(() =>
+      Option.match(kept, {
+        onSome: Effect.succeed,
+        onNone: () =>
+          loadDatabase(source).pipe(
+            Effect.map(declare),
+            Effect.tap((d) => Effect.sync(() => (kept = Option.some(d)))),
+            Effect.orDie,
+          ),
+      }),
     );
     declared = {
       database: Output.fromEffect(loaded.pipe(Effect.map((d) => d.database))),
@@ -306,13 +319,14 @@ export const SchemaProvider = () =>
       // across machines and checkouts.
       const relativeOut = (abs: string) => path.relative(process.cwd(), abs);
 
-      const options = (props: SchemaProps): Generate.GenerateOptions => ({
-        database: props.database,
-        snapshot: props.snapshot,
-        dialect: props.dialect,
-        out: resolveOut(props),
-        allowDestructive: props.allowDestructive,
-      });
+      const options = (props: SchemaProps): Generate.GenerateOptions =>
+        definedKeys({
+          database: props.database,
+          snapshot: props.snapshot,
+          dialect: props.dialect,
+          out: resolveOut(props),
+          allowDestructive: props.allowDestructive,
+        });
 
       const provide = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>) =>
         effect.pipe(
@@ -332,7 +346,8 @@ export const SchemaProvider = () =>
           // resources reading `schema.out` don't see an unresolved output
           // during plan and update for nothing.
           const next = yield* provide(Generate.pending(options(news)));
-          return next.changes.length > 0 || output.out !== relativeOut(resolveOut(news))
+          return Arr.isReadonlyArrayNonEmpty(next.changes) ||
+            output.out !== relativeOut(resolveOut(news))
             ? { action: "update" }
             : undefined;
         }),
@@ -358,11 +373,15 @@ export const SchemaProvider = () =>
               }),
             );
             if (baselined.written) {
-              const c = baselined.comparison!;
+              const c = baselined.comparison;
               yield* session.note(
                 `Wrote baseline ${baselined.written} for ${news.database}, taking over from drizzle-kit` +
-                  (c.differences.length > 0 ? ` despite ${c.differences.length} differences` : "") +
-                  (c.unchecked.length > 0 ? ` (${c.unchecked.length} things left unchecked)` : ""),
+                  (Arr.isReadonlyArrayNonEmpty(c.differences)
+                    ? ` despite ${c.differences.length} differences`
+                    : "") +
+                  (Arr.isReadonlyArrayNonEmpty(c.unchecked)
+                    ? ` (${c.unchecked.length} things left unchecked)`
+                    : ""),
               );
             }
           }

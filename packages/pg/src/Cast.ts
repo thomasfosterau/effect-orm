@@ -13,16 +13,16 @@
  * casts the binary representation as it is. A changed cast is recreated.
  */
 import { Dialect, SchemaObject } from "@thomasfosterau/effect-orm";
-import type { Migration, Snapshot } from "@thomasfosterau/effect-orm";
+import { Migration } from "@thomasfosterau/effect-orm";
 import type { AnyBuilder, PgFunction } from "./Function.ts";
 
 export interface Options {
   /** The function converting the value (`WITH FUNCTION`). */
-  readonly function?: PgFunction | undefined;
+  readonly function?: PgFunction;
   /** `WITH INOUT`: through the types' text forms. */
-  readonly inout?: boolean | undefined;
+  readonly inout?: boolean;
   /** `AS IMPLICIT` or `AS ASSIGNMENT`; left out, the cast must be explicit. */
-  readonly context?: "implicit" | "assignment" | undefined;
+  readonly context?: "implicit" | "assignment";
 }
 
 export interface CastDefinition {
@@ -64,16 +64,16 @@ export const make = (source: AnyBuilder, target: AnyBuilder, options: Options = 
 
 /** The migrator's renderer for `cast` objects. */
 export const kinds: Record<string, Migration.KindRenderer> = {
-  cast: {
-    create: (o: Snapshot.ObjectSnapshot) => {
-      const d = o.definition as CastDefinition;
+  cast: Migration.kind<CastDefinition>({
+    create: (o) => {
+      const d = o.definition;
       return [
         `CREATE CAST (${d.source} AS ${d.target}) ${d.via}${d.context ? ` AS ${d.context}` : ""}`,
       ];
     },
-    drop: (o: Snapshot.ObjectSnapshot) => {
-      const d = o.definition as CastDefinition;
+    drop: (o) => {
+      const d = o.definition;
       return [`DROP CAST IF EXISTS (${d.source} AS ${d.target})`];
     },
-  },
+  }),
 };

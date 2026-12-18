@@ -26,6 +26,9 @@ import * as Effect from "effect/Effect";
 import * as Statement from "effect/sql/Statement";
 import { Table } from "@thomasfosterau/effect-orm";
 import * as Extension from "./Extension.ts";
+import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
+import { numericLiteral } from "@thomasfosterau/effect-orm/internal/numeric";
 
 /** The `pg_hint_plan` extension, for its hint table (`hint_plan.hints`). */
 export const extension: Extension.Extension<"pg_hint_plan"> = Extension.make("pg_hint_plan");
@@ -61,8 +64,8 @@ const hint = (text: string): Hint => ({ [TypeId]: TypeId, text: checked(text) })
 const ident = (name: string) =>
   /^[A-Za-z_][\w$]*$/.test(name) ? name : `"${name.replace(/"/g, '""')}"`;
 
-const tableName = (t: TableRef) => ident(typeof t === "string" ? t : Table.meta(t).name);
-const indexName = (i: IndexRef) => ident(typeof i === "string" ? i : i.name);
+const tableName = (t: TableRef) => ident(P.isString(t) ? t : Table.meta(t).name);
+const indexName = (i: IndexRef) => ident(P.isString(i) ? i : i.name);
 
 const scan =
   (name: string, takesIndexes: boolean) =>
@@ -129,10 +132,10 @@ const order = (o: Order): string =>
 export const leading: {
   (...tables: ReadonlyArray<TableRef>): Hint;
   (tree: readonly [Order, Order]): Hint;
-} = ((...args: ReadonlyArray<Order>) =>
+} = (...args: ReadonlyArray<Order>) =>
   args.length === 1 && Array.isArray(args[0])
     ? hint(`Leading(${order(args[0] as readonly [Order, Order])})`)
-    : hint(`Leading(${args.map((t) => tableName(t as TableRef)).join(" ")})`)) as any;
+    : hint(`Leading(${args.map((t) => tableName(t as TableRef)).join(" ")})`);
 
 /**
  * `Rows(a b #n)`: correct the planner's row estimate for the join of these
@@ -162,7 +165,7 @@ export const parallel = (
   table: TableRef,
   workers: number,
   strength: "soft" | "hard" = "soft",
-): Hint => hint(`Parallel(${tableName(table)} ${Number(workers)} ${strength})`);
+): Hint => hint(`Parallel(${tableName(table)} ${numericLiteral(workers)} ${strength})`);
 
 const settingValue = /^[A-Za-z0-9_.-]+$/;
 
@@ -171,7 +174,7 @@ const settingValue = /^[A-Za-z0-9_.-]+$/;
  * string value is a plain word (`64MB`, `off`, `0.5`); anything else throws.
  */
 export const set = (name: string, value: string | number | boolean): Hint => {
-  const v = typeof value === "boolean" ? (value ? "on" : "off") : String(value);
+  const v = P.isBoolean(value) ? (value ? "on" : "off") : String(value);
   if (!settingValue.test(v)) {
     throw new Error(`PgHintPlan.set: ${JSON.stringify(v)} is not a plain setting value`);
   }
@@ -180,7 +183,7 @@ export const set = (name: string, value: string | number | boolean): Hint => {
 
 /** The hint comment for `hints`: `/*+ SeqScan(a) NestLoop(a b) *\/`. Empty for none. */
 export const comment = (hints: ReadonlyArray<Hint>): string =>
-  hints.length === 0 ? "" : `/*+ ${hints.map((h) => checked(h.text)).join(" ")} */`;
+  Arr.isReadonlyArrayEmpty(hints) ? "" : `/*+ ${hints.map((h) => checked(h.text)).join(" ")} */`;
 
 /** Put `hints` in front of every statement `effect` runs. */
 export const hinted =

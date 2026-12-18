@@ -1,12 +1,15 @@
 /** Core's portable columns decoding the cells each driver returns. */
 import * as DateTime from "effect/DateTime";
-import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import { Column as Portable } from "@thomasfosterau/effect-orm";
 
-const decodeFailure = (schema: Schema.Codec<any, any, never, never>, input: unknown) =>
-  Effect.runSync(Effect.flip(Schema.decodeUnknownEffect(schema)(input))).message;
+const decodeFailure = (schema: Schema.Codec<unknown, unknown>, input: unknown) =>
+  Result.match(Schema.decodeUnknownResult(schema)(input), {
+    onSuccess: () => "decoded",
+    onFailure: (error) => error.message,
+  });
 
 describe("portable column decoding", () => {
   const timestamp = Portable.timestamp().schema;
@@ -15,13 +18,14 @@ describe("portable column decoding", () => {
 
   it("a timestamp decodes each driver's form with the member that reads it", () => {
     const decode = Schema.decodeUnknownSync(timestamp);
-    for (const input of [
-      new Date(1_700_000_000_000),
-      1_700_000_000_000,
-      1_700_000_000_000n,
-      "2023-11-14T22:13:20.000Z",
-    ])
-      expect(decode(input)).toEqual(at);
+    expect(
+      [
+        new Date(1_700_000_000_000),
+        1_700_000_000_000,
+        1_700_000_000_000n,
+        "2023-11-14T22:13:20.000Z",
+      ].map((input) => decode(input)),
+    ).toEqual([at, at, at, at]);
     // Only the member for the input's type is tried, so only its issue shows.
     expect(decodeFailure(timestamp, 1.5)).toBe("Expected an integer");
     expect(decodeFailure(timestamp, "soon")).toBe("Expected a valid UTC DateTime string");

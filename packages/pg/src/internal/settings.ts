@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
+import * as Arr from "effect/Array";
 
 /**
  * Run `effect` in a transaction with configuration parameters set for that
@@ -13,7 +14,7 @@ export const withLocalSettings = <A, E, R>(
 ): Effect.Effect<A, E | SqlError, R | SqlClient.SqlClient> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     sql.withTransaction(
-      settings.length === 0
+      Arr.isReadonlyArrayEmpty(settings)
         ? effect
         : Effect.flatMap(
             sql`SELECT ${sql.join(

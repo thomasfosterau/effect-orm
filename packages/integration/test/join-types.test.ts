@@ -3,6 +3,7 @@
  * is empty): which tables' columns become nullable after a LEFT, RIGHT or
  * FULL JOIN, in a selection and in whole rows.
  */
+import * as Option from "effect/Option";
 import type * as Effect from "effect/Effect";
 import { describe, expectTypeOf, it } from "vite-plus/test";
 import type { QueryError } from "@thomasfosterau/effect-orm/Connection";
@@ -56,8 +57,8 @@ export const joinTypeTests = () => {
       .innerJoin(posts, eq(posts.authorId, users.id))
       .rightJoin(tags, eq(tags.postId, posts.id));
     expectTypeOf<Row<typeof q>>().toEqualTypeOf<{
-      readonly name: string | null;
-      readonly title: string | null;
+      readonly name: Option.Option<string>;
+      readonly title: Option.Option<string>;
       readonly tag: string;
     }>();
   });
@@ -68,8 +69,8 @@ export const joinTypeTests = () => {
       .from(users)
       .fullJoin(posts, eq(posts.authorId, users.id));
     expectTypeOf<Row<typeof q>>().toEqualTypeOf<{
-      readonly name: string | null;
-      readonly title: string | null;
+      readonly name: Option.Option<string>;
+      readonly title: Option.Option<string>;
     }>();
   });
 
@@ -80,7 +81,7 @@ export const joinTypeTests = () => {
       .rightJoin(posts, eq(posts.authorId, users.id))
       .innerJoin(tags, eq(tags.postId, posts.id));
     expectTypeOf<Row<typeof q>>().toEqualTypeOf<{
-      readonly name: string | null;
+      readonly name: Option.Option<string>;
       readonly title: string;
       readonly tag: string;
     }>();
@@ -89,7 +90,7 @@ export const joinTypeTests = () => {
   check("whole rows nest by table, null when unmatched", () => {
     const q = db.select().from(users).rightJoin(posts, eq(posts.authorId, users.id));
     expectTypeOf<Row<typeof q>>().toEqualTypeOf<{
-      readonly users: { readonly id: number; readonly name: string } | null;
+      readonly users: Option.Option<{ readonly id: number; readonly name: string }>;
       readonly posts: { readonly id: number; readonly authorId: number; readonly title: string };
     }>();
   });
@@ -107,13 +108,16 @@ export const joinTypeTests = () => {
       readonly id: number;
       readonly author: {
         readonly name: string;
-        readonly latest: { readonly title: string | null; readonly id: number | null };
+        readonly latest: {
+          readonly title: Option.Option<string>;
+          readonly id: Option.Option<number>;
+        };
       };
-      readonly post: {
+      readonly post: Option.Option<{
         readonly id: number;
         readonly authorId: number;
         readonly title: string;
-      } | null;
+      }>;
     }>();
     // A nested field's table must be in the query too.
     const missing = db.select({ a: { tag: tags.tag } }).from(users);
@@ -137,7 +141,7 @@ export const joinTypeTests = () => {
       .fullJoin(posts, eq(posts.authorId, users.id));
     expectTypeOf<Row<typeof q>>().toEqualTypeOf<{
       readonly n: number;
-      readonly last: number | null;
+      readonly last: Option.Option<number>;
     }>();
   });
 
@@ -155,7 +159,7 @@ export const joinTypeTests = () => {
       .leftJoin(posts, using("id"));
     expectTypeOf<Row<typeof q>>().toEqualTypeOf<{
       readonly name: string;
-      readonly title: string | null;
+      readonly title: Option.Option<string>;
     }>();
     db.select().from(users).innerJoin(posts, using("id")).fullJoin(tags, natural());
     // @ts-expect-error tags has no authorId
