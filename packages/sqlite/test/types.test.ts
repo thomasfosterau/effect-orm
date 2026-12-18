@@ -57,6 +57,13 @@ describe("types", () => {
 });
 
 // Never called: these statements are only here to be type checked.
+const store = (client: Client.AnyDatabaseClient, table: Table.AnyTable) => [
+  client.select().from(table),
+  client.insert(table),
+  client.update(table).set({}).all(),
+  client.deleteFrom(table).all(),
+];
+
 export const typeTests = () => {
   type Success<E> = E extends Effect.Effect<infer A, any, any> ? A : never;
   type Failure<E> = E extends Effect.Effect<any, infer Err, any> ? Err : never;
@@ -350,12 +357,6 @@ export const typeTests = () => {
   const lib: Client.AnyDatabaseClient = withIndex;
   const libOfMany: Client.AnyDatabaseClient = both.app;
   // And it takes any table, known or not.
-  const store = (client: Client.AnyDatabaseClient, table: Table.AnyTable) => [
-    client.select().from(table),
-    client.insert(table),
-    client.update(table).set({}).all(),
-    client.deleteFrom(table).all(),
-  ];
   void [lib, libOfMany, store];
   // @ts-expect-error an AnyDatabaseClient isn't an application's own client
   const _narrowed: Client.DatabaseClient<typeof app> = lib;

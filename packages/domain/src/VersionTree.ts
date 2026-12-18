@@ -620,7 +620,7 @@ export const tables = <
   const all = [
     identity,
     version,
-    ...[...built.values()].flatMap(({ stable, version }) => [stable, version]),
+    ...[...built.values()].flatMap(({ stable, version: versionTable }) => [stable, versionTable]),
     ...Object.values(facts).flatMap((level) => Object.values(level)),
     ...Object.values(keyed),
     ...Object.values(pointers),
@@ -787,6 +787,14 @@ type Selection = Record<string, AnyExpr>;
 /** An open select of a view definition: the builder is untyped here. */
 type Query = any;
 
+const columnsBut = (table: Table.AnyTable, drop: ReadonlyArray<string>): Selection =>
+  Object.fromEntries(
+    Object.entries(Table.getColumns(table)).filter(([key]) => !drop.includes(key)),
+  );
+const atKey = (id: AnyExpr, version: AnyExpr) => (table: Table.AnyTable) =>
+  and(eq(id, columnOf(table, "id")), eq(version, columnOf(table, "version")));
+const onId = (id: AnyExpr) => (table: Table.AnyTable) => eq(id, columnOf(table, "id"));
+
 /**
  * Derive a tree's views. Each leaf view drives from the leaf's version
  * table and keeps a row only where no newer root version of the node exists
@@ -813,29 +821,26 @@ export const views = <
   } = {},
 >(
   tree: Tree<S>,
-  tables: T,
+  treeTables: T,
   config: ViewsConfig<B, PV> = {},
 ): Views<S, T, B, PV> => {
-  const makeView = (name: string, define: (q: View.QueryBuilders) => Query) =>
-    config.schema ? config.schema.view(name, define) : View.make(name, define);
-  const identity = tables.root.identity;
-  const rootVersion = tables.root.version;
+  const makeView = (name: string, defineView: (q: View.QueryBuilders) => Query) =>
+    config.schema ? config.schema.view(name, defineView) : View.make(name, defineView);
+  const identity = treeTables.root.identity;
+  const rootVersion = treeTables.root.version;
   const levelTables = (name: string) =>
-    tables.levels[name] ?? fail(`level "${name}" has no tables; were they built from this tree?`);
+    treeTables.levels[name] ??
+    fail(`level "${name}" has no tables; were they built from this tree?`);
   const pathOf = (name: string) => [...tree.level(name).ancestors, name];
-  const columnsBut = (table: Table.AnyTable, drop: ReadonlyArray<string>): Selection =>
-    Object.fromEntries(
-      Object.entries(Table.getColumns(table)).filter(([key]) => !drop.includes(key)),
-    );
   const identityExtras = columnsBut(identity, ["id", "type"]);
   const stableExtras = (name: string) => columnsBut(levelTables(name).stable, ["id", "type"]);
   const factsOf = (name: string): Readonly<Record<string, Table.AnyTable>> =>
-    tables.facts[name] ?? {};
+    treeTables.facts[name] ?? {};
   /** A level's version columns, then its facts (LEFT JOINed: `NULL` where a version has no row). */
   const versionColumns = (name: string): Selection => ({
     ...columnsBut(levelTables(name).version, ["id", "version"]),
     ...Object.fromEntries(
-      Object.entries(factsOf(name)).map(([key, fact]) => [key, columnOf(fact, key)]),
+      Object.entries(factsOf(name)).map(([key, factTable]) => [key, columnOf(factTable, key)]),
     ),
   });
   const factTables = (levels: ReadonlyArray<string>) =>
@@ -869,10 +874,6 @@ export const views = <
       { source: `levels.${name}.stableColumns`, selection: stableExtras(name) },
       { source: `level "${name}"`, selection: versionColumns(name) },
     ]);
-
-  const atKey = (id: AnyExpr, version: AnyExpr) => (table: Table.AnyTable) =>
-    and(eq(id, columnOf(table, "id")), eq(version, columnOf(table, "version")));
-  const onId = (id: AnyExpr) => (table: Table.AnyTable) => eq(id, columnOf(table, "id"));
 
   /** `NOT EXISTS` a root version of node `id` newer than `version`: keeps head rows only. */
   const noNewer = (
@@ -964,7 +965,7 @@ export const views = <
     for (const name of withStable(path)) {
       query = query.innerJoin(levelTables(name).stable, onId(id)(levelTables(name).stable));
     }
-    for (const fact of factTables(path)) query = query.leftJoin(fact, at(fact));
+    for (const factTable of factTables(path)) query = query.leftJoin(factTable, at(factTable));
     if (options.keyed) query = query.leftJoin(options.keyed, at(options.keyed));
     if (headRow) query = query.innerJoin(headRow, onId(id)(headRow));
     query = query.innerJoin(
@@ -989,7 +990,7 @@ export const views = <
     const spec = Option.getOrUndefined(tree.level(leaf).keyed);
     if (spec === undefined) return undefined;
     const table =
-      tables.keyed[leaf] ??
+      treeTables.keyed[leaf] ??
       fail(`leaf "${leaf}" has no keyed table; were the tables built from this tree?`);
     return { name: spec.name, table };
   };
@@ -1009,7 +1010,7 @@ export const views = <
   const pointers = Object.fromEntries(
     Object.entries(pointerEntries).map(([pointer, names]) => {
       const log =
-        tables.pointers[pointer] ??
+        treeTables.pointers[pointer] ??
         fail(
           `pointers names "${pointer}", which has no log; name it in VersionTree.tables' root.pointers`,
         );
@@ -1194,7 +1195,7 @@ export const views = <
  * declare beside the rest of a database.
  */
 export const group = (
-  tables: AnyTables,
+  treeTables: AnyTables,
   derived?: {
     readonly leaves: Readonly<Record<string, object>>;
     readonly keyed: Readonly<Record<string, object>>;
@@ -1211,13 +1212,13 @@ export const group = (
   },
 ): Database.Group => {
   const items: Array<object> = [
-    tables.root.identity,
-    tables.root.version,
-    ...Object.values(tables.levels).flatMap(({ stable, version }) => [stable, version]),
-    ...Object.values(tables.facts).flatMap((level) => Object.values(level)),
-    ...Object.values(tables.keyed),
-    ...Object.values(tables.pointers),
-    ...tables.indexes,
+    treeTables.root.identity,
+    treeTables.root.version,
+    ...Object.values(treeTables.levels).flatMap(({ stable, version }) => [stable, version]),
+    ...Object.values(treeTables.facts).flatMap((level) => Object.values(level)),
+    ...Object.values(treeTables.keyed),
+    ...Object.values(treeTables.pointers),
+    ...treeTables.indexes,
   ];
   if (derived) {
     items.push(

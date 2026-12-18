@@ -148,14 +148,14 @@ const fake = (dialect: Statement.Dialect, driver: string) =>
     spanAttributes: [],
   }).pipe(Effect.provide(Reactivity.layer));
 
-describe("Client dialect detection", () => {
-  const dialectOf = (dialect: Statement.Dialect, driver: string) =>
-    Effect.runPromise(
-      Client.make(Client.connect(app, { primary: fake(dialect, driver) })).pipe(
-        Effect.map((db) => db.dialect.name),
-      ),
-    );
+const dialectOf = (dialect: Statement.Dialect, driver: string) =>
+  Effect.runPromise(
+    Client.make(Client.connect(app, { primary: fake(dialect, driver) })).pipe(
+      Effect.map((db) => db.dialect.name),
+    ),
+  );
 
+describe("Client dialect detection", () => {
   it("reads the dialect from the compiler, not the driver name", async () => {
     expect(await dialectOf("pg", "acme-postgresql-lookalike")).toBe("postgres");
     expect(await dialectOf("pg", "neon-serverless")).toBe("postgres");

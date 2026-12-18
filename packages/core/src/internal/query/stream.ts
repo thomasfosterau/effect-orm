@@ -125,13 +125,14 @@ export interface PageState {
   readonly remaining: number | undefined;
 }
 
+const keyAlias = (i: number) => `k${i}`;
+
 export const streamPages = (
   s: SelectState,
   keys: ReadonlyArray<KeysetKey>,
   pageSize: number,
 ): Stream.Stream<unknown, QueryError> => {
   const base = planSelect(s);
-  const keyAlias = (i: number) => `k${i}`;
   // The selection, plus the ordering keys as they are stored, to seek from.
   const plan: Plan = {
     ...base,
@@ -143,7 +144,7 @@ export const streamPages = (
     const first = state.after === undefined;
     const pageState: SelectState = {
       ...s,
-      where: first ? s.where : [...s.where, seekPredicate(keys, state.after!)],
+      where: first ? s.where : [...s.where, seekPredicate(keys, state.after)],
       orderBy,
       limit,
       offset: first ? s.offset : undefined,

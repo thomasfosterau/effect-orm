@@ -97,8 +97,8 @@ const range = (
 };
 
 /** Squeeze `table` when it is bloated, checked on `schedule`. */
-export const schedule = <T extends Table.AnyTable>(
-  table: T,
+export const schedule = (
+  table: Table.AnyTable,
   when: Schedule,
   options: ScheduleOptions = {},
 ): Scheduled => {

@@ -308,13 +308,13 @@ export const circle = () => asText("circle", Geometric.CircleFromText);
  * to `json` / `jsonb`), and read back from the parsed value Postgres drivers
  * return.
  */
-const jsonCodec = <S extends AnyCodec>(schema: S): AnyCodec =>
+const jsonCodec = (schema: AnyCodec): AnyCodec =>
   Schema.Unknown.pipe(
     Schema.decodeTo(
       schema,
       SchemaTransformation.transform({
-        decode: (parsed: unknown) => parsed as S["Encoded"],
-        encode: (value: S["Encoded"]): unknown => JSON.stringify(value),
+        decode: (parsed: unknown) => parsed as AnyCodec["Encoded"],
+        encode: (value: AnyCodec["Encoded"]): unknown => JSON.stringify(value),
       }),
     ),
   );

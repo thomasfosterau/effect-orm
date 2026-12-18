@@ -340,6 +340,15 @@ export const sortByDependency = (
   return out;
 };
 
+const relaxed = (c: ColumnSnapshot): ColumnSnapshot =>
+  c.notNull && !c.primaryKey ? { ...c, notNull: false } : c;
+const fillable = (c: ColumnSnapshot) =>
+  c.default !== undefined ||
+  c.defaultSql !== undefined ||
+  c.generated !== undefined ||
+  c.identity !== undefined ||
+  c.autoIncrement;
+
 /**
  * The shape a database takes while a version step runs: everything of
  * `after` added, nothing of `before` removed or changed yet. A new column
@@ -350,14 +359,6 @@ export const sortByDependency = (
 export const expand = (before: Snapshot, after: Snapshot): Snapshot => {
   const old = new Map(before.objects.map((o) => [keyOf(o), o]));
   const kept = new Set(after.objects.map(keyOf));
-  const relaxed = (c: ColumnSnapshot): ColumnSnapshot =>
-    c.notNull && !c.primaryKey ? { ...c, notNull: false } : c;
-  const fillable = (c: ColumnSnapshot) =>
-    c.default !== undefined ||
-    c.defaultSql !== undefined ||
-    c.generated !== undefined ||
-    c.identity !== undefined ||
-    c.autoIncrement;
   const objects = after.objects.map((o): ObjectSnapshot => {
     const prior = old.get(keyOf(o));
     if (prior === undefined) return o;

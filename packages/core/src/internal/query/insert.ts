@@ -192,8 +192,7 @@ export const resolveInsert = (s: InsertState): Effect.Effect<InsertState> =>
  */
 export const insertSelection = (s: SelectState): Record<string, AnyExpr> => {
   const selection: Selection =
-    s.selection ??
-    (s.joins.length === 0 ? (Table.meta(s.from).columns as unknown as Selection) : {});
+    s.selection ?? (s.joins.length === 0 ? Table.meta(s.from).columns : {});
   if (Object.keys(selection).length === 0 || !isFlatSelection(selection))
     throw new Error("insert(...).select(query) needs a flat selection: select({ a: t.a, ... })");
   return Object.fromEntries(

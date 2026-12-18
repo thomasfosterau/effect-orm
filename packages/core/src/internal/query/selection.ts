@@ -146,7 +146,7 @@ export const joinCondition = (
     ? { on: undefined, using: condition.keys }
     : "_tag" in condition && condition._tag === "NaturalJoin"
       ? { on: undefined, natural: true }
-      : { on: (condition as AnyExpr).node };
+      : { on: condition.node };
 
 /** The SQL names of join `i`'s USING columns, checked against the tables before it. */
 export const usingNames = (s: SelectState, i: number): ReadonlyArray<string> => {

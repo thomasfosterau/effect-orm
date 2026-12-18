@@ -1120,7 +1120,7 @@ const frameSql = (frame: Frame): string => {
 };
 
 const orderNode = (o: OrderTerm<string> | AnyExpr): Node =>
-  P.isTagged(o, "OrderTerm") ? raw(o.expr.node, orderSuffix(o)) : raw((o as AnyExpr).node);
+  P.isTagged(o, "OrderTerm") ? raw(o.expr.node, orderSuffix(o)) : raw(o.node);
 
 const joinNodes = (nodes: ReadonlyArray<Node>): Array<string | Node> =>
   nodes.flatMap((n, i) => (i === 0 ? [n] : [", ", n]));

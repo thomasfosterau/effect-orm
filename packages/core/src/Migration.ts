@@ -187,6 +187,8 @@ export interface PlanStep {
   readonly contract: ReadonlyArray<string>;
 }
 
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
 /** Render a diff. Throws `UnsupportedChangeError`. */
 export const render = (
   renderer: Renderer,
@@ -208,7 +210,6 @@ export const render = (
   ];
   const commentChange = (before: ObjectSnapshot, after: ObjectSnapshot) =>
     before.comment === after.comment ? [] : commentOn(after, after.comment);
-  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
   const drop = (o: ObjectSnapshot) =>
     Snapshot.isTable(o) ? renderer.table.drop(o) : renderKind(o).drop(o);
 

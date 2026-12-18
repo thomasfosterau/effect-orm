@@ -84,12 +84,12 @@ export type NotInDatabaseError<N extends string> =
 export type MissingSourceError<N extends string> =
   `This source reads table "${N}": join it before this source.`;
 /** A table-valued source (e.g. `Json.elements`) reads tables that must already be in the query. */
-export type SourceDeps<T, Sources extends string> = T extends {
+export type SourceDeps<T, Src extends string> = T extends {
   readonly [Json.SourceDepsTypeId]: (_: never) => infer D extends string;
 }
-  ? [Exclude<D, Sources>] extends [never]
+  ? [Exclude<D, Src>] extends [never]
     ? T
-    : MissingSourceError<Exclude<D, Sources>>
+    : MissingSourceError<Exclude<D, Src>>
   : T;
 export const LateralTypeId: unique symbol = Symbol.for("effect-orm/Lateral");
 export type LateralTypeId = typeof LateralTypeId;
@@ -101,10 +101,10 @@ export type LateralTypeId = typeof LateralTypeId;
  */
 export type Derived<
   A extends string,
-  Row,
+  R,
   Deps extends string = never,
   D extends string = never,
-> = Table.Table<A, Table.DerivedColumns<A, Row>, never> & {
+> = Table.Table<A, Table.DerivedColumns<A, R>, never> & {
   readonly [LateralTypeId]: (_: never) => Deps;
   /** The dialects of the subquery's tables (see `Table.Dialects`). */
   readonly [Table.DialectTypeId]: (_: never) => D;
@@ -152,32 +152,32 @@ export type LateralDeps<T> = T extends {
 export type NeedsLateralError =
   "This subquery is correlated: join it with innerJoinLateral, leftJoinLateral or crossJoinLateral.";
 
-export type JoinTarget<T extends Table.AnyTable, Sources extends string, DB extends string> = [
+export type JoinTarget<T extends Table.AnyTable, Src extends string, DB extends string> = [
   LateralDeps<T>,
 ] extends [never]
-  ? JoinTable<T, Sources, DB>
+  ? JoinTable<T, Src, DB>
   : NeedsLateralError;
-export type JoinTable<T extends Table.AnyTable, Sources extends string, DB extends string> =
+export type JoinTable<T extends Table.AnyTable, Src extends string, DB extends string> =
   Table.SqlName<T> extends DB
-    ? Table.Name<T> extends Sources
+    ? Table.Name<T> extends Src
       ? DuplicateTableError<Table.Name<T>>
-      : SourceDeps<T, Sources>
+      : SourceDeps<T, Src>
     : NotInDatabaseError<Table.SqlName<T>>;
 
 /** A LATERAL join target: a subquery (or table-valued function) that may read the tables before it. */
-export type LateralTarget<T extends Table.AnyTable, Sources extends string> = [
+export type LateralTarget<T extends Table.AnyTable, Src extends string> = [
   DialectTypes.PostgresOnly,
-] extends [Sources]
-  ? LateralSubquery<T, Sources>
+] extends [Src]
+  ? LateralSubquery<T, Src>
   : "LATERAL joins are Postgres only";
-export type LateralSubquery<T extends Table.AnyTable, Sources extends string> = [
+export type LateralSubquery<T extends Table.AnyTable, Src extends string> = [
   Table.SqlName<T>,
 ] extends [never]
-  ? Table.Name<T> extends Sources
+  ? Table.Name<T> extends Src
     ? DuplicateTableError<Table.Name<T>>
-    : [Exclude<LateralDeps<T>, Sources>] extends [never]
-      ? SourceDeps<T, Sources>
-      : MissingSourceError<Exclude<LateralDeps<T>, Sources>>
+    : [Exclude<LateralDeps<T>, Src>] extends [never]
+      ? SourceDeps<T, Src>
+      : MissingSourceError<Exclude<LateralDeps<T>, Src>>
   : "A LATERAL join takes a subquery: query.as(alias).";
 
 export type SelectSetOperations<
@@ -256,7 +256,7 @@ export class SelectQuery<
   correlate<const Ts extends ReadonlyArray<Table.AnyTable>>(
     ..._tables: Ts
   ): SelectQuery<Sel, TM, Nullable, Joined, DB, Outer | Table.Name<Ts[number]>, Bound> {
-    return this as any;
+    return this;
   }
 
   where(

@@ -10,25 +10,26 @@ import { Database, Table } from "@thomasfosterau/effect-orm";
 import { Channel, Column } from "@thomasfosterau/effect-orm-pg";
 import { type Harness, setup, test } from "../harness.ts";
 
+const unique = () => `orders_${Math.random().toString(36).slice(2, 10)}`;
+
+// Subscribe, so LISTEN has registered, then send, then read.
+const exchange = <A, R, B, E>(
+  channel: Channel.Channel<A>,
+  send: Effect.Effect<unknown, never, R>,
+  read: (payloads: Stream.Stream<A, SqlError | Channel.PayloadError>) => Effect.Effect<B, E>,
+) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const payloads = yield* Channel.subscribe(channel);
+      yield* send;
+      return yield* read(payloads);
+    }),
+  );
+
 export const postgresChannels = (h: Harness) => {
   const orders = Table.make("orders", { id: Column.integer().primaryKey() });
   const app = Database.make("pgchannels", { orders });
-  const unique = () => `orders_${Math.random().toString(36).slice(2, 10)}`;
   const Order = Schema.Struct({ id: Schema.Number, total: Schema.Number });
-
-  // Subscribe, so LISTEN has registered, then send, then read.
-  const exchange = <A, R, B, E>(
-    channel: Channel.Channel<A>,
-    send: Effect.Effect<unknown, never, R>,
-    read: (payloads: Stream.Stream<A, SqlError | Channel.PayloadError>) => Effect.Effect<B, E>,
-  ) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const payloads = yield* Channel.subscribe(channel);
-        yield* send;
-        return yield* read(payloads);
-      }),
-    );
 
   describe("postgres listen and notify", () => {
     test(h, "typed JSON payloads, sent on commit only", () =>
