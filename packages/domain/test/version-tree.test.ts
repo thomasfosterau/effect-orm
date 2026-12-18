@@ -3,11 +3,10 @@ import { PgliteClient } from "@effect/sql-pglite";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { it } from "@effect/vitest";
-import { describe, expect } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import { Client, Database, sql, Table, View } from "@thomasfosterau/effect-orm";
-import { Column, Migrator, PgSchema, VersionTree } from "../src/index.ts";
-import * as R from "effect/Record";
+import { Column, Migrator, PgSchema } from "@thomasfosterau/effect-orm-pg";
+import { VersionTree } from "../src/index.ts";
 
 const catalogue = PgSchema.make("catalogue");
 
@@ -36,9 +35,7 @@ const views = VersionTree.views(tree, tables, {
   branches: {
     work: {
       project: (_leaf, columns) => ({
-        search: sql`to_tsvector('simple', coalesce(${columns["title"] ?? sql`NULL`}, ''))`.as(
-          Schema.String,
-        ),
+        search: sql`to_tsvector('simple', coalesce(${columns["title"]!}, ''))`.as(Schema.String),
       }),
     },
   },
@@ -46,8 +43,8 @@ const views = VersionTree.views(tree, tables, {
 
 const app = Database.make("app", catalogue, VersionTree.group(tables, views));
 
-const run = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  effect.pipe(Effect.provide(PgliteClient.layer()));
+const run = <A, E>(effect: Effect.Effect<A, E, any>) =>
+  Effect.runPromise(effect.pipe(Effect.provide(PgliteClient.layer())) as Effect.Effect<A, E>);
 
 const id = "6d4a8a5c-0b0e-4f5a-9b67-1f6f0f0c1d2e";
 const other = "7e5b9b6d-1c1f-4a6b-8c78-2a7a1a1d2e3f";
@@ -59,7 +56,7 @@ describe("VersionTree", () => {
     expect(Table.getName(tables.levels.book.version)).toBe("book_version");
     expect(Table.getName(tables.keyed.book)).toBe("book_locale");
     expect(Table.getName(tables.pointers.live)).toBe("live_pointer");
-    expect(R.keys(Table.getColumns(views.leaves.book))).toEqual([
+    expect(Object.keys(Table.getColumns(views.leaves.book))).toEqual([
       "id",
       "version",
       "action",
@@ -69,7 +66,7 @@ describe("VersionTree", () => {
       "timestamp",
       "createdAt",
     ]);
-    expect(R.keys(Table.getColumns(views.branches.work))).toEqual([
+    expect(Object.keys(Table.getColumns(views.branches.work))).toEqual([
       "id",
       "version",
       "action",
@@ -86,7 +83,7 @@ describe("VersionTree", () => {
   it("refuses inconsistent declarations", () => {
     expect(() =>
       VersionTree.define({ a: { columns: { id: Column.text() } }, b: { parent: "a", leaf: {} } }),
-    ).toThrow(/reserved|chain's own/);
+    ).toThrow(/the tree's own/);
     expect(() => VersionTree.define({ a: {} })).toThrow(/no leaf below/);
     expect(() =>
       VersionTree.define({
@@ -96,7 +93,7 @@ describe("VersionTree", () => {
     ).toThrow(/collides/);
   });
 
-  it.effect("migrates, and its views fail closed at the head", () =>
+  it("migrates, and its views fail closed at the head", () =>
     run(
       Effect.gen(function* () {
         yield* Migrator.apply(app);
@@ -105,22 +102,14 @@ describe("VersionTree", () => {
         yield* db.insert(identity).values({ id, type: "book", slug: "dune" });
         yield* db.insert(tables.levels.work.stable).values({ id, type: "book" });
         yield* db.insert(tables.levels.book.stable).values({ id, type: "book" });
-        yield* Effect.forEach(
-          [
-            [0n, "create", "Dune", 412],
-            [1n, "update", "Dune (1965)", 412],
-          ] as const,
-          ([v, action, title, pages]) =>
-            Effect.all(
-              [
-                db.insert(version).values({ id, version: v, action, actor: "ada" }),
-                db.insert(tables.levels.work.version).values({ id, version: v, title }),
-                db.insert(tables.levels.book.version).values({ id, version: v, pages }),
-              ],
-              { concurrency: 1, discard: true },
-            ),
-          { concurrency: 1, discard: true },
-        );
+        for (const [v, action, title, pages] of [
+          [0n, "create", "Dune", 412],
+          [1n, "update", "Dune (1965)", 412],
+        ] as const) {
+          yield* db.insert(version).values({ id, version: v, action, actor: "ada" });
+          yield* db.insert(tables.levels.work.version).values({ id, version: v, title });
+          yield* db.insert(tables.levels.book.version).values({ id, version: v, pages });
+        }
         yield* db
           .insert(tables.keyed.book)
           .values({ id, version: 1n, locale: "fr", blurb: "Épice" });
@@ -143,9 +132,9 @@ describe("VersionTree", () => {
         const books = yield* db.select().from(views.leaves.book);
         expect(
           plain(
-            books.map(({ id: bookId, version: ver, action, title, pages, slug }) => ({
-              id: bookId,
-              version: ver,
+            books.map(({ id, version, action, title, pages, slug }) => ({
+              id,
+              version,
               action,
               title,
               pages,
@@ -194,6 +183,5 @@ describe("VersionTree", () => {
         const head = yield* db.select({ action: views.leaves.book.action }).from(views.leaves.book);
         expect(head).toEqual([{ action: "delete" }]);
       }),
-    ),
-  );
+    ));
 });

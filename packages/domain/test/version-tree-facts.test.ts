@@ -4,11 +4,10 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { it } from "@effect/vitest";
-import { describe, expect, expectTypeOf } from "vite-plus/test";
+import { describe, expect, expectTypeOf, it } from "vite-plus/test";
 import { Client, Database, sql, Table } from "@thomasfosterau/effect-orm";
-import { Column, Migrator, VersionChain, VersionTree } from "../src/index.ts";
-import * as R from "effect/Record";
+import { Column, Migrator } from "@thomasfosterau/effect-orm-pg";
+import { VersionChain, VersionTree } from "../src/index.ts";
 
 // A fact-scoped level between a branch root and its leaves: each of its
 // columns lives in a fact table keyed `(id, version)`.
@@ -28,9 +27,7 @@ const views = VersionTree.views(tree, tables, {
   branches: {
     manifestation: {
       project: (_leaf, columns) => ({
-        label: sql`coalesce(${columns["isbn"] ?? sql`NULL`}, ${columns["title"] ?? sql`NULL`})`.as(
-          Schema.String,
-        ),
+        label: sql`coalesce(${columns["isbn"]!}, ${columns["title"]!})`.as(Schema.String),
       }),
     },
   },
@@ -41,14 +38,16 @@ class Db extends Client.Service<Db>()("test/FactsDb", [app]) {}
 const chain = VersionChain.make({ tree, tables, client: Db });
 
 const run = <A, E>(effect: Effect.Effect<A, E, Db>) =>
-  Effect.gen(function* () {
-    yield* Migrator.apply(app);
-    return yield* effect;
-  }).pipe(Effect.provide(Db.layerFromEnv.pipe(Layer.provideMerge(PgliteClient.layer()))));
+  Effect.runPromise(
+    Effect.gen(function* () {
+      yield* Migrator.apply(app);
+      return yield* effect;
+    }).pipe(Effect.provide(Db.layerFromEnv.pipe(Layer.provideMerge(PgliteClient.layer())))),
+  );
 
 describe("VersionTree fact-scoped levels", () => {
   it("keeps the level's columns in fact tables, and its version table as a spine", () => {
-    expect(R.keys(Table.getColumns(tables.levels.manifestation.version))).toEqual([
+    expect(Object.keys(Table.getColumns(tables.levels.manifestation.version))).toEqual([
       "id",
       "version",
     ]);
@@ -56,13 +55,13 @@ describe("VersionTree fact-scoped levels", () => {
     expect(Table.getName(tables.facts.manifestation.publisher)).toBe(
       "manifestation_publisher_name",
     );
-    expect(R.keys(Table.getColumns(tables.facts.manifestation.isbn))).toEqual([
+    expect(Object.keys(Table.getColumns(tables.facts.manifestation.isbn))).toEqual([
       "id",
       "version",
       "isbn",
     ]);
     expect(tables.facts.book).toEqual({});
-    expect(R.keys(Table.getColumns(views.leaves.book))).toEqual([
+    expect(Object.keys(Table.getColumns(views.leaves.book))).toEqual([
       "id",
       "version",
       "action",
@@ -84,7 +83,7 @@ describe("VersionTree fact-scoped levels", () => {
     ).toThrow(/no columns/);
   });
 
-  it.effect("writes a fact only where it holds a value, and reads its absence as NULL", () =>
+  it("writes a fact only where it holds a value, and reads its absence as NULL", () =>
     run(
       Effect.gen(function* () {
         const { id } = yield* chain.book.create({
@@ -152,6 +151,5 @@ describe("VersionTree fact-scoped levels", () => {
           Option.some("978-0441013593"),
         );
       }),
-    ),
-  );
+    ));
 });

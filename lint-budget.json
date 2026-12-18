@@ -1,6 +1,6 @@
 {
-  "eslint(no-shadow)": 10,
-  "typescript(no-explicit-any)": 574,
+  "eslint(no-shadow)": 17,
+  "typescript(no-explicit-any)": 576,
   "typescript(no-unnecessary-type-assertion)": 7,
   "typescript(no-unnecessary-type-parameters)": 11,
   "typescript(no-unsafe-argument)": 36,

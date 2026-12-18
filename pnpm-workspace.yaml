@@ -51,6 +51,8 @@ catalog:
   "@effect/sql-libsql": ^4.2.1
   "@effect/sql-pg": ^4.2.1
   alchemy: 2.0.0-beta.88
+  # The kernel whose VersionTree model effect-orm-domain stores.
+  "@thomasfosterau/effect-domain": ^0.1.0
   workerd: ^1.20261214.1
 
 # Agent skills dependencies ship (pnpm 12.11+). Only `fallow` is linked, since
