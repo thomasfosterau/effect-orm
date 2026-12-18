@@ -228,6 +228,9 @@ catalogs:
     '@enfect/oxlint':
       specifier: ^0.11.0
       version: 0.11.0
+    '@thomasfosterau/effect-domain':
+      specifier: ^0.1.0
+      version: 0.1.0
     '@types/node':
       specifier: ^26.6.12
       version: 26.6.12
@@ -342,6 +345,28 @@ importers:
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1)(redis@6.4.0)
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.1
+
+  packages/domain:
+    dependencies:
+      '@thomasfosterau/effect-orm':
+        specifier: workspace:*
+        version: link:../core
+      '@thomasfosterau/effect-orm-pg':
+        specifier: workspace:*
+        version: link:../pg
+    devDependencies:
+      '@effect/sql-pglite':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1)
+      '@electric-sql/pglite':
+        specifier: 'catalog:'
+        version: 0.6.3
+      '@thomasfosterau/effect-domain':
+        specifier: 'catalog:'
+        version: 0.1.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.4.0))(effect@4.2.1)
       effect:
         specifier: 'catalog:'
         version: 4.2.1
@@ -1664,6 +1689,26 @@ packages:
     engines: {node: '>=12', npm: '>=6'}
     peerDependencies:
       '@testing-library/dom': '>=7.21.4'
+
+  '@thomasfosterau/effect-domain@0.1.0':
+    resolution: {integrity: sha512-aXFecpXU9/7nls8uCiGDfb4Y29upsga63Fk+N7DphrSnmRIJDC9Z4MlPYk8173VPa1svPZvKfZEHCjkFI96OIA==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      effect: ^4.2.0
+
+  '@thomasfosterau/effect-ext@0.8.1':
+    resolution: {integrity: sha512-LY/PPugI560GKQasDc1mVh6QunJT2Nqnzj7co8AMIbnrvPKRUG+LaVysPNprkO9enx/TDk5BZLFPewQsaRS/Rw==}
+    engines: {node: '>=22'}
+    hasBin: true
+    peerDependencies:
+      '@effect/platform-node': ^4.0.0
+      '@thomasfosterau/effect-parse': ^0.4.1 || ^0.5.0 || ^0.6.0 || ^0.7.0
+      effect: ^4.2.0
+    peerDependenciesMeta:
+      '@effect/platform-node':
+        optional: true
+      '@thomasfosterau/effect-parse':
+        optional: true
 
   '@tsrs/darwin-arm64@7.1.0-rc.1':
     resolution: {integrity: sha512-gJ/897Ua83wKmqt0Lw/z4H5rPG7UaxPUG5W8aeKj5cMjHZooBhCjF+16OxU8D+AdAsOOjeOpMZVTQF9PRfAMFA==}
@@ -3621,6 +3666,20 @@ snapshots:
   '@testing-library/user-event@14.6.13(@testing-library/dom@10.4.2)':
     dependencies:
       '@testing-library/dom': 10.4.2
+
+  '@thomasfosterau/effect-domain@0.1.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.4.0))(effect@4.2.1)':
+    dependencies:
+      '@thomasfosterau/effect-ext': 0.8.1(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.4.0))(effect@4.2.1)
+      effect: 4.2.1
+    transitivePeerDependencies:
+      - '@effect/platform-node'
+      - '@thomasfosterau/effect-parse'
+
+  '@thomasfosterau/effect-ext@0.8.1(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.4.0))(effect@4.2.1)':
+    dependencies:
+      effect: 4.2.1
+    optionalDependencies:
+      '@effect/platform-node': 4.2.1(effect@4.2.1)(redis@6.4.0)
 
   '@tsrs/darwin-arm64@7.1.0-rc.1':
     optional: true

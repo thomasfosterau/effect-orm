@@ -1,5 +1,7 @@
+import { plain } from "./plain.ts";
 import { PgliteClient } from "@effect/sql-pglite";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import { Client, Database, sql, Table, View } from "@thomasfosterau/effect-orm";
@@ -129,14 +131,16 @@ describe("VersionTree", () => {
 
         const books = yield* db.select().from(views.leaves.book);
         expect(
-          books.map(({ id, version, action, title, pages, slug }) => ({
-            id,
-            version,
-            action,
-            title,
-            pages,
-            slug,
-          })),
+          plain(
+            books.map(({ id, version, action, title, pages, slug }) => ({
+              id,
+              version,
+              action,
+              title,
+              pages,
+              slug,
+            })),
+          ),
         ).toEqual([
           { id, version: 1n, action: "update", title: "Dune (1965)", pages: 412, slug: "dune" },
         ]);
@@ -145,7 +149,7 @@ describe("VersionTree", () => {
         const locales = yield* db
           .select({ locale: views.keyed.book.locale, blurb: views.keyed.book.blurb })
           .from(views.keyed.book);
-        expect(locales).toEqual([{ locale: "fr", blurb: "Épice" }]);
+        expect(plain(locales)).toEqual([{ locale: "fr", blurb: "Épice" }]);
 
         const works = yield* db
           .select({
@@ -167,7 +171,7 @@ describe("VersionTree", () => {
           })
           .from(views.pointers.live.leaves.book);
         expect(live).toEqual([{ version: 0n, title: "Dune", action: "update" }]);
-        yield* db.insert(tables.pointers.live).values({ id, version: null });
+        yield* db.insert(tables.pointers.live).values({ id, version: Option.none() });
         expect(yield* db.select().from(views.pointers.live.leaves.book)).toEqual([]);
 
         // A tombstone shows at the head, with its action.
