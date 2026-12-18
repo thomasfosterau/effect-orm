@@ -136,6 +136,16 @@ export default defineConfig({
           "typescript/no-unsafe-type-assertion": "error",
         },
       },
+      {
+        // planetscale's src is clean for the remaining ratcheted rules too.
+        files: ["packages/planetscale/src/**/*.ts"],
+        rules: {
+          "eslint/no-shadow": "error",
+          "typescript/no-unnecessary-type-assertion": "error",
+          "typescript/no-unnecessary-type-parameters": "error",
+          "unicorn/consistent-function-scoping": "error",
+        },
+      },
     ],
   },
   run: {
