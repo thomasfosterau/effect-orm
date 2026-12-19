@@ -16,6 +16,10 @@ Read [README.md](README.md) and [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) fir
 - **Type budget.** `node packages/integration/bench/types/run.ts` fails when a change raises instantiations past `budget.json`; don't raise the budget to pass, except for a TypeScript bump.
 - **Publish only through the Release workflow** ([docs/releasing.md](docs/releasing.md)).
 
+## Git hooks
+
+- **`VP_GIT_HOOKS=0` is the recommended way to skip Git hooks.** Use it only when a hook fails for a reason unrelated to the changes being made or committed, such as a sandbox or tooling failure. If a hook fails because of those changes, fix the changes and rerun the hook instead of skipping it.
+
 ## Tests
 
 Follow the shared [testing policy](https://github.com/thomasfosterau/create/blob/trunk/docs/testing.md): lints and type checks first; unit tests only for what they can't check, and never trivial; integration tests with mocked collaborators before end-to-end tests. Say in the PR which level a new test belongs to.
