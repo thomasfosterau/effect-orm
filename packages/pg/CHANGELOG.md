@@ -1,5 +1,12 @@
 # @thomasfosterau/effect-orm-pg
 
+## 0.6.0
+
+### Patch Changes
+
+- 5140c27: Rename a column's foreign key constraint in place when only its name changes. `VersionTree.tables` also accepts a typed actor column builder, including references and referential actions, while preserving the existing string column-name option.
+- @thomasfosterau/effect-orm@0.6.0
+
 ## 0.5.0
 
 ### Minor Changes
