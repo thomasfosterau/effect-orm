@@ -80,6 +80,15 @@ const referenceName = (table: string, col: Snapshot.ColumnSnapshot) =>
 const references = (ref: NonNullable<Snapshot.ColumnSnapshot["references"]>) =>
   `REFERENCES ${Dialect.quoteQualified(pg, ref.namespace, ref.table)}(${q(ref.column)})${actions(ref)}`;
 
+const sameReference = (
+  a: NonNullable<Snapshot.ColumnSnapshot["references"]>,
+  b: NonNullable<Snapshot.ColumnSnapshot["references"]>,
+) => {
+  const { name: _a, ...restA } = a;
+  const { name: _b, ...restB } = b;
+  return JSON.stringify(restA) === JSON.stringify(restB);
+};
+
 const identityClause = (identity: Snapshot.IdentitySnapshot): string => {
   const options = Sequence.optionsSql(identity);
   return `GENERATED ${identity.always ? "ALWAYS" : "BY DEFAULT"} AS IDENTITY${options ? ` (${options})` : ""}`;
@@ -310,7 +319,18 @@ const alterColumnDefinition = (
   if (before.unique && !after.unique)
     out.push(`${t} DROP CONSTRAINT IF EXISTS ${q(`${table}_${after.name}_key`)}`);
   const referencesChanged = JSON.stringify(before.references) !== JSON.stringify(after.references);
-  if (before.references && referencesChanged) {
+  const renameReference =
+    referencesChanged &&
+    before.references !== undefined &&
+    after.references !== undefined &&
+    before.type === after.type &&
+    before.collation === after.collation &&
+    sameReference(before.references, after.references);
+  if (before.references && after.references && renameReference) {
+    out.push(
+      `${t} RENAME CONSTRAINT ${q(referenceName(table, before))} TO ${q(referenceName(table, after))}`,
+    );
+  } else if (before.references && referencesChanged) {
     out.push(`${t} DROP CONSTRAINT IF EXISTS ${q(referenceName(table, before))}`);
   }
   if (before.type !== after.type) {
@@ -337,7 +357,7 @@ const alterColumnDefinition = (
   if (!before.unique && after.unique) {
     out.push(`${t} ADD CONSTRAINT ${q(`${table}_${after.name}_key`)} UNIQUE (${c})`);
   }
-  if (after.references && referencesChanged) {
+  if (after.references && referencesChanged && !renameReference) {
     out.push(
       `${t} ADD CONSTRAINT ${q(referenceName(table, after))} FOREIGN KEY (${c}) ${references(after.references)}`,
     );
