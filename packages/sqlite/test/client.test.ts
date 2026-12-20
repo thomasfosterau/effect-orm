@@ -149,22 +149,22 @@ const fake = (dialect: Statement.Dialect, driver: string) =>
   }).pipe(Effect.provide(Reactivity.layer));
 
 const dialectOf = (dialect: Statement.Dialect, driver: string) =>
-  Effect.runPromise(
-    Client.make(Client.connect(app, { primary: fake(dialect, driver) })).pipe(
-      Effect.map((db) => db.dialect.name),
-    ),
+  Client.make(Client.connect(app, { primary: fake(dialect, driver) })).pipe(
+    Effect.map((db) => db.dialect.name),
   );
 
 describe("Client dialect detection", () => {
-  it("reads the dialect from the compiler, not the driver name", async () => {
-    expect(await dialectOf("pg", "acme-postgresql-lookalike")).toBe("postgres");
-    expect(await dialectOf("pg", "neon-serverless")).toBe("postgres");
-    expect(await dialectOf("sqlite", "pg-lite-but-sqlite")).toBe("sqlite");
-  });
+  it.effect("reads the dialect from the compiler, not the driver name", () =>
+    Effect.gen(function* () {
+      expect(yield* dialectOf("pg", "acme-postgresql-lookalike")).toBe("postgres");
+      expect(yield* dialectOf("pg", "neon-serverless")).toBe("postgres");
+      expect(yield* dialectOf("sqlite", "pg-lite-but-sqlite")).toBe("sqlite");
+    }),
+  );
 
-  it("fails clearly on a dialect effect-orm does not support", async () => {
-    const failures = await Effect.runPromise(
-      Effect.forEach(
+  it.effect("fails clearly on a dialect effect-orm does not support", () =>
+    Effect.gen(function* () {
+      const failures = yield* Effect.forEach(
         [
           ["mysql", "mysql2"],
           ["mssql", "mssql"],
@@ -175,16 +175,16 @@ describe("Client dialect detection", () => {
             Effect.flip,
             Effect.map((error) => ({ error, driver })),
           ),
-      ),
-    );
-    for (const { error, driver } of failures) {
-      expect(error).toBeInstanceOf(Client.UnsupportedDialectError);
-      expect(error).toMatchObject({ _tag: "UnsupportedDialectError", driver });
-      expect(error.message).toContain(driver);
-    }
-  });
+      );
+      for (const { error, driver } of failures) {
+        expect(error).toBeInstanceOf(Client.UnsupportedDialectError);
+        expect(error).toMatchObject({ _tag: "UnsupportedDialectError", driver });
+        expect(error.message).toContain(driver);
+      }
+    }),
+  );
 
-  it.live("uses an explicit dialect without detecting one", () =>
+  it.effect("uses an explicit dialect without detecting one", () =>
     Effect.gen(function* () {
       const db = yield* Client.make(
         Client.connect(app, { primary: fake("mysql", "mysql2"), dialect: Dialect.postgres }),
