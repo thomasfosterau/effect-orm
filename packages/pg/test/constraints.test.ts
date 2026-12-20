@@ -263,6 +263,54 @@ describe("Postgres constraints", () => {
     ),
   );
 
+  it.effect("renames a column foreign key when only its constraint name changes", () =>
+    run(
+      Effect.gen(function* () {
+        const users = Table.make("users", { id: Column.text().primaryKey() });
+        const posts1 = Table.make("posts", {
+          id: Column.integer().primaryKey(),
+          authorId: Column.text()
+            .named("author_id")
+            .references(() => users.id, { name: "posts_author_v1" }),
+        });
+        yield* Migrator.apply(Database.make("app", { users, posts: posts1 }));
+
+        const posts2 = Table.make("posts", {
+          id: Column.integer().primaryKey(),
+          authorId: Column.text()
+            .named("author_id")
+            .references(() => users.id, { name: "posts_author_v2" }),
+        });
+        const renamed = Database.make("app", { users, posts: posts2 });
+        expect((yield* Migrator.apply(renamed)).statements).toEqual([
+          `ALTER TABLE "posts" RENAME CONSTRAINT "posts_author_v1" TO "posts_author_v2"`,
+        ]);
+        expect(yield* constraintsOf("posts")).toEqual([
+          {
+            name: "posts_author_v2",
+            def: "FOREIGN KEY (author_id) REFERENCES users(id)",
+          },
+          { name: "posts_pkey", def: "PRIMARY KEY (id)" },
+        ]);
+
+        const posts3 = Table.make("posts", {
+          id: Column.integer().primaryKey(),
+          authorId: Column.text()
+            .named("author_id")
+            .collate("C")
+            .references(() => users.id, { name: "posts_author_v3" }),
+        });
+        expect(
+          (yield* Migrator.apply(Database.make("app", { users, posts: posts3 }))).statements,
+        ).toEqual([
+          `ALTER TABLE "posts" DROP CONSTRAINT IF EXISTS "posts_author_v2"`,
+          `ALTER TABLE "posts" ALTER COLUMN "author_id" TYPE text COLLATE "C"`,
+          `ALTER TABLE "posts" ADD CONSTRAINT "posts_author_v3" FOREIGN KEY ("author_id") REFERENCES "users"("id")`,
+        ]);
+      }),
+    ),
+  );
+
   it.effect("moves a primary key from a column to a composite constraint", () =>
     run(
       Effect.gen(function* () {
