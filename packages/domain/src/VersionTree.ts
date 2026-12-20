@@ -150,6 +150,7 @@ const typeColumn = () => Column.text();
 const actionColumn = () => Column.literals(VERSION_ACTIONS);
 const timestampColumn = () => Column.timestamp().defaultSql(Column.nowSql);
 const actorColumn = () => Column.text().nullable();
+type ActorBuilder<A> = A extends AnyColumnBuilder ? A : ReturnType<typeof actorColumn>;
 const seqColumn = () => Column.bigint().autoIncrement();
 const pointerVersionColumn = () => Column.bigint().nullable();
 
@@ -171,12 +172,12 @@ export type IdentityColumns<IE> = {
 } & IE;
 
 /** The root version table's columns: the `(id, version)` key, `action`, `timestamp`, the actor, then the extras. */
-export type RootVersionColumns<VE> = {
+export type RootVersionColumns<VE, A extends AnyColumnBuilder | undefined = undefined> = {
   readonly id: ReturnType<typeof idColumn>;
   readonly version: ReturnType<typeof versionColumn>;
   readonly action: ReturnType<typeof actionColumn>;
   readonly timestamp: ReturnType<typeof timestampColumn>;
-  readonly actor: ReturnType<typeof actorColumn>;
+  readonly actor: ActorBuilder<A>;
 } & VE;
 
 /** A level's stable table columns: `id`, the leaf `type`, then its `stableColumns`. */
@@ -197,7 +198,7 @@ export type KeyedColumns<N extends string, X> = VersionColumns<
 >;
 
 /** A pointer log's columns. */
-export interface PointerColumns {
+export interface PointerColumns<A extends AnyColumnBuilder | undefined = undefined> {
   /** The log's order. */
   readonly seq: ReturnType<typeof seqColumn>;
   readonly id: ReturnType<typeof idColumn>;
@@ -205,7 +206,7 @@ export interface PointerColumns {
   readonly version: ReturnType<typeof pointerVersionColumn>;
   /** When the fact takes effect. */
   readonly at: ReturnType<typeof timestampColumn>;
-  readonly actor: ReturnType<typeof actorColumn>;
+  readonly actor: ActorBuilder<A>;
   /** When the fact was written. */
   readonly recordedAt: ReturnType<typeof timestampColumn>;
 }
@@ -238,6 +239,7 @@ export interface RootConfig<
   P extends string,
   I extends string,
   V extends string,
+  A extends AnyColumnBuilder | undefined = undefined,
 > {
   /** The identity table's name; `node` when absent. */
   readonly identity?: I;
@@ -249,8 +251,8 @@ export interface RootConfig<
   readonly identityConstraints?: (table: any) => ReadonlyArray<Constraint.AnyConstraint>;
   /** Extra root version columns, written per version (who proposed it). */
   readonly versionColumns?: VE;
-  /** The actor column's name; `actor` when absent. */
-  readonly actorColumn?: string;
+  /** The actor column's SQL name or builder; nullable text named `actor` when absent. */
+  readonly actorColumn?: string | A;
   /** Named pointers into each node's chain (`["live"]`), one log each. */
   readonly pointers?: ReadonlyArray<P>;
 }
@@ -263,10 +265,11 @@ export interface TablesConfig<
   P extends string,
   I extends string,
   V extends string,
+  A extends AnyColumnBuilder | undefined = undefined,
 > {
   /** The schema every table is created in; `public` when absent. */
   readonly schema?: PgSchema;
-  readonly root?: RootConfig<IE, VE, P, I, V>;
+  readonly root?: RootConfig<IE, VE, P, I, V, A>;
   /** Per-level additions, by level name. */
   readonly levels?: H;
 }
@@ -317,10 +320,11 @@ export interface Tables<
   P extends string = never,
   I extends string = "node",
   V extends string = `${I}_version`,
+  A extends AnyColumnBuilder | undefined = undefined,
 > {
   readonly root: {
     readonly identity: TableOf<I, IdentityColumns<IE>>;
-    readonly version: TableOf<V, RootVersionColumns<VE>>;
+    readonly version: TableOf<V, RootVersionColumns<VE, A>>;
   };
   readonly levels: { readonly [K in keyof S & string]: LevelTables<S, H, K> };
   /** Every level's fact tables, by level then field; `{}` for a level that is not fact-scoped. */
@@ -331,7 +335,7 @@ export interface Tables<
       KeyedColumns<KeyedName<S, K>, KeyedOwn<S, K>>
     >;
   };
-  readonly pointers: { readonly [N in P]: TableOf<`${N}_pointer`, PointerColumns> };
+  readonly pointers: { readonly [N in P]: TableOf<`${N}_pointer`, PointerColumns<A>> };
   /** The pointer logs' `(id, seq)` indexes. */
   readonly indexes: ReadonlyArray<SchemaObject.SchemaObject>;
 }
@@ -382,7 +386,22 @@ const inList = (column: AnyExpr, values: ReadonlyArray<string>) =>
  * column whose key the table already has, a stable column a level's version
  * table also has, or two tables sharing a name.
  */
-export const tables = <
+export function tables<
+  S,
+  const H extends { readonly [K in keyof S]?: LevelHooks } = {},
+  const IE extends Columns = {},
+  const VE extends Columns = {},
+  const P extends string = never,
+  const I extends string = "node",
+  const V extends string = `${I}_version`,
+  const A extends AnyColumnBuilder = never,
+>(
+  tree: Tree<S>,
+  config: TablesConfig<H, IE, VE, P, I, V, A> & {
+    readonly root: { readonly actorColumn: A };
+  },
+): Tables<S, H, IE, VE, P, I, V, A>;
+export function tables<
   S,
   const H extends { readonly [K in keyof S]?: LevelHooks } = {},
   const IE extends Columns = {},
@@ -392,8 +411,21 @@ export const tables = <
   const V extends string = `${I}_version`,
 >(
   tree: Tree<S>,
-  config: TablesConfig<H, IE, VE, P, I, V> = {},
-): Tables<S, H, IE, VE, P, I, V> => {
+  config?: TablesConfig<H, IE, VE, P, I, V, undefined>,
+): Tables<S, H, IE, VE, P, I, V, undefined>;
+export function tables<
+  S,
+  const H extends { readonly [K in keyof S]?: LevelHooks } = {},
+  const IE extends Columns = {},
+  const VE extends Columns = {},
+  const P extends string = never,
+  const I extends string = "node",
+  const V extends string = `${I}_version`,
+  const A extends AnyColumnBuilder | undefined = undefined,
+>(
+  tree: Tree<S>,
+  config: TablesConfig<H, IE, VE, P, I, V, A> = {},
+): Tables<S, H, IE, VE, P, I, V, A> {
   // Untyped here: every table is built from the runtime tree, and named by
   // `Tables` on the way out.
   const make = (config.schema ? config.schema.table : PgTable.make) as unknown as (
@@ -404,7 +436,12 @@ export const tables = <
   const root = config.root ?? {};
   const identityName = root.identity ?? "node";
   const versionName = root.version ?? `${identityName}_version`;
-  const actorName = root.actorColumn ?? "actor";
+  const configuredActorColumn = () => {
+    const builder = typeof root.actorColumn === "object" ? root.actorColumn : actorColumn();
+    const name =
+      typeof root.actorColumn === "string" ? root.actorColumn : (builder.config.name ?? "actor");
+    return builder.named(name);
+  };
   const hooks = (config.levels ?? {}) as Readonly<Record<string, LevelHooks | undefined>>;
 
   rejectShared(
@@ -437,7 +474,7 @@ export const tables = <
       version: versionColumn(),
       action: actionColumn(),
       timestamp: timestampColumn(),
-      actor: actorColumn().named(actorName),
+      actor: configuredActorColumn(),
       ...root.versionColumns,
     },
     (t: any) => [
@@ -599,7 +636,7 @@ export const tables = <
         id: idColumn().references(() => identityId as any, { onDelete: "cascade" }),
         version: pointerVersionColumn(),
         at: timestampColumn(),
-        actor: actorColumn().named(actorName),
+        actor: configuredActorColumn(),
         recordedAt: timestampColumn().named("recorded_at"),
       },
       (t: any) => [
@@ -641,8 +678,8 @@ export const tables = <
     keyed,
     pointers,
     indexes,
-  } as unknown as Tables<S, H, IE, VE, P, I, V>;
-};
+  } as unknown as Tables<S, H, IE, VE, P, I, V, A>;
+}
 
 // ---------------------------------------------------------------------------
 // Views

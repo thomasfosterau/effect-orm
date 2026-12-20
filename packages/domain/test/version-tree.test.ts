@@ -5,8 +5,8 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { it } from "@effect/vitest";
-import { describe, expect } from "vite-plus/test";
-import { Client, Database, sql, Table, View } from "@thomasfosterau/effect-orm";
+import { describe, expect, expectTypeOf } from "vite-plus/test";
+import { Client, Database, eq, sql, Table, View } from "@thomasfosterau/effect-orm";
 import { Column, Migrator, PgSchema } from "@thomasfosterau/effect-orm-pg";
 import { VersionTree } from "../src/index.ts";
 
@@ -94,6 +94,76 @@ describe("VersionTree", () => {
       }),
     ).toThrow(/collides/);
   });
+
+  it("keeps the actor column's string name option backwards-compatible", () => {
+    const conventional = VersionTree.tables(tree);
+    expectTypeOf<Table.Insert<typeof conventional.root.version>["actor"]>().toEqualTypeOf<
+      string | Option.Option<string> | undefined
+    >();
+
+    const named = VersionTree.tables(tree, { root: { actorColumn: "written_by" } });
+    const actor = Table.getColumns(named.root.version).actor;
+    expect(actor.name).toBe("written_by");
+    expect(actor.config.sqlType).toBe("text");
+    expect(actor.config.notNull).toBe(false);
+    expectTypeOf<Table.Insert<typeof named.root.version>["actor"]>().toEqualTypeOf<
+      string | Option.Option<string> | undefined
+    >();
+
+    const unnamed = VersionTree.tables(tree, {
+      root: { actorColumn: Column.uuid().nullable() },
+    });
+    expect(Table.getColumns(unnamed.root.version).actor.name).toBe("actor");
+  });
+
+  it.effect("accepts a typed actor column with a foreign key", () =>
+    run(
+      Effect.gen(function* () {
+        const actorTree = VersionTree.define({ entity: { leaf: { label: Column.text() } } });
+        const users = Table.make("users", { id: Column.uuid().primaryKey() });
+        const actorTables = VersionTree.tables(actorTree, {
+          root: {
+            actorColumn: Column.uuid()
+              .nullable()
+              .named("user_id")
+              .references(() => users.id, { onDelete: "set null" }),
+            pointers: ["live"],
+          },
+        });
+        const actorApp = Database.make("actor-app", users, VersionTree.group(actorTables));
+        expectTypeOf<Table.Insert<typeof actorTables.root.version>["actor"]>().toEqualTypeOf<
+          string | Option.Option<string> | undefined
+        >();
+        expectTypeOf<Table.Insert<typeof actorTables.pointers.live>["actor"]>().toEqualTypeOf<
+          string | Option.Option<string> | undefined
+        >();
+        expect(Table.getColumns(actorTables.pointers.live).actor.name).toBe("user_id");
+        expect(Table.getColumns(actorTables.pointers.live).actor.config.sqlType).toBe("uuid");
+
+        const plan = yield* Migrator.apply(actorApp);
+        expect(plan.statements.join("\n")).toContain(
+          `"user_id" uuid REFERENCES "users"("id") ON DELETE SET NULL`,
+        );
+
+        const db = yield* Client.make(actorApp);
+        const userId = "9a6b4f0e-2d31-4f6a-8f42-2f0f52f88f42";
+        yield* db.insert(users).values({ id: userId });
+        yield* db.insert(actorTables.root.identity).values({ id, type: "entity" });
+        yield* db.insert(actorTables.root.version).values({
+          id,
+          version: 0n,
+          action: "create",
+          actor: userId,
+        });
+        yield* db.deleteFrom(users).where(eq(users.id, userId));
+        expect(
+          yield* db
+            .select({ actor: actorTables.root.version.actor })
+            .from(actorTables.root.version),
+        ).toEqual([{ actor: Option.none() }]);
+      }),
+    ),
+  );
 
   it.effect("migrates, and its views fail closed at the head", () =>
     run(
