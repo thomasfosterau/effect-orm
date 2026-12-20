@@ -4,7 +4,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { describe, expect, expectTypeOf, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { describe, expect, expectTypeOf } from "vite-plus/test";
 import { Client, Database, sql, Table } from "@thomasfosterau/effect-orm";
 import { Column, Migrator } from "@thomasfosterau/effect-orm-pg";
 import { VersionChain, VersionTree } from "../src/index.ts";
@@ -38,12 +39,10 @@ class Db extends Client.Service<Db>()("test/FactsDb", [app]) {}
 const chain = VersionChain.make({ tree, tables, client: Db });
 
 const run = <A, E>(effect: Effect.Effect<A, E, Db>) =>
-  Effect.runPromise(
-    Effect.gen(function* () {
-      yield* Migrator.apply(app);
-      return yield* effect;
-    }).pipe(Effect.provide(Db.layerFromEnv.pipe(Layer.provideMerge(PgliteClient.layer())))),
-  );
+  Effect.gen(function* () {
+    yield* Migrator.apply(app);
+    return yield* effect;
+  }).pipe(Effect.provide(Db.layerFromEnv.pipe(Layer.provideMerge(PgliteClient.layer()))));
 
 describe("VersionTree fact-scoped levels", () => {
   it("keeps the level's columns in fact tables, and its version table as a spine", () => {
@@ -83,7 +82,7 @@ describe("VersionTree fact-scoped levels", () => {
     ).toThrow(/no columns/);
   });
 
-  it("writes a fact only where it holds a value, and reads its absence as NULL", () =>
+  it.effect("writes a fact only where it holds a value, and reads its absence as NULL", () =>
     run(
       Effect.gen(function* () {
         const { id } = yield* chain.book.create({
@@ -151,5 +150,6 @@ describe("VersionTree fact-scoped levels", () => {
           Option.some("978-0441013593"),
         );
       }),
-    ));
+    ),
+  );
 });
