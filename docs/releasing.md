@@ -42,26 +42,28 @@ Publishing uses [npm trusted publishing](https://docs.npmjs.com/trusted-publishe
 
 The Version Packages PR is opened by `github-actions[bot]`, so GitHub holds CI on it for approval: its runs wait at "action required" until someone approves them in the Actions tab. CI is required by the `Trunk` ruleset, so the PR can't merge until its runs are approved and pass. It only changes versions and changelogs; CI has already run on everything it releases.
 
-## First release
+## First publish / new package
 
-npm can only add a trusted publisher to a package that already exists, so the first version is published by hand:
+For the initial release, first enable **Settings → Actions → General → Workflow permissions → Allow GitHub Actions to create and approve pull requests**. Merge the PR containing the first-release changeset so the workflow opens the **Version Packages** PR, then check out `changeset-release/trunk`; merge nothing else into `trunk` until the Version Packages PR is merged.
 
-1. In the repository's Settings, Actions, General, Workflow permissions, tick **Allow GitHub Actions to create and approve pull requests**. Without it, changesets/action pushes `changeset-release/trunk` but fails to open the PR.
-2. Merge a PR that includes `.changeset/first-release.md` (a minor bump: `0.1.0`). The workflow opens the **Version Packages** PR; its publish step can't run yet. Merge nothing else into `trunk` until step 5.
-3. Check out the Version Packages branch, log in to npm as the owner, and publish from it:
+npm can attach a Trusted Publisher only to a package that already exists. Check out the Version Packages PR head and confirm which package versions are absent from npm. Use the repository-pinned `pnpm` for installation, building and packing; use the npm CLI only for login, tarball publication and logout. Publish **only the unpublished package(s)**. Do not use the release task for this manual step: it can publish other unpublished packages and create local tags.
 
-   ```sh
-   git fetch origin && git checkout changeset-release/trunk
-   pnpm install --frozen-lockfile
-   npm login
-   pnpm run release   # builds and publishes all five at 0.1.0 (npm asks for 2FA per package)
-   ```
+```sh
+git fetch origin && git checkout changeset-release/trunk
+pnpm install --frozen-lockfile
+pnpm run build
+PACK_DIR="$PWD/.first-publish"
+mkdir -p "$PACK_DIR"
+(cd <package-directory> && pnpm pack --pack-destination "$PACK_DIR")
+npm login
+npm publish "$PACK_DIR/<tarball>" --access public
+npm logout
+```
 
-   Don't push the tags `pnpm run release` creates locally: the workflow creates them on `trunk` in step 5, along with the GitHub releases, and a squash merge would leave hand-pushed tags on a commit outside `trunk`.
+Run from the repository root. Replace `<package-directory>` with only the unpublished package's directory (for example `packages/core`) and `<tarball>` with the filename printed by `pnpm pack`. For the initial release, repeat only these pack, login, publish and logout steps for each of the six unpublished packages; for a later package, repeat them only for that package. Never republish a version already on npm.
 
-4. On npmjs.com, add the trusted publisher to each of the five packages (package Settings, Trusted Publisher, GitHub Actions: owner `thomasfosterau`, repository `effect-orm`, workflow `release.yml`, environment `npm`).
-5. Merge the Version Packages PR. The workflow sees `0.1.0` already on npm, skips publishing, and tags the release.
+Do not push local tags, including with `git push origin --tags`. After the Version Packages PR merges, the release workflow skips versions already on npm and creates the tags and GitHub releases.
 
-From then on, release only through the workflow.
+After the first publish creates the npm package, configure its Trusted Publisher on npmjs.com for GitHub Actions: repository `thomasfosterau/effect-orm`, workflow `release.yml`, environment `npm`. Under **Allowed actions**, enable **Allow `npm publish` / Direct publishing**. npm defaults new Trusted Publishers to staged publishing only; without this setting, the release workflow fails with `403 OIDC permission denied for this action`. Configure the Trusted Publisher within 2 days of running the release workflow so it does not expire; a new unused binding expires after 2 days.
 
-A package added later (such as `effect-orm-domain`) has no npm entry for a trusted publisher to bind to. Publish its first version by hand from the Version Packages branch, as in step 3 (`pnpm run release` skips the versions already on npm), then add its trusted publisher as in step 4 before merging that PR.
+Merge the Version Packages PR after configuring the Trusted Publisher. The workflow sees the manually published versions on npm, skips them, and creates the tags and GitHub releases on `trunk`. A package added later repeats only the pack/publish commands for that unpublished package and configures its Trusted Publisher before that PR merges.
