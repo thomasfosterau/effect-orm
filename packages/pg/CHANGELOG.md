@@ -1,5 +1,25 @@
 # @thomasfosterau/effect-orm-pg
 
+## 0.5.0
+
+### Minor Changes
+
+- d116671: SQL NULL is now an `Option`, never `T | null`. Breaking.
+
+  - A nullable column, a column from the nullable side of an outer join, and any expression that can be NULL (`sum`, `max`, `lag`, `caseWhen` without `else`, `Json.get` on an optional path, …) read as `Option<T>`. A whole table selected from the nullable side of a join is an `Option` of its row.
+  - Writes to a nullable column take a bare value or an `Option`; `Option.none()` writes NULL. `null` is no longer accepted.
+  - `Relation.one` over a nullable key gives `Option<Row>`. Typed functions, PL/pgSQL `return`, `Explain` plans, `Session.show`, `Pragma`, the version chain and tree, Geopoly and FTS5 helpers return `Option`s where they returned `null`.
+  - Optional options-object members no longer accept an explicit `undefined`: leave the key out.
+
+  To migrate, read nullable results with `Option.getOrNull`, `Option.match` or `Option.getOrElse`, and write `Option.none()` (or leave the key out) where you wrote `null`.
+
+- d6ecfc2: **Breaking:** `VersionTree` and `VersionChain` move out of `@thomasfosterau/effect-orm-pg` into a new package, `@thomasfosterau/effect-orm-domain`, the adapter for [effect-domain](https://github.com/thomasfosterau/effect-domain). Import them from `@thomasfosterau/effect-orm-domain` instead of `Pg.VersionTree` and `Pg.VersionChain`, and add `@thomasfosterau/effect-domain` (a peer). The tree's model is now effect-domain's `VersionTree`: `define` checks the same declarations with the same messages, but throws effect-domain's `DeclarationError` rather than `VersionTreeError`, and a `Level`'s `parent` and `keyed` are `Option`s. `tables`, `views`, `group` and every `VersionChain` operation are unchanged.
+
+### Patch Changes
+
+- Updated dependencies [d116671]
+  - @thomasfosterau/effect-orm@0.5.0
+
 ## 0.4.0
 
 ### Minor Changes
