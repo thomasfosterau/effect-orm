@@ -1,6 +1,7 @@
 /**
  * SQLite DDL rendering from schema snapshots.
  */
+import { constraintBody } from "@thomasfosterau/effect-orm/internal/constraintBody";
 import { Dialect, Migration, type Snapshot } from "@thomasfosterau/effect-orm";
 
 export const quote = Dialect.sqlite.quote;
@@ -49,25 +50,17 @@ export const columnDefinition = (col: Snapshot.ColumnSnapshot, strict: boolean =
 };
 
 export const constraintDefinition = (table: string, c: Snapshot.ConstraintSnapshot): string => {
-  const body = (() => {
-    switch (c.type) {
-      case "primaryKey":
-        return `PRIMARY KEY (${columnList(c.columns)})`;
-      case "unique":
-        if (c.nullsNotDistinct) {
-          return Migration.unsupported(
-            `SQLite has no UNIQUE NULLS NOT DISTINCT (${table}.${c.name})`,
-          );
-        }
-        return `UNIQUE (${columnList(c.columns)})`;
-      case "check":
-        return `CHECK (${c.expression})`;
-      case "foreignKey":
-        return `FOREIGN KEY (${columnList(c.columns)}) REFERENCES ${quote(c.references.table)}(${columnList(c.references.columns)})${actions(c)}${c.deferrable ? ` DEFERRABLE INITIALLY ${c.deferrable === "deferred" ? "DEFERRED" : "IMMEDIATE"}` : ""}`;
-      case "exclude":
-        return Migration.unsupported(`SQLite has no exclusion constraints (${table}.${c.name})`);
-    }
-  })();
+  const body = constraintBody(c, {
+    columnList,
+    unique: (k) =>
+      k.nullsNotDistinct
+        ? Migration.unsupported(`SQLite has no UNIQUE NULLS NOT DISTINCT (${table}.${k.name})`)
+        : `UNIQUE (${columnList(k.columns)})`,
+    foreignKey: (k) =>
+      `FOREIGN KEY (${columnList(k.columns)}) REFERENCES ${quote(k.references.table)}(${columnList(k.references.columns)})${actions(k)}${k.deferrable ? ` DEFERRABLE INITIALLY ${k.deferrable === "deferred" ? "DEFERRED" : "IMMEDIATE"}` : ""}`,
+    exclude: (k) =>
+      Migration.unsupported(`SQLite has no exclusion constraints (${table}.${k.name})`),
+  });
   if (c.deferrable !== undefined && c.type !== "foreignKey") {
     return Migration.unsupported(`SQLite only defers foreign keys (${table}.${c.name})`);
   }

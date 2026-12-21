@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as Match from "effect/Match";
 import * as Arr from "effect/Array";
 import * as Effectable from "effect/Effectable";
 import type { SqlError } from "effect/sql/SqlError";
@@ -126,18 +127,13 @@ export const renderMergeInsert = (
   return `INSERT (${columns.map((col) => c.quote(col.name)).join(", ")}) VALUES (${exprs.join(", ")})`;
 };
 
-export const renderMergeAct = (c: Compiler, table: Table.AnyTable, act: MergeAct): string => {
-  switch (act._tag) {
-    case "Update":
-      return `UPDATE SET ${renderSet(c, table, act.set, true)}`;
-    case "Insert":
-      return renderMergeInsert(c, table, act.values);
-    case "Delete":
-      return "DELETE";
-    case "Nothing":
-      return "DO NOTHING";
-  }
-};
+export const renderMergeAct = (c: Compiler, table: Table.AnyTable, act: MergeAct): string =>
+  Match.valueTags(act, {
+    Update: (a) => `UPDATE SET ${renderSet(c, table, a.set, true)}`,
+    Insert: (a) => renderMergeInsert(c, table, a.values),
+    Delete: () => "DELETE",
+    Nothing: () => "DO NOTHING",
+  });
 
 /** The statement's SQL, rendered with `c` (a statement's own, or an outer one's for a CTE). */
 export const renderMerge = (c: Compiler, s: MergeState, returning: Plan | undefined): string => {

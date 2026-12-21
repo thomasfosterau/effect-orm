@@ -14,6 +14,7 @@ import type { EnumDefinition } from "./Type.ts";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Schema from "effect/Schema";
@@ -542,138 +543,164 @@ const indexFact = (
 ) =>
   `${unique ? "unique " : ""}on ${table}${method === "btree" ? "" : ` using ${method}`} ${keys.join(",")}${where ? ` where ${loose(where)}` : ""}${storage ? ` with ${storage}` : ""}`;
 
+/** Records one declared object's facts, in the facts a `snapshot.json` state yields. */
+type Declare = (
+  f: Facts,
+  o: Snapshot.ObjectSnapshot,
+  name: string,
+  unchecked: Array<string>,
+) => void;
+
+/** A declared column's fact, as `columnFact` writes the state's. */
+const declaredColumnFact = (c: Snapshot.TableSnapshot["definition"]["columns"][number]): string =>
+  columnFact(
+    c.type,
+    c.notNull || c.primaryKey,
+    c.generated ? undefined : c.default ? pg.literal(c.default.value) : c.defaultSql,
+    c.identity ? (c.identity.always ? "always" : "byDefault") : c.autoIncrement && "byDefault",
+    c.generated?.mode,
+  );
+
+/** A table's columns' facts, and the keys and references declared on them. */
+const declareColumns = (
+  f: Facts,
+  t: Snapshot.TableSnapshot,
+  name: string,
+  columns: Map<string, string>,
+): void => {
+  const pk: Array<string> = [];
+  for (const c of t.definition.columns) {
+    if (c.generated) f.generated.add(`${name}.${c.name}`);
+    columns.set(c.name, declaredColumnFact(c));
+    if (c.primaryKey) pk.push(c.name);
+    if (c.unique) setConstraint(f, name, `unique ${name}${cols([c.name])}`, "");
+    if (c.references) {
+      setConstraint(
+        f,
+        name,
+        `foreign key ${name}${cols([c.name])}`,
+        foreignKeyFact(
+          qualified(c.references.namespace, c.references.table),
+          [c.references.column],
+          c.references.onDelete,
+          c.references.onUpdate,
+        ),
+      );
+    }
+  }
+  if (Arr.isReadonlyArrayNonEmpty(pk)) setConstraint(f, name, `primary key ${name}`, cols(pk));
+};
+
+/** The facts of a table's own constraints. */
+const declareConstraints = (
+  f: Facts,
+  t: Snapshot.TableSnapshot,
+  name: string,
+  unchecked: Array<string>,
+): void => {
+  for (const k of t.definition.constraints ?? []) {
+    Match.value(k).pipe(
+      Match.discriminatorsExhaustive("type")({
+        primaryKey: (c) => setConstraint(f, name, `primary key ${name}`, cols(c.columns)),
+        unique: (c) =>
+          setConstraint(
+            f,
+            name,
+            `unique ${name}${cols(c.columns)}`,
+            c.nullsNotDistinct ? "nulls not distinct" : "",
+          ),
+        foreignKey: (c) =>
+          setConstraint(
+            f,
+            name,
+            `foreign key ${name}${cols(c.columns)}`,
+            foreignKeyFact(
+              qualified(c.references.namespace, c.references.table),
+              c.references.columns,
+              c.onDelete,
+              c.onUpdate,
+            ),
+          ),
+        check: (c) => {
+          setConstraint(f, name, `check ${c.name} on ${name}`, "");
+          f.checks.add(c.name);
+        },
+        exclude: (c) => {
+          unchecked.push(
+            `exclusion constraint ${c.name} on ${name}: drizzle-kit does not track it`,
+          );
+        },
+      }),
+    );
+  }
+};
+
+const declareTable: Declare = (f, o, name, unchecked) => {
+  const columns = new Map<string, string>();
+  const t = o as Snapshot.TableSnapshot;
+  declareColumns(f, t, name, columns);
+  declareConstraints(f, t, name, unchecked);
+  f.tables.set(name, columns);
+};
+
+const declareIndex: Declare = (f, o) => {
+  const d = o.definition as {
+    table: string;
+    namespace?: string;
+    on: Array<string>;
+    unique: boolean;
+    where?: string;
+    using?: string;
+    with?: Record<string, string | number | boolean>;
+  };
+  f.indexes.set(
+    qualified(d.namespace, o.name),
+    indexFact(
+      d.unique,
+      qualified(d.namespace, d.table),
+      d.using ?? "btree",
+      d.on.map(declaredIndexKey),
+      d.where,
+      withFact(d.with),
+    ),
+  );
+};
+
+const declareExtension: Declare = (f, o, _name, unchecked) => {
+  const d = o.definition as { schema?: string; version?: string };
+  f.extensions.set(o.name, d.schema ?? "");
+  if (d.version !== undefined) unchecked.push(`extension ${o.name}: its version is not compared`);
+};
+
+const declareOther: Declare = (f, o, name, unchecked) => {
+  if (o.kind === "raw") f.raw.add(o.name);
+  unchecked.push(`${o.kind} ${name}: drizzle-kit does not track it, so check it exists`);
+};
+
 const declaredFacts = (snapshot: Snapshot.Snapshot, unchecked: Array<string>): Facts => {
   const f = emptyFacts();
   for (const o of snapshot.objects) {
     const name = qualified(o.namespace, o.name);
     // The migrator creates a schema for whatever is in it, declared or not.
     if (o.namespace !== undefined && o.namespace !== "public") f.schemas.add(o.namespace);
-    switch (o.kind) {
-      case "table": {
-        const columns = new Map<string, string>();
-        const t = o as Snapshot.TableSnapshot;
-        const pk: Array<string> = [];
-        for (const c of t.definition.columns) {
-          const def = c.default ? pg.literal(c.default.value) : c.defaultSql;
-          if (c.generated) f.generated.add(`${name}.${c.name}`);
-          columns.set(
-            c.name,
-            columnFact(
-              c.type,
-              c.notNull || c.primaryKey,
-              c.generated ? undefined : def,
-              c.identity
-                ? c.identity.always
-                  ? "always"
-                  : "byDefault"
-                : c.autoIncrement && "byDefault",
-              c.generated?.mode,
-            ),
-          );
-          if (c.primaryKey) pk.push(c.name);
-          if (c.unique) setConstraint(f, name, `unique ${name}${cols([c.name])}`, "");
-          if (c.references) {
-            setConstraint(
-              f,
-              name,
-              `foreign key ${name}${cols([c.name])}`,
-              foreignKeyFact(
-                qualified(c.references.namespace, c.references.table),
-                [c.references.column],
-                c.references.onDelete,
-                c.references.onUpdate,
-              ),
-            );
-          }
-        }
-        if (Arr.isReadonlyArrayNonEmpty(pk))
-          setConstraint(f, name, `primary key ${name}`, cols(pk));
-        for (const k of t.definition.constraints ?? []) {
-          switch (k.type) {
-            case "primaryKey":
-              setConstraint(f, name, `primary key ${name}`, cols(k.columns));
-              break;
-            case "unique":
-              setConstraint(
-                f,
-                name,
-                `unique ${name}${cols(k.columns)}`,
-                k.nullsNotDistinct ? "nulls not distinct" : "",
-              );
-              break;
-            case "foreignKey":
-              setConstraint(
-                f,
-                name,
-                `foreign key ${name}${cols(k.columns)}`,
-                foreignKeyFact(
-                  qualified(k.references.namespace, k.references.table),
-                  k.references.columns,
-                  k.onDelete,
-                  k.onUpdate,
-                ),
-              );
-              break;
-            case "check":
-              setConstraint(f, name, `check ${k.name} on ${name}`, "");
-              f.checks.add(k.name);
-              break;
-            case "exclude":
-              unchecked.push(
-                `exclusion constraint ${k.name} on ${name}: drizzle-kit does not track it`,
-              );
-              break;
-          }
-        }
-        f.tables.set(name, columns);
-        break;
-      }
-      case "index": {
-        const d = o.definition as {
-          table: string;
-          namespace?: string;
-          on: Array<string>;
-          unique: boolean;
-          where?: string;
-          using?: string;
-          with?: Record<string, string | number | boolean>;
-        };
-        f.indexes.set(
-          qualified(d.namespace, o.name),
-          indexFact(
-            d.unique,
-            qualified(d.namespace, d.table),
-            d.using ?? "btree",
-            d.on.map(declaredIndexKey),
-            d.where,
-            withFact(d.with),
-          ),
-        );
-        break;
-      }
-      case "enum":
-        f.enums.set(name, (o.definition as EnumDefinition).values.join(", "));
-        break;
-      case "view":
-        f.views.set(name, "");
-        break;
-      case "materializedView":
-        f.views.set(name, "materialized");
-        break;
-      case "schema":
-        f.schemas.add(o.name);
-        break;
-      case "extension": {
-        const d = o.definition as { schema?: string; version?: string };
-        f.extensions.set(o.name, d.schema ?? "");
-        if (d.version !== undefined)
-          unchecked.push(`extension ${o.name}: its version is not compared`);
-        break;
-      }
-      default:
-        if (o.kind === "raw") f.raw.add(o.name);
-        unchecked.push(`${o.kind} ${name}: drizzle-kit does not track it, so check it exists`);
-    }
+    const declare = Match.value(o.kind).pipe(
+      Match.when("table", (): Declare => declareTable),
+      Match.when("index", () => declareIndex),
+      Match.when(
+        "enum",
+        (): Declare => (facts) =>
+          facts.enums.set(name, (o.definition as EnumDefinition).values.join(", ")),
+      ),
+      Match.when("view", (): Declare => (facts) => facts.views.set(name, "")),
+      Match.when(
+        "materializedView",
+        (): Declare => (facts) => facts.views.set(name, "materialized"),
+      ),
+      Match.when("schema", (): Declare => (facts) => facts.schemas.add(o.name)),
+      Match.when("extension", () => declareExtension),
+      Match.orElse(() => declareOther),
+    );
+    declare(f, o, name, unchecked);
   }
   return f;
 };
@@ -886,26 +913,21 @@ export const compare = (declared: Snapshot.Snapshot, state: State): Comparison =
     state.custom!.find(({ touches: t }) => {
       const [kind, ...rest] = subject.split(" ");
       const name = rest.join(" ");
-      switch (kind) {
-        case "table":
-          return t.tables.has(name);
-        case "column": {
-          const table = name.slice(0, name.lastIndexOf("."));
-          return t.columns.has(name) || t.tables.has(table);
-        }
-        case "index":
-          return t.indexes.has(name);
-        case "enum":
-          return t.enums.has(name);
-        case "view":
-          return t.views.has(name);
-        case "schema":
-          return t.schemas.has(name);
-        default: {
+      return Match.value(kind).pipe(
+        Match.when("table", () => t.tables.has(name)),
+        Match.when(
+          "column",
+          () => t.columns.has(name) || t.tables.has(name.slice(0, name.lastIndexOf("."))),
+        ),
+        Match.when("index", () => t.indexes.has(name)),
+        Match.when("enum", () => t.enums.has(name)),
+        Match.when("view", () => t.views.has(name)),
+        Match.when("schema", () => t.schemas.has(name)),
+        Match.orElse(() => {
           const table = d.constraintTables.get(subject) ?? s.constraintTables.get(subject);
           return table !== undefined && (t.constraintTables.has(table) || t.tables.has(table));
-        }
-      }
+        }),
+      );
     });
   const kept: Array<string> = [];
   for (const difference of differences) {

@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import * as P from "effect/Predicate";
 import { plain } from "./plain.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { PgliteClient } from "@effect/sql-pglite";
@@ -454,7 +455,7 @@ describe("Generate.baseline", () => {
 
 const problems = (e: Effect.Error<ReturnType<typeof Generate.check>>) => {
   expect(e._tag).toBe("MigrationCheckError");
-  return e._tag === "MigrationCheckError" ? e.problems : [];
+  return P.isTagged(e, "MigrationCheckError") ? e.problems : [];
 };
 
 describe("Generate.check", () => {

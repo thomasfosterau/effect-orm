@@ -5,6 +5,7 @@
  * Rows use drizzle-kit's entity shapes (`DrizzleKit.Row`), so one comparison
  * serves both a drizzle-kit folder and a live database.
  */
+import * as Match from "effect/Match";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { Dialect, Migration, Snapshot, type Database } from "@thomasfosterau/effect-orm";
@@ -197,34 +198,32 @@ export const read = Effect.gen(function* () {
         name: k.name,
         columns: list<string>(k.columns),
       };
-      switch (k.type) {
-        case "p":
-          return [{ entityType: "pks", ...common }];
-        case "u":
-          return [{ entityType: "uniques", ...common, nullsNotDistinct: k.nullsNotDistinct }];
-        case "f":
-          return [
-            {
-              entityType: "fks",
-              ...common,
-              schemaTo: k.schemaTo,
-              tableTo: k.tableTo,
-              columnsTo: list<string>(k.columnsTo),
-              onUpdate: action(k.onUpdate),
-              onDelete: action(k.onDelete),
-            },
-          ];
-        default:
-          return [
-            {
-              entityType: "checks",
-              schema: k.schema,
-              table: k.table,
-              name: k.name,
-              value: k.definition,
-            },
-          ];
-      }
+      return Match.value(k.type).pipe(
+        Match.when("p", () => [{ entityType: "pks", ...common }]),
+        Match.when("u", () => [
+          { entityType: "uniques", ...common, nullsNotDistinct: k.nullsNotDistinct },
+        ]),
+        Match.when("f", () => [
+          {
+            entityType: "fks",
+            ...common,
+            schemaTo: k.schemaTo,
+            tableTo: k.tableTo,
+            columnsTo: list<string>(k.columnsTo),
+            onUpdate: action(k.onUpdate),
+            onDelete: action(k.onDelete),
+          },
+        ]),
+        Match.orElse(() => [
+          {
+            entityType: "checks",
+            schema: k.schema,
+            table: k.table,
+            name: k.name,
+            value: k.definition,
+          },
+        ]),
+      );
     }),
     ...indexes.map((i) => {
       const keys = list<string>(i.keys);

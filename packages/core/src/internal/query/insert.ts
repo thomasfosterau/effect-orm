@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
 import * as Effectable from "effect/Effectable";
 import type { SqlError } from "effect/sql/SqlError";
@@ -265,10 +266,9 @@ export const renderInsert = (c: Compiler, s: InsertState, returning: Plan | unde
       target = ` ON CONSTRAINT ${c.quote(oc.constraint)}`;
     }
     if (oc.targetWhere) target += ` WHERE ${c.node(oc.targetWhere, false)}`;
-    sql +=
-      oc._tag === "Nothing"
-        ? ` ON CONFLICT${target} DO NOTHING`
-        : ` ON CONFLICT${target} DO UPDATE SET ${renderSet(c, s.table, oc.set, true)}${oc.setWhere ? ` WHERE ${c.node(oc.setWhere)}` : ""}`;
+    sql += P.isTagged(oc, "Nothing")
+      ? ` ON CONFLICT${target} DO NOTHING`
+      : ` ON CONFLICT${target} DO UPDATE SET ${renderSet(c, s.table, oc.set, true)}${oc.setWhere ? ` WHERE ${c.node(oc.setWhere)}` : ""}`;
   }
   if (returning) sql += ` RETURNING ${renderFields(c, returning, false)}`;
   return sql;

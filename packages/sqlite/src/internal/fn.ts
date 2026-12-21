@@ -1,4 +1,5 @@
 /** @internal Helpers for typed SQL function calls. */
+import * as Match from "effect/Match";
 import * as Schema from "effect/Schema";
 import {
   type AnyCodec,
@@ -30,18 +31,13 @@ const Bytes: AnyCodec = Schema.Uint8Array as never;
 
 export const node = (value: Arg): Node => {
   if (isExpr(value)) return value.node;
-  switch (typeof value) {
-    case "number":
-      return param(value, Float);
-    case "bigint":
-      return param(value, Schema.BigInt);
-    case "boolean":
-      return param(value ? 1 : 0, Schema.Int);
-    case "string":
-      return param(value, Schema.String);
-    default:
-      return param(value, Bytes);
-  }
+  return Match.value(value).pipe(
+    Match.when(Match.number, (n) => param(n, Float)),
+    Match.when(Match.bigint, (n) => param(n, Schema.BigInt)),
+    Match.when(Match.boolean, (b) => param(b ? 1 : 0, Schema.Int)),
+    Match.when(Match.string, (s) => param(s, Schema.String)),
+    Match.orElse((bytes) => param(bytes, Bytes)),
+  );
 };
 
 /** `arg, ...`: arguments, comma separated. */

@@ -93,7 +93,6 @@ export default defineConfig({
       // lint-budget.json so the counts only go down. Move a rule back to
       // `error` (drop its line) once its count reaches zero.
       "effect/avoid-direct-json": "warn",
-      "effect/avoid-direct-tag-checks": "warn",
       "effect/avoid-native-object-helpers": "warn",
       "effect/avoid-non-null-assertion": "warn",
       "effect/avoid-object-type": "warn",
@@ -108,7 +107,6 @@ export default defineConfig({
       "effect/no-unknown-returns": "warn",
       "effect/no-unsafe-dictionary-type": "warn",
       "effect/prefer-effect-is": "warn",
-      "effect/prefer-match-over-switch": "warn",
       "effect/prefer-option-over-null": "warn",
       "effect/require-safety-comment-for-type-assertion": "warn",
       "effect/yield-in-for-loop": "warn",
@@ -241,6 +239,21 @@ export default defineConfig({
       {
         files: ["packages/integration/test/suites/properties.ts"],
         rules: { "effecttsgo/schema-number": "off" },
+      },
+      // The compiler's AST walkers dispatch on a node's `_tag` once per node of
+      // every query they build or render. Measured on Node 24, a `switch`
+      // costs 3.4 ns a call and `Match.type` 26 ns.
+      {
+        files: [
+          "packages/core/src/Expr.ts",
+          "packages/core/src/Dialect.ts",
+          "packages/core/src/Relation.ts",
+          "packages/core/src/internal/query/state.ts",
+        ],
+        rules: {
+          "effect/avoid-direct-tag-checks": "off",
+          "effect/prefer-match-over-switch": "off",
+        },
       },
       // A Geopoly table's polygon is its `_shape` column, which SQLite names.
       {

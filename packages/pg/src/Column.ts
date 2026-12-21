@@ -2,6 +2,7 @@
  * Column constructors for Postgres types, over the dialect-neutral
  * `ColumnBuilder` from `@thomasfosterau/effect-orm`.
  */
+import * as Match from "effect/Match";
 import type * as Composite from "./Composite.ts";
 import * as BigDecimal from "effect/BigDecimal";
 import * as DateTime from "effect/DateTime";
@@ -438,14 +439,11 @@ export function numeric(
   options?: NumericOptions & { readonly mode?: "bigdecimal" | "number" | "string" },
 ): ColumnBuilder<AnyCodec> {
   const type = numericType(options);
-  switch (options?.mode) {
-    case "number":
-      return custom(type, NumberFromNumeric);
-    case "string":
-      return custom(type, NumericText);
-    default:
-      return custom(type, BigDecimalFromNumeric);
-  }
+  return Match.value(options?.mode).pipe(
+    Match.when("number", (): ColumnBuilder<AnyCodec> => custom(type, NumberFromNumeric)),
+    Match.when("string", () => custom(type, NumericText)),
+    Match.orElse(() => custom(type, BigDecimalFromNumeric)),
+  );
 }
 
 // ---------------------------------------------------------------------------

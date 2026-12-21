@@ -1,6 +1,7 @@
 /**
  * Reactivity keys: what invalidates a source, and what a write invalidates.
  */
+import * as P from "effect/Predicate";
 import type { Keys } from "../../Connection.ts";
 import type { Node } from "../../Expr.ts";
 import * as Table from "../../Table.ts";
@@ -18,19 +19,19 @@ export const sourceKeys = (table: Table.AnyTable): ReadonlyArray<string> => {
 
 /** `pk = v` or `pk IN (v, ...)` with bound values, or a conjunction containing one. */
 export const pinnedIds = (pk: Table.AnyColumn, node: Node): ReadonlyArray<unknown> | undefined => {
-  if (node._tag !== "Raw") return undefined;
+  if (!P.isTagged(node, "Raw")) return undefined;
   const parts = node.parts;
   const isPk = (p: string | Node | undefined) =>
-    typeof p === "object" && p._tag === "Column" && p.table === pk.table && p.name === pk.name;
+    P.isTagged(p, "Column") && p.table === pk.table && p.name === pk.name;
   if (parts.length === 3 && isPk(parts[0]) && parts[1] === " = ") {
     const v = parts[2]!;
-    return typeof v === "object" && v._tag === "Param" ? [v.value] : undefined;
+    return P.isTagged(v, "Param") ? [v.value] : undefined;
   }
   if (isPk(parts[0]) && parts[1] === " IN (" && parts[parts.length - 1] === ")") {
     const values: Array<unknown> = [];
     for (let i = 2; i < parts.length - 1; i += 2) {
       const v = parts[i]!;
-      if (typeof v !== "object" || v._tag !== "Param") return undefined;
+      if (!P.isTagged(v, "Param")) return undefined;
       if (i + 1 < parts.length - 1 && parts[i + 1] !== ", ") return undefined;
       values.push(v.value);
     }
