@@ -335,7 +335,7 @@ export class CompoundQuery<
 
   orderBy(...terms: ReadonlyArray<CompoundOrder<Row>>): CompoundQuery<Row, Outer, A, Bound> {
     const order = terms.map((t) =>
-      typeof t === "string"
+      P.isString(t)
         ? { key: t, direction: "ASC" as const }
         : { key: t[0], direction: t[1] === "desc" ? ("DESC" as const) : ("ASC" as const) },
     );

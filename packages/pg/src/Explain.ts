@@ -20,6 +20,7 @@
  * ones named (`nodeType`, `relationName`, `indexName`, costs, row counts
  * and, after `analyze`, actual times).
  */
+import * as P from "effect/Predicate";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -208,7 +209,7 @@ export const fromJson = (json: unknown): Effect.Effect<Plan, Schema.SchemaError>
       settings: top.Settings ?? {},
       nodes,
       indexes,
-      uses: (index) => indexes.includes(typeof index === "string" ? index : index.name),
+      uses: (index) => indexes.includes(P.isString(index) ? index : index.name),
       json: output,
     };
   });
@@ -250,10 +251,13 @@ export const explain = <E = never>(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const head = `EXPLAIN (${optionsSql(options)}) `;
-    const fragment: Statement.Fragment | string =
-      typeof query === "string" ? query : "toFragment" in query ? yield* query.toFragment() : query;
+    const fragment: Statement.Fragment | string = P.isString(query)
+      ? query
+      : "toFragment" in query
+        ? yield* query.toFragment()
+        : query;
     const run = Effect.flatMap(
-      typeof fragment === "string"
+      P.isString(fragment)
         ? sql.unsafe<{ "QUERY PLAN": unknown }>(head + fragment).withoutTransform
         : sql<{ "QUERY PLAN": unknown }>`${sql.literal(head)}${fragment}`.withoutTransform,
       (rows) => fromJson(rows[0]?.["QUERY PLAN"]),

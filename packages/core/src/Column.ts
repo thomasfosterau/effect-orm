@@ -15,6 +15,7 @@
  * next to their own types (`Pg.Column.jsonb`, `Sqlite.Column.json`...), and
  * `custom(sqlType, codec)` takes any other.
  */
+import * as P from "effect/Predicate";
 import type * as DateTime from "effect/DateTime";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -207,9 +208,7 @@ export class ColumnBuilder<
   ): ColumnBuilder<S, NotNull, HasDefault, PrimaryKey, Generated, Ref> {
     return this.with({
       collation: collationSql(collation),
-      ...(typeof collation === "string"
-        ? {}
-        : { dependsOn: [...this.config.dependsOn, collation] }),
+      ...(P.isString(collation) ? {} : { dependsOn: [...this.config.dependsOn, collation] }),
     });
   }
 
@@ -240,9 +239,9 @@ export class ColumnBuilder<
     expression: string | SqlDefault,
     options?: { readonly dependsOn?: ReadonlyArray<object> },
   ): ColumnBuilder<S, NotNull, true, PrimaryKey, Generated, Ref> {
-    const sql = typeof expression === "string" ? expression : expression.sql;
+    const sql = P.isString(expression) ? expression : expression.sql;
     const deps = [
-      ...(typeof expression === "string" ? [] : expression.dependsOn),
+      ...(P.isString(expression) ? [] : expression.dependsOn),
       ...(options?.dependsOn ?? []),
     ];
     return this.with({
@@ -352,7 +351,7 @@ export interface CollationRef {
 
 /** A collation's name as SQL: a string is quoted, a declared one is already. */
 export const collationSql = (c: string | CollationRef): string =>
-  typeof c === "string" ? `"${c.replaceAll('"', '""')}"` : c.collation;
+  P.isString(c) ? `"${c.replaceAll('"', '""')}"` : c.collation;
 
 /** A SQL default with the schema objects it needs (see `defaultSql`). */
 export interface SqlDefault {
@@ -501,7 +500,7 @@ const DateText: Schema.Codec<string, string | Date> = Schema.Union([
   Schema.decodeTo(
     Schema.String,
     SchemaTransformation.transform({
-      decode: (value) => (typeof value === "string" ? value : dateText(value)),
+      decode: (value) => (P.isString(value) ? value : dateText(value)),
       encode: (value) => value,
     }),
   ),
@@ -706,10 +705,20 @@ const literalKind = (ast: SchemaAST.AST): "string" | "number" | "boolean" | unde
   const members = SchemaAST.isLiteral(ast) ? [ast] : SchemaAST.isUnion(ast) ? ast.types : [];
   if (Arr.isReadonlyArrayEmpty(members) || !members.every((t) => SchemaAST.isLiteral(t)))
     return undefined;
-  const kinds = new Set(members.map((t) => typeof t.literal));
+  const kinds = new Set(
+    members.map((t) =>
+      P.isString(t.literal)
+        ? "string"
+        : P.isNumber(t.literal)
+          ? "number"
+          : P.isBoolean(t.literal)
+            ? "boolean"
+            : undefined,
+    ),
+  );
   if (kinds.size !== 1) return undefined;
   const [kind] = kinds;
-  return kind === "string" || kind === "number" || kind === "boolean" ? kind : undefined;
+  return kind;
 };
 
 const portable = (field: AnyCodec, ast: SchemaAST.AST): AnyColumnBuilder | undefined => {

@@ -2,6 +2,7 @@
  * A SELECT's state and rendering, shared by `SelectQuery`, set operations,
  * streaming and `INSERT ... SELECT`.
  */
+import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
 import * as Schema from "effect/Schema";
 import { type Connection, type Operation, read, type Target, write } from "../../Connection.ts";
@@ -228,7 +229,7 @@ export const subqueryKeys = (node: Node, acc: Set<string> = new Set()): Set<stri
       for (const k of node.keys ?? node.sources) acc.add(k);
       break;
     case "Raw":
-      for (const p of node.parts) if (typeof p !== "string") subqueryKeys(p, acc);
+      for (const p of node.parts) if (!P.isString(p)) subqueryKeys(p, acc);
       break;
     case "Variant":
       for (const v of Object.values(node.variants)) subqueryKeys(v, acc);

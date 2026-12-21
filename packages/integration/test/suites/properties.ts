@@ -3,6 +3,7 @@
  * with the database as the oracle. Each runs a fixed seed, so a failure
  * replays.
  */
+import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
 import * as Arbitrary from "effect/Arbitrary";
 import * as Effect from "effect/Effect";
@@ -93,11 +94,11 @@ const bytes = Arbitrary.array(
 /** JSON with the values JSON can't tell apart (bigint, bytes, non-finite, -0) kept distinct. */
 const canonical = (value: unknown): string =>
   JSON.stringify(value, (_, v: unknown) =>
-    typeof v === "bigint"
+    P.isBigInt(v)
       ? `${v}n`
       : v instanceof Uint8Array
         ? Array.from(v)
-        : typeof v === "number" && (!Number.isFinite(v) || Object.is(v, -0))
+        : P.isNumber(v) && (!Number.isFinite(v) || Object.is(v, -0))
           ? String(Object.is(v, -0) ? "-0" : v)
           : v,
   );

@@ -1,4 +1,5 @@
 import * as Order from "effect/Order";
+import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
@@ -154,7 +155,7 @@ describe("DrizzleKit.reconstruct", () => {
     const state = DrizzleKit.reconstruct(files);
     expect(state.id).toBe("d");
     const columns = state.rows.flatMap((r) =>
-      r.entityType === "columns" && typeof r.name === "string" ? [r.name] : [],
+      r.entityType === "columns" && P.isString(r.name) ? [r.name] : [],
     );
     expect(Arr.sort(columns, Order.String)).toEqual(["active", "handle", "id", "name"]);
     expect(state.rows.some((r) => r.name === "users_name_idx")).toBe(true);

@@ -46,6 +46,7 @@
  * its path (the `(id, type)` keys cascade); `VersionChain` has no `refine`
  * operation yet. Not yet here: a level with several parents.
  */
+import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
 import type { AnyColumnBuilder } from "@thomasfosterau/effect-orm/Column";
 import * as Constraint from "@thomasfosterau/effect-orm/Constraint";
@@ -438,9 +439,11 @@ export function tables<
   const identityName = root.identity ?? "node";
   const versionName = root.version ?? `${identityName}_version`;
   const configuredActorColumn = () => {
-    const builder = typeof root.actorColumn === "object" ? root.actorColumn : actorColumn();
-    const name =
-      typeof root.actorColumn === "string" ? root.actorColumn : (builder.config.name ?? "actor");
+    const builder =
+      root.actorColumn === undefined || P.isString(root.actorColumn)
+        ? actorColumn()
+        : root.actorColumn;
+    const name = P.isString(root.actorColumn) ? root.actorColumn : (builder.config.name ?? "actor");
     return builder.named(name);
   };
   const hooks = (config.levels ?? {}) as Readonly<Record<string, LevelHooks | undefined>>;

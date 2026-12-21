@@ -101,10 +101,8 @@ export default defineConfig({
       "effect/no-chained-type-assertions": "warn",
       "effect/no-conditional-empty-object-spread": "warn",
       "effect/no-known-value-widening": "warn",
-      "effect/no-runtime-typeof": "warn",
       "effect/no-unknown-parameters": "warn",
       "effect/no-unsafe-dictionary-type": "warn",
-      "effect/prefer-effect-is": "warn",
       "effect/prefer-option-over-null": "warn",
       "effect/require-safety-comment-for-type-assertion": "warn",
       // `@effect/vitest`'s test functions are test blocks too.
@@ -250,6 +248,8 @@ export default defineConfig({
         rules: {
           "effect/avoid-direct-tag-checks": "off",
           "effect/prefer-match-over-switch": "off",
+          // Rendering a literal switches on its JavaScript type, per value.
+          "effect/no-runtime-typeof": "off",
         },
       },
       // Functions over values of any type, whose honest return type is

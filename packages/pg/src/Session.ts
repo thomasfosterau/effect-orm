@@ -137,9 +137,9 @@ export type AdvisoryKey = number | bigint | string | readonly [number, number];
 const keyArgs = (key: AdvisoryKey): { sql: string; params: ReadonlyArray<unknown> } =>
   P.isString(key)
     ? { sql: "hashtext($1)", params: [key] }
-    : typeof key === "object"
-      ? { sql: "$1::int4, $2::int4", params: [key[0], key[1]] }
-      : { sql: "$1::int8", params: [String(key)] };
+    : P.isNumber(key) || P.isBigInt(key)
+      ? { sql: "$1::int8", params: [String(key)] }
+      : { sql: "$1::int4, $2::int4", params: [key[0], key[1]] };
 
 const advisory = (fn: string, key: AdvisoryKey, shared: boolean) => {
   const k = keyArgs(key);

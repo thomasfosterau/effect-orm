@@ -8,10 +8,8 @@
   "effect(no-chained-type-assertions)": 51,
   "effect(no-conditional-empty-object-spread)": 151,
   "effect(no-known-value-widening)": 68,
-  "effect(no-runtime-typeof)": 51,
   "effect(no-unknown-parameters)": 107,
   "effect(no-unsafe-dictionary-type)": 104,
-  "effect(prefer-effect-is)": 52,
   "effect(prefer-option-over-null)": 335,
   "effect(require-safety-comment-for-type-assertion)": 558
 }

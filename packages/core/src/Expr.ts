@@ -142,7 +142,7 @@ export const tablesOf = (node: Node, acc: Set<string> = new Set()): Set<string> 
       acc.add(node.table);
       break;
     case "Raw":
-      for (const p of node.parts) if (typeof p !== "string") tablesOf(p, acc);
+      for (const p of node.parts) if (!P.isString(p)) tablesOf(p, acc);
       break;
     case "Variant":
       for (const v of R.values(node.variants)) tablesOf(v, acc);
@@ -158,7 +158,7 @@ export const subquerySources = (node: Node, acc: Set<string> = new Set()): Set<s
       for (const s of node.sources) acc.add(s);
       break;
     case "Raw":
-      for (const p of node.parts) if (typeof p !== "string") subquerySources(p, acc);
+      for (const p of node.parts) if (!P.isString(p)) subquerySources(p, acc);
       break;
     case "Variant":
       for (const v of R.values(node.variants)) subquerySources(v, acc);
@@ -1101,7 +1101,7 @@ export interface FilterableAggregate<out T, out Tables extends string = never> e
 }
 
 const frameBound = (b: FrameBound): string => {
-  if (typeof b === "string")
+  if (P.isString(b))
     return b === "unboundedPreceding"
       ? "UNBOUNDED PRECEDING"
       : b === "unboundedFollowing"
@@ -1448,7 +1448,7 @@ export const sql: {
     raw: (text: string) => sqlExpr<never>(raw(text)),
     identifier: (name: string) => sqlExpr<never>(identifier(name)),
     join: (chunks: ReadonlyArray<unknown>, separator: AnyExpr | string = "") => {
-      const sep: string | Node = typeof separator === "string" ? separator : separator.node;
+      const sep: string | Node = P.isString(separator) ? separator : separator.node;
       const parts: Array<string | Node> = [];
       chunks.forEach((c, i) => {
         if (i > 0) parts.push(sep);

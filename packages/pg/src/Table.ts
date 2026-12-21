@@ -3,6 +3,7 @@
  * of Postgres: their queries accept Postgres's own syntax (see `Dialect`), whatever
  * their column types. Everything else is re-exported as it is.
  */
+import * as P from "effect/Predicate";
 import * as Option from "effect/Option";
 import type { AnyColumnBuilder } from "@thomasfosterau/effect-orm/Column";
 import { Compiler, postgres } from "@thomasfosterau/effect-orm/Dialect";
@@ -94,7 +95,7 @@ export const partitionBy = <T extends Table.AnyTable>(
   const partition: PartitionBy = {
     method: method.toUpperCase() as PartitionBy["method"],
     keys: keys.map((k) => {
-      const e = typeof k === "function" ? k(table) : k;
+      const e = P.isFunction(k) ? k(table) : k;
       const sql = c.node(e.node, false);
       return e.node._tag === "Column" ? sql : `(${sql})`;
     }),

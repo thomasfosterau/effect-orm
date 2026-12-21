@@ -482,7 +482,7 @@ export const conflictTarget = (
     ? { target: [] }
     : Array.isArray(target)
       ? { target: target.map((t) => t.name) }
-      : "constraint" in target && typeof target.constraint === "string"
+      : "constraint" in target && P.isString(target.constraint)
         ? { target: [], constraint: target.constraint }
         : { target: [(target as Table.AnyColumn).name] };
 

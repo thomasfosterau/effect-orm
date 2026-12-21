@@ -1,4 +1,5 @@
 /** @internal Helpers for typed SQL function calls. */
+import * as P from "effect/Predicate";
 import * as Match from "effect/Match";
 import * as Schema from "effect/Schema";
 import {
@@ -45,7 +46,7 @@ export const list = (args: ReadonlyArray<Arg | Node>): Node => {
   const parts: Array<string | Node> = [];
   args.forEach((a, i) => {
     if (i) parts.push(", ");
-    const isNode = !isExpr(a) && typeof a === "object" && a !== null && "_tag" in a;
+    const isNode = !isExpr(a) && P.hasProperty(a, "_tag");
     parts.push(isNode ? a : node(a as Arg));
   });
   return raw(...parts);

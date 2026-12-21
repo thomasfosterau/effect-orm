@@ -6,11 +6,11 @@
  *     node scripts/lint-budget.ts            # check against the budget
  *     node scripts/lint-budget.ts --update   # write the current counts
  */
+import * as P from "effect/Predicate";
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 
-const isRecord = (u: unknown): u is Readonly<Record<string, unknown>> =>
-  typeof u === "object" && u !== null;
+const isRecord = (u: unknown): u is Readonly<Record<string, unknown>> => P.isObjectOrArray(u);
 
 const parse = (text: string): unknown => JSON.parse(text);
 
@@ -25,7 +25,7 @@ const lint = (): string => {
   } catch (error) {
     // Errors fail `vp check` on their own; their warnings still count here.
     const stdout = isRecord(error) ? error["stdout"] : undefined;
-    if (typeof stdout === "string" && stdout !== "") return stdout;
+    if (P.isString(stdout) && stdout !== "") return stdout;
     throw error;
   }
 };
@@ -35,7 +35,7 @@ const diagnostics = isRecord(report) ? report["diagnostics"] : undefined;
 if (!Array.isArray(diagnostics)) throw new Error("vp lint --format json printed no diagnostics");
 const counts: Record<string, number> = {};
 for (const d of diagnostics as ReadonlyArray<unknown>) {
-  if (isRecord(d) && d["severity"] === "warning" && typeof d["code"] === "string") {
+  if (isRecord(d) && d["severity"] === "warning" && P.isString(d["code"])) {
     counts[d["code"]] = (counts[d["code"]] ?? 0) + 1;
   }
 }
@@ -48,7 +48,7 @@ if (process.argv.includes("--update")) {
   const parsed = parse(readFileSync(budgetPath, "utf8"));
   const budget: Record<string, number> = {};
   if (isRecord(parsed)) {
-    for (const [rule, n] of Object.entries(parsed)) if (typeof n === "number") budget[rule] = n;
+    for (const [rule, n] of Object.entries(parsed)) if (P.isNumber(n)) budget[rule] = n;
   }
   const rules = [...new Set([...Object.keys(budget), ...Object.keys(current)])].sort();
   const over = rules.filter((r) => (current[r] ?? 0) > (budget[r] ?? 0));

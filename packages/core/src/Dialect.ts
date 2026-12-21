@@ -117,15 +117,15 @@ const literalWith =
   ) =>
   (value: unknown): string => {
     if (value === null || value === undefined) return "NULL";
-    if (typeof value === "number")
+    if (P.isNumber(value))
       // String(-0) is "0", which loses the sign a REAL keeps.
       return Number.isFinite(value)
         ? Object.is(value, -0)
           ? "-0.0"
           : String(value)
         : nonFinite(value);
-    if (typeof value === "bigint") return String(value);
-    if (typeof value === "boolean") return bool(value);
+    if (P.isBigInt(value)) return String(value);
+    if (P.isBoolean(value)) return bool(value);
     if (value instanceof Date) return quoteString(value.toISOString());
     if (value instanceof Uint8Array) return bytes(value);
     return quoteString(P.isString(value) ? value : JSON.stringify(value));
@@ -166,7 +166,7 @@ export const sqlite: Dialect = {
 
 const pgElementText = (v: unknown): string =>
   // oxlint-disable-next-line typescript/no-base-to-string -- the Date and object cases are handled above, so only primitives reach String, and those never use Object's default toString.
-  v instanceof Date ? v.toISOString() : typeof v === "object" ? JSON.stringify(v) : String(v);
+  v instanceof Date ? v.toISOString() : P.isObjectOrArray(v) ? JSON.stringify(v) : String(v);
 
 /** A Postgres array value in its text form: `{"a","b"}`, nested for more dimensions. */
 const pgArrayText = (values: ReadonlyArray<unknown>): string =>

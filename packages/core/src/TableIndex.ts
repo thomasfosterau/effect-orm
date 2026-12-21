@@ -73,7 +73,7 @@ const makeKey = <N extends string>(s: KeyState<N>): Key<N> => ({
       ...s,
       collation: {
         sql: collationSql(collation),
-        ...(typeof collation === "string" ? {} : { ref: collation }),
+        ...(P.isString(collation) ? {} : { ref: collation }),
       },
     }),
 });

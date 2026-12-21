@@ -61,8 +61,7 @@ export const make = <A extends object = {}>(definition: Definition, fields?: A):
   ({ ...fields, [TypeId]: definition }) as A & SchemaObject;
 
 /** Schema objects may be callable (typed Postgres functions are). */
-export const isSchemaObject = (u: unknown): u is SchemaObject =>
-  (typeof u === "object" || P.isFunction(u)) && u !== null && TypeId in u;
+export const isSchemaObject = (u: unknown): u is SchemaObject => P.hasProperty(u, TypeId);
 
 export const get = (object: SchemaObject): Definition => object[TypeId];
 

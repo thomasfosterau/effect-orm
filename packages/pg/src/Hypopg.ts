@@ -109,10 +109,9 @@ export const explain = (
             sql`SELECT hypopg_hide_index(${P.isString(hidden) ? hidden : hidden.name}::regclass::oid)`,
           { concurrency: 1, discard: true },
         );
-        const rows =
-          typeof query === "string"
-            ? yield* sql.unsafe<{ "QUERY PLAN": unknown }>(`EXPLAIN (FORMAT JSON) ${query}`)
-            : yield* sql<{ "QUERY PLAN": unknown }>`EXPLAIN (FORMAT JSON) ${query}`;
+        const rows = P.isString(query)
+          ? yield* sql.unsafe<{ "QUERY PLAN": unknown }>(`EXPLAIN (FORMAT JSON) ${query}`)
+          : yield* sql<{ "QUERY PLAN": unknown }>`EXPLAIN (FORMAT JSON) ${query}`;
         const plan = yield* Explain.fromJson(rows[0]?.["QUERY PLAN"]);
         const byHypoName = new Map(hypothetical.map((h) => [h.hypoName, h.index.name]));
         const used = plan.indexes.map((n) => byHypoName.get(n) ?? n);

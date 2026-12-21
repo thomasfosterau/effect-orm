@@ -41,7 +41,7 @@ export const pinnedIds = (pk: Table.AnyColumn, node: Node): ReadonlyArray<unknow
   if (parts[0] === "(" && parts[parts.length - 1] === ")" && parts[2] === " AND ") {
     for (let i = 1; i < parts.length - 1; i += 2) {
       const p = parts[i]!;
-      if (typeof p !== "object") return undefined;
+      if (p === undefined || P.isString(p)) return undefined;
       const ids = pinnedIds(pk, p);
       if (ids) return ids;
     }

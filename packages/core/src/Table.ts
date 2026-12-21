@@ -559,7 +559,7 @@ const fromFields = (
   const builders: Record<string, AnyColumnBuilder> = {};
   for (const [key, field] of R.toEntries(schema.fields)) {
     const override = overrides?.[key];
-    if (override !== undefined && typeof override !== "function") {
+    if (override !== undefined && !P.isFunction(override)) {
       // a replacement keeps the field's name annotation, unless it names itself
       const replacement = override as AnyColumnBuilder;
       const fieldName = annotation<ColumnAnnotation>((field as AnyCodec).ast, "sqlColumn")?.name;
@@ -575,7 +575,7 @@ const fromFields = (
     const column = adjust ? adjust(key, inferred, override !== undefined) : inferred;
     builders[key] = named(
       key,
-      typeof override === "function"
+      P.isFunction(override)
         ? (override as (c: AnyColumnBuilder) => AnyColumnBuilder)(column)
         : column,
     );
