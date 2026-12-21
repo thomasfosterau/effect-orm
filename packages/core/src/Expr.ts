@@ -1213,10 +1213,11 @@ export const aggregate = <T, Tables extends string>(
   const node = filtered(call, filters);
   return {
     ...(make<T, Tables>(node, schema, false) as Aggregate<T, Tables>),
-    over: ((spec?: WindowSpec<string>) =>
-      make(overNode(node, spec), schema, false)) as unknown as Over<T, Tables>,
-    filter: ((where: AnyExpr) =>
-      aggregate(call, schema, [...filters, where.node])) as unknown as Windowable<
+    over: ((spec?: WindowSpec<string>) => make(overNode(node, spec), schema, false)) as Over<
+      T,
+      Tables
+    >,
+    filter: ((where: AnyExpr) => aggregate(call, schema, [...filters, where.node])) as Windowable<
       T,
       Tables
     >["filter"],
@@ -1234,7 +1235,7 @@ export const filterableAggregate = <T, Tables extends string>(
 ): FilterableAggregate<T, Tables> => ({
   ...(make<T, Tables>(filtered(call, filters), schema, false) as Aggregate<T, Tables>),
   filter: ((where: AnyExpr) =>
-    filterableAggregate(call, schema, [...filters, where.node])) as unknown as FilterableAggregate<
+    filterableAggregate(call, schema, [...filters, where.node])) as FilterableAggregate<
     T,
     Tables
   >["filter"],

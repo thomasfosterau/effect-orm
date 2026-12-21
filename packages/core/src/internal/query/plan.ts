@@ -98,7 +98,7 @@ export const planSelection = (
 /** One planned level of a selection: its row builder and schema fields. */
 interface Level {
   readonly build: (raw: Record<string, unknown>) => Record<string, unknown>;
-  readonly schema: Record<string, Schema.Top>;
+  readonly schema: Record<string, AnyCodec>;
 }
 
 export const buildPlan = (
@@ -113,7 +113,7 @@ export const buildPlan = (
   const level = (sel: Selection, path: ReadonlyArray<string>): Level => {
     const builders: Array<(raw: Record<string, unknown>, out: Record<string, unknown>) => void> =
       [];
-    const schemaFields: Record<string, Schema.Top> = {};
+    const schemaFields: Record<string, AnyCodec> = {};
     for (const [key, field] of Object.entries(sel)) {
       if (Table.isTable(field)) {
         const m = Table.meta(field);
@@ -163,12 +163,12 @@ export const buildPlan = (
   };
 
   const top = level(selection, []);
-  const schema = Schema.Struct(top.schema) as unknown as AnyCodec;
+  const schema: AnyCodec = Schema.Struct(top.schema);
   const prepare = (rows: ReadonlyArray<Record<string, unknown>>) => rows.map(top.build);
   let decode: Plan["decode"] | undefined;
   return {
     fields,
-    fieldSchemas: top.schema as Record<string, AnyCodec>,
+    fieldSchemas: top.schema,
     schema,
     prepare,
     get decode() {

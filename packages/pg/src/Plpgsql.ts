@@ -44,6 +44,7 @@ import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
 import * as Option from "effect/Option";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import type * as Effect from "effect/Effect";
+import * as Fn from "effect/Function";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 import { Dialect, Expr, Query, type Table } from "@thomasfosterau/effect-orm";
@@ -392,7 +393,7 @@ export const into = <Q extends Query.Embeddable>(
 ): Statement =>
   statement((ctx) => {
     const e = embed(ctx, query);
-    const t = targets as unknown as Readonly<Record<string, Expr.AnyExpr>>;
+    const t = R.filter(targets, Expr.isExpr);
     const missing = e.fields.filter(([k]) => !t[k]).map(([k]) => k);
     if (missing.length) throw new Error(`Plpgsql.into: no target for ${missing.join(", ")}`);
     const list = e.fields.map(([k]) => ctx.expr(t[k]!.node)).join(", ");
@@ -737,7 +738,8 @@ export const sqlerrm: Expr.Expr<string> = Expr.make(Expr.raw("SQLERRM"), Schema.
 /** `GET DIAGNOSTICS target = ROW_COUNT`: the rows the last query processed. */
 export const rowCount = (target: Function.Writable<number>): Statement =>
   statement((ctx) => [
-    `GET DIAGNOSTICS ${ctx.expr((target as unknown as Expr.AnyExpr).node)} = ROW_COUNT;`,
+    // SAFETY: every `Writable` this module hands out is a variable or a field of NEW, both expressions.
+    `GET DIAGNOSTICS ${ctx.expr(Fn.cast<Function.Writable<number>, Expr.AnyExpr>(target).node)} = ROW_COUNT;`,
   ]);
 
 export {

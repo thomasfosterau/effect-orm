@@ -35,7 +35,7 @@ const Int: AnyCodec = SqlNumber;
 
 /** A ranking function: never NULL, whatever its window reads. */
 const ranking = (node: Node, schema: AnyCodec = Int): WindowFunction<number> =>
-  windowFunction(node, schema) as unknown as WindowFunction<number>;
+  windowFunction(node, schema) as WindowFunction<number>;
 
 /**
  * A function of `e`'s value on another row: built over `e.node`, and over
@@ -47,12 +47,7 @@ const valueWindow = <W>(
   call: (arg: Node, select: boolean) => Node,
   schema: AnyCodec | ((spec: { readonly frame?: unknown } | undefined) => AnyCodec),
 ): W =>
-  windowFunction(
-    call(e.node, false),
-    schema,
-    true,
-    e.selectNode && call(e.selectNode, true),
-  ) as unknown as W;
+  windowFunction(call(e.node, false), schema, true, e.selectNode && call(e.selectNode, true)) as W;
 
 /** `row_number()`: the row's position in its partition, from 1. */
 export const rowNumber = (): WindowFunction<number> => ranking(raw("row_number()"));

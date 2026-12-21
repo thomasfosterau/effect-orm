@@ -71,6 +71,7 @@ import type * as SchemaObject from "@thomasfosterau/effect-orm/SchemaObject";
 import * as Table from "@thomasfosterau/effect-orm/Table";
 import * as View from "@thomasfosterau/effect-orm/View";
 import * as Data from "effect/Data";
+import * as Fn from "effect/Function";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as DateTime from "effect/DateTime";
@@ -431,7 +432,7 @@ export function tables<
 ): Tables<S, H, IE, VE, P, I, V, A> {
   // Untyped here: every table is built from the runtime tree, and named by
   // `Tables` on the way out.
-  const make = (config.schema ? config.schema.table : PgTable.make) as unknown as (
+  const make = (config.schema ? config.schema.table : PgTable.make) as (
     name: string,
     columns: Columns,
     constraints: (table: any) => ReadonlyArray<Constraint.AnyConstraint>,
@@ -676,14 +677,15 @@ export function tables<
     seen.add(name);
   }
 
-  return {
+  // SAFETY: every level, fact, key and pointer of `tree` was built above under its own name, as `Tables` maps them.
+  return Fn.cast<object, Tables<S, H, IE, VE, P, I, V, A>>({
     root: { identity, version },
     levels: Object.fromEntries(tree.levels.map((level) => [level.name, built.get(level.name)!])),
     facts,
     keyed,
     pointers,
     indexes,
-  } as unknown as Tables<S, H, IE, VE, P, I, V, A>;
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -1223,7 +1225,7 @@ export const views = <
     });
   }
 
-  return { leaves, keyed, pointers, branches } as unknown as Views<S, T, B, PV>;
+  return { leaves, keyed, pointers, branches } as Views<S, T, B, PV>;
 };
 
 // ---------------------------------------------------------------------------

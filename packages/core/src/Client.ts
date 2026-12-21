@@ -41,6 +41,7 @@ import type * as DialectTypes from "./Dialect.ts";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Fn from "effect/Function";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -410,7 +411,8 @@ const databaseClient = (database: Database.AnyDatabase, conn: Connection): Datab
   const names = new Set(
     (R.values(database.tables) as ReadonlyArray<Table.AnyTable>).map((t) => Table.qualifiedName(t)),
   );
-  return {
+  // SAFETY: the object implements every member of `DatabaseClient`; its builders are typed per table at the call site.
+  return Fn.cast<object, DatabaseClient<any>>({
     ...builders((table) => {
       const reads = Table.meta(table).reads;
       if (reads !== undefined) {
@@ -447,7 +449,7 @@ const databaseClient = (database: Database.AnyDatabase, conn: Connection): Datab
           (steps) => executeBatch(conn, steps),
         );
       }),
-  } as any as DatabaseClient<any>;
+  });
 };
 
 const hasOptions = (options: TransactionOptions | undefined): options is TransactionOptions =>

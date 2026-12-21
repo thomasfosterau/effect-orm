@@ -332,7 +332,7 @@ const locate = (info: JsonInfo, path: ReadonlyArray<Key>): Located => {
   return { ast, nullable: canBeNull };
 };
 
-const schemaOf = (ast: AST.AST): AnyCodec => Schema.make(ast) as unknown as AnyCodec;
+const schemaOf = (ast: AST.AST): AnyCodec => Schema.make(ast);
 
 /** The JSON facts of a JSON column or `JsonExpr`. */
 export const info = (e: AnyExpr): JsonInfo => {
@@ -759,7 +759,7 @@ export const object = <const F extends Record<string, AnyExpr>>(
     postgres: raw("jsonb_build_object(", args, ")"),
     sqlite: raw("json_object(", args, ")"),
   });
-  return make(node, "jsonb", Schema.Struct(schemas) as unknown as AnyCodec, false);
+  return make(node, "jsonb", Schema.Struct(schemas) as AnyCodec, false);
 };
 
 /** Build a JSON array (tuple) from expressions (`jsonb_build_array` / `json_array`). */
@@ -776,12 +776,7 @@ export const array = <const E extends ReadonlyArray<AnyExpr>>(
     postgres: raw("jsonb_build_array(", args, ")"),
     sqlite: raw("json_array(", args, ")"),
   });
-  return make(
-    node,
-    "jsonb",
-    Schema.Tuple(elements.map(elementSchema)) as unknown as AnyCodec,
-    false,
-  );
+  return make(node, "jsonb", Schema.Tuple(elements.map(elementSchema)) as AnyCodec, false);
 };
 
 /** A typed JSON literal, encoded with `schema`. */
@@ -836,13 +831,7 @@ export const agg = <E extends AnyExpr, Tables extends string = never>(
     postgres: raw("coalesce(jsonb_agg(", expr.node, order, ")", filter, ", '[]'::jsonb)"),
     sqlite: raw("json_group_array(", jsonArg(expr), order, ")", filter),
   });
-  return make(
-    node,
-    "jsonb",
-    Schema.Array(elementSchema(expr)) as unknown as AnyCodec,
-    false,
-    false,
-  ) as any;
+  return make(node, "jsonb", Schema.Array(elementSchema(expr)) as AnyCodec, false, false) as any;
 };
 
 /** Aggregate key / value pairs into a JSON object (`jsonb_object_agg` / `json_group_object`). */
@@ -876,7 +865,7 @@ export const objectAgg = <
   return make(
     node,
     "jsonb",
-    Schema.Record(Schema.String, elementSchema(val)) as unknown as AnyCodec,
+    Schema.Record(Schema.String, elementSchema(val)) as AnyCodec,
     false,
     false,
   ) as any;

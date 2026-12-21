@@ -14,6 +14,8 @@
  *     Database.make("app", Postgis.extension, places) // ok
  */
 
+import * as Fn from "effect/Function";
+
 export const RequiresTypeId: unique symbol = Symbol.for("effect-orm/Requires");
 export type RequiresTypeId = typeof RequiresTypeId;
 
@@ -40,3 +42,17 @@ export type ProvidedBy<A> = A extends { readonly [ProvidesTypeId]: infer M }
 
 /** `A`, needing `R` as well. */
 export type With<A, R extends string> = [R] extends [never] ? A : A & Requires<R>;
+
+/** Marks a value as needing `R`, for an object built at run time whose type must carry the requirement. */
+export const needing =
+  <const R extends string>() =>
+  <A>(a: A): A & Requires<R> =>
+    // SAFETY: `Requires` is a phantom, never read at run time.
+    Fn.cast<A, A & Requires<R>>(a);
+
+/** Marks a value as providing `P`, for an object built at run time whose type must carry it. */
+export const providing =
+  <const P extends string>() =>
+  <A>(a: A): A & Provides<P> =>
+    // SAFETY: `Provides` is a phantom, never read at run time.
+    Fn.cast<A, A & Provides<P>>(a);

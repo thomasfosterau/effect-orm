@@ -119,7 +119,7 @@ const tableOf =
       args: R.values(names).map(quote),
       copyColumns: ["_shape", ...R.values(names)],
       rowid: true,
-    }) as unknown as { shape: { node: ReturnType<typeof call>; selectNode?: unknown } };
+    }) as { shape: { node: ReturnType<typeof call>; selectNode?: unknown } };
     // `_shape` reads as a blob: select it as JSON.
     Object.assign(table.shape, { selectNode: raw("geopoly_json(", table.shape.node, ")") });
     return table as never;

@@ -106,7 +106,7 @@ export const keysetKeys = (s: SelectState): ReadonlyArray<KeysetKey> | undefined
 };
 
 /** Already encoded values, read back from the driver: bound as they are. */
-export const AsIs = Schema.Unknown as unknown as AnyCodec;
+export const AsIs = Schema.Unknown as AnyCodec;
 
 /** Rows after `values` in the keyset order: `(k0 > v0) OR (k0 = v0 AND k1 > v1) ...`. */
 export const seekPredicate = (

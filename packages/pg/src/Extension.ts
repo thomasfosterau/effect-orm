@@ -24,7 +24,7 @@
 import type { AnyCodec, ColumnBuilder } from "@thomasfosterau/effect-orm/Column";
 import { custom } from "./Column.ts";
 import type * as Dialect from "@thomasfosterau/effect-orm/Dialect";
-import type { Requirement } from "@thomasfosterau/effect-orm";
+import { Requirement } from "@thomasfosterau/effect-orm";
 import { SchemaObject } from "@thomasfosterau/effect-orm";
 
 export interface ExtensionOptions<Requires extends Extension<string, any> = never> {
@@ -74,33 +74,37 @@ export const make = <const Name extends string, Requires extends Extension<strin
   options: ExtensionOptions<Requires> = {},
 ): Extension<Name, Requires["name"]> => {
   const requires = options.requires ?? [];
-  const extension = SchemaObject.make(
-    {
-      kind: "extension",
-      name,
-      snapshot: (ctx) => ({
-        dependsOn: requires.map(ctx.keyOf),
-        definition: {
-          ...(options.schema !== undefined ? { schema: options.schema } : {}),
-          ...(options.version !== undefined ? { version: options.version } : {}),
-        } satisfies ExtensionDefinition,
-      }),
-    },
-    {
-      name,
-      requires,
-      type: <S extends AnyCodec>(
-        sqlType: string,
-        schema: S,
-        typeOptions?: { readonly readAs?: string },
-      ) =>
-        custom(sqlType, schema, {
-          dependsOn: [extension],
-          ...(typeOptions?.readAs !== undefined ? { readAs: typeOptions.readAs } : {}),
-        }) as ColumnBuilder<Dialect.With<Requirement.With<S, Name>, "postgres">>,
-      with: (next: Omit<ExtensionOptions, "requires">) =>
-        make(name, { ...options, ...next, requires }),
-    },
-  ) as unknown as Extension<Name, Requires["name"]>;
+  const extension: Extension<Name, Requires["name"]> = Requirement.providing<Name>()(
+    Requirement.needing<Requires["name"]>()(
+      SchemaObject.make(
+        {
+          kind: "extension",
+          name,
+          snapshot: (ctx) => ({
+            dependsOn: requires.map(ctx.keyOf),
+            definition: {
+              ...(options.schema !== undefined ? { schema: options.schema } : {}),
+              ...(options.version !== undefined ? { version: options.version } : {}),
+            } satisfies ExtensionDefinition,
+          }),
+        },
+        {
+          name,
+          requires,
+          type: <S extends AnyCodec>(
+            sqlType: string,
+            schema: S,
+            typeOptions?: { readonly readAs?: string },
+          ) =>
+            custom(sqlType, schema, {
+              dependsOn: [extension],
+              ...(typeOptions?.readAs !== undefined ? { readAs: typeOptions.readAs } : {}),
+            }) as ColumnBuilder<Dialect.With<Requirement.With<S, Name>, "postgres">>,
+          with: (next: Omit<ExtensionOptions, "requires">) =>
+            make(name, { ...options, ...next, requires }),
+        },
+      ),
+    ),
+  );
   return extension;
 };

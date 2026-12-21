@@ -122,7 +122,7 @@ const vector =
   ) =>
   (dimensions: number): VecColumn<S> => {
     // A codec per column type, so `vec0` knows its dimensions.
-    const codec = base.annotate({}) as unknown as S;
+    const codec = base.annotate({}) as S;
     vecTypes.set(codec, `${element}[${dimensions}]`);
     return custom("BLOB", codec, { dependsOn: [extension] }) as never;
   };

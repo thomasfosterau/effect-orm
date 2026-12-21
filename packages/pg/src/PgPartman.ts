@@ -27,13 +27,7 @@
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
-import {
-  Dialect,
-  Migration,
-  type Requirement,
-  SchemaObject,
-  Table,
-} from "@thomasfosterau/effect-orm";
+import { Dialect, Migration, Requirement, SchemaObject, Table } from "@thomasfosterau/effect-orm";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
 import * as Extension from "./Extension.ts";
 import { partitioning } from "./Table.ts";
@@ -116,41 +110,46 @@ export const parent = <T extends Table.AnyTable>(
     throw new Error(`PgPartman.parent(${m.sqlName}): the control must be a column`);
   }
   const controlName = control.node.name;
-  return SchemaObject.make(
-    {
-      kind: "partmanParent",
-      name: m.sqlName,
-      ...(m.namespace !== undefined ? { namespace: m.namespace } : {}),
-      snapshot: (ctx) => {
-        return {
-          dependsOn: [ctx.keyOf(table), ctx.keyOf(extension)],
-          definition: {
-            table: m.sqlName,
-            ...(m.namespace !== undefined ? { namespace: m.namespace } : {}),
-            control: controlName,
-            interval: String(interval),
-            schema: "partman",
-            ...(options.premake !== undefined ? { premake: options.premake } : {}),
-            ...(options.startPartition !== undefined
-              ? { startPartition: options.startPartition }
-              : {}),
-            ...(options.defaultTable === false ? { defaultTable: false as const } : {}),
-            ...(options.automaticMaintenance !== undefined && options.automaticMaintenance !== "on"
-              ? { automaticMaintenance: options.automaticMaintenance }
-              : {}),
-            ...(options.retention !== undefined ? { retention: String(options.retention) } : {}),
-            ...(options.retentionKeepTable ? { retentionKeepTable: true as const } : {}),
-            ...(options.retentionKeepIndex === false ? { retentionKeepIndex: false as const } : {}),
-            ...(options.infiniteTimePartitions ? { infiniteTimePartitions: true as const } : {}),
-            ...(options.dateTruncInterval !== undefined
-              ? { dateTruncInterval: options.dateTruncInterval }
-              : {}),
-          } satisfies ParentDefinition,
-        };
+  return Requirement.needing<"pg_partman">()(
+    SchemaObject.make(
+      {
+        kind: "partmanParent",
+        name: m.sqlName,
+        ...(m.namespace !== undefined ? { namespace: m.namespace } : {}),
+        snapshot: (ctx) => {
+          return {
+            dependsOn: [ctx.keyOf(table), ctx.keyOf(extension)],
+            definition: {
+              table: m.sqlName,
+              ...(m.namespace !== undefined ? { namespace: m.namespace } : {}),
+              control: controlName,
+              interval: String(interval),
+              schema: "partman",
+              ...(options.premake !== undefined ? { premake: options.premake } : {}),
+              ...(options.startPartition !== undefined
+                ? { startPartition: options.startPartition }
+                : {}),
+              ...(options.defaultTable === false ? { defaultTable: false as const } : {}),
+              ...(options.automaticMaintenance !== undefined &&
+              options.automaticMaintenance !== "on"
+                ? { automaticMaintenance: options.automaticMaintenance }
+                : {}),
+              ...(options.retention !== undefined ? { retention: String(options.retention) } : {}),
+              ...(options.retentionKeepTable ? { retentionKeepTable: true as const } : {}),
+              ...(options.retentionKeepIndex === false
+                ? { retentionKeepIndex: false as const }
+                : {}),
+              ...(options.infiniteTimePartitions ? { infiniteTimePartitions: true as const } : {}),
+              ...(options.dateTruncInterval !== undefined
+                ? { dateTruncInterval: options.dateTruncInterval }
+                : {}),
+            } satisfies ParentDefinition,
+          };
+        },
       },
-    },
-    { table },
-  ) as unknown as Parent;
+      { table },
+    ),
+  );
 };
 
 /**

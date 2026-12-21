@@ -30,6 +30,7 @@ import * as Table from "@thomasfosterau/effect-orm/Table";
 import type * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fn from "effect/Function";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
@@ -415,7 +416,7 @@ export const make = <S, T extends AnyTables, I>(config: {
   const { tree, tables } = config;
   // Untyped here: the chain is assembled from the runtime tree, and named by
   // `VersionChain` on the way out.
-  const client = config.client as unknown as Effect.Effect<any, never, I>;
+  const client = config.client as Effect.Effect<any, never, I>;
   const identity = tables.root.identity;
   const rootVersion = tables.root.version;
   const root = {
@@ -832,9 +833,10 @@ export const make = <S, T extends AnyTables, I>(config: {
     };
   };
 
-  return R.fromEntries(
-    tree.leaves.map((leaf) => [leaf, leafChain(leaf)]),
-  ) as unknown as VersionChain<S, T, I>;
+  // SAFETY: one chain per leaf of `tree`, keyed by the leaf, which is the shape `VersionChain` maps.
+  return Fn.cast<object, VersionChain<S, T, I>>(
+    R.fromEntries(tree.leaves.map((leaf) => [leaf, leafChain(leaf)])),
+  );
 };
 
 export type { VersionAction };

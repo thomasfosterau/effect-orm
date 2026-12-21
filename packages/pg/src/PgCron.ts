@@ -116,7 +116,7 @@ export const job = <const Name extends string>(
       }),
     },
     { name, schedule, command: sql },
-  ) as unknown as Job<Name>;
+  ) as Job<Name>;
 };
 
 const jobId = (name: string) => `(SELECT jobid FROM cron.job WHERE jobname = ${lit(name)})`;

@@ -153,7 +153,7 @@ export const sparseCodec = (dimensions?: number): Schema.Codec<SparseVector, str
             description: "a sparse vector with this many dimensions",
           },
         ),
-      ) as unknown as Schema.Codec<SparseVector>,
+      ) as Schema.Codec<SparseVector>,
       SchemaTransformation.transformEffect<SparseVector, string>({
         decode: (text) => {
           const m = sparseText.exec(text.trim());

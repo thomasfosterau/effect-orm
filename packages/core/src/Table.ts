@@ -273,7 +273,7 @@ const bindColumn = (
     codec: schema,
     schema: config.notNull ? schema : nullable(schema),
     config,
-  } as unknown as AnyColumn;
+  } as AnyColumn;
 };
 
 const build = (
@@ -1167,5 +1167,5 @@ export const unsafeMakeDerived = (
       cte: options.cte,
       reads: options.reads,
     },
-  } as unknown as AnyTable;
+  } as AnyTable;
 };

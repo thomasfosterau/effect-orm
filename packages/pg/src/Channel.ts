@@ -44,7 +44,7 @@ export const json = <S extends Schema.Top>(
   name: string,
   schema: S & Schema.Codec<S["Type"], S["Encoded"]>,
 ): Channel<S["Type"]> =>
-  make(name, Schema.fromJsonString(schema) as unknown as Schema.Codec<S["Type"], string>);
+  make(name, Schema.fromJsonString(schema) as Schema.Codec<S["Type"], string>);
 
 /** `listen` was given a client that cannot hold a listening connection. */
 export class ListenUnsupported extends Schema.TaggedError<ListenUnsupported>(

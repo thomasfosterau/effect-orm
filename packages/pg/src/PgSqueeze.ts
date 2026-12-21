@@ -139,7 +139,7 @@ export const schedule = (
       }),
     },
     { table },
-  ) as unknown as Scheduled;
+  ) as Scheduled;
 };
 
 const schemaSql = (d: ScheduledDefinition) =>

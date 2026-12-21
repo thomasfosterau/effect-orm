@@ -103,7 +103,6 @@ export default defineConfig({
       "effect/avoid-non-null-assertion": "warn",
       "effect/avoid-untagged-errors": "warn",
       "effect/imperative-loops": "warn",
-      "effect/no-chained-type-assertions": "warn",
       "effect/no-conditional-empty-object-spread": "warn",
       "effect/no-unknown-parameters": "warn",
       "effect/no-unsafe-dictionary-type": "warn",

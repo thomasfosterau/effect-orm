@@ -301,8 +301,8 @@ export const through = <From extends FkColumn, To extends FkColumn>(
   Table.Select<Table.Of<Referenced<To>>>,
   "many"
 > => {
-  const f = from as unknown as Table.AnyColumn;
-  const t = to as unknown as Table.AnyColumn;
+  const f = from as Table.AnyColumn;
+  const t = to as Table.AnyColumn;
   const junction = ownerOf(f, `"${f.table}"."${f.name}"`);
   if (ownerOf(t, `"${t.table}"."${t.name}"`) !== junction) {
     throw new Error(

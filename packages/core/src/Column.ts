@@ -460,7 +460,7 @@ export const boolean = () => custom("boolean", Bool);
  */
 const DateTimeUtcFromDateObject = Schema.ObjectKeyword.pipe(
   Schema.decodeTo(Schema.DateTimeUtcFromDate, SchemaTransformation.passthrough({ strict: false })),
-) as unknown as Schema.Codec<DateTime.Utc, Date, never, never>;
+) as Schema.Codec<DateTime.Utc, Date, never, never>;
 
 // Inside JSON (`Json.object`, `Relation.json`) Postgres renders a timestamp
 // as ISO 8601 text, so that decodes too.
@@ -774,7 +774,7 @@ export const fromSchemaWith = (
   let ast = SchemaAST.toEncoded(field.ast);
   let nullable = false;
   if (SchemaAST.isUnion(ast) && ast.types.some((t) => SchemaAST.isNull(t))) {
-    const from = (field as unknown as { readonly from?: { readonly members?: unknown } }).from;
+    const from = (field as { readonly from?: { readonly members?: unknown } }).from;
     const members = (from?.members ?? undefined) as ReadonlyArray<AnyCodec> | undefined;
     const rest = members?.filter((m) => SchemaAST.toEncoded(m.ast)._tag !== "Null");
     if (members === undefined || rest === undefined || rest.length !== 1)

@@ -99,7 +99,7 @@ export const make = <
   name: Name,
   options: Options<B, Ext>,
 ): VirtualTable<Name, Table.BindColumns<Name, B>, Ext["name"]> => {
-  const table = Table.make(name, options.columns) as unknown as Record<string | symbol, unknown>;
+  const table = Table.make(name, options.columns);
   const names = R.values(columnNames(options.columns));
   const definition = SchemaObject.make({
     kind: "virtual_table",
