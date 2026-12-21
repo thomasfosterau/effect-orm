@@ -276,10 +276,8 @@ export const transactionOptions = (h: Harness) => {
       }));
 
     seeded("effects that are not single statements are a defect", (db, s) =>
-      Effect.gen(function* () {
-        // @ts-expect-error .one() is not batchable
-        yield* defect(db.batch([db.select().from(s.users).where(eq(s.users.name, "Ada")).one()]));
-      }),
+      // @ts-expect-error .one() is not batchable
+      defect(db.batch([db.select().from(s.users).where(eq(s.users.name, "Ada")).one()])),
     );
   });
 };

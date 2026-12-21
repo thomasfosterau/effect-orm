@@ -204,7 +204,7 @@ describe("pgvector", () => {
     expect(Schema.encodeSync(codec)({ dimensions: 5, values: { 1: 1, 4: 2.5 } })).toBe(
       "{1:1,4:2.5}/5",
     );
-    expect(Schema.decodeUnknownSync(codec)("{1:1,4:2.5}/5")).toEqual({
+    expect(Schema.decodeSync(codec)("{1:1,4:2.5}/5")).toEqual({
       dimensions: 5,
       values: { 1: 1, 4: 2.5 },
     });

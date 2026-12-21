@@ -136,19 +136,7 @@ export default defineConfig({
       "effect/use-temp-file-scoped": "warn",
       "effect/yield-in-for-loop": "warn",
       "effecttsgo/any-unknown-in-error-context": "warn",
-      "effecttsgo/effect-succeed-with-undefined": "warn",
-      "effecttsgo/flat-map-conditional-to-filter-or-fail": "warn",
-      "effecttsgo/map-some-catch-no-such-element": "warn",
-      "effecttsgo/map-some-to-as-some": "warn",
-      "effecttsgo/option-match-to-from-option": "warn",
-      "effecttsgo/prefer-succeed-some-or-none": "warn",
-      "effecttsgo/prefer-typed-schema-decoder": "warn",
       "effecttsgo/schema-number": "warn",
-      "effecttsgo/schema-sync-in-effect": "warn",
-      "effecttsgo/strict-effect-provide": "warn",
-      "effecttsgo/try-catch-in-effect-gen": "warn",
-      "effecttsgo/unnecessary-effect-gen": "warn",
-      "effecttsgo/unnecessary-fail-yieldable-error": "warn",
       // `@effect/vitest`'s test functions are test blocks too.
       "vitest/no-standalone-expect": [
         "error",
@@ -234,6 +222,12 @@ export default defineConfig({
           "effect/no-runtime-typeof": "off",
           "effect/effect-run-in-body": "off",
         },
+      },
+      // Entry points that provide the layers they run on: the CLI provides the
+      // config's connection to each command, and the examples are programs.
+      {
+        files: ["packages/core/src/Cli.ts", "packages/*/examples/**"],
+        rules: { "effecttsgo/strict-effect-provide": "off" },
       },
       // A Geopoly table's polygon is its `_shape` column, which SQLite names.
       {

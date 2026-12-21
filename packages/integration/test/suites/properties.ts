@@ -241,31 +241,29 @@ export const properties = (h: Harness) => {
 
   describe("properties: identifiers round-trip through the catalog", () => {
     test(h, "CREATE TABLE with a quoted name introspects back as exactly that name", () =>
-      Effect.gen(function* () {
-        yield* check(identifier, (name) =>
-          Effect.gen(function* () {
-            const quoted = d.quote(name);
-            const create = `CREATE TABLE ${quoted} ("v" integer NOT NULL)`;
-            const exit = yield* Effect.exit(
-              Effect.flatMap(SqlClient.SqlClient, (sql) => sql.unsafe(create)),
-            );
-            if (Exit.isFailure(exit)) return true;
-            const tables =
-              d.name === "sqlite"
-                ? yield* rawQuery<{ name: string }>(
-                    `SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${d.literal(name)}`,
-                  )
-                : yield* rawQuery<{ name: string }>(
-                    `SELECT table_name AS name FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = $1`,
-                    [name],
-                  );
-            yield* Effect.ignore(
-              Effect.flatMap(SqlClient.SqlClient, (sql) => sql.unsafe(`DROP TABLE ${quoted}`)),
-            );
-            return tables.length === 1 && tables[0]!.name === name;
-          }),
-        );
-      }),
+      check(identifier, (name) =>
+        Effect.gen(function* () {
+          const quoted = d.quote(name);
+          const create = `CREATE TABLE ${quoted} ("v" integer NOT NULL)`;
+          const exit = yield* Effect.exit(
+            Effect.flatMap(SqlClient.SqlClient, (sql) => sql.unsafe(create)),
+          );
+          if (Exit.isFailure(exit)) return true;
+          const tables =
+            d.name === "sqlite"
+              ? yield* rawQuery<{ name: string }>(
+                  `SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${d.literal(name)}`,
+                )
+              : yield* rawQuery<{ name: string }>(
+                  `SELECT table_name AS name FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = $1`,
+                  [name],
+                );
+          yield* Effect.ignore(
+            Effect.flatMap(SqlClient.SqlClient, (sql) => sql.unsafe(`DROP TABLE ${quoted}`)),
+          );
+          return tables.length === 1 && tables[0]!.name === name;
+        }),
+      ),
     );
   });
 
@@ -308,10 +306,10 @@ export const properties = (h: Harness) => {
 
   describe("properties: snapshots", () => {
     test(h, "decode(encode(s)) = s for SnapshotFromJson", () =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         const snap = Snapshot.fromDatabase(app, d);
-        const encoded = Schema.encodeSync(Snapshot.SnapshotFromJson)(snap);
-        const decoded = Schema.decodeSync(Snapshot.SnapshotFromJson)(encoded);
+        const encoded = yield* Schema.encodeEffect(Snapshot.SnapshotFromJson)(snap);
+        const decoded = yield* Schema.decodeEffect(Snapshot.SnapshotFromJson)(encoded);
         return canonical(decoded) === canonical(snap);
       }),
     );

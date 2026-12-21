@@ -120,7 +120,7 @@ export const make = (options: ApiOptions): Effect.Effect<ApiShape, never, HttpCl
               Option.isSome(body) && body.value.message !== undefined
                 ? body.value.message
                 : `HTTP ${response.status}`;
-            return yield* Effect.fail(fail(response.status, code, message));
+            return yield* fail(response.status, code, message);
           }),
         ),
       );
@@ -273,10 +273,9 @@ export class BranchNotReadyError extends Data.TaggedError("BranchNotReadyError")
 /** Poll a branch until it is ready to serve queries. */
 export const waitForBranch = (database: string, branch: string, options: WaitOptions = {}) =>
   getBranch(database, branch).pipe(
-    Effect.flatMap((info) =>
-      info.ready
-        ? Effect.succeed(info)
-        : Effect.fail(new BranchNotReadyError({ database, branch })),
+    Effect.filterOrFail(
+      (info) => info.ready,
+      () => new BranchNotReadyError({ database, branch }),
     ),
     Effect.retry({
       while: (e) => P.isTagged(e, "BranchNotReadyError"),

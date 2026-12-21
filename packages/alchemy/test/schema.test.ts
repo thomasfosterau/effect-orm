@@ -302,10 +302,8 @@ const writeDrizzleKitFolder = (out: string) =>
       Effect.gen(function* () {
         yield* fs.makeDirectory(`${out}/${dir}`, { recursive: true });
         yield* fs.writeFileString(`${out}/${dir}/migration.sql`, sql);
-        yield* fs.writeFileString(
-          `${out}/${dir}/snapshot.json`,
-          Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))(snapshot),
-        );
+        const json = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(snapshot);
+        yield* fs.writeFileString(`${out}/${dir}/snapshot.json`, json);
       });
     yield* write(
       "20260101000000_init",

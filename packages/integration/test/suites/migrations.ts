@@ -12,7 +12,6 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Fiber from "effect/Fiber";
-import * as Schema from "effect/Schema";
 import * as EffectMigrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect } from "vite-plus/test";
@@ -606,7 +605,7 @@ export const migrations = (h: Harness) => {
         });
         yield* m.apply(Database.make("lib", { seq }));
         const rows = yield* rawQuery<{ n: unknown }>(`SELECT n FROM ten`);
-        expect(Schema.decodeUnknownSync(Schema.Finite)(Number(Arr.getUnsafe(rows, 0).n))).toBe(10);
+        expect(Number(Arr.getUnsafe(rows, 0).n)).toBe(10);
       }));
 
     test("an effect/sql Migrator loader as a version step, recorded in its table", () =>

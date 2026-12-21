@@ -519,10 +519,10 @@ export const repository = (h: Harness) => {
         };
         const json = yield* Schema.encodeEffect(Table.jsonSchema(members))(row);
         expect(json).toEqual({ ...row, leftAt: "2026-12-01T00:00:00.000Z" });
-        expect(yield* Schema.decodeUnknownEffect(Account.json)(json)).toEqual(row);
+        expect(yield* Schema.decodeEffect(Account.json)(json)).toEqual(row);
         // jsonCreate: what an HTTP API takes to create one.
         expect(
-          yield* Schema.decodeUnknownEffect(Account.jsonCreate)({ name: "Bob", email: "b@x" }),
+          yield* Schema.decodeEffect(Account.jsonCreate)({ name: "Bob", email: "b@x" }),
         ).toEqual({ name: "Bob", email: "b@x" });
       }));
   });

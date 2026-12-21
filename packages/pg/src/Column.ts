@@ -399,11 +399,10 @@ const BigDecimalFromNumeric: Schema.Codec<BigDecimal.BigDecimal, string | number
       Schema.BigDecimal,
       SchemaTransformation.transformEffect({
         decode: (str) =>
-          Option.match(BigDecimal.fromString(str), {
-            onNone: () =>
-              Effect.fail(new SchemaIssue.InvalidValue({ message: "Expected a numeric" }, str)),
-            onSome: Effect.succeed,
-          }),
+          Effect.fromOption(
+            BigDecimal.fromString(str),
+            () => new SchemaIssue.InvalidValue({ message: "Expected a numeric" }, str),
+          ),
         encode: (value) => Effect.succeed(BigDecimal.format(value)),
       }),
     ),
@@ -480,11 +479,10 @@ const BytesFromBytea: Schema.Codec<Uint8Array, Uint8Array | string> = Schema.Uni
     SchemaTransformation.transformEffect({
       decode: (value) =>
         P.isString(value)
-          ? Option.match(hexBytes(value), {
-              onNone: () =>
-                Effect.fail(new SchemaIssue.InvalidValue({ message: "Expected bytea hex" }, value)),
-              onSome: Effect.succeed,
-            })
+          ? Effect.fromOption(
+              hexBytes(value),
+              () => new SchemaIssue.InvalidValue({ message: "Expected bytea hex" }, value),
+            )
           : // A plain Uint8Array over the same memory, not a Buffer.
             Effect.succeed(new Uint8Array(value.buffer, value.byteOffset, value.byteLength)),
       encode: (value) => Effect.succeed(value),

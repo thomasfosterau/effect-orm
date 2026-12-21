@@ -466,12 +466,8 @@ const transaction = <A, E, R>(
           "Transaction options apply only to the outermost transaction, and this one is nested",
         ),
       );
-    let begin: string | undefined;
-    try {
-      begin = conn.dialect.beginTransaction(options);
-    } catch (error) {
-      return yield* Effect.die(error);
-    }
+    // An option the dialect can't express throws: a defect in the caller.
+    const begin = yield* Effect.sync(() => conn.dialect.beginTransaction(options));
     // Inside, transactions on other clients start with their own BEGIN.
     const tx = conn.primary.withTransaction(
       Effect.provideService(effect, SqlClient.BeginTransaction, undefined),

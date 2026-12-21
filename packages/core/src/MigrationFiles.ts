@@ -198,7 +198,7 @@ const parentOf = (
   latest: StoredSnapshot | undefined,
 ): Effect.Effect<string | undefined, InvalidSnapshotError> =>
   latest === undefined
-    ? Effect.succeed(undefined)
+    ? Effect.undefined
     : latest.writer === "drizzle-kit"
       ? Effect.succeed(`drizzle-kit:${String((latest.json as { id: unknown }).id)}`)
       : Effect.flatMap(decodeStored(latest), (snapshot) => sha256(snapshotJson(snapshot)));

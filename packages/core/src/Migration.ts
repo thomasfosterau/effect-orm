@@ -470,7 +470,7 @@ export const make = (options: MigratorOptions): Migrator => {
         [database],
       ).withoutTransform;
       if (Arr.isReadonlyArrayEmpty(rows)) return Snapshot.empty;
-      return yield* Schema.decodeUnknownEffect(Snapshot.SnapshotFromJson)(
+      return yield* Schema.decodeEffect(Snapshot.SnapshotFromJson)(
         Arr.getUnsafe(rows, 0).snapshot,
       ).pipe(Effect.mapError((cause) => new StateError({ database, cause })));
     });

@@ -438,7 +438,7 @@ const loadOne = (
       (row) => {
         const key = keyOf(row);
         return key === undefined
-          ? Effect.succeed(Option.none())
+          ? Effect.succeedNone
           : lookup
               .executeOption(key as never)
               .pipe(
