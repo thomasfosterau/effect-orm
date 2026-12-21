@@ -300,11 +300,11 @@ export const schemaProps = (options: SchemaOptions) => {
   return {
     ...declared,
     dialect,
-    ...(options.out !== undefined ? { out: options.out } : {}),
-    ...(options.allowDestructive !== undefined
-      ? { allowDestructive: options.allowDestructive }
-      : {}),
-    ...(options.baseline !== undefined ? { baseline: options.baseline } : {}),
+    ...definedKeys({
+      out: options.out,
+      allowDestructive: options.allowDestructive,
+      baseline: options.baseline,
+    }),
   };
 };
 

@@ -162,8 +162,7 @@ export const create = (
     const branch = ref.branch ?? "main";
     const ttl = ttlSeconds(options.ttl);
     const role = yield* Api.createRole(ref.database, branch, {
-      ...(options.name !== undefined ? { name: options.name } : {}),
-      ...(ttl !== undefined ? { ttl } : {}),
+      ...definedKeys({ name: options.name, ttl }),
       inheritedRoles: options.inherit ?? [],
     });
     const credentials = fromRole(role);

@@ -126,12 +126,17 @@ export const make = <
             .join(", "),
           stype: options.state.config.sqlType,
           sfunc: fnName(options.step),
-          ...(options.final ? { finalfunc: fnName(options.final) } : {}),
-          ...(options.initial !== undefined ? { initcond: options.initial } : {}),
-          ...(options.combine ? { combinefunc: fnName(options.combine) } : {}),
-          ...(options.parallel && options.parallel !== "unsafe"
-            ? { parallel: options.parallel.toUpperCase() as "SAFE" | "RESTRICTED" }
-            : {}),
+          ...definedKeys({
+            finalfunc: options.final ? fnName(options.final) : undefined,
+            initcond: options.initial,
+            combinefunc: options.combine ? fnName(options.combine) : undefined,
+          }),
+          ...definedKeys({
+            parallel:
+              options.parallel && options.parallel !== "unsafe"
+                ? (options.parallel.toUpperCase() as "SAFE" | "RESTRICTED")
+                : undefined,
+          }),
         } satisfies AggregateDefinition,
       }),
     } satisfies SchemaObject.Definition,

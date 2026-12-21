@@ -13,7 +13,16 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { it } from "@effect/vitest";
 import { assert, describe, expect } from "vite-plus/test";
-import { Client, Constraint, Database, Dialect, eq, Table } from "@thomasfosterau/effect-orm";
+import {
+  Client,
+  Constraint,
+  Database,
+  Dialect,
+  eq,
+  Migration,
+  Snapshot,
+  Table,
+} from "@thomasfosterau/effect-orm";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
 import {
   Column,
@@ -273,6 +282,19 @@ describe("PARTITION BY", () => {
   );
 });
 
+const partmanSnapshot = (interval: string, retention: string) =>
+  Snapshot.fromDatabase(
+    Database.make(
+      "app",
+      PgPartman.extension,
+      events,
+      PgPartman.parent(events, events.at, interval, { retention }),
+    ),
+    Dialect.postgres,
+  );
+const rendered = (from: Snapshot.Snapshot, to: Snapshot.Snapshot) =>
+  Migration.render(Migrator.renderer, from, to, Snapshot.diff(from, to)).statements;
+
 describe("pg_partman", () => {
   it.effect("creates the parent and its settings", () =>
     run(
@@ -301,6 +323,18 @@ describe("pg_partman", () => {
 
   it("needs a partitioned table", () => {
     expect(() => PgPartman.parent(docs, docs.id, 1000)).toThrow(/partitioned first/);
+  });
+
+  it("updates a parent's settings in place, and refuses a new interval", () => {
+    const daily = partmanSnapshot("1 day", "90 days");
+    expect(rendered(daily, partmanSnapshot("1 day", "30 days"))).toEqual([
+      expect.stringMatching(
+        /^UPDATE "partman"\.part_config SET .*retention = '30 days'.* WHERE parent_table = /,
+      ),
+    ]);
+    expect(() => rendered(daily, partmanSnapshot("1 week", "90 days"))).toThrow(
+      /needs a hand-written migration/,
+    );
   });
 });
 

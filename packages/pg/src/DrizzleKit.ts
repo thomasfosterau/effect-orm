@@ -9,6 +9,7 @@
  * `reconstruct` does, and {@link compare} checks a declaration against it.
  */
 import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
+import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as Equal from "effect/Equal";
 import * as HashSet from "effect/HashSet";
 import { Dialect, type Snapshot } from "@thomasfosterau/effect-orm";
@@ -246,7 +247,7 @@ export const reconstruct = (files: ReadonlyArray<SnapshotFile>): State => {
   return {
     id: head.id,
     rows: state.list(),
-    ...(Arr.isReadonlyArrayNonEmpty(custom) ? { custom } : {}),
+    ...definedKeys({ custom: Arr.isReadonlyArrayNonEmpty(custom) ? custom : undefined }),
   };
 };
 

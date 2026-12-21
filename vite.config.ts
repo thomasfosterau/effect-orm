@@ -102,7 +102,6 @@ export default defineConfig({
       "effect/avoid-native-object-helpers": "warn",
       "effect/avoid-untagged-errors": "warn",
       "effect/imperative-loops": "warn",
-      "effect/no-conditional-empty-object-spread": "warn",
       "effect/no-unknown-parameters": "warn",
       "effect/no-unsafe-dictionary-type": "warn",
       "effect/prefer-option-over-null": "warn",

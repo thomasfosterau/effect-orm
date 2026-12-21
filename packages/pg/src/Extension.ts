@@ -22,6 +22,7 @@
  * extension's function), use `Table.requires(table, extension)`.
  */
 import type { AnyCodec, ColumnBuilder } from "@thomasfosterau/effect-orm/Column";
+import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import { custom } from "./Column.ts";
 import type * as Dialect from "@thomasfosterau/effect-orm/Dialect";
 import { Requirement } from "@thomasfosterau/effect-orm";
@@ -83,8 +84,7 @@ export const make = <const Name extends string, Requires extends Extension<strin
           snapshot: (ctx) => ({
             dependsOn: requires.map(ctx.keyOf),
             definition: {
-              ...(options.schema !== undefined ? { schema: options.schema } : {}),
-              ...(options.version !== undefined ? { version: options.version } : {}),
+              ...definedKeys({ schema: options.schema, version: options.version }),
             } satisfies ExtensionDefinition,
           }),
         },
@@ -98,7 +98,9 @@ export const make = <const Name extends string, Requires extends Extension<strin
           ) =>
             custom(sqlType, schema, {
               dependsOn: [extension],
-              ...(typeOptions?.readAs !== undefined ? { readAs: typeOptions.readAs } : {}),
+              ...definedKeys({
+                readAs: typeOptions?.readAs,
+              }),
             }) as ColumnBuilder<Dialect.With<Requirement.With<S, Name>, "postgres">>,
           with: (next: Omit<ExtensionOptions, "requires">) =>
             make(name, { ...options, ...next, requires }),

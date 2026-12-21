@@ -15,6 +15,7 @@
  * when they all are. `catalog` lists what PlanetScale offers.
  */
 import * as Option from "effect/Option";
+import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -57,8 +58,10 @@ const native = (
 ): CatalogEntry => ({
   source: "native",
   clusterEnable: options.clusterEnable ?? false,
-  ...(options.clusterOnly ? { clusterOnly: true } : {}),
-  ...(options.superuser ? { superuser: true } : {}),
+  ...definedKeys({
+    clusterOnly: options.clusterOnly ? (true as const) : undefined,
+    superuser: options.superuser ? (true as const) : undefined,
+  }),
   version,
   module: options.module ?? "Extensions",
 });
@@ -70,8 +73,10 @@ const community = (
 ): CatalogEntry => ({
   source: "community",
   clusterEnable: options.clusterEnable ?? false,
-  ...(options.clusterOnly ? { clusterOnly: true } : {}),
-  ...(options.superuser ? { superuser: true } : {}),
+  ...definedKeys({
+    clusterOnly: options.clusterOnly ? (true as const) : undefined,
+    superuser: options.superuser ? (true as const) : undefined,
+  }),
   version,
   module,
 });
@@ -310,7 +315,7 @@ export const enable = (ref: BranchRef, names: ReadonlyArray<string>, options: En
         body: {
           // The list replaces the cluster's: keep what is enabled.
           extensions: Arr.sort(new Set([...enabled, ...names]), Order.String),
-          ...(options.parameters !== undefined ? { parameters: options.parameters } : {}),
+          ...definedKeys({ parameters: options.parameters }),
         },
       }),
     );

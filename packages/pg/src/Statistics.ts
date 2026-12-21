@@ -16,7 +16,7 @@ import { Dialect, SchemaObject, Table } from "@thomasfosterau/effect-orm";
 import { Migration, type Snapshot } from "@thomasfosterau/effect-orm";
 import { Compiler } from "@thomasfosterau/effect-orm/Dialect";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
-import { defined } from "@thomasfosterau/effect-orm/internal/defined";
+import { defined, definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 
@@ -65,15 +65,16 @@ export const make = <T extends Table.AnyTable>(
           dependsOn: [ctx.keyOf(table)],
           definition: {
             table: m.sqlName,
-            ...(m.namespace !== undefined ? { tableNamespace: m.namespace } : {}),
+            ...definedKeys({ tableNamespace: m.namespace }),
             on: on.map((e) => {
               const sql = c.node(e.node, false);
               return e.node._tag === "Column" ? sql : `(${sql})`;
             }),
-            ...(options.kinds !== undefined
-              ? { kinds: Arr.sort(options.kinds, Order.String) }
-              : {}),
-            ...(options.target !== undefined ? { target: options.target } : {}),
+            ...definedKeys({
+              kinds:
+                options.kinds !== undefined ? Arr.sort(options.kinds, Order.String) : undefined,
+            }),
+            ...definedKeys({ target: options.target }),
           } satisfies StatisticsDefinition,
         };
       },

@@ -17,6 +17,7 @@
  * (`check`) and writes hand-written migrations (`custom`).
  */
 import { jsonText, parseJson, prettyJsonText } from "./internal/json.ts";
+import { definedKeys } from "./internal/defined.ts";
 import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
@@ -203,7 +204,11 @@ const fileJson = (snapshot: Snapshot.Snapshot, parent: string | undefined): stri
     version: number;
     objects: unknown;
   };
-  return prettyJsonText({ version, ...(parent === undefined ? {} : { parent }), objects });
+  return prettyJsonText({
+    version,
+    ...definedKeys({ parent: parent === undefined ? undefined : parent }),
+    objects,
+  });
 };
 
 /** The `parent` a migration written after `latest` records. */

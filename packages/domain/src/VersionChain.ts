@@ -23,6 +23,7 @@
  * fact table only when it holds a value, so `Option.none()` there writes no row.
  */
 import type * as Client from "@thomasfosterau/effect-orm/Client";
+import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import type { WriteError } from "@thomasfosterau/effect-orm/Connection";
 import * as DatabaseError from "@thomasfosterau/effect-orm/DatabaseError";
 import { and, asc, desc, eq, max, scalar, type NonNull } from "@thomasfosterau/effect-orm/Expr";
@@ -671,7 +672,7 @@ export const make = <S, T extends AnyTables, I>(config: {
           .insert(identity)
           .values({
             ...input.identity,
-            ...(input.id === undefined ? {} : { id: input.id }),
+            ...definedKeys({ id: input.id === undefined ? undefined : input.id }),
             type: leaf,
           })
           .returning({ id: identityId })) as ReadonlyArray<{ readonly id: string }>;
@@ -813,7 +814,7 @@ export const make = <S, T extends AnyTables, I>(config: {
           id,
           version: input.version,
           actor: Option.fromUndefinedOr(input.actor),
-          ...(input.at === undefined ? {} : { at: input.at }),
+          ...definedKeys({ at: input.at === undefined ? undefined : input.at }),
         })
         .returning({ seq: columnOf(log, "seq") })) as ReadonlyArray<{ readonly seq: bigint }>;
       return { id, seq: Arr.getUnsafe(rows, 0).seq };

@@ -567,7 +567,9 @@ export const executeBatch = (
     yield* Effect.annotateCurrentSpan({
       "db.operation.name": "BATCH",
       "db.operation.batch.size": steps.length,
-      ...(conn.database === undefined ? {} : { "effect_orm.database": conn.database }),
+      ...definedKeys({
+        "effect_orm.database": conn.database === undefined ? undefined : conn.database,
+      }),
     });
     const fragments = yield* Effect.forEach(steps, (step) => toFragment(step.compiled), {
       concurrency: 1,

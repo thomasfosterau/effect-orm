@@ -234,12 +234,14 @@ export const createBranch = (database: string, options: CreateBranchOptions) =>
     const json = yield* api.request("POST", p, {
       body: {
         name: options.name,
-        ...(options.parentBranch !== undefined ? { parent_branch: options.parentBranch } : {}),
-        ...(options.region !== undefined ? { region: options.region } : {}),
-        ...(options.clusterSize !== undefined ? { cluster_size: options.clusterSize } : {}),
-        ...(options.backupId !== undefined ? { backup_id: options.backupId } : {}),
-        ...(options.seedData !== undefined ? { seed_data: options.seedData } : {}),
-        ...(options.majorVersion !== undefined ? { major_version: options.majorVersion } : {}),
+        ...definedKeys({
+          parent_branch: options.parentBranch,
+          region: options.region,
+          cluster_size: options.clusterSize,
+          backup_id: options.backupId,
+          seed_data: options.seedData,
+          major_version: options.majorVersion,
+        }),
       },
     });
     return yield* decode(BranchInfo, `POST ${p}`)(json);
@@ -311,8 +313,7 @@ export const createRole = (database: string, branch: string, options: CreateRole
     const p = path("databases", database, "branches", branch, "roles");
     const json = yield* api.request("POST", p, {
       body: {
-        ...(options.name !== undefined ? { name: options.name } : {}),
-        ...(options.ttl !== undefined ? { ttl: options.ttl } : {}),
+        ...definedKeys({ name: options.name, ttl: options.ttl }),
         inherited_roles: options.inheritedRoles ?? [],
       },
     });

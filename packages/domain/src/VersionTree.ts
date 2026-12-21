@@ -46,6 +46,7 @@
  * its path (the `(id, type)` keys cascade); `VersionChain` has no `refine`
  * operation yet. Not yet here: a level with several parents.
  */
+import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 import * as Arr from "effect/Array";
@@ -540,9 +541,13 @@ export function tables<
           name: `${level.name}_id_type_fk`,
           columns: [t.id, t.type],
           foreignColumns: [parentId, parentType] as any,
-          ...([...level.ancestors, level.name].some((name) => hooks[name]?.refinable === true)
-            ? { onUpdate: "cascade" as const }
-            : {}),
+          ...definedKeys({
+            onUpdate: [...level.ancestors, level.name].some(
+              (name) => hooks[name]?.refinable === true,
+            )
+              ? ("cascade" as const)
+              : undefined,
+          }),
         }),
         Constraint.check(`${level.name}_type_valid`, inList(t.type, level.subtreeLeaves)),
         ...(hook.stableConstraints?.(t) ?? []),

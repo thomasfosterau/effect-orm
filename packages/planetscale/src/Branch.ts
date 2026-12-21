@@ -16,6 +16,7 @@
  * migrator, against any branch, production included.
  */
 import * as Effect from "effect/Effect";
+import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
@@ -99,12 +100,11 @@ export const preview = <D extends Database.AnyDatabase>(
         Effect.gen(function* () {
           const connection = Effect.succeed(yield* admin ?? Credentials.admin(ref));
           const migration = yield* migrate(ref, declared, {
-            ...(allowDestructive !== undefined ? { allowDestructive } : {}),
+            ...definedKeys({ allowDestructive }),
             admin: connection,
           });
           const creds = yield* Credentials.create(ref, {
-            ...(roles !== undefined ? { roles } : {}),
-            ...(inherit !== undefined ? { inherit } : {}),
+            ...definedKeys({ roles, inherit }),
             admin: connection,
           });
           return { plan: migration, credentials: creds };

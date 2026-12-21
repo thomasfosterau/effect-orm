@@ -16,6 +16,7 @@
  * disables it in place.
  */
 import * as Equal from "effect/Equal";
+import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import { Dialect, SchemaObject } from "@thomasfosterau/effect-orm";
 import { Migration } from "@thomasfosterau/effect-orm";
 import type { PgFunction } from "./Function.ts";
@@ -64,9 +65,12 @@ export const make = (name: string, options: Options): EventTrigger =>
             options.execute.namespace,
             options.execute.name,
           ),
-          ...(options.tags !== undefined && Arr.isReadonlyArrayNonEmpty(options.tags)
-            ? { tags: [...options.tags] }
-            : {}),
+          ...definedKeys({
+            tags:
+              options.tags !== undefined && Arr.isReadonlyArrayNonEmpty(options.tags)
+                ? [...options.tags]
+                : undefined,
+          }),
           enabled: options.enabled !== false,
         } satisfies EventTriggerDefinition,
       }),

@@ -30,6 +30,7 @@
  * cluster first.
  */
 import * as Equal from "effect/Equal";
+import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -107,28 +108,28 @@ export const hypertable = <T extends Table.AnyTable>(
       {
         kind: "hypertable",
         name: m.sqlName,
-        ...(m.namespace !== undefined ? { namespace: m.namespace } : {}),
+        ...definedKeys({ namespace: m.namespace }),
         snapshot: (ctx) => ({
           dependsOn: [ctx.keyOf(table), ctx.keyOf(extension)],
           definition: {
             table: m.sqlName,
-            ...(m.namespace !== undefined ? { namespace: m.namespace } : {}),
+            ...definedKeys({ namespace: m.namespace }),
             timeColumn: columnName(time, "the time column"),
-            ...(options.chunkInterval !== undefined
-              ? { chunkInterval: options.chunkInterval }
-              : {}),
-            ...(options.hash !== undefined
-              ? {
-                  hash: {
-                    column: columnName(options.hash.column, "the hash column"),
-                    partitions: options.hash.partitions,
-                  },
-                }
-              : {}),
-            ...(options.createDefaultIndexes === false
-              ? { createDefaultIndexes: false as const }
-              : {}),
-            ...(options.migrateData ? { migrateData: true as const } : {}),
+            ...definedKeys({ chunkInterval: options.chunkInterval }),
+            ...definedKeys({
+              hash:
+                options.hash !== undefined
+                  ? {
+                      column: columnName(options.hash.column, "the hash column"),
+                      partitions: options.hash.partitions,
+                    }
+                  : undefined,
+            }),
+            ...definedKeys({
+              createDefaultIndexes:
+                options.createDefaultIndexes === false ? (false as const) : undefined,
+            }),
+            ...definedKeys({ migrateData: options.migrateData ? (true as const) : undefined }),
           } satisfies HypertableDefinition,
         }),
       },

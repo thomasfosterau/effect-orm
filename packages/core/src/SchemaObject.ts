@@ -70,9 +70,9 @@ export const snapshot = (object: SchemaObject, ctx: SnapshotContext): ObjectSnap
   return {
     kind: d.kind,
     name: d.name,
-    ...(d.namespace !== undefined ? { namespace: d.namespace } : {}),
+    ...definedKeys({ namespace: d.namespace }),
     ...d.snapshot(ctx),
-    ...(d.comment !== undefined ? { comment: d.comment } : {}),
+    ...definedKeys({ comment: d.comment }),
   };
 };
 

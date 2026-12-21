@@ -8,6 +8,7 @@
  * current declaration and render the changes for their dialect.
  */
 import * as Equal from "effect/Equal";
+import { definedKeys } from "./internal/defined.ts";
 import * as HashSet from "effect/HashSet";
 import * as Schema from "effect/Schema";
 import * as Constraint from "./Constraint.ts";
@@ -145,33 +146,36 @@ const columnSnapshot = (col: Table.AnyColumn, dialect: Dialect): ColumnSnapshot 
     notNull: cfg.notNull,
     primaryKey: cfg.primaryKey,
     autoIncrement: cfg.autoIncrement,
-    ...(cfg.identity
-      ? { identity: { always: cfg.identity.always === true, ...sequenceOptions(cfg.identity) } }
-      : {}),
-    ...(cfg.collation !== undefined ? { collation: cfg.collation } : {}),
-    ...(cfg.comment !== undefined ? { comment: cfg.comment } : {}),
+    ...definedKeys({
+      identity: cfg.identity
+        ? { always: cfg.identity.always === true, ...sequenceOptions(cfg.identity) }
+        : undefined,
+    }),
+    ...definedKeys({ collation: cfg.collation, comment: cfg.comment }),
     unique: cfg.unique,
-    ...(cfg.defaultValue
-      ? {
-          default: {
+    ...definedKeys({
+      default: cfg.defaultValue
+        ? {
             value: jsonSafe(
               Schema.encodeUnknownSync(encoderFor(col.schema, cfg.defaultValue.value))(
                 cfg.defaultValue.value,
               ),
             ),
-          },
-        }
-      : {}),
-    ...(cfg.defaultSql !== undefined ? { defaultSql: cfg.defaultSql } : {}),
-    ...(ref ? { references: referenceSnapshot(ref, cfg.referenceOptions) } : {}),
-    ...(cfg.generated
-      ? {
-          generated: {
+          }
+        : undefined,
+    }),
+    ...definedKeys({
+      defaultSql: cfg.defaultSql,
+      references: ref ? referenceSnapshot(ref, cfg.referenceOptions) : undefined,
+    }),
+    ...definedKeys({
+      generated: cfg.generated
+        ? {
             expression: generatedSql(cfg.generated, dialect),
             mode: cfg.generated.mode,
-          },
-        }
-      : {}),
+          }
+        : undefined,
+    }),
   };
 };
 
@@ -180,11 +184,13 @@ const referenceSnapshot = (
   options: Table.AnyColumn["config"]["referenceOptions"],
 ): NonNullable<ColumnSnapshot["references"]> => ({
   table: ref.table,
-  ...(ref.namespace !== undefined ? { namespace: ref.namespace } : {}),
+  ...definedKeys({ namespace: ref.namespace }),
   column: ref.name,
-  ...(options?.name !== undefined ? { name: options.name } : {}),
-  ...(options?.onDelete ? { onDelete: options.onDelete } : {}),
-  ...(options?.onUpdate ? { onUpdate: options.onUpdate } : {}),
+  ...definedKeys({
+    name: options?.name,
+    onDelete: options?.onDelete ? options.onDelete : undefined,
+    onUpdate: options?.onUpdate ? options.onUpdate : undefined,
+  }),
 });
 
 /** The table's primary key columns: a table-level constraint's, or those marked on columns. */
@@ -271,16 +277,21 @@ export const fromDatabase = (database: Database.AnyDatabase, dialect: Dialect): 
       return {
         kind: "table",
         name: m.sqlName,
-        ...(m.namespace !== undefined ? { namespace: m.namespace } : {}),
+        ...definedKeys({ namespace: m.namespace }),
         dependsOn: [...deps],
         definition: {
           columns: cols.map((c) => columnSnapshot(c, dialect)),
-          ...(Arr.isReadonlyArrayNonEmpty(constraints) ? { constraints } : {}),
-          ...(m.options !== undefined && Arr.isReadonlyArrayNonEmpty(R.keys(m.options))
-            ? { options: m.options }
-            : {}),
+          ...definedKeys({
+            constraints: Arr.isReadonlyArrayNonEmpty(constraints) ? constraints : undefined,
+          }),
+          ...definedKeys({
+            options:
+              m.options !== undefined && Arr.isReadonlyArrayNonEmpty(R.keys(m.options))
+                ? m.options
+                : undefined,
+          }),
         } satisfies TableDefinition,
-        ...(m.comment !== undefined ? { comment: m.comment } : {}),
+        ...definedKeys({ comment: m.comment }),
       };
     }
     return SchemaObject.snapshot(o as SchemaObject.SchemaObject, ctx);

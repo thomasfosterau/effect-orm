@@ -29,7 +29,7 @@ import { BigIntFromInt, type Expr, orBigInt, SqlInt } from "./Expr.ts";
 import { Float, FloatOrText } from "./internal/float.ts";
 import type { JsonCodec, JsonInfo } from "./Json.ts";
 import type * as Requirement from "./Requirement.ts";
-import { defined } from "./internal/defined.ts";
+import { defined, definedKeys } from "./internal/defined.ts";
 import * as Arr from "effect/Array";
 
 /** A codec with no service requirements. */
@@ -210,7 +210,9 @@ export class ColumnBuilder<
   ): ColumnBuilder<S, NotNull, HasDefault, PrimaryKey, Generated, Ref> {
     return this.with({
       collation: collationSql(collation),
-      ...(P.isString(collation) ? {} : { dependsOn: [...this.config.dependsOn, collation] }),
+      ...definedKeys({
+        dependsOn: P.isString(collation) ? undefined : [...this.config.dependsOn, collation],
+      }),
     });
   }
 
@@ -248,9 +250,11 @@ export class ColumnBuilder<
     ];
     return this.with({
       defaultSql: sql,
-      ...(Arr.isReadonlyArrayNonEmpty(deps)
-        ? { dependsOn: [...this.config.dependsOn, ...deps] }
-        : {}),
+      ...definedKeys({
+        dependsOn: Arr.isReadonlyArrayNonEmpty(deps)
+          ? [...this.config.dependsOn, ...deps]
+          : undefined,
+      }),
     });
   }
 
@@ -785,10 +789,13 @@ export const fromSchemaWith = (
     ast = SchemaAST.toEncoded(inner.ast);
     nullable = true;
   }
-  const annotated = {
-    ...annotation<ColumnAnnotation>(inner.ast, "sqlColumn"),
-    ...(inner === field ? {} : annotation<ColumnAnnotation>(field.ast, "sqlColumn")),
-  };
+  const annotated: ColumnAnnotation =
+    inner === field
+      ? { ...annotation<ColumnAnnotation>(inner.ast, "sqlColumn") }
+      : {
+          ...annotation<ColumnAnnotation>(inner.ast, "sqlColumn"),
+          ...annotation<ColumnAnnotation>(field.ast, "sqlColumn"),
+        };
   const inferred = rule?.(inner, ast) ?? portable(inner, ast);
   const column = inferred === undefined ? undefined : withAnnotation(inferred, annotated);
   if (column === undefined)

@@ -292,11 +292,13 @@ const build = (
     [TableTypeId]: {
       name,
       sqlName,
-      ...(namespace !== undefined ? { namespace } : {}),
+      ...definedKeys({ namespace }),
       columns,
-      ...(constraintsOf
-        ? { constraints: (): ReadonlyArray<AnyConstraint> => (built ??= constraintsOf(table)) }
-        : {}),
+      ...definedKeys({
+        constraints: constraintsOf
+          ? (): ReadonlyArray<AnyConstraint> => (built ??= constraintsOf(table))
+          : undefined,
+      }),
     },
   };
   for (const c of R.values(columns)) tables.set(c, table);

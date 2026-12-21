@@ -34,6 +34,7 @@
  * need no sequence privileges; `serial` columns' sequences are not covered.
  */
 import { Dialect, Migration, SchemaObject, type Snapshot, Table } from "@thomasfosterau/effect-orm";
+import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import type { PgSchema } from "./PgSchema.ts";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
@@ -128,7 +129,7 @@ export const grant = (role: Role, privileges: ReadonlyArray<Privilege>, on: Gran
                     const m = Table.meta(t);
                     return {
                       name: m.sqlName,
-                      ...(m.namespace !== undefined ? { namespace: m.namespace } : {}),
+                      ...definedKeys({ namespace: m.namespace }),
                     };
                   }),
                 }

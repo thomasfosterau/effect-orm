@@ -38,6 +38,7 @@
  * `Client.Service` (see below).
  */
 import type * as DialectTypes from "./Dialect.ts";
+import { definedKeys } from "./internal/defined.ts";
 import * as Context from "effect/Context";
 import * as HashSet from "effect/HashSet";
 import * as Data from "effect/Data";
@@ -741,7 +742,7 @@ export const Service =
                 connect(database, {
                   primary: sqlOf(options.primary),
                   replicas: (options.replicas ?? []).map(sqlOf),
-                  ...(options.dialect ? { dialect: options.dialect } : {}),
+                  ...definedKeys({ dialect: options.dialect ? options.dialect : undefined }),
                 }),
               );
             },

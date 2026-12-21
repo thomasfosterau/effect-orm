@@ -24,6 +24,7 @@
  * effect in a transaction with them set.
  */
 import * as Arr from "effect/Array";
+import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -390,17 +391,13 @@ export const hnsw = <const N extends string, T extends Table.AnyTable>(
 ): VectorIndex<N> =>
   Index.make(name, table, [Index.key(column).op(opsFor(column, options.distance))], {
     using: "hnsw",
-    ...(options.m !== undefined || options.efConstruction !== undefined
-      ? {
-          with: {
-            ...(options.m !== undefined ? { m: options.m } : {}),
-            ...(options.efConstruction !== undefined
-              ? { ef_construction: options.efConstruction }
-              : {}),
-          },
-        }
-      : {}),
-    ...(options.where !== undefined ? { where: options.where as never } : {}),
+    ...definedKeys({
+      with:
+        options.m !== undefined || options.efConstruction !== undefined
+          ? definedKeys({ m: options.m, ef_construction: options.efConstruction })
+          : undefined,
+      where: options.where !== undefined ? (options.where as never) : undefined,
+    }),
     requires: [extension],
   });
 
@@ -414,7 +411,7 @@ export const ivfflat = <const N extends string, T extends Table.AnyTable>(
   Index.make(name, table, [Index.key(column).op(opsFor(column, options.distance))], {
     using: "ivfflat",
     with: { lists: options.lists },
-    ...(options.where !== undefined ? { where: options.where as never } : {}),
+    ...definedKeys({ where: options.where !== undefined ? (options.where as never) : undefined }),
     requires: [extension],
   });
 

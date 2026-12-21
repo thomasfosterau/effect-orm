@@ -28,6 +28,7 @@
  * drops and recreates it.
  */
 import { Dialect, SchemaObject, Table } from "@thomasfosterau/effect-orm";
+import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import { Migration } from "@thomasfosterau/effect-orm";
 import { Compiler } from "@thomasfosterau/effect-orm/Dialect";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
@@ -134,12 +135,11 @@ export const make = <T extends Table.AnyTable>(
           definition: {
             policy: name,
             table: m.sqlName,
-            ...(m.namespace !== undefined ? { tableNamespace: m.namespace } : {}),
+            ...definedKeys({ tableNamespace: m.namespace }),
             as: options.as === "restrictive" ? "RESTRICTIVE" : "PERMISSIVE",
             for: command.toUpperCase() as PolicyDefinition["for"],
             to: (options.to ?? ["public"]).map(roleSql),
-            ...(using !== undefined ? { using } : {}),
-            ...(withCheck !== undefined ? { withCheck } : {}),
+            ...definedKeys({ using, withCheck }),
           } satisfies PolicyDefinition,
         };
       },
