@@ -16,6 +16,7 @@
  * @internal
  */
 import * as Inspectable from "effect/Inspectable";
+import { DeclarationError } from "./DeclarationError.ts";
 import * as HashSet from "effect/HashSet";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -300,7 +301,7 @@ export class DecodeError extends Schema.TaggedError<DecodeError>("effect-orm/Dec
 }
 
 const causeMessage = (cause: unknown): string =>
-  cause instanceof Error
+  P.isError(cause)
     ? cause.message
     : // An object without a usable toString (e.g. a null-prototype one) throws.
       Result.getOrElse(
@@ -562,7 +563,9 @@ export const executeBatch = (
     if (Arr.isReadonlyArrayEmpty(steps)) return [];
     if (steps.some((step) => step.conn.primary !== conn.primary))
       return yield* Effect.die(
-        new Error("db.batch: every query must run on the database the batch runs on"),
+        new DeclarationError({
+          message: "db.batch: every query must run on the database the batch runs on",
+        }),
       );
     yield* Effect.annotateCurrentSpan({
       "db.operation.name": "BATCH",

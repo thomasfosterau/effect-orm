@@ -1,4 +1,5 @@
 import type * as Effect from "effect/Effect";
+import { DeclarationError } from "../../DeclarationError.ts";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
@@ -83,13 +84,15 @@ export interface CompoundState {
 export const planOrdered = (s: SelectState, keys: ReadonlyArray<string>): Plan => {
   const selection = s.selection;
   if (!selection || !isFlatSelection(selection)) {
-    throw new Error("A set operation needs flat selections: select({ a: t.a, ... })");
+    throw new DeclarationError({
+      message: "A set operation needs flat selections: select({ a: t.a, ... })",
+    });
   }
   const own = R.keys(selection);
   if (own.length !== keys.length || own.some((k) => !keys.includes(k))) {
-    throw new Error(
-      `A set operation's queries must select the same fields: ${keys.join(", ")} / ${own.join(", ")}`,
-    );
+    throw new DeclarationError({
+      message: `A set operation's queries must select the same fields: ${keys.join(", ")} / ${own.join(", ")}`,
+    });
   }
   const ordered: Selection = R.fromEntries(
     Arr.sort(
@@ -427,7 +430,8 @@ export const setFunction =
     AnyMarker,
     BothBound<OperandBound<Q>, Rest[number]>
   > => {
-    if (Arr.isReadonlyArrayEmpty(rest)) throw new Error(`${op} needs at least two queries`);
+    if (Arr.isReadonlyArrayEmpty(rest))
+      throw new DeclarationError({ message: `${op} needs at least two queries` });
     let acc: any = first;
     for (const q of rest) acc = acc[op](q);
     return acc;

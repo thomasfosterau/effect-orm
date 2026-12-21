@@ -25,6 +25,7 @@
  * closed when the stream or scope ends.
  */
 import * as Effect from "effect/Effect";
+import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -124,7 +125,9 @@ export const stream = <Q extends Batchable<ReadonlyArray<unknown>>>(
 ): Stream.Stream<Row<Q>, SqlError | EncodeError | DecodeError, SqlClient.SqlClient> => {
   const batchSize = options.batchSize ?? 1000;
   if (!Number.isInteger(batchSize) || batchSize < 1) {
-    throw new Error(`Cursor.stream({ batchSize }) must be a positive integer, got ${batchSize}`);
+    throw new DeclarationError({
+      message: `Cursor.stream({ batchSize }) must be a positive integer, got ${batchSize}`,
+    });
   }
   return Stream.unwrap(
     Effect.map(open(query), (cursor) =>

@@ -23,6 +23,7 @@
  * table, so declaring `PgHintPlan.extension` is optional.
  */
 import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
+import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import * as Effect from "effect/Effect";
 import * as Statement from "effect/sql/Statement";
 import { Table } from "@thomasfosterau/effect-orm";
@@ -54,7 +55,9 @@ export type IndexRef = { readonly name: string } | string;
  */
 const checked = (text: string): string => {
   if (text.includes("*/") || text.includes("/*")) {
-    throw new Error(`PgHintPlan: a hint can't contain "/*" or "*/": ${jsonText(text)}`);
+    throw new DeclarationError({
+      message: `PgHintPlan: a hint can't contain "/*" or "*/": ${jsonText(text)}`,
+    });
   }
   return text;
 };
@@ -99,7 +102,8 @@ export const noBitmapScan = scan("NoBitmapScan", false);
 const join =
   (name: string) =>
   (...tables: ReadonlyArray<TableRef>): Hint => {
-    if (tables.length < 2) throw new Error(`${name}: name at least two tables`);
+    if (tables.length < 2)
+      throw new DeclarationError({ message: `${name}: name at least two tables` });
     return hint(`${name}(${tables.map(tableName).join(" ")})`);
   };
 
@@ -179,7 +183,9 @@ const settingValue = /^[A-Za-z0-9_.-]+$/;
 export const set = (name: string, value: string | number | boolean): Hint => {
   const v = P.isBoolean(value) ? (value ? "on" : "off") : String(value);
   if (!settingValue.test(v)) {
-    throw new Error(`PgHintPlan.set: ${jsonText(v)} is not a plain setting value`);
+    throw new DeclarationError({
+      message: `PgHintPlan.set: ${jsonText(v)} is not a plain setting value`,
+    });
   }
   return hint(`Set(${ident(name)} ${v})`);
 };

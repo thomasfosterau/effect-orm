@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import { DeclarationError } from "../../DeclarationError.ts";
 import * as R from "effect/Record";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
@@ -53,7 +54,9 @@ export const streamSelect = (
   }
   const pageSize = options.pageSize ?? 1000;
   if (!Number.isInteger(pageSize) || pageSize < 1)
-    throw new Error(`stream({ pageSize }) must be a positive integer, got ${pageSize}`);
+    throw new DeclarationError({
+      message: `stream({ pageSize }) must be a positive integer, got ${pageSize}`,
+    });
   const keys = keysetKeys(s);
   if (keys === undefined) {
     // No total order to seek by: read the whole result, then stream it.

@@ -7,6 +7,7 @@
  * dialect's `placeholder` is only used for `toSQL()` previews.
  */
 import { jsonText } from "./internal/json.ts";
+import { DeclarationError } from "./DeclarationError.ts";
 import * as Schema from "effect/Schema";
 import type * as Statement from "effect/sql/Statement";
 import type { FragmentNode, Node, ParamNode } from "./Expr.ts";
@@ -99,7 +100,9 @@ const checkValues = (options: TransactionOptions): void => {
  */
 const noNul = (text: string): string => {
   if (text.includes("\u0000")) {
-    throw new Error(`SQL text can't contain a NUL character: ${jsonText(text)}`);
+    throw new DeclarationError({
+      message: `SQL text can't contain a NUL character: ${jsonText(text)}`,
+    });
   }
   return text;
 };
@@ -134,7 +137,7 @@ const literalWith =
 
 /** SQLite reads an overflowing REAL literal as ±Inf, and has no NaN (it stores NULL). */
 const sqliteNonFinite = (n: number): string => {
-  if (Number.isNaN(n)) throw new Error("SQLite has no NaN literal");
+  if (Number.isNaN(n)) throw new DeclarationError({ message: "SQLite has no NaN literal" });
   return n > 0 ? "9e999" : "-9e999";
 };
 
@@ -256,7 +259,8 @@ export const splitSlots = <A>(
     if (m.index > last) out.push(onText(compiled.text.slice(last, m.index)));
     const i = Number(m[1]);
     const slot = compiled.slots[i];
-    if (slot === undefined) throw new Error(`Compiled SQL refers to a missing slot ${i}`);
+    if (slot === undefined)
+      throw new DeclarationError({ message: `Compiled SQL refers to a missing slot ${i}` });
     out.push(onSlot(slot, i));
     last = m.index + m[0].length;
   }
@@ -276,7 +280,9 @@ const renderFragment = (
       switch (segment._tag) {
         case "Literal":
           if (segment.params?.length && strict)
-            throw new Error("An Effect fragment with literal parameters cannot be inlined");
+            throw new DeclarationError({
+              message: "An Effect fragment with literal parameters cannot be inlined",
+            });
           // A literal's own placeholders are already in its text.
           for (const p of segment.params ?? []) bind(p);
           return segment.value;
@@ -290,7 +296,9 @@ const renderFragment = (
           // Helpers and custom types are compiled by the driver; a preview
           // shows where they go.
           if (strict)
-            throw new Error(`An Effect fragment with a ${segment._tag} cannot be inlined`);
+            throw new DeclarationError({
+              message: `An Effect fragment with a ${segment._tag} cannot be inlined`,
+            });
           return `/* ${segment._tag} */`;
       }
     })
@@ -350,7 +358,10 @@ export class Compiler {
         return node.render(this);
       case "Variant": {
         const v = node.variants[this.dialect.name];
-        if (!v) throw new Error(`This expression is not supported on ${this.dialect.name}`);
+        if (!v)
+          throw new DeclarationError({
+            message: `This expression is not supported on ${this.dialect.name}`,
+          });
         return this.node(v, qualify);
       }
     }

@@ -25,6 +25,7 @@
  * documentation does; the functions here call it there.
  */
 import * as Effect from "effect/Effect";
+import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
@@ -103,12 +104,14 @@ export const parent = <T extends Table.AnyTable>(
   const m = Table.meta(table);
   const partition = partitioning(table);
   if (partition?.method !== "RANGE" && partition?.method !== "LIST") {
-    throw new Error(
-      `PgPartman.parent(${m.sqlName}): declare the table partitioned first (Table.partitionBy(table, "range", [...]))`,
-    );
+    throw new DeclarationError({
+      message: `PgPartman.parent(${m.sqlName}): declare the table partitioned first (Table.partitionBy(table, "range", [...]))`,
+    });
   }
   if (control.node._tag !== "Column") {
-    throw new Error(`PgPartman.parent(${m.sqlName}): the control must be a column`);
+    throw new DeclarationError({
+      message: `PgPartman.parent(${m.sqlName}): the control must be a column`,
+    });
   }
   const controlName = control.node.name;
   return Requirement.needing<"pg_partman">()(

@@ -23,6 +23,7 @@
  * ordinary tables (stored as BLOBs), with the distance functions.
  */
 import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
+import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as Result from "effect/Result";
@@ -64,7 +65,9 @@ import { Float } from "@thomasfosterau/effect-orm/internal/float";
 /** vec0 doesn't parse quoted names, so column names must be plain identifiers. */
 const quote = (name: string): string => {
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
-    throw new Error(`vec0: column name ${jsonText(name)} must be a plain identifier`);
+    throw new DeclarationError({
+      message: `vec0: column name ${jsonText(name)} must be a plain identifier`,
+    });
   }
   return name;
 };
@@ -160,7 +163,9 @@ const scalarType = (c: AnyColumnBuilder, key: string): string => {
   if (t === "INTEGER") return "integer";
   if (t === "REAL") return "float";
   if (t === "TEXT") return "text";
-  throw new Error(`vec0: column ${key} must be INTEGER, REAL or TEXT, or a vector`);
+  throw new DeclarationError({
+    message: `vec0: column ${key} must be INTEGER, REAL or TEXT, or a vector`,
+  });
 };
 
 type Columns<B> = (true extends {
@@ -221,7 +226,8 @@ const tableOf =
 
 /** The table a column belongs to, by name (an alias's name for an aliased column). */
 const tableName = (column: AnyExpr): string => {
-  if (column.node._tag !== "Column") throw new Error("sqlite-vec: expected a vector column");
+  if (column.node._tag !== "Column")
+    throw new DeclarationError({ message: "sqlite-vec: expected a vector column" });
   return column.node.table;
 };
 
@@ -384,9 +390,9 @@ export const loadablePath = (): string => {
     ),
   );
   if (isSqliteVec(pkg)) return pkg.getLoadablePath();
-  throw new Error(
-    `SqliteVec.extension: install the "sqlite-vec" package, or give the library's path with SqliteVec.extension.with(path)`,
-  );
+  throw new DeclarationError({
+    message: `SqliteVec.extension: install the "sqlite-vec" package, or give the library's path with SqliteVec.extension.with(path)`,
+  });
 };
 
 /**

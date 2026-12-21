@@ -127,7 +127,7 @@ const asUserError = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       ? e
       : new CliError.UserError({
           cause: e,
-          userMessage: e instanceof Error ? e.message : String(e),
+          userMessage: Predicate.isError(e) ? e.message : String(e),
         }),
   );
 

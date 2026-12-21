@@ -3,6 +3,7 @@
  * build) and the rendering helpers every statement shares.
  */
 import type * as Effect from "effect/Effect";
+import { DeclarationError } from "../../DeclarationError.ts";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
 import { type DecodeError, decodeRows } from "../../Connection.ts";
@@ -213,5 +214,5 @@ export const preview = (compiled: Compiled): SqlPreview => ({
 
 export const postgresOnly = (c: Compiler, what: string) => {
   if (c.dialect.name !== "postgres")
-    throw new Error(`${what} are not supported on ${c.dialect.name}`);
+    throw new DeclarationError({ message: `${what} are not supported on ${c.dialect.name}` });
 };

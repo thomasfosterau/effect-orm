@@ -1,4 +1,5 @@
 import * as Arr from "effect/Array";
+import { DeclarationError } from "../../DeclarationError.ts";
 import { definedKeys } from "../defined.ts";
 import * as R from "effect/Record";
 import * as Cause from "effect/Cause";
@@ -479,7 +480,7 @@ export class SelectQuery<
     Bound
   > {
     if (options.noWait && options.skipLocked)
-      throw new Error("A row lock takes noWait or skipLocked, not both");
+      throw new DeclarationError({ message: "A row lock takes noWait or skipLocked, not both" });
     const of: ReadonlyArray<Table.AnyTable> =
       options.of === undefined ? [] : Array.isArray(options.of) ? options.of : [options.of];
     return this.with({

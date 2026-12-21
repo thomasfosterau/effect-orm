@@ -30,6 +30,7 @@
  * string scalar is never confused with JSON text.
  */
 import { jsonText as toJsonText } from "./internal/json.ts";
+import { DeclarationError } from "./DeclarationError.ts";
 import * as P from "effect/Predicate";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -337,7 +338,10 @@ const schemaOf = (ast: AST.AST): AnyCodec => Schema.make(ast);
 /** The JSON facts of a JSON column or `JsonExpr`. */
 export const info = (e: AnyExpr): JsonInfo => {
   const i = (e as any).json ?? (e as any).config?.json;
-  if (!i) throw new Error("Not a JSON expression: declare the column with a JSON column type");
+  if (!i)
+    throw new DeclarationError({
+      message: "Not a JSON expression: declare the column with a JSON column type",
+    });
   return i;
 };
 
@@ -383,7 +387,9 @@ const sqlitePath = (path: ReadonlyArray<Key>, append = false): Node => {
         _tag: "Subquery",
         sources: [],
         render: () => {
-          throw new Error(`SQLite JSON paths cannot address the key ${toJsonText(k)}`);
+          throw new DeclarationError({
+            message: `SQLite JSON paths cannot address the key ${toJsonText(k)}`,
+          });
         },
       };
   }
@@ -559,9 +565,9 @@ export const value = <J extends JsonInput, const P extends ScalarPath<ExprType<J
   const at = locate(i, path);
   const scalar = scalarOf(at.ast);
   if (!scalar)
-    throw new Error(
-      `Json.value: ${toJsonText(path)} is not a string, number or boolean; use Json.get`,
-    );
+    throw new DeclarationError({
+      message: `Json.value: ${toJsonText(path)} is not a string, number or boolean; use Json.get`,
+    });
   const text = pgSteps(json.node, path, "->>");
   const pg =
     scalar === "number"

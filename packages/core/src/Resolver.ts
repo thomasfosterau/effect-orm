@@ -24,6 +24,7 @@
  * resolver batches only its own lookups.
  */
 import * as Arr from "effect/Array";
+import { DeclarationError } from "./DeclarationError.ts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -152,9 +153,9 @@ const noSchemaError = <A, E, R>(effect: Effect.Effect<A, E | Schema.SchemaError,
 const columnOf = (table: Table.AnyTable, column: Table.AnyColumn): Table.AnyColumn => {
   const own = Table.meta(table).columns[column.key];
   if (own === undefined || own.name !== column.name || column.table !== Table.meta(table).name) {
-    throw new Error(
-      `Column "${column.table}"."${column.name}" is not a column of "${Table.meta(table).name}"`,
-    );
+    throw new DeclarationError({
+      message: `Column "${column.table}"."${column.name}" is not a column of "${Table.meta(table).name}"`,
+    });
   }
   return own;
 };
@@ -241,9 +242,9 @@ export const findById = <Dbs extends Database.AnyDatabase, T extends Table.AnyTa
 ): FindBy<PrimaryKey<T>, Table.Select<T>> => {
   const pk = Table.primaryKey(table);
   if (pk === undefined) {
-    throw new Error(
-      `Resolver.findById needs exactly one primary key column on "${Table.meta(table).name}"`,
-    );
+    throw new DeclarationError({
+      message: `Resolver.findById needs exactly one primary key column on "${Table.meta(table).name}"`,
+    });
   }
   return findBy(db as Queryable<any>, table as any, pk as any, options) as any;
 };

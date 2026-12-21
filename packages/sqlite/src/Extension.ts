@@ -25,6 +25,7 @@
  *     const vec = SqliteVec.extension.with({ path: "/opt/sqlite/vec0" })
  */
 import * as Effect from "effect/Effect";
+import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import type { SqlError } from "effect/sql/SqlError";
 import { Requirement } from "@thomasfosterau/effect-orm";
 import { Database, SchemaObject } from "@thomasfosterau/effect-orm";
@@ -172,9 +173,9 @@ export const loadInto = (
         if (library === undefined) return Effect.void;
         if (library.entryPoint !== undefined) {
           return Effect.die(
-            new Error(
-              `Extension "${e.name}" has entry point ${library.entryPoint}, which @effect/sql-sqlite-node can't pass to sqlite3_load_extension`,
-            ),
+            new DeclarationError({
+              message: `Extension "${e.name}" has entry point ${library.entryPoint}, which @effect/sql-sqlite-node can't pass to sqlite3_load_extension`,
+            }),
           );
         }
         let done = loaded.get(client);

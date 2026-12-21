@@ -20,6 +20,7 @@
  * recreates it when either is recreated.
  */
 import { Dialect, type Expr, SchemaObject, Table } from "@thomasfosterau/effect-orm";
+import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import * as Function from "./Function.ts";
 import { defined, definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as P from "effect/Predicate";
@@ -125,18 +126,18 @@ const checkCompatible = (
     .trigger;
   if (!info) return;
   if (Table.qualifiedName(info.table) !== Table.qualifiedName(table))
-    throw new Error(
-      `Trigger ${name}: function ${fn.name} was written for table ${Table.qualifiedName(info.table)}`,
-    );
+    throw new DeclarationError({
+      message: `Trigger ${name}: function ${fn.name} was written for table ${Table.qualifiedName(info.table)}`,
+    });
   const missing = events.filter((e) => !(info.events as ReadonlyArray<string>).includes(e));
   if (missing.length)
-    throw new Error(
-      `Trigger ${name}: function ${fn.name} was not written for ${missing.join(", ")}`,
-    );
+    throw new DeclarationError({
+      message: `Trigger ${name}: function ${fn.name} was not written for ${missing.join(", ")}`,
+    });
   if (info.forEach !== forEach)
-    throw new Error(
-      `Trigger ${name}: function ${fn.name} was written for FOR EACH ${info.forEach}`,
-    );
+    throw new DeclarationError({
+      message: `Trigger ${name}: function ${fn.name} was written for FOR EACH ${info.forEach}`,
+    });
 };
 
 /**

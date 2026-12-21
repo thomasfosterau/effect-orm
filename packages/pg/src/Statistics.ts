@@ -12,6 +12,7 @@
  * anything else.
  */
 import * as Equal from "effect/Equal";
+import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import { Dialect, SchemaObject, Table } from "@thomasfosterau/effect-orm";
 import { Migration, type Snapshot } from "@thomasfosterau/effect-orm";
 import { Compiler } from "@thomasfosterau/effect-orm/Dialect";
@@ -51,7 +52,8 @@ export const make = <T extends Table.AnyTable>(
   on: ReadonlyArray<Expr<unknown, Table.Scope<T>>>,
   options: Options = {},
 ): Statistics<T> => {
-  if (Arr.isReadonlyArrayEmpty(on)) throw new Error(`Statistics ${name}: no keys`);
+  if (Arr.isReadonlyArrayEmpty(on))
+    throw new DeclarationError({ message: `Statistics ${name}: no keys` });
   const m = Table.meta(table);
   return SchemaObject.make(
     defined<SchemaObject.Definition>({

@@ -1,4 +1,5 @@
 import type { Connection } from "../../Connection.ts";
+import { DeclarationError } from "../../DeclarationError.ts";
 import type * as DialectTypes from "../../Dialect.ts";
 import { count, type Expr, make as makeExpr, scalar, SqlNumber } from "../../Expr.ts";
 import type * as Table from "../../Table.ts";
@@ -10,9 +11,10 @@ import { UpdateBuilder } from "./update.ts";
 
 export const unboundConnection: Connection = new Proxy({} as Connection, {
   get: () => {
-    throw new Error(
-      "This query belongs to a definition (a view, function or trigger) and cannot be run: pass a dialect to toSQL()",
-    );
+    throw new DeclarationError({
+      message:
+        "This query belongs to a definition (a view, function or trigger) and cannot be run: pass a dialect to toSQL()",
+    });
   },
 });
 export const unboundRoute = () => unboundConnection;

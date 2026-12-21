@@ -1,9 +1,8 @@
 {
   "effect(avoid-native-object-helpers)": 100,
-  "effect(avoid-untagged-errors)": 131,
   "effect(imperative-loops)": 187,
   "effect(no-unknown-parameters)": 109,
   "effect(no-unsafe-dictionary-type)": 98,
-  "effect(prefer-option-over-null)": 335,
+  "effect(prefer-option-over-null)": 334,
   "effect(require-safety-comment-for-type-assertion)": 487
 }

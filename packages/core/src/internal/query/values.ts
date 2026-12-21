@@ -1,4 +1,5 @@
 import * as Option from "effect/Option";
+import { DeclarationError } from "../../DeclarationError.ts";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
@@ -70,10 +71,12 @@ export const values = <const A extends string, const C extends Record<string, Va
 ): Derived<A, ValuesRow<C>, never, DialectTypes.DialectsOf<C[keyof C]["schema"]>> => {
   const entries: ReadonlyArray<readonly [string, ValuesColumn<any>]> = R.toEntries(columns);
   const keys = entries.map(([k]) => k);
-  if (Arr.isReadonlyArrayEmpty(keys)) throw new Error(`Query.values("${alias}") needs a column`);
+  if (Arr.isReadonlyArrayEmpty(keys))
+    throw new DeclarationError({ message: `Query.values("${alias}") needs a column` });
   const codec = (col: ValuesColumn<any>): AnyCodec =>
     col.config.notNull ? col.schema : nullableCodec(col.schema);
-  if (Arr.isReadonlyArrayEmpty(rows)) throw new Error(`Query.values("${alias}") needs a row`);
+  if (Arr.isReadonlyArrayEmpty(rows))
+    throw new DeclarationError({ message: `Query.values("${alias}") needs a row` });
   const list = (cast: boolean): Node => {
     const parts: Array<Node | string> = ["VALUES "];
     rows.forEach((row, r) => {
@@ -219,15 +222,22 @@ export const recursive = <
   const fields = { ...start.plan.fieldSchemas };
   const columns = (keys: ReadonlyArray<string>) => {
     if (Arr.isReadonlyArrayEmpty(keys))
-      throw new Error(`Query.recursive("${name}"): SEARCH and CYCLE need columns`);
+      throw new DeclarationError({
+        message: `Query.recursive("${name}"): SEARCH and CYCLE need columns`,
+      });
     return keys.flatMap((k, i) => {
       if (!(k in start.plan.fieldSchemas))
-        throw new Error(`Query.recursive("${name}"): ${k} is not one of its fields`);
+        throw new DeclarationError({
+          message: `Query.recursive("${name}"): ${k} is not one of its fields`,
+        });
       return i === 0 ? [identifier(k)] : [", ", identifier(k)];
     });
   };
   const fresh = (k: string) => {
-    if (k in fields) throw new Error(`Query.recursive("${name}"): ${k} is already a field`);
+    if (k in fields)
+      throw new DeclarationError({
+        message: `Query.recursive("${name}"): ${k} is already a field`,
+      });
     return identifier(k);
   };
   const parts: Array<Node | string> = [];

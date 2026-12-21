@@ -621,7 +621,7 @@ export class ApplyFolderError extends Data.TaggedError("ApplyFolderError")<{
   readonly cause: unknown;
 }> {
   override get message() {
-    return `Migration ${this.migration} failed: ${this.cause instanceof Error ? this.cause.message : String(this.cause)}`;
+    return `Migration ${this.migration} failed: ${P.isError(this.cause) ? this.cause.message : String(this.cause)}`;
   }
 }
 

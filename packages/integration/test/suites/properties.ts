@@ -16,7 +16,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { describe } from "vite-plus/test";
 import { Client, Database, Json, Snapshot, Table, eq } from "@thomasfosterau/effect-orm";
-import { type Harness, rawQuery, setup, test } from "../harness.ts";
+import { ExpectationError, type Harness, rawQuery, setup, test } from "../harness.ts";
 
 const runs = 100;
 
@@ -27,7 +27,9 @@ const check = <A, E, R>(
 ) =>
   Effect.flatMap(Arbitrary.checkEffect(arbitrary, property, { runs, seed: 1 }), (result) => {
     const failure = Arbitrary.formatCheckFailure(result);
-    return failure === undefined ? Effect.void : Effect.die(new Error(failure));
+    return failure === undefined
+      ? Effect.void
+      : Effect.die(new ExpectationError({ message: failure }));
   });
 
 /** One of `values`. */

@@ -9,6 +9,7 @@
  *       .groupBy(Postgres.dateTrunc("day", events.at))
  */
 import type * as DateTime from "effect/DateTime";
+import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import * as HashSet from "effect/HashSet";
 import type * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -288,7 +289,8 @@ const units: HashSet.HashSet<string> = HashSet.fromIterable<TimeField>([
 
 /** A unit or field, checked against the known ones: it is written into the SQL. */
 const checkedUnit = (unit: string): string => {
-  if (!HashSet.has(units, unit)) throw new Error(`Unknown time unit: ${unit}`);
+  if (!HashSet.has(units, unit))
+    throw new DeclarationError({ message: `Unknown time unit: ${unit}` });
   return unit;
 };
 
@@ -435,7 +437,8 @@ const withinGroup = (e: Expr<unknown, string>, options: WithinGroup | undefined)
   raw(" WITHIN GROUP (ORDER BY ", e.node, options?.direction === "desc" ? " DESC)" : ")");
 
 const fraction = (f: number): string => {
-  if (!(f >= 0 && f <= 1)) throw new Error(`A percentile is a fraction from 0 to 1, not ${f}`);
+  if (!(f >= 0 && f <= 1))
+    throw new DeclarationError({ message: `A percentile is a fraction from 0 to 1, not ${f}` });
   return String(f);
 };
 
@@ -643,7 +646,8 @@ export const unnest = <
   options?: { readonly ordinality?: O },
 ): NoInfer<Derived<A, UnnestRow<C, O>, never, "postgres">> => {
   const keys = R.keys(columns);
-  if (Arr.isReadonlyArrayEmpty(keys)) throw new Error(`unnest("${alias}") needs a column`);
+  if (Arr.isReadonlyArrayEmpty(keys))
+    throw new DeclarationError({ message: `unnest("${alias}") needs a column` });
   const codec = (col: UnnestColumn<any>): AnyCodec =>
     col.config.notNull ? col.schema : nullable(col.schema);
   const casts = R.toEntries(columns).map(([k, col]) => {
@@ -722,12 +726,20 @@ export const rowsFrom = <
   const fields: Record<string, AnyCodec> = {};
   for (const source of sources) {
     const srf = srfCalls.get(source);
-    if (!srf) throw new Error(`rowsFrom("${alias}") takes generateSeries and unnest sources`);
+    if (!srf)
+      throw new DeclarationError({
+        message: `rowsFrom("${alias}") takes generateSeries and unnest sources`,
+      });
     if (srf.ordinality)
-      throw new Error(`rowsFrom("${alias}"): give ordinality to rowsFrom, not to its sources`);
+      throw new DeclarationError({
+        message: `rowsFrom("${alias}"): give ordinality to rowsFrom, not to its sources`,
+      });
     calls.push(...srf.calls);
     for (const [k, codec] of R.toEntries(srf.fields)) {
-      if (k in fields) throw new Error(`rowsFrom("${alias}"): two sources have a column "${k}"`);
+      if (k in fields)
+        throw new DeclarationError({
+          message: `rowsFrom("${alias}"): two sources have a column "${k}"`,
+        });
       fields[k] = nullable(codec);
     }
   }
@@ -1081,7 +1093,10 @@ type ElementOrRange<E> = Arg<E> | RangeArg<E>;
 
 const rangeInfo = (e: Expr<unknown, string>, fn: string): Range.RangeInfo => {
   const info = Range.infoOf(e.schema);
-  if (!info) throw new Error(`Postgres.${fn} needs a range or multirange column or expression`);
+  if (!info)
+    throw new DeclarationError({
+      message: `Postgres.${fn} needs a range or multirange column or expression`,
+    });
   return info;
 };
 

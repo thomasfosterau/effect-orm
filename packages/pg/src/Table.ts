@@ -4,6 +4,7 @@
  * their column types. Everything else is re-exported as it is.
  */
 import * as P from "effect/Predicate";
+import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import * as Option from "effect/Option";
 import type { AnyColumnBuilder } from "@thomasfosterau/effect-orm/Column";
 import { Compiler, postgres } from "@thomasfosterau/effect-orm/Dialect";
@@ -90,7 +91,9 @@ export const partitionBy = <T extends Table.AnyTable>(
   >,
 ): T => {
   if (Arr.isReadonlyArrayEmpty(keys))
-    throw new Error(`Table ${Table.meta(table).sqlName}: no partition keys`);
+    throw new DeclarationError({
+      message: `Table ${Table.meta(table).sqlName}: no partition keys`,
+    });
   const c = new Compiler(postgres, true);
   const partition: PartitionBy = {
     method: method.toUpperCase() as PartitionBy["method"],

@@ -41,6 +41,7 @@
  * also a column means the column.)
  */
 import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
+import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import * as Option from "effect/Option";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import type * as Effect from "effect/Effect";
@@ -149,7 +150,9 @@ const renumber = (text: string): string => {
 const LABEL = /^[a-z_][a-z0-9_]*$/;
 const checkLabel = (label: string | undefined) => {
   if (label !== undefined && !LABEL.test(label))
-    throw new Error(`Invalid PL/pgSQL label ${jsonText(label)}: use [a-z_][a-z0-9_]*`);
+    throw new DeclarationError({
+      message: `Invalid PL/pgSQL label ${jsonText(label)}: use [a-z_][a-z0-9_]*`,
+    });
   return label;
 };
 
@@ -196,7 +199,7 @@ const renderCondition = (dialect: Dialect.Dialect, condition: string): string =>
     .map((c) => {
       if (SQLSTATE.test(c)) return `SQLSTATE ${dialect.literal(c)}`;
       if (CONDITION.test(c)) return c;
-      throw new Error(`Invalid exception condition ${jsonText(c)}`);
+      throw new DeclarationError({ message: `Invalid exception condition ${jsonText(c)}` });
     })
     .join(" OR ");
 
@@ -398,7 +401,8 @@ export const into = <Q extends Query.Embeddable>(
     const e = embed(ctx, query);
     const t = R.filter(targets, Expr.isExpr);
     const missing = e.fields.filter(([k]) => !t[k]).map(([k]) => k);
-    if (missing.length) throw new Error(`Plpgsql.into: no target for ${missing.join(", ")}`);
+    if (missing.length)
+      throw new DeclarationError({ message: `Plpgsql.into: no target for ${missing.join(", ")}` });
     const list = e.fields
       .flatMap(([k]) => {
         const target = t[k];

@@ -24,6 +24,7 @@
  * namespace of their own.
  */
 import * as PgTable from "./Table.ts";
+import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import { SchemaObject, View } from "@thomasfosterau/effect-orm";
 import * as Collation from "./Collation.ts";
 import * as Function from "./Function.ts";
@@ -76,7 +77,9 @@ export interface PgSchema extends SchemaObject.SchemaObject {
 
 export const make = (name: string): PgSchema => {
   if (name === "public") {
-    throw new Error(`"public" is the default schema: declare its objects with Table.make etc.`);
+    throw new DeclarationError({
+      message: `"public" is the default schema: declare its objects with Table.make etc.`,
+    });
   }
   return SchemaObject.make<Omit<PgSchema, SchemaObject.TypeId>>(
     { kind: "schema", name, snapshot: () => ({ dependsOn: [], definition: {} }) },

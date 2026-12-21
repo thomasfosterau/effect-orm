@@ -15,6 +15,7 @@
  * migrate the attached file with its own `Database` and client.
  */
 import * as Effect from "effect/Effect";
+import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { Dialect } from "@thomasfosterau/effect-orm";
@@ -34,7 +35,9 @@ export interface Attached<N extends string> {
 /** An attached database's declaration, by its schema name. */
 export const make = <const N extends string>(name: N): Attached<N> => {
   if (name === "main" || name === "temp") {
-    throw new Error(`"${name}" is SQLite's own schema name: attach under another one`);
+    throw new DeclarationError({
+      message: `"${name}" is SQLite's own schema name: attach under another one`,
+    });
   }
   const quoted = Dialect.sqlite.quote(name);
   return {

@@ -3,6 +3,7 @@ export * as Column from "./Column.ts";
 export * as Constraint from "./Constraint.ts";
 export * as Database from "./Database.ts";
 export * as DatabaseError from "./DatabaseError.ts";
+export { DeclarationError } from "./DeclarationError.ts";
 export * as Dialect from "./Dialect.ts";
 export * as Expr from "./Expr.ts";
 export * as Index from "./TableIndex.ts";
