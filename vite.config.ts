@@ -1,3 +1,5 @@
+import { recommended } from "@effect/tsgo/oxlint-presets";
+import effect from "@enfect/oxlint";
 import { defineConfig } from "vite-plus";
 
 export default defineConfig({
@@ -5,6 +7,9 @@ export default defineConfig({
     "*.{js,ts,json,md,yml,yaml}": "vp check --fix",
   },
   lint: {
+    // The Effect presets: the language service's diagnostics as lint rules,
+    // and @enfect/oxlint's Effect idioms.
+    extends: [recommended, effect.configs.recommended],
     // Listing `plugins` replaces oxlint's default set, so the defaults
     // (eslint, typescript, unicorn, oxc) are named too.
     plugins: ["eslint", "typescript", "unicorn", "oxc", "import", "vitest"],
@@ -60,6 +65,90 @@ export default defineConfig({
       "typescript/no-unnecessary-type-parameters": "error",
       "eslint/no-shadow": "error",
       "unicorn/consistent-function-scoping": "error",
+      // ---- Effect presets: rules that can't apply here ----------------------
+      // `Expr.make`, `Extension.make`, `SchemaObject.make` and the rest are
+      // plain constructors of schema objects and expressions, not services;
+      // the rule matches the `make` name alone.
+      "effect/no-service-constructor-imports": "off",
+      // Fires on every `as`. Casts are held by `no-unsafe-type-assertion` and
+      // `require-safety-comment-for-type-assertion`.
+      "effect/casting-awareness": "off",
+      // Wants `effect/Array` imported as `Array`, `effect/Record` as `Record`,
+      // shadowing the globals of the same names; the house aliases (`Arr`,
+      // `P`, `R`, `Str`, `Eq`, `Bool`) stay.
+      "effect/prefer-namespace-imports": "off",
+      // Exempts only a callee named `Array`, so it flags `Arr.sort`, the form
+      // the house alias requires.
+      "effect/prefer-array-sort": "off",
+      // `typescript/no-explicit-any` holds `any` at error, with its scoped
+      // exceptions for the type-level seams below; this duplicate would
+      // need the same exceptions twice.
+      "effect/avoid-any": "off",
+      // Every class it reports is a `Schema.TaggedError`, whose literal `_tag`
+      // already keeps two errors apart; a brand would add a phantom member to
+      // the published declarations.
+      "effecttsgo/schema-class-missing-brand": "off",
+      // ---- Effect presets: ratcheted ----------------------------------------
+      // These still have findings, held at `warn` and capped by
+      // lint-budget.json so the counts only go down. Move a rule back to
+      // `error` (drop its line) once its count reaches zero.
+      "effect/avoid-direct-json": "warn",
+      "effect/avoid-direct-tag-checks": "warn",
+      "effect/avoid-expect-in-if": "warn",
+      "effect/avoid-native-object-helpers": "warn",
+      "effect/avoid-node-imports": "warn",
+      "effect/avoid-non-null-assertion": "warn",
+      "effect/avoid-object-type": "warn",
+      "effect/avoid-sync-fs": "warn",
+      "effect/avoid-try-catch": "warn",
+      "effect/avoid-untagged-errors": "warn",
+      "effect/effect-promise-vs-trypromise": "warn",
+      "effect/effect-run-in-body": "warn",
+      "effect/imperative-loops": "warn",
+      "effect/no-barrel-imports": "warn",
+      "effect/no-chained-type-assertions": "warn",
+      "effect/no-conditional-empty-object-spread": "warn",
+      "effect/no-known-value-widening": "warn",
+      "effect/no-length-comparison": "warn",
+      "effect/no-object-parameters": "warn",
+      "effect/no-runtime-typeof": "warn",
+      "effect/no-shape-in-symbol-names": "warn",
+      "effect/no-unknown-parameters": "warn",
+      "effect/no-unknown-returns": "warn",
+      "effect/no-unknown-type-aliases": "warn",
+      "effect/no-unsafe-dictionary-type": "warn",
+      "effect/prefer-array-match": "warn",
+      "effect/prefer-effect-fn": "warn",
+      "effect/prefer-effect-is": "warn",
+      "effect/prefer-match-over-switch": "warn",
+      "effect/prefer-option-over-null": "warn",
+      "effect/prefer-redacted-config": "warn",
+      "effect/require-effect-concurrency": "warn",
+      "effect/require-filter-metadata": "warn",
+      "effect/require-is-prefix-for-boolean-schema-field": "warn",
+      "effect/require-safety-comment-for-type-assertion": "warn",
+      "effect/require-schema-type-alias": "warn",
+      "effect/throw-in-effect-gen": "warn",
+      "effect/use-clock-service": "warn",
+      "effect/use-command-executor-service": "warn",
+      "effect/use-filesystem-service": "warn",
+      "effect/use-path-service": "warn",
+      "effect/use-temp-file-scoped": "warn",
+      "effect/yield-in-for-loop": "warn",
+      "effecttsgo/any-unknown-in-error-context": "warn",
+      "effecttsgo/effect-succeed-with-undefined": "warn",
+      "effecttsgo/flat-map-conditional-to-filter-or-fail": "warn",
+      "effecttsgo/map-some-catch-no-such-element": "warn",
+      "effecttsgo/map-some-to-as-some": "warn",
+      "effecttsgo/option-match-to-from-option": "warn",
+      "effecttsgo/prefer-succeed-some-or-none": "warn",
+      "effecttsgo/prefer-typed-schema-decoder": "warn",
+      "effecttsgo/schema-number": "warn",
+      "effecttsgo/schema-sync-in-effect": "warn",
+      "effecttsgo/strict-effect-provide": "warn",
+      "effecttsgo/try-catch-in-effect-gen": "warn",
+      "effecttsgo/unnecessary-effect-gen": "warn",
+      "effecttsgo/unnecessary-fail-yieldable-error": "warn",
       // `@effect/vitest`'s test functions are test blocks too.
       "vitest/no-standalone-expect": [
         "error",
@@ -85,6 +174,77 @@ export default defineConfig({
       typeCheck: true,
     },
     overrides: [
+      // A `ts-expect-error` directive is the assertion a type test makes, and `void x.prop`
+      // under it the expression it checks.
+      {
+        files: ["packages/*/test/**/*.ts"],
+        rules: {
+          "effect/avoid-ts-ignore": "off",
+          "typescript/no-meaningless-void-operator": "off",
+        },
+      },
+      // Each test is an entry point that provides its own layers, the case the
+      // rule itself exempts. `POSTGRES_URL` picks which suites run before any
+      // runtime exists to read `Config` from, and fixtures build fixed dates
+      // and unique names outside any Effect runtime.
+      {
+        files: ["packages/*/test/**/*.ts"],
+        rules: {
+          "effecttsgo/strict-effect-provide": "off",
+          "effect/avoid-process-env": "off",
+          "effect/use-clock-service": "off",
+          "effect/use-random-service": "off",
+        },
+      },
+      // Type tests build queries only to type-check them: each statement drops
+      // its query, and no Effect runs or asserts at run time.
+      {
+        files: [
+          "packages/*/test/**/*types.test.ts",
+          "packages/integration/test/suites/relations.ts",
+          "packages/pg/test/arrays.test.ts",
+          "packages/pg/test/generated.test.ts",
+          "packages/pg/test/indexes.test.ts",
+        ],
+        rules: {
+          "effecttsgo/floating-effect": "off",
+          "vitest/expect-expect": "off",
+          "effect/effect-run-in-body": "off",
+        },
+      },
+      // Plain Node tooling outside any Effect runtime: the config, the release
+      // and coverage scripts and the type-budget runner.
+      {
+        files: ["vite.config.ts", "scripts/**", "packages/integration/bench/**"],
+        rules: {
+          "effect/avoid-node-imports": "off",
+          "effect/avoid-sync-fs": "off",
+          "effect/avoid-process-env": "off",
+          "effect/use-filesystem-service": "off",
+          "effect/use-path-service": "off",
+          "effect/use-console-service": "off",
+          "effect/use-command-executor-service": "off",
+          "effect/avoid-direct-json": "off",
+          "effect/avoid-untagged-errors": "off",
+          "effect/avoid-try-catch": "off",
+          "effect/imperative-loops": "off",
+          "effect/no-length-comparison": "off",
+          "effect/avoid-native-object-helpers": "off",
+          "effect/prefer-array-match": "off",
+          "effect/no-runtime-typeof": "off",
+          "effect/effect-run-in-body": "off",
+        },
+      },
+      // A Geopoly table's polygon is its `_shape` column, which SQLite names.
+      {
+        files: ["packages/sqlite/src/Geopoly.ts", "packages/sqlite/test/extensions.test.ts"],
+        rules: { "effect/no-shape-in-symbol-names": "off" },
+      },
+      // SQL floats hold `NaN` and `±Infinity`: the codec for float columns must accept them.
+      {
+        files: ["packages/core/src/internal/float.ts"],
+        rules: { "effecttsgo/schema-number": "off" },
+      },
       {
         // Type-level variance hole that must stay `any` (erased `AnyTable` /
         // `AnyDatabase` builders, `as any` seams, `Effect<infer A, any, any>`
@@ -1377,12 +1537,12 @@ export default defineConfig({
       },
       {
         // Type tests touch a property with `void x.prop` so that a
-        // `@ts-expect-error` above it has an expression to check.
+        // `ts-expect-error` directive above it has an expression to check.
         files: ["packages/*/test/**/*.ts"],
         rules: {
           "typescript/no-meaningless-void-operator": "off",
           // A leading `_` marks a binding kept only for a compile-time check
-          // (`@ts-expect-error` above it), the convention no-unused-vars honours.
+          // (a `ts-expect-error` directive above it), the convention no-unused-vars honours.
           "eslint/no-underscore-dangle": "off",
         },
       },
@@ -1397,7 +1557,7 @@ export default defineConfig({
         },
       },
       {
-        // These tests assert at compile time (`@ts-expect-error`,
+        // These tests assert at compile time (`ts-expect-error` directives,
         // `expectTypeOf`), so a body may hold no runtime `expect`; `harness.ts`
         // wraps `it` for tests that do.
         files: [
@@ -1440,6 +1600,23 @@ export default defineConfig({
         command: "vp test run --coverage",
         cache: false,
       },
+      // The suites with coverage, for the map fallow reads.
+      "test:coverage": {
+        command: "vp test run --coverage",
+        cache: false,
+      },
+      // The change-set audit the pre-commit hook runs: fails only on findings
+      // the change introduces against origin/trunk.
+      "fallow:audit": {
+        command: "vp exec fallow audit --base origin/trunk --quiet",
+        dependsOn: ["test:coverage"],
+        cache: false,
+      },
+      // The whole tree: dead code, duplication and complexity.
+      fallow: {
+        command: "vp exec fallow --summary",
+        cache: false,
+      },
       // The files that talk to a real server; needs POSTGRES_URL.
       "ci:postgres": {
         command:
@@ -1458,7 +1635,8 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       include: ["packages/*/src/**/*.ts"],
-      reporter: ["text-summary", "html", "lcov", "json-summary"],
+      // `json` writes coverage/coverage-final.json, which `fallow audit` reads.
+      reporter: ["text-summary", "html", "lcov", "json-summary", "json"],
       reportsDirectory: "coverage",
     },
   },
