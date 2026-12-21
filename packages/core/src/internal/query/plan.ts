@@ -55,7 +55,7 @@ export const nestedEnd = {};
 
 export const planNode = (selection: Selection): PlanNode => {
   let node = plans;
-  const step = (key: string, value: object) => {
+  const step = (key: string, value: WeakKey) => {
     let byValue = node.next.get(key);
     if (byValue === undefined) node.next.set(key, (byValue = new WeakMap()));
     let next = byValue.get(value);

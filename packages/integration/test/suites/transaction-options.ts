@@ -140,7 +140,7 @@ export const transactionOptions = (h: Harness) => {
       Effect.gen(function* () {
         // What a library store does when it can't know whether its caller
         // already opened a transaction.
-        const store = Effect.gen(function* () {
+        const store = Effect.fn("store")(function* () {
           const options: Client.TransactionOptions | undefined = (yield* db.inTransaction)
             ? undefined
             : { isolationLevel: "serializable" };
@@ -155,8 +155,8 @@ export const transactionOptions = (h: Harness) => {
           );
         });
         expect(yield* db.inTransaction).toBe(false);
-        expect(yield* store).toBe(true);
-        expect(yield* db.transaction(store)).toBe(true);
+        expect(yield* store()).toBe(true);
+        expect(yield* db.transaction(store())).toBe(true);
         expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 2 });
       }));
 

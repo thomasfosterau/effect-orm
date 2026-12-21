@@ -31,7 +31,7 @@ export interface ObjectSnapshot {
 export interface SnapshotContext {
   readonly dialect: Dialect;
   /** The key of a declared object (a table, view or schema object). */
-  readonly keyOf: (object: object) => string;
+  readonly keyOf: (object: WeakKey) => string;
   /** The key of the table or view with this qualified name (`Table.qualifiedName`). */
   readonly relationKey: (qualifiedName: string) => string;
 }

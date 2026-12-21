@@ -76,13 +76,13 @@ export const reactivity = (h: Harness) => {
             Stream.take(3),
             Stream.runCollect,
           );
-        const writes = Effect.gen(function* () {
+        const writes = Effect.fn("writes")(function* () {
           yield* Queue.take(seen);
           yield* db.insert(s.users).values({ name: "Ada", email: "a@x" });
           yield* Queue.take(seen);
           yield* db.insert(s.users).values({ name: "Bob", email: "b@x" });
         });
-        const [collected] = yield* Effect.all([counts, writes], { concurrency: 2 });
+        const [collected] = yield* Effect.all([counts, writes()], { concurrency: 2 });
         expect(collected).toEqual([0, 1, 2]);
       }));
 

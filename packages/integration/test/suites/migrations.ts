@@ -376,7 +376,7 @@ export const migrations = (h: Harness) => {
       }));
 
     // SQLite stores NaN as NULL.
-    if (h.dialect.name === "postgres") {
+    describe.runIf(h.dialect.name === "postgres")("postgres only", () => {
       test("NaN number defaults", () =>
         Effect.gen(function* () {
           const nans = Table.make("nans", {
@@ -389,7 +389,7 @@ export const migrations = (h: Harness) => {
           const [row] = yield* db.insert(nans).values({}).returning();
           expect(row).toMatchObject({ nan: NaN });
         }));
-    }
+    });
 
     test("adds a foreign key to an existing table", () =>
       Effect.gen(function* () {

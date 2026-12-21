@@ -1,18 +1,25 @@
 import * as Option from "effect/Option";
 import { plain } from "./plain.ts";
 import * as Effect from "effect/Effect";
+import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
-import { mkdtempSync, existsSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import { NodeServices } from "@effect/platform-node";
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { Constraint, Database, Index, Table } from "@thomasfosterau/effect-orm";
 import { Column, Migrator, Pragma } from "../src/index.ts";
 import { layer } from "../src/Client.ts";
 
-const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
-  effect.pipe(Effect.provide(layer({ filename: ":memory:" })));
+const run = <A, E>(
+  effect: Effect.Effect<
+    A,
+    E,
+    SqlClient.SqlClient | FileSystem.FileSystem | Path.Path | Scope.Scope
+  >,
+) =>
+  effect.pipe(Effect.scoped, Effect.provide([layer({ filename: ":memory:" }), NodeServices.layer]));
 
 const authors = Table.make("authors", { id: Column.integer().primaryKey() });
 const posts = Table.make(
@@ -71,11 +78,12 @@ describe("SQLite pragmas", () => {
         yield* Pragma.reindex(posts);
         yield* Pragma.optimize;
         yield* Pragma.vacuum();
-        const dir = mkdtempSync(join(tmpdir(), "pragma-"));
-        const copy = join(dir, "copy.db");
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "pragma-" });
+        const copy = path.join(dir, "copy.db");
         yield* Pragma.vacuum({ into: copy });
-        expect(existsSync(copy)).toBe(true);
-        rmSync(dir, { recursive: true });
+        expect(yield* fs.exists(copy)).toBe(true);
       }),
     ),
   );

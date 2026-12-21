@@ -23,6 +23,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import type * as Reactivity from "effect/reactivity/Reactivity";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -296,15 +297,14 @@ export class DecodeError extends Schema.TaggedError<DecodeError>("effect-orm/Dec
   }
 }
 
-const causeMessage = (cause: unknown): string => {
-  if (cause instanceof Error) return cause.message;
-  try {
-    return String(cause);
-  } catch {
-    // An object without a usable toString (e.g. a null-prototype one).
-    return Inspectable.toStringUnknown(cause);
-  }
-};
+const causeMessage = (cause: unknown): string =>
+  cause instanceof Error
+    ? cause.message
+    : // An object without a usable toString (e.g. a null-prototype one) throws.
+      Result.getOrElse(
+        Result.try(() => String(cause)),
+        () => Inspectable.toStringUnknown(cause),
+      );
 
 export type QueryError = SqlError | EncodeError | DecodeError;
 

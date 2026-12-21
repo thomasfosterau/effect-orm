@@ -169,7 +169,7 @@ type Nullable<C> = C extends { readonly _NotNull: true } ? false : true;
 // Constructors
 // ---------------------------------------------------------------------------
 
-const ownerOf = (column: object, what: string): Table.AnyTable => {
+const ownerOf = (column: WeakKey, what: string): Table.AnyTable => {
   const table = Table.ofColumn(column);
   if (table === undefined) throw new Error(`Relation: ${what} is not a column of a table`);
   return table;
@@ -398,7 +398,7 @@ const unbounded = { concurrency: "unbounded" } as const;
  * once and reused keeps its resolvers; one built inline gets fresh ones.
  */
 const resolvers = new WeakMap<AnyRelation, WeakMap<object, unknown>>();
-const cached = <A>(relation: AnyRelation, db: object, build: () => A): A => {
+const cached = <A>(relation: AnyRelation, db: WeakKey, build: () => A): A => {
   let byDb = resolvers.get(relation);
   if (byDb === undefined) resolvers.set(relation, (byDb = new WeakMap()));
   let found = byDb.get(db) as A | undefined;

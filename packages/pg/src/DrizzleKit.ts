@@ -14,7 +14,11 @@ import type { EnumDefinition } from "./Type.ts";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
+import * as Option from "effect/Option";
 import * as Order from "effect/Order";
+import * as Schema from "effect/Schema";
+
+const JsonText = Schema.fromJsonString(Schema.Unknown);
 
 /** One drizzle-kit entity: a table, column, index, constraint, enum, view... */
 export interface Row {
@@ -396,11 +400,10 @@ export const normalizeDefault = (sql: string): string => {
   if (/^'-?\d+(\.\d+)?'$/.test(s)) return String(Number(s.slice(1, -1)));
   if (/^'[[{]/.test(s) && s.endsWith("'")) {
     // A JSON literal: jsonb respaces it, so compare it parsed.
-    try {
-      return `'${JSON.stringify(JSON.parse(s.slice(1, -1).replace(/''/g, "'"))).replace(/'/g, "''")}'`;
-    } catch {
-      return s;
-    }
+    return Option.match(Schema.decodeOption(JsonText)(s.slice(1, -1).replace(/''/g, "'")), {
+      onNone: () => s,
+      onSome: (json) => `'${Schema.encodeSync(JsonText)(json).replace(/'/g, "''")}'`,
+    });
   }
   return s.startsWith("'") ? s : s.toLowerCase();
 };

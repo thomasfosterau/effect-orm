@@ -36,7 +36,7 @@ type AnyIndex = SchemaObject.SchemaObject & { readonly name: string };
 
 /** The `CREATE INDEX` statement the migrator would run for a declared index. */
 export const createIndexSql = (index: AnyIndex): string => {
-  const key = (o: object) =>
+  const key = (o: WeakKey) =>
     SchemaObject.isSchemaObject(o) ? Snapshot.keyOf(SchemaObject.snapshot(o, ctx)) : "table:?";
   const ctx: SchemaObject.SnapshotContext = {
     dialect: Dialect.postgres,

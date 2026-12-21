@@ -30,6 +30,7 @@
  * string scalar is never confused with JSON text.
  */
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as AST from "effect/SchemaAST";
 import {
@@ -293,13 +294,14 @@ const stepAst = (ast: AST.AST, key: Key, path: ReadonlyArray<Key>): Located => {
           canBeNull = true;
           continue;
         }
-        try {
-          const r = stepAst(member, key, path);
-          found.push(r.ast);
-          canBeNull ||= r.nullable;
-        } catch (e) {
-          if (!(e instanceof PathError)) throw e;
+        const step = Result.try(() => stepAst(member, key, path));
+        if (Result.isSuccess(step)) {
+          found.push(step.success.ast);
+          canBeNull ||= step.success.nullable;
+        } else if (step.failure instanceof PathError) {
           canBeNull = true;
+        } else {
+          throw step.failure;
         }
       }
       if (Arr.isReadonlyArrayEmpty(found)) return fail();

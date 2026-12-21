@@ -4,6 +4,7 @@
 import type { PostgresConfig } from "@alchemy.run/sql/Postgres";
 import { Client, type Database } from "@thomasfosterau/effect-orm";
 import * as Effect from "effect/Effect";
+import { importPeer } from "./internal/peer.ts";
 import type * as Redacted from "effect/Redacted";
 
 export interface PostgresOptions {
@@ -51,7 +52,10 @@ export const Postgres = Effect.fn("EffectOrm.Postgres")(function* <
   connectionString: Redacted.Redacted<string> | Effect.Effect<Redacted.Redacted<string>, E, R>,
   options?: PostgresOptions,
 ) {
-  const SQL = yield* Effect.promise(() => import("@alchemy.run/sql/Postgres"));
+  const SQL = yield* importPeer(
+    "@alchemy.run/sql/Postgres",
+    () => import("@alchemy.run/sql/Postgres"),
+  );
   return yield* Client.make(
     Client.connect(database, {
       primary: SQL.Postgres({ ...options?.client, url: connectionString }),

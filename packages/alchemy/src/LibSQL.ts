@@ -4,6 +4,7 @@
 import type { LibSQLConfig, LibSQLSource } from "@alchemy.run/sql/SQLite";
 import { Client, type Database } from "@thomasfosterau/effect-orm";
 import * as Effect from "effect/Effect";
+import { importPeer } from "./internal/peer.ts";
 
 export interface LibSQLOptions {
   /** Overrides for the underlying `@effect/sql-libsql` client, e.g. `intMode`. */
@@ -38,7 +39,7 @@ export const LibSQL = Effect.fn("EffectOrm.LibSQL")(function* <
   E = never,
   R = never,
 >(database: D, source: LibSQLSource<E, R>, options?: LibSQLOptions) {
-  const SQL = yield* Effect.promise(() => import("@alchemy.run/sql/SQLite"));
+  const SQL = yield* importPeer("@alchemy.run/sql/SQLite", () => import("@alchemy.run/sql/SQLite"));
   return yield* Client.make(
     Client.connect(database, { primary: SQL.LibSQL(source, options?.client) }),
   );

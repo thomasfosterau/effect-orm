@@ -243,10 +243,10 @@ export type Of<C> =
       : Table<N, BindColumns<N, Def>>
     : never;
 
-const tables = new WeakMap<object, AnyTable>();
+const tables = new WeakMap<WeakKey, AnyTable>();
 
 /** The table (or alias) a column was declared on, if any. */
-export const ofColumn = (column: object): AnyTable | undefined => tables.get(column);
+export const ofColumn = (column: WeakKey): AnyTable | undefined => tables.get(column);
 
 const phantom = {} as Expr<any, any>[ExprTypeId];
 

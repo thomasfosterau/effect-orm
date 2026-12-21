@@ -20,6 +20,7 @@
  */
 import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -698,7 +699,7 @@ export const make = (options: MigratorOptions): Migrator => {
           Effect.map((statements) => ({
             id: Number(r.id),
             statements,
-            appliedAt: new Date(Number(r.applied_at)),
+            appliedAt: DateTime.toDateUtc(DateTime.makeUnsafe(Number(r.applied_at))),
           })),
           Effect.mapError((cause) => new StateError({ database: database.name, cause })),
         ),

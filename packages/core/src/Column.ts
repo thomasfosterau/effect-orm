@@ -18,6 +18,7 @@
 import type * as DateTime from "effect/DateTime";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { isMaxChars } from "./internal/maxChars.ts";
 import * as SchemaAST from "effect/SchemaAST";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import type * as Dialect from "./Dialect.ts";
@@ -418,13 +419,6 @@ const Real = FloatOrText;
 export const real = () => custom("double precision", Real);
 
 export const text = () => custom("text", Schema.String);
-
-/** At most `length` characters, counted as code points. */
-const isMaxChars = (length: number) =>
-  Schema.makeFilter<string>(
-    // oxlint-disable-next-line typescript/no-misused-spread -- Postgres counts code points too
-    (s) => [...s].length <= length || `Expected at most ${length} characters`,
-  );
 
 /**
  * `varchar(length)`. The length is checked when a value is encoded, since

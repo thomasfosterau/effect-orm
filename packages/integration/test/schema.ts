@@ -26,7 +26,7 @@ export const Payload = Schema.Struct({
   text: Schema.String,
   n: Schema.Finite,
   nested: Schema.Struct({ list: Schema.Array(Schema.NullOr(Schema.Finite)) }),
-  flag: Schema.Boolean,
+  isFlagged: Schema.Boolean,
 });
 
 export const makeSchema = (c: Columns) => {

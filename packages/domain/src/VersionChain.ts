@@ -650,7 +650,7 @@ export const make = <S, T extends AnyTables, I>(config: {
           new VersionTreeError({ message: `${leaf}.create: "${input.id}" is not a UUID` }),
         );
       }
-      const write = Effect.gen(function* () {
+      const write = Effect.fn("VersionChain.create.write")(function* () {
         const [inserted] = (yield* db
           .insert(identity)
           .values({
@@ -683,7 +683,7 @@ export const make = <S, T extends AnyTables, I>(config: {
         return { id, version: 0n };
       });
       const id = input.id ?? "";
-      return yield* atomically(id, 0n, write).pipe(
+      return yield* atomically(id, 0n, write()).pipe(
         Effect.catchIf(isUniqueOn(identityKey), () =>
           Effect.fail(new NodeAlreadyExists({ type: leaf, id })),
         ),

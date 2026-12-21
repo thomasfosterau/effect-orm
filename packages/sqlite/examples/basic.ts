@@ -65,7 +65,7 @@ class Db extends Context.Service<Db, Client.Client<typeof app>>()("example/Db") 
 
 // --- Program ---------------------------------------------------------------
 
-const program = Effect.gen(function* () {
+const program = Effect.fn("example.program")(function* () {
   const db = yield* Db;
 
   const inserted = yield* db
@@ -108,10 +108,10 @@ const program = Effect.gen(function* () {
     );
 });
 
-const main = Effect.gen(function* () {
+const main = Effect.fn("example.main")(function* () {
   const applied = yield* Migrator.apply(app);
   yield* Console.log(`migrated "${applied.database}":`, applied.statements.length, "statements");
-  yield* program.pipe(Effect.provide(Db.layer));
+  yield* program().pipe(Effect.provide(Db.layer));
 });
 
-NodeRuntime.runMain(main.pipe(Effect.provide(layer({ filename: ":memory:" }))));
+NodeRuntime.runMain(main().pipe(Effect.provide(layer({ filename: ":memory:" }))));

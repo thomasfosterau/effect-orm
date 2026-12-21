@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
-import { Cause, Exit, Schema } from "effect";
+import * as Cause from "effect/Cause";
+import * as Exit from "effect/Exit";
+import * as Schema from "effect/Schema";
 import { Column, Composite } from "../src/index.ts";
 
 describe("Composite text form", () => {

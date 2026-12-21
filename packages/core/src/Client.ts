@@ -45,6 +45,7 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Reactivity from "effect/reactivity/Reactivity";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import {
@@ -478,6 +479,54 @@ const transaction = <A, E, R>(
   });
 };
 
+/**
+ * The connection a table's queries run on: the one database of the client
+ * that declares it. A table no database (or more than one) declares is a
+ * defect in the caller, thrown when the query is built.
+ */
+const routeTo =
+  (
+    owners: ReadonlyMap<string, ReadonlyArray<Connection>>,
+    connections: ReadonlyArray<Connection>,
+  ) =>
+  (table: Table.AnyTable): Connection => {
+    // A subquery runs on the database that has the tables it reads.
+    const reads = Table.meta(table).reads;
+    if (reads !== undefined && reads.length > 0) {
+      const shared = reads
+        .map((read) => owners.get(read) ?? [])
+        .reduce((acc, conns) => acc.filter((conn) => conns.includes(conn)));
+      if (shared.length !== 1) {
+        throw new Error(
+          shared.length === 0
+            ? `Subquery "${Table.meta(table).name}" reads tables that no one database of this client has`
+            : `Subquery "${Table.meta(table).name}" reads tables declared in more than one database; use client.<database name>`,
+        );
+      }
+      return shared[0]!;
+    }
+    const name = Table.qualifiedName(table);
+    // A table-valued function (`json_each`, `generate_series`...) belongs
+    // to no database: with only one, it runs there.
+    if (Table.meta(table).source !== undefined && connections.length === 1) {
+      return Arr.getUnsafe(connections, 0);
+    }
+    const found = owners.get(name) ?? [];
+    if (found.length !== 1) {
+      throw new Error(
+        Arr.isReadonlyArrayEmpty(found)
+          ? `Table "${name}" is not part of any database of this client`
+          : `Table "${name}" is declared in more than one database; use client.<database name>`,
+      );
+    }
+    return Arr.getUnsafe(found, 0);
+  };
+
+/** A client built from a declaration it can't connect: a defect in the caller. */
+export class ClientConfigError extends Schema.TaggedError<ClientConfigError>(
+  "effect-orm/ClientConfigError",
+)("ClientConfigError", { message: Schema.String }) {}
+
 /** Build a client from database declarations and how to connect to them. */
 export const make = <const I extends ReadonlyArray<Input>>(
   ...inputs: I
@@ -489,10 +538,15 @@ export const make = <const I extends ReadonlyArray<Input>>(
       const { database, options } = Database.isDatabase(input)
         ? { database: input, options: {} as ConnectOptions<any, any> }
         : input;
-      if (clients[database.name]) throw new Error(`Database "${database.name}" is connected twice`);
+      if (clients[database.name])
+        return yield* Effect.die(
+          new ClientConfigError({ message: `Database "${database.name}" is connected twice` }),
+        );
       if (reservedNames.has(database.name))
-        throw new Error(
-          `Database "${database.name}" cannot be connected: its name is already a client property`,
+        return yield* Effect.die(
+          new ClientConfigError({
+            message: `Database "${database.name}" cannot be connected: its name is already a client property`,
+          }),
         );
       const primary = options.primary ? yield* options.primary : yield* SqlClient.SqlClient;
       const replicas = yield* Effect.all(options.replicas ?? []);
@@ -513,38 +567,7 @@ export const make = <const I extends ReadonlyArray<Input>>(
       }
     }
     const connections = [...new Set([...owners.values()].flat())];
-    const routed = builders((table) => {
-      // A subquery runs on the database that has the tables it reads.
-      const reads = Table.meta(table).reads;
-      if (reads !== undefined && reads.length > 0) {
-        const shared = reads
-          .map((read) => owners.get(read) ?? [])
-          .reduce((acc, conns) => acc.filter((conn) => conns.includes(conn)));
-        if (shared.length !== 1) {
-          throw new Error(
-            shared.length === 0
-              ? `Subquery "${Table.meta(table).name}" reads tables that no one database of this client has`
-              : `Subquery "${Table.meta(table).name}" reads tables declared in more than one database; use client.<database name>`,
-          );
-        }
-        return shared[0]!;
-      }
-      const name = Table.qualifiedName(table);
-      // A table-valued function (`json_each`, `generate_series`...) belongs
-      // to no database: with only one, it runs there.
-      if (Table.meta(table).source !== undefined && connections.length === 1) {
-        return Arr.getUnsafe(connections, 0);
-      }
-      const found = owners.get(name) ?? [];
-      if (found.length !== 1) {
-        throw new Error(
-          Arr.isReadonlyArrayEmpty(found)
-            ? `Table "${name}" is not part of any database of this client`
-            : `Table "${name}" is declared in more than one database; use client.<database name>`,
-        );
-      }
-      return Arr.getUnsafe(found, 0);
-    });
+    const routed = builders(routeTo(owners, connections));
     const single = inputs.length === 1 ? R.values(clients)[0] : undefined;
     return { ...single, ...routed, ...clients, databases: clients } as any;
   }) as any;
@@ -694,20 +717,24 @@ export const Service =
     const layer = (config: Record<string, Layer.Any | DatabaseConfig<any, any>>) =>
       Layer.effectContext(
         Effect.gen(function* () {
-          const inputs = databases.map((database) => {
+          const inputs = yield* Effect.forEach(databases, (database) => {
             const entry = config[database.name];
             if (entry === undefined)
-              throw new Error(
-                `Client.Service "${id}": no connection for database "${database.name}"`,
+              return Effect.die(
+                new ClientConfigError({
+                  message: `Client.Service "${id}": no connection for database "${database.name}"`,
+                }),
               );
             const options: DatabaseConfig<any, any> = Layer.isLayer(entry)
               ? { primary: entry as Layer.Layer<SqlClient.SqlClient, any, any> }
               : (entry as DatabaseConfig<any, any>);
-            return connect(database, {
-              primary: sqlOf(options.primary),
-              replicas: (options.replicas ?? []).map(sqlOf),
-              ...(options.dialect ? { dialect: options.dialect } : {}),
-            });
+            return Effect.succeed(
+              connect(database, {
+                primary: sqlOf(options.primary),
+                replicas: (options.replicas ?? []).map(sqlOf),
+                ...(options.dialect ? { dialect: options.dialect } : {}),
+              }),
+            );
           });
           const client: any = yield* make(...inputs);
           return Context.make(Tag, client).pipe(

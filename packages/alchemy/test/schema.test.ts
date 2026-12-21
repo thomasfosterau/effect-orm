@@ -281,7 +281,11 @@ describe("Generate", () => {
 });
 
 // A folder drizzle-kit 1.0 wrote for the same schema as `pgV1`.
-const drizzleColumn = (name: string, type: string, extra: object = {}) => ({
+const drizzleColumn = (
+  name: string,
+  type: string,
+  extra: Readonly<Record<string, unknown>> = {},
+) => ({
   entityType: "columns",
   schema: "public",
   table: "users",
@@ -298,7 +302,7 @@ const drizzleColumn = (name: string, type: string, extra: object = {}) => ({
 const writeDrizzleKitFolder = (out: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const write = (dir: string, sql: string, snapshot: object) =>
+    const write = (dir: string, sql: string, snapshot: unknown) =>
       Effect.gen(function* () {
         yield* fs.makeDirectory(`${out}/${dir}`, { recursive: true });
         yield* fs.writeFileString(`${out}/${dir}/migration.sql`, sql);

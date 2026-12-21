@@ -94,46 +94,27 @@ export default defineConfig({
       // `error` (drop its line) once its count reaches zero.
       "effect/avoid-direct-json": "warn",
       "effect/avoid-direct-tag-checks": "warn",
-      "effect/avoid-expect-in-if": "warn",
       "effect/avoid-native-object-helpers": "warn",
-      "effect/avoid-node-imports": "warn",
       "effect/avoid-non-null-assertion": "warn",
       "effect/avoid-object-type": "warn",
-      "effect/avoid-sync-fs": "warn",
-      "effect/avoid-try-catch": "warn",
       "effect/avoid-untagged-errors": "warn",
-      "effect/effect-promise-vs-trypromise": "warn",
-      "effect/effect-run-in-body": "warn",
       "effect/imperative-loops": "warn",
-      "effect/no-barrel-imports": "warn",
       "effect/no-chained-type-assertions": "warn",
       "effect/no-conditional-empty-object-spread": "warn",
       "effect/no-known-value-widening": "warn",
       "effect/no-length-comparison": "warn",
-      "effect/no-object-parameters": "warn",
       "effect/no-runtime-typeof": "warn",
       "effect/no-shape-in-symbol-names": "warn",
       "effect/no-unknown-parameters": "warn",
       "effect/no-unknown-returns": "warn",
-      "effect/no-unknown-type-aliases": "warn",
       "effect/no-unsafe-dictionary-type": "warn",
       "effect/prefer-array-match": "warn",
-      "effect/prefer-effect-fn": "warn",
       "effect/prefer-effect-is": "warn",
       "effect/prefer-match-over-switch": "warn",
       "effect/prefer-option-over-null": "warn",
-      "effect/prefer-redacted-config": "warn",
       "effect/require-effect-concurrency": "warn",
-      "effect/require-filter-metadata": "warn",
-      "effect/require-is-prefix-for-boolean-schema-field": "warn",
       "effect/require-safety-comment-for-type-assertion": "warn",
       "effect/require-schema-type-alias": "warn",
-      "effect/throw-in-effect-gen": "warn",
-      "effect/use-clock-service": "warn",
-      "effect/use-command-executor-service": "warn",
-      "effect/use-filesystem-service": "warn",
-      "effect/use-path-service": "warn",
-      "effect/use-temp-file-scoped": "warn",
       "effect/yield-in-for-loop": "warn",
       "effecttsgo/any-unknown-in-error-context": "warn",
       "effecttsgo/schema-number": "warn",
@@ -203,7 +184,13 @@ export default defineConfig({
       // Plain Node tooling outside any Effect runtime: the config, the release
       // and coverage scripts and the type-budget runner.
       {
-        files: ["vite.config.ts", "scripts/**", "packages/integration/bench/**"],
+        files: [
+          "vite.config.ts",
+          "scripts/**",
+          "packages/integration/bench/**",
+          // Bundles the package roots and runs them in the workerd binary.
+          "packages/integration/test/workerd.test.ts",
+        ],
         rules: {
           "effect/avoid-node-imports": "off",
           "effect/avoid-sync-fs": "off",
@@ -212,6 +199,7 @@ export default defineConfig({
           "effect/use-path-service": "off",
           "effect/use-console-service": "off",
           "effect/use-command-executor-service": "off",
+          "effect/use-temp-file-scoped": "off",
           "effect/avoid-direct-json": "off",
           "effect/avoid-untagged-errors": "off",
           "effect/avoid-try-catch": "off",
@@ -228,6 +216,30 @@ export default defineConfig({
       {
         files: ["packages/core/src/Cli.ts", "packages/*/examples/**"],
         rules: { "effecttsgo/strict-effect-provide": "off" },
+      },
+      // Schemas of catalog rows and vendor payloads keep the names Postgres,
+      // pg_cron, wal2json and PlanetScale give their boolean fields.
+      {
+        files: [
+          "packages/pg/src/Geometric.ts",
+          "packages/pg/src/PgCron.ts",
+          "packages/pg/src/Wal2json.ts",
+          "packages/planetscale/src/Api.ts",
+          "packages/planetscale/src/ClusterExtensions.ts",
+        ],
+        rules: { "effect/require-is-prefix-for-boolean-schema-field": "off" },
+      },
+      // A service token's id is not a secret: PlanetScale lists it beside the
+      // token's name.
+      {
+        files: ["packages/planetscale/src/Api.ts"],
+        rules: { "effect/prefer-redacted-config": "off" },
+      },
+      // `SearchOrder` and `CyclePath` name Postgres records the library never
+      // decodes: a query sorts by them or hands them back to SQL.
+      {
+        files: ["packages/core/src/internal/query/values.ts"],
+        rules: { "effect/no-unknown-type-aliases": "off" },
       },
       // A Geopoly table's polygon is its `_shape` column, which SQLite names.
       {

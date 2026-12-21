@@ -18,6 +18,7 @@
  */
 import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -166,10 +167,19 @@ export interface Generated {
   readonly snapshotHash: string;
 }
 
+/** Web Crypto rejected a digest. */
+class DigestError extends Schema.TaggedError<DigestError>("effect-orm/DigestError")("DigestError", {
+  cause: Schema.Defect(),
+}) {}
+
 /** The hex sha256 of `text`, by Web Crypto, so this module loads on Workers as well as Node. */
 export const sha256 = (text: string): Effect.Effect<string> =>
   Effect.map(
-    Effect.promise(() => crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))),
+    Effect.tryPromise({
+      try: () => crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)),
+      // SHA-256 over bytes can't fail: a rejection is a broken runtime.
+      catch: (cause) => new DigestError({ cause }),
+    }).pipe(Effect.orDie),
     (digest) => Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join(""),
   );
 
@@ -295,18 +305,20 @@ const pad = (n: number, width = 2) => String(n).padStart(width, "0");
 
 /** `YYYYMMDDHHMMSS` in UTC. */
 export const timestamp = (millis: number) => {
-  const d = new Date(millis);
+  const d = DateTime.toDateUtc(DateTime.makeUnsafe(millis));
   return `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}`;
 };
 
 const parseTimestamp = (prefix: string) =>
-  Date.UTC(
-    Number(prefix.slice(0, 4)),
-    Number(prefix.slice(4, 6)) - 1,
-    Number(prefix.slice(6, 8)),
-    Number(prefix.slice(8, 10)),
-    Number(prefix.slice(10, 12)),
-    Number(prefix.slice(12, 14)),
+  DateTime.toEpochMillis(
+    DateTime.makeUnsafe({
+      year: Number(prefix.slice(0, 4)),
+      month: Number(prefix.slice(4, 6)),
+      day: Number(prefix.slice(6, 8)),
+      hour: Number(prefix.slice(8, 10)),
+      minute: Number(prefix.slice(10, 12)),
+      second: Number(prefix.slice(12, 14)),
+    }),
   );
 
 const slug = (name: string) => name.replace(/[^A-Za-z0-9_-]+/g, "_") || "migration";

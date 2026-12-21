@@ -18,6 +18,7 @@
  * pg_squeeze is loaded at server start: on PlanetScale, enable it on the
  * cluster first. Only PlanetScale's default role may start a squeeze.
  */
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
@@ -238,7 +239,7 @@ export const errors = (
       Effect.map((rows) =>
         rows.map((r) => ({
           table: `${r.tabschema}.${r.tabname}`,
-          occurred: new Date(r.occurred),
+          occurred: DateTime.toDateUtc(DateTime.makeUnsafe(r.occurred)),
           message: r.err_msg,
         })),
       ),

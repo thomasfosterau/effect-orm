@@ -24,7 +24,7 @@ import { type Env, type Harness, plain, setup, test as registerTest } from "../h
 const Pet = Schema.Struct({ kind: Schema.Literals(["cat", "dog"]), name: Schema.String });
 const Profile = Schema.Struct({
   age: Schema.Finite,
-  active: Schema.Boolean,
+  isActive: Schema.Boolean,
   address: Schema.Struct({ city: Schema.String, zip: Schema.optionalKey(Schema.String) }),
   tags: Schema.Array(Schema.String),
   scores: Schema.Record(Schema.String, Schema.Finite),
@@ -52,7 +52,7 @@ const makeSchema = (h: Harness) => {
 
 const ada: Profile = {
   age: 36,
-  active: true,
+  isActive: true,
   address: { city: "London", zip: "N1" },
   tags: ["math", "poetry"],
   scores: { math: 10, art: 7 },
@@ -62,7 +62,7 @@ const ada: Profile = {
 };
 const bob: Profile = {
   age: 25,
-  active: false,
+  isActive: false,
   address: { city: "Paris" },
   tags: [],
   scores: {},
@@ -152,9 +152,9 @@ export const json = (h: Harness) => {
         expect(older).toEqual([{ name: "Ada", age: 36 }]);
 
         const active = yield* db
-          .select({ name: people.name, active: Json.value(people.profile, "active") })
+          .select({ name: people.name, active: Json.value(people.profile, "isActive") })
           .from(people)
-          .where(eq(Json.value(people.profile, "active"), false));
+          .where(eq(Json.value(people.profile, "isActive"), false));
         expect(active).toEqual([{ name: "Bob", active: false }]);
 
         const byCity = yield* db
@@ -177,7 +177,7 @@ export const json = (h: Harness) => {
             address: Json.typeOf(people.profile, "address"),
             tags: Json.typeOf(people.profile, "tags"),
             age: Json.typeOf(people.profile, "age"),
-            active: Json.typeOf(people.profile, "active"),
+            active: Json.typeOf(people.profile, "isActive"),
             city: Json.typeOf(people.profile, "address", "city"),
             missing: Json.typeOf(people.profile, "nickname"),
             pets: Json.arrayLength(people.profile, "pets"),
