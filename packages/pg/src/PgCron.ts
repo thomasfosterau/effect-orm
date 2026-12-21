@@ -23,6 +23,7 @@
  */
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -230,6 +231,9 @@ export interface RunInfo {
   readonly end: Option.Option<Date>;
 }
 
+/** A driver's timestamp (a `Date`, or text from PGlite) as a `Date`. */
+const toDate = (t: Date | string): Date => DateTime.toDateUtc(DateTime.makeUnsafe(t));
+
 /** A job's latest runs, newest first. */
 export const runs = (
   jobRef: Job | string,
@@ -251,8 +255,8 @@ export const runs = (
           runId: Number(r.runid),
           status: Option.fromNullOr(r.status),
           message: Option.fromNullOr(r.return_message),
-          start: Option.map(Option.fromNullOr(r.start_time), (t) => new Date(t)),
-          end: Option.map(Option.fromNullOr(r.end_time), (t) => new Date(t)),
+          start: Option.map(Option.fromNullOr(r.start_time), toDate),
+          end: Option.map(Option.fromNullOr(r.end_time), toDate),
         })),
       ),
     ),

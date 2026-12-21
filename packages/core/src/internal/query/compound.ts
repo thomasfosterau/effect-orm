@@ -1,4 +1,6 @@
 import type * as Effect from "effect/Effect";
+import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
 import * as Effectable from "effect/Effectable";
 import * as Schema from "effect/Schema";
 import { type Connection, executeDecoded, type QueryError, read } from "../../Connection.ts";
@@ -51,7 +53,7 @@ export type OperandBound<Q> = Q extends { readonly _Bound: (_: never) => infer B
 export type BothBound<B extends boolean, Q> = B extends true ? OperandBound<Q> : false;
 
 /** Fails to type check unless `Other` has the same fields as `Row`, each assignable to `Row`'s. */
-export type SameShape<Row, Other> = [keyof Row] extends [keyof Other]
+export type MatchingFields<Row, Other> = [keyof Row] extends [keyof Other]
   ? [keyof Other] extends [keyof Row]
     ? [Other] extends [Row]
       ? unknown
@@ -98,7 +100,7 @@ export const operandOf = (q: AnySetOperand): Operand =>
     : { _tag: "Select", state: (q as AnySelect)["state"] };
 
 export const operandKeys = (o: Operand): ReadonlyArray<string> =>
-  o._tag === "Compound" ? o.state.keys : Object.keys(o.state.selection ?? {});
+  P.isTagged(o, "Compound") ? o.state.keys : Object.keys(o.state.selection ?? {});
 
 export const renderOperand = (
   c: Compiler,
@@ -107,7 +109,7 @@ export const renderOperand = (
   i: number,
 ): string => {
   const columns = () => keys.map((k) => c.quote(k)).join(", ");
-  if (o._tag === "Compound")
+  if (P.isTagged(o, "Compound"))
     return `SELECT ${columns()} FROM (${renderCompound(c, o.state)}) AS ${c.quote(`_s${i}`)}`;
   const s = o.state;
   const sql = renderSelect(c, s, planOrdered(s, keys));
@@ -126,14 +128,14 @@ export const renderCompound = (c: Compiler, s: CompoundState): string => {
   if (s.orderBy.length)
     sql += ` ORDER BY ${s.orderBy.map((o) => `${c.quote(o.key)} ${o.direction}`).join(", ")}`;
   if (s.limit !== undefined || s.offset !== undefined) {
-    sql += ` LIMIT ${s.limit === undefined ? c.dialect.noLimit : c.node(param(s.limit, Schema.Number))}`;
-    if (s.offset !== undefined) sql += ` OFFSET ${c.node(param(s.offset, Schema.Number))}`;
+    sql += ` LIMIT ${s.limit === undefined ? c.dialect.noLimit : c.node(param(s.limit, Schema.Finite))}`;
+    if (s.offset !== undefined) sql += ` OFFSET ${c.node(param(s.offset, Schema.Finite))}`;
   }
   return sql;
 };
 
 export const operandSources = (o: Operand): ReadonlyArray<string> =>
-  o._tag === "Select" ? sourcesOf(o.state) : compoundSources(o.state);
+  P.isTagged(o, "Select") ? sourcesOf(o.state) : compoundSources(o.state);
 
 export const compoundSources = (s: CompoundState): ReadonlyArray<string> => [
   ...new Set([s.first, ...s.parts.map((p) => p.operand)].flatMap(operandSources)),
@@ -143,7 +145,7 @@ export const compoundSources = (s: CompoundState): ReadonlyArray<string> => [
 export const compoundKeys = (s: CompoundState): ReadonlyArray<string> => [
   ...new Set(
     [s.first, ...s.parts.map((p) => p.operand)].flatMap((o) =>
-      o._tag === "Select" ? keysOf(o.state) : compoundKeys(o.state),
+      P.isTagged(o, "Select") ? keysOf(o.state) : compoundKeys(o.state),
     ),
   ),
 ];
@@ -159,7 +161,7 @@ export const compoundStart = (first: Operand, conn: Connection): CompoundState =
   return {
     conn,
     keys,
-    plan: first._tag === "Compound" ? first.state.plan : planOrdered(first.state, keys),
+    plan: P.isTagged(first, "Compound") ? first.state.plan : planOrdered(first.state, keys),
     first,
     parts: [],
     orderBy: [],
@@ -176,19 +178,19 @@ export const combine = (
 ): CompoundQuery<any, any, any, any> => {
   const conn = left.state.conn;
   let base: CompoundState;
-  if (left._tag === "Select") base = compoundStart(left, conn);
+  if (P.isTagged(left, "Select")) base = compoundStart(left, conn);
   else {
     const s = left.state;
     // INTERSECT binds tighter than UNION and EXCEPT, and ORDER BY / LIMIT apply to the whole.
     const wrap =
-      s.orderBy.length > 0 ||
+      Arr.isReadonlyArrayNonEmpty(s.orderBy) ||
       s.limit !== undefined ||
       s.offset !== undefined ||
       (op.startsWith("INTERSECT") && s.parts.some((p) => !p.op.startsWith("INTERSECT")));
     base = wrap ? compoundStart(left, conn) : s;
   }
   const operand = operandOf(right);
-  if (operand._tag === "Select") planOrdered(operand.state, base.keys);
+  if (P.isTagged(operand, "Select")) planOrdered(operand.state, base.keys);
   return new CompoundQuery({ ...base, parts: [...base.parts, { op, operand }] });
 };
 
@@ -204,7 +206,7 @@ export interface SetOperations<
 > {
   /** `UNION`: rows of either query, without duplicates. */
   readonly union: <Q extends AnySetOperand>(
-    other: Q & SameShape<Row, OperandRow<Q>>,
+    other: Q & MatchingFields<Row, OperandRow<Q>>,
   ) => CompoundQuery<
     Row,
     Outer | OperandOuter<Q>,
@@ -213,7 +215,7 @@ export interface SetOperations<
   >;
   /** `UNION ALL`: rows of either query, duplicates kept. */
   readonly unionAll: <Q extends AnySetOperand>(
-    other: Q & SameShape<Row, OperandRow<Q>>,
+    other: Q & MatchingFields<Row, OperandRow<Q>>,
   ) => CompoundQuery<
     Row,
     Outer | OperandOuter<Q>,
@@ -222,7 +224,7 @@ export interface SetOperations<
   >;
   /** `INTERSECT`: rows in both. */
   readonly intersect: <Q extends AnySetOperand>(
-    other: Q & SameShape<Row, OperandRow<Q>>,
+    other: Q & MatchingFields<Row, OperandRow<Q>>,
   ) => CompoundQuery<
     Row,
     Outer | OperandOuter<Q>,
@@ -231,7 +233,7 @@ export interface SetOperations<
   >;
   /** `INTERSECT ALL` (Postgres). */
   readonly intersectAll: <Q extends AnySetOperand>(
-    other: Q & SameShape<Row, OperandRow<Q>>,
+    other: Q & MatchingFields<Row, OperandRow<Q>>,
   ) => CompoundQuery<
     Row,
     Outer | OperandOuter<Q> | PostgresOnlyClause<Extract<A, OperandAllowed<Q>>>,
@@ -240,7 +242,7 @@ export interface SetOperations<
   >;
   /** `EXCEPT`: rows of this query that `other` does not return. */
   readonly except: <Q extends AnySetOperand>(
-    other: Q & SameShape<Row, OperandRow<Q>>,
+    other: Q & MatchingFields<Row, OperandRow<Q>>,
   ) => CompoundQuery<
     Row,
     Outer | OperandOuter<Q>,
@@ -249,7 +251,7 @@ export interface SetOperations<
   >;
   /** `EXCEPT ALL` (Postgres). */
   readonly exceptAll: <Q extends AnySetOperand>(
-    other: Q & SameShape<Row, OperandRow<Q>>,
+    other: Q & MatchingFields<Row, OperandRow<Q>>,
   ) => CompoundQuery<
     Row,
     Outer | OperandOuter<Q> | PostgresOnlyClause<Extract<A, OperandAllowed<Q>>>,
@@ -333,7 +335,7 @@ export class CompoundQuery<
 
   orderBy(...terms: ReadonlyArray<CompoundOrder<Row>>): CompoundQuery<Row, Outer, A, Bound> {
     const order = terms.map((t) =>
-      typeof t === "string"
+      P.isString(t)
         ? { key: t, direction: "ASC" as const }
         : { key: t[0], direction: t[1] === "desc" ? ("DESC" as const) : ("ASC" as const) },
     );
@@ -412,14 +414,16 @@ export const setFunction =
   (op: "union" | "unionAll" | "intersect" | "intersectAll" | "except" | "exceptAll") =>
   <Q extends AnySetOperand, Rest extends ReadonlyArray<AnySetOperand>>(
     first: Q,
-    ...rest: Rest & { readonly [K in keyof Rest]: SameShape<OperandRow<Q>, OperandRow<Rest[K]>> }
+    ...rest: Rest & {
+      readonly [K in keyof Rest]: MatchingFields<OperandRow<Q>, OperandRow<Rest[K]>>;
+    }
   ): CompoundQuery<
     OperandRow<Q>,
     OperandOuter<Q> | OperandOuter<Rest[number]>,
     AnyMarker,
     BothBound<OperandBound<Q>, Rest[number]>
   > => {
-    if (rest.length === 0) throw new Error(`${op} needs at least two queries`);
+    if (Arr.isReadonlyArrayEmpty(rest)) throw new Error(`${op} needs at least two queries`);
     let acc: any = first;
     for (const q of rest) acc = acc[op](q);
     return acc;

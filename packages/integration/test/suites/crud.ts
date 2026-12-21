@@ -140,7 +140,7 @@ export const crud = (h: Harness) => {
           .returning({ id: s.users.id, name: s.users.name });
         expect(rows[0]).toEqual({ id: 100, name: "A" });
         expect(Arr.getUnsafe(rows, 1).name).toBe("B");
-        expect(typeof Arr.getUnsafe(rows, 1).id).toBe("number");
+        expect(Arr.getUnsafe(rows, 1).id).toBeTypeOf("number");
       }));
 
     test("stores quotes, unicode and empty strings verbatim", (db, s) =>

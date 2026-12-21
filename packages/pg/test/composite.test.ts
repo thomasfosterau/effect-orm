@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
-import { Cause, Exit, Schema } from "effect";
+import * as Cause from "effect/Cause";
+import * as Exit from "effect/Exit";
+import * as Schema from "effect/Schema";
 import { Column, Composite } from "../src/index.ts";
 
 describe("Composite text form", () => {
@@ -28,7 +30,7 @@ describe("Composite text form", () => {
 });
 
 describe("Composite json fields", () => {
-  const doc = Composite.make("doc", { body: Column.jsonb(Schema.Struct({ n: Schema.Number })) });
+  const doc = Composite.make("doc", { body: Column.jsonb(Schema.Struct({ n: Schema.Finite })) });
   const decode = Schema.decodeUnknownExit(doc.codec);
 
   it("decodes a json field from its text", () => {

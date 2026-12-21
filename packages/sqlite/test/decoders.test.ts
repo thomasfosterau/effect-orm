@@ -9,28 +9,28 @@ import { run } from "./setup.ts";
 /** The function a query decodes its rows with. */
 const decoderOf = (query: {
   readonly [BatchStepId]: () => Effect.Effect<{ readonly decode: unknown }>;
-}) => Effect.runSync(query[BatchStepId]()).decode;
+}) => Effect.map(query[BatchStepId](), (step) => step.decode);
 
 describe("row decoders", () => {
   it.effect("a query built again for each run reuses its decoder", () =>
     run((db) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         const byId = (id: number) => db.select().from(users).where(eq(users.id, id));
-        expect(decoderOf(byId(1))).toBe(decoderOf(byId(2)));
+        expect(yield* decoderOf(byId(1))).toBe(yield* decoderOf(byId(2)));
 
         const named = (id: number) =>
           db
             .select({ id: users.id, author: { name: users.name } })
             .from(users)
             .where(eq(users.id, id));
-        expect(decoderOf(named(1))).toBe(decoderOf(named(2)));
+        expect(yield* decoderOf(named(1))).toBe(yield* decoderOf(named(2)));
 
         const joined = () => db.select().from(posts).leftJoin(users, eq(posts.authorId, users.id));
-        expect(decoderOf(joined())).toBe(decoderOf(joined()));
+        expect(yield* decoderOf(joined())).toBe(yield* decoderOf(joined()));
 
-        expect(decoderOf(db.insert(users).values({ name: "A", email: "a" }).returning())).toBe(
-          decoderOf(db.insert(users).values({ name: "B", email: "b" }).returning()),
-        );
+        expect(
+          yield* decoderOf(db.insert(users).values({ name: "A", email: "a" }).returning()),
+        ).toBe(yield* decoderOf(db.insert(users).values({ name: "B", email: "b" }).returning()));
         expect(Table.selectSchema(users)).toBe(Table.selectSchema(users));
       }),
     ),
@@ -38,12 +38,12 @@ describe("row decoders", () => {
 
   it.effect("a different selection, or outer join, gets its own decoder", () =>
     run((db) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         const inner = db.select().from(posts).innerJoin(users, eq(posts.authorId, users.id));
         const outer = db.select().from(posts).leftJoin(users, eq(posts.authorId, users.id));
-        expect(decoderOf(inner)).not.toBe(decoderOf(outer));
-        expect(decoderOf(db.select({ a: users.id }).from(users))).not.toBe(
-          decoderOf(db.select({ b: users.id }).from(users)),
+        expect(yield* decoderOf(inner)).not.toBe(yield* decoderOf(outer));
+        expect(yield* decoderOf(db.select({ a: users.id }).from(users))).not.toBe(
+          yield* decoderOf(db.select({ b: users.id }).from(users)),
         );
       }),
     ),

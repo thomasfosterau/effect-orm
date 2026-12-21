@@ -274,10 +274,11 @@ export const failureTagged = <A, E extends { readonly _tag: string }, R, K exten
   effect: Effect.Effect<A, E, R>,
   tag: K,
 ): Effect.Effect<Extract<E, { readonly _tag: K }>, never, R> =>
-  Effect.flatMap(failure(effect), (e) =>
-    isTag<E, K>(e, tag)
-      ? Effect.succeed(e)
-      : Effect.die(new ExpectationError({ message: `Expected a ${tag}, got ${e._tag}` })),
+  failure(effect).pipe(
+    Effect.filterOrElse(
+      (e): e is Extract<E, { readonly _tag: K }> => isTag<E, K>(e, tag),
+      (e) => Effect.die(new ExpectationError({ message: `Expected a ${tag}, got ${e._tag}` })),
+    ),
   );
 
 const isTag = <E extends { readonly _tag: string }, K extends E["_tag"]>(

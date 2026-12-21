@@ -2,6 +2,7 @@
  * `ReturningQuery`, shared by INSERT, UPDATE, DELETE and MERGE, and how a
  * statement embeds in a function or trigger body.
  */
+import * as P from "effect/Predicate";
 import * as Effect from "effect/Effect";
 import * as Effectable from "effect/Effectable";
 import * as Schema from "effect/Schema";
@@ -57,8 +58,7 @@ export interface Embeddable {
   readonly [EmbedId]: () => Embedded;
 }
 
-export const isEmbeddable = (u: unknown): u is Embeddable =>
-  typeof u === "object" && u !== null && EmbedId in u;
+export const isEmbeddable = (u: unknown): u is Embeddable => P.hasProperty(u, EmbedId);
 
 export const embedFields = (plan: Plan): Embedded["fields"] =>
   plan.fields.map((f) => [f.alias, plan.fieldSchemas[f.alias] ?? Schema.Unknown] as const);
@@ -167,8 +167,7 @@ export class ReturningQuery<
           plan.schema,
           this.access,
         ).pipe(classify(this.conn.dialect, [this.table])),
-        (rows) =>
-          invalidate(this.conn, typeof this.keys === "function" ? this.keys(rows) : this.keys),
+        (rows) => invalidate(this.conn, P.isFunction(this.keys) ? this.keys(rows) : this.keys),
       ),
     );
   }

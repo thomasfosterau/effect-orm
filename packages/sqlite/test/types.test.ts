@@ -90,7 +90,7 @@ export const typeTests = () => {
   }>();
 
   expectTypeOf<Table.Select<typeof posts>["status"]>().toEqualTypeOf<"draft" | "published">();
-  expectTypeOf<Table.Select<typeof posts>["meta"]>().toEqualTypeOf<typeof PostMeta.Type>();
+  expectTypeOf<Table.Select<typeof posts>["meta"]>().toEqualTypeOf<PostMeta>();
 
   // Derived schemas line up with the row types.
   const UserSelect = Table.selectSchema(users);

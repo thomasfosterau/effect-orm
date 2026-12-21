@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import * as P from "effect/Predicate";
 import { plain } from "./plain.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { PgliteClient } from "@effect/sql-pglite";
@@ -281,7 +282,11 @@ describe("Generate", () => {
 });
 
 // A folder drizzle-kit 1.0 wrote for the same schema as `pgV1`.
-const drizzleColumn = (name: string, type: string, extra: object = {}) => ({
+const drizzleColumn = (
+  name: string,
+  type: string,
+  extra: Readonly<Record<string, unknown>> = {},
+) => ({
   entityType: "columns",
   schema: "public",
   table: "users",
@@ -298,14 +303,12 @@ const drizzleColumn = (name: string, type: string, extra: object = {}) => ({
 const writeDrizzleKitFolder = (out: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const write = (dir: string, sql: string, snapshot: object) =>
+    const write = (dir: string, sql: string, snapshot: unknown) =>
       Effect.gen(function* () {
         yield* fs.makeDirectory(`${out}/${dir}`, { recursive: true });
         yield* fs.writeFileString(`${out}/${dir}/migration.sql`, sql);
-        yield* fs.writeFileString(
-          `${out}/${dir}/snapshot.json`,
-          Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))(snapshot),
-        );
+        const json = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(snapshot);
+        yield* fs.writeFileString(`${out}/${dir}/snapshot.json`, json);
       });
     yield* write(
       "20260101000000_init",
@@ -452,7 +455,7 @@ describe("Generate.baseline", () => {
 
 const problems = (e: Effect.Error<ReturnType<typeof Generate.check>>) => {
   expect(e._tag).toBe("MigrationCheckError");
-  return e._tag === "MigrationCheckError" ? e.problems : [];
+  return P.isTagged(e, "MigrationCheckError") ? e.problems : [];
 };
 
 describe("Generate.check", () => {

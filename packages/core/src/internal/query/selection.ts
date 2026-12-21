@@ -2,6 +2,7 @@
  * Selections and the type-level scope rules: which tables a query has, what its
  * clauses accept, and the requirement a field from a missing table adds.
  */
+import * as P from "effect/Predicate";
 import * as Option from "effect/Option";
 import type * as DialectTypes from "../../Dialect.ts";
 import type {
@@ -142,11 +143,11 @@ export const natural = (): NaturalJoin => ({ _tag: "NaturalJoin" });
 export const joinCondition = (
   condition: AnyExpr | JoinUsing<string> | NaturalJoin,
 ): { on: Node | undefined; using?: ReadonlyArray<string>; natural?: boolean } =>
-  "_tag" in condition && condition._tag === "JoinUsing"
-    ? { on: undefined, using: condition.keys }
-    : "_tag" in condition && condition._tag === "NaturalJoin"
-      ? { on: undefined, natural: true }
-      : { on: condition.node };
+  !("_tag" in condition)
+    ? { on: condition.node }
+    : P.isTagged(condition, "JoinUsing")
+      ? { on: undefined, using: condition.keys }
+      : { on: undefined, natural: true };
 
 /** The SQL names of join `i`'s USING columns, checked against the tables before it. */
 export const usingNames = (s: SelectState, i: number): ReadonlyArray<string> => {

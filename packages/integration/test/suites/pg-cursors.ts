@@ -35,7 +35,7 @@ export const postgresCursors = (h: Harness) => {
         const all = Array.from(rows);
         expect(all.map((r) => r.id)).toEqual(Array.from({ length: 22 }, (_, i) => i + 4));
         // Decoded like the query: timestamps are DateTimes, not strings.
-        expect(typeof all[0]?.at).toBe("object");
+        expect(all[0]?.at).toBeTypeOf("object");
         // Closed at the end of the stream.
         const open = yield* db.transaction(
           Effect.gen(function* () {

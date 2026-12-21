@@ -3,6 +3,7 @@
 import type { D1Config, D1DatabaseSource } from "@alchemy.run/cloudflare/D1/SQL";
 import { Client, type Database } from "@thomasfosterau/effect-orm";
 import * as Effect from "effect/Effect";
+import { importPeer } from "./internal/peer.ts";
 
 export interface D1Options {
   /** Overrides for the underlying `@effect/sql-d1` client. */
@@ -40,6 +41,9 @@ export const D1 = Effect.fn("EffectOrm.D1")(function* <
   E = never,
   R = never,
 >(database: D, source: D1DatabaseSource<E, R>, options?: D1Options) {
-  const SQL = yield* Effect.promise(() => import("@alchemy.run/cloudflare/D1/SQL"));
+  const SQL = yield* importPeer(
+    "@alchemy.run/cloudflare/D1/SQL",
+    () => import("@alchemy.run/cloudflare/D1/SQL"),
+  );
   return yield* Client.make(Client.connect(database, { primary: SQL.D1(source, options?.client) }));
 });

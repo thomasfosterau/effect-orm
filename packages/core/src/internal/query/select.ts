@@ -573,7 +573,7 @@ export class SelectQuery<
   > {
     const q = this.limit(1);
     return Effect.flatMap(q.asEffect(), (rows) =>
-      rows.length > 0
+      Arr.isReadonlyArrayNonEmpty(rows)
         ? Effect.succeed(rows[0])
         : Effect.fail(new Cause.NoSuchElementError(`No row returned by: ${q.toSQL().sql}`)),
     ) as any;

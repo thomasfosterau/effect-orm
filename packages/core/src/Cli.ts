@@ -16,7 +16,6 @@ import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { CliError, Command, Flag } from "effect/cli";
-import { pathToFileURL } from "node:url";
 import type * as Database from "./Database.ts";
 import * as MigrationFiles from "./MigrationFiles.ts";
 import * as Snapshot from "./Snapshot.ts";
@@ -83,8 +82,15 @@ export const loadConfig = Effect.fn("effect-orm.cli.loadConfig")(function* (
 ) {
   const path = yield* Path.Path;
   const absolute = path.resolve(file);
+  const url = yield* path
+    .toFileUrl(absolute)
+    .pipe(
+      Effect.mapError(
+        (cause) => new CliError.UserError({ cause, userMessage: `Not a file path: ${file}` }),
+      ),
+    );
   const loaded = yield* Effect.tryPromise({
-    try: () => import(pathToFileURL(absolute).href) as Promise<{ readonly default?: unknown }>,
+    try: () => import(url.href) as Promise<{ readonly default?: unknown }>,
     catch: (cause) =>
       new CliError.UserError({ cause, userMessage: `Could not load ${file}: ${String(cause)}` }),
   });
@@ -150,7 +156,11 @@ const root = Command.make("effect-orm").pipe(
 const eachTarget = <E, R>(f: (target: Target) => Effect.Effect<void, E, R>) =>
   Effect.gen(function* () {
     const { config, database } = yield* root;
-    for (const target of yield* loadConfig(config, database)) yield* asUserError(f(target));
+    const targets = yield* loadConfig(config, database);
+    yield* Effect.forEach(targets, (target) => asUserError(f(target)), {
+      concurrency: 1,
+      discard: true,
+    });
   });
 
 const fileOptions = (t: Target): MigrationFiles.GenerateOptions =>

@@ -33,6 +33,8 @@ describe("effect-orm command", () => {
         yield* cli("generate", "--custom", "seed");
         expect(yield* fs.readDirectory(`${dir}/migrations`)).toHaveLength(2);
         yield* cli("check");
+        // The folder is already effect-orm's: there is no drizzle-kit snapshot to take over.
+        yield* cli("baseline");
 
         const unconnected = yield* Effect.flip(cli("verify"));
         expect(unconnected.message).toContain("table users: declared, but not in the database");

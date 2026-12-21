@@ -47,7 +47,9 @@ export const pgConfig = (credentials: Credentials.Credentials, options: ConnectO
 });
 
 export const pg: Connect = (credentials, options) =>
-  PgClient.make(pgConfig(credentials, options)).pipe(Effect.provide(Reactivity.layer));
+  PgClient.make(pgConfig(credentials, options)).pipe(
+    Effect.provideServiceEffect(Reactivity.Reactivity, Reactivity.make),
+  );
 
 export const Connector = Context.Reference<Connect>("effect-orm-planetscale/Connector", {
   defaultValue: () => pg,

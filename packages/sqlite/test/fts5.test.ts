@@ -78,7 +78,7 @@ describe("FTS5", () => {
         expect(rows).toHaveLength(1);
         expect(plain(rows[0])).toMatchObject({ id: 1, title: "[Running] with Effect" });
         expect(yield* Effect.fromOption(Arr.getUnsafe(rows, 0).snippet)).toContain("<run>");
-        expect(typeof Arr.getUnsafe(rows, 0).score).toBe("number");
+        expect(Arr.getUnsafe(rows, 0).score).toBeTypeOf("number");
 
         // Joined back to its table, and with a column filter.
         const joined = yield* db

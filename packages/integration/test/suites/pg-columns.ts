@@ -182,7 +182,7 @@ export const postgresColumns = (h: Harness) => {
     seg: Column.lseg().nullable(),
     area: Column.box().nullable(),
     route: Column.path().nullable(),
-    shape: Column.polygon().nullable(),
+    outline: Column.polygon().nullable(),
     ring: Column.circle().nullable(),
   });
   const kindsApp = Database.make("pgkinds", { kinds });
@@ -219,7 +219,7 @@ export const postgresColumns = (h: Harness) => {
             ],
             closed: false,
           },
-          shape: {
+          outline: {
             points: [
               { x: 0, y: 0 },
               { x: 1, y: 0 },
@@ -258,7 +258,7 @@ export const postgresColumns = (h: Harness) => {
           ],
           closed: false,
         });
-        expect(plain(row.shape)).toEqual({
+        expect(plain(row.outline)).toEqual({
           points: [
             { x: 0, y: 0 },
             { x: 1, y: 0 },

@@ -180,6 +180,7 @@ const selectWhereIn = (
             ReadonlyArray<Record<string, unknown>>,
             QueryError
           >,
+        { concurrency: 1 },
       ),
       Arr.flatten,
     );
@@ -220,11 +221,7 @@ export const findBy = <
   const execute = (key: unknown) => noSchemaError(SqlResolver.request(key, resolver));
   return {
     execute,
-    executeOption: (key) =>
-      execute(key).pipe(
-        Effect.map(Option.some),
-        Effect.catchTag("NoSuchElementError", () => Effect.succeedNone),
-      ),
+    executeOption: (key) => Effect.catchNoSuchElement(execute(key)),
     resolver,
   } as FindBy<any, any>;
 };

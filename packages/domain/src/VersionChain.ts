@@ -589,21 +589,29 @@ export const make = <S, T extends AnyTables, I>(config: {
       yield* db
         .insert(rootVersion)
         .values({ ...who.root, id, version, action, actor: Option.fromUndefinedOr(who.actor) });
-      for (const level of levels) {
-        const values = R.fromEntries(
-          R.toEntries(content.state).filter(([key]) => level.writableKeys.includes(key)),
-        );
-        yield* db.insert(level.version).values({ ...values, id, version });
-        for (const [key, fact] of level.facts) {
-          const raw = content.state[key];
-          const value = Option.isOption(raw) ? raw : Option.fromUndefinedOr(raw);
-          if (Option.isSome(value)) {
-            yield* db.insert(fact).values({ id, version, [key]: value.value });
-          }
-        }
-      }
+      // A fact table holds a row only at the versions that have a value.
+      const writeFact = Effect.fnUntraced(function* ([
+        key,
+        fact,
+      ]: (typeof levels)[number]["facts"][number]) {
+        const raw = content.state[key];
+        const value = Option.isOption(raw) ? raw : Option.fromUndefinedOr(raw);
+        if (Option.isSome(value))
+          yield* db.insert(fact).values({ id, version, [key]: value.value });
+      });
+      const writeLevel = Effect.fnUntraced(function* (level: (typeof levels)[number]) {
+        yield* db.insert(level.version).values({
+          ...R.fromEntries(
+            R.toEntries(content.state).filter(([key]) => level.writableKeys.includes(key)),
+          ),
+          id,
+          version,
+        });
+        yield* Effect.forEach(level.facts, writeFact, { concurrency: 1, discard: true });
+      });
+      yield* Effect.forEach(levels, writeLevel, { concurrency: 1, discard: true });
       if (keyed !== undefined) {
-        for (const [key, values] of R.toEntries(content.keyed)) {
+        const writeKeyed = Effect.fnUntraced(function* ([key, values]: [string, Row]) {
           yield* db.insert(keyed.table).values({
             ...R.fromEntries(
               R.toEntries(values).filter(([column]) => keyed.writableColumns.includes(column)),
@@ -612,7 +620,11 @@ export const make = <S, T extends AnyTables, I>(config: {
             version,
             [keyed.name]: key,
           });
-        }
+        });
+        yield* Effect.forEach(R.toEntries(content.keyed), writeKeyed, {
+          concurrency: 1,
+          discard: true,
+        });
       }
     });
 
@@ -650,7 +662,7 @@ export const make = <S, T extends AnyTables, I>(config: {
           new VersionTreeError({ message: `${leaf}.create: "${input.id}" is not a UUID` }),
         );
       }
-      const write = Effect.gen(function* () {
+      const write = Effect.fn("VersionChain.create.write")(function* () {
         const [inserted] = (yield* db
           .insert(identity)
           .values({
@@ -661,13 +673,14 @@ export const make = <S, T extends AnyTables, I>(config: {
           .returning({ id: identityId })) as ReadonlyArray<{ readonly id: string }>;
         const id = inserted!.id;
         const stable = present(input.stable ?? {});
-        for (const level of levels) {
+        const writeStable = Effect.fnUntraced(function* (level: (typeof levels)[number]) {
           yield* db.insert(level.stable).values({
             ...R.fromEntries(R.toEntries(stable).filter(([key]) => level.stableKeys.includes(key))),
             id,
             type: leaf,
           });
-        }
+        });
+        yield* Effect.forEach(levels, writeStable, { concurrency: 1, discard: true });
         yield* writeVersion(
           id,
           0n,
@@ -683,7 +696,7 @@ export const make = <S, T extends AnyTables, I>(config: {
         return { id, version: 0n };
       });
       const id = input.id ?? "";
-      return yield* atomically(id, 0n, write).pipe(
+      return yield* atomically(id, 0n, write()).pipe(
         Effect.catchIf(isUniqueOn(identityKey), () =>
           Effect.fail(new NodeAlreadyExists({ type: leaf, id })),
         ),

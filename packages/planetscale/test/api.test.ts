@@ -122,9 +122,8 @@ describe("PlanetScale API", () => {
       const error = yield* Effect.flip(Api.getBranch("app", "dev")).pipe(
         Effect.provide(layer({ token: Redacted.make("very-secret") })),
       );
-      expect(Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))(error)).not.toContain(
-        "very-secret",
-      );
+      const json = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(error);
+      expect(json).not.toContain("very-secret");
       expect(error.status).toBe(401);
     }),
   );

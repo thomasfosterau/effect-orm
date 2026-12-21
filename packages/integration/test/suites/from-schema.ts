@@ -14,14 +14,20 @@ import { assert, describe, expect } from "vite-plus/test";
 import { Client, Column, Database, eq, Relation, Table } from "@thomasfosterau/effect-orm";
 import * as Pg from "@thomasfosterau/effect-orm-pg";
 import * as Sqlite from "@thomasfosterau/effect-orm-sqlite";
-import { type Env, type Harness, rawQuery, test as registerTest } from "../harness.ts";
+import {
+  type Env,
+  ExpectationError,
+  type Harness,
+  rawQuery,
+  test as registerTest,
+} from "../harness.ts";
 import * as R from "effect/Record";
 
 class Member extends Schema.Class<Member>("Member")({
   id: Schema.Int,
   email: Schema.String.check(Schema.isMaxLength(320)),
   bio: Schema.OptionFromNullOr(Schema.String),
-  admin: Schema.Boolean,
+  isAdmin: Schema.Boolean,
   role: Schema.Literals(["member", "owner"]),
   score: Schema.Finite,
   visits: Schema.BigInt,
@@ -30,7 +36,7 @@ class Member extends Schema.Class<Member>("Member")({
   seenAt: Schema.OptionFromNullOr(Schema.DateTimeUtcFromString),
 }) {}
 
-const Meta = Schema.Struct({ pinned: Schema.Boolean, at: Schema.DateTimeUtc });
+const Meta = Schema.Struct({ isPinned: Schema.Boolean, at: Schema.DateTimeUtc });
 
 const Note = Schema.Struct({
   id: Schema.Int,
@@ -75,7 +81,7 @@ export const fromSchema = (h: Harness) => {
   const ada = {
     email: "ada@example.com",
     bio: Option.none<string>(),
-    admin: true,
+    isAdmin: true,
     role: "owner",
     score: 1.5,
     visits: 42n,
@@ -93,7 +99,7 @@ export const fromSchema = (h: Harness) => {
           id: "integer",
           email: "varchar(320)",
           bio: "text",
-          admin: "boolean",
+          isAdmin: "boolean",
           role: "text",
           score: "double precision",
           visits: "bigint",
@@ -111,14 +117,14 @@ export const fromSchema = (h: Harness) => {
         assert.isDefined(row);
         expect(row).toEqual({ id: 1, ...ada });
         // a row is the class's fields, so it makes an instance
-        expect(new Member(row).admin).toBe(true);
+        expect(new Member(row).isAdmin).toBe(true);
       }));
 
     test("overrides: JSON columns and a foreign key, loaded by a relation", (db) =>
       Effect.gen(function* () {
         yield* db.insert(members).values(ada);
         yield* db.insert(notes).values([
-          { memberId: 1, body: "a", tags: ["x", "y"], meta: { pinned: true, at } },
+          { memberId: 1, body: "a", tags: ["x", "y"], meta: { isPinned: true, at } },
           { memberId: 1, body: "b", tags: [], meta: Option.none() },
         ]);
         const rows = yield* db.select().from(notes).orderBy(notes.id);
@@ -128,7 +134,7 @@ export const fromSchema = (h: Harness) => {
             memberId: 1,
             body: "a",
             tags: ["x", "y"],
-            meta: Option.some({ pinned: true, at }),
+            meta: Option.some({ isPinned: true, at }),
           },
           { id: 2, memberId: 1, body: "b", tags: [], meta: Option.none() },
         ]);
@@ -177,7 +183,12 @@ export const fromSchema = (h: Harness) => {
       label: Model.Field({
         select: Schema.String,
         insert: Schema.String.pipe(
-          Schema.withConstructorDefault(Effect.promise(() => Promise.resolve("later"))),
+          Schema.withConstructorDefault(
+            Effect.tryPromise({
+              try: () => Promise.resolve("later"),
+              catch: () => new ExpectationError({ message: "Promise.resolve rejected" }),
+            }).pipe(Effect.orDie),
+          ),
         ),
       }),
       createdAt: Model.DateTimeInsert,
@@ -292,7 +303,7 @@ export const fromSchema = (h: Harness) => {
           memberId: 1,
           body: "a",
           tags: ["x"],
-          meta: Option.some({ pinned: true, at }),
+          meta: Option.some({ isPinned: true, at }),
         };
         yield* db.insert(docs).values([row, { ...row, id: 2, meta: Option.none() }]);
         expect(yield* db.select().from(docs).orderBy(docs.id)).toEqual([
@@ -338,7 +349,7 @@ export const fromSchema = (h: Harness) => {
           memberId: 1,
           body: "a",
           tags: ["x"],
-          meta: Option.some({ pinned: true, at }),
+          meta: Option.some({ isPinned: true, at }),
         };
         yield* db.insert(docs).values([row, { ...row, id: 2, meta: Option.none() }]);
         expect(yield* db.select().from(docs).orderBy(docs.id)).toEqual([

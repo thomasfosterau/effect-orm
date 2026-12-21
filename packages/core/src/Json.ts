@@ -29,7 +29,9 @@
  * sub-schema. That keeps decoding identical on every driver, and a JSON
  * string scalar is never confused with JSON text.
  */
+import * as P from "effect/Predicate";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as AST from "effect/SchemaAST";
 import {
@@ -267,7 +269,7 @@ const stepAst = (ast: AST.AST, key: Key, path: ReadonlyArray<Key>): Located => {
   };
   return Match.value(a).pipe(
     Match.tag("Objects", (x) => {
-      if (typeof key !== "string") return fail();
+      if (!P.isString(key)) return fail();
       const ps = x.propertySignatures.find((p) => p.name === key);
       if (ps) return { ast: ps.type, nullable: AST.isOptional(ps.type) };
       if (Arr.isReadonlyArrayNonEmpty(x.indexSignatures))
@@ -275,7 +277,7 @@ const stepAst = (ast: AST.AST, key: Key, path: ReadonlyArray<Key>): Located => {
       return fail();
     }),
     Match.tag("Arrays", (x) => {
-      if (typeof key !== "number") return fail();
+      if (!P.isNumber(key)) return fail();
       if (key < x.elements.length)
         return {
           ast: Arr.getUnsafe(x.elements, key),
@@ -293,13 +295,14 @@ const stepAst = (ast: AST.AST, key: Key, path: ReadonlyArray<Key>): Located => {
           canBeNull = true;
           continue;
         }
-        try {
-          const r = stepAst(member, key, path);
-          found.push(r.ast);
-          canBeNull ||= r.nullable;
-        } catch (e) {
-          if (!(e instanceof PathError)) throw e;
+        const step = Result.try(() => stepAst(member, key, path));
+        if (Result.isSuccess(step)) {
+          found.push(step.success.ast);
+          canBeNull ||= step.success.nullable;
+        } else if (step.failure instanceof PathError) {
           canBeNull = true;
+        } else {
+          throw step.failure;
         }
       }
       if (Arr.isReadonlyArrayEmpty(found)) return fail();
@@ -352,7 +355,7 @@ const pgSteps = (base: Node, path: ReadonlyArray<Key>, last: "->" | "->>"): Node
     path
       .map(
         (k, i) =>
-          ` ${i === path.length - 1 ? last : "->"} ${typeof k === "number" ? String(k) : quoteString(k)}`,
+          ` ${i === path.length - 1 ? last : "->"} ${P.isNumber(k) ? String(k) : quoteString(k)}`,
       )
       .join(""),
     ")",
@@ -370,7 +373,7 @@ const pgPathArray = (path: ReadonlyArray<Key>): string =>
 const sqlitePath = (path: ReadonlyArray<Key>, append = false): Node => {
   let out = "$";
   for (const k of path) {
-    if (typeof k === "number") out += `[${k}]`;
+    if (P.isNumber(k)) out += `[${k}]`;
     else if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) out += `.${k}`;
     // A quoted label reads JSON string escapes, so a backslash must be escaped too.
     else if (!k.includes('"')) out += `.${JSON.stringify(k)}`;
@@ -499,14 +502,14 @@ const scalarOf = (ast: AST.AST): Scalar | undefined => {
         return true;
       }),
       Match.tag("Literal", (x) => {
-        if (typeof x.literal === "string") kinds.add("string");
-        else if (typeof x.literal === "number") kinds.add("number");
-        else if (typeof x.literal === "boolean") kinds.add("boolean");
+        if (P.isString(x.literal)) kinds.add("string");
+        else if (P.isNumber(x.literal)) kinds.add("number");
+        else if (P.isBoolean(x.literal)) kinds.add("boolean");
         else return false;
         return true;
       }),
       Match.tag("Enum", (x) => {
-        for (const [, v] of x.enums) kinds.add(typeof v === "number" ? "number" : "string");
+        for (const [, v] of x.enums) kinds.add(P.isNumber(v) ? "number" : "string");
         return true;
       }),
       Match.tag("Null", () => {

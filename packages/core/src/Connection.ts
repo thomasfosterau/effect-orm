@@ -23,6 +23,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import type * as Reactivity from "effect/reactivity/Reactivity";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -296,15 +297,14 @@ export class DecodeError extends Schema.TaggedError<DecodeError>("effect-orm/Dec
   }
 }
 
-const causeMessage = (cause: unknown): string => {
-  if (cause instanceof Error) return cause.message;
-  try {
-    return String(cause);
-  } catch {
-    // An object without a usable toString (e.g. a null-prototype one).
-    return Inspectable.toStringUnknown(cause);
-  }
-};
+const causeMessage = (cause: unknown): string =>
+  cause instanceof Error
+    ? cause.message
+    : // An object without a usable toString (e.g. a null-prototype one) throws.
+      Result.getOrElse(
+        Result.try(() => String(cause)),
+        () => Inspectable.toStringUnknown(cause),
+      );
 
 export type QueryError = SqlError | EncodeError | DecodeError;
 
@@ -339,6 +339,7 @@ export const toFragment = (compiled: Compiled): Effect.Effect<Statement.Fragment
             : Effect.succeed(slot.fragment.segments),
       ),
       (segments) => segments,
+      { concurrency: 1 },
     ),
     (parts) => Statement.fragment(parts.flat()),
   ).pipe(Effect.mapError((cause) => new EncodeError({ cause, sql: compiled.sql })));
@@ -557,18 +558,18 @@ export const executeBatch = (
 ): Effect.Effect<ReadonlyArray<unknown>, WriteError> =>
   Effect.gen(function* () {
     if (Arr.isReadonlyArrayEmpty(steps)) return [];
-    for (const step of steps) {
-      if (step.conn.primary !== conn.primary)
-        return yield* Effect.die(
-          new Error("db.batch: every query must run on the database the batch runs on"),
-        );
-    }
+    if (steps.some((step) => step.conn.primary !== conn.primary))
+      return yield* Effect.die(
+        new Error("db.batch: every query must run on the database the batch runs on"),
+      );
     yield* Effect.annotateCurrentSpan({
       "db.operation.name": "BATCH",
       "db.operation.batch.size": steps.length,
       ...(conn.database === undefined ? {} : { "effect_orm.database": conn.database }),
     });
-    const fragments = yield* Effect.forEach(steps, (step) => toFragment(step.compiled));
+    const fragments = yield* Effect.forEach(steps, (step) => toFragment(step.compiled), {
+      concurrency: 1,
+    });
     // The builders alias their columns themselves, so no name transforms.
     const raw = conn.primary.withoutTransforms();
     const run = raw.batch(fragments.map((fragment) => raw<Record<string, unknown>>`${fragment}`));
@@ -585,14 +586,22 @@ export const executeBatch = (
         steps.flatMap((step) => (step.table ? [step.table] : [])),
       ),
     );
-    const decoded = yield* Effect.forEach(steps, (step, i) =>
-      step.decode(results[i] as RawRows, step.compiled.sql),
+    const decoded = yield* Effect.forEach(
+      steps,
+      (step, i) => step.decode(results[i] as RawRows, step.compiled.sql),
+      { concurrency: 1 },
     );
-    for (const [i, step] of steps.entries()) {
-      if (step.writes !== undefined) yield* recordWrite(conn, step.writes);
-      if (!step.keys) continue;
-      yield* invalidate(conn, P.isFunction(step.keys) ? step.keys(decoded[i]) : step.keys);
-    }
+    yield* Effect.forEach(
+      steps,
+      (step, i) =>
+        Effect.andThen(
+          step.writes === undefined ? Effect.void : recordWrite(conn, step.writes),
+          step.keys === undefined
+            ? Effect.void
+            : invalidate(conn, P.isFunction(step.keys) ? step.keys(decoded[i]) : step.keys),
+        ),
+      { concurrency: 1, discard: true },
+    );
     return decoded;
   }).pipe(
     // OpenTelemetry names batches `BATCH`; the driver's child span records the SQL.

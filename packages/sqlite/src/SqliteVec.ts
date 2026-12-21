@@ -23,6 +23,8 @@
  * ordinary tables (stored as BLOBs), with the distance functions.
  */
 import * as Option from "effect/Option";
+import * as P from "effect/Predicate";
+import * as Result from "effect/Result";
 import type * as Dialect from "@thomasfosterau/effect-orm/Dialect";
 import type { SqliteOnly } from "@thomasfosterau/effect-orm/Dialect";
 import * as Schema from "effect/Schema";
@@ -101,6 +103,8 @@ export const Int8: Schema.Codec<ReadonlyArray<number>, Uint8Array> = Schema.Uint
 
 /** A bit vector: its bytes, 8 dimensions to a byte. */
 export const Bit: Schema.Codec<Uint8Array, Uint8Array> = Schema.Uint8Array;
+/** The type `Bit` decodes to. */
+export type Bit = typeof Bit.Type;
 
 /** The `vec0` column type of each vector codec made by this module. */
 const vecTypes = new WeakMap<AnyCodec, string>();
@@ -364,22 +368,25 @@ export type Int8Column = (dimensions: number) => VecColumn<typeof Int8>;
 /** A column of bit vectors of `dimensions` bits (`bit[N]`). */
 export type BitColumn = (dimensions: number) => VecColumn<typeof Bit>;
 
+/** The `sqlite-vec` npm package's entry: just the part this module calls. */
+const isSqliteVec = (u: unknown): u is { readonly getLoadablePath: () => string } =>
+  P.hasProperty(u, "getLoadablePath") && P.isFunction(u.getLoadablePath);
+
 /** The library of the `sqlite-vec` npm package, for this platform. */
 export const loadablePath = (): string => {
-  let pkg: { readonly getLoadablePath: () => string };
-  try {
-    // `process.getBuiltinModule`, not an import of `node:module`, so this
-    // module loads where Node's built-ins don't (Workers, D1).
-    const require = globalThis.process
-      .getBuiltinModule("node:module")
-      .createRequire(import.meta.url);
-    pkg = require("sqlite-vec");
-  } catch {
-    throw new Error(
-      `SqliteVec.extension: install the "sqlite-vec" package, or give the library's path with SqliteVec.extension.with(path)`,
-    );
-  }
-  return pkg.getLoadablePath();
+  const pkg = Result.getOrUndefined(
+    Result.try((): unknown =>
+      // `process.getBuiltinModule`, not an import of `node:module`, so this
+      // module loads where Node's built-ins don't (Workers, D1).
+      globalThis.process.getBuiltinModule("node:module").createRequire(import.meta.url)(
+        "sqlite-vec",
+      ),
+    ),
+  );
+  if (isSqliteVec(pkg)) return pkg.getLoadablePath();
+  throw new Error(
+    `SqliteVec.extension: install the "sqlite-vec" package, or give the library's path with SqliteVec.extension.with(path)`,
+  );
 };
 
 /**

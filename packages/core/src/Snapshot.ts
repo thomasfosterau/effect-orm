@@ -216,7 +216,7 @@ export const fromDatabase = (database: Database.AnyDatabase, dialect: Dialect): 
   // Schema objects referenced while snapshotting (a column's enum type, a
   // trigger's function) that may not be declared on the database themselves.
   const referenced = new Map<string, SchemaObject.SchemaObject>();
-  const objectKey = (o: object): string => {
+  const objectKey = (o: WeakKey): string => {
     if (Table.isTable(o)) return relationKey(Table.qualifiedName(o));
     if (SchemaObject.isSchemaObject(o)) {
       const d = SchemaObject.get(o);

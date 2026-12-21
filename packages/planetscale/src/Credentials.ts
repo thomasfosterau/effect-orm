@@ -20,6 +20,7 @@
  */
 import * as Option from "effect/Option";
 import * as Duration from "effect/Duration";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import type * as Scope from "effect/Scope";
@@ -117,7 +118,9 @@ export const fromRole = (role: Api.RoleInfo): Credentials => {
     database: role.database_name,
     id: role.id,
     role: role.base_username,
-    expiresAt: Option.getOrUndefined(Option.map(role.expires_at, (at) => new Date(at))),
+    expiresAt: Option.getOrUndefined(
+      Option.map(role.expires_at, (at) => DateTime.toDateUtc(DateTime.makeUnsafe(at))),
+    ),
   });
 };
 

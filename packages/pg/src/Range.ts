@@ -15,6 +15,7 @@ import * as BigDecimal from "effect/BigDecimal";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 import * as SchemaTransformation from "effect/SchemaTransformation";
@@ -171,13 +172,7 @@ const elements = {
   int8range: element<bigint>({
     sqlType: "bigint",
     schema: Schema.BigInt,
-    parse: (s) => {
-      try {
-        return BigInt(s);
-      } catch {
-        return undefined;
-      }
-    },
+    parse: (s) => Result.getOrUndefined(Result.try(() => BigInt(s))),
     format: String,
   }),
   numrange: element<BigDecimal.BigDecimal>({

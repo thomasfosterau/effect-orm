@@ -37,18 +37,18 @@ export const Column = Schema.Struct({
   /** The value: numbers and booleans as JSON, everything else as text. */
   value: Schema.Unknown,
 });
-export interface Column extends Schema.Schema.Type<typeof Column> {}
+export type Column = typeof Column.Type;
 
 const transaction = {
-  xid: Schema.optionalKey(Schema.Number),
+  xid: Schema.optionalKey(Schema.Int),
   timestamp: Schema.optionalKey(Schema.String),
 };
 
 export const Begin = Schema.Struct({ action: Schema.Literal("B"), ...transaction });
-export interface Begin extends Schema.Schema.Type<typeof Begin> {}
+export type Begin = typeof Begin.Type;
 
 export const Commit = Schema.Struct({ action: Schema.Literal("C"), ...transaction });
-export interface Commit extends Schema.Schema.Type<typeof Commit> {}
+export type Commit = typeof Commit.Type;
 
 const rowChange = {
   schema: Schema.String,
@@ -63,7 +63,7 @@ export const Insert = Schema.Struct({
   ...rowChange,
   columns: Schema.Array(Column),
 });
-export interface Insert extends Schema.Schema.Type<typeof Insert> {}
+export type Insert = typeof Insert.Type;
 
 export const Update = Schema.Struct({
   action: Schema.Literal("U"),
@@ -72,17 +72,17 @@ export const Update = Schema.Struct({
   /** The old row's replica identity (its primary key, by default). */
   identity: Schema.optionalKey(Schema.Array(Column)),
 });
-export interface Update extends Schema.Schema.Type<typeof Update> {}
+export type Update = typeof Update.Type;
 
 export const Delete = Schema.Struct({
   action: Schema.Literal("D"),
   ...rowChange,
   identity: Schema.Array(Column),
 });
-export interface Delete extends Schema.Schema.Type<typeof Delete> {}
+export type Delete = typeof Delete.Type;
 
 export const Truncate = Schema.Struct({ action: Schema.Literal("T"), ...rowChange });
-export interface Truncate extends Schema.Schema.Type<typeof Truncate> {}
+export type Truncate = typeof Truncate.Type;
 
 /** A message written with `pg_logical_emit_message`. */
 export const Message = Schema.Struct({
@@ -91,7 +91,7 @@ export const Message = Schema.Struct({
   prefix: Schema.String,
   content: Schema.String,
 });
-export interface Message extends Schema.Schema.Type<typeof Message> {}
+export type Message = typeof Message.Type;
 
 /** One wal2json (format version 2) record. */
 export const Change = Schema.Union([Begin, Commit, Insert, Update, Delete, Truncate, Message]);
@@ -210,10 +210,13 @@ const read =
       ];
       return sql<{ data: string }>`SELECT data FROM ${sql.literal(fn)}(${sql.csv(args)})`.pipe(
         Effect.flatMap((rows) =>
-          Effect.forEach(rows, (r) =>
-            decodeChange(r.data).pipe(
-              Effect.mapError((cause) => new ChangeDecodeError({ data: r.data, cause })),
-            ),
+          Effect.forEach(
+            rows,
+            (r) =>
+              decodeChange(r.data).pipe(
+                Effect.mapError((cause) => new ChangeDecodeError({ data: r.data, cause })),
+              ),
+            { concurrency: 1 },
           ),
         ),
       );

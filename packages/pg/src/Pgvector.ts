@@ -97,6 +97,11 @@ export const codec = (dimensions: number): Schema.Codec<ReadonlyArray<number>, s
       Schema.Array(Schema.Finite).check(
         Schema.makeFilter(
           (v) => v.length === dimensions || `Expected a vector of ${dimensions} dimensions`,
+          {
+            identifier: "VectorDimensions",
+            title: `${dimensions} dimensions`,
+            description: "a vector with exactly this many dimensions",
+          },
         ),
       ),
       vectorTransformation,
@@ -142,6 +147,11 @@ export const sparseCodec = (dimensions?: number): Schema.Codec<SparseVector, str
             dimensions === undefined ||
             v.dimensions === dimensions ||
             `Expected a sparse vector of ${dimensions} dimensions`,
+          {
+            identifier: "SparseVectorDimensions",
+            title: `${dimensions ?? "any"} dimensions`,
+            description: "a sparse vector with this many dimensions",
+          },
         ),
       ) as unknown as Schema.Codec<SparseVector>,
       SchemaTransformation.transformEffect<SparseVector, string>({

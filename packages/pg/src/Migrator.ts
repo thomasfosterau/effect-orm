@@ -50,6 +50,7 @@ import * as R from "effect/Record";
 import { numericLiteral } from "@thomasfosterau/effect-orm/internal/numeric";
 import * as P from "effect/Predicate";
 import * as Match from "effect/Match";
+import { constraintBody } from "@thomasfosterau/effect-orm/internal/constraintBody";
 
 const pg = Dialect.postgres;
 const q = pg.quote;
@@ -143,20 +144,15 @@ export const columnDefinition = (col: Snapshot.ColumnSnapshot): string => {
 };
 
 export const constraintDefinition = (c: Snapshot.ConstraintSnapshot): string => {
-  const body = (() => {
-    switch (c.type) {
-      case "primaryKey":
-        return `PRIMARY KEY (${columnList(c.columns)})`;
-      case "unique":
-        return `UNIQUE${c.nullsNotDistinct ? " NULLS NOT DISTINCT" : ""} (${columnList(c.columns)})`;
-      case "check":
-        return `CHECK (${c.expression})`;
-      case "foreignKey":
-        return `FOREIGN KEY (${columnList(c.columns)}) REFERENCES ${Dialect.quoteQualified(pg, c.references.namespace, c.references.table)}(${columnList(c.references.columns)})${actions(c)}`;
-      case "exclude":
-        return `EXCLUDE USING ${c.using} (${c.elements.map((e) => `${e.expression} WITH ${e.operator}`).join(", ")})${c.where !== undefined ? ` WHERE (${c.where})` : ""}`;
-    }
-  })();
+  const body = constraintBody(c, {
+    columnList,
+    unique: (k) =>
+      `UNIQUE${k.nullsNotDistinct ? " NULLS NOT DISTINCT" : ""} (${columnList(k.columns)})`,
+    foreignKey: (k) =>
+      `FOREIGN KEY (${columnList(k.columns)}) REFERENCES ${Dialect.quoteQualified(pg, k.references.namespace, k.references.table)}(${columnList(k.references.columns)})${actions(k)}`,
+    exclude: (k) =>
+      `EXCLUDE USING ${k.using} (${k.elements.map((e) => `${e.expression} WITH ${e.operator}`).join(", ")})${k.where !== undefined ? ` WHERE (${k.where})` : ""}`,
+  });
   if (c.onConflict !== undefined) {
     return Migration.unsupported(`ON CONFLICT on constraint ${c.name} is SQLite only`);
   }

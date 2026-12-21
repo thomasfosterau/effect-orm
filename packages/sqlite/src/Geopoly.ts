@@ -70,6 +70,8 @@ export const PolygonFromJson: Schema.Codec<Polygon, string> = Schema.fromJsonStr
     SchemaTransformation.transform<Polygon, Polygon>({ decode: (p) => p, encode: close }),
   ),
 );
+/** The type `PolygonFromJson` decodes to. */
+export type PolygonFromJson = typeof PolygonFromJson.Type;
 
 const Json = nullable(PolygonFromJson);
 

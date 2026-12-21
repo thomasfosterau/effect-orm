@@ -1,4 +1,6 @@
 import * as Effect from "effect/Effect";
+import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -84,10 +86,10 @@ export const keysetKeys = (s: SelectState): ReadonlyArray<KeysetKey> | undefined
   const m = Table.meta(s.from);
   if (m.source) return undefined;
   const pk = Table.primaryKeyColumns(s.from);
-  if (pk.length === 0) return undefined;
+  if (Arr.isReadonlyArrayEmpty(pk)) return undefined;
   const columns = Object.values(m.columns);
   const columnOf = (node: Node) =>
-    node._tag === "Column" && node.table === m.name
+    P.isTagged(node, "Column") && node.table === m.name
       ? columns.find((c) => c.name === node.name)
       : undefined;
   const keys: Array<KeysetKey> = [];

@@ -29,7 +29,7 @@ const exchange = <A, R, B, E>(
 export const postgresChannels = (h: Harness) => {
   const orders = Table.make("orders", { id: Column.integer().primaryKey() });
   const app = Database.make("pgchannels", { orders });
-  const Order = Schema.Struct({ id: Schema.Number, total: Schema.Number });
+  const Order = Schema.Struct({ id: Schema.Finite, total: Schema.Finite });
 
   describe("postgres listen and notify", () => {
     test(h, "typed JSON payloads, sent on commit only", () =>

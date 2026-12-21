@@ -191,7 +191,7 @@ export const types = (h: Harness) => {
       text: "héllo \"world\" 'quoted' \\ 🚀",
       n: 1.25,
       nested: { list: [1, null, -3] },
-      flag: false,
+      isFlagged: false,
     };
 
     test("round-trips nested objects, arrays, unicode and nulls", (db, s) =>

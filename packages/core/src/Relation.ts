@@ -169,7 +169,7 @@ type Nullable<C> = C extends { readonly _NotNull: true } ? false : true;
 // Constructors
 // ---------------------------------------------------------------------------
 
-const ownerOf = (column: object, what: string): Table.AnyTable => {
+const ownerOf = (column: WeakKey, what: string): Table.AnyTable => {
   const table = Table.ofColumn(column);
   if (table === undefined) throw new Error(`Relation: ${what} is not a column of a table`);
   return table;
@@ -390,15 +390,13 @@ type Targets<S extends Spec, Dbs extends Database.AnyDatabase> = [Dbs] extends [
       : M
     : unknown;
 
-const unbounded = { concurrency: "unbounded" } as const;
-
 /**
  * Resolvers per relation and client, so concurrent loads of one relation
  * (e.g. `fetch` for many rows at once) share a query. A relation defined
  * once and reused keeps its resolvers; one built inline gets fresh ones.
  */
 const resolvers = new WeakMap<AnyRelation, WeakMap<object, unknown>>();
-const cached = <A>(relation: AnyRelation, db: object, build: () => A): A => {
+const cached = <A>(relation: AnyRelation, db: WeakKey, build: () => A): A => {
   let byDb = resolvers.get(relation);
   if (byDb === undefined) resolvers.set(relation, (byDb = new WeakMap()));
   let found = byDb.get(db) as A | undefined;
@@ -427,7 +425,7 @@ const loadOne = (
         const key = keyOf(row);
         return key === undefined ? Effect.succeed([]) : lookup.execute(key);
       },
-      unbounded,
+      { concurrency: "unbounded" },
     );
   } else {
     const lookup = cached(relation, db, () =>
@@ -438,7 +436,7 @@ const loadOne = (
       (row) => {
         const key = keyOf(row);
         return key === undefined
-          ? Effect.succeed(Option.none())
+          ? Effect.succeedNone
           : lookup
               .executeOption(key as never)
               .pipe(
@@ -447,7 +445,7 @@ const loadOne = (
                 ),
               );
       },
-      unbounded,
+      { concurrency: "unbounded" },
     );
   }
   if (Arr.isReadonlyArrayEmpty(R.keys(relation.nested))) return values;
@@ -497,7 +495,7 @@ const loadThrough = (
         const key = keyValue(row[relation.sourceKey.key]);
         return key === undefined ? Effect.succeed([] as ReadonlyArray<Row>) : links.execute(key);
       },
-      unbounded,
+      { concurrency: "unbounded" },
     );
     const keys = [
       ...new Set(
@@ -525,6 +523,7 @@ const loadThrough = (
             where(inArray(relation.targetKey as any, [keys[0]] as any)).toSQL().params.length - 1,
         ),
         (predicate) => where(predicate).asEffect(),
+        { concurrency: 1 },
       ),
     );
     const rank = new Map<unknown, number>();
@@ -547,7 +546,7 @@ const loadRows = (
   if (Arr.isReadonlyArrayEmpty(rows) || Arr.isReadonlyArrayEmpty(names))
     return Effect.succeed(rows);
   return Effect.map(
-    Effect.forEach(names, (name) => loadOne(db, rows, spec[name]!), unbounded),
+    Effect.forEach(names, (name) => loadOne(db, rows, spec[name]!), { concurrency: "unbounded" }),
     (columns) =>
       rows.map((row, i) => {
         const out: Row = { ...row };

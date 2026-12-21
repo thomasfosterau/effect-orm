@@ -4,6 +4,7 @@
  *
  *     node scripts/coverage-summary.ts >> "$GITHUB_STEP_SUMMARY"
  */
+import * as P from "effect/Predicate";
 import { readFileSync } from "node:fs";
 import { relative } from "node:path";
 import * as Arr from "effect/Array";
@@ -16,9 +17,9 @@ interface Metric {
 type Metrics = Record<"lines" | "statements" | "functions" | "branches", Metric>;
 
 const keys = ["lines", "statements", "functions", "branches"] as const;
-const isRecord = (u: unknown): u is Record<string, unknown> => typeof u === "object" && u !== null;
+const isRecord = (u: unknown): u is Record<string, unknown> => P.isObjectOrArray(u);
 const isMetric = (u: unknown): u is Metric =>
-  isRecord(u) && typeof u.total === "number" && typeof u.covered === "number";
+  isRecord(u) && P.isNumber(u.total) && P.isNumber(u.covered);
 const isMetrics = (u: unknown): u is Metrics => isRecord(u) && keys.every((k) => isMetric(u[k]));
 
 const parsed: unknown = JSON.parse(readFileSync("coverage/coverage-summary.json", "utf8"));

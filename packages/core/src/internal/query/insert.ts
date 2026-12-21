@@ -1,4 +1,6 @@
 import * as Effect from "effect/Effect";
+import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
 import * as Effectable from "effect/Effectable";
 import type { SqlError } from "effect/sql/SqlError";
 import type * as Statement from "effect/sql/Statement";
@@ -145,12 +147,15 @@ export const withDefaults = (
   const missing = Object.values(Table.meta(table).columns).filter(
     (col) => row[col.key] === undefined && hasAppDefault(col),
   );
-  if (missing.length === 0) return Effect.succeed(row);
+  if (Arr.isReadonlyArrayEmpty(missing)) return Effect.succeed(row);
   return Effect.map(
-    Effect.forEach(missing, (col) =>
-      col.config.defaultEffect !== undefined
-        ? col.config.defaultEffect
-        : Effect.sync(col.config.defaultFn!),
+    Effect.forEach(
+      missing,
+      (col) =>
+        col.config.defaultEffect !== undefined
+          ? col.config.defaultEffect
+          : Effect.sync(col.config.defaultFn!),
+      { concurrency: 1 },
     ),
     (values) => {
       const out: Record<string, unknown> = { ...row };
@@ -177,10 +182,10 @@ export const withSyncDefaults = (
 
 /** The insert with every row's application-side defaults run. */
 export const resolveInsert = (s: InsertState): Effect.Effect<InsertState> =>
-  s.select || s.rows.length === 0
+  s.select || Arr.isReadonlyArrayEmpty(s.rows)
     ? Effect.succeed(s)
     : Effect.map(
-        Effect.forEach(s.rows, (row) => withDefaults(s.table, row)),
+        Effect.forEach(s.rows, (row) => withDefaults(s.table, row), { concurrency: 1 }),
         (rows) => ({ ...s, rows }),
       );
 
@@ -192,8 +197,8 @@ export const resolveInsert = (s: InsertState): Effect.Effect<InsertState> =>
  */
 export const insertSelection = (s: SelectState): Record<string, AnyExpr> => {
   const selection: Selection =
-    s.selection ?? (s.joins.length === 0 ? Table.meta(s.from).columns : {});
-  if (Object.keys(selection).length === 0 || !isFlatSelection(selection))
+    s.selection ?? (Arr.isReadonlyArrayEmpty(s.joins) ? Table.meta(s.from).columns : {});
+  if (Arr.isReadonlyArrayEmpty(Object.keys(selection)) || !isFlatSelection(selection))
     throw new Error("insert(...).select(query) needs a flat selection: select({ a: t.a, ... })");
   return Object.fromEntries(
     Object.entries(selection).map(([k, e]) => [k, { ...(e as AnyExpr), selectNode: undefined }]),
@@ -216,7 +221,7 @@ export const renderInsertSelect = (c: Compiler, s: InsertState, select: SelectSt
   // SQLite parses `SELECT ... FROM t ON CONFLICT` as a join unless the
   // SELECT has a WHERE: add `WHERE true`, as its docs advise.
   const where =
-    s.onConflict && c.dialect.name === "sqlite" && select.where.length === 0
+    s.onConflict && c.dialect.name === "sqlite" && Arr.isReadonlyArrayEmpty(select.where)
       ? [raw("true")]
       : select.where;
   const state: SelectState = { ...select, selection, where };
@@ -245,7 +250,8 @@ export const renderSet = (
     const rhs = isExpr(value) ? value.node : bindTo(col, value);
     parts.push(`${c.quote(col.name)} = ${c.node(rhs, qualify)}`);
   }
-  if (parts.length === 0) throw new Error(`Empty SET for table ${Table.meta(table).sqlName}`);
+  if (Arr.isReadonlyArrayEmpty(parts))
+    throw new Error(`Empty SET for table ${Table.meta(table).sqlName}`);
   return parts.join(", ");
 };
 
@@ -260,10 +266,9 @@ export const renderInsert = (c: Compiler, s: InsertState, returning: Plan | unde
       target = ` ON CONSTRAINT ${c.quote(oc.constraint)}`;
     }
     if (oc.targetWhere) target += ` WHERE ${c.node(oc.targetWhere, false)}`;
-    sql +=
-      oc._tag === "Nothing"
-        ? ` ON CONFLICT${target} DO NOTHING`
-        : ` ON CONFLICT${target} DO UPDATE SET ${renderSet(c, s.table, oc.set, true)}${oc.setWhere ? ` WHERE ${c.node(oc.setWhere)}` : ""}`;
+    sql += P.isTagged(oc, "Nothing")
+      ? ` ON CONFLICT${target} DO NOTHING`
+      : ` ON CONFLICT${target} DO UPDATE SET ${renderSet(c, s.table, oc.set, true)}${oc.setWhere ? ` WHERE ${c.node(oc.setWhere)}` : ""}`;
   }
   if (returning) sql += ` RETURNING ${renderFields(c, returning, false)}`;
   return sql;
@@ -304,7 +309,7 @@ export const insertValues = (c: Compiler, s: InsertState): string => {
         })
         .join(", ")})`,
   );
-  return columns.length === 0
+  return Arr.isReadonlyArrayEmpty(columns)
     ? `${insertInto(c, s)} DEFAULT VALUES`
     : `${insertInto(c, s)} (${columns.map((col) => c.quote(col.name)).join(", ")}) VALUES ${values.join(", ")}`;
 };
@@ -477,7 +482,7 @@ export const conflictTarget = (
     ? { target: [] }
     : Array.isArray(target)
       ? { target: target.map((t) => t.name) }
-      : "constraint" in target && typeof target.constraint === "string"
+      : "constraint" in target && P.isString(target.constraint)
         ? { target: [], constraint: target.constraint }
         : { target: [(target as Table.AnyColumn).name] };
 

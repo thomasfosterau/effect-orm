@@ -2,12 +2,14 @@
  * Column constructors for Postgres types, over the dialect-neutral
  * `ColumnBuilder` from `@thomasfosterau/effect-orm`.
  */
+import * as Match from "effect/Match";
 import type * as Composite from "./Composite.ts";
 import * as BigDecimal from "effect/BigDecimal";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { isMaxChars } from "@thomasfosterau/effect-orm/internal/maxChars";
 import * as SchemaAST from "effect/SchemaAST";
 import * as SchemaIssue from "effect/SchemaIssue";
 import { Dialect, type Requirement } from "@thomasfosterau/effect-orm";
@@ -81,13 +83,6 @@ export const real = () => custom("real", FloatOrText);
 
 export const doublePrecision = () => custom("double precision", Float);
 export const text = () => custom("text", Schema.String);
-
-/** At most `length` characters, counted as Postgres counts them (code points). */
-const isMaxChars = (length: number) =>
-  Schema.makeFilter<string>(
-    // oxlint-disable-next-line typescript/no-misused-spread -- Postgres counts code points too
-    (s) => [...s].length <= length || `Expected at most ${length} characters`,
-  );
 
 /**
  * `varchar(length)`, or `varchar` with no limit. Values longer than `length`
@@ -399,11 +394,10 @@ const BigDecimalFromNumeric: Schema.Codec<BigDecimal.BigDecimal, string | number
       Schema.BigDecimal,
       SchemaTransformation.transformEffect({
         decode: (str) =>
-          Option.match(BigDecimal.fromString(str), {
-            onNone: () =>
-              Effect.fail(new SchemaIssue.InvalidValue({ message: "Expected a numeric" }, str)),
-            onSome: Effect.succeed,
-          }),
+          Effect.fromOption(
+            BigDecimal.fromString(str),
+            () => new SchemaIssue.InvalidValue({ message: "Expected a numeric" }, str),
+          ),
         encode: (value) => Effect.succeed(BigDecimal.format(value)),
       }),
     ),
@@ -445,14 +439,11 @@ export function numeric(
   options?: NumericOptions & { readonly mode?: "bigdecimal" | "number" | "string" },
 ): ColumnBuilder<AnyCodec> {
   const type = numericType(options);
-  switch (options?.mode) {
-    case "number":
-      return custom(type, NumberFromNumeric);
-    case "string":
-      return custom(type, NumericText);
-    default:
-      return custom(type, BigDecimalFromNumeric);
-  }
+  return Match.value(options?.mode).pipe(
+    Match.when("number", (): ColumnBuilder<AnyCodec> => custom(type, NumberFromNumeric)),
+    Match.when("string", () => custom(type, NumericText)),
+    Match.orElse(() => custom(type, BigDecimalFromNumeric)),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -480,11 +471,10 @@ const BytesFromBytea: Schema.Codec<Uint8Array, Uint8Array | string> = Schema.Uni
     SchemaTransformation.transformEffect({
       decode: (value) =>
         P.isString(value)
-          ? Option.match(hexBytes(value), {
-              onNone: () =>
-                Effect.fail(new SchemaIssue.InvalidValue({ message: "Expected bytea hex" }, value)),
-              onSome: Effect.succeed,
-            })
+          ? Effect.fromOption(
+              hexBytes(value),
+              () => new SchemaIssue.InvalidValue({ message: "Expected bytea hex" }, value),
+            )
           : // A plain Uint8Array over the same memory, not a Buffer.
             Effect.succeed(new Uint8Array(value.buffer, value.byteOffset, value.byteLength)),
       encode: (value) => Effect.succeed(value),

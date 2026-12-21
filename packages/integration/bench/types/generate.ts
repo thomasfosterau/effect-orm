@@ -2,6 +2,7 @@
  * Writes a schema the size of the largest app (about 200 tables and 150
  * views in one database) and queries over it, for `run.ts` to type-check.
  */
+import * as Arr from "effect/Array";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -75,20 +76,15 @@ const query = (q: number) => {
   const a = (q * 11) % TABLES;
   const b = (q * 11 + 5) % TABLES;
   const v = q % VIEWS;
-  switch (q % 6) {
-    case 0:
-      return `  yield* db.select({ id: t${a}.id, x: t${a}.c0, y: t${b}.c1 }).from(t${a}).innerJoin(t${b}, eq(t${b}.ownerId, t${a}.id)).where(and(eq(t${a}.id, 1), isNotNull(t${b}.c0))).orderBy(desc(t${a}.id)).limit(20);`;
-    case 1:
-      return `  yield* db.select().from(t${a}).leftJoin(t${b}, eq(t${b}.parentId, t${a}.id)).where(exists(db.select({ id: t${b}.id }).from(t${b}).correlate(t${a}).where(eq(t${b}.ownerId, t${a}.id))));`;
-    case 2:
-      return `  yield* db.insert(t${a}).values(row${a}).returning({ id: t${a}.id });`;
-    case 3:
-      return `  yield* db.update(t${a}).set({ c0: c0${a} }).where(eq(t${a}.id, 1));`;
-    case 4:
-      return `  yield* db.select({ id: v${v}.id, label: v${v}.label, n: count() }).from(v${v}).groupBy(v${v}.id, v${v}.label);`;
-    default:
-      return `  yield* db.select({ id: t${a}.id }).from(t${a}).union(db.select({ id: t${b}.id }).from(t${b})).orderBy("id");`;
-  }
+  const templates = [
+    `  yield* db.select({ id: t${a}.id, x: t${a}.c0, y: t${b}.c1 }).from(t${a}).innerJoin(t${b}, eq(t${b}.ownerId, t${a}.id)).where(and(eq(t${a}.id, 1), isNotNull(t${b}.c0))).orderBy(desc(t${a}.id)).limit(20);`,
+    `  yield* db.select().from(t${a}).leftJoin(t${b}, eq(t${b}.parentId, t${a}.id)).where(exists(db.select({ id: t${b}.id }).from(t${b}).correlate(t${a}).where(eq(t${b}.ownerId, t${a}.id))));`,
+    `  yield* db.insert(t${a}).values(row${a}).returning({ id: t${a}.id });`,
+    `  yield* db.update(t${a}).set({ c0: c0${a} }).where(eq(t${a}.id, 1));`,
+    `  yield* db.select({ id: v${v}.id, label: v${v}.label, n: count() }).from(v${v}).groupBy(v${v}.id, v${v}.label);`,
+    `  yield* db.select({ id: t${a}.id }).from(t${a}).union(db.select({ id: t${b}.id }).from(t${b})).orderBy("id");`,
+  ];
+  return Arr.getUnsafe(templates, q % templates.length);
 };
 
 const queries = () => {

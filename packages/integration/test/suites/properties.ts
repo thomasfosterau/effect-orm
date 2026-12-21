@@ -3,6 +3,8 @@
  * with the database as the oracle. Each runs a fixed seed, so a failure
  * replays.
  */
+import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
 import * as Arbitrary from "effect/Arbitrary";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -92,11 +94,11 @@ const bytes = Arbitrary.array(
 /** JSON with the values JSON can't tell apart (bigint, bytes, non-finite, -0) kept distinct. */
 const canonical = (value: unknown): string =>
   JSON.stringify(value, (_, v: unknown) =>
-    typeof v === "bigint"
+    P.isBigInt(v)
       ? `${v}n`
       : v instanceof Uint8Array
         ? Array.from(v)
-        : typeof v === "number" && (!Number.isFinite(v) || Object.is(v, -0))
+        : P.isNumber(v) && (!Number.isFinite(v) || Object.is(v, -0))
           ? String(Object.is(v, -0) ? "-0" : v)
           : v,
   );
@@ -164,7 +166,7 @@ export const properties = (h: Harness) => {
   const c = h.columns;
   const docs = Table.make("prop_docs", {
     id: c.integer().autoIncrement(),
-    doc: c.json(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Number))),
+    doc: c.json(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Finite))),
   });
   const app = Database.make("properties", { docs });
 
@@ -241,31 +243,29 @@ export const properties = (h: Harness) => {
 
   describe("properties: identifiers round-trip through the catalog", () => {
     test(h, "CREATE TABLE with a quoted name introspects back as exactly that name", () =>
-      Effect.gen(function* () {
-        yield* check(identifier, (name) =>
-          Effect.gen(function* () {
-            const quoted = d.quote(name);
-            const create = `CREATE TABLE ${quoted} ("v" integer NOT NULL)`;
-            const exit = yield* Effect.exit(
-              Effect.flatMap(SqlClient.SqlClient, (sql) => sql.unsafe(create)),
-            );
-            if (Exit.isFailure(exit)) return true;
-            const tables =
-              d.name === "sqlite"
-                ? yield* rawQuery<{ name: string }>(
-                    `SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${d.literal(name)}`,
-                  )
-                : yield* rawQuery<{ name: string }>(
-                    `SELECT table_name AS name FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = $1`,
-                    [name],
-                  );
-            yield* Effect.ignore(
-              Effect.flatMap(SqlClient.SqlClient, (sql) => sql.unsafe(`DROP TABLE ${quoted}`)),
-            );
-            return tables.length === 1 && tables[0]!.name === name;
-          }),
-        );
-      }),
+      check(identifier, (name) =>
+        Effect.gen(function* () {
+          const quoted = d.quote(name);
+          const create = `CREATE TABLE ${quoted} ("v" integer NOT NULL)`;
+          const exit = yield* Effect.exit(
+            Effect.flatMap(SqlClient.SqlClient, (sql) => sql.unsafe(create)),
+          );
+          if (Exit.isFailure(exit)) return true;
+          const tables =
+            d.name === "sqlite"
+              ? yield* rawQuery<{ name: string }>(
+                  `SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${d.literal(name)}`,
+                )
+              : yield* rawQuery<{ name: string }>(
+                  `SELECT table_name AS name FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = $1`,
+                  [name],
+                );
+          yield* Effect.ignore(
+            Effect.flatMap(SqlClient.SqlClient, (sql) => sql.unsafe(`DROP TABLE ${quoted}`)),
+          );
+          return tables.length === 1 && tables[0]!.name === name;
+        }),
+      ),
     );
   });
 
@@ -308,10 +308,10 @@ export const properties = (h: Harness) => {
 
   describe("properties: snapshots", () => {
     test(h, "decode(encode(s)) = s for SnapshotFromJson", () =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         const snap = Snapshot.fromDatabase(app, d);
-        const encoded = Schema.encodeSync(Snapshot.SnapshotFromJson)(snap);
-        const decoded = Schema.decodeSync(Snapshot.SnapshotFromJson)(encoded);
+        const encoded = yield* Schema.encodeEffect(Snapshot.SnapshotFromJson)(snap);
+        const decoded = yield* Schema.decodeEffect(Snapshot.SnapshotFromJson)(encoded);
         return canonical(decoded) === canonical(snap);
       }),
     );
@@ -319,7 +319,7 @@ export const properties = (h: Harness) => {
     test(h, "diff(s, s) is empty", () =>
       Effect.sync(() => {
         const snap = Snapshot.fromDatabase(app, d);
-        return Snapshot.diff(snap, snap).length === 0;
+        return Arr.isReadonlyArrayEmpty(Snapshot.diff(snap, snap));
       }),
     );
   });

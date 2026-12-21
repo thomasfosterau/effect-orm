@@ -93,62 +93,18 @@ export default defineConfig({
       // lint-budget.json so the counts only go down. Move a rule back to
       // `error` (drop its line) once its count reaches zero.
       "effect/avoid-direct-json": "warn",
-      "effect/avoid-direct-tag-checks": "warn",
-      "effect/avoid-expect-in-if": "warn",
       "effect/avoid-native-object-helpers": "warn",
-      "effect/avoid-node-imports": "warn",
       "effect/avoid-non-null-assertion": "warn",
       "effect/avoid-object-type": "warn",
-      "effect/avoid-sync-fs": "warn",
-      "effect/avoid-try-catch": "warn",
       "effect/avoid-untagged-errors": "warn",
-      "effect/effect-promise-vs-trypromise": "warn",
-      "effect/effect-run-in-body": "warn",
       "effect/imperative-loops": "warn",
-      "effect/no-barrel-imports": "warn",
       "effect/no-chained-type-assertions": "warn",
       "effect/no-conditional-empty-object-spread": "warn",
       "effect/no-known-value-widening": "warn",
-      "effect/no-length-comparison": "warn",
-      "effect/no-object-parameters": "warn",
-      "effect/no-runtime-typeof": "warn",
-      "effect/no-shape-in-symbol-names": "warn",
       "effect/no-unknown-parameters": "warn",
-      "effect/no-unknown-returns": "warn",
-      "effect/no-unknown-type-aliases": "warn",
       "effect/no-unsafe-dictionary-type": "warn",
-      "effect/prefer-array-match": "warn",
-      "effect/prefer-effect-fn": "warn",
-      "effect/prefer-effect-is": "warn",
-      "effect/prefer-match-over-switch": "warn",
       "effect/prefer-option-over-null": "warn",
-      "effect/prefer-redacted-config": "warn",
-      "effect/require-effect-concurrency": "warn",
-      "effect/require-filter-metadata": "warn",
-      "effect/require-is-prefix-for-boolean-schema-field": "warn",
       "effect/require-safety-comment-for-type-assertion": "warn",
-      "effect/require-schema-type-alias": "warn",
-      "effect/throw-in-effect-gen": "warn",
-      "effect/use-clock-service": "warn",
-      "effect/use-command-executor-service": "warn",
-      "effect/use-filesystem-service": "warn",
-      "effect/use-path-service": "warn",
-      "effect/use-temp-file-scoped": "warn",
-      "effect/yield-in-for-loop": "warn",
-      "effecttsgo/any-unknown-in-error-context": "warn",
-      "effecttsgo/effect-succeed-with-undefined": "warn",
-      "effecttsgo/flat-map-conditional-to-filter-or-fail": "warn",
-      "effecttsgo/map-some-catch-no-such-element": "warn",
-      "effecttsgo/map-some-to-as-some": "warn",
-      "effecttsgo/option-match-to-from-option": "warn",
-      "effecttsgo/prefer-succeed-some-or-none": "warn",
-      "effecttsgo/prefer-typed-schema-decoder": "warn",
-      "effecttsgo/schema-number": "warn",
-      "effecttsgo/schema-sync-in-effect": "warn",
-      "effecttsgo/strict-effect-provide": "warn",
-      "effecttsgo/try-catch-in-effect-gen": "warn",
-      "effecttsgo/unnecessary-effect-gen": "warn",
-      "effecttsgo/unnecessary-fail-yieldable-error": "warn",
       // `@effect/vitest`'s test functions are test blocks too.
       "vitest/no-standalone-expect": [
         "error",
@@ -215,7 +171,13 @@ export default defineConfig({
       // Plain Node tooling outside any Effect runtime: the config, the release
       // and coverage scripts and the type-budget runner.
       {
-        files: ["vite.config.ts", "scripts/**", "packages/integration/bench/**"],
+        files: [
+          "vite.config.ts",
+          "scripts/**",
+          "packages/integration/bench/**",
+          // Bundles the package roots and runs them in the workerd binary.
+          "packages/integration/test/workerd.test.ts",
+        ],
         rules: {
           "effect/avoid-node-imports": "off",
           "effect/avoid-sync-fs": "off",
@@ -224,6 +186,8 @@ export default defineConfig({
           "effect/use-path-service": "off",
           "effect/use-console-service": "off",
           "effect/use-command-executor-service": "off",
+          "effect/use-temp-file-scoped": "off",
+          "effect/no-unknown-returns": "off",
           "effect/avoid-direct-json": "off",
           "effect/avoid-untagged-errors": "off",
           "effect/avoid-try-catch": "off",
@@ -234,6 +198,97 @@ export default defineConfig({
           "effect/no-runtime-typeof": "off",
           "effect/effect-run-in-body": "off",
         },
+      },
+      // Entry points that provide the layers they run on: the CLI provides the
+      // config's connection to each command, and the examples are programs.
+      {
+        files: ["packages/core/src/Cli.ts", "packages/*/examples/**"],
+        rules: { "effecttsgo/strict-effect-provide": "off" },
+      },
+      // Schemas of catalog rows and vendor payloads keep the names Postgres,
+      // pg_cron, wal2json and PlanetScale give their boolean fields.
+      {
+        files: [
+          "packages/pg/src/Geometric.ts",
+          "packages/pg/src/PgCron.ts",
+          "packages/pg/src/Wal2json.ts",
+          "packages/planetscale/src/Api.ts",
+          "packages/planetscale/src/ClusterExtensions.ts",
+        ],
+        rules: { "effect/require-is-prefix-for-boolean-schema-field": "off" },
+      },
+      // A service token's id is not a secret: PlanetScale lists it beside the
+      // token's name.
+      {
+        files: ["packages/planetscale/src/Api.ts"],
+        rules: { "effect/prefer-redacted-config": "off" },
+      },
+      // `SearchOrder` and `CyclePath` name Postgres records the library never
+      // decodes: a query sorts by them or hands them back to SQL.
+      {
+        files: ["packages/core/src/internal/query/values.ts"],
+        rules: { "effect/no-unknown-type-aliases": "off" },
+      },
+      // The float round-trip property draws from every number, NaN and the
+      // infinities included, on purpose.
+      {
+        files: ["packages/integration/test/suites/properties.ts"],
+        rules: { "effecttsgo/schema-number": "off" },
+      },
+      // The compiler's AST walkers dispatch on a node's `_tag` once per node of
+      // every query they build or render. Measured on Node 24, a `switch`
+      // costs 3.4 ns a call and `Match.type` 26 ns.
+      {
+        files: [
+          "packages/core/src/Expr.ts",
+          "packages/core/src/Dialect.ts",
+          "packages/core/src/Relation.ts",
+          "packages/core/src/internal/query/state.ts",
+        ],
+        rules: {
+          "effect/avoid-direct-tag-checks": "off",
+          "effect/prefer-match-over-switch": "off",
+          // Rendering a literal switches on its JavaScript type, per value.
+          "effect/no-runtime-typeof": "off",
+        },
+      },
+      // Functions over values of any type, whose honest return type is
+      // `unknown`: drivers' parameter binders, column defaults, key and JSON
+      // normalisers, test helpers that strip classes, the bound on
+      // mapConstraint's handlers, the copy of a callable schema object, a
+      // dynamically required module, an overload's implementation signature
+      // and a JSON column's encoded side.
+      {
+        files: [
+          "packages/core/src/Dialect.ts",
+          "packages/core/src/Column.ts",
+          "packages/core/src/Resolver.ts",
+          "packages/core/src/Relation.ts",
+          "packages/core/src/Snapshot.ts",
+          "packages/core/src/DatabaseError.ts",
+          "packages/core/src/SchemaObject.ts",
+          "packages/pg/src/Column.ts",
+          "packages/pg/src/Composite.ts",
+          "packages/sqlite/src/SqliteVec.ts",
+          "packages/*/test/plain.ts",
+        ],
+        rules: { "effect/no-unknown-returns": "off" },
+      },
+      // Effects over erased types, whose error and requirement channels hold
+      // `any` or `unknown` by design: a version chain over any declared
+      // client, layers and connections a caller supplies (Client.Service, the
+      // CLI's config), migration steps with their caller's errors, and type
+      // tests of what those accept.
+      {
+        files: [
+          "packages/core/src/Cli.ts",
+          "packages/core/src/Client.ts",
+          "packages/core/src/Migration.ts",
+          "packages/domain/src/VersionChain.ts",
+          "packages/integration/test/suites/transaction-options.ts",
+          "packages/integration/test/types.test.ts",
+        ],
+        rules: { "effecttsgo/any-unknown-in-error-context": "off" },
       },
       // A Geopoly table's polygon is its `_shape` column, which SQLite names.
       {

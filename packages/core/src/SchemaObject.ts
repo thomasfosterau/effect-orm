@@ -31,7 +31,7 @@ export interface ObjectSnapshot {
 export interface SnapshotContext {
   readonly dialect: Dialect;
   /** The key of a declared object (a table, view or schema object). */
-  readonly keyOf: (object: object) => string;
+  readonly keyOf: (object: WeakKey) => string;
   /** The key of the table or view with this qualified name (`Table.qualifiedName`). */
   readonly relationKey: (qualifiedName: string) => string;
 }
@@ -61,8 +61,7 @@ export const make = <A extends object = {}>(definition: Definition, fields?: A):
   ({ ...fields, [TypeId]: definition }) as A & SchemaObject;
 
 /** Schema objects may be callable (typed Postgres functions are). */
-export const isSchemaObject = (u: unknown): u is SchemaObject =>
-  (typeof u === "object" || P.isFunction(u)) && u !== null && TypeId in u;
+export const isSchemaObject = (u: unknown): u is SchemaObject => P.hasProperty(u, TypeId);
 
 export const get = (object: SchemaObject): Definition => object[TypeId];
 

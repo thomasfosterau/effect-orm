@@ -15,6 +15,8 @@ export const PostMeta = Schema.Struct({
   tags: Schema.Array(Schema.String),
   featured: Schema.optionalKey(Schema.Boolean),
 });
+/** The type `PostMeta` decodes to. */
+export type PostMeta = typeof PostMeta.Type;
 
 export const posts = Table.make("posts", {
   id: Column.integer().autoIncrement(),

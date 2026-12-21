@@ -173,6 +173,8 @@ export const Parameter = Schema.Struct({
   default_value: Schema.OptionFromOptionalNullOr(Schema.String),
   restart: Schema.optional(Schema.Boolean),
 });
+/** The type `Parameter` decodes to. */
+export type Parameter = typeof Parameter.Type;
 
 export const ClusterExtension = Schema.Struct({
   name: Schema.String,
@@ -251,8 +253,9 @@ export const waitForChange = (ref: BranchRef, id: string, options: WaitOptions =
   const failed = (state: string) =>
     new ClusterChangeError({ database: ref.database, branch: ref.branch ?? "main", id, state });
   return getChange(ref, id).pipe(
-    Effect.flatMap((change) =>
-      change.state === "completed" ? Effect.succeed(change) : Effect.fail(failed(change.state)),
+    Effect.filterOrFail(
+      (change) => change.state === "completed",
+      (change) => failed(change.state),
     ),
     Effect.retry({
       while: (e) => P.isTagged(e, "ClusterChangeError") && e.state !== "canceled",
@@ -291,7 +294,7 @@ export const enable = (ref: BranchRef, names: ReadonlyArray<string>, options: En
     const byName = new Map(available.map((e) => [e.name, e]));
     const unknown = names.filter((n) => !byName.get(n)?.can_enable);
     if (Arr.isReadonlyArrayNonEmpty(unknown))
-      return yield* Effect.fail(new ExtensionNotOfferedError({ names: unknown }));
+      return yield* new ExtensionNotOfferedError({ names: unknown });
     const enabled = available
       .filter((e) => Option.getOrElse(e.enabled, () => false))
       .map((e) => e.name);
