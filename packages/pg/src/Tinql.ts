@@ -16,6 +16,7 @@
  */
 import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
 import * as Option from "effect/Option";
+import * as HashSet from "effect/HashSet";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
 
@@ -36,7 +37,7 @@ const make = (text: string): Query => ({ [TypeId]: TypeId, text });
 export const isQuery = <A>(u: A): u is A & Query => P.isObjectOrArray(u) && TypeId in u;
 
 /** TINQL's keywords, which a term must quote to mean the word. */
-const keywords = new Set([
+const keywords = HashSet.fromIterable([
   "AND",
   "OR",
   "NOT",
@@ -75,7 +76,7 @@ export const term = (word: string): Query => {
   const trimmed = word.trim();
   // Empty text analyzes to no tokens, which matches nothing (`""` would not parse).
   if (trimmed === "") return make("");
-  return /^[^\s()[\]"~^*?\\:/]+$/.test(trimmed) && !keywords.has(trimmed)
+  return /^[^\s()[\]"~^*?\\:/]+$/.test(trimmed) && !HashSet.has(keywords, trimmed)
     ? make(trimmed)
     : make(`"${phraseWord(trimmed)}"`);
 };

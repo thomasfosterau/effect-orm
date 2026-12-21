@@ -21,6 +21,7 @@
  * table, and the migrator builds the index when it creates it.
  */
 import * as Option from "effect/Option";
+import * as HashSet from "effect/HashSet";
 import type { SqliteOnly } from "@thomasfosterau/effect-orm/Dialect";
 import * as Schema from "effect/Schema";
 import { Dialect, Table } from "@thomasfosterau/effect-orm";
@@ -124,9 +125,11 @@ const tableOf =
     const contentTable = external ? Table.getName(content) : undefined;
     const rowid = external ? columnName(options.contentRowid ?? contentKey(content)) : undefined;
     if (external) {
-      const available = new Set(R.values(Table.getColumns(content)).map((c) => c.name));
+      const available = HashSet.fromIterable(
+        R.values(Table.getColumns(content)).map((c) => c.name),
+      );
       for (const k of own) {
-        if (!available.has(nameOf(k))) {
+        if (!HashSet.has(available, nameOf(k))) {
           throw new Error(
             `FTS5 table ${name}: content table ${contentTable} has no column ${nameOf(k)}`,
           );

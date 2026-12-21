@@ -9,6 +9,7 @@
  *       .groupBy(Postgres.dateTrunc("day", events.at))
  */
 import type * as DateTime from "effect/DateTime";
+import * as HashSet from "effect/HashSet";
 import type * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
@@ -260,7 +261,7 @@ export type TimeField =
   | "timezone_hour"
   | "timezone_minute";
 
-const units: ReadonlySet<string> = new Set<TimeField>([
+const units: HashSet.HashSet<string> = HashSet.fromIterable<TimeField>([
   "microseconds",
   "milliseconds",
   "second",
@@ -287,7 +288,7 @@ const units: ReadonlySet<string> = new Set<TimeField>([
 
 /** A unit or field, checked against the known ones: it is written into the SQL. */
 const checkedUnit = (unit: string): string => {
-  if (!units.has(unit)) throw new Error(`Unknown time unit: ${unit}`);
+  if (!HashSet.has(units, unit)) throw new Error(`Unknown time unit: ${unit}`);
   return unit;
 };
 

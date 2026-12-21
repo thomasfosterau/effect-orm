@@ -18,6 +18,7 @@
  */
 import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
 import * as Option from "effect/Option";
+import * as HashSet from "effect/HashSet";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
@@ -255,9 +256,9 @@ export const kinds = {
     replace: (before, after) => {
       const b = new Map(before.definition.fields);
       const a = after.definition.fields;
-      const names = new Set(a.map(([k]) => k));
+      const names = HashSet.fromIterable(a.map(([k]) => k));
       const actions = [
-        ...[...b.keys()].filter((k) => !names.has(k)).map((k) => `DROP ATTRIBUTE ${q(k)}`),
+        ...[...b.keys()].filter((k) => !HashSet.has(names, k)).map((k) => `DROP ATTRIBUTE ${q(k)}`),
         ...a.flatMap(([k, t]) =>
           !b.has(k)
             ? [`ADD ATTRIBUTE ${q(k)} ${t}`]

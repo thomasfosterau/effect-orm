@@ -21,6 +21,7 @@
  */
 import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
 import * as Equal from "effect/Equal";
+import * as HashSet from "effect/HashSet";
 import type * as MigrationFiles from "@thomasfosterau/effect-orm/MigrationFiles";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -77,14 +78,14 @@ const alterTable = (
       invalidates: () => false,
     };
   }
-  const skip = new Set(
+  const skip = HashSet.fromIterable(
     changes.flatMap((c) =>
       P.isTagged(c, "AddColumn") || P.isTagged(c, "DropColumn") ? [c.column.name] : [],
     ),
   );
   // Columns on both sides are copied; added columns take their default, and
   // generated columns are computed again.
-  const copied = table.definition.columns.filter((c) => !skip.has(c.name) && !c.generated);
+  const copied = table.definition.columns.filter((c) => !HashSet.has(skip, c.name) && !c.generated);
   const temp = `__new_${table.name}`;
   const cols = copied.map((c) => quote(c.name)).join(", ");
   return {

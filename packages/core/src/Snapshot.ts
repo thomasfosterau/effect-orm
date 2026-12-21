@@ -8,6 +8,7 @@
  * current declaration and render the changes for their dialect.
  */
 import * as Equal from "effect/Equal";
+import * as HashSet from "effect/HashSet";
 import * as Schema from "effect/Schema";
 import * as Constraint from "./Constraint.ts";
 import type * as Database from "./Database.ts";
@@ -430,7 +431,7 @@ const same = (a: unknown, b: unknown) => Equal.equals(a, b);
 
 const diffColumns = (before: TableSnapshot, after: TableSnapshot): ReadonlyArray<ColumnChange> => {
   const oldCols = new Map(before.definition.columns.map((c) => [c.name, c]));
-  const newNames = new Set(after.definition.columns.map((c) => c.name));
+  const newNames = HashSet.fromIterable(after.definition.columns.map((c) => c.name));
   const changes: Array<ColumnChange> = [];
   for (const column of after.definition.columns) {
     const prev = oldCols.get(column.name);
@@ -439,7 +440,7 @@ const diffColumns = (before: TableSnapshot, after: TableSnapshot): ReadonlyArray
       changes.push({ _tag: "AlterColumn", before: prev, after: column });
   }
   for (const column of before.definition.columns) {
-    if (!newNames.has(column.name)) changes.push({ _tag: "DropColumn", column });
+    if (!HashSet.has(newNames, column.name)) changes.push({ _tag: "DropColumn", column });
   }
   return changes;
 };

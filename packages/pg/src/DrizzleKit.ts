@@ -10,6 +10,7 @@
  */
 import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
 import * as Equal from "effect/Equal";
+import * as HashSet from "effect/HashSet";
 import { Dialect, type Snapshot } from "@thomasfosterau/effect-orm";
 import * as MigrationFiles from "@thomasfosterau/effect-orm/MigrationFiles";
 import type { EnumDefinition } from "./Type.ts";
@@ -297,7 +298,14 @@ const splitName = (name: string): [string | undefined, string] => {
 };
 const nameOf = (name: string) => qualified(...splitName(name));
 
-const notColumns = new Set(["constraint", "primary", "unique", "check", "foreign", "exclude"]);
+const notColumns = HashSet.fromIterable([
+  "constraint",
+  "primary",
+  "unique",
+  "check",
+  "foreign",
+  "exclude",
+]);
 
 const re = (pattern: string) => new RegExp(`^${pattern}`, "i");
 
@@ -358,7 +366,7 @@ export const touchedBy = (sql: string): Touches => {
       );
       for (const c of actions.matchAll(columns)) {
         const column = unquote(Arr.getUnsafe(c, 1));
-        if (!notColumns.has(column)) t.columns.add(`${table}.${column}`);
+        if (!HashSet.has(notColumns, column)) t.columns.add(`${table}.${column}`);
       }
     }
   }

@@ -39,6 +39,7 @@
  */
 import type * as DialectTypes from "./Dialect.ts";
 import * as Context from "effect/Context";
+import * as HashSet from "effect/HashSet";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Fn from "effect/Function";
@@ -273,7 +274,7 @@ export type Client<Dbs extends Database.AnyDatabase> = Builders<Dbs> & {
  * Names a database cannot have, because the client already uses them. Its
  * per-database client would be shadowed: `db.select`, `db.sql`, ...
  */
-const reservedNames = new Set([
+const reservedNames = HashSet.fromIterable([
   "select",
   "selectDistinct",
   "insert",
@@ -546,7 +547,7 @@ export const make = <const I extends ReadonlyArray<Input>>(
           return yield* Effect.die(
             new ClientConfigError({ message: `Database "${database.name}" is connected twice` }),
           );
-        if (reservedNames.has(database.name))
+        if (HashSet.has(reservedNames, database.name))
           return yield* Effect.die(
             new ClientConfigError({
               message: `Database "${database.name}" cannot be connected: its name is already a client property`,
