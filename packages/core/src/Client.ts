@@ -572,7 +572,7 @@ export const make = <const I extends ReadonlyArray<Input>>(
       }),
       { concurrency: 1, discard: true },
     );
-    const connections = [...new Set([...owners.values()].flat())];
+    const connections = Arr.dedupe([...owners.values()].flat());
     const routed = builders(routeTo(owners, connections));
     const single = inputs.length === 1 ? R.values(clients)[0] : undefined;
     return { ...single, ...routed, ...clients, databases: clients } as any;

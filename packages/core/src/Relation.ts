@@ -506,14 +506,12 @@ const loadThrough = (
       },
       { concurrency: "unbounded" },
     );
-    const keys = [
-      ...new Set(
-        perParent
-          .flat()
-          .map((l) => keyValue(l[j.targetKey.key]))
-          .filter((k) => k !== undefined),
-      ),
-    ];
+    const keys = Arr.dedupe(
+      perParent
+        .flat()
+        .map((l) => keyValue(l[j.targetKey.key]))
+        .filter((k) => k !== undefined),
+    );
     if (Arr.isReadonlyArrayEmpty(keys)) return parents.map(() => []);
     const where = (predicate: Predicate<string>) =>
       db

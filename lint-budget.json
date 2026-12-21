@@ -1,5 +1,5 @@
 {
-  "effect(avoid-native-object-helpers)": 129,
+  "effect(avoid-native-object-helpers)": 112,
   "effect(avoid-untagged-errors)": 131,
   "effect(imperative-loops)": 187,
   "effect(no-conditional-empty-object-spread)": 151,

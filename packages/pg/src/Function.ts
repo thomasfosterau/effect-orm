@@ -33,6 +33,7 @@
  * signature drops and recreates the function and everything that uses it.
  */
 import * as Option from "effect/Option";
+import * as Arr from "effect/Array";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -299,7 +300,7 @@ const declare = (
       const args = renderArgs(ctx.dialect, d.args ?? {});
       const signature = renderArgs(ctx.dialect, d.args ?? {}, false);
       return {
-        dependsOn: [...new Set(keys)],
+        dependsOn: Arr.dedupe(keys),
         definition: {
           args,
           ...(signature !== args ? { signature } : {}),

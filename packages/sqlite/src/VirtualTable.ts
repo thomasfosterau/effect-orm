@@ -23,6 +23,7 @@ import { Table, type Requirement, SchemaObject } from "@thomasfosterau/effect-or
 import type { AnyColumnBuilder } from "@thomasfosterau/effect-orm/Column";
 import type { AnyExtension } from "./Extension.ts";
 import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
 import * as R from "effect/Record";
 
 export const TypeId: unique symbol = Symbol.for("effect-orm/sqlite/VirtualTable");
@@ -111,7 +112,7 @@ export const make = <
     kind: "virtual_table",
     name,
     snapshot: (ctx) => ({
-      dependsOn: [...new Set([options.extension, ...(options.dependsOn ?? [])].map(ctx.keyOf))],
+      dependsOn: Arr.dedupe([options.extension, ...(options.dependsOn ?? [])].map(ctx.keyOf)),
       definition: {
         module: options.module,
         args: P.isFunction(options.args) ? options.args(ctx) : options.args,

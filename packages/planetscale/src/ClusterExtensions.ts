@@ -152,7 +152,7 @@ export const isOffered = (name: string): name is Name => Object.hasOwn(catalog, 
 /** Of `names`, those PlanetScale must enable on the cluster first. */
 export const needingCluster = (names: Iterable<string>): ReadonlyArray<string> =>
   Arr.sort(
-    [...new Set(names)].filter((n) => isOffered(n) && catalog[n].clusterEnable),
+    Arr.dedupe(names).filter((n) => isOffered(n) && catalog[n].clusterEnable),
     Order.String,
   );
 

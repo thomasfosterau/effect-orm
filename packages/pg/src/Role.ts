@@ -160,9 +160,9 @@ const grantStatements = (d: GrantDefinition): ReadonlyArray<string> => {
     ];
   }
   const relations = d.relations ?? [];
-  const namespaces = [
-    ...new Set(relations.flatMap((r) => (r.namespace === undefined ? [] : [r.namespace]))),
-  ];
+  const namespaces = Arr.dedupe(
+    relations.flatMap((r) => (r.namespace === undefined ? [] : [r.namespace])),
+  );
   return [
     ...namespaces.map((n) => `GRANT USAGE ON SCHEMA ${q(n)} TO ${role}`),
     `GRANT ${privileges} ON ${relations.map((r) => Dialect.quoteQualified(pg, r.namespace, r.name)).join(", ")} TO ${role}`,

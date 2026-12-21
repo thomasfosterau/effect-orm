@@ -118,7 +118,7 @@ export const explain = (
         return {
           plan: plan.json,
           cost: Option.getOrElse(plan.root.totalCost, () => Number.NaN),
-          indexes: [...new Set(used)],
+          indexes: Arr.dedupe(used),
           uses: (index: AnyIndex | string) => used.includes(P.isString(index) ? index : index.name),
           hypothetical,
         } satisfies ExplainResult;

@@ -326,7 +326,7 @@ export const insertSources = (s: InsertState) =>
 export const insertKeys = (s: InsertState): Keys => {
   // Rows from a query: which keys they have is unknown, so the whole table
   // changes, and so do the tables its data-modifying CTEs write.
-  if (s.select) return [...new Set([Table.qualifiedName(s.table), ...cteWrites(s.select)])];
+  if (s.select) return Arr.dedupe([Table.qualifiedName(s.table), ...cteWrites(s.select)]);
   const pk = Table.primaryKey(s.table);
   const ids = pk ? s.rows.map((r) => r[pk.key]) : [];
   return writeKeys(

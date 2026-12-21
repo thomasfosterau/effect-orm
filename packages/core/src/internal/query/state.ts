@@ -168,14 +168,13 @@ export const renderWith = (c: Compiler, s: SelectState): string => {
 };
 
 /** The tables the data-modifying CTEs of a select write. */
-export const cteWrites = (s: SelectState): ReadonlyArray<string> => [
-  ...new Set(
+export const cteWrites = (s: SelectState): ReadonlyArray<string> =>
+  Arr.dedupe(
     [...s.ctes, s.from, ...s.joins.map((j) => j.table)].flatMap((t) => {
       const w = Table.meta(t).cte?.writes;
       return w ? [w] : [];
     }),
-  ),
-];
+  );
 
 /** How a select runs: on the primary when asked, when it locks, or when a CTE of it writes. */
 export const selectAccess = (s: SelectState) =>

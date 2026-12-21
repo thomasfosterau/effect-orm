@@ -3,6 +3,7 @@
  * statement embeds in a function or trigger body.
  */
 import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
 import * as R from "effect/Record";
 import * as Effect from "effect/Effect";
 import * as Effectable from "effect/Effectable";
@@ -141,7 +142,7 @@ export class ReturningQuery<
       // Only valid in WITH: a query that reads it hoists it there.
       source: identifier(alias),
       cte: { body, recursive: false, writes: Table.qualifiedName(self.table) },
-      reads: [...new Set([Table.qualifiedName(self.table), ...self.sources])],
+      reads: Arr.dedupe([Table.qualifiedName(self.table), ...self.sources]),
     });
     return table as any;
   }

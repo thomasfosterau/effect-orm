@@ -143,18 +143,16 @@ export const renderCompound = (c: Compiler, s: CompoundState): string => {
 export const operandSources = (o: Operand): ReadonlyArray<string> =>
   P.isTagged(o, "Select") ? sourcesOf(o.state) : compoundSources(o.state);
 
-export const compoundSources = (s: CompoundState): ReadonlyArray<string> => [
-  ...new Set([s.first, ...s.parts.map((p) => p.operand)].flatMap(operandSources)),
-];
+export const compoundSources = (s: CompoundState): ReadonlyArray<string> =>
+  Arr.dedupe([s.first, ...s.parts.map((p) => p.operand)].flatMap(operandSources));
 
 /** The tables a compound query reads, views resolved, for read-your-writes. */
-export const compoundKeys = (s: CompoundState): ReadonlyArray<string> => [
-  ...new Set(
+export const compoundKeys = (s: CompoundState): ReadonlyArray<string> =>
+  Arr.dedupe(
     [s.first, ...s.parts.map((p) => p.operand)].flatMap((o) =>
       P.isTagged(o, "Select") ? keysOf(o.state) : compoundKeys(o.state),
     ),
-  ),
-];
+  );
 
 export const compoundNode = (s: CompoundState): SubqueryNode => ({
   _tag: "Subquery",

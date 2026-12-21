@@ -156,8 +156,8 @@ export const compileMerge =
     return c.done(renderMerge(c, s, returning));
   };
 
-export const mergeSources = (s: MergeState) => [
-  ...new Set([
+export const mergeSources = (s: MergeState) =>
+  Arr.dedupe([
     ...writeSources(s.table, [
       s.on,
       ...s.clauses.flatMap((cl) => [
@@ -170,8 +170,7 @@ export const mergeSources = (s: MergeState) => [
       ]),
     ]),
     ...(Table.meta(s.source).sqlName === "" ? [] : [Table.qualifiedName(s.source)]),
-  ]),
-];
+  ]);
 
 /** A MERGE changes rows it can't name ahead of time: the whole table. */
 export const mergeKeys = (s: MergeState): Keys => writeKeys(s.table, undefined);
