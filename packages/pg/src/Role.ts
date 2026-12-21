@@ -187,7 +187,7 @@ const revokeStatements = (d: GrantDefinition): ReadonlyArray<string> => {
 };
 
 /** The migrator's renderers for `role` and `grant` objects. */
-export const kinds: Record<string, Migration.KindRenderer> = {
+export const kinds = {
   role: {
     // Roles are cluster-wide: adopt one that exists already.
     create: (o: Snapshot.ObjectSnapshot) => [
@@ -204,7 +204,7 @@ export const kinds: Record<string, Migration.KindRenderer> = {
       ...grantStatements(after.definition),
     ],
   }),
-};
+} satisfies Record<string, Migration.KindRenderer>;
 
 /** `GRANT <roles> TO <member>`: make a login role a member of declared roles. */
 export const grantTo = (roles: ReadonlyArray<Role | string>, member: string): string =>

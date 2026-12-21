@@ -152,7 +152,7 @@ const name = (o: Snapshot.ObjectSnapshot) => {
 };
 
 /** The migrator's renderer for `operator` objects. */
-export const kinds: Record<string, Migration.KindRenderer> = {
+export const kinds = {
   operator: Migration.kind<OperatorDefinition>({
     create: (o) => {
       const d = o.definition;
@@ -174,4 +174,4 @@ export const kinds: Record<string, Migration.KindRenderer> = {
       return [`DROP OPERATOR IF EXISTS ${name(o)} (${d.left ?? "NONE"}, ${d.right})`];
     },
   }),
-};
+} satisfies Record<string, Migration.KindRenderer>;

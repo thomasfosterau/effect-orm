@@ -206,13 +206,7 @@ const make = (fields: {
   return self;
 };
 
-/**
- * The row a foreign key points at: a post's author, from `posts.authorId`.
- * `null` when the foreign key is nullable and NULL.
- *
- *     Relation.one(posts.authorId)    // Relation<posts, users, Select<users>, "one">
- */
-export const one: {
+interface One {
   <C extends FkColumn>(
     foreignKey: C & NoInfer<ForeignKey<C, "one", "to">>,
   ): Relation<
@@ -225,7 +219,18 @@ export const one: {
     foreignKey: C,
     options: { readonly to: T },
   ): Relation<Table.Of<C>, T, Table.Select<T>, Nullable<C> extends true ? "optional" : "one">;
-} = (foreignKey: Table.AnyColumn, options?: { readonly to: Table.AnyTable }): any => {
+}
+
+/**
+ * The row a foreign key points at: a post's author, from `posts.authorId`.
+ * `null` when the foreign key is nullable and NULL.
+ *
+ *     Relation.one(posts.authorId)    // Relation<posts, users, Select<users>, "one">
+ */
+export const one: One = (
+  foreignKey: Table.AnyColumn,
+  options?: { readonly to: Table.AnyTable },
+): any => {
   const targetKey = referencedBy(foreignKey);
   return make({
     cardinality: foreignKey.config.notNull ? "one" : "optional",
@@ -241,14 +246,7 @@ export interface ManyOptions<T extends Table.AnyTable> {
   readonly orderBy?: ReadonlyArray<OrderTerm<Table.Name<T>> | Expr<unknown, Table.Name<T>>>;
 }
 
-/**
- * The rows whose foreign key points at a row: a user's posts, from
- * `posts.authorId`.
- *
- *     Relation.many(posts.authorId)                              // Relation<users, posts, Select<posts>, "many">
- *     Relation.many(posts.authorId, { orderBy: [desc(posts.id)] })
- */
-export const many: {
+interface Many {
   <C extends FkColumn>(
     foreignKey: C & NoInfer<ForeignKey<C, "many", "from">>,
     options?: ManyOptions<Table.Of<C>>,
@@ -257,7 +255,16 @@ export const many: {
     foreignKey: C,
     options: ManyOptions<Table.Of<C>> & { readonly from: S },
   ): Relation<S, Table.Of<C>, Table.Select<Table.Of<C>>, "many">;
-} = (
+}
+
+/**
+ * The rows whose foreign key points at a row: a user's posts, from
+ * `posts.authorId`.
+ *
+ *     Relation.many(posts.authorId)                              // Relation<users, posts, Select<posts>, "many">
+ *     Relation.many(posts.authorId, { orderBy: [desc(posts.id)] })
+ */
+export const many: Many = (
   foreignKey: Table.AnyColumn,
   options?: ManyOptions<any> & { readonly from?: Table.AnyTable },
 ): any => {
@@ -321,14 +328,7 @@ export const through = <From extends FkColumn, To extends FkColumn>(
 // Joins
 // ---------------------------------------------------------------------------
 
-/**
- * The join condition of a foreign key, or of a `one` / `many` relation:
- * `foreign key = referenced column`.
- *
- *     db.select().from(posts).innerJoin(users, Relation.on(posts.authorId))
- *     // ... INNER JOIN "users" ON "posts"."author_id" = "users"."id"
- */
-export const on: {
+interface On {
   <C extends FkColumn>(
     foreignKey: C & NoInfer<ForeignKey<C, "on", "to">>,
   ): Expr<
@@ -338,7 +338,16 @@ export const on: {
   <S extends Table.AnyTable, T extends Table.AnyTable>(
     relation: Relation<S, T, any, "one" | "optional" | "many">,
   ): Expr<OrNullable<boolean>, Table.Name<S> | Table.Name<T>>;
-} = (arg: Table.AnyColumn | AnyRelation): any => {
+}
+
+/**
+ * The join condition of a foreign key, or of a `one` / `many` relation:
+ * `foreign key = referenced column`.
+ *
+ *     db.select().from(posts).innerJoin(users, Relation.on(posts.authorId))
+ *     // ... INNER JOIN "users" ON "posts"."author_id" = "users"."id"
+ */
+export const on: On = (arg: Table.AnyColumn | AnyRelation): any => {
   if (isRelation(arg)) {
     if (arg.junction !== undefined) {
       throw new Error(
@@ -350,7 +359,7 @@ export const on: {
   return eq(arg as Expr<any, string>, referencedBy(arg) as Expr<any, string>);
 };
 
-export const isRelation = (u: unknown): u is AnyRelation => P.isObjectOrArray(u) && TypeId in u;
+export const isRelation = <A>(u: A): u is A & AnyRelation => P.isObjectOrArray(u) && TypeId in u;
 
 // ---------------------------------------------------------------------------
 // Loading
@@ -548,11 +557,10 @@ const loadRows = (
   return Effect.map(
     Effect.forEach(names, (name) => loadOne(db, rows, spec[name]!), { concurrency: "unbounded" }),
     (columns) =>
-      rows.map((row, i) => {
-        const out: Row = { ...row };
-        names.forEach((name, n) => (out[name] = Arr.getUnsafe(columns, n)[i]));
-        return out;
-      }),
+      rows.map((row, i) => ({
+        ...row,
+        ...R.fromEntries(names.map((name, n) => [name, Arr.getUnsafe(columns, n)[i]] as const)),
+      })),
   );
 };
 
@@ -588,6 +596,19 @@ export const load =
       return Effect.map(loadRows(db, [a as Row], spec), (rows) => rows[0]);
     });
 
+interface Fetch {
+  <Dbs extends Database.AnyDatabase, Rel extends AnyRelation>(
+    db: Resolver.Queryable<Dbs>,
+    relation: Rel & NoInfer<Targets<{ readonly r: Rel }, Dbs>>,
+    parent: Table.Select<Source<Rel>>,
+  ): Effect.Effect<Value<Rel>, QueryError>;
+  <Dbs extends Database.AnyDatabase, Rel extends AnyRelation>(
+    db: Resolver.Queryable<Dbs>,
+    relation: Rel & NoInfer<Targets<{ readonly r: Rel }, Dbs>>,
+    parents: ReadonlyArray<Table.Select<Source<Rel>>>,
+  ): Effect.Effect<ReadonlyArray<Value<Rel>>, QueryError>;
+}
+
 /**
  * A relation's value for one parent row (or for each of several), without
  * attaching it: a user's posts, a post's author.
@@ -602,18 +623,11 @@ export const load =
  *     yield* Effect.forEach(users, (u) => Relation.fetch(db, postsOf, u), { concurrency: "unbounded" })
  *     // SELECT ... FROM posts WHERE author_id IN (?, ?, ...)
  */
-export const fetch: {
-  <Dbs extends Database.AnyDatabase, Rel extends AnyRelation>(
-    db: Resolver.Queryable<Dbs>,
-    relation: Rel & NoInfer<Targets<{ readonly r: Rel }, Dbs>>,
-    parent: Table.Select<Source<Rel>>,
-  ): Effect.Effect<Value<Rel>, QueryError>;
-  <Dbs extends Database.AnyDatabase, Rel extends AnyRelation>(
-    db: Resolver.Queryable<Dbs>,
-    relation: Rel & NoInfer<Targets<{ readonly r: Rel }, Dbs>>,
-    parents: ReadonlyArray<Table.Select<Source<Rel>>>,
-  ): Effect.Effect<ReadonlyArray<Value<Rel>>, QueryError>;
-} = (db: Resolver.Queryable<any>, relation: AnyRelation, parent: Row | ReadonlyArray<Row>): any =>
+export const fetch: Fetch = (
+  db: Resolver.Queryable<any>,
+  relation: AnyRelation,
+  parent: Row | ReadonlyArray<Row>,
+): any =>
   Array.isArray(parent)
     ? loadOne(db, parent, relation)
     : Effect.map(loadOne(db, [parent as Row], relation), (values) => values[0]);
@@ -660,11 +674,10 @@ const jsonOf = (relation: AnyRelation, outer: string, depth: number): AnyExpr =>
   const name = `_r${depth}`;
   const target = Table.alias(relation.target, name);
   const targetName = Table.meta(relation.target).name;
-  const fields: Record<string, AnyExpr> = { ...(Table.getColumns(target) as any) };
-  for (const [key, nested] of R.toEntries(relation.nested)) {
-    fields[key] = jsonOf(nested, name, depth + 1);
-  }
-  const object = Json.object(fields);
+  const object = Json.object({
+    ...(Table.getColumns(target) as Record<string, AnyExpr>),
+    ...R.map(relation.nested, (nested): AnyExpr => jsonOf(nested, name, depth + 1)),
+  });
   const sourceName = Table.meta(relation.source).name;
   const parentKey = retargetExpr(relation.sourceKey as AnyExpr, sourceName, outer);
 

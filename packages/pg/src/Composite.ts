@@ -16,6 +16,7 @@
  * drops and retypes fields in place (`ALTER TYPE ... ADD / DROP / ALTER
  * ATTRIBUTE`); Postgres refuses to retype a field of a type a column uses.
  */
+import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
 import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -120,7 +121,7 @@ const isJson = (sqlType: string) => /^jsonb?$/i.test(sqlType);
 const decodeJsonText = SchemaParser.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
 /** A field's text as a driver would give its value, by its SQL type (JSON aside). */
-const fromText = (sqlType: string, text: string): unknown => {
+const fromText = (sqlType: string, text: string): string | number | boolean | Uint8Array => {
   const t = sqlType.toLowerCase();
   if (t === "boolean" || t === "bool") return text === "t" || text === "true";
   if (/^(smallint|integer|int|int2|int4|real|float4|float8|double precision)$/.test(t))
@@ -144,7 +145,7 @@ const toText = (value: unknown): string =>
           ? "t"
           : "f"
         : P.isObjectOrArray(value)
-          ? JSON.stringify(value)
+          ? jsonText(value)
           : String(value);
 
 const fieldCodec = (b: AnyBuilder): AnyCodec => (b.config.notNull ? b.schema : nullable(b.schema));
@@ -245,7 +246,7 @@ const qn = (o: Snapshot.ObjectSnapshot) =>
   Dialect.quoteQualified(Dialect.postgres, o.namespace, o.name);
 
 /** The migrator's renderer for `composite` objects. */
-export const kinds: Record<string, Migration.KindRenderer> = {
+export const kinds = {
   composite: Migration.kind<CompositeDefinition>({
     create: (o) => [
       `CREATE TYPE ${qn(o)} AS (${o.definition.fields.map(([k, t]) => `${q(k)} ${t}`).join(", ")})`,
@@ -271,4 +272,4 @@ export const kinds: Record<string, Migration.KindRenderer> = {
         : [];
     },
   }),
-};
+} satisfies Record<string, Migration.KindRenderer>;

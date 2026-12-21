@@ -1,6 +1,8 @@
 import * as Effect from "effect/Effect";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
+import * as R from "effect/Record";
+import * as Result from "effect/Result";
 import * as Effectable from "effect/Effectable";
 import type { SqlError } from "effect/sql/SqlError";
 import type * as Statement from "effect/sql/Statement";
@@ -53,6 +55,7 @@ import type { Selection, SelectionResult, Unbound } from "./selection.ts";
 import {
   cteWrites,
   InsertSourceId,
+  type InsertSourceState,
   mutationTarget,
   outerJoined,
   renderSelect,
@@ -157,11 +160,10 @@ export const withDefaults = (
           : Effect.sync(col.config.defaultFn!),
       { concurrency: 1 },
     ),
-    (values) => {
-      const out: Record<string, unknown> = { ...row };
-      missing.forEach((col, i) => (out[col.key] = values[i]));
-      return out;
-    },
+    (values) => ({
+      ...row,
+      ...R.fromEntries(missing.map((col, i) => [col.key, values[i]] as const)),
+    }),
   );
 };
 
@@ -169,16 +171,16 @@ export const withDefaults = (
  * `row` with its `defaultFn`s filled in, for a statement rendered outside
  * an effect (`toSQL()`, a function body). Effectful defaults are left out.
  */
-export const withSyncDefaults = (
-  table: Table.AnyTable,
-  row: Record<string, unknown>,
-): Record<string, unknown> => {
-  const out: Record<string, unknown> = { ...row };
-  for (const col of Object.values(Table.meta(table).columns)) {
-    if (out[col.key] === undefined && col.config.defaultFn) out[col.key] = col.config.defaultFn();
-  }
-  return out;
-};
+export const withSyncDefaults = (table: Table.AnyTable, row: Record<string, unknown>) => ({
+  ...row,
+  ...R.fromEntries(
+    Arr.filterMap(R.values(Table.meta(table).columns), (col) =>
+      row[col.key] === undefined && col.config.defaultFn
+        ? Result.succeed([col.key, col.config.defaultFn()] as const)
+        : Result.failVoid,
+    ),
+  ),
+});
 
 /** The insert with every row's application-side defaults run. */
 export const resolveInsert = (s: InsertState): Effect.Effect<InsertState> =>
@@ -525,7 +527,7 @@ export class InsertBuilder<T extends Table.AnyTable> {
  * every table it reads in FROM, and its rows of type `R`.
  */
 export interface InsertSource<out R> extends Subquery<R, never> {
-  readonly [InsertSourceId]: () => { readonly state: SelectState };
+  readonly [InsertSourceId]: () => InsertSourceState;
 }
 
 /** Rejects fields that are not columns of the table. */

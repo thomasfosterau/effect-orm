@@ -95,6 +95,12 @@ export const planSelection = (
   return plan;
 };
 
+/** One planned level of a selection: its row builder and schema fields. */
+interface Level {
+  readonly build: (raw: Record<string, unknown>) => Record<string, unknown>;
+  readonly schema: Record<string, Schema.Top>;
+}
+
 export const buildPlan = (
   selection: Selection,
   nullable: ReadonlySet<string>,
@@ -104,13 +110,7 @@ export const buildPlan = (
   const nextAlias = () => `c${fields.length}`;
 
   /** Plans one level: its row builder, schema fields, and the aliases it reads. */
-  const level = (
-    sel: Selection,
-    path: ReadonlyArray<string>,
-  ): {
-    build: (raw: Record<string, unknown>) => Record<string, unknown>;
-    schema: Record<string, Schema.Top>;
-  } => {
+  const level = (sel: Selection, path: ReadonlyArray<string>): Level => {
     const builders: Array<(raw: Record<string, unknown>, out: Record<string, unknown>) => void> =
       [];
     const schemaFields: Record<string, Schema.Top> = {};

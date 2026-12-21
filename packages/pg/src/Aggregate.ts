@@ -141,7 +141,7 @@ const qn = (o: Snapshot.ObjectSnapshot) =>
   Dialect.quoteQualified(Dialect.postgres, o.namespace, o.name);
 
 /** The migrator's renderer for `aggregate` objects. */
-export const kinds: Record<string, Migration.KindRenderer> = {
+export const kinds = {
   aggregate: Migration.kind<AggregateDefinition>({
     create: (o) => {
       const d = o.definition;
@@ -157,4 +157,4 @@ export const kinds: Record<string, Migration.KindRenderer> = {
     },
     drop: (o) => [`DROP AGGREGATE IF EXISTS ${qn(o)}(${o.definition.args || "*"})`],
   }),
-};
+} satisfies Record<string, Migration.KindRenderer>;

@@ -4,6 +4,7 @@
  * any size is one statement text with one parameter; others are listed in
  * `IN (...)` chunks small enough for D1's 100 bound parameters.
  */
+import { jsonText } from "./json.ts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import {
@@ -51,7 +52,7 @@ const oneParameter = (column: AnyExpr, keys: ReadonlyArray<string | number>): Pr
       sqlite: raw(
         column.node,
         " IN (SELECT value FROM json_each(",
-        param(JSON.stringify(keys), Schema.Unknown),
+        param(jsonText(keys), Schema.Unknown),
         "))",
       ),
     }),

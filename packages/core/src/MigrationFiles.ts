@@ -16,6 +16,7 @@
  * takes folders over from drizzle-kit (`baseline`), checks them in CI
  * (`check`) and writes hand-written migrations (`custom`).
  */
+import { jsonText, parseJson, prettyJsonText } from "./internal/json.ts";
 import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
@@ -190,7 +191,7 @@ const decodeSnapshot = Schema.decodeUnknownEffect(Snapshot.SnapshotFromJson);
 
 /** The canonical JSON of a snapshot, as stored in `snapshot.json`. */
 export const snapshotJson = (snapshot: Snapshot.Snapshot): string =>
-  JSON.stringify(JSON.parse(encodeSnapshot(snapshot)), null, 2);
+  prettyJsonText(parseJson(encodeSnapshot(snapshot)));
 
 /**
  * `snapshot.json` as written: the snapshot, plus the snapshot its migration
@@ -198,11 +199,11 @@ export const snapshotJson = (snapshot: Snapshot.Snapshot): string =>
  * so that `check` can tell when two branches each added a migration.
  */
 const fileJson = (snapshot: Snapshot.Snapshot, parent: string | undefined): string => {
-  const { version, objects } = JSON.parse(encodeSnapshot(snapshot)) as {
+  const { version, objects } = parseJson(encodeSnapshot(snapshot)) as {
     version: number;
     objects: unknown;
   };
-  return JSON.stringify({ version, ...(parent === undefined ? {} : { parent }), objects }, null, 2);
+  return prettyJsonText({ version, ...(parent === undefined ? {} : { parent }), objects });
 };
 
 /** The `parent` a migration written after `latest` records. */
@@ -239,14 +240,22 @@ const isDrizzleKitSnapshot = (u: unknown): boolean =>
   P.isString((u as { id?: unknown }).id) &&
   P.isString((u as { dialect?: unknown }).dialect);
 
-/** Every migration's `snapshot.json` under `out`, oldest first. Folders without one are skipped. */
-export const readSnapshots = Effect.fn("effect-orm.readSnapshots")(function* (out: string) {
+/** A file of one migration folder, with its path, if the folder has it. */
+const readMigrationFile = Effect.fnUntraced(function* (out: string, dir: string, name: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const file = path.join(out, dir, name);
+  return (yield* fs.exists(file))
+    ? Option.some({ file, text: yield* fs.readFileString(file) })
+    : Option.none();
+});
+
+/** Every migration's `snapshot.json` under `out`, oldest first. Folders without one are skipped. */
+export const readSnapshots = Effect.fn("effect-orm.readSnapshots")(function* (out: string) {
   const read = Effect.fnUntraced(function* (dir: string) {
-    const file = path.join(out, dir, "snapshot.json");
-    if (!(yield* fs.exists(file))) return Option.none<StoredSnapshot>();
-    const text = yield* fs.readFileString(file);
+    const found = yield* readMigrationFile(out, dir, "snapshot.json");
+    if (Option.isNone(found)) return Option.none<StoredSnapshot>();
+    const { file, text } = found.value;
     const json = yield* Schema.decodeEffect(JsonText)(text).pipe(
       Effect.mapError(() => new InvalidSnapshotError({ file, cause: undefined })),
     );
@@ -262,7 +271,7 @@ export const readSnapshots = Effect.fn("effect-orm.readSnapshots")(function* (ou
 });
 
 const decodeStored = (stored: StoredSnapshot) =>
-  decodeSnapshot(JSON.stringify(stored.json)).pipe(
+  decodeSnapshot(jsonText(stored.json)).pipe(
     Effect.mapError((cause) => new InvalidSnapshotError({ file: stored.file, cause })),
   );
 
@@ -613,12 +622,10 @@ export class ApplyFolderError extends Data.TaggedError("ApplyFolderError")<{
 
 /** The statements of each migration under `out`, oldest first. */
 export const readFolder = Effect.fn("effect-orm.readFolder")(function* (out: string) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
   const read = Effect.fnUntraced(function* (dir: string) {
-    const file = path.join(out, dir, "migration.sql");
-    if (!(yield* fs.exists(file))) return Option.none();
-    const statements = (yield* fs.readFileString(file))
+    const found = yield* readMigrationFile(out, dir, "migration.sql");
+    if (Option.isNone(found)) return Option.none();
+    const statements = found.value.text
       .split(statementBreakpoint)
       .map((statement) => statement.trim())
       .filter((statement) => Str.isNonEmpty(statement));

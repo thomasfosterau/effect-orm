@@ -19,6 +19,8 @@
  *     yield* Migrator.apply(app)                 // migrate to the declaration
  *     const plan = yield* Migrator.plan(app)     // or look first: plan.statements
  */
+import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
+import * as Equal from "effect/Equal";
 import type * as MigrationFiles from "@thomasfosterau/effect-orm/MigrationFiles";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -58,14 +60,12 @@ const alterTable = (
 ) => {
   const changes = columnChanges.filter(
     (c) =>
-      !P.isTagged(c, "AlterColumn") ||
-      JSON.stringify(uncommented(c.before)) !== JSON.stringify(uncommented(c.after)),
+      !P.isTagged(c, "AlterColumn") || !Equal.equals(uncommented(c.before), uncommented(c.after)),
   );
   // SQLite cannot add or drop a constraint in place.
   const rebuild =
     Arr.isReadonlyArrayNonEmpty(constraints) ||
-    JSON.stringify(before.definition.options ?? {}) !==
-      JSON.stringify(table.definition.options ?? {}) ||
+    jsonText(before.definition.options ?? {}) !== jsonText(table.definition.options ?? {}) ||
     changes.some((c) => !P.isTagged(c, "AddColumn") || !canAddInPlace(c.column));
   if (!rebuild) {
     return {

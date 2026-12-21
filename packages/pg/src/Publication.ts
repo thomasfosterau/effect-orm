@@ -18,6 +18,7 @@
  * changes the tables and what is published in place (`ALTER PUBLICATION
  * ... SET`).
  */
+import * as Equal from "effect/Equal";
 import { Dialect, SchemaObject, Table } from "@thomasfosterau/effect-orm";
 import { Migration } from "@thomasfosterau/effect-orm";
 import { Compiler } from "@thomasfosterau/effect-orm/Dialect";
@@ -124,7 +125,7 @@ const target = (d: PublicationDefinition) =>
       : "";
 
 /** The migrator's renderer for `publication` objects. */
-export const kinds: Record<string, Migration.KindRenderer> = {
+export const kinds = {
   publication: Migration.kind<PublicationDefinition>({
     create: (o) => {
       const d = o.definition;
@@ -141,12 +142,12 @@ export const kinds: Record<string, Migration.KindRenderer> = {
       } else if (Arr.isReadonlyArrayEmpty(a.tables) && Arr.isReadonlyArrayNonEmpty(b.tables))
         return undefined;
       const out: Array<string> = [];
-      if (JSON.stringify(a.tables) !== JSON.stringify(b.tables)) {
+      if (!Equal.equals(a.tables, b.tables)) {
         out.push(
           `ALTER PUBLICATION ${q(after.name)} SET TABLE ${(a.tables as ReadonlyArray<string>).join(", ")}`,
         );
       }
-      if (JSON.stringify([a.publish, a.viaRoot]) !== JSON.stringify([b.publish, b.viaRoot])) {
+      if (!Equal.equals([a.publish, a.viaRoot], [b.publish, b.viaRoot])) {
         out.push(
           `ALTER PUBLICATION ${q(after.name)} SET${withClause(a, true).replace(" WITH", "")}`,
         );
@@ -154,4 +155,4 @@ export const kinds: Record<string, Migration.KindRenderer> = {
       return out;
     },
   }),
-};
+} satisfies Record<string, Migration.KindRenderer>;

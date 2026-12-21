@@ -43,6 +43,7 @@ import {
   VersionTreeError,
 } from "./VersionTree.ts";
 import * as Arr from "effect/Array";
+import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 
 // ---------------------------------------------------------------------------
@@ -383,14 +384,16 @@ const writableKeysOf = (table: Table.AnyTable, drop: ReadonlyArray<string>) =>
 const applyKeyed = (
   level: KeyedRows,
   patch: Readonly<Record<string, Option.Option<Row> | undefined>> | undefined,
-): KeyedRows => {
-  const next: Record<string, Row> = { ...level };
-  for (const [key, change] of R.toEntries(patch ?? {})) {
-    if (change === undefined) continue;
-    if (Option.isNone(change)) delete next[key];
-    else next[key] = { ...next[key], ...present(change.value) };
-  }
-  return next;
+) => {
+  const changes = R.filter(patch ?? {}, P.isNotUndefined);
+  return {
+    ...R.filter(level, (_, key) => !R.has(changes, key)),
+    ...R.getSomes(
+      R.map(changes, (change, key) =>
+        Option.map(change, (row) => ({ ...level[key], ...present(row) })),
+      ),
+    ),
+  };
 };
 
 const isUniqueOn =

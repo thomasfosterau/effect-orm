@@ -6,6 +6,9 @@
  *
  * See BUGS.md for reproductions and suggested fixes.
  */
+import * as HashMap from "effect/HashMap";
+import * as Option from "effect/Option";
+import * as R from "effect/Record";
 import type { Harness } from "./harness.ts";
 
 export const bugs = {
@@ -14,8 +17,8 @@ export const bugs = {
 
 export type BugId = keyof typeof bugs;
 
-const lists: Readonly<Record<string, ReadonlyArray<string>>> = bugs;
+const lists = HashMap.fromIterable<string, ReadonlyArray<string>>(R.toEntries(bugs));
 
 /** The known bugs among `ids` that affect `h`. */
 export const affecting = (h: Harness, ids: ReadonlyArray<BugId> = []): ReadonlyArray<BugId> =>
-  ids.filter((id) => lists[id]?.includes(h.name) ?? false);
+  ids.filter((id) => Option.exists(HashMap.get(lists, id), (names) => names.includes(h.name)));

@@ -88,19 +88,23 @@ export default defineConfig({
       // already keeps two errors apart; a brand would add a phantom member to
       // the published declarations.
       "effecttsgo/schema-class-missing-brand": "off",
+      // Every `{}` here is type-level: the identity of an intersection, the
+      // `{} extends Pick<T, K>` optional-key test, `string & {}` for
+      // autocomplete, and empty defaults for record generics. The
+      // replacements trip `no-generated-empty-object-type` (which errors on
+      // `Record<never, never>`) or `no-redundant-type-constituents`
+      // (`& unknown`), or change what the conditional types infer.
+      "effect/avoid-object-type": "off",
       // ---- Effect presets: ratcheted ----------------------------------------
       // These still have findings, held at `warn` and capped by
       // lint-budget.json so the counts only go down. Move a rule back to
       // `error` (drop its line) once its count reaches zero.
-      "effect/avoid-direct-json": "warn",
       "effect/avoid-native-object-helpers": "warn",
       "effect/avoid-non-null-assertion": "warn",
-      "effect/avoid-object-type": "warn",
       "effect/avoid-untagged-errors": "warn",
       "effect/imperative-loops": "warn",
       "effect/no-chained-type-assertions": "warn",
       "effect/no-conditional-empty-object-spread": "warn",
-      "effect/no-known-value-widening": "warn",
       "effect/no-unknown-parameters": "warn",
       "effect/no-unsafe-dictionary-type": "warn",
       "effect/prefer-option-over-null": "warn",
@@ -271,6 +275,8 @@ export default defineConfig({
           "packages/pg/src/Composite.ts",
           "packages/sqlite/src/SqliteVec.ts",
           "packages/*/test/plain.ts",
+          "packages/core/src/internal/json.ts",
+          "packages/integration/test/suites/properties.ts",
         ],
         rules: { "effect/no-unknown-returns": "off" },
       },

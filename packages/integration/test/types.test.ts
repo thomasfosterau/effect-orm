@@ -539,8 +539,7 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
   Effect.gen(function* () {
     const byName = yield* Effect.fromOption(Database.table(s.app, "users"));
     const emailColumn = yield* Effect.fromOption(Table.column(byName, "email"));
-    const anyEmail: unknown = "a@example.com";
-    const foundByName = db.select().from(byName).where(eq(emailColumn, anyEmail));
+    const foundByName = db.select().from(byName).where(eq(emailColumn, "a@example.com"));
     expectTypeOf<Requires<typeof foundByName>>().toEqualTypeOf<never>();
     db.insert(byName).values({ email: "x" });
     db.update(byName).set({ email: "x" }).where(eq(emailColumn, "x"));

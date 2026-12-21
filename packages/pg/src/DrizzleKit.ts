@@ -8,6 +8,8 @@
  * into the state after the newest migration, as drizzle-kit's own
  * `reconstruct` does, and {@link compare} checks a declaration against it.
  */
+import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
+import * as Equal from "effect/Equal";
 import { Dialect, type Snapshot } from "@thomasfosterau/effect-orm";
 import * as MigrationFiles from "@thomasfosterau/effect-orm/MigrationFiles";
 import type { EnumDefinition } from "./Type.ts";
@@ -15,6 +17,7 @@ import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
 import * as Match from "effect/Match";
+import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Schema from "effect/Schema";
@@ -116,21 +119,23 @@ const parse = ({ folder, snapshot: s }: SnapshotFile): Parsed => {
 };
 
 // drizzle-kit's identity of each entity type (`createDDL` in drizzle-kit).
-const identity: Record<string, (r: Row) => ReadonlyArray<unknown>> = {
-  schemas: (r) => [r.name],
-  roles: (r) => [r.name],
-  tables: (r) => [r.schema, r.name],
-  enums: (r) => [r.schema, r.name],
-  sequences: (r) => [r.schema, r.name],
-  views: (r) => [r.schema, r.name],
-  procedures: (r) => [r.schema, r.name],
-  indexes: (r) => [r.schema, r.name],
-  privileges: (r) => [r.schema, r.table, r.grantor, r.grantee, r.type],
-};
+const identity = HashMap.fromIterable<string, (r: Row) => ReadonlyArray<unknown>>(
+  R.toEntries({
+    schemas: (r: Row) => [r.name],
+    roles: (r: Row) => [r.name],
+    tables: (r: Row) => [r.schema, r.name],
+    enums: (r: Row) => [r.schema, r.name],
+    sequences: (r: Row) => [r.schema, r.name],
+    views: (r: Row) => [r.schema, r.name],
+    procedures: (r: Row) => [r.schema, r.name],
+    indexes: (r: Row) => [r.schema, r.name],
+    privileges: (r: Row) => [r.schema, r.table, r.grantor, r.grantee, r.type],
+  }),
+);
 
 /** drizzle-kit's key for a row: its entity type and identity, as in a delta's `key`. */
 export const keyOf = (row: Row): string =>
-  `${row.entityType}\0${JSON.stringify((identity[row.entityType] ?? ((r) => [r.schema, r.table, r.name]))(row))}`;
+  `${row.entityType}\0${jsonText(Option.getOrElse(HashMap.get(identity, row.entityType), () => (r: Row) => [r.schema, r.table, r.name])(row))}`;
 
 class Entities {
   private readonly rows = new Map<string, Row>();
@@ -140,7 +145,7 @@ class Entities {
   create(row: Row, where: string) {
     const key = keyOf(row);
     const existing = this.rows.get(key);
-    if (existing && JSON.stringify(existing) !== JSON.stringify(row)) {
+    if (existing && !Equal.equals(existing, row)) {
       fail(`${where} creates ${row.entityType} ${key.split("\0")[1]}, which already exists`);
     }
     this.rows.set(key, row);
@@ -241,7 +246,7 @@ export const reconstruct = (files: ReadonlyArray<SnapshotFile>): State => {
   };
 };
 
-const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const sameJson = (a: unknown, b: unknown) => Equal.equals(a, b);
 
 /** A snapshot's entities, without the ids that chain it to the others. */
 const contentOf = (snapshot: unknown) => {
@@ -358,24 +363,26 @@ export type Comparison = MigrationFiles.Comparison;
 
 const pg = Dialect.postgres;
 
-const typeAliases: Record<string, string> = {
-  int: "integer",
-  int4: "integer",
-  int8: "bigint",
-  int2: "smallint",
-  bool: "boolean",
-  float8: "double precision",
-  float4: "real",
-  decimal: "numeric",
-  timestamptz: "timestamp with time zone",
-  timestamp: "timestamp without time zone",
-  "timestamp without time zone": "timestamp without time zone",
-  timetz: "time with time zone",
-  time: "time without time zone",
-  varbit: "bit varying",
-  varchar: "character varying",
-  char: "character",
-};
+const typeAliases = HashMap.fromIterable<string, string>(
+  R.toEntries({
+    int: "integer",
+    int4: "integer",
+    int8: "bigint",
+    int2: "smallint",
+    bool: "boolean",
+    float8: "double precision",
+    float4: "real",
+    decimal: "numeric",
+    timestamptz: "timestamp with time zone",
+    timestamp: "timestamp without time zone",
+    "timestamp without time zone": "timestamp without time zone",
+    timetz: "time with time zone",
+    time: "time without time zone",
+    varbit: "bit varying",
+    varchar: "character varying",
+    char: "character",
+  }),
+);
 
 /** A SQL type, spelled one way: `varchar(8)` and `character varying(8)` are the same. */
 export const normalizeType = (type: string): string => {
@@ -384,7 +391,7 @@ export const normalizeType = (type: string): string => {
   const base = t.slice(0, t.length - array.length).replace(/\s*\(\s*/g, "(");
   const m = /^([a-z0-9_ ]+?)(\(.*\))?$/.exec(base);
   if (!m) return t;
-  return `${typeAliases[Arr.getUnsafe(m, 1)] ?? m[1]}${(m[2] ?? "").replace(/\s+/g, "")}${array}`;
+  return `${Option.getOrElse(HashMap.get(typeAliases, Arr.getUnsafe(m, 1)), () => Arr.getUnsafe(m, 1))}${(m[2] ?? "").replace(/\s+/g, "")}${array}`;
 };
 
 /** A default expression, spelled one way: `TRUE` and `true`, `'a'::text` and `'a'`. */

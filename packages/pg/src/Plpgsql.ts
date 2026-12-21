@@ -40,6 +40,7 @@
  * query. (In `Plpgsql.raw` SQL, qualify variables too: a bare name that is
  * also a column means the column.)
  */
+import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
 import * as Option from "effect/Option";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import type * as Effect from "effect/Effect";
@@ -88,7 +89,7 @@ const statement = <R = never>(
   render: (ctx: RenderContext) => ReadonlyArray<string>,
 ): Statement<R> => ({ [StatementTypeId]: { R: undefined as never, render } });
 
-export const isStatement = (u: unknown): u is Statement<unknown> =>
+export const isStatement = <A>(u: A): u is A & Statement<unknown> =>
   P.isObjectOrArray(u) && StatementTypeId in u;
 
 const indent = (lines: ReadonlyArray<string>): Array<string> => lines.map((l) => `  ${l}`);
@@ -147,7 +148,7 @@ const renumber = (text: string): string => {
 const LABEL = /^[a-z_][a-z0-9_]*$/;
 const checkLabel = (label: string | undefined) => {
   if (label !== undefined && !LABEL.test(label))
-    throw new Error(`Invalid PL/pgSQL label ${JSON.stringify(label)}: use [a-z_][a-z0-9_]*`);
+    throw new Error(`Invalid PL/pgSQL label ${jsonText(label)}: use [a-z_][a-z0-9_]*`);
   return label;
 };
 
@@ -194,7 +195,7 @@ const renderCondition = (dialect: Dialect.Dialect, condition: string): string =>
     .map((c) => {
       if (SQLSTATE.test(c)) return `SQLSTATE ${dialect.literal(c)}`;
       if (CONDITION.test(c)) return c;
-      throw new Error(`Invalid exception condition ${JSON.stringify(c)}`);
+      throw new Error(`Invalid exception condition ${jsonText(c)}`);
     })
     .join(" OR ");
 
@@ -707,14 +708,14 @@ const raiseAt =
  *
  *     Plpgsql.raise.exception`post ${NEW.id} is locked`.with({ errcode: "P0001", hint: "unlock it first" })
  */
-export const raise: { readonly [L in Level]: RaiseAt } = {
+export const raise = {
   debug: raiseAt("debug"),
   log: raiseAt("log"),
   info: raiseAt("info"),
   notice: raiseAt("notice"),
   warning: raiseAt("warning"),
   exception: raiseAt("exception"),
-};
+} satisfies { readonly [L in Level]: RaiseAt };
 
 /** Re-raise the error being handled, in an `exception` handler. */
 export const reraise: Statement = statement(() => ["RAISE;"]);

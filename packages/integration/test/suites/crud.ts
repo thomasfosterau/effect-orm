@@ -386,7 +386,7 @@ export const crud = (h: Harness) => {
         expect(Option.isNone(Database.table(s.app, "nope"))).toBe(true);
         expect(Option.isNone(Table.column(users, "nope"))).toBe(true);
 
-        const fields: Record<string, unknown> = { name: "Eve", email: "eve@example.com" };
+        const fields = { name: "Eve", email: "eve@example.com" };
         const [eve] = yield* db.insert(users).values(fields).returning();
         expect(eve).toMatchObject({ name: "Eve", isAdmin: false });
         yield* db

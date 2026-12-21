@@ -11,6 +11,7 @@
  * in place (`ALTER STATISTICS ... SET STATISTICS`) and recreates them for
  * anything else.
  */
+import * as Equal from "effect/Equal";
 import { Dialect, SchemaObject, Table } from "@thomasfosterau/effect-orm";
 import { Migration, type Snapshot } from "@thomasfosterau/effect-orm";
 import { Compiler } from "@thomasfosterau/effect-orm/Dialect";
@@ -85,7 +86,7 @@ const qn = (o: Snapshot.ObjectSnapshot) =>
   Dialect.quoteQualified(Dialect.postgres, o.namespace, o.name);
 
 /** The migrator's renderer for `statistics` objects. */
-export const kinds: Record<string, Migration.KindRenderer> = {
+export const kinds = {
   statistics: Migration.kind<StatisticsDefinition>({
     create: (o) => {
       const d = o.definition;
@@ -98,8 +99,8 @@ export const kinds: Record<string, Migration.KindRenderer> = {
     replace: (before, after) => {
       const { target: tb, ...b } = before.definition;
       const { target: ta, ...a } = after.definition;
-      if (JSON.stringify(a) !== JSON.stringify(b)) return undefined;
+      if (!Equal.equals(a, b)) return undefined;
       return tb === ta ? [] : [`ALTER STATISTICS ${qn(after)} SET STATISTICS ${ta ?? -1}`];
     },
   }),
-};
+} satisfies Record<string, Migration.KindRenderer>;

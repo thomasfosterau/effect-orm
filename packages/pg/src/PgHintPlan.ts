@@ -22,6 +22,7 @@
  * cluster first. It needs no `CREATE EXTENSION` unless you use its hint
  * table, so declaring `PgHintPlan.extension` is optional.
  */
+import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
 import * as Effect from "effect/Effect";
 import * as Statement from "effect/sql/Statement";
 import { Table } from "@thomasfosterau/effect-orm";
@@ -53,7 +54,7 @@ export type IndexRef = { readonly name: string } | string;
  */
 const checked = (text: string): string => {
   if (text.includes("*/") || text.includes("/*")) {
-    throw new Error(`PgHintPlan: a hint can't contain "/*" or "*/": ${JSON.stringify(text)}`);
+    throw new Error(`PgHintPlan: a hint can't contain "/*" or "*/": ${jsonText(text)}`);
   }
   return text;
 };
@@ -125,14 +126,16 @@ export type Order = TableRef | readonly [Order, Order];
 const order = (o: Order): string =>
   Array.isArray(o) ? `(${order(o[0])} ${order(o[1])})` : tableName(o as TableRef);
 
+interface Leading {
+  (...tables: ReadonlyArray<TableRef>): Hint;
+  (tree: readonly [Order, Order]): Hint;
+}
+
 /**
  * `Leading(a b c)`: join in this order. Pass pairs to fix the tree too:
  * `leading([[a, b], c])` is `Leading(((a b) c))`.
  */
-export const leading: {
-  (...tables: ReadonlyArray<TableRef>): Hint;
-  (tree: readonly [Order, Order]): Hint;
-} = (...args: ReadonlyArray<Order>) =>
+export const leading: Leading = (...args: ReadonlyArray<Order>) =>
   args.length === 1 && Array.isArray(args[0])
     ? hint(`Leading(${order(args[0] as readonly [Order, Order])})`)
     : hint(`Leading(${args.map((t) => tableName(t as TableRef)).join(" ")})`);
@@ -176,7 +179,7 @@ const settingValue = /^[A-Za-z0-9_.-]+$/;
 export const set = (name: string, value: string | number | boolean): Hint => {
   const v = P.isBoolean(value) ? (value ? "on" : "off") : String(value);
   if (!settingValue.test(v)) {
-    throw new Error(`PgHintPlan.set: ${JSON.stringify(v)} is not a plain setting value`);
+    throw new Error(`PgHintPlan.set: ${jsonText(v)} is not a plain setting value`);
   }
   return hint(`Set(${ident(name)} ${v})`);
 };

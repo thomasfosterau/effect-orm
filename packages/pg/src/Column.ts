@@ -2,6 +2,7 @@
  * Column constructors for Postgres types, over the dialect-neutral
  * `ColumnBuilder` from `@thomasfosterau/effect-orm`.
  */
+import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
 import * as Match from "effect/Match";
 import type * as Composite from "./Composite.ts";
 import * as BigDecimal from "effect/BigDecimal";
@@ -10,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { isMaxChars } from "@thomasfosterau/effect-orm/internal/maxChars";
+import { DateText } from "@thomasfosterau/effect-orm/internal/dateText";
 import * as SchemaAST from "effect/SchemaAST";
 import * as SchemaIssue from "effect/SchemaIssue";
 import { Dialect, type Requirement } from "@thomasfosterau/effect-orm";
@@ -105,40 +107,7 @@ export const literals = <const L extends ReadonlyArray<string>>(values: L) =>
 // date
 // ---------------------------------------------------------------------------
 
-const pad = (n: number, width: number) => String(n).padStart(width, "0");
-
-/**
- * A `date` the driver parsed into a JS `Date`. Drivers disagree on the time
- * zone: postgres.js gives UTC midnight, node-postgres local midnight. UTC
- * midnight is read in UTC, anything else in local time.
- */
-const dateText = (d: Date): string => {
-  const utc =
-    d.getUTCHours() === 0 &&
-    d.getUTCMinutes() === 0 &&
-    d.getUTCSeconds() === 0 &&
-    d.getUTCMilliseconds() === 0;
-  const [y, m, day] = utc
-    ? [d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()]
-    : [d.getFullYear(), d.getMonth(), d.getDate()];
-  return `${pad(y, 4)}-${pad(m + 1, 2)}-${pad(day, 2)}`;
-};
-
-/** `YYYY-MM-DD`, from the text or the `Date` a driver returns. */
-const DateString: Schema.Codec<string, string | Date> = Schema.Union([
-  Schema.String,
-  Schema.Date,
-]).pipe(
-  Schema.decodeTo(
-    Schema.String,
-    SchemaTransformation.transform({
-      decode: (value) => (P.isString(value) ? value : dateText(value)),
-      encode: (value) => value,
-    }),
-  ),
-);
-
-const DateTimeFromDate: Schema.Codec<DateTime.Utc, string | Date> = DateString.pipe(
+const DateTimeFromDate: Schema.Codec<DateTime.Utc, string | Date> = DateText.pipe(
   Schema.decodeTo(
     Schema.DateTimeUtc,
     SchemaTransformation.transformEffect({
@@ -160,14 +129,12 @@ const DateTimeFromDate: Schema.Codec<DateTime.Utc, string | Date> = DateString.p
  */
 export function date(options?: {
   readonly mode?: "string";
-}): ColumnBuilder<Dialect.With<typeof DateString, "postgres">>;
+}): ColumnBuilder<Dialect.With<typeof DateText, "postgres">>;
 export function date(options: {
   readonly mode: "datetime";
 }): ColumnBuilder<Dialect.With<typeof DateTimeFromDate, "postgres">>;
 export function date(options?: { readonly mode?: "string" | "datetime" }): ColumnBuilder<AnyCodec> {
-  return options?.mode === "datetime"
-    ? custom("date", DateTimeFromDate)
-    : custom("date", DateString);
+  return options?.mode === "datetime" ? custom("date", DateTimeFromDate) : custom("date", DateText);
 }
 
 /**
@@ -309,7 +276,7 @@ const jsonCodec = (schema: AnyCodec): AnyCodec =>
       schema,
       SchemaTransformation.transform({
         decode: (parsed: unknown) => parsed as AnyCodec["Encoded"],
-        encode: (value: AnyCodec["Encoded"]): unknown => JSON.stringify(value),
+        encode: (value: AnyCodec["Encoded"]): unknown => jsonText(value),
       }),
     ),
   );

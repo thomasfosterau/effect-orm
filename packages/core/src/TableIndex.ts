@@ -82,7 +82,7 @@ const makeKey = <N extends string>(s: KeyState<N>): Key<N> => ({
 export const key = <N extends string>(expr: Expr<unknown, N>): Key<N> =>
   makeKey({ expr, opclass: undefined, order: undefined, nulls: undefined, collation: undefined });
 
-const isKey = (u: unknown): u is Key<string> => P.isObjectOrArray(u) && KeyTypeId in u;
+const isKey = <A>(u: A): u is A & Key<string> => P.isObjectOrArray(u) && KeyTypeId in u;
 
 export interface IndexOptions<N extends string> {
   readonly unique?: boolean;

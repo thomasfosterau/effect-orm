@@ -157,7 +157,7 @@ const on = (d: PolicyDefinition) =>
   `${q(d.policy)} ON ${Dialect.quoteQualified(Dialect.postgres, d.tableNamespace, d.table)}`;
 
 /** The migrator's renderer for `policy` objects. */
-export const kinds: Record<string, Migration.KindRenderer> = {
+export const kinds = {
   policy: Migration.kind<PolicyDefinition>({
     create: (o) => {
       const d = o.definition;
@@ -187,4 +187,4 @@ export const kinds: Record<string, Migration.KindRenderer> = {
       return Arr.isReadonlyArrayEmpty(parts) ? [] : [`ALTER POLICY ${on(a)} ${parts.join(" ")}`];
     },
   }),
-};
+} satisfies Record<string, Migration.KindRenderer>;

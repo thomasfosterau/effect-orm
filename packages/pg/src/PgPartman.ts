@@ -206,7 +206,7 @@ const createParent = (d: ParentDefinition): Array<string> => {
 };
 
 /** The migrator's renderer for `partmanParent` objects. */
-export const kinds: Record<string, Migration.KindRenderer> = {
+export const kinds = {
   partmanParent: Migration.kind<ParentDefinition>({
     create: (o) => createParent(o.definition),
     // Stops managing the table; its partitions stay (dropping the table drops them).
@@ -230,7 +230,7 @@ export const kinds: Record<string, Migration.KindRenderer> = {
       return [`UPDATE ${configTable(a)} SET ${configSet(a)} WHERE parent_table = ${parentName(a)}`];
     },
   }),
-};
+} satisfies Record<string, Migration.KindRenderer>;
 
 // ---------------------------------------------------------------------------
 // Maintenance

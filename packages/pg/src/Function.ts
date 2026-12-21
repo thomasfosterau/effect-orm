@@ -681,16 +681,18 @@ export type AnyTriggerContext = TriggerContext<Table.AnyTable, TriggerEvent, For
 /** What a trigger body returns: a row (`NEW`, `OLD`), or NULL to skip the row. */
 export type TriggerResult<T extends Table.AnyTable> = RowRef<T> | Option.Option<never> | void;
 
-const rowRef = (target: Table.AnyTable, name: "new" | "old", assignable: boolean) => {
-  const fields: Record<string | symbol, unknown> = {
-    [RowRefTypeId]: { table: target, node: Expr.identifier(name) },
-  };
-  for (const col of R.values(Table.meta(target).columns)) {
-    const node = Expr.raw(Expr.identifier(name), ".", Expr.identifier(col.name));
-    fields[col.key] = assignable ? makeVar(node, col.schema) : Expr.make(node, col.schema);
-  }
-  return fields;
-};
+const rowRef = (target: Table.AnyTable, name: "new" | "old", assignable: boolean) => ({
+  [RowRefTypeId]: { table: target, node: Expr.identifier(name) },
+  ...R.fromEntries(
+    R.values(Table.meta(target).columns).map((col) => {
+      const node = Expr.raw(Expr.identifier(name), ".", Expr.identifier(col.name));
+      return [
+        col.key,
+        assignable ? makeVar(node, col.schema) : Expr.make(node, col.schema),
+      ] as const;
+    }),
+  ),
+});
 
 const special = <T>(name: string) => Expr.make<T>(Expr.raw(name), Schema.String as AnyCodec);
 

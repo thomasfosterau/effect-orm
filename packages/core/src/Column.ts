@@ -15,11 +15,13 @@
  * next to their own types (`Pg.Column.jsonb`, `Sqlite.Column.json`...), and
  * `custom(sqlType, codec)` takes any other.
  */
+import { jsonText } from "./internal/json.ts";
 import * as P from "effect/Predicate";
 import type * as DateTime from "effect/DateTime";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { isMaxChars } from "./internal/maxChars.ts";
+import { DateText } from "./internal/dateText.ts";
 import * as SchemaAST from "effect/SchemaAST";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import type * as Dialect from "./Dialect.ts";
@@ -474,38 +476,6 @@ const Instant = Schema.Union([
  */
 export const timestamp = () => custom("timestamp with time zone", Instant);
 
-const pad = (n: number, width: number) => String(n).padStart(width, "0");
-
-/**
- * A `date` a driver parsed into a JS `Date`. postgres.js gives UTC midnight,
- * node-postgres local midnight: UTC midnight is read in UTC, anything else
- * in local time.
- */
-const dateText = (d: Date): string => {
-  const utc =
-    d.getUTCHours() === 0 &&
-    d.getUTCMinutes() === 0 &&
-    d.getUTCSeconds() === 0 &&
-    d.getUTCMilliseconds() === 0;
-  const [y, m, day] = utc
-    ? [d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()]
-    : [d.getFullYear(), d.getMonth(), d.getDate()];
-  return `${pad(y, 4)}-${pad(m + 1, 2)}-${pad(day, 2)}`;
-};
-
-const DateText: Schema.Codec<string, string | Date> = Schema.Union([
-  Schema.String,
-  Schema.Date,
-]).pipe(
-  Schema.decodeTo(
-    Schema.String,
-    SchemaTransformation.transform({
-      decode: (value) => (P.isString(value) ? value : dateText(value)),
-      encode: (value) => value,
-    }),
-  ),
-);
-
 /** A calendar date with no time zone, as its `YYYY-MM-DD` text. */
 export const date = () => custom("date", DateText);
 
@@ -795,7 +765,7 @@ export const fromSchemaWith = (
   target: Target,
   key?: string,
 ): AnyColumnBuilder => {
-  const where = key === undefined ? "" : ` for field ${JSON.stringify(key)}`;
+  const where = key === undefined ? "" : ` for field ${jsonText(key)}`;
   if (field.ast.context?.isOptional)
     throw new Error(
       `Column.fromSchema${where}: an optional field has no column; make it Schema.OptionFromNullOr(...) or override it`,

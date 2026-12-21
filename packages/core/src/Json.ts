@@ -29,6 +29,7 @@
  * sub-schema. That keeps decoding identical on every driver, and a JSON
  * string scalar is never confused with JSON text.
  */
+import { jsonText as toJsonText } from "./internal/json.ts";
 import * as P from "effect/Predicate";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -265,7 +266,7 @@ class PathError extends Error {}
 const stepAst = (ast: AST.AST, key: Key, path: ReadonlyArray<Key>): Located => {
   const a = structural(ast);
   const fail = () => {
-    throw new PathError(`JSON path ${JSON.stringify(path)}: cannot read ${JSON.stringify(key)}`);
+    throw new PathError(`JSON path ${toJsonText(path)}: cannot read ${toJsonText(key)}`);
   };
   return Match.value(a).pipe(
     Match.tag("Objects", (x) => {
@@ -376,13 +377,13 @@ const sqlitePath = (path: ReadonlyArray<Key>, append = false): Node => {
     if (P.isNumber(k)) out += `[${k}]`;
     else if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) out += `.${k}`;
     // A quoted label reads JSON string escapes, so a backslash must be escaped too.
-    else if (!k.includes('"')) out += `.${JSON.stringify(k)}`;
+    else if (!k.includes('"')) out += `.${toJsonText(k)}`;
     else
       return {
         _tag: "Subquery",
         sources: [],
         render: () => {
-          throw new Error(`SQLite JSON paths cannot address the key ${JSON.stringify(k)}`);
+          throw new Error(`SQLite JSON paths cannot address the key ${toJsonText(k)}`);
         },
       };
   }
@@ -559,7 +560,7 @@ export const value = <J extends JsonInput, const P extends ScalarPath<ExprType<J
   const scalar = scalarOf(at.ast);
   if (!scalar)
     throw new Error(
-      `Json.value: ${JSON.stringify(path)} is not a string, number or boolean; use Json.get`,
+      `Json.value: ${toJsonText(path)} is not a string, number or boolean; use Json.get`,
     );
   const text = pgSteps(json.node, path, "->>");
   const pg =
@@ -800,7 +801,12 @@ export interface AggOptions<Tables extends string> {
   readonly filter?: Predicate<Tables>;
 }
 
-const aggTail = (options: AggOptions<string> | undefined): { order: Node; filter: Node } => {
+interface AggTail {
+  readonly order: Node;
+  readonly filter: Node;
+}
+
+const aggTail = (options: AggOptions<string> | undefined): AggTail => {
   const terms = options?.orderBy
     ? Array.isArray(options.orderBy)
       ? options.orderBy

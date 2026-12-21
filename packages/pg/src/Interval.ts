@@ -8,6 +8,9 @@
  */
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as HashMap from "effect/HashMap";
+import * as Option from "effect/Option";
+import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 import * as SchemaTransformation from "effect/SchemaTransformation";
@@ -61,18 +64,20 @@ export const fromDuration = (duration: Duration.Duration): Interval => ({
   microseconds: Math.round(Duration.toMillis(duration) * 1000),
 });
 
-const units: Record<string, (n: number) => Partial<Interval>> = {
-  year: (n) => ({ months: n * 12 }),
-  mon: (n) => ({ months: n }),
-  month: (n) => ({ months: n }),
-  day: (n) => ({ days: n }),
-  week: (n) => ({ days: n * 7 }),
-  hour: (n) => ({ microseconds: n * 3_600_000_000 }),
-  min: (n) => ({ microseconds: n * 60_000_000 }),
-  minute: (n) => ({ microseconds: n * 60_000_000 }),
-  sec: (n) => ({ microseconds: n * 1_000_000 }),
-  second: (n) => ({ microseconds: n * 1_000_000 }),
-};
+const units = HashMap.fromIterable<string, (n: number) => Partial<Interval>>(
+  R.toEntries({
+    year: (n) => ({ months: n * 12 }),
+    mon: (n) => ({ months: n }),
+    month: (n) => ({ months: n }),
+    day: (n) => ({ days: n }),
+    week: (n) => ({ days: n * 7 }),
+    hour: (n) => ({ microseconds: n * 3_600_000_000 }),
+    min: (n) => ({ microseconds: n * 60_000_000 }),
+    minute: (n) => ({ microseconds: n * 60_000_000 }),
+    sec: (n) => ({ microseconds: n * 1_000_000 }),
+    second: (n) => ({ microseconds: n * 1_000_000 }),
+  }),
+);
 
 /**
  * Parse Postgres's default (`IntervalStyle = postgres`) output, such as
@@ -94,9 +99,9 @@ export const parse = (text: string): Interval | undefined => {
     if (!m) return undefined;
     i = re.lastIndex;
     if (m[2] !== undefined) {
-      const unit = units[m[2].replace(/s$/, "")];
-      if (!unit) return undefined;
-      const part = unit(Number(m[1]));
+      const unit = HashMap.get(units, m[2].replace(/s$/, ""));
+      if (Option.isNone(unit)) return undefined;
+      const part = unit.value(Number(m[1]));
       months += part.months ?? 0;
       days += part.days ?? 0;
       micros += part.microseconds ?? 0;

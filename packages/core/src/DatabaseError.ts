@@ -28,6 +28,7 @@
  */
 import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
+import * as HashMap from "effect/HashMap";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { isSqlError, SqlError } from "effect/sql/SqlError";
@@ -289,19 +290,19 @@ const detailColumns = (detail: string | undefined): ReadonlyArray<string> => {
   return m[1]!.split(", ").map((c) => (/^".*"$/.test(c) ? c.slice(1, -1).replace(/""/g, '"') : c));
 };
 
-const pgKinds: Readonly<Record<string, Kind>> = {
-  "23505": "unique",
-  "23503": "foreignKey",
-  "23001": "foreignKey",
-  "23502": "notNull",
-  "23514": "check",
-  "23P01": "exclusion",
-};
+const pgKinds = HashMap.make<ReadonlyArray<readonly [string, Kind]>>(
+  ["23505", "unique"],
+  ["23503", "foreignKey"],
+  ["23001", "foreignKey"],
+  ["23502", "notNull"],
+  ["23514", "check"],
+  ["23P01", "exclusion"],
+);
 
 /** Postgres (`sql-pg`, `sql-pglite`): SQLSTATE and the error's fields. */
 const parsePostgres = (cause: unknown): Parsed | undefined => {
   const code = str(cause, "code");
-  const kind = code === undefined ? undefined : pgKinds[code];
+  const kind = code === undefined ? undefined : Option.getOrUndefined(HashMap.get(pgKinds, code));
   if (kind === undefined) return undefined;
   const detail = str(cause, "detail");
   const column = str(cause, "column");
@@ -328,23 +329,24 @@ const SQLITE_CONSTRAINT_NOTNULL = 1299;
 const SQLITE_CONSTRAINT_PRIMARYKEY = 1555;
 const SQLITE_CONSTRAINT_UNIQUE = 2067;
 
-const sqliteCodes: Readonly<Record<string, number>> = {
-  SQLITE_CONSTRAINT_CHECK,
-  SQLITE_CONSTRAINT_FOREIGNKEY,
-  SQLITE_CONSTRAINT_NOTNULL,
-  SQLITE_CONSTRAINT_PRIMARYKEY,
-  SQLITE_CONSTRAINT_UNIQUE,
-};
+const sqliteCodes = HashMap.fromIterable<string, number>(
+  R.toEntries({
+    SQLITE_CONSTRAINT_CHECK,
+    SQLITE_CONSTRAINT_FOREIGNKEY,
+    SQLITE_CONSTRAINT_NOTNULL,
+    SQLITE_CONSTRAINT_PRIMARYKEY,
+    SQLITE_CONSTRAINT_UNIQUE,
+  }),
+);
 
-const sqliteCode = (cause: unknown): number | undefined => {
-  for (const key of ["errcode", "errno", "code", "extendedCode"]) {
-    if (!Predicate.hasProperty(cause, key)) continue;
+/** The first of the driver's code fields that holds a SQLite result code. */
+const sqliteCode = (cause: unknown): Option.Option<number> =>
+  Arr.findFirst(["errcode", "errno", "code", "extendedCode"], (key) => {
+    if (!Predicate.hasProperty(cause, key)) return Option.none();
     const v = cause[key];
-    if (Predicate.isNumber(v)) return v;
-    if (Predicate.isString(v) && v in sqliteCodes) return sqliteCodes[v];
-  }
-  return undefined;
-};
+    if (Predicate.isNumber(v)) return Option.some(v);
+    return Predicate.isString(v) ? HashMap.get(sqliteCodes, v) : Option.none();
+  });
 
 /** `u.a, u.b` → table `u`, columns `a`, `b`. */
 const sqliteColumns = (list: string) => {
@@ -364,7 +366,7 @@ const sqliteColumns = (list: string) => {
  */
 const parseSqlite = (cause: unknown): Parsed | undefined => {
   const message = str(cause, "message") ?? "";
-  const code = sqliteCode(cause);
+  const code = Option.getOrUndefined(sqliteCode(cause));
   const after = (prefix: string) => {
     const i = message.indexOf(prefix);
     return i === -1 ? undefined : message.slice(i + prefix.length).trim();
