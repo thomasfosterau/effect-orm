@@ -1,4 +1,5 @@
 import * as Cause from "effect/Cause";
+import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
@@ -21,7 +22,7 @@ describe("Explain.fromJson", () => {
         "Planning Time": 0.1,
       },
     ];
-    for (const json of [output, JSON.stringify(output)]) {
+    for (const json of [output, jsonText(output)]) {
       const exit = run(json);
       expect(Exit.isSuccess(exit)).toBe(true);
       const plan = Exit.isSuccess(exit) ? exit.value : undefined;

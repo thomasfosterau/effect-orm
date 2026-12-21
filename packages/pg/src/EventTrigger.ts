@@ -15,6 +15,7 @@
  * The migrator recreates an event trigger that changes, and enables or
  * disables it in place.
  */
+import * as Equal from "effect/Equal";
 import { Dialect, SchemaObject } from "@thomasfosterau/effect-orm";
 import { Migration } from "@thomasfosterau/effect-orm";
 import type { PgFunction } from "./Function.ts";
@@ -91,7 +92,7 @@ export const kinds: Record<string, Migration.KindRenderer> = {
     replace: (before, after) => {
       const { enabled: eb, ...b } = before.definition;
       const { enabled: ea, ...a } = after.definition;
-      if (JSON.stringify(a) !== JSON.stringify(b)) return undefined;
+      if (!Equal.equals(a, b)) return undefined;
       return eb === ea ? [] : [`ALTER EVENT TRIGGER ${q(after.name)} ${ea ? "ENABLE" : "DISABLE"}`];
     },
   }),

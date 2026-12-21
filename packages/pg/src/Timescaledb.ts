@@ -29,6 +29,7 @@
  * TimescaleDB is loaded at server start: on PlanetScale, enable it on the
  * cluster first.
  */
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -160,7 +161,7 @@ export const kinds: Record<string, Migration.KindRenderer> = {
       const a = after.definition;
       if (
         a.timeColumn !== b.timeColumn ||
-        JSON.stringify(a.hash) !== JSON.stringify(b.hash) ||
+        !Equal.equals(a.hash, b.hash) ||
         a.createDefaultIndexes !== b.createDefaultIndexes
       ) {
         return Migration.unsupported(

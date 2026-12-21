@@ -22,6 +22,7 @@
  * cluster first. It needs no `CREATE EXTENSION` unless you use its hint
  * table, so declaring `PgHintPlan.extension` is optional.
  */
+import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
 import * as Effect from "effect/Effect";
 import * as Statement from "effect/sql/Statement";
 import { Table } from "@thomasfosterau/effect-orm";
@@ -53,7 +54,7 @@ export type IndexRef = { readonly name: string } | string;
  */
 const checked = (text: string): string => {
   if (text.includes("*/") || text.includes("/*")) {
-    throw new Error(`PgHintPlan: a hint can't contain "/*" or "*/": ${JSON.stringify(text)}`);
+    throw new Error(`PgHintPlan: a hint can't contain "/*" or "*/": ${jsonText(text)}`);
   }
   return text;
 };
@@ -176,7 +177,7 @@ const settingValue = /^[A-Za-z0-9_.-]+$/;
 export const set = (name: string, value: string | number | boolean): Hint => {
   const v = P.isBoolean(value) ? (value ? "on" : "off") : String(value);
   if (!settingValue.test(v)) {
-    throw new Error(`PgHintPlan.set: ${JSON.stringify(v)} is not a plain setting value`);
+    throw new Error(`PgHintPlan.set: ${jsonText(v)} is not a plain setting value`);
   }
   return hint(`Set(${ident(name)} ${v})`);
 };

@@ -18,6 +18,8 @@
  * DDL is transactional in Postgres, so a failed migration changes nothing.
  * Concurrent migrators serialise on an advisory lock.
  */
+import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
+import * as Equal from "effect/Equal";
 import * as Effect from "effect/Effect";
 import { Dialect, Migration, Snapshot } from "@thomasfosterau/effect-orm";
 import type * as MigrationFiles from "@thomasfosterau/effect-orm/MigrationFiles";
@@ -67,7 +69,7 @@ const defaultOf = (col: Snapshot.ColumnSnapshot): string | undefined =>
   col.default ? lit(col.default.value) : col.defaultSql;
 
 const sameGenerated = (a: Snapshot.ColumnSnapshot, b: Snapshot.ColumnSnapshot) =>
-  JSON.stringify(a.generated) === JSON.stringify(b.generated);
+  Equal.equals(a.generated, b.generated);
 
 const columnList = (columns: ReadonlyArray<string>) => columns.map(q).join(", ");
 
@@ -87,7 +89,7 @@ const sameReference = (
 ) => {
   const { name: _a, ...restA } = a;
   const { name: _b, ...restB } = b;
-  return JSON.stringify(restA) === JSON.stringify(restB);
+  return Equal.equals(restA, restB);
 };
 
 const identityClause = (identity: Snapshot.IdentitySnapshot): string => {
@@ -106,7 +108,7 @@ const alterIdentity = (
   before: Snapshot.IdentitySnapshot | undefined,
   after: Snapshot.IdentitySnapshot | undefined,
 ): ReadonlyArray<string> => {
-  if (JSON.stringify(before) === JSON.stringify(after)) return [];
+  if (Equal.equals(before, after)) return [];
   if (!after) return [`${t} ALTER COLUMN ${c} DROP IDENTITY IF EXISTS`];
   if (!before) return [`${t} ALTER COLUMN ${c} ADD ${identityClause(after)}`];
   const { always: a, ...next } = after;
@@ -236,7 +238,7 @@ const alterPartition = (
   before: PartitionOf | undefined,
   after: PartitionOf | undefined,
 ): { readonly detach: ReadonlyArray<string>; readonly attach: ReadonlyArray<string> } =>
-  JSON.stringify(before) === JSON.stringify(after)
+  Equal.equals(before, after)
     ? { detach: [], attach: [] }
     : {
         detach: before
@@ -290,7 +292,7 @@ const alterColumn = (
     before.comment === after.comment ? [] : [columnComment(snapshot, after.name, after.comment)];
   const { comment: _b, ...b } = before;
   const { comment: _a, ...a } = after;
-  if (JSON.stringify(a) === JSON.stringify(b)) return comment;
+  if (Equal.equals(a, b)) return comment;
   return [...alterColumnDefinition(snapshot, before, after), ...comment];
 };
 
@@ -303,7 +305,7 @@ const alterColumnDefinition = (
   const t = `ALTER TABLE ${qn(snapshot)}`;
   const c = q(after.name);
   const out: Array<string> = [];
-  if (after.generated && JSON.stringify(before.generated) !== JSON.stringify(after.generated)) {
+  if (after.generated && !Equal.equals(before.generated, after.generated)) {
     // A generated column's values are derived: drop it and add it back computed.
     return [`${t} DROP COLUMN ${c}`, `${t} ADD COLUMN ${columnDefinition(after)}`];
   }
@@ -314,7 +316,7 @@ const alterColumnDefinition = (
   // Constraints Postgres names by convention: <table>_<column>_key / _fkey.
   if (before.unique && !after.unique)
     out.push(`${t} DROP CONSTRAINT IF EXISTS ${q(`${table}_${after.name}_key`)}`);
-  const referencesChanged = JSON.stringify(before.references) !== JSON.stringify(after.references);
+  const referencesChanged = !Equal.equals(before.references, after.references);
   const renameReference =
     referencesChanged &&
     before.references !== undefined &&
@@ -407,7 +409,7 @@ const alterTable: Migration.TableRenderer["alter"] = (
   // column or as a constraint: dropped first, added back last.
   const pkBefore = primaryKey(before);
   const pkAfter = primaryKey(table);
-  const pkChanged = JSON.stringify(pkBefore) !== JSON.stringify(pkAfter);
+  const pkChanged = !Equal.equals(pkBefore, pkAfter);
   const others = constraints.filter((c) => c.constraint.type !== "primaryKey");
   // A constraint that only stops being NOT VALID is validated, not recreated.
   const added = new Map(
@@ -421,7 +423,7 @@ const alterTable: Migration.TableRenderer["alter"] = (
       const next = added.get(c.constraint.name);
       if (!next || next.notValid) return [];
       const { notValid: _b, ...rest } = c.constraint;
-      return JSON.stringify(rest) === JSON.stringify(next) ? [c.constraint.name] : [];
+      return Equal.equals(rest, next) ? [c.constraint.name] : [];
     }),
   );
   const validates = (c: Snapshot.ConstraintSnapshot) => validated.has(c.name);
@@ -492,7 +494,7 @@ const enumKind = Migration.kind<EnumDefinition>({
     const kept = next.filter((v) => old.includes(v));
     if (kept.length !== old.length || kept.some((v, i) => v !== old[i])) {
       return Migration.unsupported(
-        `Enum ${after.name}: values can only be added (removing or reordering ${JSON.stringify(old)} → ${JSON.stringify(next)} needs a hand-written migration)`,
+        `Enum ${after.name}: values can only be added (removing or reordering ${jsonText(old)} → ${jsonText(next)} needs a hand-written migration)`,
       );
     }
     return next.flatMap((v, i) => {

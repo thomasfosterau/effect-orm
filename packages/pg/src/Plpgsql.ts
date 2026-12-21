@@ -40,6 +40,7 @@
  * query. (In `Plpgsql.raw` SQL, qualify variables too: a bare name that is
  * also a column means the column.)
  */
+import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
 import * as Option from "effect/Option";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import type * as Effect from "effect/Effect";
@@ -147,7 +148,7 @@ const renumber = (text: string): string => {
 const LABEL = /^[a-z_][a-z0-9_]*$/;
 const checkLabel = (label: string | undefined) => {
   if (label !== undefined && !LABEL.test(label))
-    throw new Error(`Invalid PL/pgSQL label ${JSON.stringify(label)}: use [a-z_][a-z0-9_]*`);
+    throw new Error(`Invalid PL/pgSQL label ${jsonText(label)}: use [a-z_][a-z0-9_]*`);
   return label;
 };
 
@@ -194,7 +195,7 @@ const renderCondition = (dialect: Dialect.Dialect, condition: string): string =>
     .map((c) => {
       if (SQLSTATE.test(c)) return `SQLSTATE ${dialect.literal(c)}`;
       if (CONDITION.test(c)) return c;
-      throw new Error(`Invalid exception condition ${JSON.stringify(c)}`);
+      throw new Error(`Invalid exception condition ${jsonText(c)}`);
     })
     .join(" OR ");
 

@@ -92,7 +92,6 @@ export default defineConfig({
       // These still have findings, held at `warn` and capped by
       // lint-budget.json so the counts only go down. Move a rule back to
       // `error` (drop its line) once its count reaches zero.
-      "effect/avoid-direct-json": "warn",
       "effect/avoid-native-object-helpers": "warn",
       "effect/avoid-non-null-assertion": "warn",
       "effect/avoid-object-type": "warn",
@@ -271,6 +270,8 @@ export default defineConfig({
           "packages/pg/src/Composite.ts",
           "packages/sqlite/src/SqliteVec.ts",
           "packages/*/test/plain.ts",
+          "packages/core/src/internal/json.ts",
+          "packages/integration/test/suites/properties.ts",
         ],
         rules: { "effect/no-unknown-returns": "off" },
       },

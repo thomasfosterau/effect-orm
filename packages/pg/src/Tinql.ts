@@ -14,6 +14,7 @@
  * Every operator is parenthesized, so nesting never depends on TINQL's
  * precedence rules.
  */
+import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
@@ -146,8 +147,7 @@ export const fuzzy = (
   options?: { readonly prefixLength?: number },
 ): Query => {
   const t = term(word).text;
-  if (t.startsWith(`"`))
-    throw new Error(`TINQL: fuzzy needs one word, got ${JSON.stringify(word)}`);
+  if (t.startsWith(`"`)) throw new Error(`TINQL: fuzzy needs one word, got ${jsonText(word)}`);
   return make(
     `${t}~${options?.prefixLength !== undefined ? `${int(options.prefixLength)}:` : ""}${int(distance)}`,
   );

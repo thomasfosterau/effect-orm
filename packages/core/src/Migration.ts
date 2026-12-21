@@ -18,6 +18,8 @@
  * `allowDestructive` is set, and changes a dialect cannot express fail with
  * `UnsupportedChangeError` before anything runs.
  */
+import { jsonText } from "./internal/json.ts";
+import * as Equal from "effect/Equal";
 import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
@@ -147,7 +149,7 @@ export const defaultKinds = (dialect: Dialect): Record<string, KindRenderer> => 
       replace: (before, after) => {
         const { concurrently: _b, ...b } = before.definition as IndexDefinition;
         const { concurrently: _a, ...a } = after.definition as IndexDefinition;
-        return JSON.stringify(a) === JSON.stringify(b) ? [] : undefined;
+        return Equal.equals(a, b) ? [] : undefined;
       },
       drop: (o) => [
         `DROP INDEX IF EXISTS ${quoteQualified(dialect, (o.definition as IndexDefinition).namespace, o.name)}`,
@@ -188,7 +190,7 @@ export interface PlanStep {
   readonly contract: ReadonlyArray<string>;
 }
 
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const same = (a: unknown, b: unknown) => Equal.equals(a, b);
 
 /** Render a diff. Throws `UnsupportedChangeError`. */
 export const render = (
@@ -650,12 +652,7 @@ export const make = (options: MigratorOptions): Migrator => {
           if (options.check) yield* options.check(sql, database.name);
           yield* sql.unsafe(
             `INSERT INTO ${q(stateTable)} (${q("database")}, ${q("snapshot")}, ${q("statements")}, ${q("applied_at")}) VALUES (${[0, 1, 2, 3].map(d.placeholder).join(", ")})`,
-            [
-              database.name,
-              JSON.stringify(p.to),
-              JSON.stringify(p.statements),
-              yield* Clock.currentTimeMillis,
-            ],
+            [database.name, jsonText(p.to), jsonText(p.statements), yield* Clock.currentTimeMillis],
           );
           return p;
         }),
@@ -683,7 +680,7 @@ export const make = (options: MigratorOptions): Migrator => {
           }
           yield* sql.unsafe(
             `INSERT INTO ${q(stateTable)} (${q("database")}, ${q("snapshot")}, ${q("statements")}, ${q("applied_at")}) VALUES (${[0, 1, 2, 3].map(d.placeholder).join(", ")})`,
-            [database.name, JSON.stringify(snapshot), "[]", yield* Clock.currentTimeMillis],
+            [database.name, jsonText(snapshot), "[]", yield* Clock.currentTimeMillis],
           );
           if (Arr.isReadonlyArrayNonEmpty(database.steps)) {
             yield* ensureStepsTable(sql);

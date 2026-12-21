@@ -3,6 +3,9 @@
  * with the database as the oracle. Each runs a fixed seed, so a failure
  * replays.
  */
+import * as Match from "effect/Match";
+import * as R from "effect/Record";
+import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
 import * as Arbitrary from "effect/Arbitrary";
@@ -92,16 +95,20 @@ const bytes = Arbitrary.array(
 ).pipe(Arbitrary.map((b) => Uint8Array.from(b)));
 
 /** JSON with the values JSON can't tell apart (bigint, bytes, non-finite, -0) kept distinct. */
-const canonical = (value: unknown): string =>
-  JSON.stringify(value, (_, v: unknown) =>
-    P.isBigInt(v)
-      ? `${v}n`
-      : v instanceof Uint8Array
-        ? Array.from(v)
-        : P.isNumber(v) && (!Number.isFinite(v) || Object.is(v, -0))
-          ? String(Object.is(v, -0) ? "-0" : v)
-          : v,
+const distinct = (v: unknown): unknown =>
+  Match.value(v).pipe(
+    Match.when(Match.bigint, (n) => `${n}n`),
+    Match.when(Match.instanceOf(Uint8Array), (raw) => Array.from(raw)),
+    Match.when(
+      (n: unknown) => P.isNumber(n) && (!Number.isFinite(n) || Object.is(n, -0)),
+      (n) => (Object.is(n, -0) ? "-0" : String(n)),
+    ),
+    Match.when(Match.instanceOf(Date), (d) => d.toISOString()),
+    Match.when(Arr.isArray, (xs: ReadonlyArray<unknown>) => xs.map(distinct)),
+    Match.when(P.isReadonlyObject, (o: { readonly [x: string]: unknown }) => R.map(o, distinct)),
+    Match.orElse((x) => x),
   );
+const canonical = (value: unknown): string => jsonText(distinct(value));
 
 export const properties = (h: Harness) => {
   const d = h.dialect;

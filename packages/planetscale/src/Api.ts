@@ -10,6 +10,7 @@
  * PlanetScale's error code, so `catchTag` can tell a missing branch (404)
  * from a conflict (409) or a rate limit (429).
  */
+import { parseJson } from "@thomasfosterau/effect-orm/internal/json";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
@@ -109,7 +110,7 @@ export const make = (options: ApiOptions): Effect.Effect<ApiClient, never, HttpC
               text === ""
                 ? undefined
                 : yield* Effect.try({
-                    try: () => JSON.parse(text) as unknown,
+                    try: () => parseJson(text),
                     catch: (cause) =>
                       fail(response.status, undefined, `Not JSON: ${text.slice(0, 200)}`, cause),
                   });

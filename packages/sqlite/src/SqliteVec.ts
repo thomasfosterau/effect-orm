@@ -22,6 +22,7 @@
  * and are sent as sqlite-vec's binary form. Vector columns also work in
  * ordinary tables (stored as BLOBs), with the distance functions.
  */
+import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as Result from "effect/Result";
@@ -63,7 +64,7 @@ import { Float } from "@thomasfosterau/effect-orm/internal/float";
 /** vec0 doesn't parse quoted names, so column names must be plain identifiers. */
 const quote = (name: string): string => {
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
-    throw new Error(`vec0: column name ${JSON.stringify(name)} must be a plain identifier`);
+    throw new Error(`vec0: column name ${jsonText(name)} must be a plain identifier`);
   }
   return name;
 };

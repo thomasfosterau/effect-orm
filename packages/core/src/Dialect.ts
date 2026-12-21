@@ -6,6 +6,7 @@
  * run as `effect/sql` fragments, so the driver numbers placeholders; the
  * dialect's `placeholder` is only used for `toSQL()` previews.
  */
+import { jsonText } from "./internal/json.ts";
 import * as Schema from "effect/Schema";
 import type * as Statement from "effect/sql/Statement";
 import type { FragmentNode, Node, ParamNode } from "./Expr.ts";
@@ -98,7 +99,7 @@ const checkValues = (options: TransactionOptions): void => {
  */
 const noNul = (text: string): string => {
   if (text.includes("\u0000")) {
-    throw new Error(`SQL text can't contain a NUL character: ${JSON.stringify(text)}`);
+    throw new Error(`SQL text can't contain a NUL character: ${jsonText(text)}`);
   }
   return text;
 };
@@ -128,7 +129,7 @@ const literalWith =
     if (P.isBoolean(value)) return bool(value);
     if (value instanceof Date) return quoteString(value.toISOString());
     if (value instanceof Uint8Array) return bytes(value);
-    return quoteString(P.isString(value) ? value : JSON.stringify(value));
+    return quoteString(P.isString(value) ? value : jsonText(value));
   };
 
 /** SQLite reads an overflowing REAL literal as ±Inf, and has no NaN (it stores NULL). */
@@ -166,7 +167,7 @@ export const sqlite: Dialect = {
 
 const pgElementText = (v: unknown): string =>
   // oxlint-disable-next-line typescript/no-base-to-string -- the Date and object cases are handled above, so only primitives reach String, and those never use Object's default toString.
-  v instanceof Date ? v.toISOString() : P.isObjectOrArray(v) ? JSON.stringify(v) : String(v);
+  v instanceof Date ? v.toISOString() : P.isObjectOrArray(v) ? jsonText(v) : String(v);
 
 /** A Postgres array value in its text form: `{"a","b"}`, nested for more dimensions. */
 const pgArrayText = (values: ReadonlyArray<unknown>): string =>

@@ -8,6 +8,8 @@
  * into the state after the newest migration, as drizzle-kit's own
  * `reconstruct` does, and {@link compare} checks a declaration against it.
  */
+import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
+import * as Equal from "effect/Equal";
 import { Dialect, type Snapshot } from "@thomasfosterau/effect-orm";
 import * as MigrationFiles from "@thomasfosterau/effect-orm/MigrationFiles";
 import type { EnumDefinition } from "./Type.ts";
@@ -130,7 +132,7 @@ const identity: Record<string, (r: Row) => ReadonlyArray<unknown>> = {
 
 /** drizzle-kit's key for a row: its entity type and identity, as in a delta's `key`. */
 export const keyOf = (row: Row): string =>
-  `${row.entityType}\0${JSON.stringify((identity[row.entityType] ?? ((r) => [r.schema, r.table, r.name]))(row))}`;
+  `${row.entityType}\0${jsonText((identity[row.entityType] ?? ((r) => [r.schema, r.table, r.name]))(row))}`;
 
 class Entities {
   private readonly rows = new Map<string, Row>();
@@ -140,7 +142,7 @@ class Entities {
   create(row: Row, where: string) {
     const key = keyOf(row);
     const existing = this.rows.get(key);
-    if (existing && JSON.stringify(existing) !== JSON.stringify(row)) {
+    if (existing && !Equal.equals(existing, row)) {
       fail(`${where} creates ${row.entityType} ${key.split("\0")[1]}, which already exists`);
     }
     this.rows.set(key, row);
@@ -241,7 +243,7 @@ export const reconstruct = (files: ReadonlyArray<SnapshotFile>): State => {
   };
 };
 
-const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const sameJson = (a: unknown, b: unknown) => Equal.equals(a, b);
 
 /** A snapshot's entities, without the ids that chain it to the others. */
 const contentOf = (snapshot: unknown) => {

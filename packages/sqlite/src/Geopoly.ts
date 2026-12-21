@@ -15,6 +15,7 @@
  * auxiliary: stored, not indexed. A polygon argument is an expression or the
  * vertices themselves.
  */
+import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
 import * as Option from "effect/Option";
 import type { SqliteOnly } from "@thomasfosterau/effect-orm/Dialect";
 import * as Schema from "effect/Schema";
@@ -78,8 +79,7 @@ const Json = nullable(PolygonFromJson);
 /** A polygon argument: an expression, or the vertices. */
 export type Operand<L extends string = string> = Expr<OrNullable<Polygon>, L> | Polygon;
 
-const operand = (p: Operand) =>
-  isExpr(p) ? p.node : param(JSON.stringify(close(p)), Schema.String);
+const operand = (p: Operand) => (isExpr(p) ? p.node : param(jsonText(close(p)), Schema.String));
 
 /** A polygon result: Geopoly's binary form, selected as JSON so it decodes to vertices. */
 const polygonResult = <T, L extends string>(

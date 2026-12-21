@@ -7,6 +7,7 @@
  * Migrators store the snapshot they last applied, diff it against the
  * current declaration and render the changes for their dialect.
  */
+import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import * as Constraint from "./Constraint.ts";
 import type * as Database from "./Database.ts";
@@ -425,7 +426,7 @@ export const isDestructive = (change: Change): boolean =>
   (P.isTagged(change, "Drop") && dataKinds.has(change.object.kind)) ||
   (P.isTagged(change, "AlterTable") && change.columns.some((c) => P.isTagged(c, "DropColumn")));
 
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const same = (a: unknown, b: unknown) => Equal.equals(a, b);
 
 const diffColumns = (before: TableSnapshot, after: TableSnapshot): ReadonlyArray<ColumnChange> => {
   const oldCols = new Map(before.definition.columns.map((c) => [c.name, c]));

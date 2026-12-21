@@ -16,6 +16,7 @@
  * drops and retypes fields in place (`ALTER TYPE ... ADD / DROP / ALTER
  * ATTRIBUTE`); Postgres refuses to retype a field of a type a column uses.
  */
+import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
 import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -144,7 +145,7 @@ const toText = (value: unknown): string =>
           ? "t"
           : "f"
         : P.isObjectOrArray(value)
-          ? JSON.stringify(value)
+          ? jsonText(value)
           : String(value);
 
 const fieldCodec = (b: AnyBuilder): AnyCodec => (b.config.notNull ? b.schema : nullable(b.schema));
