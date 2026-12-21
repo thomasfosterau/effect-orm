@@ -15,6 +15,7 @@
  * used to decode it when it appears in a select list.
  */
 import * as Option from "effect/Option";
+import { DeclarationError } from "./DeclarationError.ts";
 import { hasProperty } from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
@@ -514,7 +515,8 @@ const subqueryInfo = (q: AnySubquery) => q[SubqueryTypeId];
 /** @internal The codec of a one-field subquery's field; throws for any other. */
 export const singleColumn = (q: AnySubquery): AnyCodec => {
   const { columns } = subqueryInfo(q);
-  if (columns.length !== 1) throw new Error("This subquery must select exactly one field");
+  if (columns.length !== 1)
+    throw new DeclarationError({ message: "This subquery must select exactly one field" });
   return Arr.getUnsafe(columns, 0);
 };
 
@@ -567,7 +569,7 @@ export const row = <const Es extends readonly [AnyExpr, AnyExpr, ...Array<AnyExp
     bind: (value: unknown) => {
       const values = value as ReadonlyArray<unknown>;
       if (!Array.isArray(values) || values.length !== es.length)
-        throw new Error(`A row of ${es.length} values was expected`);
+        throw new DeclarationError({ message: `A row of ${es.length} values was expected` });
       const bound: Array<Node | string> = ["("];
       es.forEach((e, i) => bound.push(...(i ? [", "] : []), bindTo(e, values[i])));
       bound.push(")");
@@ -823,9 +825,9 @@ const literalValue = (value: unknown): AnyExpr => {
     case "bigint":
       return typed(Schema.Union([Schema.BigInt, BigIntFromInt, Schema.BigIntFromString]), "bigint");
     default:
-      throw new Error(
-        `A CASE result must be an expression, a string, number, boolean, bigint or Option; got ${typeof value}`,
-      );
+      throw new DeclarationError({
+        message: `A CASE result must be an expression, a string, number, boolean, bigint or Option; got ${typeof value}`,
+      });
   }
 };
 
@@ -1112,7 +1114,9 @@ const frameBound = (b: FrameBound): string => {
         : "CURRENT ROW";
   const n = "preceding" in b ? b.preceding : b.following;
   if (!Number.isSafeInteger(n) || n < 0)
-    throw new Error(`A frame offset must be a whole number of at least 0, not ${n}`);
+    throw new DeclarationError({
+      message: `A frame offset must be a whole number of at least 0, not ${n}`,
+    });
   return `${n} ${"preceding" in b ? "PRECEDING" : "FOLLOWING"}`;
 };
 

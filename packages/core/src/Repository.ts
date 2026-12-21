@@ -33,6 +33,7 @@
  * a table whose key is a table-level `Constraint.primaryKey`, for now.
  */
 import * as DateTime from "effect/DateTime";
+import { DeclarationError } from "./DeclarationError.ts";
 import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -168,7 +169,9 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
   const m = Table.meta(table);
   const pk = Table.primaryKey(table);
   if (pk === undefined)
-    throw new Error(`Repository.make: "${m.sqlName}" needs exactly one primary key column`);
+    throw new DeclarationError({
+      message: `Repository.make: "${m.sqlName}" needs exactly one primary key column`,
+    });
   const softDelete = options.softDelete as Table.AnyColumn | undefined;
   const prefix = options.spanPrefix ?? `${m.sqlName}Repository`;
   // The builders are typed by the table they were given; here the table is

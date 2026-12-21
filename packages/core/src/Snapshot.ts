@@ -8,6 +8,7 @@
  * current declaration and render the changes for their dialect.
  */
 import * as Equal from "effect/Equal";
+import { DeclarationError } from "./DeclarationError.ts";
 import { definedKeys } from "./internal/defined.ts";
 import * as HashSet from "effect/HashSet";
 import * as Schema from "effect/Schema";
@@ -232,7 +233,7 @@ export const fromDatabase = (database: Database.AnyDatabase, dialect: Dialect): 
       if (!referenced.has(key)) referenced.set(key, o);
       return key;
     }
-    throw new Error("Not a schema object");
+    throw new DeclarationError({ message: "Not a schema object" });
   };
   const ctx: SchemaObject.SnapshotContext = { dialect, keyOf: objectKey, relationKey };
 
@@ -248,16 +249,18 @@ export const fromDatabase = (database: Database.AnyDatabase, dialect: Dialect): 
       const names = new Set<string>();
       for (const c of constraints) {
         if (names.has(c.name))
-          throw new Error(`Table ${m.sqlName}: two constraints named ${c.name}`);
+          throw new DeclarationError({
+            message: `Table ${m.sqlName}: two constraints named ${c.name}`,
+          });
         names.add(c.name);
       }
       if (
         constraints.some((c) => c.type === "primaryKey") &&
         cols.some((c) => c.config.primaryKey)
       ) {
-        throw new Error(
-          `Table ${m.sqlName} declares a primary key constraint and a .primaryKey() column; use one`,
-        );
+        throw new DeclarationError({
+          message: `Table ${m.sqlName} declares a primary key constraint and a .primaryKey() column; use one`,
+        });
       }
       const self = Table.qualifiedName(o);
       const deps = new Set<string>();

@@ -22,6 +22,7 @@
  * auxiliary, in order: min, max, min, max...
  */
 import * as Arr from "effect/Array";
+import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import type { SqliteOnly } from "@thomasfosterau/effect-orm/Dialect";
 import { and, gte, lte, Table } from "@thomasfosterau/effect-orm";
 import type { Predicate } from "@thomasfosterau/effect-orm/Expr";
@@ -55,12 +56,14 @@ const tableOf =
     const [id, ...rest] = keys;
     const coordinates = rest.filter((k) => !auxiliary.has(k));
     if (id === undefined || auxiliary.has(id)) {
-      throw new Error(`R*Tree table ${name}: the first column must be its integer id`);
+      throw new DeclarationError({
+        message: `R*Tree table ${name}: the first column must be its integer id`,
+      });
     }
     if (coordinates.length < 2 || coordinates.length > 10 || coordinates.length % 2 !== 0) {
-      throw new Error(
-        `R*Tree table ${name}: needs 1 to 5 min/max column pairs, not ${coordinates.length} columns`,
-      );
+      throw new DeclarationError({
+        message: `R*Tree table ${name}: needs 1 to 5 min/max column pairs, not ${coordinates.length} columns`,
+      });
     }
     const aux = rest.filter((k) => auxiliary.has(k));
     return VirtualTable.make(name, {
@@ -87,7 +90,8 @@ const pairs = <T extends Table.AnyTable>(table: T, box: Box<T>) => {
     const value = bounds[k];
     return value === undefined ? [] : [[c, value] as const];
   });
-  if (columns.length % 2 !== 0) throw new Error("R*Tree: a box needs both ends of each dimension");
+  if (columns.length % 2 !== 0)
+    throw new DeclarationError({ message: "R*Tree: a box needs both ends of each dimension" });
   const out: Array<[min: Table.AnyColumn, max: Table.AnyColumn, lo: number, hi: number]> = [];
   for (let i = 0; i < columns.length; i += 2) {
     const [min, lo] = Arr.getUnsafe(columns, i);

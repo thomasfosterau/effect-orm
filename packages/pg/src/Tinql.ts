@@ -15,6 +15,7 @@
  * precedence rules.
  */
 import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
+import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import * as Option from "effect/Option";
 import * as HashSet from "effect/HashSet";
 import * as P from "effect/Predicate";
@@ -118,13 +119,16 @@ export const phrase = (
 };
 
 const int = (n: number): string => {
-  if (!Number.isInteger(n) || n < 0) throw new Error(`TINQL: expected a whole number, got ${n}`);
+  if (!Number.isInteger(n) || n < 0)
+    throw new DeclarationError({ message: `TINQL: expected a whole number, got ${n}` });
   return String(n);
 };
 
 const num = (n: number, min: number, max: number): string => {
   if (!Number.isFinite(n) || n < min || n > max) {
-    throw new Error(`TINQL: expected a number in [${min}..${max}], got ${n}`);
+    throw new DeclarationError({
+      message: `TINQL: expected a number in [${min}..${max}], got ${n}`,
+    });
   }
   return String(n);
 };
@@ -148,7 +152,8 @@ export const fuzzy = (
   options?: { readonly prefixLength?: number },
 ): Query => {
   const t = term(word).text;
-  if (t.startsWith(`"`)) throw new Error(`TINQL: fuzzy needs one word, got ${jsonText(word)}`);
+  if (t.startsWith(`"`))
+    throw new DeclarationError({ message: `TINQL: fuzzy needs one word, got ${jsonText(word)}` });
   return make(
     `${t}~${options?.prefixLength !== undefined ? `${int(options.prefixLength)}:` : ""}${int(distance)}`,
   );
@@ -184,7 +189,8 @@ export const and = (...queries: ReadonlyArray<Input | Not>): Query => {
   const negative = queries.filter(isNot);
   const base = join("AND", positive).text;
   if (Arr.isReadonlyArrayEmpty(negative)) return make(base);
-  if (base === "") throw new Error("TINQL: NOT needs something to exclude from");
+  if (base === "")
+    throw new DeclarationError({ message: "TINQL: NOT needs something to exclude from" });
   return make(`(${base}${negative.map((n) => ` AND NOT ${of(n.query).text}`).join("")})`);
 };
 

@@ -22,6 +22,7 @@
  * To run a job in another database, set `database`.
  */
 import * as Arr from "effect/Array";
+import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as Option from "effect/Option";
 import * as DateTime from "effect/DateTime";
@@ -79,7 +80,9 @@ const checkSchedule = (name: string, schedule: string) => {
   const s = schedule.trim();
   const fields = s.split(/\s+/).length;
   if (!(fields === 5 || /^\d+ seconds?$/.test(s) || /^@\w+$/.test(s))) {
-    throw new Error(`Cron job ${name}: "${schedule}" is not a cron schedule`);
+    throw new DeclarationError({
+      message: `Cron job ${name}: "${schedule}" is not a cron schedule`,
+    });
   }
 };
 

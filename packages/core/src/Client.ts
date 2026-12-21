@@ -38,6 +38,7 @@
  * `Client.Service` (see below).
  */
 import type * as DialectTypes from "./Dialect.ts";
+import { DeclarationError } from "./DeclarationError.ts";
 import { definedKeys } from "./internal/defined.ts";
 import * as Context from "effect/Context";
 import * as HashSet from "effect/HashSet";
@@ -374,7 +375,7 @@ const builders = (
     selectDistinct: (selection?: Selection) => new SelectBuilder(route, selection, true, ctes),
     selectDistinctOn: (on: ReadonlyArray<AnyExpr>, selection?: Selection) => {
       if (Arr.isReadonlyArrayEmpty(on))
-        throw new Error("selectDistinctOn needs at least one expression");
+        throw new DeclarationError({ message: "selectDistinctOn needs at least one expression" });
       return new SelectBuilder(
         route,
         selection,
@@ -420,14 +421,16 @@ const databaseClient = (database: Database.AnyDatabase, conn: Connection): Datab
       if (reads !== undefined) {
         const missing = reads.find((name) => !names.has(name));
         if (missing !== undefined)
-          throw new Error(
-            `Subquery "${Table.meta(table).name}" reads "${missing}", which is not part of database "${database.name}"`,
-          );
+          throw new DeclarationError({
+            message: `Subquery "${Table.meta(table).name}" reads "${missing}", which is not part of database "${database.name}"`,
+          });
         return conn;
       }
       const name = Table.qualifiedName(table);
       if (!names.has(name))
-        throw new Error(`Table "${name}" is not part of database "${database.name}"`);
+        throw new DeclarationError({
+          message: `Table "${name}" is not part of database "${database.name}"`,
+        });
       return conn;
     }),
     database,
@@ -442,9 +445,10 @@ const databaseClient = (database: Database.AnyDatabase, conn: Connection): Datab
         const bad = queries.find((q) => !isBatchable(q));
         if (bad !== undefined)
           return Effect.die(
-            new Error(
-              "db.batch takes selects, inserts, updates, deletes and their returning(); not .first(), .one() or other effects",
-            ),
+            new DeclarationError({
+              message:
+                "db.batch takes selects, inserts, updates, deletes and their returning(); not .first(), .one() or other effects",
+            }),
           );
         return Effect.flatMap(
           Effect.forEach(queries, (q) => q[BatchStepId](), { concurrency: 1 }),
@@ -501,11 +505,11 @@ const routeTo =
         .map((read) => owners.get(read) ?? [])
         .reduce((acc, conns) => acc.filter((conn) => conns.includes(conn)));
       if (shared.length !== 1) {
-        throw new Error(
-          Arr.isReadonlyArrayEmpty(shared)
+        throw new DeclarationError({
+          message: Arr.isReadonlyArrayEmpty(shared)
             ? `Subquery "${Table.meta(table).name}" reads tables that no one database of this client has`
             : `Subquery "${Table.meta(table).name}" reads tables declared in more than one database; use client.<database name>`,
-        );
+        });
       }
       return Arr.getUnsafe(shared, 0);
     }
@@ -517,11 +521,11 @@ const routeTo =
     }
     const found = owners.get(name) ?? [];
     if (found.length !== 1) {
-      throw new Error(
-        Arr.isReadonlyArrayEmpty(found)
+      throw new DeclarationError({
+        message: Arr.isReadonlyArrayEmpty(found)
           ? `Table "${name}" is not part of any database of this client`
           : `Table "${name}" is declared in more than one database; use client.<database name>`,
-      );
+      });
     }
     return Arr.getUnsafe(found, 0);
   };
@@ -720,7 +724,7 @@ export const Service =
     databases: Dbs,
   ): ServiceClass<Self, Id, Dbs[number]> => {
     if (Arr.isReadonlyArrayEmpty(databases))
-      throw new Error(`Client.Service "${id}" declares no databases`);
+      throw new DeclarationError({ message: `Client.Service "${id}" declares no databases` });
     const Tag = Context.Service<Self, Client<Dbs[number]>>()(id);
     const layer = (config: Record<string, Layer.Any | DatabaseConfig<any, any>>) =>
       Layer.effectContext(

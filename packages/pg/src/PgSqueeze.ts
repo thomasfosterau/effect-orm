@@ -19,6 +19,7 @@
  * cluster first. Only PlanetScale's default role may start a squeeze.
  */
 import * as DateTime from "effect/DateTime";
+import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -93,7 +94,9 @@ const range = (
 ) => {
   for (const v of values ?? []) {
     if (!Number.isInteger(v) || v < min || v > max) {
-      throw new Error(`PgSqueeze schedule: ${name} must be whole numbers from ${min} to ${max}`);
+      throw new DeclarationError({
+        message: `PgSqueeze schedule: ${name} must be whole numbers from ${min} to ${max}`,
+      });
     }
   }
 };

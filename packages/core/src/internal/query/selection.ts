@@ -3,6 +3,7 @@
  * clauses accept, and the requirement a field from a missing table adds.
  */
 import * as Arr from "effect/Array";
+import { DeclarationError } from "../../DeclarationError.ts";
 import * as P from "effect/Predicate";
 import * as Option from "effect/Option";
 import type * as DialectTypes from "../../Dialect.ts";
@@ -157,11 +158,12 @@ export const usingNames = (s: SelectState, i: number): ReadonlyArray<string> => 
   const before = [s.from, ...s.joins.slice(0, i).map((j) => j.table)].map(Table.meta);
   return (join.using ?? []).map((key) => {
     const col = joined.columns[key];
-    if (!col) throw new Error(`using("${key}"): ${joined.name} has no such column`);
+    if (!col)
+      throw new DeclarationError({ message: `using("${key}"): ${joined.name} has no such column` });
     if (!before.some((m) => m.columns[key]?.name === col.name))
-      throw new Error(
-        `using("${key}"): no table before ${joined.name} has a column ${key} named "${col.name}"`,
-      );
+      throw new DeclarationError({
+        message: `using("${key}"): no table before ${joined.name} has a column ${key} named "${col.name}"`,
+      });
     return col.name;
   });
 };

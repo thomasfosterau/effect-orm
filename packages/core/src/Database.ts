@@ -23,6 +23,7 @@
  *     )
  */
 import type * as Effect from "effect/Effect";
+import { DeclarationError } from "./DeclarationError.ts";
 import type * as Client from "./Client.ts";
 import * as Option from "effect/Option";
 import { type Pipeable, pipeArguments } from "effect/Pipeable";
@@ -195,7 +196,7 @@ const keyOf = (object: unknown): string => {
     const d = SchemaObject.get(object);
     return SchemaObject.key(d.kind, d.name, d.namespace);
   }
-  throw new Error("Not a table or schema object");
+  throw new DeclarationError({ message: "Not a table or schema object" });
 };
 
 /**
@@ -271,7 +272,9 @@ const fromRecord = <Name extends string, O extends Objects>(
     if (Table.isTable(object)) {
       const m = Table.meta(object);
       if (m.name !== m.sqlName) {
-        throw new Error(`Database "${name}": declare "${m.sqlName}", not its alias "${m.name}"`);
+        throw new DeclarationError({
+          message: `Database "${name}": declare "${m.sqlName}", not its alias "${m.name}"`,
+        });
       }
       tables[key] = object;
       id = `relation:${Table.qualifiedName(object)}`;
@@ -279,13 +282,16 @@ const fromRecord = <Name extends string, O extends Objects>(
       const o = SchemaObject.get(object);
       id = `${o.kind}:${o.namespace === undefined ? o.name : `${o.namespace}.${o.name}`}`;
     } else {
-      throw new Error(`Database "${name}": "${key}" is not a table or schema object`);
+      throw new DeclarationError({
+        message: `Database "${name}": "${key}" is not a table or schema object`,
+      });
     }
-    if (seen.has(id)) throw new Error(`Database "${name}": ${id} is declared twice`);
+    if (seen.has(id))
+      throw new DeclarationError({ message: `Database "${name}": ${id} is declared twice` });
     seen.add(id);
   }
   if (count !== undefined && count !== seen.size) {
-    throw new Error(`Database "${name}": an object is declared twice`);
+    throw new DeclarationError({ message: `Database "${name}": an object is declared twice` });
   }
   return withSteps(name, objects, tables as TablesOf<O>, []);
 };
@@ -334,7 +340,9 @@ export const add = <
 ): Database<Name, O2, E | E2, R | R2> => {
   if (TypeId in objects) {
     if (objects.name !== previous.name) {
-      throw new Error(`Database.add: "${objects.name}" is not a version of "${previous.name}"`);
+      throw new DeclarationError({
+        message: `Database.add: "${objects.name}" is not a version of "${previous.name}"`,
+      });
     }
     objects = objects.objects;
   }

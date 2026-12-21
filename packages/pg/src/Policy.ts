@@ -28,6 +28,7 @@
  * drops and recreates it.
  */
 import { Dialect, SchemaObject, Table } from "@thomasfosterau/effect-orm";
+import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import { Migration } from "@thomasfosterau/effect-orm";
 import { Compiler } from "@thomasfosterau/effect-orm/Dialect";
@@ -102,16 +103,20 @@ export const make = <T extends Table.AnyTable>(
   options: Options<T> = {},
 ): Policy<T> => {
   if (Table.meta(table).options?.["rowLevelSecurity"] === undefined) {
-    throw new Error(
-      `Policy ${name}: table ${Table.qualifiedName(table)} has no row-level security, so the policy would never apply; wrap it in Table.rowLevelSecurity`,
-    );
+    throw new DeclarationError({
+      message: `Policy ${name}: table ${Table.qualifiedName(table)} has no row-level security, so the policy would never apply; wrap it in Table.rowLevelSecurity`,
+    });
   }
   const command = options.for ?? "all";
   if (command === "insert" && options.using !== undefined) {
-    throw new Error(`Policy ${name}: an INSERT policy takes withCheck only`);
+    throw new DeclarationError({
+      message: `Policy ${name}: an INSERT policy takes withCheck only`,
+    });
   }
   if ((command === "select" || command === "delete") && options.withCheck !== undefined) {
-    throw new Error(`Policy ${name}: a ${command.toUpperCase()} policy takes using only`);
+    throw new DeclarationError({
+      message: `Policy ${name}: a ${command.toUpperCase()} policy takes using only`,
+    });
   }
   const condition = (c: Condition<T> | undefined): string | undefined => {
     if (c === undefined) return undefined;

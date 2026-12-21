@@ -38,6 +38,7 @@
  * `Relation.many(emps.managerId, { from: emps })`.
  */
 import * as Arr from "effect/Array";
+import { DeclarationError } from "./DeclarationError.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -171,16 +172,17 @@ type Nullable<C> = C extends { readonly _NotNull: true } ? false : true;
 
 const ownerOf = (column: WeakKey, what: string): Table.AnyTable => {
   const table = Table.ofColumn(column);
-  if (table === undefined) throw new Error(`Relation: ${what} is not a column of a table`);
+  if (table === undefined)
+    throw new DeclarationError({ message: `Relation: ${what} is not a column of a table` });
   return table;
 };
 
 const referencedBy = (column: Table.AnyColumn): Table.AnyColumn => {
   const ref = column.config.references;
   if (ref === undefined) {
-    throw new Error(
-      `Relation: "${column.table}"."${column.name}" is not a foreign key (declare it with .references(...))`,
-    );
+    throw new DeclarationError({
+      message: `Relation: "${column.table}"."${column.name}" is not a foreign key (declare it with .references(...))`,
+    });
   }
   return ref() as Table.AnyColumn;
 };
@@ -305,9 +307,9 @@ export const through = <From extends FkColumn, To extends FkColumn>(
   const t = to as Table.AnyColumn;
   const junction = ownerOf(f, `"${f.table}"."${f.name}"`);
   if (ownerOf(t, `"${t.table}"."${t.name}"`) !== junction) {
-    throw new Error(
-      `Relation.through: "${f.table}"."${f.name}" and "${t.table}"."${t.name}" are not columns of the same table`,
-    );
+    throw new DeclarationError({
+      message: `Relation.through: "${f.table}"."${f.name}" and "${t.table}"."${t.name}" are not columns of the same table`,
+    });
   }
   const sourceKey = referencedBy(f);
   const targetKey = referencedBy(t);
@@ -350,9 +352,9 @@ interface On {
 export const on: On = (arg: Table.AnyColumn | AnyRelation): any => {
   if (isRelation(arg)) {
     if (arg.junction !== undefined) {
-      throw new Error(
-        "Relation.on: a `through` relation joins two tables; join on each foreign key",
-      );
+      throw new DeclarationError({
+        message: "Relation.on: a `through` relation joins two tables; join on each foreign key",
+      });
     }
     return eq(arg.targetKey as Expr<any, string>, arg.sourceKey as Expr<any, string>);
   }

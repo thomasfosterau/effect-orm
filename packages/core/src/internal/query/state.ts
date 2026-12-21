@@ -3,6 +3,7 @@
  * streaming and `INSERT ... SELECT`.
  */
 import * as P from "effect/Predicate";
+import { DeclarationError } from "../../DeclarationError.ts";
 import * as R from "effect/Record";
 import * as Arr from "effect/Array";
 import * as Schema from "effect/Schema";
@@ -126,9 +127,9 @@ export const renderDistinct = (c: Compiler, distinct: SelectState["distinct"]) =
 
 export const renderLock = (c: Compiler, lock: Lock) => {
   if (c.dialect.name !== "postgres")
-    throw new Error(
-      `Row locks (FOR ${lock.strength.toUpperCase()}) are not supported on ${c.dialect.name}`,
-    );
+    throw new DeclarationError({
+      message: `Row locks (FOR ${lock.strength.toUpperCase()}) are not supported on ${c.dialect.name}`,
+    });
   const of = lock.of.length ? ` OF ${lock.of.map((t) => c.quote(t)).join(", ")}` : "";
   return ` FOR ${lock.strength.toUpperCase()}${of}${lock.wait}`;
 };
@@ -149,7 +150,10 @@ export const renderWith = (c: Compiler, s: SelectState): string => {
   const recursive = fresh.some((t) => Table.meta(t).cte?.recursive);
   const parts = fresh.map((t) => {
     const m = Table.meta(t);
-    if (!m.cte) throw new Error(`"${m.name}" is not a subquery: db.with takes query.as(name)`);
+    if (!m.cte)
+      throw new DeclarationError({
+        message: `"${m.name}" is not a subquery: db.with takes query.as(name)`,
+      });
     // A recursive body names itself; a plain one may name the CTEs before it.
     if (m.cte.recursive) c.ctes.add(t);
     const materialized =
@@ -300,7 +304,9 @@ export const outerJoined = (s: SelectState): Set<string> => {
 export const planFlat = (s: SelectState, what: string): Plan => {
   const selection = s.selection;
   if (!selection || !isFlatSelection(selection)) {
-    throw new Error(`${what} needs a flat selection: select({ a: t.a, ... })`);
+    throw new DeclarationError({
+      message: `${what} needs a flat selection: select({ a: t.a, ... })`,
+    });
   }
   return planSelection(selection, outerJoined(s), (path) => path.join("."));
 };

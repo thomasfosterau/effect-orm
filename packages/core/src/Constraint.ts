@@ -23,6 +23,7 @@
  * `<table>_<columns>_fkey`), which the migrator uses to alter them.
  */
 import type { AnyCodec, ColumnRef, ReferentialAction } from "./Column.ts";
+import { DeclarationError } from "./DeclarationError.ts";
 import { definedKeys } from "./internal/defined.ts";
 import { Compiler, type Dialect, type PostgresOnly, type SqliteOnly } from "./Dialect.ts";
 import type { AnyExpr, Expr } from "./Expr.ts";
@@ -371,10 +372,13 @@ export const defaultName = (
     : `${table}_${columns.join("_")}_${type === "unique" ? "key" : "fkey"}`;
 
 const columnNames = (table: string, label: string, columns: ReadonlyArray<KeyColumn>) => {
-  if (Arr.isReadonlyArrayEmpty(columns)) throw new Error(`${label} on ${table} has no columns`);
+  if (Arr.isReadonlyArrayEmpty(columns))
+    throw new DeclarationError({ message: `${label} on ${table} has no columns` });
   return columns.map((c) => {
     if (c.table !== table) {
-      throw new Error(`${label} on ${table}: column ${c.table}.${c.name} is from another table`);
+      throw new DeclarationError({
+        message: `${label} on ${table}: column ${c.table}.${c.name} is from another table`,
+      });
     }
     return c.name;
   });
@@ -408,7 +412,9 @@ const snapshotFields = (
         P.isTagged(e.node, "Column") ? e.node.name : undefined,
       );
       if (k.name === undefined && columns.some((c) => c === undefined)) {
-        throw new Error(`An exclusion k on ${sqlName} over expressions needs a name`);
+        throw new DeclarationError({
+          message: `An exclusion k on ${sqlName} over expressions needs a name`,
+        });
       }
       return {
         type: "exclude",
@@ -454,9 +460,9 @@ const snapshotFields = (
       const columns = columnNames(table, label, k.columns);
       const foreign = k.foreignColumns;
       if (foreign.length !== columns.length) {
-        throw new Error(
-          `${label} on ${sqlName} (${columns.join(", ")}) references ${foreign.length} columns`,
-        );
+        throw new DeclarationError({
+          message: `${label} on ${sqlName} (${columns.join(", ")}) references ${foreign.length} columns`,
+        });
       }
       const target = Arr.getUnsafe(foreign, 0).table;
       const namespace = Arr.getUnsafe(foreign, 0).namespace;

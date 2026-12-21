@@ -19,6 +19,7 @@
  * roles. The roles must exist: migrate the branch first (`Branch.migrate`).
  */
 import * as Option from "effect/Option";
+import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import * as Duration from "effect/Duration";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -109,7 +110,9 @@ export const url = (
 /** Credentials from a role the API returned with its password. */
 export const fromRole = (role: Api.RoleInfo): Credentials => {
   if (Option.isNone(role.password)) {
-    throw new Error(`PlanetScale returned role ${role.name} without a password`);
+    throw new DeclarationError({
+      message: `PlanetScale returned role ${role.name} without a password`,
+    });
   }
   return definedKeys({
     host: role.access_host_url,
@@ -185,7 +188,7 @@ export const remove = (
   options: { readonly successor?: string } = {},
 ) =>
   credentials.id === undefined
-    ? Effect.die(new Error("These credentials have no PlanetScale role id"))
+    ? Effect.die(new DeclarationError({ message: "These credentials have no PlanetScale role id" }))
     : Api.deleteRole(ref.database, ref.branch ?? "main", credentials.id, options);
 
 /** `create`, deleting the credentials when the scope closes. */

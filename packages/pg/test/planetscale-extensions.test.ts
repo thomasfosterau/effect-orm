@@ -87,6 +87,14 @@ describe("TINQL", () => {
     expect(() => Tinql.near(-1, "a", "b")).toThrow(/whole number/);
   });
 
+  it("places a query in part of the document", () => {
+    expect(Tinql.render(Tinql.inPosition("a", { first: 10 }))).toBe("(a IN FIRST 10 WORDS)");
+    expect(Tinql.render(Tinql.inPosition("a", { lastPercent: 25 }))).toBe("(a IN LAST 25%)");
+    expect(Tinql.render(Tinql.inPosition("a", { middlePercent: 50 }))).toBe("(a IN MIDDLE 50%)");
+    expect(Tinql.render(Tinql.inPosition("a", { words: [2, 5] }))).toBe("(a IN WORDS 2 TO 5)");
+    expect(() => Tinql.inPosition("a", { firstPercent: 150 })).toThrow(/a number in \[0..100\]/);
+  });
+
   it("can be imported dynamically (no `then` export)", async () => {
     const mod = await import("../src/Tinql.ts");
     expect(mod.render("x")).toBe("x");

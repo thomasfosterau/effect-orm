@@ -30,6 +30,7 @@ import {
   windowFunction,
   type WindowFunction,
 } from "./Expr.ts";
+import { DeclarationError } from "./DeclarationError.ts";
 
 const Int: AnyCodec = SqlNumber;
 
@@ -67,7 +68,7 @@ export const cumeDist = (): WindowFunction<number> => ranking(raw("cume_dist()")
 /** `ntile(n)`: the bucket, from 1 to `n`, of rows split as evenly as possible. */
 export const ntile = (n: number): WindowFunction<number> => {
   if (!Number.isSafeInteger(n) || n < 1)
-    throw new Error(`ntile takes a whole number of buckets, not ${n}`);
+    throw new DeclarationError({ message: `ntile takes a whole number of buckets, not ${n}` });
   return ranking(raw(`ntile(${n})`));
 };
 
@@ -82,7 +83,7 @@ const shift =
     L | (D extends Expr<any, infer DL> ? DL : never)
   > => {
     if (!Number.isSafeInteger(offset) || offset < 0)
-      throw new Error(`${name} takes a whole number offset, not ${offset}`);
+      throw new DeclarationError({ message: `${name} takes a whole number offset, not ${offset}` });
     const fallback = (select: boolean): Array<string | Node> =>
       defaultValue === undefined
         ? []
@@ -133,6 +134,6 @@ export const nthValue = <T, L extends string>(
   n: number,
 ): ValueWindowFunction<Nullable<T>, L> => {
   if (!Number.isSafeInteger(n) || n < 1)
-    throw new Error(`nth_value takes a row number from 1, not ${n}`);
+    throw new DeclarationError({ message: `nth_value takes a row number from 1, not ${n}` });
   return valueWindow(e, (arg) => raw("nth_value(", arg, `, ${n})`), nullable(e.schema));
 };

@@ -33,6 +33,7 @@
  * signature drops and recreates the function and everything that uses it.
  */
 import * as Option from "effect/Option";
+import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import * as Arr from "effect/Array";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import * as Effect from "effect/Effect";
@@ -334,7 +335,7 @@ const callNode = (
   for (const [key, value] of R.toEntries(given)) {
     if (value === undefined) continue;
     const b = args[key];
-    if (!b) throw new Error(`Function ${name} has no argument ${key}`);
+    if (!b) throw new DeclarationError({ message: `Function ${name} has no argument ${key}` });
     if (!first) parts.push(", ");
     first = false;
     parts.push(

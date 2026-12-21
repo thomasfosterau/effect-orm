@@ -34,6 +34,7 @@
  * need no sequence privileges; `serial` columns' sequences are not covered.
  */
 import { Dialect, Migration, SchemaObject, type Snapshot, Table } from "@thomasfosterau/effect-orm";
+import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import type { PgSchema } from "./PgSchema.ts";
 import * as P from "effect/Predicate";
@@ -95,11 +96,12 @@ const isRelations = (on: GrantTarget): on is ReadonlyArray<Table.AnyTable> => Ar
  * role and target; changing its privileges changes it in place.
  */
 export const grant = (role: Role, privileges: ReadonlyArray<Privilege>, on: GrantTarget): Grant => {
-  if (Arr.isReadonlyArrayEmpty(privileges)) throw new Error(`Grant to ${role.name}: no privileges`);
+  if (Arr.isReadonlyArrayEmpty(privileges))
+    throw new DeclarationError({ message: `Grant to ${role.name}: no privileges` });
   const sorted = privilegeOrder.filter((p) => privileges.includes(p));
   const relations = isRelations(on) ? on : undefined;
   if (relations !== undefined && Arr.isReadonlyArrayEmpty(relations)) {
-    throw new Error(`Grant to ${role.name}: no tables`);
+    throw new DeclarationError({ message: `Grant to ${role.name}: no tables` });
   }
   const schemaName =
     relations !== undefined ? undefined : "schema" in on ? on.schema : (on as PgSchema).name;

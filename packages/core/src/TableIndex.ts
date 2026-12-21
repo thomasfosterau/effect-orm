@@ -22,6 +22,7 @@
  *     })
  */
 import { type CollationRef, collationSql } from "./Column.ts";
+import { DeclarationError } from "./DeclarationError.ts";
 import { definedKeys } from "./internal/defined.ts";
 import { Compiler } from "./Dialect.ts";
 import type { Expr, Predicate } from "./Expr.ts";
@@ -169,7 +170,9 @@ export const make = <
         const m = Table.meta(table);
         const postgresOnly = (what: string) => {
           if (ctx.dialect.name !== "postgres") {
-            throw new Error(`Index ${name}: ${what} is Postgres only (not ${ctx.dialect.name})`);
+            throw new DeclarationError({
+              message: `Index ${name}: ${what} is Postgres only (not ${ctx.dialect.name})`,
+            });
           }
         };
         if (options?.using !== undefined) postgresOnly("USING");
@@ -190,7 +193,9 @@ export const make = <
           if (k.order !== undefined) out += ` ${k.order}`;
           if (k.nulls !== undefined) {
             if (ctx.dialect.name !== "postgres") {
-              throw new Error(`Index ${name}: NULLS ${k.nulls} is Postgres only in an index`);
+              throw new DeclarationError({
+                message: `Index ${name}: NULLS ${k.nulls} is Postgres only in an index`,
+              });
             }
             out += ` NULLS ${k.nulls}`;
           }

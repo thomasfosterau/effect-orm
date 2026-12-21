@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import { DeclarationError } from "../../DeclarationError.ts";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
@@ -102,7 +103,8 @@ export type UpsertTarget<T extends Table.AnyTable> =
 
 export const sqliteOr = (c: Compiler, or: SqliteConflictAction | undefined, what: string) => {
   if (or === undefined) return "";
-  if (c.dialect.name !== "sqlite") throw new Error(`${what} is not supported on ${c.dialect.name}`);
+  if (c.dialect.name !== "sqlite")
+    throw new DeclarationError({ message: `${what} is not supported on ${c.dialect.name}` });
   return ` OR ${or.toUpperCase()}`;
 };
 
@@ -198,7 +200,9 @@ export const insertSelection = (s: SelectState): Record<string, AnyExpr> => {
   const selection: Selection =
     s.selection ?? (Arr.isReadonlyArrayEmpty(s.joins) ? Table.meta(s.from).columns : {});
   if (Arr.isReadonlyArrayEmpty(R.keys(selection)) || !isFlatSelection(selection))
-    throw new Error("insert(...).select(query) needs a flat selection: select({ a: t.a, ... })");
+    throw new DeclarationError({
+      message: "insert(...).select(query) needs a flat selection: select({ a: t.a, ... })",
+    });
   return R.fromEntries(
     R.toEntries(selection).map(([k, e]) => [k, { ...(e as AnyExpr), selectNode: undefined }]),
   );
@@ -209,14 +213,14 @@ export const renderInsertSelect = (c: Compiler, s: InsertState, select: SelectSt
   const selection = insertSelection(select);
   const columns = R.keys(selection).map((key) => {
     const col = m.columns[key];
-    if (!col) throw new Error(`${key} is not a column of ${m.sqlName}`);
+    if (!col) throw new DeclarationError({ message: `${key} is not a column of ${m.sqlName}` });
     return col;
   });
   for (const col of R.values(m.columns))
     if (hasAppDefault(col) && !(col.key in selection))
-      throw new Error(
-        `insert(${m.sqlName}).select(...) can't run ${col.key}'s ${col.config.defaultEffect ? "defaultEffect" : "defaultFn"} in the database: select a value for it`,
-      );
+      throw new DeclarationError({
+        message: `insert(${m.sqlName}).select(...) can't run ${col.key}'s ${col.config.defaultEffect ? "defaultEffect" : "defaultFn"} in the database: select a value for it`,
+      });
   // SQLite parses `SELECT ... FROM t ON CONFLICT` as a join unless the
   // SELECT has a WHERE: add `WHERE true`, as its docs advise.
   const where =
@@ -250,7 +254,7 @@ export const renderSet = (
     parts.push(`${c.quote(col.name)} = ${c.node(rhs, qualify)}`);
   }
   if (Arr.isReadonlyArrayEmpty(parts))
-    throw new Error(`Empty SET for table ${Table.meta(table).sqlName}`);
+    throw new DeclarationError({ message: `Empty SET for table ${Table.meta(table).sqlName}` });
   return parts.join(", ");
 };
 

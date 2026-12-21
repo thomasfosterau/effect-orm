@@ -21,6 +21,7 @@
  * written `OPERATOR(schema.~~~)`. A changed operator is recreated.
  */
 import { Dialect, Expr, SchemaObject } from "@thomasfosterau/effect-orm";
+import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import { Migration, type Snapshot } from "@thomasfosterau/effect-orm";
 import type { AnyCodec } from "@thomasfosterau/effect-orm/Column";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
@@ -92,7 +93,8 @@ export const make = <
   symbol: string,
   options: Options<L, R, Ret>,
 ): Operator<L, R, TypeOf<Ret>> => {
-  if (!symbolPattern.test(symbol)) throw new Error(`Operator ${symbol}: not an operator name`);
+  if (!symbolPattern.test(symbol))
+    throw new DeclarationError({ message: `Operator ${symbol}: not an operator name` });
   const op =
     options.namespace === undefined
       ? symbol

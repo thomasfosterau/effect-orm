@@ -21,6 +21,7 @@
  * table, and the migrator builds the index when it creates it.
  */
 import * as Option from "effect/Option";
+import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import * as HashSet from "effect/HashSet";
 import type { SqliteOnly } from "@thomasfosterau/effect-orm/Dialect";
 import * as Schema from "effect/Schema";
@@ -98,12 +99,16 @@ export type AnyFts5Table = Table.AnyTable;
 
 const contentKey = (t: Table.AnyTable): AnyExpr => {
   const pk = Table.primaryKey(t);
-  if (!pk) throw new Error(`FTS5: content table ${Table.getName(t)} has no single primary key`);
+  if (!pk)
+    throw new DeclarationError({
+      message: `FTS5: content table ${Table.getName(t)} has no single primary key`,
+    });
   return pk;
 };
 
 const columnName = (e: AnyExpr): string => {
-  if (e.node._tag !== "Column") throw new Error("FTS5: contentRowid must be a column");
+  if (e.node._tag !== "Column")
+    throw new DeclarationError({ message: "FTS5: contentRowid must be a column" });
   return e.node.name;
 };
 
@@ -130,9 +135,9 @@ const tableOf =
       );
       for (const k of own) {
         if (!HashSet.has(available, nameOf(k))) {
-          throw new Error(
-            `FTS5 table ${name}: content table ${contentTable} has no column ${nameOf(k)}`,
-          );
+          throw new DeclarationError({
+            message: `FTS5 table ${name}: content table ${contentTable} has no column ${nameOf(k)}`,
+          });
         }
       }
     }
@@ -247,7 +252,8 @@ const columnIndex = (table: Table.AnyTable, column: AnyExpr | undefined): Node =
   const i = own.findIndex(
     (c) => c.node === column.node || c.name === (column.node as { name?: string }).name,
   );
-  if (i < 0) throw new Error(`FTS5: not a column of ${Table.getName(table)}`);
+  if (i < 0)
+    throw new DeclarationError({ message: `FTS5: not a column of ${Table.getName(table)}` });
   return raw(String(i));
 };
 

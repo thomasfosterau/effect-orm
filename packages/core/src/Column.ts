@@ -16,6 +16,7 @@
  * `custom(sqlType, codec)` takes any other.
  */
 import { jsonText } from "./internal/json.ts";
+import { DeclarationError } from "./DeclarationError.ts";
 import * as P from "effect/Predicate";
 import type * as DateTime from "effect/DateTime";
 import type * as Effect from "effect/Effect";
@@ -771,9 +772,9 @@ export const fromSchemaWith = (
 ): AnyColumnBuilder => {
   const where = key === undefined ? "" : ` for field ${jsonText(key)}`;
   if (field.ast.context?.isOptional)
-    throw new Error(
-      `Column.fromSchema${where}: an optional field has no column; make it Schema.OptionFromNullOr(...) or override it`,
-    );
+    throw new DeclarationError({
+      message: `Column.fromSchema${where}: an optional field has no column; make it Schema.OptionFromNullOr(...) or override it`,
+    });
   let inner = field;
   let ast = SchemaAST.toEncoded(field.ast);
   let nullable = false;
@@ -782,9 +783,9 @@ export const fromSchemaWith = (
     const members = (from?.members ?? undefined) as ReadonlyArray<AnyCodec> | undefined;
     const rest = members?.filter((m) => SchemaAST.toEncoded(m.ast)._tag !== "Null");
     if (members === undefined || rest === undefined || rest.length !== 1)
-      throw new Error(
-        `Column.fromSchema${where}: a field that encodes null must be Schema.OptionFromNullOr(...), or overridden`,
-      );
+      throw new DeclarationError({
+        message: `Column.fromSchema${where}: a field that encodes null must be Schema.OptionFromNullOr(...), or overridden`,
+      });
     inner = Arr.getUnsafe(rest, 0);
     ast = SchemaAST.toEncoded(inner.ast);
     nullable = true;
@@ -799,8 +800,8 @@ export const fromSchemaWith = (
   const inferred = rule?.(inner, ast) ?? portable(inner, ast);
   const column = inferred === undefined ? undefined : withAnnotation(inferred, annotated);
   if (column === undefined)
-    throw new Error(
-      `Column.fromSchema${where}: no ${target === "portable" ? "portable " : `${target} `}column for ${describe(ast)}; give the field an override`,
-    );
+    throw new DeclarationError({
+      message: `Column.fromSchema${where}: no ${target === "portable" ? "portable " : `${target} `}column for ${describe(ast)}; give the field an override`,
+    });
   return nullable ? column.nullable() : column;
 };

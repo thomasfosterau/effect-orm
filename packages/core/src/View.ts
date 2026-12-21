@@ -14,6 +14,7 @@
  * reads, and recreates it when they change.
  */
 import type * as DialectTypes from "./Dialect.ts";
+import { DeclarationError } from "./DeclarationError.ts";
 import type * as Effect from "effect/Effect";
 import * as Arr from "effect/Array";
 import type { Connection } from "./Connection.ts";
@@ -68,7 +69,7 @@ export interface QueryBuilders {
 
 const unbound: Connection = new Proxy({} as Connection, {
   get: () => {
-    throw new Error("A view definition cannot be run as a query");
+    throw new DeclarationError({ message: "A view definition cannot be run as a query" });
   },
 });
 

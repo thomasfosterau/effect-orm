@@ -14,6 +14,7 @@
  * `Pgvector.extension`: declare them in the database.
  */
 import * as Arr from "effect/Array";
+import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import * as Schema from "effect/Schema";
 import {
@@ -160,13 +161,15 @@ const rank =
     const args: Array<Node> = [];
     if (options.weights) {
       if (options.weights.some((w) => !Number.isFinite(w)))
-        throw new Error(`${name}: weights must be finite numbers`);
+        throw new DeclarationError({ message: `${name}: weights must be finite numbers` });
       args.push(raw(`'{${options.weights.join(",")}}'::float4[]`));
     }
     args.push(document.node, query.node);
     if (options.normalization !== undefined) {
       if (!Number.isInteger(options.normalization) || options.normalization < 0)
-        throw new Error(`${name}: normalization must be a non-negative integer`);
+        throw new DeclarationError({
+          message: `${name}: normalization must be a non-negative integer`,
+        });
       args.push(raw(String(options.normalization)));
     }
     return number(call(name, args), document, query);

@@ -30,6 +30,7 @@
  * cluster first.
  */
 import * as Equal from "effect/Equal";
+import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
@@ -92,7 +93,8 @@ export interface Hypertable extends Requirement.Requires<"timescaledb">, SchemaO
 }
 
 const columnName = (e: Expr<unknown, string>, what: string): string => {
-  if (e.node._tag !== "Column") throw new Error(`Hypertable: ${what} must be a column`);
+  if (e.node._tag !== "Column")
+    throw new DeclarationError({ message: `Hypertable: ${what} must be a column` });
   return e.node.name;
 };
 
