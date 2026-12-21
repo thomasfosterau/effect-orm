@@ -156,7 +156,11 @@ const root = Command.make("effect-orm").pipe(
 const eachTarget = <E, R>(f: (target: Target) => Effect.Effect<void, E, R>) =>
   Effect.gen(function* () {
     const { config, database } = yield* root;
-    for (const target of yield* loadConfig(config, database)) yield* asUserError(f(target));
+    const targets = yield* loadConfig(config, database);
+    yield* Effect.forEach(targets, (target) => asUserError(f(target)), {
+      concurrency: 1,
+      discard: true,
+    });
   });
 
 const fileOptions = (t: Target): MigrationFiles.GenerateOptions =>

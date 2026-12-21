@@ -383,13 +383,13 @@ export const snapshot = (
   sqlName: string,
   dialect: Dialect,
 ): ConstraintSnapshot => ({
-  ...shape(constraint, table, sqlName, dialect),
+  ...snapshotFields(constraint, table, sqlName, dialect),
   ...optionsSnapshot(constraint),
 });
 
 const sqlExpr = (dialect: Dialect, e: AnyExpr) => new Compiler(dialect, true).node(e.node, false);
 
-const shape = (
+const snapshotFields = (
   constraint: AnyConstraint,
   table: string,
   sqlName: string,

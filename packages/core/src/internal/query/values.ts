@@ -24,7 +24,7 @@ import {
   type OperandOuter,
   type OperandRow,
   operandSources,
-  type SameShape,
+  type MatchingFields,
 } from "./compound.ts";
 import type { Derived } from "./select.ts";
 import type { Simplify } from "./selection.ts";
@@ -188,7 +188,7 @@ export const recursive = <
   base: Q,
   step: (
     self: Derived<A, OperandRow<Q>, never, OperandDialects<Q>>,
-  ) => S & SameShape<OperandRow<Q>, OperandRow<S>>,
+  ) => S & MatchingFields<OperandRow<Q>, OperandRow<S>>,
   options?: RecursiveOptions<NoInfer<OperandRow<Q>>, NoInfer<OperandDialects<Q>>, Seq, Mark, Path>,
 ): Derived<
   A,

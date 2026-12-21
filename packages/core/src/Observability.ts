@@ -82,5 +82,5 @@ export const record = (event: QueryEvent): Effect.Effect<void> =>
     yield* Metric.update(Metric.withAttributes(queries, attributes), 1);
     yield* Metric.update(Metric.withAttributes(queryDuration, attributes), event.duration);
     const hooks = yield* QueryHooks;
-    for (const hook of hooks) yield* hook(event);
+    yield* Effect.forEach(hooks, (hook) => hook(event), { concurrency: 1, discard: true });
   });

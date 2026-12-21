@@ -102,14 +102,12 @@ export default defineConfig({
       "effect/no-conditional-empty-object-spread": "warn",
       "effect/no-known-value-widening": "warn",
       "effect/no-runtime-typeof": "warn",
-      "effect/no-shape-in-symbol-names": "warn",
       "effect/no-unknown-parameters": "warn",
       "effect/no-unknown-returns": "warn",
       "effect/no-unsafe-dictionary-type": "warn",
       "effect/prefer-effect-is": "warn",
       "effect/prefer-option-over-null": "warn",
       "effect/require-safety-comment-for-type-assertion": "warn",
-      "effect/yield-in-for-loop": "warn",
       "effecttsgo/any-unknown-in-error-context": "warn",
       // `@effect/vitest`'s test functions are test blocks too.
       "vitest/no-standalone-expect": [

@@ -84,7 +84,7 @@ export { type StreamOptions } from "./internal/query/stream.ts";
 export {
   type SetOperator,
   type AnySetOperand,
-  type SameShape,
+  type MatchingFields,
   type CompoundOrder,
   CompoundQuery,
   union,

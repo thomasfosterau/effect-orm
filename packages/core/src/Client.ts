@@ -534,38 +534,42 @@ export const make = <const I extends ReadonlyArray<Input>>(
   Effect.gen(function* () {
     const clients: Record<string, DatabaseClient<any>> = {};
     const owners = new Map<string, Array<Connection>>();
-    for (const input of inputs) {
-      const { database, options } = Database.isDatabase(input)
-        ? { database: input, options: {} as ConnectOptions<any, any> }
-        : input;
-      if (clients[database.name])
-        return yield* Effect.die(
-          new ClientConfigError({ message: `Database "${database.name}" is connected twice` }),
-        );
-      if (reservedNames.has(database.name))
-        return yield* Effect.die(
-          new ClientConfigError({
-            message: `Database "${database.name}" cannot be connected: its name is already a client property`,
-          }),
-        );
-      const primary = options.primary ? yield* options.primary : yield* SqlClient.SqlClient;
-      const replicas = yield* Effect.all(options.replicas ?? [], { concurrency: 1 });
-      const dialect = options.dialect ?? (yield* dialectOf(primary));
-      const conn: Connection = {
-        primary,
-        replicas,
-        dialect,
-        database: database.name,
-        reactivity: yield* reactivityFor(primary),
-        replicaState: makeReplicaState(replicas.length),
-      };
-      const client = databaseClient(database, conn);
-      clients[database.name] = client;
-      for (const t of R.values(database.tables) as ReadonlyArray<Table.AnyTable>) {
-        const name = Table.qualifiedName(t);
-        owners.set(name, [...(owners.get(name) ?? []), conn]);
-      }
-    }
+    yield* Effect.forEach(
+      inputs,
+      Effect.fnUntraced(function* (input) {
+        const { database, options } = Database.isDatabase(input)
+          ? { database: input, options: {} as ConnectOptions<any, any> }
+          : input;
+        if (clients[database.name])
+          return yield* Effect.die(
+            new ClientConfigError({ message: `Database "${database.name}" is connected twice` }),
+          );
+        if (reservedNames.has(database.name))
+          return yield* Effect.die(
+            new ClientConfigError({
+              message: `Database "${database.name}" cannot be connected: its name is already a client property`,
+            }),
+          );
+        const primary = options.primary ? yield* options.primary : yield* SqlClient.SqlClient;
+        const replicas = yield* Effect.all(options.replicas ?? [], { concurrency: 1 });
+        const dialect = options.dialect ?? (yield* dialectOf(primary));
+        const conn: Connection = {
+          primary,
+          replicas,
+          dialect,
+          database: database.name,
+          reactivity: yield* reactivityFor(primary),
+          replicaState: makeReplicaState(replicas.length),
+        };
+        const client = databaseClient(database, conn);
+        clients[database.name] = client;
+        for (const t of R.values(database.tables) as ReadonlyArray<Table.AnyTable>) {
+          const name = Table.qualifiedName(t);
+          owners.set(name, [...(owners.get(name) ?? []), conn]);
+        }
+      }),
+      { concurrency: 1, discard: true },
+    );
     const connections = [...new Set([...owners.values()].flat())];
     const routed = builders(routeTo(owners, connections));
     const single = inputs.length === 1 ? R.values(clients)[0] : undefined;

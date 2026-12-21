@@ -53,7 +53,7 @@ export type OperandBound<Q> = Q extends { readonly _Bound: (_: never) => infer B
 export type BothBound<B extends boolean, Q> = B extends true ? OperandBound<Q> : false;
 
 /** Fails to type check unless `Other` has the same fields as `Row`, each assignable to `Row`'s. */
-export type SameShape<Row, Other> = [keyof Row] extends [keyof Other]
+export type MatchingFields<Row, Other> = [keyof Row] extends [keyof Other]
   ? [keyof Other] extends [keyof Row]
     ? [Other] extends [Row]
       ? unknown
@@ -206,7 +206,7 @@ export interface SetOperations<
 > {
   /** `UNION`: rows of either query, without duplicates. */
   readonly union: <Q extends AnySetOperand>(
-    other: Q & SameShape<Row, OperandRow<Q>>,
+    other: Q & MatchingFields<Row, OperandRow<Q>>,
   ) => CompoundQuery<
     Row,
     Outer | OperandOuter<Q>,
@@ -215,7 +215,7 @@ export interface SetOperations<
   >;
   /** `UNION ALL`: rows of either query, duplicates kept. */
   readonly unionAll: <Q extends AnySetOperand>(
-    other: Q & SameShape<Row, OperandRow<Q>>,
+    other: Q & MatchingFields<Row, OperandRow<Q>>,
   ) => CompoundQuery<
     Row,
     Outer | OperandOuter<Q>,
@@ -224,7 +224,7 @@ export interface SetOperations<
   >;
   /** `INTERSECT`: rows in both. */
   readonly intersect: <Q extends AnySetOperand>(
-    other: Q & SameShape<Row, OperandRow<Q>>,
+    other: Q & MatchingFields<Row, OperandRow<Q>>,
   ) => CompoundQuery<
     Row,
     Outer | OperandOuter<Q>,
@@ -233,7 +233,7 @@ export interface SetOperations<
   >;
   /** `INTERSECT ALL` (Postgres). */
   readonly intersectAll: <Q extends AnySetOperand>(
-    other: Q & SameShape<Row, OperandRow<Q>>,
+    other: Q & MatchingFields<Row, OperandRow<Q>>,
   ) => CompoundQuery<
     Row,
     Outer | OperandOuter<Q> | PostgresOnlyClause<Extract<A, OperandAllowed<Q>>>,
@@ -242,7 +242,7 @@ export interface SetOperations<
   >;
   /** `EXCEPT`: rows of this query that `other` does not return. */
   readonly except: <Q extends AnySetOperand>(
-    other: Q & SameShape<Row, OperandRow<Q>>,
+    other: Q & MatchingFields<Row, OperandRow<Q>>,
   ) => CompoundQuery<
     Row,
     Outer | OperandOuter<Q>,
@@ -251,7 +251,7 @@ export interface SetOperations<
   >;
   /** `EXCEPT ALL` (Postgres). */
   readonly exceptAll: <Q extends AnySetOperand>(
-    other: Q & SameShape<Row, OperandRow<Q>>,
+    other: Q & MatchingFields<Row, OperandRow<Q>>,
   ) => CompoundQuery<
     Row,
     Outer | OperandOuter<Q> | PostgresOnlyClause<Extract<A, OperandAllowed<Q>>>,
@@ -414,7 +414,9 @@ export const setFunction =
   (op: "union" | "unionAll" | "intersect" | "intersectAll" | "except" | "exceptAll") =>
   <Q extends AnySetOperand, Rest extends ReadonlyArray<AnySetOperand>>(
     first: Q,
-    ...rest: Rest & { readonly [K in keyof Rest]: SameShape<OperandRow<Q>, OperandRow<Rest[K]>> }
+    ...rest: Rest & {
+      readonly [K in keyof Rest]: MatchingFields<OperandRow<Q>, OperandRow<Rest[K]>>;
+    }
   ): CompoundQuery<
     OperandRow<Q>,
     OperandOuter<Q> | OperandOuter<Rest[number]>,

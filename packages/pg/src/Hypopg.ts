@@ -85,26 +85,30 @@ export const explain = (
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     sql.withTransaction(
       Effect.gen(function* () {
-        const hypothetical: Array<Hypothetical & { size: number }> = [];
-        for (const index of indexes) {
+        const create = Effect.fnUntraced(function* (index: AnyIndex) {
           const rows = yield* sql<{ indexrelid: number | string; indexname: string }>`
             SELECT indexrelid, indexname FROM hypopg_create_index(${createIndexSql(index)})`;
           const row = rows[0];
-          if (!row) continue;
+          if (!row) return Option.none<Hypothetical & { size: number }>();
           const oid = Number(row.indexrelid);
           const size = yield* sql<{ size: number | string | bigint }>`
             SELECT hypopg_relation_size(${oid}::oid) AS size`;
-          hypothetical.push({
+          return Option.some({
             oid,
             hypoName: row.indexname,
             index,
             size: Number(size[0]?.size ?? 0),
           });
-        }
-        for (const hidden of options.hide ?? []) {
-          const name = P.isString(hidden) ? hidden : hidden.name;
-          yield* sql`SELECT hypopg_hide_index(${name}::regclass::oid)`;
-        }
+        });
+        const hypothetical = Arr.getSomes(
+          yield* Effect.forEach(indexes, create, { concurrency: 1 }),
+        );
+        yield* Effect.forEach(
+          options.hide ?? [],
+          (hidden) =>
+            sql`SELECT hypopg_hide_index(${P.isString(hidden) ? hidden : hidden.name}::regclass::oid)`,
+          { concurrency: 1, discard: true },
+        );
         const rows =
           typeof query === "string"
             ? yield* sql.unsafe<{ "QUERY PLAN": unknown }>(`EXPLAIN (FORMAT JSON) ${query}`)

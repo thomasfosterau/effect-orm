@@ -556,16 +556,26 @@ export const make = (options: MigratorOptions): Migrator => {
           const changes = [...catchUp.changes];
           const recreated = [...catchUp.recreated];
           const statements = [...catchUp.statements];
-          const steps: Array<PlanStep> = [];
-          for (let i = at; i < chain.length; i++) {
-            const middle = Snapshot.expand(Arr.getUnsafe(versions, i), versions[i + 1]!);
-            const expand = yield* renderEffect(Arr.getUnsafe(versions, i), middle);
-            const contract = yield* renderEffect(middle, versions[i + 1]!);
+          // Each step's expand (to the next version, additively) and contract.
+          const renderStep = Effect.fnUntraced(function* (i: number) {
+            const before = Arr.getUnsafe(versions, i);
+            const after = Arr.getUnsafe(versions, i + 1);
+            const middle = Snapshot.expand(before, after);
+            const expand = yield* renderEffect(before, middle);
+            const contract = yield* renderEffect(middle, after);
             changes.push(...expand.changes, ...contract.changes);
             recreated.push(...expand.recreated, ...contract.recreated);
             statements.push(...expand.statements, ...contract.statements);
-            steps.push({ step: i + 1, expand: expand.statements, contract: contract.statements });
-          }
+            const step: PlanStep = {
+              step: i + 1,
+              expand: expand.statements,
+              contract: contract.statements,
+            };
+            return step;
+          });
+          const steps = yield* Effect.forEach(Arr.range(at, chain.length - 1), renderStep, {
+            concurrency: 1,
+          });
           const plan: Plan = {
             database: database.name,
             from,
@@ -617,12 +627,15 @@ export const make = (options: MigratorOptions): Migrator => {
             });
           }
           const inSteps = p.steps.reduce((n, s) => n + s.expand.length + s.contract.length, 0);
-          for (const statement of p.statements.slice(0, p.statements.length - inSteps)) {
-            yield* sql.unsafe(statement);
-          }
-          for (const planned of p.steps) {
-            const step = database.steps[planned.step - 1]!;
-            for (const statement of planned.expand) yield* sql.unsafe(statement);
+          const run = (statements: ReadonlyArray<string>) =>
+            Effect.forEach(statements, (statement) => sql.unsafe(statement), {
+              concurrency: 1,
+              discard: true,
+            });
+          yield* run(p.statements.slice(0, p.statements.length - inSteps));
+          const runStep = Effect.fnUntraced(function* (planned: PlanStep) {
+            const step = Arr.getUnsafe(database.steps, planned.step - 1);
+            yield* run(planned.expand);
             const from = yield* Client.make(step.before);
             const to = yield* Client.make(step.after);
             yield* step.run(from, to).pipe(
@@ -630,9 +643,10 @@ export const make = (options: MigratorOptions): Migrator => {
                 attributes: { "db.namespace": database.name, "effect_orm.step": planned.step },
               }),
             );
-            for (const statement of planned.contract) yield* sql.unsafe(statement);
+            yield* run(planned.contract);
             yield* recordStep(sql, database.name, planned.step);
-          }
+          });
+          yield* Effect.forEach(p.steps, runStep, { concurrency: 1, discard: true });
           if (options.check) yield* options.check(sql, database.name);
           yield* sql.unsafe(
             `INSERT INTO ${q(stateTable)} (${q("database")}, ${q("snapshot")}, ${q("statements")}, ${q("applied_at")}) VALUES (${[0, 1, 2, 3].map(d.placeholder).join(", ")})`,

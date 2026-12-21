@@ -585,12 +585,14 @@ export const migrations = (h: Harness) => {
     test("migrates many versions in a row", () =>
       Effect.gen(function* () {
         const cols: Record<string, ReturnType<typeof c.text>> = {};
-        for (let i = 0; i < 8; i++) {
+        // Version i adds column c{i} and writes a row with it.
+        const version = Effect.fnUntraced(function* (i: number) {
           cols[`c${i}`] = c.text().nullable() as never;
           const t = Table.make("wide", { id: c.integer().autoIncrement(), ...cols });
           yield* m.apply(Database.make("lib", { wide: t }));
           yield* rawQuery(`INSERT INTO wide (c${i}) VALUES ('v${i}')`);
-        }
+        });
+        yield* Effect.forEach(Arr.range(0, 7), version, { concurrency: 1, discard: true });
         expect(yield* columnsOf("wide")).toHaveLength(9);
         expect(yield* m.history(Database.make("lib", {}))).toHaveLength(8);
         const rows = yield* rawQuery(`SELECT * FROM wide`);

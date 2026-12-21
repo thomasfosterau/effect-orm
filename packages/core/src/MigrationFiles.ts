@@ -30,6 +30,7 @@ import * as Migration from "./Migration.ts";
 import * as Snapshot from "./Snapshot.ts";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
+import * as Option from "effect/Option";
 import * as Str from "effect/String";
 import * as Order from "effect/Order";
 
@@ -241,23 +242,23 @@ const isDrizzleKitSnapshot = (u: unknown): boolean =>
 export const readSnapshots = Effect.fn("effect-orm.readSnapshots")(function* (out: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const stored: Array<StoredSnapshot> = [];
-  for (const dir of yield* listMigrations(out)) {
+  const read = Effect.fnUntraced(function* (dir: string) {
     const file = path.join(out, dir, "snapshot.json");
-    if (!(yield* fs.exists(file))) continue;
+    if (!(yield* fs.exists(file))) return Option.none<StoredSnapshot>();
     const text = yield* fs.readFileString(file);
     const json = yield* Effect.try({
       try: (): unknown => JSON.parse(text),
       catch: () => new InvalidSnapshotError({ file, cause: undefined }),
     });
-    stored.push({
+    return Option.some<StoredSnapshot>({
       dir,
       file,
       writer: isDrizzleKitSnapshot(json) ? "drizzle-kit" : "effect-orm",
       json,
     });
-  }
-  return stored;
+  });
+  const stored = yield* Effect.forEach(yield* listMigrations(out), read, { concurrency: 1 });
+  return Arr.getSomes(stored);
 });
 
 const decodeStored = (stored: StoredSnapshot) =>
@@ -500,13 +501,17 @@ export const baseline = Effect.fn("effect-orm.baseline")(function* (options: Bas
   }
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const files: Array<SnapshotFile> = [];
-  for (const s of stored) {
-    if (s.writer !== "drizzle-kit") continue;
-    const migration = path.join(options.out, s.dir, "migration.sql");
-    const sql = (yield* fs.exists(migration)) ? yield* fs.readFileString(migration) : undefined;
-    files.push({ folder: s.dir, snapshot: s.json, ...(sql !== undefined ? { sql } : {}) });
-  }
+  const files = yield* Effect.forEach(
+    stored.filter((s) => s.writer === "drizzle-kit"),
+    Effect.fnUntraced(function* (s) {
+      const migration = path.join(options.out, s.dir, "migration.sql");
+      const file: SnapshotFile = (yield* fs.exists(migration))
+        ? { folder: s.dir, snapshot: s.json, sql: yield* fs.readFileString(migration) }
+        : { folder: s.dir, snapshot: s.json };
+      return file;
+    }),
+    { concurrency: 1 },
+  );
   const { id, comparison } = yield* Effect.try({
     try: () => read(files, options.snapshot),
     catch: (e) => (e instanceof DrizzleKitError ? e : new DrizzleKitError({ reason: String(e) })),
@@ -559,26 +564,26 @@ export class MigrationCheckError extends Data.TaggedError("MigrationCheckError")
  */
 export const check = Effect.fn("effect-orm.check")(function* (options: GenerateOptions) {
   const stored = yield* readSnapshots(options.out);
-  const problems: Array<string> = [];
-  let previous: StoredSnapshot | undefined;
-  for (const s of stored) {
+  // Each migration against the one before it.
+  const problemOf = Effect.fnUntraced(function* (s: StoredSnapshot, i: number) {
+    const previous = i === 0 ? undefined : stored[i - 1];
     if (s.writer === "drizzle-kit") {
-      if (previous?.writer === "effect-orm") {
-        problems.push(
-          `${s.dir}: drizzle-kit wrote it after the folder was taken over; generate it with effect-orm instead`,
-        );
-      }
-    } else {
-      const parent = (s.json as { parent?: unknown }).parent;
-      const expected = yield* parentOf(previous);
-      if (P.isString(parent) && parent !== expected) {
-        problems.push(
-          `${s.dir}: generated from another snapshot than ${previous?.dir ?? "an empty folder"}'s, so it misses changes (two branches each added a migration). Delete it and generate it again`,
-        );
-      }
+      return previous?.writer === "effect-orm"
+        ? Option.some(
+            `${s.dir}: drizzle-kit wrote it after the folder was taken over; generate it with effect-orm instead`,
+          )
+        : Option.none();
     }
-    previous = s;
-  }
+    const parent = (s.json as { parent?: unknown }).parent;
+    const expected = yield* parentOf(previous);
+    return P.isString(parent) && parent !== expected
+      ? Option.some(
+          `${s.dir}: generated from another snapshot than ${previous?.dir ?? "an empty folder"}'s, so it misses changes (two branches each added a migration). Delete it and generate it again`,
+        )
+      : Option.none();
+  });
+  const problems = Arr.getSomes(yield* Effect.forEach(stored, problemOf, { concurrency: 1 }));
+  const previous = Arr.last(stored).pipe(Option.getOrUndefined);
   if (previous?.writer === "drizzle-kit") {
     problems.push(
       `${previous.dir}: the newest snapshot is drizzle-kit's; baseline the folder first`,
@@ -610,18 +615,16 @@ export class ApplyFolderError extends Data.TaggedError("ApplyFolderError")<{
 export const readFolder = Effect.fn("effect-orm.readFolder")(function* (out: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const migrations: Array<{ readonly dir: string; readonly statements: ReadonlyArray<string> }> =
-    [];
-  for (const dir of yield* listMigrations(out)) {
+  const read = Effect.fnUntraced(function* (dir: string) {
     const file = path.join(out, dir, "migration.sql");
-    if (!(yield* fs.exists(file))) continue;
+    if (!(yield* fs.exists(file))) return Option.none();
     const statements = (yield* fs.readFileString(file))
       .split(statementBreakpoint)
       .map((statement) => statement.trim())
       .filter((statement) => Str.isNonEmpty(statement));
-    migrations.push({ dir, statements });
-  }
-  return migrations;
+    return Option.some({ dir, statements });
+  });
+  return Arr.getSomes(yield* Effect.forEach(yield* listMigrations(out), read, { concurrency: 1 }));
 });
 
 /**
@@ -633,15 +636,20 @@ export const readFolder = Effect.fn("effect-orm.readFolder")(function* (out: str
 export const applyFolder = Effect.fn("effect-orm.applyFolder")(function* (out: string) {
   const sql = yield* SqlClient.SqlClient;
   const migrations = yield* readFolder(out);
-  for (const migration of migrations) {
-    yield* sql
-      .withTransaction(
-        Effect.forEach(migration.statements, (statement) => sql.unsafe(statement), {
-          concurrency: 1,
-          discard: true,
-        }),
-      )
-      .pipe(Effect.mapError((cause) => new ApplyFolderError({ migration: migration.dir, cause })));
-  }
+  yield* Effect.forEach(
+    migrations,
+    (migration) =>
+      sql
+        .withTransaction(
+          Effect.forEach(migration.statements, (statement) => sql.unsafe(statement), {
+            concurrency: 1,
+            discard: true,
+          }),
+        )
+        .pipe(
+          Effect.mapError((cause) => new ApplyFolderError({ migration: migration.dir, cause })),
+        ),
+    { concurrency: 1, discard: true },
+  );
   return migrations.length;
 });

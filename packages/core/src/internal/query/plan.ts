@@ -1,6 +1,6 @@
 /**
  * Selection plans (aliasing, row reshaping and decoding, cached per selection
- * shape) and the rendering helpers every statement shares.
+ * build) and the rendering helpers every statement shares.
  */
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -37,7 +37,7 @@ export const isFlatSelection = (selection: Selection): boolean =>
   Object.values(selection).every((f) => !Table.isTable(f) && !isNested(f));
 
 /**
- * Plans with the default aliases, by selection shape: a trie walked by each
+ * Plans with the default aliases, by selection build: a trie walked by each
  * field's key and value (a table, an expression, or a nested selection's
  * bounds), then by the outer-joined tables. A query built again for each run
  * gets the same plan, and so the same compiled decoder. Tables and
@@ -103,15 +103,16 @@ export const buildPlan = (
   const fields: Array<{ alias: string; node: Node }> = [];
   const nextAlias = () => `c${fields.length}`;
 
-  /** Plans one level: its row shaper, schema fields, and the aliases it reads. */
+  /** Plans one level: its row builder, schema fields, and the aliases it reads. */
   const level = (
     sel: Selection,
     path: ReadonlyArray<string>,
   ): {
-    shape: (raw: Record<string, unknown>) => Record<string, unknown>;
+    build: (raw: Record<string, unknown>) => Record<string, unknown>;
     schema: Record<string, Schema.Top>;
   } => {
-    const shapers: Array<(raw: Record<string, unknown>, out: Record<string, unknown>) => void> = [];
+    const builders: Array<(raw: Record<string, unknown>, out: Record<string, unknown>) => void> =
+      [];
     const schemaFields: Record<string, Schema.Top> = {};
     for (const [key, field] of Object.entries(sel)) {
       if (Table.isTable(field)) {
@@ -122,7 +123,7 @@ export const buildPlan = (
           return { key: c.key, alias };
         });
         const isNullable = nullable.has(m.name);
-        shapers.push((raw, out) => {
+        builders.push((raw, out) => {
           if (isNullable && cols.every((c) => raw[c.alias] === null)) {
             out[key] = null;
             return;
@@ -136,14 +137,14 @@ export const buildPlan = (
       } else if (isNested(field)) {
         // Always an object: its fields are nullable as they would be at the top.
         const inner = level(field, [...path, key]);
-        shapers.push((raw, out) => {
-          out[key] = inner.shape(raw);
+        builders.push((raw, out) => {
+          out[key] = inner.build(raw);
         });
         schemaFields[key] = Schema.Struct(inner.schema);
       } else {
         const alias = aliasFor ? aliasFor([...path, key]) : nextAlias();
         fields.push({ alias, node: field.selectNode ?? field.node });
-        shapers.push((raw, out) => {
+        builders.push((raw, out) => {
           out[key] = raw[alias];
         });
         const isNullable =
@@ -152,9 +153,9 @@ export const buildPlan = (
       }
     }
     return {
-      shape: (raw) => {
+      build: (raw) => {
         const out: Record<string, unknown> = {};
-        for (const shape of shapers) shape(raw, out);
+        for (const build of builders) build(raw, out);
         return out;
       },
       schema: schemaFields,
@@ -163,7 +164,7 @@ export const buildPlan = (
 
   const top = level(selection, []);
   const schema = Schema.Struct(top.schema) as unknown as AnyCodec;
-  const prepare = (rows: ReadonlyArray<Record<string, unknown>>) => rows.map(top.shape);
+  const prepare = (rows: ReadonlyArray<Record<string, unknown>>) => rows.map(top.build);
   let decode: Plan["decode"] | undefined;
   return {
     fields,

@@ -558,12 +558,10 @@ export const executeBatch = (
 ): Effect.Effect<ReadonlyArray<unknown>, WriteError> =>
   Effect.gen(function* () {
     if (Arr.isReadonlyArrayEmpty(steps)) return [];
-    for (const step of steps) {
-      if (step.conn.primary !== conn.primary)
-        return yield* Effect.die(
-          new Error("db.batch: every query must run on the database the batch runs on"),
-        );
-    }
+    if (steps.some((step) => step.conn.primary !== conn.primary))
+      return yield* Effect.die(
+        new Error("db.batch: every query must run on the database the batch runs on"),
+      );
     yield* Effect.annotateCurrentSpan({
       "db.operation.name": "BATCH",
       "db.operation.batch.size": steps.length,
@@ -593,11 +591,17 @@ export const executeBatch = (
       (step, i) => step.decode(results[i] as RawRows, step.compiled.sql),
       { concurrency: 1 },
     );
-    for (const [i, step] of steps.entries()) {
-      if (step.writes !== undefined) yield* recordWrite(conn, step.writes);
-      if (!step.keys) continue;
-      yield* invalidate(conn, P.isFunction(step.keys) ? step.keys(decoded[i]) : step.keys);
-    }
+    yield* Effect.forEach(
+      steps,
+      (step, i) =>
+        Effect.andThen(
+          step.writes === undefined ? Effect.void : recordWrite(conn, step.writes),
+          step.keys === undefined
+            ? Effect.void
+            : invalidate(conn, P.isFunction(step.keys) ? step.keys(decoded[i]) : step.keys),
+        ),
+      { concurrency: 1, discard: true },
+    );
     return decoded;
   }).pipe(
     // OpenTelemetry names batches `BATCH`; the driver's child span records the SQL.

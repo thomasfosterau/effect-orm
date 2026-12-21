@@ -50,7 +50,7 @@ export interface ApiOptions {
   readonly baseUrl?: string;
 }
 
-export interface ApiShape {
+export interface ApiClient {
   readonly organization: string;
   /** Send a request to a path under `/organizations/<organization>`. */
   readonly request: (
@@ -64,14 +64,14 @@ export interface ApiShape {
 }
 
 /** A PlanetScale API client, for one organization. */
-export class Api extends Context.Service<Api, ApiShape>()("effect-orm-planetscale/Api") {}
+export class Api extends Context.Service<Api, ApiClient>()("effect-orm-planetscale/Api") {}
 
 const ErrorBody = Schema.Struct({
   code: Schema.optional(Schema.String),
   message: Schema.optional(Schema.String),
 });
 
-export const make = (options: ApiOptions): Effect.Effect<ApiShape, never, HttpClient.HttpClient> =>
+export const make = (options: ApiOptions): Effect.Effect<ApiClient, never, HttpClient.HttpClient> =>
   Effect.gen(function* () {
     const http = yield* HttpClient.HttpClient;
     const base = `${options.baseUrl ?? "https://api.planetscale.com/v1"}/organizations/${encodeURIComponent(options.organization)}`;
@@ -79,7 +79,7 @@ export const make = (options: ApiOptions): Effect.Effect<ApiShape, never, HttpCl
       options.tokenId === undefined
         ? `Bearer ${Redacted.value(options.token)}`
         : `${options.tokenId}:${Redacted.value(options.token)}`;
-    const request: ApiShape["request"] = (method, path, opts = {}) => {
+    const request: ApiClient["request"] = (method, path, opts = {}) => {
       const label = `${method} /organizations/${options.organization}${path}`;
       const fail = (
         status: number | undefined,
