@@ -185,6 +185,7 @@ export const sha256 = (text: string): Effect.Effect<string> =>
   );
 
 const encodeSnapshot = Schema.encodeSync(Snapshot.SnapshotFromJson);
+const JsonText = Schema.fromJsonString(Schema.Unknown);
 const decodeSnapshot = Schema.decodeUnknownEffect(Snapshot.SnapshotFromJson);
 
 /** The canonical JSON of a snapshot, as stored in `snapshot.json`. */
@@ -246,10 +247,9 @@ export const readSnapshots = Effect.fn("effect-orm.readSnapshots")(function* (ou
     const file = path.join(out, dir, "snapshot.json");
     if (!(yield* fs.exists(file))) return Option.none<StoredSnapshot>();
     const text = yield* fs.readFileString(file);
-    const json = yield* Effect.try({
-      try: (): unknown => JSON.parse(text),
-      catch: () => new InvalidSnapshotError({ file, cause: undefined }),
-    });
+    const json = yield* Schema.decodeEffect(JsonText)(text).pipe(
+      Effect.mapError(() => new InvalidSnapshotError({ file, cause: undefined })),
+    );
     return Option.some<StoredSnapshot>({
       dir,
       file,

@@ -240,7 +240,7 @@ export const subqueryKeys = (node: Node, acc: Set<string> = new Set()): Set<stri
 export const readsOf = (
   s: SelectState,
   names: (table: Table.AnyTable) => ReadonlyArray<string>,
-  walk: (node: Node, acc: Set<string>) => unknown,
+  walk: (node: Node, acc: Set<string>) => void,
 ): ReadonlyArray<string> => {
   const acc = new Set<string>();
   const tables = [s.from, ...s.joins.map((j) => j.table), ...s.ctes];

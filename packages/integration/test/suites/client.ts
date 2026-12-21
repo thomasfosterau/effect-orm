@@ -3,6 +3,7 @@
  * read replicas, primary reads in transactions and under Client.primary,
  * dialect detection, and the `Client.Service` layers.
  */
+import * as Schema from "effect/Schema";
 import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -595,11 +596,11 @@ export const client = (h: Harness) => {
           Effect.sync(() => HttpRouter.toWebHandler(app, { disableLogger: true })),
           ({ handler }) =>
             Effect.tryPromise({
-              try: async (): Promise<unknown> => {
+              try: async () => {
                 const response = await handler(
                   new Request("http://localhost/users", { method: "POST" }),
                 );
-                return response.json();
+                return response.text();
               },
               catch: (cause) => new ExpectationError({ message: String(cause) }),
             }),
@@ -609,7 +610,9 @@ export const client = (h: Harness) => {
               catch: (cause) => new ExpectationError({ message: String(cause) }),
             }).pipe(Effect.orDie),
         );
-        expect(body).toEqual([{ name: "Ada" }]);
+        expect(yield* Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown))(body)).toEqual([
+          { name: "Ada" },
+        ]);
       }),
     );
   });

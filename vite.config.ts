@@ -103,12 +103,10 @@ export default defineConfig({
       "effect/no-known-value-widening": "warn",
       "effect/no-runtime-typeof": "warn",
       "effect/no-unknown-parameters": "warn",
-      "effect/no-unknown-returns": "warn",
       "effect/no-unsafe-dictionary-type": "warn",
       "effect/prefer-effect-is": "warn",
       "effect/prefer-option-over-null": "warn",
       "effect/require-safety-comment-for-type-assertion": "warn",
-      "effecttsgo/any-unknown-in-error-context": "warn",
       // `@effect/vitest`'s test functions are test blocks too.
       "vitest/no-standalone-expect": [
         "error",
@@ -191,6 +189,7 @@ export default defineConfig({
           "effect/use-console-service": "off",
           "effect/use-command-executor-service": "off",
           "effect/use-temp-file-scoped": "off",
+          "effect/no-unknown-returns": "off",
           "effect/avoid-direct-json": "off",
           "effect/avoid-untagged-errors": "off",
           "effect/avoid-try-catch": "off",
@@ -252,6 +251,44 @@ export default defineConfig({
           "effect/avoid-direct-tag-checks": "off",
           "effect/prefer-match-over-switch": "off",
         },
+      },
+      // Functions over values of any type, whose honest return type is
+      // `unknown`: drivers' parameter binders, column defaults, key and JSON
+      // normalisers, test helpers that strip classes, the bound on
+      // mapConstraint's handlers, the copy of a callable schema object, a
+      // dynamically required module, an overload's implementation signature
+      // and a JSON column's encoded side.
+      {
+        files: [
+          "packages/core/src/Dialect.ts",
+          "packages/core/src/Column.ts",
+          "packages/core/src/Resolver.ts",
+          "packages/core/src/Relation.ts",
+          "packages/core/src/Snapshot.ts",
+          "packages/core/src/DatabaseError.ts",
+          "packages/core/src/SchemaObject.ts",
+          "packages/pg/src/Column.ts",
+          "packages/pg/src/Composite.ts",
+          "packages/sqlite/src/SqliteVec.ts",
+          "packages/*/test/plain.ts",
+        ],
+        rules: { "effect/no-unknown-returns": "off" },
+      },
+      // Effects over erased types, whose error and requirement channels hold
+      // `any` or `unknown` by design: a version chain over any declared
+      // client, layers and connections a caller supplies (Client.Service, the
+      // CLI's config), migration steps with their caller's errors, and type
+      // tests of what those accept.
+      {
+        files: [
+          "packages/core/src/Cli.ts",
+          "packages/core/src/Client.ts",
+          "packages/core/src/Migration.ts",
+          "packages/domain/src/VersionChain.ts",
+          "packages/integration/test/suites/transaction-options.ts",
+          "packages/integration/test/types.test.ts",
+        ],
+        rules: { "effecttsgo/any-unknown-in-error-context": "off" },
       },
       // A Geopoly table's polygon is its `_shape` column, which SQLite names.
       {
