@@ -2,12 +2,12 @@
   "effect(avoid-native-object-helpers)": 203,
   "effect(avoid-non-null-assertion)": 107,
   "effect(avoid-untagged-errors)": 131,
-  "effect(imperative-loops)": 196,
+  "effect(imperative-loops)": 195,
   "effect(no-chained-type-assertions)": 51,
   "effect(no-conditional-empty-object-spread)": 151,
-  "effect(no-known-value-widening)": 68,
+  "effect(no-known-value-widening)": 26,
   "effect(no-unknown-parameters)": 110,
   "effect(no-unsafe-dictionary-type)": 105,
-  "effect(prefer-option-over-null)": 335,
+  "effect(prefer-option-over-null)": 334,
   "effect(require-safety-comment-for-type-assertion)": 557
 }

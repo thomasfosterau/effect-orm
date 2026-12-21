@@ -246,7 +246,7 @@ const qn = (o: Snapshot.ObjectSnapshot) =>
   Dialect.quoteQualified(Dialect.postgres, o.namespace, o.name);
 
 /** The migrator's renderer for `composite` objects. */
-export const kinds: Record<string, Migration.KindRenderer> = {
+export const kinds = {
   composite: Migration.kind<CompositeDefinition>({
     create: (o) => [
       `CREATE TYPE ${qn(o)} AS (${o.definition.fields.map(([k, t]) => `${q(k)} ${t}`).join(", ")})`,
@@ -272,4 +272,4 @@ export const kinds: Record<string, Migration.KindRenderer> = {
         : [];
     },
   }),
-};
+} satisfies Record<string, Migration.KindRenderer>;

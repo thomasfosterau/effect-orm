@@ -192,13 +192,19 @@ export interface PlanStep {
 
 const same = (a: unknown, b: unknown) => Equal.equals(a, b);
 
+/** A rendered diff: the statements to run and the objects it recreates. */
+export interface Rendered {
+  readonly statements: ReadonlyArray<string>;
+  readonly recreated: ReadonlyArray<string>;
+}
+
 /** Render a diff. Throws `UnsupportedChangeError`. */
 export const render = (
   renderer: Renderer,
   from: Snapshot.Snapshot,
   to: Snapshot.Snapshot,
   changes: ReadonlyArray<Snapshot.Change>,
-): { readonly statements: ReadonlyArray<string>; readonly recreated: ReadonlyArray<string> } => {
+): Rendered => {
   const kinds = { ...defaultKinds(renderer.dialect), ...renderer.kinds };
   const renderKind = (o: ObjectSnapshot): KindRenderer => {
     const k = kinds[o.kind];

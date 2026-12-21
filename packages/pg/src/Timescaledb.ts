@@ -151,7 +151,7 @@ const createHypertable = (d: HypertableDefinition): Array<string> => [
 ];
 
 /** The migrator's renderer for `hypertable` objects. */
-export const kinds: Record<string, Migration.KindRenderer> = {
+export const kinds = {
   hypertable: Migration.kind<HypertableDefinition>({
     create: (o) => createHypertable(o.definition),
     // A hypertable can't become a plain table again; dropping its table drops it.
@@ -175,7 +175,7 @@ export const kinds: Record<string, Migration.KindRenderer> = {
           ];
     },
   }),
-};
+} satisfies Record<string, Migration.KindRenderer>;
 
 // ---------------------------------------------------------------------------
 // Functions

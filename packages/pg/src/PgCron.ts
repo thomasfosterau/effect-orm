@@ -132,7 +132,7 @@ const scheduleSql = (name: string, d: JobDefinition): Array<string> => {
 };
 
 /** The migrator's renderer for `cronJob` objects. */
-export const kinds: Record<string, Migration.KindRenderer> = {
+export const kinds = {
   cronJob: Migration.kind<JobDefinition>({
     create: (o) => scheduleSql(o.name, o.definition),
     drop: (o) => [`SELECT cron.unschedule(jobid) FROM cron.job WHERE jobname = ${lit(o.name)}`],
@@ -147,7 +147,7 @@ export const kinds: Record<string, Migration.KindRenderer> = {
         : out;
     },
   }),
-};
+} satisfies Record<string, Migration.KindRenderer>;
 
 // ---------------------------------------------------------------------------
 // Reading jobs and runs

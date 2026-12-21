@@ -125,7 +125,7 @@ const target = (d: PublicationDefinition) =>
       : "";
 
 /** The migrator's renderer for `publication` objects. */
-export const kinds: Record<string, Migration.KindRenderer> = {
+export const kinds = {
   publication: Migration.kind<PublicationDefinition>({
     create: (o) => {
       const d = o.definition;
@@ -155,4 +155,4 @@ export const kinds: Record<string, Migration.KindRenderer> = {
       return out;
     },
   }),
-};
+} satisfies Record<string, Migration.KindRenderer>;

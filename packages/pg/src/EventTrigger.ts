@@ -77,7 +77,7 @@ export const make = (name: string, options: Options): EventTrigger =>
 const q = Dialect.postgres.quote;
 
 /** The migrator's renderer for `eventTrigger` objects. */
-export const kinds: Record<string, Migration.KindRenderer> = {
+export const kinds = {
   eventTrigger: Migration.kind<EventTriggerDefinition>({
     create: (o) => {
       const d = o.definition;
@@ -96,4 +96,4 @@ export const kinds: Record<string, Migration.KindRenderer> = {
       return eb === ea ? [] : [`ALTER EVENT TRIGGER ${q(after.name)} ${ea ? "ENABLE" : "DISABLE"}`];
     },
   }),
-};
+} satisfies Record<string, Migration.KindRenderer>;

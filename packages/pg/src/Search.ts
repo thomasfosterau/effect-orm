@@ -100,8 +100,7 @@ export const phrasetoTsquery: QueryBuilder = queryBuilder("phraseto_tsquery");
 /** `to_tsquery`: tsquery syntax (`fat & (rat | cat)`). Fails on malformed input. */
 export const toTsquery: QueryBuilder = queryBuilder("to_tsquery");
 
-/** `to_tsvector`: a document from text, for a `tsvector` column's generated value or a query. */
-export const toTsvector: {
+interface ToTsvector {
   <D extends Text<string>>(
     document: D,
   ): Expr<NullIf<TypeOf<D>, string>, TablesOf<D> | PostgresOnly>;
@@ -109,7 +108,10 @@ export const toTsvector: {
     config: C,
     document: D,
   ): Expr<NullIf<TypeOf<C> | TypeOf<D>, string>, TablesOf<C> | TablesOf<D> | PostgresOnly>;
-} = ((...args: ReadonlyArray<Config<string>>) =>
+}
+
+/** `to_tsvector`: a document from text, for a `tsvector` column's generated value or a query. */
+export const toTsvector: ToTsvector = ((...args: ReadonlyArray<Config<string>>) =>
   make(
     args.length === 1
       ? call("to_tsvector", [textNode(Arr.getUnsafe(args, 0))])

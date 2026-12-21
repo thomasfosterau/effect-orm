@@ -182,13 +182,13 @@ const remove = (d: ScheduledDefinition): string =>
   `DELETE FROM squeeze.tables WHERE tabschema = ${schemaSql(d)} AND tabname = ${lit(d.tabname)}`;
 
 /** The migrator's renderer for `squeezeTable` objects. */
-export const kinds: Record<string, Migration.KindRenderer> = {
+export const kinds = {
   squeezeTable: Migration.kind<ScheduledDefinition>({
     create: (o) => [insert(o.definition)],
     drop: (o) => [remove(o.definition)],
     replace: (before, after) => [remove(before.definition), insert(after.definition)],
   }),
-};
+} satisfies Record<string, Migration.KindRenderer>;
 
 /**
  * Squeeze a table now (`squeeze.squeeze_table`): rewrite it without bloat,

@@ -217,7 +217,7 @@ export const group = <const I extends ReadonlyArray<Item>>(
   },
 });
 
-export const make: {
+interface Make {
   /**
    * Declare a database: its tables, views, indexes, extensions and other
    * schema objects, singly or in groups (see `group`). Each object is known
@@ -240,7 +240,9 @@ export const make: {
     // A single table or object is an item, not a record of objects.
     objects: O & Covered<O> & (O extends Item ? never : unknown),
   ): Database<Name, O>;
-} = (name: string, ...args: ReadonlyArray<unknown>): any => {
+}
+
+export const make: Make = (name: string, ...args: ReadonlyArray<unknown>): any => {
   const record =
     args.length === 1 &&
     !Table.isTable(args[0]) &&

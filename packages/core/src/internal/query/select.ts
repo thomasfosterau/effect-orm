@@ -64,6 +64,7 @@ import {
   cteWrites,
   effectiveSelection,
   InsertSourceId,
+  type InsertSourceState,
   keysOf,
   type LockOptions,
   type LockStrength,
@@ -533,7 +534,7 @@ export class SelectQuery<
   }
 
   /** @internal What `insert(...).select(query)` inserts. */
-  [InsertSourceId](): { readonly state: SelectState } {
+  [InsertSourceId](): InsertSourceState {
     return { state: this.state };
   }
 

@@ -189,15 +189,18 @@ const makeUnique = <L extends string>(
   onConflict: (conflict) => makeUnique(name, columns, nulls, { ...options, conflict }),
 });
 
+/** What `unique(name)` returns: pick the columns with `on`. */
+export interface UniqueBuilder {
+  readonly on: <const C extends Columns>(...columns: C) => Unique<TableOf<C>>;
+}
+
 /**
  * A unique constraint over one or more columns:
  *
  *     Constraint.unique("follows_pair_key").on(t.followerId, t.followeeId)
  *     Constraint.unique().on(t.ownerId, t.slug).nullsNotDistinct()
  */
-export const unique = (
-  name?: string,
-): { readonly on: <const C extends Columns>(...columns: C) => Unique<TableOf<C>> } => ({
+export const unique = (name?: string): UniqueBuilder => ({
   on: (...columns) => makeUnique(name, columns, "distinct"),
 });
 
@@ -276,18 +279,7 @@ const makeExclude = <L extends string>(
  * `where` limits it to some rows. Unnamed, it gets Postgres's
  * `<table>_<columns>_excl`, when every element is a column.
  */
-export const exclude = (
-  name?: string,
-  using = "gist",
-): {
-  readonly on: <L extends string>(
-    ...elements: readonly [ExcludeElement<L>, ...Array<ExcludeElement<L>>]
-  ) => Exclude<L | PostgresOnly> & {
-    readonly where: <W extends string>(
-      condition: Expr<unknown, W>,
-    ) => Exclude<L | W | PostgresOnly>;
-  };
-} => ({
+export const exclude = (name?: string, using = "gist"): ExcludeBuilder => ({
   on: (...elements) => {
     const base = makeExclude<any>({ name, using, elements, where: undefined });
     return Object.assign(base, {
@@ -295,6 +287,18 @@ export const exclude = (
     }) as any;
   },
 });
+
+/** What `exclude(name, using)` returns: pick the elements with `on`. */
+export interface ExcludeBuilder {
+  readonly on: <L extends string>(
+    ...elements: readonly [ExcludeElement<L>, ...Array<ExcludeElement<L>>]
+  ) => ExcludeWhere<L>;
+}
+
+/** An exclusion constraint that can still be narrowed with `where`. */
+export type ExcludeWhere<L extends string> = Exclude<L | PostgresOnly> & {
+  readonly where: <W extends string>(condition: Expr<unknown, W>) => Exclude<L | W | PostgresOnly>;
+};
 
 export const isConstraint = (u: unknown): u is AnyConstraint => P.isObjectOrArray(u) && TypeId in u;
 

@@ -91,7 +91,7 @@ export const copy = (
 const lit = Dialect.postgres.literal;
 
 /** The migrator's renderer for `collation` objects. */
-export const kinds: Record<string, Migration.KindRenderer> = {
+export const kinds = {
   collation: Migration.kind<CollationDefinition>({
     create: (o) => {
       const d = o.definition;
@@ -115,4 +115,4 @@ export const kinds: Record<string, Migration.KindRenderer> = {
         `Collation ${after.name}: changing a collation needs a hand-written migration (the columns and indexes that use it must be rebuilt)`,
       ),
   }),
-};
+} satisfies Record<string, Migration.KindRenderer>;

@@ -86,7 +86,7 @@ const qn = (o: Snapshot.ObjectSnapshot) =>
   Dialect.quoteQualified(Dialect.postgres, o.namespace, o.name);
 
 /** The migrator's renderer for `statistics` objects. */
-export const kinds: Record<string, Migration.KindRenderer> = {
+export const kinds = {
   statistics: Migration.kind<StatisticsDefinition>({
     create: (o) => {
       const d = o.definition;
@@ -103,4 +103,4 @@ export const kinds: Record<string, Migration.KindRenderer> = {
       return tb === ta ? [] : [`ALTER STATISTICS ${qn(after)} SET STATISTICS ${ta ?? -1}`];
     },
   }),
-};
+} satisfies Record<string, Migration.KindRenderer>;

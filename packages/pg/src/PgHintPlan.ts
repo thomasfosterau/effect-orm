@@ -126,14 +126,16 @@ export type Order = TableRef | readonly [Order, Order];
 const order = (o: Order): string =>
   Array.isArray(o) ? `(${order(o[0])} ${order(o[1])})` : tableName(o as TableRef);
 
+interface Leading {
+  (...tables: ReadonlyArray<TableRef>): Hint;
+  (tree: readonly [Order, Order]): Hint;
+}
+
 /**
  * `Leading(a b c)`: join in this order. Pass pairs to fix the tree too:
  * `leading([[a, b], c])` is `Leading(((a b) c))`.
  */
-export const leading: {
-  (...tables: ReadonlyArray<TableRef>): Hint;
-  (tree: readonly [Order, Order]): Hint;
-} = (...args: ReadonlyArray<Order>) =>
+export const leading: Leading = (...args: ReadonlyArray<Order>) =>
   args.length === 1 && Array.isArray(args[0])
     ? hint(`Leading(${order(args[0] as readonly [Order, Order])})`)
     : hint(`Leading(${args.map((t) => tableName(t as TableRef)).join(" ")})`);

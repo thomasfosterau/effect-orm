@@ -32,6 +32,11 @@ import { type Selection, usingNames } from "./selection.ts";
 /** @internal How `insert(...).select(query)` reads a select query. */
 export const InsertSourceId: unique symbol = Symbol.for("effect-orm/Query/InsertSource");
 
+/** What `insert(...).select(query)` reads from the query. */
+export interface InsertSourceState {
+  readonly state: SelectState;
+}
+
 export interface SelectState {
   readonly conn: Connection;
   readonly selection: Selection | undefined;

@@ -801,7 +801,12 @@ export interface AggOptions<Tables extends string> {
   readonly filter?: Predicate<Tables>;
 }
 
-const aggTail = (options: AggOptions<string> | undefined): { order: Node; filter: Node } => {
+interface AggTail {
+  readonly order: Node;
+  readonly filter: Node;
+}
+
+const aggTail = (options: AggOptions<string> | undefined): AggTail => {
   const terms = options?.orderBy
     ? Array.isArray(options.orderBy)
       ? options.orderBy

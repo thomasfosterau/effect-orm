@@ -33,7 +33,7 @@ export type Input = Query | string;
 
 const make = (text: string): Query => ({ [TypeId]: TypeId, text });
 
-export const isQuery = (u: unknown): u is Query => P.isObjectOrArray(u) && TypeId in u;
+export const isQuery = <A>(u: A): u is A & Query => P.isObjectOrArray(u) && TypeId in u;
 
 /** TINQL's keywords, which a term must quote to mean the word. */
 const keywords = new Set([

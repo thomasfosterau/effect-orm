@@ -63,7 +63,7 @@ export const make = (source: AnyBuilder, target: AnyBuilder, options: Options = 
 };
 
 /** The migrator's renderer for `cast` objects. */
-export const kinds: Record<string, Migration.KindRenderer> = {
+export const kinds = {
   cast: Migration.kind<CastDefinition>({
     create: (o) => {
       const d = o.definition;
@@ -76,4 +76,4 @@ export const kinds: Record<string, Migration.KindRenderer> = {
       return [`DROP CAST IF EXISTS (${d.source} AS ${d.target})`];
     },
   }),
-};
+} satisfies Record<string, Migration.KindRenderer>;

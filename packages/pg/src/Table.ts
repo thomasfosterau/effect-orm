@@ -281,10 +281,18 @@ export const inherits = <T extends Table.AnyTable, const P extends ReadonlyArray
 export const parentsOf = (table: Table.AnyTable): ReadonlyArray<ReadonlyArray<string>> =>
   option<ReadonlyArray<ReadonlyArray<string>>>(table, "inherits") ?? [];
 
+/** `MINVALUE` in a range partition's bound. */
+export interface MinValue {
+  readonly _tag: "MinValue";
+}
+/** `MAXVALUE` in a range partition's bound. */
+export interface MaxValue {
+  readonly _tag: "MaxValue";
+}
 /** `MINVALUE` in a range partition's bound: below every value. */
-export const minValue: { readonly _tag: "MinValue" } = { _tag: "MinValue" };
+export const minValue: MinValue = { _tag: "MinValue" };
 /** `MAXVALUE` in a range partition's bound: above every value. */
-export const maxValue: { readonly _tag: "MaxValue" } = { _tag: "MaxValue" };
+export const maxValue: MaxValue = { _tag: "MaxValue" };
 
 /** A value in a partition's bound, as its column stores it. */
 export type BoundValue =

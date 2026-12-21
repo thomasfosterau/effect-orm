@@ -89,7 +89,7 @@ const statement = <R = never>(
   render: (ctx: RenderContext) => ReadonlyArray<string>,
 ): Statement<R> => ({ [StatementTypeId]: { R: undefined as never, render } });
 
-export const isStatement = (u: unknown): u is Statement<unknown> =>
+export const isStatement = <A>(u: A): u is A & Statement<unknown> =>
   P.isObjectOrArray(u) && StatementTypeId in u;
 
 const indent = (lines: ReadonlyArray<string>): Array<string> => lines.map((l) => `  ${l}`);
@@ -708,14 +708,14 @@ const raiseAt =
  *
  *     Plpgsql.raise.exception`post ${NEW.id} is locked`.with({ errcode: "P0001", hint: "unlock it first" })
  */
-export const raise: { readonly [L in Level]: RaiseAt } = {
+export const raise = {
   debug: raiseAt("debug"),
   log: raiseAt("log"),
   info: raiseAt("info"),
   notice: raiseAt("notice"),
   warning: raiseAt("warning"),
   exception: raiseAt("exception"),
-};
+} satisfies { readonly [L in Level]: RaiseAt };
 
 /** Re-raise the error being handled, in an `exception` handler. */
 export const reraise: Statement = statement(() => ["RAISE;"]);

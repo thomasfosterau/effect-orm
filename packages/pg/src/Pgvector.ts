@@ -449,12 +449,7 @@ const settingNames: Record<keyof SearchSettings, string> = {
   maxProbes: "ivfflat.max_probes",
 };
 
-/**
- * Run `effect` in a transaction with search settings applied (`SET LOCAL`),
- * so they last for its queries only. Its queries must run on the same
- * `SqlClient` (in a `Db`, on the primary).
- */
-export const withSearch: {
+interface WithSearch {
   (
     settings: SearchSettings,
   ): <A, E, R>(
@@ -464,7 +459,14 @@ export const withSearch: {
     effect: Effect.Effect<A, E, R>,
     settings: SearchSettings,
   ): Effect.Effect<A, E | SqlError, R | SqlClient.SqlClient>;
-} = ((...args: Array<any>) =>
+}
+
+/**
+ * Run `effect` in a transaction with search settings applied (`SET LOCAL`),
+ * so they last for its queries only. Its queries must run on the same
+ * `SqlClient` (in a `Db`, on the primary).
+ */
+export const withSearch: WithSearch = ((...args: Array<any>) =>
   args.length === 1
     ? (effect: Effect.Effect<any, any, any>) => withSearch(effect, args[0])
     : withLocalSettings(

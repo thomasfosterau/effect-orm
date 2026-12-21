@@ -493,7 +493,7 @@ export interface Subquery<out Row, out Outer extends string = never> {
 
 export type AnySubquery = Subquery<any, string>;
 
-export const isSubquery = (u: unknown): u is AnySubquery =>
+export const isSubquery = <A>(u: A): u is A & AnySubquery =>
   P.isObjectOrArray(u) && SubqueryTypeId in u;
 
 export type SubqueryOuter<Q> = Q extends Subquery<any, infer O> ? O : never;
@@ -657,17 +657,18 @@ export const not = <T extends OrNullable<boolean>, L extends string>(p: Expr<T, 
 // ---------------------------------------------------------------------------
 
 /** `a IS DISTINCT FROM b`: `<>` that treats NULL as a value. Never NULL. */
-export const isDistinctFrom: {
+interface DistinctFrom {
   <T, L extends string>(left: Expr<T, L>, right: NoInfer<OrNullable<T>>): Expr<boolean, L>;
   <T, L extends string, R extends string, U extends OrNullable<NoInfer<T>>>(
     left: Expr<T, L>,
     right: Expr<U, R>,
   ): Expr<boolean, L | R>;
-} = ((left: AnyExpr, right: unknown) =>
+}
+export const isDistinctFrom: DistinctFrom = ((left: AnyExpr, right: unknown) =>
   make(distinct(left, right, "IS DISTINCT FROM", "IS NOT"), SqlBoolean)) as any;
 
 /** `a IS NOT DISTINCT FROM b`: `=` that treats NULL as a value. Never NULL. */
-export const isNotDistinctFrom: typeof isDistinctFrom = ((left: AnyExpr, right: unknown) =>
+export const isNotDistinctFrom: DistinctFrom = ((left: AnyExpr, right: unknown) =>
   make(distinct(left, right, "IS NOT DISTINCT FROM", "IS"), SqlBoolean)) as any;
 
 function distinct(left: AnyExpr, right: unknown, pg: string, sqlite: string): Node {
@@ -730,13 +731,14 @@ const firstNonNull = (first: AnyExpr, rest: ReadonlyArray<unknown>): AnyCodec =>
     : nonNull(first.schema);
 
 /** `NULLIF(a, b)`: NULL when `a = b`, otherwise `a`. */
-export const nullif: {
+interface Nullif {
   <T, L extends string>(left: Expr<T, L>, right: NoInfer<NonNull<T>>): Expr<Nullable<T>, L>;
   <T, L extends string, R extends string>(
     left: Expr<T, L>,
     right: Expr<OrNullable<NoInfer<T>>, R>,
   ): Expr<Nullable<T>, L | R>;
-} = ((left: AnyExpr, right: unknown) =>
+}
+export const nullif: Nullif = ((left: AnyExpr, right: unknown) =>
   make(raw("NULLIF(", left.node, ", ", operand(left, right), ")"), nullable(left.schema))) as any;
 
 /**
@@ -938,17 +940,8 @@ export const caseWhen = <L extends string, const V>(
   L | ValueTables<V>
 > => caseExpr({ subject: undefined, branches: [{ when: condition, result: then }] });
 
-/**
- * A simple `CASE`: compares `subject` with each branch's value.
- *
- *     caseOf(posts.status)
- *       .when("draft", 0)
- *       .when("published", 1)
- *       .else(2)                            // Expr<number, "posts">
- */
-export const caseOf = <S, L extends string>(
-  subject: Expr<S, L>,
-): {
+/** The start of a simple `CASE`: its first branch. */
+interface CaseOf<S, L extends string> {
   readonly when: <const V>(
     value: Operand<S, string>,
     then: V,
@@ -965,7 +958,17 @@ export const caseOf = <S, L extends string>(
       : never,
     L | ValueTables<V>
   >;
-} => ({
+}
+
+/**
+ * A simple `CASE`: compares `subject` with each branch's value.
+ *
+ *     caseOf(posts.status)
+ *       .when("draft", 0)
+ *       .when("published", 1)
+ *       .else(2)                            // Expr<number, "posts">
+ */
+export const caseOf = <S, L extends string>(subject: Expr<S, L>): CaseOf<S, L> => ({
   when: (value: unknown, then: unknown) =>
     caseExpr({ subject, branches: [{ when: value, result: then }] }),
 });
@@ -1160,6 +1163,11 @@ export interface FrameValueWindowFunction<out T, out Tables extends string = nev
   readonly over: FrameValueOver<T, Tables>;
 }
 
+/** @internal A window function before its `OVER` clause. */
+export interface Windowed<T, Tables extends string> {
+  readonly over: (spec?: WindowSpec<string>) => Expr<T, Tables>;
+}
+
 /**
  * @internal A window function over `node`: its result decodes with
  * `schema`, and becomes NULL with an outer-joined table when `propagatesNull`.
@@ -1171,7 +1179,7 @@ export const windowFunction = <T, Tables extends string>(
   schema: AnyCodec | ((spec: WindowSpec<string> | undefined) => AnyCodec),
   propagatesNull = false,
   selectNode?: Node,
-): { readonly over: (spec?: WindowSpec<string>) => Expr<T, Tables> } => ({
+): Windowed<T, Tables> => ({
   over: (spec) => ({
     ...make<T, Tables>(
       overNode(node, spec),

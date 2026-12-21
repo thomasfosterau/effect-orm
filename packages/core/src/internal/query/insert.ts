@@ -53,6 +53,7 @@ import type { Selection, SelectionResult, Unbound } from "./selection.ts";
 import {
   cteWrites,
   InsertSourceId,
+  type InsertSourceState,
   mutationTarget,
   outerJoined,
   renderSelect,
@@ -525,7 +526,7 @@ export class InsertBuilder<T extends Table.AnyTable> {
  * every table it reads in FROM, and its rows of type `R`.
  */
 export interface InsertSource<out R> extends Subquery<R, never> {
-  readonly [InsertSourceId]: () => { readonly state: SelectState };
+  readonly [InsertSourceId]: () => InsertSourceState;
 }
 
 /** Rejects fields that are not columns of the table. */
