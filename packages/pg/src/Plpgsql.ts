@@ -44,6 +44,7 @@ import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
 import * as Option from "effect/Option";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import type * as Effect from "effect/Effect";
+import * as Fn from "effect/Function";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 import { Dialect, Expr, Query, type Table } from "@thomasfosterau/effect-orm";
@@ -287,16 +288,19 @@ export function block(
   const options = first as BlockOptions<Declarations, Handlers>;
   const declarations = R.toEntries<string, Function.AnyBuilder>(options.declare ?? {});
   const label = checkLabel(options.label) ?? (declarations.length ? token() : undefined);
-  const vars = R.fromEntries(
-    declarations.map(([name, b]) => [
-      name,
-      Function.makeVar(
-        Expr.raw(Expr.identifier(label!), ".", Expr.identifier(name)),
-        b.config.notNull ? b.schema : nullable(b.schema),
-      ),
-    ]),
-  );
-  return makeBlock(label, declarations, body!(vars as any), options.exception);
+  const vars =
+    label === undefined
+      ? {}
+      : R.fromEntries(
+          declarations.map(([name, b]) => [
+            name,
+            Function.makeVar(
+              Expr.raw(Expr.identifier(label), ".", Expr.identifier(name)),
+              b.config.notNull ? b.schema : nullable(b.schema),
+            ),
+          ]),
+        );
+  return makeBlock(label, declarations, body?.(vars as any) ?? [], options.exception);
 }
 
 // ---------------------------------------------------------------------------
@@ -392,10 +396,15 @@ export const into = <Q extends Query.Embeddable>(
 ): Statement =>
   statement((ctx) => {
     const e = embed(ctx, query);
-    const t = targets as unknown as Readonly<Record<string, Expr.AnyExpr>>;
+    const t = R.filter(targets, Expr.isExpr);
     const missing = e.fields.filter(([k]) => !t[k]).map(([k]) => k);
     if (missing.length) throw new Error(`Plpgsql.into: no target for ${missing.join(", ")}`);
-    const list = e.fields.map(([k]) => ctx.expr(t[k]!.node)).join(", ");
+    const list = e.fields
+      .flatMap(([k]) => {
+        const target = t[k];
+        return target ? [ctx.expr(target.node)] : [];
+      })
+      .join(", ");
     return [`${e.sql(ctx.dialect)} INTO ${options?.strict ? "STRICT " : ""}${list};`];
   });
 
@@ -737,7 +746,8 @@ export const sqlerrm: Expr.Expr<string> = Expr.make(Expr.raw("SQLERRM"), Schema.
 /** `GET DIAGNOSTICS target = ROW_COUNT`: the rows the last query processed. */
 export const rowCount = (target: Function.Writable<number>): Statement =>
   statement((ctx) => [
-    `GET DIAGNOSTICS ${ctx.expr((target as unknown as Expr.AnyExpr).node)} = ROW_COUNT;`,
+    // SAFETY: every `Writable` this module hands out is a variable or a field of NEW, both expressions.
+    `GET DIAGNOSTICS ${ctx.expr(Fn.cast<Function.Writable<number>, Expr.AnyExpr>(target).node)} = ROW_COUNT;`,
   ]);
 
 export {

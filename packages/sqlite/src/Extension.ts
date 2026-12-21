@@ -26,7 +26,7 @@
  */
 import * as Effect from "effect/Effect";
 import type { SqlError } from "effect/sql/SqlError";
-import type { Requirement } from "@thomasfosterau/effect-orm";
+import { Requirement } from "@thomasfosterau/effect-orm";
 import { Database, SchemaObject } from "@thomasfosterau/effect-orm";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
@@ -98,23 +98,27 @@ export const make = <const Name extends string, Requires extends Extension<strin
   options: ExtensionOptions<Requires> = {},
 ): Extension<Name, Requires["name"]> => {
   const requires = options.requires ?? [];
-  return SchemaObject.make(
-    {
-      kind: "extension",
-      name,
-      // Loading is per connection, not part of the schema: the snapshot only
-      // records that the database relies on the extension.
-      snapshot: (ctx) => ({ dependsOn: requires.map(ctx.keyOf), definition: {} }),
-    },
-    {
-      [TypeId]: TypeId,
-      name,
-      requires,
-      loadable: options.load !== undefined,
-      library: () => resolve(options.load),
-      with: (load: string | Load | (() => string | Load)) => make(name, { ...options, load }),
-    },
-  ) as unknown as Extension<Name, Requires["name"]>;
+  return Requirement.providing<Name>()(
+    Requirement.needing<Requires["name"]>()(
+      SchemaObject.make(
+        {
+          kind: "extension",
+          name,
+          // Loading is per connection, not part of the schema: the snapshot only
+          // records that the database relies on the extension.
+          snapshot: (ctx) => ({ dependsOn: requires.map(ctx.keyOf), definition: {} }),
+        },
+        {
+          [TypeId]: TypeId,
+          name,
+          requires,
+          loadable: options.load !== undefined,
+          library: () => resolve(options.load),
+          with: (load: string | Load | (() => string | Load)) => make(name, { ...options, load }),
+        },
+      ),
+    ),
+  );
 };
 
 /**

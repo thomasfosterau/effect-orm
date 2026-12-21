@@ -71,7 +71,7 @@ const readBound = (text: string, i: number, end: string): [Option.Option<string>
   if (text[i] === '"') {
     i++;
     while (i < text.length) {
-      const ch = text[i]!;
+      const ch = text.charAt(i);
       if (ch === "\\") {
         out += text[i + 1] ?? "";
         i += 2;
@@ -162,7 +162,20 @@ const parseInstant = (text: string): DateTime.Utc | undefined => {
   return Option.isSome(dt) ? DateTime.toUtc(dt.value) : undefined;
 };
 
-const elements = {
+/** The element type of each built-in range type. */
+interface RangeElements {
+  readonly int4range: number;
+  readonly int8range: bigint;
+  readonly numrange: BigDecimal.BigDecimal;
+  readonly daterange: string;
+  readonly tsrange: string;
+  readonly tstzrange: DateTime.Utc;
+}
+
+/** The element type of each built-in range. */
+type ElementTypes = { readonly [R in keyof RangeElements]: ElementType<RangeElements[R]> };
+
+const elements: ElementTypes = {
   int4range: element<number>({
     sqlType: "integer",
     schema: Schema.Int,
@@ -208,7 +221,20 @@ const elements = {
  * The element types a custom range type (`Type.range`) can have, by SQL
  * type: those of the built-in ranges, plus `double precision`.
  */
-const subtypes = {
+interface SubtypeElements {
+  readonly integer: number;
+  readonly bigint: bigint;
+  readonly numeric: BigDecimal.BigDecimal;
+  readonly date: string;
+  readonly timestamp: string;
+  readonly timestamptz: DateTime.Utc;
+  readonly "double precision": number;
+}
+
+/** The element type of each subtype a range type can declare. */
+type SubtypeTypes = { readonly [S in keyof SubtypeElements]: ElementType<SubtypeElements[S]> };
+
+const subtypes: SubtypeTypes = {
   integer: elements.int4range,
   bigint: elements.int8range,
   numeric: elements.numrange,
@@ -225,22 +251,20 @@ const subtypes = {
 };
 
 /** A custom range type's element type. */
-export type Subtype = keyof typeof subtypes;
+export type Subtype = keyof SubtypeElements;
 
 /** The element of a custom range over `S`. */
-export type SubtypeElement<S extends Subtype> =
-  (typeof subtypes)[S] extends ElementType<infer T> ? T : never;
+export type SubtypeElement<S extends Subtype> = SubtypeElements[S];
 
 /** A multirange type's name for a range type's, as Postgres derives it. */
 export const multirangeName = (range: string): string =>
   range.includes("range") ? range.replace("range", "multirange") : `${range}_multirange`;
 
 /** A range type's name. */
-export type RangeType = keyof typeof elements;
+export type RangeType = keyof RangeElements;
 
 /** The element type of a range type. */
-export type ElementOf<R extends RangeType> =
-  (typeof elements)[R] extends ElementType<infer T> ? T : never;
+export type ElementOf<R extends RangeType> = RangeElements[R];
 
 /** A range codec's SQL types and codecs, for casts. @internal */
 export interface RangeInfo {
@@ -272,7 +296,7 @@ const typeSchema = <T>(e: ElementType<T>) =>
       upper: Schema.Option(e.schema),
       bounds: Schema.Literals(["[)", "[]", "(]", "()"]),
     }),
-  ]) as unknown as Schema.Codec<Range<T>, Range<T>, never, never>;
+  ]) as Schema.Codec<Range<T>, Range<T>, never, never>;
 
 const decodeRange = <T>(e: ElementType<T>, text: string): Range<T> | undefined => {
   const [r, end] = readRange(text, 0);
@@ -368,15 +392,14 @@ const codecsOf = <T>(name: string, e: ElementType<T>, multirangeType: string): C
 };
 
 const builtIn = <R extends RangeType>(type: R): Codecs<ElementOf<R>> =>
-  codecsOf(type, elements[type] as unknown as ElementType<ElementOf<R>>, multirangeName(type));
+  codecsOf(type, elements[type], multirangeName(type));
 
 /** The codecs of a custom range type over `subtype`. @internal */
 export const customCodecs = <S extends Subtype>(
   name: string,
   subtype: S,
   multirangeType: string = multirangeName(name),
-): Codecs<SubtypeElement<S>> =>
-  codecsOf(name, subtypes[subtype] as unknown as ElementType<SubtypeElement<S>>, multirangeType);
+): Codecs<SubtypeElement<S>> => codecsOf(name, subtypes[subtype], multirangeType);
 
 /**
  * An element as text, for binding (cast to its SQL type) and reading
@@ -385,6 +408,9 @@ export const customCodecs = <S extends Subtype>(
 export const elementCodec = <R extends RangeType>(
   type: R,
 ): Schema.Codec<ElementOf<R>, string, never, never> => builtIn(type).element;
+
+/** The SQL type of a built-in range type's elements: `integer` for `int4range`. @internal */
+export const elementSqlType = (type: RangeType): string => elements[type].sqlType;
 
 /** The codec of a range type: Postgres's text format to a `Range`. @internal */
 export const rangeCodec = <R extends RangeType>(

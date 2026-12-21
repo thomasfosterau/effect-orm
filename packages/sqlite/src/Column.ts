@@ -22,7 +22,7 @@ export * from "@thomasfosterau/effect-orm/Column";
 
 /** A core column, as a column of SQLite. */
 const ofSqlite = <S extends AnyCodec>(builder: ColumnBuilder<S>) =>
-  builder as unknown as ColumnBuilder<Dialect.With<S, "sqlite">>;
+  builder as ColumnBuilder<Dialect.With<S, "sqlite">>;
 
 /** `varchar(length)`: `TEXT` affinity, the length checked when a value is encoded. */
 export const varchar = (length?: number) => ofSqlite(Core.varchar(length));

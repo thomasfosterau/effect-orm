@@ -4,6 +4,7 @@ import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as R from "effect/Record";
 import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -60,10 +61,11 @@ const pickExport = (
       ? value
       : fail(`export "${source.export}" of ${source.module} is not a Database`);
   }
-  const databases = Object.entries(module).flatMap(([name, value]) =>
+  const databases = R.toEntries(module).flatMap(([name, value]) =>
     name !== "default" && Database.isDatabase(value) ? [[name, value] as const] : [],
   );
-  if (databases.length === 1) return databases[0]![1];
+  const [only, ...others] = databases;
+  if (only !== undefined && Arr.isReadonlyArrayEmpty(others)) return only[1];
   if (Database.isDatabase(module.default)) return module.default;
   return fail(
     Arr.isReadonlyArrayEmpty(databases)
@@ -298,11 +300,11 @@ export const schemaProps = (options: SchemaOptions) => {
   return {
     ...declared,
     dialect,
-    ...(options.out !== undefined ? { out: options.out } : {}),
-    ...(options.allowDestructive !== undefined
-      ? { allowDestructive: options.allowDestructive }
-      : {}),
-    ...(options.baseline !== undefined ? { baseline: options.baseline } : {}),
+    ...definedKeys({
+      out: options.out,
+      allowDestructive: options.allowDestructive,
+      baseline: options.baseline,
+    }),
   };
 };
 

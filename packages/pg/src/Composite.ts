@@ -18,6 +18,7 @@
  */
 import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
 import * as Option from "effect/Option";
+import * as HashSet from "effect/HashSet";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
@@ -80,7 +81,7 @@ export const parseRow = (text: string): ReadonlyArray<string | undefined> | unde
         i++;
         for (;;) {
           if (i >= end) return undefined;
-          const c = text[i]!;
+          const c = text.charAt(i);
           if (c === "\\") {
             value += text[i + 1] ?? "";
             i += 2;
@@ -154,7 +155,7 @@ const codecFor = <F extends Fields>(name: string, fields: F) => {
   const entries = R.toEntries(fields);
   const typeSchema = Schema.Struct(
     R.fromEntries(entries.map(([k, b]) => [k, Schema.toType(fieldCodec(b))])),
-  ) as unknown as Schema.Codec<Value<F>, Value<F>, never, never>;
+  ) as Schema.Codec<Value<F>, Value<F>, never, never>;
   return Schema.String.pipe(
     Schema.decodeTo(
       typeSchema,
@@ -177,8 +178,7 @@ const codecFor = <F extends Fields>(name: string, fields: F) => {
               },
               { concurrency: 1 },
             ),
-            (values) =>
-              R.fromEntries(entries.map(([k], i) => [k, values[i]])) as unknown as Value<F>,
+            (values) => R.fromEntries(entries.map(([k], i) => [k, values[i]])) as Value<F>,
           );
         },
         encode: (value: Value<F>) =>
@@ -198,7 +198,7 @@ const codecFor = <F extends Fields>(name: string, fields: F) => {
           ),
       }),
     ),
-  ) as unknown as Schema.Codec<Value<F>, string, never, never>;
+  ) as Schema.Codec<Value<F>, string, never, never>;
 };
 
 export const make = <const F extends Fields>(
@@ -235,7 +235,7 @@ export const value = <F extends Fields>(
   Expr.make(
     Expr.raw(
       "CAST(",
-      Expr.param(v, type.codec as unknown as AnyCodec),
+      Expr.param(v, type.codec as AnyCodec),
       ` AS ${Dialect.quoteQualified(Dialect.postgres, type.namespace, type.name)})`,
     ),
     type.codec,
@@ -256,9 +256,9 @@ export const kinds = {
     replace: (before, after) => {
       const b = new Map(before.definition.fields);
       const a = after.definition.fields;
-      const names = new Set(a.map(([k]) => k));
+      const names = HashSet.fromIterable(a.map(([k]) => k));
       const actions = [
-        ...[...b.keys()].filter((k) => !names.has(k)).map((k) => `DROP ATTRIBUTE ${q(k)}`),
+        ...[...b.keys()].filter((k) => !HashSet.has(names, k)).map((k) => `DROP ATTRIBUTE ${q(k)}`),
         ...a.flatMap(([k, t]) =>
           !b.has(k)
             ? [`ADD ATTRIBUTE ${q(k)} ${t}`]

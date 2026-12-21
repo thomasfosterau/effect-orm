@@ -9,7 +9,9 @@
  * `reconstruct` does, and {@link compare} checks a declaration against it.
  */
 import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
+import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as Equal from "effect/Equal";
+import * as HashSet from "effect/HashSet";
 import { Dialect, type Snapshot } from "@thomasfosterau/effect-orm";
 import * as MigrationFiles from "@thomasfosterau/effect-orm/MigrationFiles";
 import type { EnumDefinition } from "./Type.ts";
@@ -176,8 +178,9 @@ export const reconstruct = (files: ReadonlyArray<SnapshotFile>): State => {
   const kept: Array<SnapshotFile> = [];
   for (const file of sorted) {
     const previous = kept.at(-1);
-    if (isCustom(file, previous)) {
-      custom.push({ folder: file.folder, touches: touchedBy(file.sql!) });
+    const sql = customSql(file, previous);
+    if (Option.isSome(sql)) {
+      custom.push({ folder: file.folder, touches: touchedBy(sql.value) });
       // A verbatim copy, id included, would read as a second head: it adds
       // nothing to replay.
       if (previous && sameJson(file.snapshot, previous.snapshot)) continue;
@@ -207,8 +210,7 @@ export const reconstruct = (files: ReadonlyArray<SnapshotFile>): State => {
   const historyOf = (ids: ReadonlyArray<string>, from: string, known = new Set<string>()) => {
     const found = new Set<string>();
     const stack = [...ids];
-    while (Arr.isReadonlyArrayNonEmpty(stack)) {
-      const id = stack.pop()!;
+    for (let id = stack.pop(); id !== undefined; id = stack.pop()) {
       if (id === originId || found.has(id) || known.has(id)) continue;
       found.add(id);
       stack.push(...lookup(id, from).prevIds);
@@ -216,33 +218,36 @@ export const reconstruct = (files: ReadonlyArray<SnapshotFile>): State => {
     return found;
   };
 
-  const chain: Array<Parsed> = [];
+  const chain: Array<readonly [Parsed, ReadonlyArray<Delta>]> = [];
   let s = head;
   while (s.deltas) {
-    chain.push(s);
+    chain.push([s, s.deltas]);
     const first = s.prevIds[0];
     if (first === undefined || first === originId)
       return fail(`Migration ${s.folder} does not descend from a base snapshot`);
     s = lookup(first, s.folder);
   }
   const state = new Entities(s.ddl);
-  for (const step of Arr.reverse(chain)) {
+  for (const [step, deltas] of Arr.reverse(chain)) {
     if (step.prevIds.length > 1) {
       // A merge: replay the other parents' own migrations, oldest folder first.
-      const [first, ...others] = step.prevIds;
-      const rest = historyOf(others, step.folder, historyOf([first!], step.folder));
+      const rest = historyOf(
+        step.prevIds.slice(1),
+        step.folder,
+        historyOf(step.prevIds.slice(0, 1), step.folder),
+      );
       for (const other of snapshots) {
         if (rest.has(other.id) && other.deltas) {
           for (const d of other.deltas) state.apply(d, `Migration ${other.folder}`);
         }
       }
     }
-    for (const d of step.deltas!) state.apply(d, `Migration ${step.folder}`);
+    for (const d of deltas) state.apply(d, `Migration ${step.folder}`);
   }
   return {
     id: head.id,
     rows: state.list(),
-    ...(Arr.isReadonlyArrayNonEmpty(custom) ? { custom } : {}),
+    ...definedKeys({ custom: Arr.isReadonlyArrayNonEmpty(custom) ? custom : undefined }),
   };
 };
 
@@ -260,14 +265,22 @@ const stripComments = (sql: string) =>
   sql.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/--[^\n]*/g, " ");
 
 /**
- * Whether a folder is a custom migration: it runs SQL, but its snapshot
+ * The SQL of a custom migration: a folder that runs SQL, but whose snapshot
  * records no change (no deltas, or the same entities as the folder before).
+ * `none` for any other folder.
  */
-const isCustom = (file: SnapshotFile, previous: SnapshotFile | undefined) => {
-  if (file.sql === undefined || stripComments(file.sql).trim() === "") return false;
+const customSql = (
+  file: SnapshotFile,
+  previous: SnapshotFile | undefined,
+): Option.Option<string> => {
+  const sql = file.sql;
+  if (sql === undefined || stripComments(sql).trim() === "") return Option.none();
   const s = file.snapshot;
-  if (isRecord(s) && Array.isArray(s.deltas)) return Arr.isReadonlyArrayEmpty(s.deltas);
-  return previous !== undefined && sameJson(contentOf(s), contentOf(previous.snapshot));
+  const custom =
+    isRecord(s) && Array.isArray(s.deltas)
+      ? Arr.isReadonlyArrayEmpty(s.deltas)
+      : previous !== undefined && sameJson(contentOf(s), contentOf(previous.snapshot));
+  return custom ? Option.some(sql) : Option.none();
 };
 
 const identifier = String.raw`(?:"(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_$]*)`;
@@ -279,14 +292,21 @@ const unquote = (id: string) =>
 
 /** `[schema, name]` of a possibly qualified name. */
 const splitName = (name: string): [string | undefined, string] => {
-  const parts = name.match(new RegExp(identifier, "g"))!.map(unquote);
+  const parts = (name.match(new RegExp(identifier, "g")) ?? []).map(unquote);
   return parts.length > 1
     ? [parts[0], Arr.getUnsafe(parts, 1)]
     : [undefined, Arr.getUnsafe(parts, 0)];
 };
 const nameOf = (name: string) => qualified(...splitName(name));
 
-const notColumns = new Set(["constraint", "primary", "unique", "check", "foreign", "exclude"]);
+const notColumns = HashSet.fromIterable([
+  "constraint",
+  "primary",
+  "unique",
+  "check",
+  "foreign",
+  "exclude",
+]);
 
 const re = (pattern: string) => new RegExp(`^${pattern}`, "i");
 
@@ -347,7 +367,7 @@ export const touchedBy = (sql: string): Touches => {
       );
       for (const c of actions.matchAll(columns)) {
         const column = unquote(Arr.getUnsafe(c, 1));
-        if (!notColumns.has(column)) t.columns.add(`${table}.${column}`);
+        if (!HashSet.has(notColumns, column)) t.columns.add(`${table}.${column}`);
       }
     }
   }
@@ -913,11 +933,12 @@ export const compare = (declared: Snapshot.Snapshot, state: State): Comparison =
     unchecked.push(`generated columns (${generated.join(", ")}): expressions are not compared`);
   if (d.views.size > 0)
     unchecked.push(`views (${[...d.views.keys()].join(", ")}): bodies are not compared`);
-  if (!state.custom || Arr.isReadonlyArrayEmpty(state.custom)) return { differences, unchecked };
+  const customs = state.custom;
+  if (!customs || Arr.isReadonlyArrayEmpty(customs)) return { differences, unchecked };
   // What a custom migration set up is in the database but in no snapshot:
   // a declaration that has it differs from the replayed state only there.
   const customOf = (subject: string) =>
-    state.custom!.find(({ touches: t }) => {
+    customs.find(({ touches: t }) => {
       const [kind, ...rest] = subject.split(" ");
       const name = rest.join(" ");
       return Match.value(kind).pipe(

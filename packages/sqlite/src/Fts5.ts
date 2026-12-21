@@ -21,6 +21,7 @@
  * table, and the migrator builds the index when it creates it.
  */
 import * as Option from "effect/Option";
+import * as HashSet from "effect/HashSet";
 import type { SqliteOnly } from "@thomasfosterau/effect-orm/Dialect";
 import * as Schema from "effect/Schema";
 import { Dialect, Table } from "@thomasfosterau/effect-orm";
@@ -115,20 +116,22 @@ type TableFn = <const Name extends string, const B extends Record<string, AnyCol
 const tableOf =
   (extension: Extension.AnyExtension): TableFn =>
   (name, columns, options = {}) => {
-    const names = VirtualTable.columnNames(columns);
+    const nameOf = VirtualTable.columnNameOf(columns);
     const own = R.keys(columns).filter((k) => k !== "rowid");
-    const ftsColumns = own.map((k) => quote(names[k]!));
+    const ftsColumns = own.map((k) => quote(nameOf(k)));
     const unindexed = new Set<string>(options.unindexed ?? []);
     const content = options.content;
     const external = content !== undefined && content !== "";
     const contentTable = external ? Table.getName(content) : undefined;
     const rowid = external ? columnName(options.contentRowid ?? contentKey(content)) : undefined;
     if (external) {
-      const available = new Set(R.values(Table.getColumns(content)).map((c) => c.name));
+      const available = HashSet.fromIterable(
+        R.values(Table.getColumns(content)).map((c) => c.name),
+      );
       for (const k of own) {
-        if (!available.has(names[k]!)) {
+        if (!HashSet.has(available, nameOf(k))) {
           throw new Error(
-            `FTS5 table ${name}: content table ${contentTable} has no column ${names[k]}`,
+            `FTS5 table ${name}: content table ${contentTable} has no column ${nameOf(k)}`,
           );
         }
       }
@@ -140,10 +143,10 @@ const tableOf =
           ? [options.prefix]
           : options.prefix;
     const args = [
-      ...own.map((k) => `${quote(names[k]!)}${unindexed.has(k) ? " UNINDEXED" : ""}`),
+      ...own.map((k) => `${quote(nameOf(k))}${unindexed.has(k) ? " UNINDEXED" : ""}`),
       ...(content === "" ? ["content=''"] : []),
       ...(external
-        ? [`content=${literal(contentTable!)}`, `content_rowid=${literal(rowid!)}`]
+        ? [`content=${literal(contentTable ?? "")}`, `content_rowid=${literal(rowid ?? "")}`]
         : []),
       ...(options.tokenize !== undefined ? [`tokenize=${literal(options.tokenize)}`] : []),
       ...(prefix !== undefined ? [`prefix=${literal(prefix.join(" "))}`] : []),
@@ -159,13 +162,13 @@ const tableOf =
       [`${row}.${quote(rowid ?? "rowid")}`, ...ftsColumns.map((c) => `${row}.${c}`)].join(", ");
     const insert = `INSERT INTO ${q} (rowid, ${cols}) VALUES (${values("new")})`;
     const remove = `INSERT INTO ${q} (${q}, rowid, ${cols}) VALUES ('delete', ${values("old")})`;
-    const ct = external ? quote(contentTable!) : "";
+    const ct = contentTable !== undefined ? quote(contentTable) : "";
     return VirtualTable.make(name, {
       extension,
       module: "fts5",
       columns: { rowid: integer().autoIncrement(), ...columns },
       args,
-      copyColumns: own.map((k) => names[k]!),
+      copyColumns: own.map((k) => nameOf(k)),
       rowid: true,
       copy: external ? "rebuild" : content === "" ? "none" : "rows",
       dependsOn: external ? [content] : [],

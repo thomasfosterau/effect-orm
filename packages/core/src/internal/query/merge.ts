@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as R from "effect/Record";
 import * as Match from "effect/Match";
 import * as Arr from "effect/Array";
 import * as Effectable from "effect/Effectable";
@@ -118,7 +119,7 @@ export const renderMergeInsert = (
 ) => {
   const m = Table.meta(table);
   const row = withSyncDefaults(table, values);
-  const columns = Object.values(m.columns).filter((col) => row[col.key] !== undefined);
+  const columns = R.values(m.columns).filter((col) => row[col.key] !== undefined);
   if (Arr.isReadonlyArrayEmpty(columns)) return "INSERT DEFAULT VALUES";
   const exprs = columns.map((col) => {
     const v = row[col.key];
@@ -155,8 +156,8 @@ export const compileMerge =
     return c.done(renderMerge(c, s, returning));
   };
 
-export const mergeSources = (s: MergeState) => [
-  ...new Set([
+export const mergeSources = (s: MergeState) =>
+  Arr.dedupe([
     ...writeSources(s.table, [
       s.on,
       ...s.clauses.flatMap((cl) => [
@@ -169,8 +170,7 @@ export const mergeSources = (s: MergeState) => [
       ]),
     ]),
     ...(Table.meta(s.source).sqlName === "" ? [] : [Table.qualifiedName(s.source)]),
-  ]),
-];
+  ]);
 
 /** A MERGE changes rows it can't name ahead of time: the whole table. */
 export const mergeKeys = (s: MergeState): Keys => writeKeys(s.table, undefined);

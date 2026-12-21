@@ -3,6 +3,8 @@
  * statement embeds in a function or trigger body.
  */
 import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
+import * as R from "effect/Record";
 import * as Effect from "effect/Effect";
 import * as Effectable from "effect/Effectable";
 import * as Schema from "effect/Schema";
@@ -71,7 +73,7 @@ export const writeSources = (table: Table.AnyTable, nodes: ReadonlyArray<Node>) 
 };
 
 export const valueNodes = (values: Record<string, unknown>): Array<Node> =>
-  Object.values(values).flatMap((v) => (isExpr(v) ? [v.node] : []));
+  R.values(values).flatMap((v) => (isExpr(v) ? [v.node] : []));
 
 /**
  * The rows a write returns. `D` is the dialects of the written table, which a
@@ -126,7 +128,7 @@ export class ReturningQuery<
     alias: A,
   ): Derived<A, Row, never, D> {
     const self = this as ReturningQuery<Row, D, B>;
-    const plan = self.makePlan(([key]) => key!);
+    const plan = self.makePlan((path) => path.join("."));
     const body: SubqueryNode = {
       _tag: "Subquery",
       render: (c) => {
@@ -140,7 +142,7 @@ export class ReturningQuery<
       // Only valid in WITH: a query that reads it hoists it there.
       source: identifier(alias),
       cte: { body, recursive: false, writes: Table.qualifiedName(self.table) },
-      reads: [...new Set([Table.qualifiedName(self.table), ...self.sources])],
+      reads: Arr.dedupe([Table.qualifiedName(self.table), ...self.sources]),
     });
     return table as any;
   }

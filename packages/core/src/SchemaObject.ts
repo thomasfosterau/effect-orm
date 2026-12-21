@@ -70,11 +70,15 @@ export const snapshot = (object: SchemaObject, ctx: SnapshotContext): ObjectSnap
   return {
     kind: d.kind,
     name: d.name,
-    ...(d.namespace !== undefined ? { namespace: d.namespace } : {}),
+    ...definedKeys({ namespace: d.namespace }),
     ...d.snapshot(ctx),
-    ...(d.comment !== undefined ? { comment: d.comment } : {}),
+    ...definedKeys({ comment: d.comment }),
   };
 };
+
+/** A schema object that is also a function, such as a callable SQL function. */
+const isCallable = <A>(u: A): u is A & ((...args: ReadonlyArray<unknown>) => unknown) =>
+  P.isFunction(u);
 
 /**
  * The same object with a comment (`COMMENT ON ...` on Postgres), or with
@@ -83,9 +87,8 @@ export const snapshot = (object: SchemaObject, ctx: SnapshotContext): ObjectSnap
  */
 export const withComment = <O extends SchemaObject>(object: O, text: string | undefined): O => {
   const definition: Definition = definedKeys({ ...get(object), comment: text });
-  if (P.isFunction(object)) {
-    const f = object as unknown as (...args: Array<unknown>) => unknown;
-    const copy = (...args: Array<unknown>) => f(...args);
+  if (isCallable(object)) {
+    const copy = (...args: ReadonlyArray<unknown>): unknown => object(...args);
     return Object.assign(copy, object, { [TypeId]: definition });
   }
   return { ...object, [TypeId]: definition };

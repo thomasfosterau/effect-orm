@@ -27,6 +27,7 @@
  * {@link isRetryable}.
  */
 import * as Option from "effect/Option";
+import * as HashSet from "effect/HashSet";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Predicate from "effect/Predicate";
@@ -148,7 +149,7 @@ export const ConstraintViolation: Schema.Union<
   ExclusionViolation,
 ]);
 
-const violationTags: ReadonlySet<string> = new Set([
+const violationTags: HashSet.HashSet<string> = HashSet.fromIterable([
   "UniqueViolation",
   "ForeignKeyViolation",
   "NotNullViolation",
@@ -164,7 +165,7 @@ export const isConstraintViolation = (u: unknown): u is ConstraintViolation =>
   u instanceof ExclusionViolation ||
   (Predicate.hasProperty(u, "_tag") &&
     Predicate.isString(u._tag) &&
-    violationTags.has(u._tag) &&
+    HashSet.has(violationTags, u._tag) &&
     Predicate.hasProperty(u, "cause") &&
     isSqlError(u.cause));
 
@@ -285,9 +286,9 @@ const str = (u: unknown, key: string): string | undefined => {
 
 /** `Key (a, b)=(1, 2) already exists.` → `["a", "b"]`. Names are unquoted when quoted. */
 const detailColumns = (detail: string | undefined): ReadonlyArray<string> => {
-  const m = detail?.match(/^Key \((.*?)\)=\(/);
-  if (!m) return [];
-  return m[1]!.split(", ").map((c) => (/^".*"$/.test(c) ? c.slice(1, -1).replace(/""/g, '"') : c));
+  const keys = detail?.match(/^Key \((.*?)\)=\(/)?.[1];
+  if (keys === undefined) return [];
+  return keys.split(", ").map((c) => (/^".*"$/.test(c) ? c.slice(1, -1).replace(/""/g, '"') : c));
 };
 
 const pgKinds = HashMap.make<ReadonlyArray<readonly [string, Kind]>>(

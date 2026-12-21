@@ -3,6 +3,7 @@
  * Postgres index without blocking writes. Everything else is re-exported
  * as it is.
  */
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
@@ -21,8 +22,8 @@ export const concurrentlySql = (
     keyOf: () => "",
     relationKey: (name) => `table:${name}`,
   });
-  const [create] = Migration.defaultKinds(postgres).index.create(o);
-  return create!.replace(
+  const create = Arr.getUnsafe(Migration.defaultKinds(postgres).index.create(o), 0);
+  return create.replace(
     /^CREATE (UNIQUE )?INDEX (IF NOT EXISTS )?/,
     "CREATE $1INDEX CONCURRENTLY IF NOT EXISTS ",
   );

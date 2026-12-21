@@ -21,6 +21,7 @@
  * for the role in `duckdb.postgres_role`.
  */
 import * as Effect from "effect/Effect";
+import * as Fn from "effect/Function";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { Dialect, Table } from "@thomasfosterau/effect-orm";
@@ -71,7 +72,7 @@ const source = <const A extends string, const B extends Record<string, AnyColumn
   ].join(", ");
   const rebound: Record<string, unknown> = {};
   for (const [key, column] of R.toEntries(m.columns)) {
-    const c = column as unknown as {
+    const c = column as {
       readonly name: string;
       readonly config: { readonly sqlType: string; readonly readAs?: string };
     };
@@ -83,16 +84,19 @@ const source = <const A extends string, const B extends Record<string, AnyColumn
       selectNode: c.config.readAs ? raw("CAST(", node, ` AS ${c.config.readAs})`) : undefined,
     };
   }
-  return {
+  // SAFETY: `rebound` holds every column of `table`, under the same keys, with only its nodes replaced.
+  const columnsOut = Fn.cast<typeof rebound, Table.BindColumns<A, B>>(rebound);
+  // SAFETY: `table` with its columns rebound and its source replaced, which is what `Source` describes.
+  return Fn.cast<object, Source<A, B>>({
     ...table,
-    ...rebound,
+    ...columnsOut,
     [Table.TableTypeId]: {
       ...m,
       sqlName: "",
-      columns: rebound,
+      columns: columnsOut,
       source: raw(`${fn}(${args}) AS ${q}`),
     },
-  } as unknown as Source<A, B>;
+  });
 };
 
 /** Parquet files (a path, a glob, or several paths), as a table to select from. */

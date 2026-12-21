@@ -1,5 +1,6 @@
 import * as Option from "effect/Option";
 import * as Arr from "effect/Array";
+import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
 import type * as DialectTypes from "../../Dialect.ts";
 import {
@@ -67,20 +68,18 @@ export const values = <const A extends string, const C extends Record<string, Va
   columns: C,
   rows: ReadonlyArray<ValuesRow<C>>,
 ): Derived<A, ValuesRow<C>, never, DialectTypes.DialectsOf<C[keyof C]["schema"]>> => {
-  const keys = Object.keys(columns);
+  const entries: ReadonlyArray<readonly [string, ValuesColumn<any>]> = R.toEntries(columns);
+  const keys = entries.map(([k]) => k);
   if (Arr.isReadonlyArrayEmpty(keys)) throw new Error(`Query.values("${alias}") needs a column`);
-  const codec = (k: string): AnyCodec => {
-    const col = columns[k]!;
-    return col.config.notNull ? col.schema : nullableCodec(col.schema);
-  };
+  const codec = (col: ValuesColumn<any>): AnyCodec =>
+    col.config.notNull ? col.schema : nullableCodec(col.schema);
   if (Arr.isReadonlyArrayEmpty(rows)) throw new Error(`Query.values("${alias}") needs a row`);
   const list = (cast: boolean): Node => {
     const parts: Array<Node | string> = ["VALUES "];
     rows.forEach((row, r) => {
       parts.push(r ? ", (" : "(");
-      keys.forEach((k, i) => {
-        const col = columns[k]!;
-        const value = param((row as Record<string, unknown>)[k], codec(k));
+      entries.forEach(([k, col], i) => {
+        const value = param((row as Record<string, unknown>)[k], codec(col));
         parts.push(
           ...(i ? [", "] : []),
           ...(cast ? ["CAST(", value, ` AS ${col.config.sqlType})`] : [value]),
@@ -105,10 +104,14 @@ export const values = <const A extends string, const C extends Record<string, Va
     postgres: raw("(", list(true), ") AS ", identifier(alias), "(", ...commaNames, ")"),
     sqlite: raw("(", sqliteBody, ") AS ", identifier(alias)),
   });
-  const table = Table.unsafeMakeDerived(alias, Object.fromEntries(keys.map((k) => [k, codec(k)])), {
-    sqlName: "",
-    source,
-  });
+  const table = Table.unsafeMakeDerived(
+    alias,
+    R.fromEntries(entries.map(([k, col]) => [k, codec(col)])),
+    {
+      sqlName: "",
+      source,
+    },
+  );
   return table as any;
 };
 

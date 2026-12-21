@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as R from "effect/Record";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
@@ -87,7 +88,7 @@ export const keysetKeys = (s: SelectState): ReadonlyArray<KeysetKey> | undefined
   if (m.source) return undefined;
   const pk = Table.primaryKeyColumns(s.from);
   if (Arr.isReadonlyArrayEmpty(pk)) return undefined;
-  const columns = Object.values(m.columns);
+  const columns = R.values(m.columns);
   const columnOf = (node: Node) =>
     P.isTagged(node, "Column") && node.table === m.name
       ? columns.find((c) => c.name === node.name)
@@ -106,7 +107,7 @@ export const keysetKeys = (s: SelectState): ReadonlyArray<KeysetKey> | undefined
 };
 
 /** Already encoded values, read back from the driver: bound as they are. */
-export const AsIs = Schema.Unknown as unknown as AnyCodec;
+export const AsIs = Schema.Unknown as AnyCodec;
 
 /** Rows after `values` in the keyset order: `(k0 > v0) OR (k0 = v0 AND k1 > v1) ...`. */
 export const seekPredicate = (
@@ -115,7 +116,7 @@ export const seekPredicate = (
 ): Node => {
   const terms = keys.map((key, i) => {
     const parts: Array<string | Node> = [];
-    for (let j = 0; j < i; j++) parts.push(keys[j]!.node, " = ", param(values[j], AsIs), " AND ");
+    keys.slice(0, i).forEach((k, j) => parts.push(k.node, " = ", param(values[j], AsIs), " AND "));
     parts.push(key.node, key.direction === "ASC" ? " > " : " < ", param(values[i], AsIs));
     return raw("(", ...parts, ")");
   });

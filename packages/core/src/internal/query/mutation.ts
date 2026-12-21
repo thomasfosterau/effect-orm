@@ -2,6 +2,7 @@
  * State and rendering shared by UPDATE and DELETE.
  */
 import type { Connection, Keys } from "../../Connection.ts";
+import * as Arr from "effect/Array";
 import type { Compiler } from "../../Dialect.ts";
 import type { Node } from "../../Expr.ts";
 import * as Table from "../../Table.ts";
@@ -34,12 +35,11 @@ export const mutationKeys = (s: MutationState): Keys => {
   return writeKeys(s.table, ids);
 };
 
-export const mutationSources = (s: MutationState) => [
-  ...new Set([
+export const mutationSources = (s: MutationState) =>
+  Arr.dedupe([
     ...writeSources(s.table, [...s.where, ...valueNodes(s.set)]),
     ...(s.from ?? []).map(Table.qualifiedName),
-  ]),
-];
+  ]);
 
 /** `FROM a, b` (or `USING a, b`) of an update (or delete), or "". */
 export const renderMutationFrom = (c: Compiler, keyword: string, s: MutationState): string =>

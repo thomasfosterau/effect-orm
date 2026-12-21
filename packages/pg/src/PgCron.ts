@@ -22,6 +22,7 @@
  * To run a job in another database, set `database`.
  */
 import * as Arr from "effect/Array";
+import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as Option from "effect/Option";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -109,14 +110,16 @@ export const job = <const Name extends string>(
         definition: {
           schedule,
           command: sql,
-          ...(options.database !== undefined ? { database: options.database } : {}),
-          ...(options.username !== undefined ? { username: options.username } : {}),
-          ...(options.active === false ? { active: false as const } : {}),
+          ...definedKeys({
+            database: options.database,
+            username: options.username,
+            active: options.active === false ? (false as const) : undefined,
+          }),
         } satisfies JobDefinition,
       }),
     },
     { name, schedule, command: sql },
-  ) as unknown as Job<Name>;
+  ) as Job<Name>;
 };
 
 const jobId = (name: string) => `(SELECT jobid FROM cron.job WHERE jobname = ${lit(name)})`;

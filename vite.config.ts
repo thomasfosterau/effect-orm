@@ -100,11 +100,8 @@ export default defineConfig({
       // lint-budget.json so the counts only go down. Move a rule back to
       // `error` (drop its line) once its count reaches zero.
       "effect/avoid-native-object-helpers": "warn",
-      "effect/avoid-non-null-assertion": "warn",
       "effect/avoid-untagged-errors": "warn",
       "effect/imperative-loops": "warn",
-      "effect/no-chained-type-assertions": "warn",
-      "effect/no-conditional-empty-object-spread": "warn",
       "effect/no-unknown-parameters": "warn",
       "effect/no-unsafe-dictionary-type": "warn",
       "effect/prefer-option-over-null": "warn",

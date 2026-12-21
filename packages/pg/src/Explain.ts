@@ -21,6 +21,7 @@
  * and, after `analyze`, actual times).
  */
 import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -200,7 +201,7 @@ export const fromJson = (json: unknown): Effect.Effect<Plan, Schema.SchemaError>
     const [top] = output;
     const root = node(top.Plan);
     const nodes = flatten(root);
-    const indexes = [...new Set(nodes.flatMap((n) => Option.toArray(n.indexName)))];
+    const indexes = Arr.dedupe(nodes.flatMap((n) => Option.toArray(n.indexName)));
     return {
       root,
       planningTime: Option.fromUndefinedOr(top["Planning Time"]),

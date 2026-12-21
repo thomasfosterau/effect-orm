@@ -6,6 +6,7 @@
  * serves both a drizzle-kit folder and a live database.
  */
 import * as Match from "effect/Match";
+import * as HashSet from "effect/HashSet";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { Dialect, Migration, Snapshot, type Database } from "@thomasfosterau/effect-orm";
@@ -42,9 +43,9 @@ export const read = Effect.gen(function* () {
     WHERE c.relkind IN ('r', 'p') AND ${userSchemas} AND NOT c.relispartition
       AND c.relname NOT IN (${bookkeeping.map((t) => `'${t}'`).join(", ")})
       AND ${notExtension("c.oid", "pg_class")}`);
-  const known = new Set(tables.map((t) => `${t.schema}.${t.name}`));
+  const known = HashSet.fromIterable(tables.map((t) => `${t.schema}.${t.name}`));
   const ofKnown = <R extends { schema: string; table: string }>(rows: Array<R>) =>
-    rows.filter((r) => known.has(`${r.schema}.${r.table}`));
+    rows.filter((r) => HashSet.has(known, `${r.schema}.${r.table}`));
 
   const columns = ofKnown(
     yield* query<{
@@ -267,8 +268,7 @@ export const read = Effect.gen(function* () {
 const parseArray = (text: string): Array<unknown> => {
   const inner = text.replace(/^\{|\}$/g, "");
   if (inner === "") return [];
-  return inner
-    .match(/("([^"\\]|\\.)*"|[^,]+)/g)!
+  return (inner.match(/("([^"\\]|\\.)*"|[^,]+)/g) ?? [])
     .map((s) => (s.startsWith('"') ? s.slice(1, -1).replace(/\\(.)/g, "$1") : s))
     .map((s) => (s === "t" ? true : s === "f" ? false : s));
 };

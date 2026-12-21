@@ -1,6 +1,7 @@
 import { plain } from "./plain.ts";
 import { PgliteClient } from "@effect/sql-pglite";
 import * as Effect from "effect/Effect";
+import * as R from "effect/Record";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -28,7 +29,7 @@ const views = VersionTree.views(tree, tables, {
   branches: {
     manifestation: {
       project: (_leaf, columns) => ({
-        label: sql`coalesce(${columns["isbn"]!}, ${columns["title"]!})`.as(Schema.String),
+        label: sql`coalesce(${columns["isbn"]}, ${columns["title"]})`.as(Schema.String),
       }),
     },
   },
@@ -46,7 +47,7 @@ const run = <A, E>(effect: Effect.Effect<A, E, Db>) =>
 
 describe("VersionTree fact-scoped levels", () => {
   it("keeps the level's columns in fact tables, and its version table as a spine", () => {
-    expect(Object.keys(Table.getColumns(tables.levels.manifestation.version))).toEqual([
+    expect(R.keys(Table.getColumns(tables.levels.manifestation.version))).toEqual([
       "id",
       "version",
     ]);
@@ -54,13 +55,13 @@ describe("VersionTree fact-scoped levels", () => {
     expect(Table.getName(tables.facts.manifestation.publisher)).toBe(
       "manifestation_publisher_name",
     );
-    expect(Object.keys(Table.getColumns(tables.facts.manifestation.isbn))).toEqual([
+    expect(R.keys(Table.getColumns(tables.facts.manifestation.isbn))).toEqual([
       "id",
       "version",
       "isbn",
     ]);
     expect(tables.facts.book).toEqual({});
-    expect(Object.keys(Table.getColumns(views.leaves.book))).toEqual([
+    expect(R.keys(Table.getColumns(views.leaves.book))).toEqual([
       "id",
       "version",
       "action",

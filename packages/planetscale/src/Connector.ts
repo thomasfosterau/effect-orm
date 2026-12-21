@@ -6,6 +6,7 @@
  *     effect.pipe(Effect.provideService(Connector.Connector, (credentials, options) => ...))
  */
 import * as Context from "effect/Context";
+import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as Effect from "effect/Effect";
 import * as Reactivity from "effect/reactivity/Reactivity";
 import type * as Scope from "effect/Scope";
@@ -37,7 +38,7 @@ export type Connect = (
 export const pgConfig = (credentials: Credentials.Credentials, options: ConnectOptions) => ({
   ssl: true,
   // PgBouncer in transaction mode may not keep named prepared statements.
-  ...(options.pooled ? { prepare: false } : {}),
+  ...definedKeys({ prepare: options.pooled ? false : undefined }),
   ...options.client,
   host: credentials.host,
   port: Credentials.port(options),

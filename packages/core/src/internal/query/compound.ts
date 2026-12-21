@@ -1,6 +1,8 @@
 import type * as Effect from "effect/Effect";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
+import * as R from "effect/Record";
+import * as Order from "effect/Order";
 import * as Effectable from "effect/Effectable";
 import * as Schema from "effect/Schema";
 import { type Connection, executeDecoded, type QueryError, read } from "../../Connection.ts";
@@ -83,14 +85,18 @@ export const planOrdered = (s: SelectState, keys: ReadonlyArray<string>): Plan =
   if (!selection || !isFlatSelection(selection)) {
     throw new Error("A set operation needs flat selections: select({ a: t.a, ... })");
   }
-  const own = Object.keys(selection);
+  const own = R.keys(selection);
   if (own.length !== keys.length || own.some((k) => !keys.includes(k))) {
     throw new Error(
       `A set operation's queries must select the same fields: ${keys.join(", ")} / ${own.join(", ")}`,
     );
   }
-  const ordered: Selection = {};
-  for (const k of keys) ordered[k] = selection[k]!;
+  const ordered: Selection = R.fromEntries(
+    Arr.sort(
+      R.toEntries(selection),
+      Order.mapInput(Order.Number, ([k]: readonly [string, unknown]) => keys.indexOf(k)),
+    ),
+  );
   return planSelection(ordered, outerJoined(s), (path) => path.join("."));
 };
 
@@ -100,7 +106,7 @@ export const operandOf = (q: AnySetOperand): Operand =>
     : { _tag: "Select", state: (q as AnySelect)["state"] };
 
 export const operandKeys = (o: Operand): ReadonlyArray<string> =>
-  P.isTagged(o, "Compound") ? o.state.keys : Object.keys(o.state.selection ?? {});
+  P.isTagged(o, "Compound") ? o.state.keys : R.keys(o.state.selection ?? {});
 
 export const renderOperand = (
   c: Compiler,
@@ -137,18 +143,16 @@ export const renderCompound = (c: Compiler, s: CompoundState): string => {
 export const operandSources = (o: Operand): ReadonlyArray<string> =>
   P.isTagged(o, "Select") ? sourcesOf(o.state) : compoundSources(o.state);
 
-export const compoundSources = (s: CompoundState): ReadonlyArray<string> => [
-  ...new Set([s.first, ...s.parts.map((p) => p.operand)].flatMap(operandSources)),
-];
+export const compoundSources = (s: CompoundState): ReadonlyArray<string> =>
+  Arr.dedupe([s.first, ...s.parts.map((p) => p.operand)].flatMap(operandSources));
 
 /** The tables a compound query reads, views resolved, for read-your-writes. */
-export const compoundKeys = (s: CompoundState): ReadonlyArray<string> => [
-  ...new Set(
+export const compoundKeys = (s: CompoundState): ReadonlyArray<string> =>
+  Arr.dedupe(
     [s.first, ...s.parts.map((p) => p.operand)].flatMap((o) =>
       P.isTagged(o, "Select") ? keysOf(o.state) : compoundKeys(o.state),
     ),
-  ),
-];
+  );
 
 export const compoundNode = (s: CompoundState): SubqueryNode => ({
   _tag: "Subquery",
@@ -381,7 +385,7 @@ export class CompoundQuery<
   get [SubqueryTypeId](): Subquery<Row, Outer>[SubqueryTypeId] {
     return {
       node: compoundNode(this.state),
-      columns: Object.values(this.state.plan.fieldSchemas),
+      columns: R.values(this.state.plan.fieldSchemas),
     } as any;
   }
 

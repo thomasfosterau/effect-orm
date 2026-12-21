@@ -49,7 +49,7 @@ type TableFn = <const Name extends string, const B extends Record<string, AnyCol
 const tableOf =
   (extension: Extension.AnyExtension): TableFn =>
   (name, columns, options = {}) => {
-    const names = VirtualTable.columnNames(columns);
+    const nameOf = VirtualTable.columnNameOf(columns);
     const keys = R.keys(columns);
     const auxiliary = new Set<string>(options.auxiliary ?? []);
     const [id, ...rest] = keys;
@@ -68,9 +68,9 @@ const tableOf =
       module: options.int32 ? "rtree_i32" : "rtree",
       columns,
       args: [
-        quote(names[id]!),
-        ...coordinates.map((k) => quote(names[k]!)),
-        ...aux.map((k) => `+${quote(names[k]!)}`),
+        quote(nameOf(id)),
+        ...coordinates.map((k) => quote(nameOf(k))),
+        ...aux.map((k) => `+${quote(nameOf(k))}`),
       ],
     }) as never;
   };
@@ -82,16 +82,17 @@ export type Box<T extends Table.AnyTable> = { readonly [K in keyof ColumnsOf<T>]
 
 /** The box's coordinate columns, as min/max pairs in the table's column order. */
 const pairs = <T extends Table.AnyTable>(table: T, box: Box<T>) => {
-  const columns = R.toEntries(Table.getColumns(table)).filter(
-    ([k]) => (box as Record<string, number | undefined>)[k] !== undefined,
-  );
+  const bounds = box as Record<string, number | undefined>;
+  const columns = R.toEntries(Table.getColumns(table)).flatMap(([k, c]) => {
+    const value = bounds[k];
+    return value === undefined ? [] : [[c, value] as const];
+  });
   if (columns.length % 2 !== 0) throw new Error("R*Tree: a box needs both ends of each dimension");
   const out: Array<[min: Table.AnyColumn, max: Table.AnyColumn, lo: number, hi: number]> = [];
   for (let i = 0; i < columns.length; i += 2) {
-    const [minKey, min] = Arr.getUnsafe(columns, i);
-    const [maxKey, max] = columns[i + 1]!;
-    const b = box as Record<string, number>;
-    out.push([min, max, b[minKey]!, b[maxKey]!]);
+    const [min, lo] = Arr.getUnsafe(columns, i);
+    const [max, hi] = Arr.getUnsafe(columns, i + 1);
+    out.push([min, max, lo, hi]);
   }
   return out;
 };

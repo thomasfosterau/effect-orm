@@ -136,11 +136,11 @@ export const migrations = (h: Harness) => {
         yield* m.apply(v2);
         const history = yield* m.history(v1);
         expect(history).toHaveLength(2);
-        expect(history[0]!.statements).toHaveLength(2);
-        expect(history[1]!.statements.join("\n")).toMatch(/isbn/);
-        expect(history[0]!.id).toBeLessThan(history[1]!.id);
-        expect(history[1]!.appliedAt.getTime()).toBeGreaterThanOrEqual(before);
-        expect(history[1]!.appliedAt.getTime()).toBeLessThanOrEqual(after);
+        expect(Arr.getUnsafe(history, 0).statements).toHaveLength(2);
+        expect(Arr.getUnsafe(history, 1).statements.join("\n")).toMatch(/isbn/);
+        expect(Arr.getUnsafe(history, 0).id).toBeLessThan(Arr.getUnsafe(history, 1).id);
+        expect(Arr.getUnsafe(history, 1).appliedAt.getTime()).toBeGreaterThanOrEqual(before);
+        expect(Arr.getUnsafe(history, 1).appliedAt.getTime()).toBeLessThanOrEqual(after);
       }));
 
     test("adds a nullable column, keeping existing rows", () =>

@@ -3,6 +3,7 @@
  * streaming and `INSERT ... SELECT`.
  */
 import * as P from "effect/Predicate";
+import * as R from "effect/Record";
 import * as Arr from "effect/Array";
 import * as Schema from "effect/Schema";
 import { type Connection, type Operation, read, type Target, write } from "../../Connection.ts";
@@ -167,14 +168,13 @@ export const renderWith = (c: Compiler, s: SelectState): string => {
 };
 
 /** The tables the data-modifying CTEs of a select write. */
-export const cteWrites = (s: SelectState): ReadonlyArray<string> => [
-  ...new Set(
+export const cteWrites = (s: SelectState): ReadonlyArray<string> =>
+  Arr.dedupe(
     [...s.ctes, s.from, ...s.joins.map((j) => j.table)].flatMap((t) => {
       const w = Table.meta(t).cte?.writes;
       return w ? [w] : [];
     }),
-  ),
-];
+  );
 
 /** How a select runs: on the primary when asked, when it locks, or when a CTE of it writes. */
 export const selectAccess = (s: SelectState) =>
@@ -237,7 +237,7 @@ export const subqueryKeys = (node: Node, acc: Set<string> = new Set()): Set<stri
       for (const p of node.parts) if (!P.isString(p)) subqueryKeys(p, acc);
       break;
     case "Variant":
-      for (const v of Object.values(node.variants)) subqueryKeys(v, acc);
+      for (const v of R.values(node.variants)) subqueryKeys(v, acc);
       break;
   }
   return acc;
@@ -266,7 +266,7 @@ export const readsOf = (
     ...(Array.isArray(s.distinct) ? s.distinct : []),
   ];
   const exprs = (sel: Selection): ReadonlyArray<AnyExpr> =>
-    Object.values(sel).flatMap((f) => (Table.isTable(f) ? [] : isNested(f) ? exprs(f) : [f]));
+    R.values(sel).flatMap((f) => (Table.isTable(f) ? [] : isNested(f) ? exprs(f) : [f]));
   for (const field of exprs(effectiveSelection(s))) nodes.push(field.selectNode ?? field.node);
   for (const n of nodes) walk(n, acc);
   return [...acc];
@@ -302,5 +302,5 @@ export const planFlat = (s: SelectState, what: string): Plan => {
   if (!selection || !isFlatSelection(selection)) {
     throw new Error(`${what} needs a flat selection: select({ a: t.a, ... })`);
   }
-  return planSelection(selection, outerJoined(s), ([key]) => key!);
+  return planSelection(selection, outerJoined(s), (path) => path.join("."));
 };

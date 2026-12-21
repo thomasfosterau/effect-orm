@@ -16,6 +16,7 @@
  * @internal
  */
 import * as Inspectable from "effect/Inspectable";
+import * as HashSet from "effect/HashSet";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -547,7 +548,7 @@ export const isBatchable = (u: unknown): u is Batchable => P.isObjectOrArray(u) 
  * Elsewhere `sql.batch` runs the statements one at a time, so `batch` wraps
  * it in a transaction to keep it atomic.
  */
-const atomicBatchDrivers = new Set(["pg", "libsql", "d1"]);
+const atomicBatchDrivers = HashSet.fromIterable(["pg", "libsql", "d1"]);
 
 /**
  * Run statements as one `sql.batch` on the primary and decode each result.
@@ -566,7 +567,9 @@ export const executeBatch = (
     yield* Effect.annotateCurrentSpan({
       "db.operation.name": "BATCH",
       "db.operation.batch.size": steps.length,
-      ...(conn.database === undefined ? {} : { "effect_orm.database": conn.database }),
+      ...definedKeys({
+        "effect_orm.database": conn.database === undefined ? undefined : conn.database,
+      }),
     });
     const fragments = yield* Effect.forEach(steps, (step) => toFragment(step.compiled), {
       concurrency: 1,
@@ -578,7 +581,7 @@ export const executeBatch = (
       yield* Effect.serviceOption(conn.primary.transactionService),
     );
     const results = yield* (
-      inTransaction || atomicBatchDrivers.has(conn.primary.driver)
+      inTransaction || HashSet.has(atomicBatchDrivers, conn.primary.driver)
         ? run
         : conn.primary.withTransaction(run)
     ).pipe(

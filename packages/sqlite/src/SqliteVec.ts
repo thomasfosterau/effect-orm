@@ -122,7 +122,7 @@ const vector =
   ) =>
   (dimensions: number): VecColumn<S> => {
     // A codec per column type, so `vec0` knows its dimensions.
-    const codec = base.annotate({}) as unknown as S;
+    const codec = base.annotate({}) as S;
     vecTypes.set(codec, `${element}[${dimensions}]`);
     return custom("BLOB", codec, { dependsOn: [extension] }) as never;
   };
@@ -181,15 +181,14 @@ type TableFn = <const Name extends string, const B extends Record<string, AnyCol
 const tableOf =
   (extension: Extension.AnyExtension): TableFn =>
   (name, columns, options = {}) => {
-    const names = VirtualTable.columnNames(columns);
+    const nameOf = VirtualTable.columnNameOf(columns);
     const partition = new Set<string>(options.partitionKeys ?? []);
     const auxiliary = new Set<string>(options.auxiliary ?? []);
     const metric = (options.distanceMetric ?? {}) as Record<string, DistanceMetric | undefined>;
-    const keys = R.keys(columns);
-    const pk = keys.find((k) => columns[k]!.config.primaryKey && k !== "rowid");
-    const args = keys.map((k) => {
-      const c = columns[k]!;
-      const n = quote(names[k]!);
+    const entries = R.toEntries(columns);
+    const pk = entries.find(([k, c]) => c.config.primaryKey && k !== "rowid")?.[0];
+    const args = entries.map(([k, c]) => {
+      const n = quote(nameOf(k));
       const vec = vecTypes.get(c.schema);
       if (vec !== undefined) {
         const m = metric[k];
@@ -215,7 +214,7 @@ const tableOf =
       module: "vec0",
       columns: bound,
       args,
-      copyColumns: R.values(names),
+      copyColumns: R.keys(columns).map(nameOf),
       rowid: pk === undefined,
     }) as never;
   };

@@ -53,7 +53,7 @@ export const make = (name: string, options: Options = {}): Sequence =>
       snapshot: () => ({
         dependsOn: [],
         definition: {
-          ...(options.as !== undefined ? { as: options.as } : {}),
+          ...definedKeys({ as: options.as }),
           ...Snapshot.sequenceOptions(options),
         } satisfies SequenceDefinition,
       }),

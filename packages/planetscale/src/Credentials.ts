@@ -162,8 +162,7 @@ export const create = (
     const branch = ref.branch ?? "main";
     const ttl = ttlSeconds(options.ttl);
     const role = yield* Api.createRole(ref.database, branch, {
-      ...(options.name !== undefined ? { name: options.name } : {}),
-      ...(ttl !== undefined ? { ttl } : {}),
+      ...definedKeys({ name: options.name, ttl }),
       inheritedRoles: options.inherit ?? [],
     });
     const credentials = fromRole(role);
@@ -172,7 +171,7 @@ export const create = (
       yield* Effect.scoped(
         Effect.gen(function* () {
           const sql = yield* options.admin ?? admin(ref);
-          yield* sql.unsafe(Role.grantTo(roles, credentials.role!));
+          yield* sql.unsafe(Role.grantTo(roles, role.base_username));
         }),
       ).pipe(Effect.onError(() => Effect.ignore(Api.deleteRole(ref.database, branch, role.id))));
     }

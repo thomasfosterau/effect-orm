@@ -13,6 +13,7 @@
  * `operation` are read from it on a best-effort basis.
  */
 import * as Effect from "effect/Effect";
+import * as Arr from "effect/Array";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import type * as Statement from "effect/sql/Statement";
@@ -94,7 +95,7 @@ export const fromRows = (rows: ReadonlyArray<Row>): QueryPlan => {
     s.children.forEach(walk);
   };
   steps.forEach(walk);
-  const indexes = [...new Set(all.flatMap((s) => (s.index === undefined ? [] : [s.index])))];
+  const indexes = Arr.dedupe(all.flatMap((s) => (s.index === undefined ? [] : [s.index])));
   return {
     steps,
     all,

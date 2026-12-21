@@ -15,6 +15,7 @@
  */
 import type * as DialectTypes from "./Dialect.ts";
 import type * as Effect from "effect/Effect";
+import * as Arr from "effect/Array";
 import type { Connection } from "./Connection.ts";
 import type { Dialect } from "./Dialect.ts";
 import type { AnyExpr, ExprTables } from "./Expr.ts";
@@ -131,7 +132,7 @@ const makeView = (
         name,
         namespace,
         snapshot: (ctx) => ({
-          dependsOn: [...new Set(definition.sources.map(ctx.relationKey))],
+          dependsOn: Arr.dedupe(definition.sources.map(ctx.relationKey)),
           definition: { sql: definition.sql(ctx.dialect), ...extra },
         }),
       }),

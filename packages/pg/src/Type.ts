@@ -90,8 +90,7 @@ export const domain = <S extends Schema.Codec<any, any, never, never>>(
         definition: {
           baseType,
           notNull: options.notNull ?? false,
-          ...(options.check !== undefined ? { check: options.check } : {}),
-          ...(options.defaultSql !== undefined ? { defaultSql: options.defaultSql } : {}),
+          ...definedKeys({ check: options.check, defaultSql: options.defaultSql }),
         } satisfies DomainDefinition,
       }),
     }),
@@ -150,13 +149,13 @@ export const range = <const S extends Range.Subtype>(
 ): RangeType<S> => {
   const definition: RangeDefinition = {
     subtype,
-    ...(options.subtypeDiff !== undefined ? { subtypeDiff: options.subtypeDiff } : {}),
-    ...(options.canonical !== undefined ? { canonical: options.canonical } : {}),
-    ...(options.subtypeOpclass !== undefined ? { subtypeOpclass: options.subtypeOpclass } : {}),
-    ...(options.collation !== undefined ? { collation: options.collation } : {}),
-    ...(options.multirangeTypeName !== undefined
-      ? { multirangeTypeName: options.multirangeTypeName }
-      : {}),
+    ...definedKeys({
+      subtypeDiff: options.subtypeDiff,
+      canonical: options.canonical,
+      subtypeOpclass: options.subtypeOpclass,
+      collation: options.collation,
+      multirangeTypeName: options.multirangeTypeName,
+    }),
   };
   return SchemaObject.make(
     defined<SchemaObject.Definition>({

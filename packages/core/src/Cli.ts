@@ -251,10 +251,10 @@ const live = <A, E>(
 
 const verify = Command.make("verify", {}, () =>
   eachTarget((t) =>
-    live(t, "verify", (dialect) =>
-      dialect.verify
+    live(t, "verify", ({ verify: verifyLive }) =>
+      verifyLive
         ? Effect.gen(function* () {
-            const result = yield* dialect.verify!(t.snapshot);
+            const result = yield* verifyLive(t.snapshot);
             yield* list("Not compared:", result.unchecked);
             if (Arr.isReadonlyArrayNonEmpty(result.differences)) {
               return yield* fail(

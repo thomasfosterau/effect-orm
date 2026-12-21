@@ -30,18 +30,13 @@
  * cluster first.
  */
 import * as Equal from "effect/Equal";
+import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
-import {
-  Dialect,
-  Migration,
-  type Requirement,
-  SchemaObject,
-  Table,
-} from "@thomasfosterau/effect-orm";
+import { Dialect, Migration, Requirement, SchemaObject, Table } from "@thomasfosterau/effect-orm";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import {
   type Aggregate,
@@ -108,35 +103,39 @@ export const hypertable = <T extends Table.AnyTable>(
   options: HypertableOptions<Table.Scope<T>> = {},
 ): Hypertable => {
   const m = Table.meta(table);
-  return SchemaObject.make(
-    {
-      kind: "hypertable",
-      name: m.sqlName,
-      ...(m.namespace !== undefined ? { namespace: m.namespace } : {}),
-      snapshot: (ctx) => ({
-        dependsOn: [ctx.keyOf(table), ctx.keyOf(extension)],
-        definition: {
-          table: m.sqlName,
-          ...(m.namespace !== undefined ? { namespace: m.namespace } : {}),
-          timeColumn: columnName(time, "the time column"),
-          ...(options.chunkInterval !== undefined ? { chunkInterval: options.chunkInterval } : {}),
-          ...(options.hash !== undefined
-            ? {
-                hash: {
-                  column: columnName(options.hash.column, "the hash column"),
-                  partitions: options.hash.partitions,
-                },
-              }
-            : {}),
-          ...(options.createDefaultIndexes === false
-            ? { createDefaultIndexes: false as const }
-            : {}),
-          ...(options.migrateData ? { migrateData: true as const } : {}),
-        } satisfies HypertableDefinition,
-      }),
-    },
-    { table },
-  ) as unknown as Hypertable;
+  return Requirement.needing<"timescaledb">()(
+    SchemaObject.make(
+      {
+        kind: "hypertable",
+        name: m.sqlName,
+        ...definedKeys({ namespace: m.namespace }),
+        snapshot: (ctx) => ({
+          dependsOn: [ctx.keyOf(table), ctx.keyOf(extension)],
+          definition: {
+            table: m.sqlName,
+            ...definedKeys({ namespace: m.namespace }),
+            timeColumn: columnName(time, "the time column"),
+            ...definedKeys({ chunkInterval: options.chunkInterval }),
+            ...definedKeys({
+              hash:
+                options.hash !== undefined
+                  ? {
+                      column: columnName(options.hash.column, "the hash column"),
+                      partitions: options.hash.partitions,
+                    }
+                  : undefined,
+            }),
+            ...definedKeys({
+              createDefaultIndexes:
+                options.createDefaultIndexes === false ? (false as const) : undefined,
+            }),
+            ...definedKeys({ migrateData: options.migrateData ? (true as const) : undefined }),
+          } satisfies HypertableDefinition,
+        }),
+      },
+      { table },
+    ),
+  );
 };
 
 const relation = (d: HypertableDefinition) => lit(Dialect.quoteQualified(pg, d.namespace, d.table));

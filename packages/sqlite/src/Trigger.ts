@@ -27,6 +27,7 @@
  * definition changes, and recreates it when the table is rebuilt.
  */
 import { Dialect, Expr, Query, SchemaObject, Table } from "@thomasfosterau/effect-orm";
+import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 
@@ -158,7 +159,7 @@ export function make(
         table: m.sqlName,
         timing: options.timing,
         event,
-        ...(whenSql ? { when: whenSql } : {}),
+        ...definedKeys({ when: whenSql ? whenSql : undefined }),
         body: rendered,
       };
       sources.delete(Table.qualifiedName(options.table));

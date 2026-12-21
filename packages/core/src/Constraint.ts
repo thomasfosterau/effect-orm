@@ -23,6 +23,7 @@
  * `<table>_<columns>_fkey`), which the migrator uses to alter them.
  */
 import type { AnyCodec, ColumnRef, ReferentialAction } from "./Column.ts";
+import { definedKeys } from "./internal/defined.ts";
 import { Compiler, type Dialect, type PostgresOnly, type SqliteOnly } from "./Dialect.ts";
 import type { AnyExpr, Expr } from "./Expr.ts";
 import * as Arr from "effect/Array";
@@ -352,9 +353,11 @@ export type ConstraintSnapshot = OptionsSnapshot &
   );
 
 const optionsSnapshot = (c: Options): OptionsSnapshot => ({
-  ...(c.deferral !== undefined ? { deferrable: c.deferral } : {}),
-  ...(c.unvalidated ? { notValid: true as const } : {}),
-  ...(c.conflict !== undefined ? { onConflict: c.conflict } : {}),
+  ...definedKeys({
+    deferrable: c.deferral,
+    notValid: c.unvalidated ? (true as const) : undefined,
+    onConflict: c.conflict,
+  }),
 });
 
 /** The name Postgres would give the constraint, used when none is declared. */
@@ -417,7 +420,7 @@ const snapshotFields = (
             : `(${sqlExpr(dialect, e)})`,
           operator,
         })),
-        ...(k.where !== undefined ? { where: sqlExpr(dialect, k.where) } : {}),
+        ...definedKeys({ where: k.where !== undefined ? sqlExpr(dialect, k.where) : undefined }),
       };
     },
     PrimaryKey: (k): ConstraintSnapshot => {
@@ -434,7 +437,9 @@ const snapshotFields = (
         type: "unique",
         name: k.name ?? defaultName(sqlName, "unique", columns),
         columns,
-        ...(k.nulls === "not distinct" ? { nullsNotDistinct: true as const } : {}),
+        ...definedKeys({
+          nullsNotDistinct: k.nulls === "not distinct" ? (true as const) : undefined,
+        }),
       };
     },
     Check: (k): ConstraintSnapshot => {
@@ -461,11 +466,13 @@ const snapshotFields = (
         columns,
         references: {
           table: target,
-          ...(namespace !== undefined ? { namespace } : {}),
+          ...definedKeys({ namespace }),
           columns: columnNames(target, label, foreign),
         },
-        ...(k.onDelete ? { onDelete: k.onDelete } : {}),
-        ...(k.onUpdate ? { onUpdate: k.onUpdate } : {}),
+        ...definedKeys({
+          onDelete: k.onDelete ? k.onDelete : undefined,
+          onUpdate: k.onUpdate ? k.onUpdate : undefined,
+        }),
       };
     },
   });

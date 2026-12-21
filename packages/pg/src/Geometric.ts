@@ -4,6 +4,7 @@
  *
  *     Column.point() // { x: 1, y: 2 }
  */
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
@@ -47,11 +48,8 @@ export interface Circle {
 const numbers = (text: string): Array<number> =>
   (text.match(/[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?Infinity|NaN/g) ?? []).map(Number);
 
-const points = (ns: ReadonlyArray<number>): Array<Point> => {
-  const out: Array<Point> = [];
-  for (let i = 0; i + 1 < ns.length; i += 2) out.push({ x: ns[i]!, y: ns[i + 1]! });
-  return out;
-};
+const points = (ns: ReadonlyArray<number>): Array<Point> =>
+  Arr.chunksOf(ns, 2).flatMap(([x, y]) => (y === undefined ? [] : [{ x, y }]));
 
 const pt = (p: Point) => `(${p.x},${p.y})`;
 
@@ -95,7 +93,7 @@ export const LineFromText = textCodec<Line>(
   Schema.Struct({ a: Float, b: Float, c: Float }),
   (t) => {
     const [a, b, c] = numbers(t);
-    return c === undefined ? undefined : { a: a!, b: b!, c };
+    return a === undefined || b === undefined || c === undefined ? undefined : { a, b, c };
   },
   (l) => `{${l.a},${l.b},${l.c}}`,
 );
@@ -106,7 +104,7 @@ export const LsegFromText = textCodec<Lseg>(
   Schema.Struct({ start: PointStruct, end: PointStruct }),
   (t) => {
     const [start, end] = points(numbers(t));
-    return end && { start: start!, end };
+    return start && end && { start, end };
   },
   (l) => `[${pt(l.start)},${pt(l.end)}]`,
 );
@@ -117,7 +115,7 @@ export const BoxFromText = textCodec<Box>(
   Schema.Struct({ high: PointStruct, low: PointStruct }),
   (t) => {
     const [high, low] = points(numbers(t));
-    return low && { high: high!, low };
+    return high && low && { high, low };
   },
   (b) => `${pt(b.high)},${pt(b.low)}`,
 );
@@ -147,7 +145,9 @@ export const CircleFromText = textCodec<Circle>(
   Schema.Struct({ center: PointStruct, radius: Float }),
   (t) => {
     const [x, y, radius] = numbers(t);
-    return radius === undefined ? undefined : { center: { x: x!, y: y! }, radius };
+    return x === undefined || y === undefined || radius === undefined
+      ? undefined
+      : { center: { x, y }, radius };
   },
   (c) => `<${pt(c.center)},${c.radius}>`,
 );

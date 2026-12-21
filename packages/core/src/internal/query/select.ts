@@ -1,4 +1,6 @@
 import * as Arr from "effect/Array";
+import { definedKeys } from "../defined.ts";
+import * as R from "effect/Record";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Effectable from "effect/Effectable";
@@ -429,14 +431,11 @@ export class SelectQuery<
     const sets = exprs.filter((e) => GroupingSetId in e);
     return this.with({
       groupBy: [...this.state.groupBy, ...exprs.map((e) => e.node)],
-      ...(sets.length
-        ? {
-            groupingNullable: [
-              ...(this.state.groupingNullable ?? []),
-              ...sets.flatMap((e) => [...tablesOf(e.node)]),
-            ],
-          }
-        : {}),
+      ...definedKeys({
+        groupingNullable: sets.length
+          ? [...(this.state.groupingNullable ?? []), ...sets.flatMap((e) => [...tablesOf(e.node)])]
+          : undefined,
+      }),
     });
   }
 
@@ -548,7 +547,7 @@ export class SelectQuery<
     return {
       node: subqueryNode(this.state, plan),
       // A whole table is several columns, whatever its key count.
-      columns: flat ? Object.values(plan.fieldSchemas) : [],
+      columns: flat ? R.values(plan.fieldSchemas) : [],
     } as any;
   }
 

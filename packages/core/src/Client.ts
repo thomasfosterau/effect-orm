@@ -38,9 +38,12 @@
  * `Client.Service` (see below).
  */
 import type * as DialectTypes from "./Dialect.ts";
+import { definedKeys } from "./internal/defined.ts";
 import * as Context from "effect/Context";
+import * as HashSet from "effect/HashSet";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Fn from "effect/Function";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -272,7 +275,7 @@ export type Client<Dbs extends Database.AnyDatabase> = Builders<Dbs> & {
  * Names a database cannot have, because the client already uses them. Its
  * per-database client would be shadowed: `db.select`, `db.sql`, ...
  */
-const reservedNames = new Set([
+const reservedNames = HashSet.fromIterable([
   "select",
   "selectDistinct",
   "insert",
@@ -410,7 +413,8 @@ const databaseClient = (database: Database.AnyDatabase, conn: Connection): Datab
   const names = new Set(
     (R.values(database.tables) as ReadonlyArray<Table.AnyTable>).map((t) => Table.qualifiedName(t)),
   );
-  return {
+  // SAFETY: the object implements every member of `DatabaseClient`; its builders are typed per table at the call site.
+  return Fn.cast<object, DatabaseClient<any>>({
     ...builders((table) => {
       const reads = Table.meta(table).reads;
       if (reads !== undefined) {
@@ -447,7 +451,7 @@ const databaseClient = (database: Database.AnyDatabase, conn: Connection): Datab
           (steps) => executeBatch(conn, steps),
         );
       }),
-  } as any as DatabaseClient<any>;
+  });
 };
 
 const hasOptions = (options: TransactionOptions | undefined): options is TransactionOptions =>
@@ -503,7 +507,7 @@ const routeTo =
             : `Subquery "${Table.meta(table).name}" reads tables declared in more than one database; use client.<database name>`,
         );
       }
-      return shared[0]!;
+      return Arr.getUnsafe(shared, 0);
     }
     const name = Table.qualifiedName(table);
     // A table-valued function (`json_each`, `generate_series`...) belongs
@@ -544,7 +548,7 @@ export const make = <const I extends ReadonlyArray<Input>>(
           return yield* Effect.die(
             new ClientConfigError({ message: `Database "${database.name}" is connected twice` }),
           );
-        if (reservedNames.has(database.name))
+        if (HashSet.has(reservedNames, database.name))
           return yield* Effect.die(
             new ClientConfigError({
               message: `Database "${database.name}" cannot be connected: its name is already a client property`,
@@ -570,7 +574,7 @@ export const make = <const I extends ReadonlyArray<Input>>(
       }),
       { concurrency: 1, discard: true },
     );
-    const connections = [...new Set([...owners.values()].flat())];
+    const connections = Arr.dedupe([...owners.values()].flat());
     const routed = builders(routeTo(owners, connections));
     const single = inputs.length === 1 ? R.values(clients)[0] : undefined;
     return { ...single, ...routed, ...clients, databases: clients } as any;
@@ -738,7 +742,7 @@ export const Service =
                 connect(database, {
                   primary: sqlOf(options.primary),
                   replicas: (options.replicas ?? []).map(sqlOf),
-                  ...(options.dialect ? { dialect: options.dialect } : {}),
+                  ...definedKeys({ dialect: options.dialect ? options.dialect : undefined }),
                 }),
               );
             },

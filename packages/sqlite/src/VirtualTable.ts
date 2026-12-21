@@ -23,6 +23,7 @@ import { Table, type Requirement, SchemaObject } from "@thomasfosterau/effect-or
 import type { AnyColumnBuilder } from "@thomasfosterau/effect-orm/Column";
 import type { AnyExtension } from "./Extension.ts";
 import * as P from "effect/Predicate";
+import * as Arr from "effect/Array";
 import * as R from "effect/Record";
 
 export const TypeId: unique symbol = Symbol.for("effect-orm/sqlite/VirtualTable");
@@ -90,6 +91,12 @@ export interface Options<B, Ext extends AnyExtension> {
 export const columnNames = (columns: Record<string, AnyColumnBuilder>): Record<string, string> =>
   R.fromEntries(R.toEntries(columns).map(([k, c]) => [k, c.config.name ?? k]));
 
+/** The SQL name of each column key, as a lookup. @internal */
+export const columnNameOf =
+  (columns: Record<string, AnyColumnBuilder>) =>
+  (key: string): string =>
+    columns[key]?.config.name ?? key;
+
 /** A virtual table of any module. */
 export const make = <
   const Name extends string,
@@ -99,13 +106,13 @@ export const make = <
   name: Name,
   options: Options<B, Ext>,
 ): VirtualTable<Name, Table.BindColumns<Name, B>, Ext["name"]> => {
-  const table = Table.make(name, options.columns) as unknown as Record<string | symbol, unknown>;
+  const table = Table.make(name, options.columns);
   const names = R.values(columnNames(options.columns));
   const definition = SchemaObject.make({
     kind: "virtual_table",
     name,
     snapshot: (ctx) => ({
-      dependsOn: [...new Set([options.extension, ...(options.dependsOn ?? [])].map(ctx.keyOf))],
+      dependsOn: Arr.dedupe([options.extension, ...(options.dependsOn ?? [])].map(ctx.keyOf)),
       definition: {
         module: options.module,
         args: P.isFunction(options.args) ? options.args(ctx) : options.args,

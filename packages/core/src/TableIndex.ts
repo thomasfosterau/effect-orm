@@ -22,6 +22,7 @@
  *     })
  */
 import { type CollationRef, collationSql } from "./Column.ts";
+import { definedKeys } from "./internal/defined.ts";
 import { Compiler } from "./Dialect.ts";
 import type { Expr, Predicate } from "./Expr.ts";
 import type * as Requirement from "./Requirement.ts";
@@ -73,7 +74,7 @@ const makeKey = <N extends string>(s: KeyState<N>): Key<N> => ({
       ...s,
       collation: {
         sql: collationSql(collation),
-        ...(P.isString(collation) ? {} : { ref: collation }),
+        ...definedKeys({ ref: P.isString(collation) ? undefined : collation }),
       },
     }),
 });
@@ -205,17 +206,23 @@ export const make = <
           ],
           definition: {
             table: m.sqlName,
-            ...(m.namespace !== undefined ? { namespace: m.namespace } : {}),
+            ...definedKeys({ namespace: m.namespace }),
             on: on.map(renderKey),
             unique: options?.unique ?? false,
-            ...(options?.where ? { where: c.node(options.where.node, false) } : {}),
-            ...(options?.using !== undefined ? { using: options.using } : {}),
-            ...(options?.with !== undefined ? { with: options.with } : {}),
-            ...(options?.include !== undefined && Arr.isReadonlyArrayNonEmpty(options.include)
-              ? { include: options.include.map((e) => c.node(e.node, false)) }
-              : {}),
-            ...(options?.nullsNotDistinct ? { nullsNotDistinct: true } : {}),
-            ...(options?.concurrently ? { concurrently: true } : {}),
+            ...definedKeys({
+              where: options?.where ? c.node(options.where.node, false) : undefined,
+            }),
+            ...definedKeys({ using: options?.using, with: options?.with }),
+            ...definedKeys({
+              include:
+                options?.include !== undefined && Arr.isReadonlyArrayNonEmpty(options.include)
+                  ? options.include.map((e) => c.node(e.node, false))
+                  : undefined,
+            }),
+            ...definedKeys({
+              nullsNotDistinct: options?.nullsNotDistinct ? (true as const) : undefined,
+            }),
+            ...definedKeys({ concurrently: options?.concurrently ? (true as const) : undefined }),
           } satisfies IndexDefinition,
         };
       },

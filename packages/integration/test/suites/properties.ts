@@ -15,7 +15,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { describe } from "vite-plus/test";
-import { Database, Json, Snapshot, Table, eq } from "@thomasfosterau/effect-orm";
+import { Client, Database, Json, Snapshot, Table, eq } from "@thomasfosterau/effect-orm";
 import { type Harness, rawQuery, setup, test } from "../harness.ts";
 
 const runs = 100;
@@ -34,7 +34,7 @@ const check = <A, E, R>(
 const pick = <A>(values: ReadonlyArray<A>): Arbitrary.Arbitrary<A> =>
   Arbitrary.schema(
     Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: values.length - 1 })),
-  ).pipe(Arbitrary.map((i) => values[i]!));
+  ).pipe(Arbitrary.map((i) => Arr.getUnsafe(values, i)));
 
 /** Characters that quoting, escaping and the drivers' encoders treat specially. */
 const tricky = [
@@ -130,9 +130,12 @@ export const properties = (h: Harness) => {
               : `SELECT CAST(${expr} AS ${sqliteCast}) AS v`,
           params,
         );
-      const [lit] = yield* read(d.literal(value), []);
-      const [bound] = yield* read(isPostgres ? "$1" : "?", [d.bind ? d.bind(value) : value]);
-      return canonical(lit!.v) === canonical(bound!.v);
+      const lit = Arr.getUnsafe(yield* read(d.literal(value), []), 0);
+      const bound = Arr.getUnsafe(
+        yield* read(isPostgres ? "$1" : "?", [d.bind ? d.bind(value) : value]),
+        0,
+      );
+      return canonical(lit.v) === canonical(bound.v);
     });
 
   describe("properties: literals read back as bound values", () => {
@@ -177,6 +180,18 @@ export const properties = (h: Harness) => {
   });
   const app = Database.make("properties", { docs });
 
+  /** Read the document at `outer.inner` of the row with `id`. */
+  const readPath = (db: Client.Client<typeof app>, id: number, outer: string, inner: string) =>
+    Effect.exit(
+      Effect.suspend(() =>
+        db
+          .select({ v: Json.get(docs.doc, outer, inner) })
+          .from(docs)
+          .where(eq(docs.id, id))
+          .one(),
+      ),
+    );
+
   // Postgres refuses a document whose key holds a lone surrogate, so keys are well formed.
   const key = text.pipe(Arbitrary.filter((s) => !/\p{Cs}/u.test(s)));
 
@@ -187,16 +202,11 @@ export const properties = (h: Harness) => {
         yield* check(Arbitrary.all([key, key, Arbitrary.schema(Schema.Int)]), ([outer, inner, n]) =>
           Effect.gen(function* () {
             const doc = { [outer]: { [inner]: n, [`${inner}x`]: n + 1 }, [`${outer}x`]: {} };
-            const [row] = yield* db.insert(docs).values({ doc }).returning({ id: docs.id });
-            const exit = yield* Effect.exit(
-              Effect.suspend(() =>
-                db
-                  .select({ v: Json.get(docs.doc, outer, inner) })
-                  .from(docs)
-                  .where(eq(docs.id, row!.id))
-                  .one(),
-              ),
+            const row = Arr.getUnsafe(
+              yield* db.insert(docs).values({ doc }).returning({ id: docs.id }),
+              0,
             );
+            const exit = yield* readPath(db, row.id, outer, inner);
             if (Exit.isSuccess(exit)) return Option.contains(exit.value.v, n);
             // SQLite's path syntax has no escape for a double quote.
             return !isPostgres && (outer.includes('"') || inner.includes('"'));
@@ -225,16 +235,8 @@ export const properties = (h: Harness) => {
                 Effect.suspend(() => db.insert(docs).values({ doc }).returning({ id: docs.id })),
               );
               if (Exit.isFailure(insertExit)) return true;
-              const row = insertExit.value[0]!;
-              const exit = yield* Effect.exit(
-                Effect.suspend(() =>
-                  db
-                    .select({ v: Json.get(docs.doc, outer, inner) })
-                    .from(docs)
-                    .where(eq(docs.id, row.id))
-                    .one(),
-                ),
-              );
+              const row = Arr.getUnsafe(insertExit.value, 0);
+              const exit = yield* readPath(db, row.id, outer, inner);
               if (Exit.isSuccess(exit)) return Option.contains(exit.value.v, n);
               // NUL in the key means the SQL text refuses it at compile time.
               return outer.includes("\u0000") || inner.includes("\u0000");
@@ -270,7 +272,7 @@ export const properties = (h: Harness) => {
           yield* Effect.ignore(
             Effect.flatMap(SqlClient.SqlClient, (sql) => sql.unsafe(`DROP TABLE ${quoted}`)),
           );
-          return tables.length === 1 && tables[0]!.name === name;
+          return tables.length === 1 && tables[0]?.name === name;
         }),
       ),
     );

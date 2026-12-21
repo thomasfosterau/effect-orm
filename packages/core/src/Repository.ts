@@ -173,7 +173,7 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
   const prefix = options.spanPrefix ?? `${m.sqlName}Repository`;
   // The builders are typed by the table they were given; here the table is
   // generic, so go through `any` once and type the methods instead.
-  const b = db as unknown as Client.Builders<any>;
+  const b = db as Client.Builders<any>;
   const t = table as any;
 
   const byId = (id: unknown): Predicate<any> => {

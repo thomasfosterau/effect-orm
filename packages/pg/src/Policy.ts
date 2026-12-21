@@ -28,12 +28,14 @@
  * drops and recreates it.
  */
 import { Dialect, SchemaObject, Table } from "@thomasfosterau/effect-orm";
+import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import { Migration } from "@thomasfosterau/effect-orm";
 import { Compiler } from "@thomasfosterau/effect-orm/Dialect";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
 import type { Role } from "./Role.ts";
 import { type OrNullable } from "@thomasfosterau/effect-orm/Expr";
 import * as P from "effect/Predicate";
+import * as HashSet from "effect/HashSet";
 import * as Arr from "effect/Array";
 
 /** The commands a policy applies to. */
@@ -85,12 +87,12 @@ export interface Policy<T extends Table.AnyTable = Table.AnyTable>
   readonly table: T;
 }
 
-const keywords = new Set(["public", "current_user", "current_role", "session_user"]);
+const keywords = HashSet.fromIterable(["public", "current_user", "current_role", "session_user"]);
 
 const roleSql = (g: Grantee): string =>
   !P.isString(g)
     ? Dialect.postgres.quote(g.name)
-    : keywords.has(g.toLowerCase())
+    : HashSet.has(keywords, g.toLowerCase())
       ? g.toUpperCase()
       : Dialect.postgres.quote(g);
 
@@ -133,12 +135,11 @@ export const make = <T extends Table.AnyTable>(
           definition: {
             policy: name,
             table: m.sqlName,
-            ...(m.namespace !== undefined ? { tableNamespace: m.namespace } : {}),
+            ...definedKeys({ tableNamespace: m.namespace }),
             as: options.as === "restrictive" ? "RESTRICTIVE" : "PERMISSIVE",
             for: command.toUpperCase() as PolicyDefinition["for"],
             to: (options.to ?? ["public"]).map(roleSql),
-            ...(using !== undefined ? { using } : {}),
-            ...(withCheck !== undefined ? { withCheck } : {}),
+            ...definedKeys({ using, withCheck }),
           } satisfies PolicyDefinition,
         };
       },

@@ -147,17 +147,14 @@ export const withDefaults = (
   table: Table.AnyTable,
   row: Record<string, unknown>,
 ): Effect.Effect<Record<string, unknown>> => {
-  const missing = Object.values(Table.meta(table).columns).filter(
+  const missing = R.values(Table.meta(table).columns).filter(
     (col) => row[col.key] === undefined && hasAppDefault(col),
   );
   if (Arr.isReadonlyArrayEmpty(missing)) return Effect.succeed(row);
   return Effect.map(
     Effect.forEach(
       missing,
-      (col) =>
-        col.config.defaultEffect !== undefined
-          ? col.config.defaultEffect
-          : Effect.sync(col.config.defaultFn!),
+      (col) => col.config.defaultEffect ?? Effect.sync(() => col.config.defaultFn?.()),
       { concurrency: 1 },
     ),
     (values) => ({
@@ -200,22 +197,22 @@ export const resolveInsert = (s: InsertState): Effect.Effect<InsertState> =>
 export const insertSelection = (s: SelectState): Record<string, AnyExpr> => {
   const selection: Selection =
     s.selection ?? (Arr.isReadonlyArrayEmpty(s.joins) ? Table.meta(s.from).columns : {});
-  if (Arr.isReadonlyArrayEmpty(Object.keys(selection)) || !isFlatSelection(selection))
+  if (Arr.isReadonlyArrayEmpty(R.keys(selection)) || !isFlatSelection(selection))
     throw new Error("insert(...).select(query) needs a flat selection: select({ a: t.a, ... })");
-  return Object.fromEntries(
-    Object.entries(selection).map(([k, e]) => [k, { ...(e as AnyExpr), selectNode: undefined }]),
+  return R.fromEntries(
+    R.toEntries(selection).map(([k, e]) => [k, { ...(e as AnyExpr), selectNode: undefined }]),
   );
 };
 
 export const renderInsertSelect = (c: Compiler, s: InsertState, select: SelectState): string => {
   const m = Table.meta(s.table);
   const selection = insertSelection(select);
-  const columns = Object.keys(selection).map((key) => {
+  const columns = R.keys(selection).map((key) => {
     const col = m.columns[key];
     if (!col) throw new Error(`${key} is not a column of ${m.sqlName}`);
     return col;
   });
-  for (const col of Object.values(m.columns))
+  for (const col of R.values(m.columns))
     if (hasAppDefault(col) && !(col.key in selection))
       throw new Error(
         `insert(${m.sqlName}).select(...) can't run ${col.key}'s ${col.config.defaultEffect ? "defaultEffect" : "defaultFn"} in the database: select a value for it`,
@@ -246,7 +243,7 @@ export const renderSet = (
 ) => {
   const cols = Table.meta(table).columns;
   const parts: Array<string> = [];
-  for (const [key, value] of Object.entries(values)) {
+  for (const [key, value] of R.toEntries(values)) {
     const col = cols[key];
     if (!col || value === undefined) continue;
     const rhs = isExpr(value) ? value.node : bindTo(col, value);
@@ -290,9 +287,7 @@ export const insertValues = (c: Compiler, s: InsertState): string => {
   // Apply application-side defaults first (when the statement runs, the
   // rows already hold them), then pick every column some row provides.
   const rows = s.rows.map((row) => withSyncDefaults(s.table, row));
-  const columns = Object.values(m.columns).filter((col) =>
-    rows.some((r) => r[col.key] !== undefined),
-  );
+  const columns = R.values(m.columns).filter((col) => rows.some((r) => r[col.key] !== undefined));
   // A row that omits a column another row provides gets that column's default.
   // SQLite has no `DEFAULT` keyword inside VALUES, so defaults are inlined there
   // (an omitted INTEGER PRIMARY KEY given NULL is still assigned a rowid).
@@ -331,7 +326,7 @@ export const insertSources = (s: InsertState) =>
 export const insertKeys = (s: InsertState): Keys => {
   // Rows from a query: which keys they have is unknown, so the whole table
   // changes, and so do the tables its data-modifying CTEs write.
-  if (s.select) return [...new Set([Table.qualifiedName(s.table), ...cteWrites(s.select)])];
+  if (s.select) return Arr.dedupe([Table.qualifiedName(s.table), ...cteWrites(s.select)]);
   const pk = Table.primaryKey(s.table);
   const ids = pk ? s.rows.map((r) => r[pk.key]) : [];
   return writeKeys(

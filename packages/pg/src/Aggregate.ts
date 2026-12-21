@@ -85,16 +85,15 @@ export const make = <
   name: string,
   options: Options<A, S, R>,
 ): Aggregate<A, R extends AnyBuilder ? TypeOf<R> : TypeOf<S>> => {
-  const keys = R.keys(options.args);
   const result = options.returns ?? options.state;
   const call = (given: Readonly<Record<string, unknown>>) => {
     const parts: Array<string | Expr.Node> = [];
     if (options.namespace !== undefined) parts.push(Expr.identifier(options.namespace), ".");
     parts.push(Expr.identifier(name), "(");
-    keys.forEach((k, i) => {
+    R.toEntries(options.args).forEach(([k, arg], i) => {
       if (i) parts.push(", ");
       const v = given[k];
-      parts.push(Expr.isExpr(v) ? v.node : Expr.param(v, codecOf(options.args[k]!)));
+      parts.push(Expr.isExpr(v) ? v.node : Expr.param(v, codecOf(arg)));
     });
     parts.push(")");
     return Expr.aggregate(Expr.raw(...parts), Expr.nullable(result.schema));
@@ -122,15 +121,22 @@ export const make = <
             .map(ctx.keyOf),
         ],
         definition: {
-          args: keys.map((k) => options.args[k]!.config.sqlType).join(", "),
+          args: R.values(options.args)
+            .map((arg) => arg.config.sqlType)
+            .join(", "),
           stype: options.state.config.sqlType,
           sfunc: fnName(options.step),
-          ...(options.final ? { finalfunc: fnName(options.final) } : {}),
-          ...(options.initial !== undefined ? { initcond: options.initial } : {}),
-          ...(options.combine ? { combinefunc: fnName(options.combine) } : {}),
-          ...(options.parallel && options.parallel !== "unsafe"
-            ? { parallel: options.parallel.toUpperCase() as "SAFE" | "RESTRICTED" }
-            : {}),
+          ...definedKeys({
+            finalfunc: options.final ? fnName(options.final) : undefined,
+            initcond: options.initial,
+            combinefunc: options.combine ? fnName(options.combine) : undefined,
+          }),
+          ...definedKeys({
+            parallel:
+              options.parallel && options.parallel !== "unsafe"
+                ? (options.parallel.toUpperCase() as "SAFE" | "RESTRICTED")
+                : undefined,
+          }),
         } satisfies AggregateDefinition,
       }),
     } satisfies SchemaObject.Definition,

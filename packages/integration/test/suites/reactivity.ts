@@ -4,6 +4,7 @@
  * the commit and drop it on rollback, and `.reactive()` selects re-run on
  * invalidation.
  */
+import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -71,7 +72,7 @@ export const reactivity = (h: Harness) => {
           .from(s.users)
           .reactive()
           .pipe(
-            Stream.map((rows) => rows[0]!.n),
+            Stream.map((rows) => Arr.getUnsafe(rows, 0).n),
             Stream.tap((n) => Queue.offer(seen, n)),
             Stream.take(3),
             Stream.runCollect,

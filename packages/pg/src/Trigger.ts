@@ -21,7 +21,7 @@
  */
 import { Dialect, type Expr, SchemaObject, Table } from "@thomasfosterau/effect-orm";
 import * as Function from "./Function.ts";
-import { defined } from "@thomasfosterau/effect-orm/internal/defined";
+import { defined, definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as P from "effect/Predicate";
 
 type Event = Function.TriggerEvent;
@@ -102,13 +102,13 @@ const makeTrigger = (
         ],
         definition: {
           table: m.sqlName,
-          ...(m.namespace !== undefined ? { tableNamespace: m.namespace } : {}),
+          ...definedKeys({ tableNamespace: m.namespace }),
           timing: options.timing,
           events: options.events,
           forEach: options.forEach ?? "ROW",
-          ...(when ? { when } : {}),
+          ...definedKeys({ when: when ? when : undefined }),
           function: fn.name,
-          ...(fn.namespace !== undefined ? { functionNamespace: fn.namespace } : {}),
+          ...definedKeys({ functionNamespace: fn.namespace }),
         } satisfies TriggerDefinition,
       };
     },

@@ -23,6 +23,7 @@
  * fact table only when it holds a value, so `Option.none()` there writes no row.
  */
 import type * as Client from "@thomasfosterau/effect-orm/Client";
+import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import type { WriteError } from "@thomasfosterau/effect-orm/Connection";
 import * as DatabaseError from "@thomasfosterau/effect-orm/DatabaseError";
 import { and, asc, desc, eq, max, scalar, type NonNull } from "@thomasfosterau/effect-orm/Expr";
@@ -30,6 +31,7 @@ import * as Table from "@thomasfosterau/effect-orm/Table";
 import type * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fn from "effect/Function";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
@@ -415,7 +417,7 @@ export const make = <S, T extends AnyTables, I>(config: {
   const { tree, tables } = config;
   // Untyped here: the chain is assembled from the runtime tree, and named by
   // `VersionChain` on the way out.
-  const client = config.client as unknown as Effect.Effect<any, never, I>;
+  const client = config.client as Effect.Effect<any, never, I>;
   const identity = tables.root.identity;
   const rootVersion = tables.root.version;
   const root = {
@@ -666,15 +668,15 @@ export const make = <S, T extends AnyTables, I>(config: {
         );
       }
       const write = Effect.fn("VersionChain.create.write")(function* () {
-        const [inserted] = (yield* db
+        const inserted = (yield* db
           .insert(identity)
           .values({
             ...input.identity,
-            ...(input.id === undefined ? {} : { id: input.id }),
+            ...definedKeys({ id: input.id === undefined ? undefined : input.id }),
             type: leaf,
           })
           .returning({ id: identityId })) as ReadonlyArray<{ readonly id: string }>;
-        const id = inserted!.id;
+        const { id } = Arr.getUnsafe(inserted, 0);
         const stable = present(input.stable ?? {});
         const writeStable = Effect.fnUntraced(function* (level: (typeof levels)[number]) {
           yield* db.insert(level.stable).values({
@@ -806,16 +808,16 @@ export const make = <S, T extends AnyTables, I>(config: {
         return yield* new VersionNotFound({ type: leaf, id, version: input.version.value });
       }
       const db = yield* client;
-      const [row] = (yield* db
+      const rows = (yield* db
         .insert(log)
         .values({
           id,
           version: input.version,
           actor: Option.fromUndefinedOr(input.actor),
-          ...(input.at === undefined ? {} : { at: input.at }),
+          ...definedKeys({ at: input.at === undefined ? undefined : input.at }),
         })
         .returning({ seq: columnOf(log, "seq") })) as ReadonlyArray<{ readonly seq: bigint }>;
-      return { id, seq: row!.seq };
+      return { id, seq: Arr.getUnsafe(rows, 0).seq };
     });
 
     return {
@@ -832,9 +834,10 @@ export const make = <S, T extends AnyTables, I>(config: {
     };
   };
 
-  return R.fromEntries(
-    tree.leaves.map((leaf) => [leaf, leafChain(leaf)]),
-  ) as unknown as VersionChain<S, T, I>;
+  // SAFETY: one chain per leaf of `tree`, keyed by the leaf, which is the shape `VersionChain` maps.
+  return Fn.cast<object, VersionChain<S, T, I>>(
+    R.fromEntries(tree.leaves.map((leaf) => [leaf, leafChain(leaf)])),
+  );
 };
 
 export type { VersionAction };

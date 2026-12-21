@@ -343,7 +343,7 @@ export const add = <
   return withSteps<Name, O2, E | E2, R | R2>(previous.name, objects, after.tables, [
     ...previous.steps,
     // SAFETY: a step is only called with clients for its `before` and `after`.
-    { before, after, run: step as unknown as Step["run"] },
+    { before, after, run: step as Step["run"] },
   ]);
 };
 

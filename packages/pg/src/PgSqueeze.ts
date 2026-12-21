@@ -19,6 +19,7 @@
  * cluster first. Only PlanetScale's default role may start a squeeze.
  */
 import * as DateTime from "effect/DateTime";
+import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
@@ -114,7 +115,7 @@ export const schedule = (
     {
       kind: "squeezeTable",
       name: m.sqlName,
-      ...(m.namespace !== undefined ? { namespace: m.namespace } : {}),
+      ...definedKeys({ namespace: m.namespace }),
       snapshot: (ctx) => ({
         dependsOn: [
           ctx.keyOf(table),
@@ -122,24 +123,25 @@ export const schedule = (
           ...(index !== undefined && !P.isString(index) ? [ctx.keyOf(index)] : []),
         ],
         definition: {
-          ...(m.namespace !== undefined ? { tabschema: m.namespace } : {}),
+          ...definedKeys({ tabschema: m.namespace }),
           tabname: m.sqlName,
           schedule: when,
-          ...(options.freeSpaceExtra !== undefined
-            ? { freeSpaceExtra: options.freeSpaceExtra }
-            : {}),
-          ...(options.minSize !== undefined ? { minSize: options.minSize } : {}),
-          ...(options.vacuumMaxAge !== undefined ? { vacuumMaxAge: options.vacuumMaxAge } : {}),
-          ...(options.maxRetry !== undefined ? { maxRetry: options.maxRetry } : {}),
-          ...(options.skipAnalyze ? { skipAnalyze: true as const } : {}),
-          ...(index !== undefined
-            ? { clusteringIndex: P.isString(index) ? index : index.name }
-            : {}),
+          ...definedKeys({
+            freeSpaceExtra: options.freeSpaceExtra,
+            minSize: options.minSize,
+            vacuumMaxAge: options.vacuumMaxAge,
+            maxRetry: options.maxRetry,
+            skipAnalyze: options.skipAnalyze ? (true as const) : undefined,
+          }),
+          ...definedKeys({
+            clusteringIndex:
+              index !== undefined ? (P.isString(index) ? index : index.name) : undefined,
+          }),
         } satisfies ScheduledDefinition,
       }),
     },
     { table },
-  ) as unknown as Scheduled;
+  ) as Scheduled;
 };
 
 const schemaSql = (d: ScheduledDefinition) =>

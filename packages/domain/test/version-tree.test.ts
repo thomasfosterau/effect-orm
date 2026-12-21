@@ -1,6 +1,7 @@
 import { plain } from "./plain.ts";
 import { PgliteClient } from "@effect/sql-pglite";
 import type { SqlClient } from "effect/sql";
+import * as R from "effect/Record";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -37,7 +38,7 @@ const views = VersionTree.views(tree, tables, {
   branches: {
     work: {
       project: (_leaf, columns) => ({
-        search: sql`to_tsvector('simple', coalesce(${columns["title"]!}, ''))`.as(Schema.String),
+        search: sql`to_tsvector('simple', coalesce(${columns["title"]}, ''))`.as(Schema.String),
       }),
     },
   },
@@ -58,7 +59,7 @@ describe("VersionTree", () => {
     expect(Table.getName(tables.levels.book.version)).toBe("book_version");
     expect(Table.getName(tables.keyed.book)).toBe("book_locale");
     expect(Table.getName(tables.pointers.live)).toBe("live_pointer");
-    expect(Object.keys(Table.getColumns(views.leaves.book))).toEqual([
+    expect(R.keys(Table.getColumns(views.leaves.book))).toEqual([
       "id",
       "version",
       "action",
@@ -68,7 +69,7 @@ describe("VersionTree", () => {
       "timestamp",
       "createdAt",
     ]);
-    expect(Object.keys(Table.getColumns(views.branches.work))).toEqual([
+    expect(R.keys(Table.getColumns(views.branches.work))).toEqual([
       "id",
       "version",
       "action",

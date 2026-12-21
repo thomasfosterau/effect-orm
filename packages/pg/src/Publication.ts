@@ -19,6 +19,7 @@
  * ... SET`).
  */
 import * as Equal from "effect/Equal";
+import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import { Dialect, SchemaObject, Table } from "@thomasfosterau/effect-orm";
 import { Migration } from "@thomasfosterau/effect-orm";
 import { Compiler } from "@thomasfosterau/effect-orm/Dialect";
@@ -94,8 +95,10 @@ export const make = (name: string, options: Options): Publication =>
           dependsOn: tables === "all" ? [] : tables.map((t) => ctx.keyOf(t.table)),
           definition: {
             tables: tables === "all" ? "ALL TABLES" : tables.map((t) => t.sql(c)),
-            ...(options.publish !== undefined ? { publish: [...options.publish] } : {}),
-            ...(options.viaRoot ? { viaRoot: true } : {}),
+            ...definedKeys({
+              publish: options.publish !== undefined ? [...options.publish] : undefined,
+            }),
+            ...definedKeys({ viaRoot: options.viaRoot ? (true as const) : undefined }),
           } satisfies PublicationDefinition,
         };
       },

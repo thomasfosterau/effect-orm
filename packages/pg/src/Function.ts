@@ -33,6 +33,7 @@
  * signature drops and recreates the function and everything that uses it.
  */
 import * as Option from "effect/Option";
+import * as Arr from "effect/Array";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -266,14 +267,21 @@ const renderArgs = (dialect: Dialect.Dialect, args: Args, defaults = true): stri
 const optionsDefinition = (
   d: Omit<Declaration<Args, AnyBuilder | undefined>, "args" | "returns">,
 ): Partial<FunctionDefinition> => ({
-  ...(d.strict ? { strict: true as const } : {}),
-  ...(d.security === "definer" ? { security: "DEFINER" as const } : {}),
-  ...(d.parallel && d.parallel !== "unsafe"
-    ? { parallel: d.parallel.toUpperCase() as "SAFE" | "RESTRICTED" }
-    : {}),
-  ...(d.leakproof ? { leakproof: true as const } : {}),
-  ...(d.cost !== undefined ? { cost: d.cost } : {}),
-  ...(d.set && R.keys(d.set).length ? { set: d.set } : {}),
+  ...definedKeys({
+    strict: d.strict ? (true as const) : undefined,
+    security: d.security === "definer" ? ("DEFINER" as const) : undefined,
+  }),
+  ...definedKeys({
+    parallel:
+      d.parallel && d.parallel !== "unsafe"
+        ? (d.parallel.toUpperCase() as "SAFE" | "RESTRICTED")
+        : undefined,
+  }),
+  ...definedKeys({
+    leakproof: d.leakproof ? (true as const) : undefined,
+    cost: d.cost,
+    set: d.set && R.keys(d.set).length ? d.set : undefined,
+  }),
 });
 
 /** Build a schema object for a function whose body has been built. */
@@ -299,10 +307,10 @@ const declare = (
       const args = renderArgs(ctx.dialect, d.args ?? {});
       const signature = renderArgs(ctx.dialect, d.args ?? {}, false);
       return {
-        dependsOn: [...new Set(keys)],
+        dependsOn: Arr.dedupe(keys),
         definition: {
           args,
-          ...(signature !== args ? { signature } : {}),
+          ...definedKeys({ signature: signature !== args ? signature : undefined }),
           returns: returnsSql,
           language: body.language,
           body: body.render(ctx.dialect).trim(),
@@ -497,7 +505,7 @@ export const table = <const A extends Args = {}, const R extends TableReturns = 
         definition: {
           ...(s.definition as FunctionDefinition),
           returns: returnsSql(ctx.dialect),
-          ...(rows !== undefined ? { rows } : {}),
+          ...definedKeys({ rows }),
         },
       };
     },
@@ -711,9 +719,10 @@ export const triggerContext = (
     TG_TABLE_NAME: special("TG_TABLE_NAME"),
     TG_TABLE_SCHEMA: special("TG_TABLE_SCHEMA"),
     TG_NAME: special("TG_NAME"),
-    ...(forEach === "ROW"
-      ? { NEW: rowRef(target, "new", true), OLD: rowRef(target, "old", false) }
-      : {}),
+    ...definedKeys({
+      NEW: forEach === "ROW" ? rowRef(target, "new", true) : undefined,
+      OLD: forEach === "ROW" ? rowRef(target, "old", false) : undefined,
+    }),
   }) as any;
 
 /** The context for one of its events, as when `TG_OP` is that event. */

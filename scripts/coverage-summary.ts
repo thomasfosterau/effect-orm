@@ -64,7 +64,7 @@ console.log(
       packages.entries(),
       Order.mapInput(Order.String, ([name]: readonly [string, unknown]) => name),
     ).map(([name, metrics]) => row(name, metrics)),
-    row("**All**", summary.total!),
+    ...(summary["total"] ? [row("**All**", summary["total"])] : []),
     "",
     "The full HTML report is in this run's `coverage` artifact.",
   ].join("\n"),

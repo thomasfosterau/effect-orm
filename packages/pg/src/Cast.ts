@@ -13,6 +13,7 @@
  * casts the binary representation as it is. A changed cast is recreated.
  */
 import { Dialect, SchemaObject } from "@thomasfosterau/effect-orm";
+import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import { Migration } from "@thomasfosterau/effect-orm";
 import type { AnyBuilder, PgFunction } from "./Function.ts";
 
@@ -54,9 +55,11 @@ export const make = (source: AnyBuilder, target: AnyBuilder, options: Options = 
           : options.inout
             ? "WITH INOUT"
             : "WITHOUT FUNCTION",
-        ...(options.context
-          ? { context: options.context.toUpperCase() as "IMPLICIT" | "ASSIGNMENT" }
-          : {}),
+        ...definedKeys({
+          context: options.context
+            ? (options.context.toUpperCase() as "IMPLICIT" | "ASSIGNMENT")
+            : undefined,
+        }),
       } satisfies CastDefinition,
     }),
   });
