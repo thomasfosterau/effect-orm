@@ -102,22 +102,17 @@ export default defineConfig({
       "effect/no-chained-type-assertions": "warn",
       "effect/no-conditional-empty-object-spread": "warn",
       "effect/no-known-value-widening": "warn",
-      "effect/no-length-comparison": "warn",
       "effect/no-runtime-typeof": "warn",
       "effect/no-shape-in-symbol-names": "warn",
       "effect/no-unknown-parameters": "warn",
       "effect/no-unknown-returns": "warn",
       "effect/no-unsafe-dictionary-type": "warn",
-      "effect/prefer-array-match": "warn",
       "effect/prefer-effect-is": "warn",
       "effect/prefer-match-over-switch": "warn",
       "effect/prefer-option-over-null": "warn",
-      "effect/require-effect-concurrency": "warn",
       "effect/require-safety-comment-for-type-assertion": "warn",
-      "effect/require-schema-type-alias": "warn",
       "effect/yield-in-for-loop": "warn",
       "effecttsgo/any-unknown-in-error-context": "warn",
-      "effecttsgo/schema-number": "warn",
       // `@effect/vitest`'s test functions are test blocks too.
       "vitest/no-standalone-expect": [
         "error",
@@ -240,6 +235,12 @@ export default defineConfig({
       {
         files: ["packages/core/src/internal/query/values.ts"],
         rules: { "effect/no-unknown-type-aliases": "off" },
+      },
+      // The float round-trip property draws from every number, NaN and the
+      // infinities included, on purpose.
+      {
+        files: ["packages/integration/test/suites/properties.ts"],
+        rules: { "effecttsgo/schema-number": "off" },
       },
       // A Geopoly table's polygon is its `_shape` column, which SQLite names.
       {

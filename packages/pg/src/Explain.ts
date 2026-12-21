@@ -101,7 +101,7 @@ export interface Plan {
 
 const Fields = Schema.Record(Schema.String, Schema.Unknown);
 const optionalString = Schema.optionalKey(Schema.String);
-const optionalNumber = Schema.optionalKey(Schema.Number);
+const optionalNumber = Schema.optionalKey(Schema.Finite);
 
 /** A plan node as `EXPLAIN (FORMAT JSON)` reports it: the fields read here, and any others. */
 interface RawNode {

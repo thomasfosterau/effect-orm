@@ -156,6 +156,8 @@ export const IntervalFromText: Schema.Codec<Interval, string> = Schema.String.pi
     }),
   ),
 );
+/** The type `IntervalFromText` decodes to. */
+export type IntervalFromText = typeof IntervalFromText.Type;
 
 /** `interval` as a `Duration`: an interval with months fails to decode. @internal */
 export const DurationFromText: Schema.Codec<Duration.Duration, string> = IntervalFromText.pipe(

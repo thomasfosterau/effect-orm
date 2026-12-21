@@ -46,6 +46,7 @@
  * its path (the `(id, type)` keys cascade); `VersionChain` has no `refine`
  * operation yet. Not yet here: a level with several parents.
  */
+import * as Arr from "effect/Array";
 import type { AnyColumnBuilder } from "@thomasfosterau/effect-orm/Column";
 import * as Constraint from "@thomasfosterau/effect-orm/Constraint";
 import * as Database from "@thomasfosterau/effect-orm/Database";
@@ -883,7 +884,7 @@ export const views = <
   const factTables = (levels: ReadonlyArray<string>) =>
     levels.flatMap((name) => Object.values(factsOf(name)));
   const withStable = (levels: ReadonlyArray<string>) =>
-    levels.filter((name) => Object.keys(stableExtras(name)).length > 0);
+    levels.filter((name) => Arr.isReadonlyArrayNonEmpty(Object.keys(stableExtras(name))));
 
   /** Merge a view's selection parts in order, failing on a key two parts share. */
   const merge = (

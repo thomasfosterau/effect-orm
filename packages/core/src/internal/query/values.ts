@@ -1,4 +1,5 @@
 import * as Option from "effect/Option";
+import * as Arr from "effect/Array";
 import * as Schema from "effect/Schema";
 import type * as DialectTypes from "../../Dialect.ts";
 import {
@@ -67,12 +68,12 @@ export const values = <const A extends string, const C extends Record<string, Va
   rows: ReadonlyArray<ValuesRow<C>>,
 ): Derived<A, ValuesRow<C>, never, DialectTypes.DialectsOf<C[keyof C]["schema"]>> => {
   const keys = Object.keys(columns);
-  if (keys.length === 0) throw new Error(`Query.values("${alias}") needs a column`);
+  if (Arr.isReadonlyArrayEmpty(keys)) throw new Error(`Query.values("${alias}") needs a column`);
   const codec = (k: string): AnyCodec => {
     const col = columns[k]!;
     return col.config.notNull ? col.schema : nullableCodec(col.schema);
   };
-  if (rows.length === 0) throw new Error(`Query.values("${alias}") needs a row`);
+  if (Arr.isReadonlyArrayEmpty(rows)) throw new Error(`Query.values("${alias}") needs a row`);
   const list = (cast: boolean): Node => {
     const parts: Array<Node | string> = ["VALUES "];
     rows.forEach((row, r) => {
@@ -214,7 +215,7 @@ export const recursive = <
   };
   const fields = { ...start.plan.fieldSchemas };
   const columns = (keys: ReadonlyArray<string>) => {
-    if (keys.length === 0)
+    if (Arr.isReadonlyArrayEmpty(keys))
       throw new Error(`Query.recursive("${name}"): SEARCH and CYCLE need columns`);
     return keys.flatMap((k, i) => {
       if (!(k in start.plan.fieldSchemas))

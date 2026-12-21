@@ -390,8 +390,6 @@ type Targets<S extends Spec, Dbs extends Database.AnyDatabase> = [Dbs] extends [
       : M
     : unknown;
 
-const unbounded = { concurrency: "unbounded" } as const;
-
 /**
  * Resolvers per relation and client, so concurrent loads of one relation
  * (e.g. `fetch` for many rows at once) share a query. A relation defined
@@ -427,7 +425,7 @@ const loadOne = (
         const key = keyOf(row);
         return key === undefined ? Effect.succeed([]) : lookup.execute(key);
       },
-      unbounded,
+      { concurrency: "unbounded" },
     );
   } else {
     const lookup = cached(relation, db, () =>
@@ -447,7 +445,7 @@ const loadOne = (
                 ),
               );
       },
-      unbounded,
+      { concurrency: "unbounded" },
     );
   }
   if (Arr.isReadonlyArrayEmpty(R.keys(relation.nested))) return values;
@@ -497,7 +495,7 @@ const loadThrough = (
         const key = keyValue(row[relation.sourceKey.key]);
         return key === undefined ? Effect.succeed([] as ReadonlyArray<Row>) : links.execute(key);
       },
-      unbounded,
+      { concurrency: "unbounded" },
     );
     const keys = [
       ...new Set(
@@ -525,6 +523,7 @@ const loadThrough = (
             where(inArray(relation.targetKey as any, [keys[0]] as any)).toSQL().params.length - 1,
         ),
         (predicate) => where(predicate).asEffect(),
+        { concurrency: 1 },
       ),
     );
     const rank = new Map<unknown, number>();
@@ -547,7 +546,7 @@ const loadRows = (
   if (Arr.isReadonlyArrayEmpty(rows) || Arr.isReadonlyArrayEmpty(names))
     return Effect.succeed(rows);
   return Effect.map(
-    Effect.forEach(names, (name) => loadOne(db, rows, spec[name]!), unbounded),
+    Effect.forEach(names, (name) => loadOne(db, rows, spec[name]!), { concurrency: "unbounded" }),
     (columns) =>
       rows.map((row, i) => {
         const out: Row = { ...row };

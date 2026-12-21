@@ -30,7 +30,7 @@ describe("Composite text form", () => {
 });
 
 describe("Composite json fields", () => {
-  const doc = Composite.make("doc", { body: Column.jsonb(Schema.Struct({ n: Schema.Number })) });
+  const doc = Composite.make("doc", { body: Column.jsonb(Schema.Struct({ n: Schema.Finite })) });
   const decode = Schema.decodeUnknownExit(doc.codec);
 
   it("decodes a json field from its text", () => {

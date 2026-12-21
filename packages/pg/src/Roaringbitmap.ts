@@ -158,6 +158,8 @@ export const codec: Schema.Codec<ReadonlyArray<number>, string> = Schema.String.
     }),
   ),
 );
+/** The type `codec` decodes to. */
+export type codec = typeof codec.Type;
 
 /** A `roaringbitmap` column, decoded as an array of integers. */
 export const roaringbitmap = (): ColumnBuilder<

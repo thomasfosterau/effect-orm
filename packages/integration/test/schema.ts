@@ -21,6 +21,8 @@ export const PostMeta = Schema.Struct({
   tags: Schema.Array(Schema.String),
   featured: Schema.optionalKey(Schema.Boolean),
 });
+/** The type `PostMeta` decodes to. */
+export type PostMeta = typeof PostMeta.Type;
 
 export const Payload = Schema.Struct({
   text: Schema.String,
@@ -28,6 +30,8 @@ export const Payload = Schema.Struct({
   nested: Schema.Struct({ list: Schema.Array(Schema.NullOr(Schema.Finite)) }),
   isFlagged: Schema.Boolean,
 });
+/** The type `Payload` decodes to. */
+export type Payload = typeof Payload.Type;
 
 export const makeSchema = (c: Columns) => {
   const users = Table.make("users", {

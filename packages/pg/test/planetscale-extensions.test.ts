@@ -21,6 +21,7 @@ import {
   PgCron,
   PgDuckdb,
   PgHintPlan,
+  PgSchema,
   PgPartman,
   PgSqueeze,
   Pgvector,
@@ -452,5 +453,25 @@ describe("wal2json", () => {
       ["actions", "insert,update"],
       ["include-transaction", "false"],
     ]);
+  });
+
+  it("matches a change to a table by its name, qualified or not", () => {
+    const insert = Schema.decodeSync(Wal2json.Insert)({
+      action: "I",
+      schema: "public",
+      table: "docs",
+      columns: [],
+    });
+    expect(Wal2json.isFor(insert, docs)).toBe(true);
+    expect(Wal2json.isFor(insert, "docs")).toBe(true);
+    expect(Wal2json.isFor(insert, "public.docs")).toBe(true);
+    expect(Wal2json.isFor(insert, "audit.docs")).toBe(false);
+    expect(Wal2json.isFor(insert, events)).toBe(false);
+    // A table in another schema matches only a change in that schema.
+    const archived = PgSchema.make("archive").table("docs", { id: Column.integer() });
+    expect(Wal2json.isFor(insert, archived)).toBe(false);
+    // A transaction's begin and commit are for no table.
+    const begin = Schema.decodeSync(Wal2json.Begin)({ action: "B" });
+    expect(Wal2json.isFor(begin, docs)).toBe(false);
   });
 });

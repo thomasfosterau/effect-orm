@@ -292,6 +292,8 @@ export const NumberFromBigInt = Schema.BigInt.pipe(
     }),
   ),
 );
+/** The type `NumberFromBigInt` decodes to. */
+export type NumberFromBigInt = typeof NumberFromBigInt.Type;
 
 /**
  * A 64-bit integer the driver returns as a number (PGlite int8, SQLite
@@ -306,6 +308,8 @@ export const BigIntFromInt = Schema.Int.pipe(
     }),
   ),
 );
+/** The type `BigIntFromInt` decodes to. */
+export type BigIntFromInt = typeof BigIntFromInt.Type;
 
 /**
  * A numeric result, however the driver returns it: SQLite and PGlite as a
@@ -315,6 +319,8 @@ export const BigIntFromInt = Schema.Int.pipe(
 export const SqlNumber: Schema.Codec<number, number | string | bigint, never, never> = Schema.Union(
   [FloatOrText, NumberFromBigInt],
 );
+/** The type `SqlNumber` decodes to. */
+export type SqlNumber = typeof SqlNumber.Type;
 
 /**
  * `schema`, whose encoded side is a number (e.g. `Schema.Int`,
@@ -345,6 +351,8 @@ export const SqlInt: Schema.Codec<number, number | bigint, never, never> = orBig
  */
 export const SqlBoolean: Schema.Codec<boolean, boolean | number | bigint, never, never> =
   Schema.Union([Schema.Boolean, orBigInt(Schema.BooleanFromBit)]);
+/** The type `SqlBoolean` decodes to. */
+export type SqlBoolean = typeof SqlBoolean.Type;
 
 /**
  * A function's result codec: `schema`, nullable when any expression among

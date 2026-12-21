@@ -103,6 +103,8 @@ export const Int8: Schema.Codec<ReadonlyArray<number>, Uint8Array> = Schema.Uint
 
 /** A bit vector: its bytes, 8 dimensions to a byte. */
 export const Bit: Schema.Codec<Uint8Array, Uint8Array> = Schema.Uint8Array;
+/** The type `Bit` decodes to. */
+export type Bit = typeof Bit.Type;
 
 /** The `vec0` column type of each vector codec made by this module. */
 const vecTypes = new WeakMap<AnyCodec, string>();

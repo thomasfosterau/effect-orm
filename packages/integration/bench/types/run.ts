@@ -14,7 +14,7 @@ import * as Schema from "effect/Schema";
 import { generate, QUERIES, TABLES, VIEWS } from "./generate.ts";
 
 const here = import.meta.dirname;
-const Budget = Schema.Struct({ instantiations: Schema.Number, types: Schema.Number });
+const Budget = Schema.Struct({ instantiations: Schema.Int, types: Schema.Int });
 generate(join(here, "generated"));
 
 const tsc = join(here, "../../../../node_modules/.bin/tsc");

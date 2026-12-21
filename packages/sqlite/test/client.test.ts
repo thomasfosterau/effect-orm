@@ -175,6 +175,7 @@ describe("Client dialect detection", () => {
             Effect.flip,
             Effect.map((error) => ({ error, driver })),
           ),
+        { concurrency: 1 },
       );
       for (const { error, driver } of failures) {
         expect(error).toBeInstanceOf(Client.UnsupportedDialectError);

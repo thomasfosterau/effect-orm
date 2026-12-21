@@ -48,6 +48,8 @@ export const RoleBody = Schema.Struct({
   inherited_roles: Schema.Array(Schema.String),
   ttl: Schema.optionalKey(Schema.Finite),
 });
+/** The type `RoleBody` decodes to. */
+export type RoleBody = typeof RoleBody.Type;
 
 const decode = <S extends Schema.Decoder<unknown>>(schema: S, body: unknown) =>
   Schema.decodeUnknownEffect(schema)(body).pipe(Effect.orDie);

@@ -3,6 +3,7 @@
  * with the database as the oracle. Each runs a fixed seed, so a failure
  * replays.
  */
+import * as Arr from "effect/Array";
 import * as Arbitrary from "effect/Arbitrary";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -164,7 +165,7 @@ export const properties = (h: Harness) => {
   const c = h.columns;
   const docs = Table.make("prop_docs", {
     id: c.integer().autoIncrement(),
-    doc: c.json(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Number))),
+    doc: c.json(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Finite))),
   });
   const app = Database.make("properties", { docs });
 
@@ -317,7 +318,7 @@ export const properties = (h: Harness) => {
     test(h, "diff(s, s) is empty", () =>
       Effect.sync(() => {
         const snap = Snapshot.fromDatabase(app, d);
-        return Snapshot.diff(snap, snap).length === 0;
+        return Arr.isReadonlyArrayEmpty(Snapshot.diff(snap, snap));
       }),
     );
   });

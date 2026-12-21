@@ -2,6 +2,7 @@
  * A SELECT's state and rendering, shared by `SelectQuery`, set operations,
  * streaming and `INSERT ... SELECT`.
  */
+import * as Arr from "effect/Array";
 import * as Schema from "effect/Schema";
 import { type Connection, type Operation, read, type Target, write } from "../../Connection.ts";
 import { type Compiled, Compiler, type Dialect } from "../../Dialect.ts";
@@ -88,7 +89,7 @@ export const writeOf = (table: Table.AnyTable) => write(Table.meta(table).sqlNam
 /** A select's span target: its table or view, unless it joins or reads a derived table. */
 export const selectTarget = (s: SelectState): Target => {
   const name = Table.meta(s.from).sqlName;
-  return s.joins.length === 0 && name !== ""
+  return Arr.isReadonlyArrayEmpty(s.joins) && name !== ""
     ? { operation: "SELECT", collection: name }
     : { operation: "SELECT" };
 };
@@ -100,7 +101,7 @@ export const mutationTarget = (operation: Operation, table: Table.AnyTable): Tar
 
 export const effectiveSelection = (s: SelectState): Selection => {
   if (s.selection) return s.selection;
-  if (s.joins.length === 0) return Table.meta(s.from).columns;
+  if (Arr.isReadonlyArrayEmpty(s.joins)) return Table.meta(s.from).columns;
   const out: Selection = { [Table.meta(s.from).name]: s.from };
   for (const j of s.joins) out[Table.meta(j.table).name] = j.table;
   return out;
@@ -137,7 +138,7 @@ export const renderWith = (c: Compiler, s: SelectState): string => {
     if ((cte?.recursive || cte?.writes) && !c.ctes.has(t) && !ctes.includes(t)) ctes.push(t);
   }
   const fresh = ctes.filter((t) => !c.ctes.has(t));
-  if (fresh.length === 0) return "";
+  if (Arr.isReadonlyArrayEmpty(fresh)) return "";
   const recursive = fresh.some((t) => Table.meta(t).cte?.recursive);
   const parts = fresh.map((t) => {
     const m = Table.meta(t);
@@ -171,7 +172,7 @@ export const cteWrites = (s: SelectState): ReadonlyArray<string> => [
 
 /** How a select runs: on the primary when asked, when it locks, or when a CTE of it writes. */
 export const selectAccess = (s: SelectState) =>
-  read(keysOf(s), s.primary || s.lock !== undefined || cteWrites(s).length > 0);
+  read(keysOf(s), s.primary || s.lock !== undefined || Arr.isReadonlyArrayNonEmpty(cteWrites(s)));
 
 export const renderSelect = (c: Compiler, s: SelectState, plan: Plan): string => {
   let sql = `${renderWith(c, s)}SELECT ${renderDistinct(c, s.distinct)}${renderFields(c, plan, true)} FROM ${renderTable(c, s.from)}`;
@@ -192,8 +193,8 @@ export const renderSelect = (c: Compiler, s: SelectState, plan: Plan): string =>
   if (s.orderBy.length)
     sql += ` ORDER BY ${s.orderBy.map((o) => `${c.node(o.node)}${orderSuffix(o)}`).join(", ")}`;
   if (s.limit !== undefined || s.offset !== undefined) {
-    sql += ` LIMIT ${s.limit === undefined ? c.dialect.noLimit : c.node(param(s.limit, Schema.Number))}`;
-    if (s.offset !== undefined) sql += ` OFFSET ${c.node(param(s.offset, Schema.Number))}`;
+    sql += ` LIMIT ${s.limit === undefined ? c.dialect.noLimit : c.node(param(s.limit, Schema.Finite))}`;
+    if (s.offset !== undefined) sql += ` OFFSET ${c.node(param(s.offset, Schema.Finite))}`;
   }
   if (s.lock) sql += renderLock(c, s.lock);
   return sql;

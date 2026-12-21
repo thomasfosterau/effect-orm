@@ -181,5 +181,5 @@ export const loadInto = (
           .loadExtension(library.path)
           .pipe(Effect.tap(() => Effect.sync(() => paths.add(library.path))));
       }),
-    { discard: true },
+    { concurrency: 1, discard: true },
   );

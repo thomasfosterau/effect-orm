@@ -9,20 +9,16 @@
   "effect(no-chained-type-assertions)": 51,
   "effect(no-conditional-empty-object-spread)": 152,
   "effect(no-known-value-widening)": 68,
-  "effect(no-length-comparison)": 23,
   "effect(no-runtime-typeof)": 55,
   "effect(no-shape-in-symbol-names)": 30,
   "effect(no-unknown-parameters)": 107,
   "effect(no-unknown-returns)": 21,
   "effect(no-unsafe-dictionary-type)": 104,
-  "effect(prefer-array-match)": 23,
   "effect(prefer-effect-is)": 55,
   "effect(prefer-match-over-switch)": 17,
   "effect(prefer-option-over-null)": 336,
-  "effect(require-effect-concurrency)": 22,
   "effect(require-safety-comment-for-type-assertion)": 558,
-  "effect(require-schema-type-alias)": 23,
   "effect(yield-in-for-loop)": 45,
   "effecttsgo(any-unknown-in-error-context)": 35,
-  "effecttsgo(schema-number)": 13
+  "effecttsgo(unnecessary-typeof-type)": 1
 }

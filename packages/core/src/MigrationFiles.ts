@@ -637,6 +637,7 @@ export const applyFolder = Effect.fn("effect-orm.applyFolder")(function* (out: s
     yield* sql
       .withTransaction(
         Effect.forEach(migration.statements, (statement) => sql.unsafe(statement), {
+          concurrency: 1,
           discard: true,
         }),
       )

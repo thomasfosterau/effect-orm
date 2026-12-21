@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as Arr from "effect/Array";
 import * as Effectable from "effect/Effectable";
 import type { SqlError } from "effect/sql/SqlError";
 import type * as Statement from "effect/sql/Statement";
@@ -94,13 +95,16 @@ export interface MergeState {
 /** The merge with its `INSERT` clauses' application-side defaults run. */
 export const resolveMerge = (s: MergeState): Effect.Effect<MergeState> =>
   Effect.map(
-    Effect.forEach(s.clauses, (clause) =>
-      clause.act._tag === "Insert"
-        ? Effect.map(withDefaults(s.table, clause.act.values), (values): MergeClause => ({
-            ...clause,
-            act: { _tag: "Insert", values },
-          }))
-        : Effect.succeed(clause),
+    Effect.forEach(
+      s.clauses,
+      (clause) =>
+        clause.act._tag === "Insert"
+          ? Effect.map(withDefaults(s.table, clause.act.values), (values): MergeClause => ({
+              ...clause,
+              act: { _tag: "Insert", values },
+            }))
+          : Effect.succeed(clause),
+      { concurrency: 1 },
     ),
     (clauses) => ({ ...s, clauses }),
   );
@@ -114,7 +118,7 @@ export const renderMergeInsert = (
   const m = Table.meta(table);
   const row = withSyncDefaults(table, values);
   const columns = Object.values(m.columns).filter((col) => row[col.key] !== undefined);
-  if (columns.length === 0) return "INSERT DEFAULT VALUES";
+  if (Arr.isReadonlyArrayEmpty(columns)) return "INSERT DEFAULT VALUES";
   const exprs = columns.map((col) => {
     const v = row[col.key];
     return c.node(isExpr(v) ? v.node : bindTo(col, v), true);

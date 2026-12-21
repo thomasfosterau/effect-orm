@@ -6,8 +6,7 @@ import * as Schema from "effect/Schema";
  */
 export const isMaxChars = (length: number) =>
   Schema.makeFilter<string>(
-    // oxlint-disable-next-line typescript/no-misused-spread -- Postgres counts code points too
-    (s) => [...s].length <= length || `Expected at most ${length} characters`,
+    (s) => Array.from(s).length <= length || `Expected at most ${length} characters`,
     {
       identifier: "MaxChars",
       title: `at most ${length} characters`,

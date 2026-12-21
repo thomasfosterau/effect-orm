@@ -694,15 +694,18 @@ export const make = (options: MigratorOptions): Migrator => {
         `SELECT ${q("id")}, ${q("statements")}, ${q("applied_at")} FROM ${q(stateTable)} WHERE ${q("database")} = ${d.placeholder(0)} ORDER BY ${q("id")}`,
         [database.name],
       ).withoutTransform;
-      return yield* Effect.forEach(rows, (r) =>
-        decodeStatements(r.statements).pipe(
-          Effect.map((statements) => ({
-            id: Number(r.id),
-            statements,
-            appliedAt: DateTime.toDateUtc(DateTime.makeUnsafe(Number(r.applied_at))),
-          })),
-          Effect.mapError((cause) => new StateError({ database: database.name, cause })),
-        ),
+      return yield* Effect.forEach(
+        rows,
+        (r) =>
+          decodeStatements(r.statements).pipe(
+            Effect.map((statements) => ({
+              id: Number(r.id),
+              statements,
+              appliedAt: DateTime.toDateUtc(DateTime.makeUnsafe(Number(r.applied_at))),
+            })),
+            Effect.mapError((cause) => new StateError({ database: database.name, cause })),
+          ),
+        { concurrency: 1 },
       );
     });
 

@@ -339,6 +339,7 @@ export const toFragment = (compiled: Compiled): Effect.Effect<Statement.Fragment
             : Effect.succeed(slot.fragment.segments),
       ),
       (segments) => segments,
+      { concurrency: 1 },
     ),
     (parts) => Statement.fragment(parts.flat()),
   ).pipe(Effect.mapError((cause) => new EncodeError({ cause, sql: compiled.sql })));
@@ -568,7 +569,9 @@ export const executeBatch = (
       "db.operation.batch.size": steps.length,
       ...(conn.database === undefined ? {} : { "effect_orm.database": conn.database }),
     });
-    const fragments = yield* Effect.forEach(steps, (step) => toFragment(step.compiled));
+    const fragments = yield* Effect.forEach(steps, (step) => toFragment(step.compiled), {
+      concurrency: 1,
+    });
     // The builders alias their columns themselves, so no name transforms.
     const raw = conn.primary.withoutTransforms();
     const run = raw.batch(fragments.map((fragment) => raw<Record<string, unknown>>`${fragment}`));
@@ -585,8 +588,10 @@ export const executeBatch = (
         steps.flatMap((step) => (step.table ? [step.table] : [])),
       ),
     );
-    const decoded = yield* Effect.forEach(steps, (step, i) =>
-      step.decode(results[i] as RawRows, step.compiled.sql),
+    const decoded = yield* Effect.forEach(
+      steps,
+      (step, i) => step.decode(results[i] as RawRows, step.compiled.sql),
+      { concurrency: 1 },
     );
     for (const [i, step] of steps.entries()) {
       if (step.writes !== undefined) yield* recordWrite(conn, step.writes);

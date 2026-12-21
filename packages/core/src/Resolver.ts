@@ -180,6 +180,7 @@ const selectWhereIn = (
             ReadonlyArray<Record<string, unknown>>,
             QueryError
           >,
+        { concurrency: 1 },
       ),
       Arr.flatten,
     );

@@ -443,7 +443,7 @@ const databaseClient = (database: Database.AnyDatabase, conn: Connection): Datab
             ),
           );
         return Effect.flatMap(
-          Effect.forEach(queries, (q) => q[BatchStepId]()),
+          Effect.forEach(queries, (q) => q[BatchStepId](), { concurrency: 1 }),
           (steps) => executeBatch(conn, steps),
         );
       }),
@@ -492,13 +492,13 @@ const routeTo =
   (table: Table.AnyTable): Connection => {
     // A subquery runs on the database that has the tables it reads.
     const reads = Table.meta(table).reads;
-    if (reads !== undefined && reads.length > 0) {
+    if (reads !== undefined && Arr.isReadonlyArrayNonEmpty(reads)) {
       const shared = reads
         .map((read) => owners.get(read) ?? [])
         .reduce((acc, conns) => acc.filter((conn) => conns.includes(conn)));
       if (shared.length !== 1) {
         throw new Error(
-          shared.length === 0
+          Arr.isReadonlyArrayEmpty(shared)
             ? `Subquery "${Table.meta(table).name}" reads tables that no one database of this client has`
             : `Subquery "${Table.meta(table).name}" reads tables declared in more than one database; use client.<database name>`,
         );
@@ -549,7 +549,7 @@ export const make = <const I extends ReadonlyArray<Input>>(
           }),
         );
       const primary = options.primary ? yield* options.primary : yield* SqlClient.SqlClient;
-      const replicas = yield* Effect.all(options.replicas ?? []);
+      const replicas = yield* Effect.all(options.replicas ?? [], { concurrency: 1 });
       const dialect = options.dialect ?? (yield* dialectOf(primary));
       const conn: Connection = {
         primary,
@@ -717,25 +717,29 @@ export const Service =
     const layer = (config: Record<string, Layer.Any | DatabaseConfig<any, any>>) =>
       Layer.effectContext(
         Effect.gen(function* () {
-          const inputs = yield* Effect.forEach(databases, (database) => {
-            const entry = config[database.name];
-            if (entry === undefined)
-              return Effect.die(
-                new ClientConfigError({
-                  message: `Client.Service "${id}": no connection for database "${database.name}"`,
+          const inputs = yield* Effect.forEach(
+            databases,
+            (database) => {
+              const entry = config[database.name];
+              if (entry === undefined)
+                return Effect.die(
+                  new ClientConfigError({
+                    message: `Client.Service "${id}": no connection for database "${database.name}"`,
+                  }),
+                );
+              const options: DatabaseConfig<any, any> = Layer.isLayer(entry)
+                ? { primary: entry as Layer.Layer<SqlClient.SqlClient, any, any> }
+                : (entry as DatabaseConfig<any, any>);
+              return Effect.succeed(
+                connect(database, {
+                  primary: sqlOf(options.primary),
+                  replicas: (options.replicas ?? []).map(sqlOf),
+                  ...(options.dialect ? { dialect: options.dialect } : {}),
                 }),
               );
-            const options: DatabaseConfig<any, any> = Layer.isLayer(entry)
-              ? { primary: entry as Layer.Layer<SqlClient.SqlClient, any, any> }
-              : (entry as DatabaseConfig<any, any>);
-            return Effect.succeed(
-              connect(database, {
-                primary: sqlOf(options.primary),
-                replicas: (options.replicas ?? []).map(sqlOf),
-                ...(options.dialect ? { dialect: options.dialect } : {}),
-              }),
-            );
-          });
+            },
+            { concurrency: 1 },
+          );
           const client: any = yield* make(...inputs);
           return Context.make(Tag, client).pipe(
             Context.add(SqlClient.SqlClient, client[Arr.getUnsafe(databases, 0).name].sql),

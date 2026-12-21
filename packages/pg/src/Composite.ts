@@ -164,24 +164,31 @@ const codecFor = <F extends Fields>(name: string, fields: F) => {
             return Effect.fail(invalid(`Expected a ${name}`, text));
           }
           return Effect.map(
-            Effect.forEach(entries, ([, b], i) => {
-              const part = parts[i];
-              const decode = SchemaParser.decodeUnknownEffect(fieldCodec(b));
-              if (part === undefined) return decode(null);
-              return isJson(b.config.sqlType)
-                ? Effect.flatMap(decodeJsonText(part), decode)
-                : decode(fromText(b.config.sqlType, part));
-            }),
+            Effect.forEach(
+              entries,
+              ([, b], i) => {
+                const part = parts[i];
+                const decode = SchemaParser.decodeUnknownEffect(fieldCodec(b));
+                if (part === undefined) return decode(null);
+                return isJson(b.config.sqlType)
+                  ? Effect.flatMap(decodeJsonText(part), decode)
+                  : decode(fromText(b.config.sqlType, part));
+              },
+              { concurrency: 1 },
+            ),
             (values) =>
               R.fromEntries(entries.map(([k], i) => [k, values[i]])) as unknown as Value<F>,
           );
         },
         encode: (value: Value<F>) =>
           Effect.map(
-            Effect.forEach(entries, ([k, b]) =>
-              SchemaParser.encodeUnknownEffect(fieldCodec(b))(
-                (value as Record<string, unknown>)[k],
-              ),
+            Effect.forEach(
+              entries,
+              ([k, b]) =>
+                SchemaParser.encodeUnknownEffect(fieldCodec(b))(
+                  (value as Record<string, unknown>)[k],
+                ),
+              { concurrency: 1 },
             ),
             (encoded) =>
               formatRow(

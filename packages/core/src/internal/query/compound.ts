@@ -1,4 +1,5 @@
 import type * as Effect from "effect/Effect";
+import * as Arr from "effect/Array";
 import * as Effectable from "effect/Effectable";
 import * as Schema from "effect/Schema";
 import { type Connection, executeDecoded, type QueryError, read } from "../../Connection.ts";
@@ -126,8 +127,8 @@ export const renderCompound = (c: Compiler, s: CompoundState): string => {
   if (s.orderBy.length)
     sql += ` ORDER BY ${s.orderBy.map((o) => `${c.quote(o.key)} ${o.direction}`).join(", ")}`;
   if (s.limit !== undefined || s.offset !== undefined) {
-    sql += ` LIMIT ${s.limit === undefined ? c.dialect.noLimit : c.node(param(s.limit, Schema.Number))}`;
-    if (s.offset !== undefined) sql += ` OFFSET ${c.node(param(s.offset, Schema.Number))}`;
+    sql += ` LIMIT ${s.limit === undefined ? c.dialect.noLimit : c.node(param(s.limit, Schema.Finite))}`;
+    if (s.offset !== undefined) sql += ` OFFSET ${c.node(param(s.offset, Schema.Finite))}`;
   }
   return sql;
 };
@@ -181,7 +182,7 @@ export const combine = (
     const s = left.state;
     // INTERSECT binds tighter than UNION and EXCEPT, and ORDER BY / LIMIT apply to the whole.
     const wrap =
-      s.orderBy.length > 0 ||
+      Arr.isReadonlyArrayNonEmpty(s.orderBy) ||
       s.limit !== undefined ||
       s.offset !== undefined ||
       (op.startsWith("INTERSECT") && s.parts.some((p) => !p.op.startsWith("INTERSECT")));
@@ -419,7 +420,7 @@ export const setFunction =
     AnyMarker,
     BothBound<OperandBound<Q>, Rest[number]>
   > => {
-    if (rest.length === 0) throw new Error(`${op} needs at least two queries`);
+    if (Arr.isReadonlyArrayEmpty(rest)) throw new Error(`${op} needs at least two queries`);
     let acc: any = first;
     for (const q of rest) acc = acc[op](q);
     return acc;

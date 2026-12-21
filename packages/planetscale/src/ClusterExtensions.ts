@@ -173,6 +173,8 @@ export const Parameter = Schema.Struct({
   default_value: Schema.OptionFromOptionalNullOr(Schema.String),
   restart: Schema.optional(Schema.Boolean),
 });
+/** The type `Parameter` decodes to. */
+export type Parameter = typeof Parameter.Type;
 
 export const ClusterExtension = Schema.Struct({
   name: Schema.String,
