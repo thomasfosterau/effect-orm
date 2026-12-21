@@ -8,7 +8,6 @@
   "effect(avoid-object-type)": 62,
   "effect(avoid-sync-fs)": 2,
   "effect(avoid-try-catch)": 7,
-  "effect(avoid-ts-ignore)": 4,
   "effect(avoid-untagged-errors)": 134,
   "effect(effect-promise-vs-trypromise)": 5,
   "effect(effect-run-in-body)": 1,

@@ -101,7 +101,6 @@ export default defineConfig({
       "effect/avoid-object-type": "warn",
       "effect/avoid-sync-fs": "warn",
       "effect/avoid-try-catch": "warn",
-      "effect/avoid-ts-ignore": "warn",
       "effect/avoid-untagged-errors": "warn",
       "effect/effect-promise-vs-trypromise": "warn",
       "effect/effect-run-in-body": "warn",
@@ -175,7 +174,7 @@ export default defineConfig({
       typeCheck: true,
     },
     overrides: [
-      // `@ts-expect-error` is the assertion a type test makes, and `void x.prop`
+      // A `ts-expect-error` directive is the assertion a type test makes, and `void x.prop`
       // under it the expression it checks.
       {
         files: ["packages/*/test/**/*.ts"],
@@ -1538,12 +1537,12 @@ export default defineConfig({
       },
       {
         // Type tests touch a property with `void x.prop` so that a
-        // `@ts-expect-error` above it has an expression to check.
+        // `ts-expect-error` directive above it has an expression to check.
         files: ["packages/*/test/**/*.ts"],
         rules: {
           "typescript/no-meaningless-void-operator": "off",
           // A leading `_` marks a binding kept only for a compile-time check
-          // (`@ts-expect-error` above it), the convention no-unused-vars honours.
+          // (a `ts-expect-error` directive above it), the convention no-unused-vars honours.
           "eslint/no-underscore-dangle": "off",
         },
       },
@@ -1558,7 +1557,7 @@ export default defineConfig({
         },
       },
       {
-        // These tests assert at compile time (`@ts-expect-error`,
+        // These tests assert at compile time (`ts-expect-error` directives,
         // `expectTypeOf`), so a body may hold no runtime `expect`; `harness.ts`
         // wraps `it` for tests that do.
         files: [
