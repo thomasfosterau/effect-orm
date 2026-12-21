@@ -332,7 +332,7 @@ export const add = <
     to: Client.Client<Database<Name, O2>>,
   ) => Effect.Effect<unknown, E2, R2>,
 ): Database<Name, O2, E | E2, R | R2> => {
-  if (isDatabase(objects)) {
+  if (TypeId in objects) {
     if (objects.name !== previous.name) {
       throw new Error(`Database.add: "${objects.name}" is not a version of "${previous.name}"`);
     }

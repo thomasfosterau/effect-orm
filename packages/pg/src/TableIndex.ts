@@ -21,7 +21,7 @@ export const concurrentlySql = (
     keyOf: () => "",
     relationKey: (name) => `table:${name}`,
   });
-  const [create] = Migration.defaultKinds(postgres)["index"]!.create(o);
+  const [create] = Migration.defaultKinds(postgres).index.create(o);
   return create!.replace(
     /^CREATE (UNIQUE )?INDEX (IF NOT EXISTS )?/,
     "CREATE $1INDEX CONCURRENTLY IF NOT EXISTS ",

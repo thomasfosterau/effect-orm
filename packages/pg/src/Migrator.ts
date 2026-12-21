@@ -49,6 +49,7 @@ import * as Sequence from "./Sequence.ts";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
+import * as Option from "effect/Option";
 import { numericLiteral } from "@thomasfosterau/effect-orm/internal/numeric";
 import * as P from "effect/Predicate";
 import * as Match from "effect/Match";
@@ -671,7 +672,10 @@ const extensionKind = Migration.kind<ExtensionDefinition>({
 const commentOn = (o: Snapshot.ObjectSnapshot, text: string | undefined): ReadonlyArray<string> => {
   const drop = Snapshot.isTable(o)
     ? renderer.table.drop(o)
-    : (renderer.kinds[o.kind] ?? Migration.defaultKinds(pg)[o.kind])?.drop(o);
+    : R.get({ ...Migration.defaultKinds(pg), ...renderer.kinds }, o.kind).pipe(
+        Option.map((kind) => kind.drop(o)),
+        Option.getOrUndefined,
+      );
   const target =
     drop?.length === 1
       ? /^DROP ((?:MATERIALIZED )?[A-Z]+) (?:IF EXISTS )?(.+?)(?: CASCADE| RESTRICT)?$/.exec(

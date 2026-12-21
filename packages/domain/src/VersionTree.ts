@@ -47,6 +47,7 @@
  * operation yet. Not yet here: a level with several parents.
  */
 import * as P from "effect/Predicate";
+import * as R from "effect/Record";
 import * as Arr from "effect/Array";
 import type { AnyColumnBuilder } from "@thomasfosterau/effect-orm/Column";
 import * as Constraint from "@thomasfosterau/effect-orm/Constraint";
@@ -878,7 +879,7 @@ export const views = <
   const factsOf = (name: string): Readonly<Record<string, Table.AnyTable>> =>
     treeTables.facts[name] ?? {};
   /** A level's version columns, then its facts (LEFT JOINed: `NULL` where a version has no row). */
-  const versionColumns = (name: string): Selection => ({
+  const versionColumns = (name: string) => ({
     ...columnsBut(levelTables(name).version, ["id", "version"]),
     ...Object.fromEntries(
       Object.entries(factsOf(name)).map(([key, factTable]) => [key, columnOf(factTable, key)]),
@@ -893,11 +894,10 @@ export const views = <
   const merge = (
     view: string,
     parts: ReadonlyArray<{ readonly source: string; readonly selection: Selection }>,
-  ): Selection => {
+  ) => {
     const sources = new Map<string, string>();
-    const merged: Record<string, AnyExpr> = {};
     for (const { source, selection } of parts) {
-      for (const [key, value] of Object.entries(selection)) {
+      for (const key of Object.keys(selection)) {
         const earlier = sources.get(key);
         if (earlier !== undefined) {
           fail(
@@ -905,10 +905,9 @@ export const views = <
           );
         }
         sources.set(key, source);
-        merged[key] = value;
       }
     }
-    return merged;
+    return R.fromEntries(parts.flatMap(({ selection }) => R.toEntries(selection)));
   };
   const levelParts = (levels: ReadonlyArray<string>) =>
     levels.flatMap((name) => [
@@ -932,7 +931,7 @@ export const views = <
     );
   };
 
-  const timestampsOf = (versionZero: Table.AnyTable): Selection => ({
+  const timestampsOf = (versionZero: Table.AnyTable) => ({
     timestamp: columnOf(rootVersion, "timestamp"),
     createdAt: columnOf(versionZero, "timestamp"),
   });

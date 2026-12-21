@@ -287,17 +287,19 @@ const build = (
   for (const [key, def] of R.toEntries(defs))
     columns[key] = bindColumn(name, namespace, key, def.schema, def.config);
   let built: ReadonlyArray<AnyConstraint> | undefined;
-  const table: Record<string | symbol, unknown> = {
+  const table = {
     ...columns,
     [TableTypeId]: {
       name,
       sqlName,
       ...(namespace !== undefined ? { namespace } : {}),
       columns,
-      ...(constraintsOf ? { constraints: () => (built ??= constraintsOf(table)) } : {}),
+      ...(constraintsOf
+        ? { constraints: (): ReadonlyArray<AnyConstraint> => (built ??= constraintsOf(table)) }
+        : {}),
     },
   };
-  for (const c of R.values(columns)) tables.set(c, table as unknown as AnyTable);
+  for (const c of R.values(columns)) tables.set(c, table);
   return table;
 };
 
@@ -849,18 +851,11 @@ type UpdateFields<Cols> = {
     : never;
 };
 
-const mapColumns = (
-  table: AnyTable,
-  f: (c: AnyColumn) => Schema.Top,
-  writableOnly = false,
-): Record<string, Schema.Top> => {
-  const out: Record<string, Schema.Top> = {};
-  for (const [k, c] of R.toEntries(meta(table).columns)) {
-    if (writableOnly && writtenByDatabase(c)) continue;
-    out[k] = f(c);
-  }
-  return out;
-};
+const mapColumns = (table: AnyTable, f: (c: AnyColumn) => Schema.Top, writableOnly = false) =>
+  R.map(
+    R.filter(meta(table).columns, (c) => !(writableOnly && writtenByDatabase(c))),
+    f,
+  );
 
 /** Generated columns and `GENERATED ALWAYS` identity columns: never written. */
 const writtenByDatabase = (c: AnyColumn) =>

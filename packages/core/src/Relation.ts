@@ -557,11 +557,10 @@ const loadRows = (
   return Effect.map(
     Effect.forEach(names, (name) => loadOne(db, rows, spec[name]!), { concurrency: "unbounded" }),
     (columns) =>
-      rows.map((row, i) => {
-        const out: Row = { ...row };
-        names.forEach((name, n) => (out[name] = Arr.getUnsafe(columns, n)[i]));
-        return out;
-      }),
+      rows.map((row, i) => ({
+        ...row,
+        ...R.fromEntries(names.map((name, n) => [name, Arr.getUnsafe(columns, n)[i]] as const)),
+      })),
   );
 };
 
@@ -675,11 +674,10 @@ const jsonOf = (relation: AnyRelation, outer: string, depth: number): AnyExpr =>
   const name = `_r${depth}`;
   const target = Table.alias(relation.target, name);
   const targetName = Table.meta(relation.target).name;
-  const fields: Record<string, AnyExpr> = { ...(Table.getColumns(target) as any) };
-  for (const [key, nested] of R.toEntries(relation.nested)) {
-    fields[key] = jsonOf(nested, name, depth + 1);
-  }
-  const object = Json.object(fields);
+  const object = Json.object({
+    ...(Table.getColumns(target) as Record<string, AnyExpr>),
+    ...R.map(relation.nested, (nested): AnyExpr => jsonOf(nested, name, depth + 1)),
+  });
   const sourceName = Table.meta(relation.source).name;
   const parentKey = retargetExpr(relation.sourceKey as AnyExpr, sourceName, outer);
 

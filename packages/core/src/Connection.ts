@@ -37,6 +37,7 @@ import type * as Table from "./Table.ts";
 import { definedKeys } from "./internal/defined.ts";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
+import * as R from "effect/Record";
 
 export interface Connection {
   readonly primary: SqlClient.SqlClient;
@@ -390,12 +391,12 @@ export const SpanNameGenerator = Context.Reference<(span: QuerySpan) => string>(
  * The driver records `db.system.name`, `db.namespace`, `db.query.text` and
  * the server address with their OpenTelemetry values.
  */
-const spanAttributes = (span: QuerySpan): Record<string, string> => {
-  const attributes: Record<string, string> = { "db.operation.name": span.operation };
-  if (span.collection !== undefined) attributes["db.collection.name"] = span.collection;
-  if (span.database !== undefined) attributes["effect_orm.database"] = span.database;
-  return attributes;
-};
+const spanAttributes = (span: QuerySpan) =>
+  R.getSomes({
+    "db.operation.name": Option.some(span.operation),
+    "db.collection.name": Option.fromUndefinedOr(span.collection),
+    "effect_orm.database": Option.fromUndefinedOr(span.database),
+  });
 
 /** What a builder passes to `executeRaw`; the connection adds the database. */
 export type Target = Omit<QuerySpan, "database">;

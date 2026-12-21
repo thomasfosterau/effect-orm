@@ -105,7 +105,6 @@ export default defineConfig({
       "effect/imperative-loops": "warn",
       "effect/no-chained-type-assertions": "warn",
       "effect/no-conditional-empty-object-spread": "warn",
-      "effect/no-known-value-widening": "warn",
       "effect/no-unknown-parameters": "warn",
       "effect/no-unsafe-dictionary-type": "warn",
       "effect/prefer-option-over-null": "warn",

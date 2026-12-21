@@ -121,8 +121,15 @@ export const unsupported = (reason: string): never => {
 export const quoteName = (dialect: Dialect, object: ObjectSnapshot): string =>
   quoteQualified(dialect, object.namespace, object.name);
 
+/** The renderers of the kinds every dialect renders the same way. */
+export interface DefaultKinds extends Readonly<Record<string, KindRenderer>> {
+  readonly view: KindRenderer;
+  readonly index: KindRenderer;
+  readonly raw: KindRenderer;
+}
+
 /** The kinds every dialect renders the same way: `view`, `index` and `raw`. */
-export const defaultKinds = (dialect: Dialect): Record<string, KindRenderer> => {
+export const defaultKinds = (dialect: Dialect): DefaultKinds => {
   const q = dialect.quote;
   const qn = (o: ObjectSnapshot) => quoteName(dialect, o);
   return {

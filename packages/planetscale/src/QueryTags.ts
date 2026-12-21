@@ -27,6 +27,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Statement from "effect/sql/Statement";
 import * as Arr from "effect/Array";
+import * as Option from "effect/Option";
 import * as R from "effect/Record";
 import * as Order from "effect/Order";
 
@@ -100,11 +101,15 @@ export const transformer =
   (options: Options = {}, previous?: Statement.Transformer): Statement.Transformer =>
   (self, sql, fiber, span) => {
     const tag = (statement: Statement.Statement<unknown>) => {
-      const tags: Record<string, string> = { ...fiber.getRef(CurrentTags) };
-      if (options.traceparent && hex(span.traceId, 32) && hex(span.spanId, 16)) {
-        tags.traceparent = `00-${span.traceId}-${span.spanId}-${span.sampled ? "01" : "00"}`;
-      }
-      const text = comment(tags);
+      const traced = options.traceparent && hex(span.traceId, 32) && hex(span.spanId, 16);
+      const text = comment({
+        ...fiber.getRef(CurrentTags),
+        ...R.getSomes({
+          traceparent: traced
+            ? Option.some(`00-${span.traceId}-${span.spanId}-${span.sampled ? "01" : "00"}`)
+            : Option.none(),
+        }),
+      });
       return text === "" ? statement : sql`${statement} ${sql.literal(text)}`;
     };
     return previous === undefined
