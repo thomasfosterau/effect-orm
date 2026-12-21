@@ -71,7 +71,7 @@ const readBound = (text: string, i: number, end: string): [Option.Option<string>
   if (text[i] === '"') {
     i++;
     while (i < text.length) {
-      const ch = text[i]!;
+      const ch = text.charAt(i);
       if (ch === "\\") {
         out += text[i + 1] ?? "";
         i += 2;
@@ -408,6 +408,9 @@ export const customCodecs = <S extends Subtype>(
 export const elementCodec = <R extends RangeType>(
   type: R,
 ): Schema.Codec<ElementOf<R>, string, never, never> => builtIn(type).element;
+
+/** The SQL type of a built-in range type's elements: `integer` for `int4range`. @internal */
+export const elementSqlType = (type: RangeType): string => elements[type].sqlType;
 
 /** The codec of a range type: Postgres's text format to a `Range`. @internal */
 export const rangeCodec = <R extends RangeType>(

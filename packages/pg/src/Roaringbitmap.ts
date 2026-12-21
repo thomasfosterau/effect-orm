@@ -94,7 +94,7 @@ export const deserialize = (bytes: Uint8Array): Array<number> | undefined => {
   const push = (key: number, low: number) => out.push(((key << 16) | low) >> 0);
   for (let i = 0; i < size; i++) {
     const key = Arr.getUnsafe(keys, i);
-    const isRun = runs !== undefined && ((runs[i >> 3]! >> (i & 7)) & 1) === 1;
+    const isRun = runs !== undefined && (((runs[i >> 3] ?? 0) >> (i & 7)) & 1) === 1;
     if (isRun) {
       const n = u16();
       for (let r = 0; r < n; r++) {

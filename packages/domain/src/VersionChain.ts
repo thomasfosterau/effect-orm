@@ -667,7 +667,7 @@ export const make = <S, T extends AnyTables, I>(config: {
         );
       }
       const write = Effect.fn("VersionChain.create.write")(function* () {
-        const [inserted] = (yield* db
+        const inserted = (yield* db
           .insert(identity)
           .values({
             ...input.identity,
@@ -675,7 +675,7 @@ export const make = <S, T extends AnyTables, I>(config: {
             type: leaf,
           })
           .returning({ id: identityId })) as ReadonlyArray<{ readonly id: string }>;
-        const id = inserted!.id;
+        const { id } = Arr.getUnsafe(inserted, 0);
         const stable = present(input.stable ?? {});
         const writeStable = Effect.fnUntraced(function* (level: (typeof levels)[number]) {
           yield* db.insert(level.stable).values({
@@ -807,7 +807,7 @@ export const make = <S, T extends AnyTables, I>(config: {
         return yield* new VersionNotFound({ type: leaf, id, version: input.version.value });
       }
       const db = yield* client;
-      const [row] = (yield* db
+      const rows = (yield* db
         .insert(log)
         .values({
           id,
@@ -816,7 +816,7 @@ export const make = <S, T extends AnyTables, I>(config: {
           ...(input.at === undefined ? {} : { at: input.at }),
         })
         .returning({ seq: columnOf(log, "seq") })) as ReadonlyArray<{ readonly seq: bigint }>;
-      return { id, seq: row!.seq };
+      return { id, seq: Arr.getUnsafe(rows, 0).seq };
     });
 
     return {

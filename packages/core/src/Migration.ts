@@ -305,8 +305,7 @@ export const render = (
   for (const o of to.objects) {
     const k = key(o);
     if (created.has(k) || (dropFirst.has(k) && !alters.has(k))) statements.push(...create(o));
-    else if (inPlace.has(k)) statements.push(...inPlace.get(k)!);
-    else if (alters.has(k)) statements.push(...alters.get(k)!);
+    else statements.push(...(inPlace.get(k) ?? alters.get(k) ?? []));
   }
   return { statements, recreated: [...recreate] };
 };

@@ -132,7 +132,7 @@ export const grant = (role: Role, privileges: ReadonlyArray<Privilege>, on: Gran
                     };
                   }),
                 }
-              : { schema: schemaName! }),
+              : { schema: schemaName ?? "" }),
           } satisfies GrantDefinition,
         };
       },

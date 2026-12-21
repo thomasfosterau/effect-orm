@@ -505,7 +505,7 @@ const routeTo =
             : `Subquery "${Table.meta(table).name}" reads tables declared in more than one database; use client.<database name>`,
         );
       }
-      return shared[0]!;
+      return Arr.getUnsafe(shared, 0);
     }
     const name = Table.qualifiedName(table);
     // A table-valued function (`json_each`, `generate_series`...) belongs

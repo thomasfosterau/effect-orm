@@ -267,8 +267,7 @@ export const read = Effect.gen(function* () {
 const parseArray = (text: string): Array<unknown> => {
   const inner = text.replace(/^\{|\}$/g, "");
   if (inner === "") return [];
-  return inner
-    .match(/("([^"\\]|\\.)*"|[^,]+)/g)!
+  return (inner.match(/("([^"\\]|\\.)*"|[^,]+)/g) ?? [])
     .map((s) => (s.startsWith('"') ? s.slice(1, -1).replace(/\\(.)/g, "$1") : s))
     .map((s) => (s === "t" ? true : s === "f" ? false : s));
 };

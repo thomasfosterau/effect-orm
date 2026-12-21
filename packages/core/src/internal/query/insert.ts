@@ -154,10 +154,7 @@ export const withDefaults = (
   return Effect.map(
     Effect.forEach(
       missing,
-      (col) =>
-        col.config.defaultEffect !== undefined
-          ? col.config.defaultEffect
-          : Effect.sync(col.config.defaultFn!),
+      (col) => col.config.defaultEffect ?? Effect.sync(() => col.config.defaultFn?.()),
       { concurrency: 1 },
     ),
     (values) => ({

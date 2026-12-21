@@ -1001,7 +1001,7 @@ export const primaryKeyColumns = (table: AnyTable): ReadonlyArray<AnyColumn> => 
   const m = meta(table);
   const all = R.values(m.columns);
   const pk = constraints(table).find((c) => P.isTagged(c, "PrimaryKey"));
-  if (pk) return pk.columns.map((k) => all.find((c) => c.name === k.name)!);
+  if (pk) return pk.columns.flatMap((k) => all.filter((c) => c.name === k.name));
   return all.filter((c) => c.config.primaryKey);
 };
 
@@ -1044,7 +1044,7 @@ export const getConfig = <T extends AnyTable>(table: T): TableConfig<T> => {
   const m = meta(table);
   const all = R.values(m.columns);
   const own = (keys: ReadonlyArray<KeyColumn>) =>
-    keys.map((k) => all.find((c) => c.name === k.name)!);
+    keys.flatMap((k) => all.filter((c) => c.name === k.name));
   const declared = constraints(table);
   return {
     name: m.name,

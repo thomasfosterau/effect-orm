@@ -288,16 +288,19 @@ export function block(
   const options = first as BlockOptions<Declarations, Handlers>;
   const declarations = R.toEntries<string, Function.AnyBuilder>(options.declare ?? {});
   const label = checkLabel(options.label) ?? (declarations.length ? token() : undefined);
-  const vars = R.fromEntries(
-    declarations.map(([name, b]) => [
-      name,
-      Function.makeVar(
-        Expr.raw(Expr.identifier(label!), ".", Expr.identifier(name)),
-        b.config.notNull ? b.schema : nullable(b.schema),
-      ),
-    ]),
-  );
-  return makeBlock(label, declarations, body!(vars as any), options.exception);
+  const vars =
+    label === undefined
+      ? {}
+      : R.fromEntries(
+          declarations.map(([name, b]) => [
+            name,
+            Function.makeVar(
+              Expr.raw(Expr.identifier(label), ".", Expr.identifier(name)),
+              b.config.notNull ? b.schema : nullable(b.schema),
+            ),
+          ]),
+        );
+  return makeBlock(label, declarations, body?.(vars as any) ?? [], options.exception);
 }
 
 // ---------------------------------------------------------------------------
@@ -396,7 +399,12 @@ export const into = <Q extends Query.Embeddable>(
     const t = R.filter(targets, Expr.isExpr);
     const missing = e.fields.filter(([k]) => !t[k]).map(([k]) => k);
     if (missing.length) throw new Error(`Plpgsql.into: no target for ${missing.join(", ")}`);
-    const list = e.fields.map(([k]) => ctx.expr(t[k]!.node)).join(", ");
+    const list = e.fields
+      .flatMap(([k]) => {
+        const target = t[k];
+        return target ? [ctx.expr(target.node)] : [];
+      })
+      .join(", ");
     return [`${e.sql(ctx.dialect)} INTO ${options?.strict ? "STRICT " : ""}${list};`];
   });
 

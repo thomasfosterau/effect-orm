@@ -302,5 +302,5 @@ export const planFlat = (s: SelectState, what: string): Plan => {
   if (!selection || !isFlatSelection(selection)) {
     throw new Error(`${what} needs a flat selection: select({ a: t.a, ... })`);
   }
-  return planSelection(selection, outerJoined(s), ([key]) => key!);
+  return planSelection(selection, outerJoined(s), (path) => path.join("."));
 };

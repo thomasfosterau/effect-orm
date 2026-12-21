@@ -24,13 +24,13 @@ export const pinnedIds = (pk: Table.AnyColumn, node: Node): ReadonlyArray<unknow
   const isPk = (p: string | Node | undefined) =>
     P.isTagged(p, "Column") && p.table === pk.table && p.name === pk.name;
   if (parts.length === 3 && isPk(parts[0]) && parts[1] === " = ") {
-    const v = parts[2]!;
+    const v = parts[2];
     return P.isTagged(v, "Param") ? [v.value] : undefined;
   }
   if (isPk(parts[0]) && parts[1] === " IN (" && parts[parts.length - 1] === ")") {
     const values: Array<unknown> = [];
     for (let i = 2; i < parts.length - 1; i += 2) {
-      const v = parts[i]!;
+      const v = parts[i];
       if (!P.isTagged(v, "Param")) return undefined;
       if (i + 1 < parts.length - 1 && parts[i + 1] !== ", ") return undefined;
       values.push(v.value);
@@ -40,7 +40,7 @@ export const pinnedIds = (pk: Table.AnyColumn, node: Node): ReadonlyArray<unknow
   // `and(...)` renders as "(", p1, " AND ", p2, ..., ")".
   if (parts[0] === "(" && parts[parts.length - 1] === ")" && parts[2] === " AND ") {
     for (let i = 1; i < parts.length - 1; i += 2) {
-      const p = parts[i]!;
+      const p = parts[i];
       if (p === undefined || P.isString(p)) return undefined;
       const ids = pinnedIds(pk, p);
       if (ids) return ids;

@@ -285,9 +285,9 @@ const str = (u: unknown, key: string): string | undefined => {
 
 /** `Key (a, b)=(1, 2) already exists.` → `["a", "b"]`. Names are unquoted when quoted. */
 const detailColumns = (detail: string | undefined): ReadonlyArray<string> => {
-  const m = detail?.match(/^Key \((.*?)\)=\(/);
-  if (!m) return [];
-  return m[1]!.split(", ").map((c) => (/^".*"$/.test(c) ? c.slice(1, -1).replace(/""/g, '"') : c));
+  const keys = detail?.match(/^Key \((.*?)\)=\(/)?.[1];
+  if (keys === undefined) return [];
+  return keys.split(", ").map((c) => (/^".*"$/.test(c) ? c.slice(1, -1).replace(/""/g, '"') : c));
 };
 
 const pgKinds = HashMap.make<ReadonlyArray<readonly [string, Kind]>>(

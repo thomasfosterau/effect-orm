@@ -494,12 +494,14 @@ export function tables<
     readonly version: Table.AnyTable;
   }
   const built = new Map<string, Built>();
+  const builtOf = (name: string): Built =>
+    built.get(name) ?? fail(`level "${name}" is built after a level that needs it`);
   // Parents first, so a level's parent tables exist when it is built.
   const ordered = [...tree.levels].sort((a, b) => a.ancestors.length - b.ancestors.length);
   for (const level of ordered) {
     const parent = Option.match(level.parent, {
       onNone: () => ({ name: identityName, stable: identity, version }),
-      onSome: (name) => ({ name, ...built.get(name)! }),
+      onSome: (name) => ({ name, ...builtOf(name) }),
     });
     const hook = hooks[level.name] ?? {};
     const own = level.columns;
@@ -580,12 +582,13 @@ export function tables<
 
   const facts: Record<string, Record<string, Table.AnyTable>> = {};
   for (const level of tree.levels) {
-    facts[level.name] = {};
+    const levelFacts: Record<string, Table.AnyTable> = {};
+    facts[level.name] = levelFacts;
     if (!level.factScoped) continue;
-    const levelVersion = built.get(level.name)!.version;
+    const levelVersion = builtOf(level.name).version;
     for (const [key, builder] of Object.entries(level.columns)) {
       const name = `${level.name}_${columnName(key, builder)}`;
-      facts[level.name]![key] = make(
+      levelFacts[key] = make(
         name,
         { id: idColumn(), version: versionColumn(), [key]: builder },
         (t: any) => [
@@ -608,7 +611,7 @@ export function tables<
   for (const level of tree.levels) {
     if (Option.isNone(level.keyed)) continue;
     const spec = level.keyed.value;
-    const leafVersion = built.get(level.name)!.version;
+    const leafVersion = builtOf(level.name).version;
     const name = `${level.name}_${spec.name}`;
     const key = spec.name;
     keyed[level.name] = make(
@@ -680,7 +683,7 @@ export function tables<
   // SAFETY: every level, fact, key and pointer of `tree` was built above under its own name, as `Tables` maps them.
   return Fn.cast<object, Tables<S, H, IE, VE, P, I, V, A>>({
     root: { identity, version },
-    levels: Object.fromEntries(tree.levels.map((level) => [level.name, built.get(level.name)!])),
+    levels: Object.fromEntries(tree.levels.map((level) => [level.name, builtOf(level.name)])),
     facts,
     keyed,
     pointers,
@@ -993,7 +996,7 @@ export const views = <
       { source: "the chain's timestamps", selection: timestampsOf(versionZero) },
       {
         source: "the pointer",
-        selection: pointer ? { [`${pointer.name}At`]: columnOf(fact!, "at") } : {},
+        selection: pointer && fact ? { [`${pointer.name}At`]: columnOf(fact, "at") } : {},
       },
     ]);
     const joined = fact ? path : path.filter((name) => name !== leaf);
@@ -1140,12 +1143,15 @@ export const views = <
     });
     const projection: Selection = Object.fromEntries(
       keys.map((key) => {
-        const values = projections.map((projected) => projected[key]!);
-        const first = values[0]!;
+        const values = projections.flatMap((projected) => {
+          const value = projected[key];
+          return value === undefined ? [] : [value];
+        });
+        const first = Arr.getUnsafe(values, 0);
         if (values.every((value) => value === first)) return [key, first];
         const arms = values.map(
           (value, i) =>
-            sql`WHEN ${sql.raw(`'${leavesBelow[i]!.replaceAll("'", "''")}'`)} THEN ${value}`,
+            sql`WHEN ${sql.raw(`'${Arr.getUnsafe(leavesBelow, i).replaceAll("'", "''")}'`)} THEN ${value}`,
         );
         return [key, sql`CASE ${type} ${sql.join(arms, " ")} END`.as(first.schema)];
       }),

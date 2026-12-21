@@ -538,7 +538,7 @@ const HstoreFromText: Schema.Codec<
       decode: (str) =>
         R.fromEntries(
           [...str.matchAll(hstorePair)].map((m) => [
-            unquote(m[1]!),
+            unquote(m[1] ?? ""),
             Option.map(Option.fromUndefinedOr(m[2]), unquote),
           ]),
         ),

@@ -90,6 +90,12 @@ export interface Options<B, Ext extends AnyExtension> {
 export const columnNames = (columns: Record<string, AnyColumnBuilder>): Record<string, string> =>
   R.fromEntries(R.toEntries(columns).map(([k, c]) => [k, c.config.name ?? k]));
 
+/** The SQL name of each column key, as a lookup. @internal */
+export const columnNameOf =
+  (columns: Record<string, AnyColumnBuilder>) =>
+  (key: string): string =>
+    columns[key]?.config.name ?? key;
+
 /** A virtual table of any module. */
 export const make = <
   const Name extends string,

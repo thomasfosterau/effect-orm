@@ -515,7 +515,7 @@ const subqueryInfo = (q: AnySubquery) => q[SubqueryTypeId];
 export const singleColumn = (q: AnySubquery): AnyCodec => {
   const { columns } = subqueryInfo(q);
   if (columns.length !== 1) throw new Error("This subquery must select exactly one field");
-  return columns[0]!;
+  return Arr.getUnsafe(columns, 0);
 };
 
 /** @internal A subquery's SQL in parentheses. */
@@ -771,7 +771,7 @@ const extreme = (
   const nodes = [first.node, ...rest.map((a) => operand(first, a))];
   const sqliteNode =
     nodes.length === 1
-      ? nodes[0]!
+      ? first.node
       : raw(
           `${sqlite}(`,
           ...list(

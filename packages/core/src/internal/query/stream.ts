@@ -115,7 +115,7 @@ export const seekPredicate = (
 ): Node => {
   const terms = keys.map((key, i) => {
     const parts: Array<string | Node> = [];
-    for (let j = 0; j < i; j++) parts.push(keys[j]!.node, " = ", param(values[j], AsIs), " AND ");
+    keys.slice(0, i).forEach((k, j) => parts.push(k.node, " = ", param(values[j], AsIs), " AND "));
     parts.push(key.node, key.direction === "ASC" ? " > " : " < ", param(values[i], AsIs));
     return raw("(", ...parts, ")");
   });

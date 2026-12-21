@@ -1,6 +1,8 @@
 import type * as Effect from "effect/Effect";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
+import * as R from "effect/Record";
+import * as Order from "effect/Order";
 import * as Effectable from "effect/Effectable";
 import * as Schema from "effect/Schema";
 import { type Connection, executeDecoded, type QueryError, read } from "../../Connection.ts";
@@ -89,8 +91,12 @@ export const planOrdered = (s: SelectState, keys: ReadonlyArray<string>): Plan =
       `A set operation's queries must select the same fields: ${keys.join(", ")} / ${own.join(", ")}`,
     );
   }
-  const ordered: Selection = {};
-  for (const k of keys) ordered[k] = selection[k]!;
+  const ordered: Selection = R.fromEntries(
+    Arr.sort(
+      R.toEntries(selection),
+      Order.mapInput(Order.Number, ([k]: readonly [string, unknown]) => keys.indexOf(k)),
+    ),
+  );
   return planSelection(ordered, outerJoined(s), (path) => path.join("."));
 };
 

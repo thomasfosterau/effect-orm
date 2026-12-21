@@ -172,7 +172,7 @@ export const create = (
       yield* Effect.scoped(
         Effect.gen(function* () {
           const sql = yield* options.admin ?? admin(ref);
-          yield* sql.unsafe(Role.grantTo(roles, credentials.role!));
+          yield* sql.unsafe(Role.grantTo(roles, role.base_username));
         }),
       ).pipe(Effect.onError(() => Effect.ignore(Api.deleteRole(ref.database, branch, role.id))));
     }

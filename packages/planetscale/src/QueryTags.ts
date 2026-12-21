@@ -64,9 +64,12 @@ const firstInvalid = (tags: Tags): InvalidTagError | undefined => {
  * URL-encoded, values in single quotes. Empty for no tags.
  */
 export const comment = (tags: Tags): string => {
-  const keys = Arr.sort(R.keys(tags), Order.String);
-  if (Arr.isReadonlyArrayEmpty(keys)) return "";
-  const pairs = keys.map((k) => `${encodeURIComponent(k)}='${encodeURIComponent(tags[k]!)}'`);
+  const entries = Arr.sort(
+    R.toEntries(tags),
+    Order.mapInput(Order.String, ([k]: readonly [string, string]) => k),
+  );
+  if (Arr.isReadonlyArrayEmpty(entries)) return "";
+  const pairs = entries.map(([k, v]) => `${encodeURIComponent(k)}='${encodeURIComponent(v)}'`);
   return `/*${pairs.join(",")}*/`;
 };
 

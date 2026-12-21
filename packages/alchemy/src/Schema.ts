@@ -63,7 +63,8 @@ const pickExport = (
   const databases = Object.entries(module).flatMap(([name, value]) =>
     name !== "default" && Database.isDatabase(value) ? [[name, value] as const] : [],
   );
-  if (databases.length === 1) return databases[0]![1];
+  const [only, ...others] = databases;
+  if (only !== undefined && Arr.isReadonlyArrayEmpty(others)) return only[1];
   if (Database.isDatabase(module.default)) return module.default;
   return fail(
     Arr.isReadonlyArrayEmpty(databases)

@@ -643,19 +643,18 @@ export const unnest = <
 ): NoInfer<Derived<A, UnnestRow<C, O>, never, "postgres">> => {
   const keys = R.keys(columns);
   if (Arr.isReadonlyArrayEmpty(keys)) throw new Error(`unnest("${alias}") needs a column`);
-  const codec = (k: string): AnyCodec => {
-    const col = columns[k]!;
-    return col.config.notNull ? col.schema : nullable(col.schema);
-  };
-  const casts = keys.map((k) => {
-    const col = columns[k]!;
-    const array = (arrays as Record<string, ReadonlyArray<unknown>>)[k]!;
-    return raw("CAST(", param(array, Schema.Array(codec(k))), ` AS ${col.config.sqlType}[])`);
+  const codec = (col: UnnestColumn<any>): AnyCodec =>
+    col.config.notNull ? col.schema : nullable(col.schema);
+  const casts = R.toEntries(columns).map(([k, col]) => {
+    const array = (arrays as Record<string, ReadonlyArray<unknown>>)[k] ?? [];
+    return raw("CAST(", param(array, Schema.Array(codec(col))), ` AS ${col.config.sqlType}[])`);
   });
   const args = casts.flatMap((cast, i) => (i ? [", ", cast] : [cast]));
   const ordinality = options?.ordinality;
   const names = [...keys, ...(ordinality ? [ordinality] : [])].map(quoteId).join(", ");
-  const fields: Record<string, AnyCodec> = R.fromEntries(keys.map((k) => [k, codec(k)]));
+  const fields: Record<string, AnyCodec> = R.fromEntries(
+    R.toEntries(columns).map(([k, col]) => [k, codec(col)]),
+  );
   const columnFields = { ...fields };
   if (ordinality) fields[ordinality] = SqlInt;
   const table = Table.unsafeMakeDerived(alias, fields, {
@@ -726,9 +725,8 @@ export const rowsFrom = <
     if (srf.ordinality)
       throw new Error(`rowsFrom("${alias}"): give ordinality to rowsFrom, not to its sources`);
     calls.push(...srf.calls);
-    for (const k of srf.columns) {
+    for (const [k, codec] of R.toEntries(srf.fields)) {
       if (k in fields) throw new Error(`rowsFrom("${alias}"): two sources have a column "${k}"`);
-      const codec = srf.fields[k]!;
       fields[k] = nullable(codec);
     }
   }
@@ -1249,7 +1247,7 @@ export const range = <
   bounds: Range.Bounds = "[)",
 ): Result<Range.Range<Range.ElementOf<T>>, ArgTables<Lo> | ArgTables<Hi>> => {
   const element = Range.elementCodec(type);
-  const info = Range.infoOf(Range.rangeCodec(type))!;
+  const info = { element: Range.elementSqlType(type) };
   const renderBound = (x: unknown): Node =>
     Option.isOption(x)
       ? Option.match(x, { onNone: () => raw(`CAST(NULL AS ${info.element})`), onSome: renderBound })

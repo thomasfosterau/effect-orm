@@ -48,7 +48,7 @@ const bundle = async (): Promise<string> => {
   });
   expect(refused).toEqual([]);
   const outputs = (Array.isArray(output) ? output : [output]) as Array<Rolldown.RolldownOutput>;
-  const chunk = outputs[0]!.output.find((o) => o.type === "chunk");
+  const chunk = outputs[0]?.output.find((o) => o.type === "chunk");
   return (chunk as Rolldown.OutputChunk).code;
 };
 

@@ -250,7 +250,7 @@ const structural = (ast: AST.AST): AST.AST => {
   for (let i = 0; i < 32; i++) {
     if (AST.isSuspend(a)) a = a.thunk();
     else if (a.encoding && !AST.isObjects(a) && !AST.isArrays(a))
-      a = a.encoding[a.encoding.length - 1]!.to;
+      a = Arr.lastNonEmpty(a.encoding).to;
     else return a;
   }
   return a;

@@ -679,7 +679,7 @@ const commentOn = (o: Snapshot.ObjectSnapshot, text: string | undefined): Readon
   const target =
     drop?.length === 1
       ? /^DROP ((?:MATERIALIZED )?[A-Z]+) (?:IF EXISTS )?(.+?)(?: CASCADE| RESTRICT)?$/.exec(
-          drop[0]!,
+          Arr.getUnsafe(drop, 0),
         )
       : null;
   if (!target)

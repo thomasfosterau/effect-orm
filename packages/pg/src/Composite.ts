@@ -80,7 +80,7 @@ export const parseRow = (text: string): ReadonlyArray<string | undefined> | unde
         i++;
         for (;;) {
           if (i >= end) return undefined;
-          const c = text[i]!;
+          const c = text.charAt(i);
           if (c === "\\") {
             value += text[i + 1] ?? "";
             i += 2;

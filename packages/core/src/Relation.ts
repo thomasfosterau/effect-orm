@@ -423,7 +423,7 @@ const loadOne = (
   const options = { orderBy: relation.orderBy };
   let values: Effect.Effect<ReadonlyArray<unknown>, QueryError>;
   if (relation.junction !== undefined) {
-    values = loadThrough(db, parents, relation);
+    values = loadThrough(db, parents, relation, relation.junction);
   } else if (relation.cardinality === "many") {
     const lookup = cached(relation, db, () =>
       Resolver.grouped(db, relation.target as any, relation.targetKey as any, options),
@@ -492,8 +492,8 @@ const loadThrough = (
   db: Resolver.Queryable<any>,
   parents: ReadonlyArray<Row>,
   relation: AnyRelation,
+  j: NonNullable<AnyRelation["junction"]>,
 ): Effect.Effect<ReadonlyArray<unknown>, QueryError> => {
-  const j = relation.junction!;
   const links = cached(relation, db, () =>
     Resolver.grouped(db, j.table as any, j.sourceKey as any),
   );
@@ -539,9 +539,12 @@ const loadThrough = (
     rows.forEach((r, i) => rank.set(r[relation.targetKey.key], i));
     return perParent.map((ls) =>
       Arr.sort(
-        ls.map((l) => l[j.targetKey.key]).filter((k) => rank.has(k)),
-        Order.mapInput(Order.Number, (k: unknown) => rank.get(k) ?? 0),
-      ).map((k) => rows[rank.get(k)!]),
+        ls.flatMap((l) => {
+          const i = rank.get(l[j.targetKey.key]);
+          return i === undefined ? [] : [i];
+        }),
+        Order.Number,
+      ).map((i) => rows[i]),
     );
   });
 };
@@ -555,7 +558,9 @@ const loadRows = (
   if (Arr.isReadonlyArrayEmpty(rows) || Arr.isReadonlyArrayEmpty(names))
     return Effect.succeed(rows);
   return Effect.map(
-    Effect.forEach(names, (name) => loadOne(db, rows, spec[name]!), { concurrency: "unbounded" }),
+    Effect.forEach(R.values(spec), (relation) => loadOne(db, rows, relation), {
+      concurrency: "unbounded",
+    }),
     (columns) =>
       rows.map((row, i) => ({
         ...row,
@@ -662,7 +667,7 @@ const isOrderTerm = (u: unknown): u is OrderTerm<any> => P.isTagged(u, "OrderTer
 
 /** The column of `aliased` declared under `column`'s key. */
 const aliasedColumn = (aliased: Table.AnyTable, column: Table.AnyColumn): AnyExpr =>
-  (Table.getColumns(aliased) as Record<string, AnyExpr>)[column.key]!;
+  retargetExpr(column, column.table, Table.meta(aliased).name);
 
 const valueOf = (json: AnyExpr) => makeExpr(json.node, json.schema);
 

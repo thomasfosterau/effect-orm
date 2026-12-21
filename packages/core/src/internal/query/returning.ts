@@ -126,7 +126,7 @@ export class ReturningQuery<
     alias: A,
   ): Derived<A, Row, never, D> {
     const self = this as ReturningQuery<Row, D, B>;
-    const plan = self.makePlan(([key]) => key!);
+    const plan = self.makePlan((path) => path.join("."));
     const body: SubqueryNode = {
       _tag: "Subquery",
       render: (c) => {
