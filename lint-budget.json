@@ -1,7 +1,6 @@
 {
   "effect(avoid-native-object-helpers)": 203,
   "effect(avoid-non-null-assertion)": 107,
-  "effect(avoid-object-type)": 62,
   "effect(avoid-untagged-errors)": 131,
   "effect(imperative-loops)": 196,
   "effect(no-chained-type-assertions)": 51,
