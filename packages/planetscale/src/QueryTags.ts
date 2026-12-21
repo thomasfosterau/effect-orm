@@ -52,7 +52,7 @@ export const invalid = (key: string, value: string): string | undefined => {
 };
 
 const firstInvalid = (tags: Tags): InvalidTagError | undefined => {
-  for (const [key, value] of Object.entries(tags)) {
+  for (const [key, value] of R.toEntries(tags)) {
     const reason = invalid(key, value);
     if (reason !== undefined) return new InvalidTagError({ key, value, reason });
   }

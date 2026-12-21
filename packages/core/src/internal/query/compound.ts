@@ -85,7 +85,7 @@ export const planOrdered = (s: SelectState, keys: ReadonlyArray<string>): Plan =
   if (!selection || !isFlatSelection(selection)) {
     throw new Error("A set operation needs flat selections: select({ a: t.a, ... })");
   }
-  const own = Object.keys(selection);
+  const own = R.keys(selection);
   if (own.length !== keys.length || own.some((k) => !keys.includes(k))) {
     throw new Error(
       `A set operation's queries must select the same fields: ${keys.join(", ")} / ${own.join(", ")}`,
@@ -106,7 +106,7 @@ export const operandOf = (q: AnySetOperand): Operand =>
     : { _tag: "Select", state: (q as AnySelect)["state"] };
 
 export const operandKeys = (o: Operand): ReadonlyArray<string> =>
-  P.isTagged(o, "Compound") ? o.state.keys : Object.keys(o.state.selection ?? {});
+  P.isTagged(o, "Compound") ? o.state.keys : R.keys(o.state.selection ?? {});
 
 export const renderOperand = (
   c: Compiler,
@@ -387,7 +387,7 @@ export class CompoundQuery<
   get [SubqueryTypeId](): Subquery<Row, Outer>[SubqueryTypeId] {
     return {
       node: compoundNode(this.state),
-      columns: Object.values(this.state.plan.fieldSchemas),
+      columns: R.values(this.state.plan.fieldSchemas),
     } as any;
   }
 

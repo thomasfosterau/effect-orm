@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as R from "effect/Record";
 import * as Match from "effect/Match";
 import * as Arr from "effect/Array";
 import * as Effectable from "effect/Effectable";
@@ -118,7 +119,7 @@ export const renderMergeInsert = (
 ) => {
   const m = Table.meta(table);
   const row = withSyncDefaults(table, values);
-  const columns = Object.values(m.columns).filter((col) => row[col.key] !== undefined);
+  const columns = R.values(m.columns).filter((col) => row[col.key] !== undefined);
   if (Arr.isReadonlyArrayEmpty(columns)) return "INSERT DEFAULT VALUES";
   const exprs = columns.map((col) => {
     const v = row[col.key];

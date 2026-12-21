@@ -4,6 +4,7 @@ import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as R from "effect/Record";
 import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -60,7 +61,7 @@ const pickExport = (
       ? value
       : fail(`export "${source.export}" of ${source.module} is not a Database`);
   }
-  const databases = Object.entries(module).flatMap(([name, value]) =>
+  const databases = R.toEntries(module).flatMap(([name, value]) =>
     name !== "default" && Database.isDatabase(value) ? [[name, value] as const] : [],
   );
   const [only, ...others] = databases;

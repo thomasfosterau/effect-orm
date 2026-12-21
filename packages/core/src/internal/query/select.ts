@@ -1,4 +1,5 @@
 import * as Arr from "effect/Array";
+import * as R from "effect/Record";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Effectable from "effect/Effectable";
@@ -548,7 +549,7 @@ export class SelectQuery<
     return {
       node: subqueryNode(this.state, plan),
       // A whole table is several columns, whatever its key count.
-      columns: flat ? Object.values(plan.fieldSchemas) : [],
+      columns: flat ? R.values(plan.fieldSchemas) : [],
     } as any;
   }
 

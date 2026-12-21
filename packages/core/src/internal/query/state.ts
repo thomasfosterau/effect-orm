@@ -3,6 +3,7 @@
  * streaming and `INSERT ... SELECT`.
  */
 import * as P from "effect/Predicate";
+import * as R from "effect/Record";
 import * as Arr from "effect/Array";
 import * as Schema from "effect/Schema";
 import { type Connection, type Operation, read, type Target, write } from "../../Connection.ts";
@@ -237,7 +238,7 @@ export const subqueryKeys = (node: Node, acc: Set<string> = new Set()): Set<stri
       for (const p of node.parts) if (!P.isString(p)) subqueryKeys(p, acc);
       break;
     case "Variant":
-      for (const v of Object.values(node.variants)) subqueryKeys(v, acc);
+      for (const v of R.values(node.variants)) subqueryKeys(v, acc);
       break;
   }
   return acc;
@@ -266,7 +267,7 @@ export const readsOf = (
     ...(Array.isArray(s.distinct) ? s.distinct : []),
   ];
   const exprs = (sel: Selection): ReadonlyArray<AnyExpr> =>
-    Object.values(sel).flatMap((f) => (Table.isTable(f) ? [] : isNested(f) ? exprs(f) : [f]));
+    R.values(sel).flatMap((f) => (Table.isTable(f) ? [] : isNested(f) ? exprs(f) : [f]));
   for (const field of exprs(effectiveSelection(s))) nodes.push(field.selectNode ?? field.node);
   for (const n of nodes) walk(n, acc);
   return [...acc];

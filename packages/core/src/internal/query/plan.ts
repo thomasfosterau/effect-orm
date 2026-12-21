@@ -3,6 +3,7 @@
  * build) and the rendering helpers every statement shares.
  */
 import type * as Effect from "effect/Effect";
+import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
 import { type DecodeError, decodeRows } from "../../Connection.ts";
 import { type Compiled, type Compiler, quoteQualified } from "../../Dialect.ts";
@@ -34,7 +35,7 @@ export const isNested = (field: SelectionField): field is NestedSelection =>
 
 /** Only expressions: no whole tables and no nested objects. */
 export const isFlatSelection = (selection: Selection): boolean =>
-  Object.values(selection).every((f) => !Table.isTable(f) && !isNested(f));
+  R.values(selection).every((f) => !Table.isTable(f) && !isNested(f));
 
 /**
  * Plans with the default aliases, by selection build: a trie walked by each
@@ -63,7 +64,7 @@ export const planNode = (selection: Selection): PlanNode => {
     node = next;
   };
   const walk = (sel: Selection) => {
-    for (const [key, field] of Object.entries(sel)) {
+    for (const [key, field] of R.toEntries(sel)) {
       if (isNested(field)) {
         step(key, nestedStart);
         walk(field);
@@ -114,10 +115,10 @@ export const buildPlan = (
     const builders: Array<(raw: Record<string, unknown>, out: Record<string, unknown>) => void> =
       [];
     const schemaFields: Record<string, AnyCodec> = {};
-    for (const [key, field] of Object.entries(sel)) {
+    for (const [key, field] of R.toEntries(sel)) {
       if (Table.isTable(field)) {
         const m = Table.meta(field);
-        const cols = Object.values(m.columns).map((c) => {
+        const cols = R.values(m.columns).map((c) => {
           const alias = aliasFor ? aliasFor([...path, key, c.key]) : nextAlias();
           fields.push({ alias, node: c.selectNode ?? c.node });
           return { key: c.key, alias };

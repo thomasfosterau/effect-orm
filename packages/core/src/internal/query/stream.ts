@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as R from "effect/Record";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
@@ -87,7 +88,7 @@ export const keysetKeys = (s: SelectState): ReadonlyArray<KeysetKey> | undefined
   if (m.source) return undefined;
   const pk = Table.primaryKeyColumns(s.from);
   if (Arr.isReadonlyArrayEmpty(pk)) return undefined;
-  const columns = Object.values(m.columns);
+  const columns = R.values(m.columns);
   const columnOf = (node: Node) =>
     P.isTagged(node, "Column") && node.table === m.name
       ? columns.find((c) => c.name === node.name)

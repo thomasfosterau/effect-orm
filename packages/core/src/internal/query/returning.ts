@@ -3,6 +3,7 @@
  * statement embeds in a function or trigger body.
  */
 import * as P from "effect/Predicate";
+import * as R from "effect/Record";
 import * as Effect from "effect/Effect";
 import * as Effectable from "effect/Effectable";
 import * as Schema from "effect/Schema";
@@ -71,7 +72,7 @@ export const writeSources = (table: Table.AnyTable, nodes: ReadonlyArray<Node>) 
 };
 
 export const valueNodes = (values: Record<string, unknown>): Array<Node> =>
-  Object.values(values).flatMap((v) => (isExpr(v) ? [v.node] : []));
+  R.values(values).flatMap((v) => (isExpr(v) ? [v.node] : []));
 
 /**
  * The rows a write returns. `D` is the dialects of the written table, which a
