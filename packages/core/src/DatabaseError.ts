@@ -177,7 +177,7 @@ export const isConstraintViolation = (u: unknown): u is ConstraintViolation =>
  *       Effect.retry({ while: DatabaseError.isRetryable, times: 3 }),
  *     )
  */
-export const isRetryable = (u: unknown): boolean => isSqlError(u) && u.isRetryable;
+export const isRetryable = (cause: unknown): boolean => isSqlError(cause) && cause.isRetryable;
 
 // ---------------------------------------------------------------------------
 // Mapping to domain errors

@@ -14,6 +14,7 @@
  * production branch), waits for the change to complete, and does nothing
  * when they all are. `catalog` lists what PlanetScale offers.
  */
+import { flow } from "effect/Function";
 import * as Option from "effect/Option";
 import * as HashMap from "effect/HashMap";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
@@ -207,21 +208,23 @@ const branchPath = (ref: BranchRef, ...rest: ReadonlyArray<string>) =>
     .map((s) => `/${encodeURIComponent(s)}`)
     .join("");
 
-const decode =
-  <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S, request: string) =>
-  (json: unknown) =>
-    Schema.decodeUnknownEffect(schema)(json).pipe(
-      Effect.mapError(
-        (cause) =>
-          new Api.PlanetScaleError({
-            request,
-            status: Option.none(),
-            code: Option.none(),
-            message: `Unexpected response: ${String(cause)}`,
-            cause,
-          }),
-      ),
-    );
+const decode = <S extends Schema.Top & { readonly DecodingServices: never }>(
+  schema: S,
+  request: string,
+) =>
+  flow(
+    Schema.decodeUnknownEffect(schema),
+    Effect.mapError(
+      (cause) =>
+        new Api.PlanetScaleError({
+          request,
+          status: Option.none(),
+          code: Option.none(),
+          message: `Unexpected response: ${String(cause)}`,
+          cause,
+        }),
+    ),
+  );
 
 /** The extensions a branch's cluster can enable, and whether each is. */
 export const list = (ref: BranchRef) =>

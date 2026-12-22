@@ -486,8 +486,8 @@ const applyKeyed = (
 
 const isUniqueOn =
   (name: string) =>
-  (error: unknown): boolean =>
-    error instanceof DatabaseError.UniqueViolation && Option.contains(error.constraint, name);
+  (cause: unknown): boolean =>
+    cause instanceof DatabaseError.UniqueViolation && Option.contains(cause.constraint, name);
 
 /**
  * Bind the chain to a tree's tables and the application's client service.

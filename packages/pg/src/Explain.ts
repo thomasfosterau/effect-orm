@@ -269,11 +269,11 @@ export const explain = <E = never>(
     return yield* sql
       .withTransaction(Effect.flatMap(run, (plan) => Effect.fail(new Rollback(plan))))
       .pipe(
-        Effect.catch((e: unknown) =>
+        Effect.catch((cause: unknown) =>
           // SAFETY: a `Rollback` carries the plan; any other failure is the run's own.
-          e instanceof Rollback
-            ? Effect.succeed(e.value as Plan)
-            : Effect.fail(e as SqlError | Schema.SchemaError),
+          cause instanceof Rollback
+            ? Effect.succeed(cause.value as Plan)
+            : Effect.fail(cause as SqlError | Schema.SchemaError),
         ),
       );
   });
