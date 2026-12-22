@@ -34,6 +34,12 @@ export interface NestedSelection {
 }
 export type Selection = Record<string, SelectionField>;
 
+/**
+ * A query's selection as a type parameter: `undefined` for `select()`, which
+ * selects whole rows. It is a type-level marker, never a value at run time.
+ */
+export type MaybeSelection = Selection | undefined;
+
 export type TablesMap = Record<string, Table.AnyTable>;
 
 export type FieldTables<F> = F extends { readonly [ExprTypeId]: any }

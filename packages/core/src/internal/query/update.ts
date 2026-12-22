@@ -146,7 +146,7 @@ export class UpdateQuery<
 export type UpdateWith<T extends Table.AnyTable, S extends string> = {
   readonly [K in keyof Table.Update<T>]?:
     | Table.Update<T>[K]
-    | Expr<Exclude<Table.Update<T>[K], AnyExpr | undefined>, Table.Scope<T> | S>;
+    | Expr<NonNullable<Exclude<Table.Update<T>[K], AnyExpr>>, Table.Scope<T> | S>;
 };
 
 /** A table `.from(...)` / `.using(...)` adds: not one already in the statement. */

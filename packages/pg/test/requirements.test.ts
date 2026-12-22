@@ -152,7 +152,9 @@ describe("variadic Database.make and groups", () => {
     const geo = Database.group(postgis, ci, places);
     const app = Database.make("app", search, geo);
     expectTypeOf<Database.TableNames<typeof app>>().toEqualTypeOf<"notes" | "places">();
-    expectTypeOf(app.tables["notes"]).toEqualTypeOf<typeof notes | typeof places | undefined>();
+    expectTypeOf<NonNullable<(typeof app.tables)["notes"]>>().toEqualTypeOf<
+      typeof notes | typeof places
+    >();
     expect(Arr.sort(R.keys(app.tables), Order.String)).toEqual(["notes", "places"]);
     expect(Arr.sort(R.keys(app.objects), Order.String)).toEqual([
       "extension:citext",

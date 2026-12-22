@@ -57,7 +57,7 @@ import {
   type QueryAllowed,
   type Requirements,
   type RowOf,
-  type Selection,
+  type MaybeSelection,
   type TablesDialects,
   type TablesMap,
   type Unbound,
@@ -185,7 +185,7 @@ export type LateralSubquery<T extends Table.AnyTable, Src extends string> = [
   : "A LATERAL join takes a subquery: query.as(alias).";
 
 export type SelectSetOperations<
-  Sel extends Selection | undefined,
+  Sel extends MaybeSelection,
   TM extends TablesMap,
   Nullable extends string,
   Joined extends boolean,
@@ -199,7 +199,7 @@ export type SelectSetOperations<
 >;
 
 export class SelectQuery<
-  Sel extends Selection | undefined,
+  Sel extends MaybeSelection,
   TM extends TablesMap,
   Nullable extends string,
   Joined extends boolean,
@@ -774,7 +774,7 @@ export type QueryTables<T extends Table.AnyTable, Dbs extends Database.AnyDataba
     : Database.TableNames<Database.Owning<T, Dbs>>;
 
 export class SelectBuilder<
-  Sel extends Selection | undefined,
+  Sel extends MaybeSelection,
   Dbs extends Database.AnyDatabase = Database.AnyDatabase,
   /** Tables the DISTINCT ON expressions read: the query must have them. */
   On extends string = never,

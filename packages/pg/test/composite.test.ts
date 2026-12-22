@@ -5,20 +5,21 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Column, Composite } from "../src/index.ts";
 
-/** Fields as `parseRow` gives them: `undefined` for NULL. */
-const fieldsOf = (fields: ReadonlyArray<string | undefined>) => fields.map(Option.fromUndefinedOr);
+/** A NULL field, and a field with a value, as `parseRow` gives them. */
+const NULL = Option.none<string>();
+const v = Option.some<string>;
 
 describe("Composite text form", () => {
   it.each([
-    ["()", [undefined]],
-    ["(,)", [undefined, undefined]],
-    ["(a,)", ["a", undefined]],
-    ["(,b)", [undefined, "b"]],
-    ['("",b)', ["", "b"]],
-    ['("a,b","say ""hi""","back\\\\slash")', ["a,b", 'say "hi"', "back\\slash"]],
-    ["(1 Main St,Melbourne,3000,f,)", ["1 Main St", "Melbourne", "3000", "f", undefined]],
+    ["()", [NULL]],
+    ["(,)", [NULL, NULL]],
+    ["(a,)", [v("a"), NULL]],
+    ["(,b)", [NULL, v("b")]],
+    ['("",b)', [v(""), v("b")]],
+    ['("a,b","say ""hi""","back\\\\slash")', [v("a,b"), v('say "hi"'), v("back\\slash")]],
+    ["(1 Main St,Melbourne,3000,f,)", [v("1 Main St"), v("Melbourne"), v("3000"), v("f"), NULL]],
   ] as const)("parses %s", (text, fields) => {
-    expect(Composite.parseRow(text)).toEqual(Option.some(fieldsOf(fields)));
+    expect(Composite.parseRow(text)).toEqual(Option.some(fields));
   });
 
   it("refuses malformed text", () => {
@@ -28,7 +29,7 @@ describe("Composite text form", () => {
   });
 
   it("formats what it parses", () => {
-    const fields = fieldsOf(["a,b", undefined, 'say "hi"', "back\\slash", ""]);
+    const fields = [v("a,b"), NULL, v('say "hi"'), v("back\\slash"), v("")];
     expect(Composite.parseRow(Composite.formatRow(fields))).toEqual(Option.some(fields));
   });
 });

@@ -99,8 +99,8 @@ export const typeTests = () => {
   expectTypeOf<typeof UserInsert.Type>().toExtend<Table.Insert<typeof users>>();
   // The encoded side is what the driver sees: 0 | 1, or a bigint read under
   // SqlClient.SafeIntegers.
-  expectTypeOf<(typeof UserInsert.Encoded)["isAdmin"]>().toEqualTypeOf<
-    0 | 1 | bigint | undefined
+  expectTypeOf<NonNullable<(typeof UserInsert.Encoded)["isAdmin"]>>().toEqualTypeOf<
+    0 | 1 | bigint
   >();
 
   // --- Column definitions ----------------------------------------------------

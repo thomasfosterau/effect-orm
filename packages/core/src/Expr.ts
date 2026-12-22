@@ -864,7 +864,7 @@ export interface SimpleCase<S, out T, out Tables extends string> extends Expr<Nu
 }
 
 interface CaseState {
-  readonly subject: AnyExpr | undefined;
+  readonly subject: Option.Option<AnyExpr>;
   readonly branches: ReadonlyArray<{ readonly when: unknown; readonly result: unknown }>;
 }
 
@@ -873,49 +873,61 @@ interface CaseState {
  * that of the first plain value. Plain values are then bound with it, so
  * Postgres sees one result type.
  */
-const caseTyping = (values: ReadonlyArray<unknown>): AnyExpr | undefined =>
-  values.find((v): v is AnyExpr => isExpr(v)) ??
-  values.filter((v) => !(Option.isOption(v) && Option.isNone(v))).map(literalValue)[0];
+const caseTyping = (values: ReadonlyArray<unknown>): Option.Option<AnyExpr> =>
+  Option.orElse(Arr.findFirst(values, isExpr), () =>
+    Option.map(
+      Arr.findFirst(values, (v) => !(Option.isOption(v) && Option.isNone(v))),
+      literalValue,
+    ),
+  );
 
-const caseValue = (typing: AnyExpr | undefined, v: unknown): Node => {
+const caseValue = (typing: Option.Option<AnyExpr>, v: unknown): Node => {
   if (isExpr(v)) return v.node;
   if (Option.isOption(v))
     return Option.match(v, { onNone: () => raw("NULL"), onSome: (a) => caseValue(typing, a) });
-  return typing ? bindTo(typing, v) : literalValue(v).node;
+  return Option.match(typing, {
+    onNone: () => literalValue(v).node,
+    onSome: (t) => bindTo(t, v),
+  });
 };
 
 /** A CASE result may be NULL when a branch's value may be. */
 const mayBeNull = (v: unknown): boolean => (isExpr(v) ? isNullable(v.schema) : Option.isOption(v));
 
-const renderCase = (s: CaseState, otherwise: { readonly value: unknown } | undefined) => {
-  const values = [...s.branches.map((b) => b.result), ...(otherwise ? [otherwise.value] : [])];
+const renderCase = (s: CaseState, otherwise: Option.Option<unknown>) => {
+  const values = [...s.branches.map((b) => b.result), ...Option.toArray(otherwise)];
   const typing = caseTyping(values);
   // A typing taken from a plain value carries its own cast, so bind the others the same way.
-  const typed = typing && !values.some(isExpr) ? undefined : typing;
+  const typed = values.some(isExpr) ? typing : Option.none();
   const parts: Array<string | Node> = ["(CASE"];
-  if (s.subject) parts.push(" ", s.subject.node);
+  if (Option.isSome(s.subject)) parts.push(" ", s.subject.value.node);
   for (const b of s.branches) {
     parts.push(
       " WHEN ",
-      s.subject ? operand(s.subject, b.when) : (b.when as AnyExpr).node,
+      Option.match(s.subject, {
+        onNone: () => (b.when as AnyExpr).node,
+        onSome: (subject) => operand(subject, b.when),
+      }),
       " THEN ",
       caseValue(typed, b.result),
     );
   }
-  if (otherwise) parts.push(" ELSE ", caseValue(typed, otherwise.value));
+  if (Option.isSome(otherwise)) parts.push(" ELSE ", caseValue(typed, otherwise.value));
   parts.push(" END)");
-  const schema = nonNull(typing ? typing.schema : Schema.Unknown);
+  const schema = nonNull(
+    Option.match(typing, { onNone: () => Schema.Unknown, onSome: (t) => t.schema }),
+  );
   return make(
     raw(...parts),
-    otherwise === undefined || values.some(mayBeNull) ? nullable(schema) : schema,
+    Option.isNone(otherwise) || values.some(mayBeNull) ? nullable(schema) : schema,
   );
 };
 
 const caseExpr = (s: CaseState): any => ({
-  ...renderCase(s, undefined),
+  ...renderCase(s, Option.none()),
   when: (when: unknown, then: unknown) =>
     caseExpr({ subject: s.subject, branches: [...s.branches, { when, result: then }] }),
-  else: (value: unknown) => renderCase(s, { value }),
+  else: (value: unknown) => renderCase(s, Option.some(value)),
 });
 
 /**
@@ -942,7 +954,7 @@ export const caseWhen = <L extends string, const V>(
           : U
     : never,
   L | ValueTables<V>
-> => caseExpr({ subject: undefined, branches: [{ when: condition, result: then }] });
+> => caseExpr({ subject: Option.none(), branches: [{ when: condition, result: then }] });
 
 /** The start of a simple `CASE`: its first branch. */
 interface CaseOf<S, L extends string> {
@@ -974,7 +986,7 @@ interface CaseOf<S, L extends string> {
  */
 export const caseOf = <S, L extends string>(subject: Expr<S, L>): CaseOf<S, L> => ({
   when: (value: unknown, then: unknown) =>
-    caseExpr({ subject, branches: [{ when: value, result: then }] }),
+    caseExpr({ subject: Option.some(subject), branches: [{ when: value, result: then }] }),
 });
 
 /** A column type to `cast` to: a column builder of the database's dialect. */
@@ -1182,7 +1194,7 @@ export interface Windowed<T, Tables extends string> {
  */
 export const windowFunction = <T, Tables extends string>(
   node: Node,
-  schema: AnyCodec | ((spec: WindowSpec<string> | undefined) => AnyCodec),
+  schema: AnyCodec | ((spec?: WindowSpec<string>) => AnyCodec),
   propagatesNull = false,
   selectNode?: Node,
 ): Windowed<T, Tables> => ({

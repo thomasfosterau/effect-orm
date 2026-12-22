@@ -141,18 +141,19 @@ export const transactionOptions = (h: Harness) => {
         // What a library store does when it can't know whether its caller
         // already opened a transaction.
         const store = Effect.fn("store")(function* () {
-          const options: Client.TransactionOptions | undefined = (yield* db.inTransaction)
-            ? undefined
-            : { isolationLevel: "serializable" };
-          return yield* db.transaction(
-            Effect.andThen(
-              db
-                .insert(s.users)
-                .values({ name: "Ada", email: options === undefined ? "inner@x" : "outer@x" }),
-              db.inTransaction,
-            ),
-            options,
+          const options = (yield* db.inTransaction)
+            ? Option.none()
+            : Option.some<Client.TransactionOptions>({ isolationLevel: "serializable" });
+          const insert = Effect.andThen(
+            db
+              .insert(s.users)
+              .values({ name: "Ada", email: Option.isNone(options) ? "inner@x" : "outer@x" }),
+            db.inTransaction,
           );
+          return yield* Option.match(options, {
+            onNone: () => db.transaction(insert),
+            onSome: (opts) => db.transaction(insert, opts),
+          });
         });
         expect(yield* db.inTransaction).toBe(false);
         expect(yield* store()).toBe(true);

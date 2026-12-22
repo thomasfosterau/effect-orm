@@ -199,11 +199,16 @@ const referenceSnapshot = (
 /** The table's primary key columns: a table-level constraint's, or those marked on columns. */
 export const primaryKeyOf = (
   table: TableSnapshot,
-): { readonly name: string | undefined; readonly columns: ReadonlyArray<string> } | undefined => {
+): Option.Option<{
+  readonly name: Option.Option<string>;
+  readonly columns: ReadonlyArray<string>;
+}> => {
   const pk = table.definition.constraints?.find((c) => c.type === "primaryKey");
-  if (pk) return { name: pk.name, columns: pk.columns };
+  if (pk) return Option.some({ name: Option.some(pk.name), columns: pk.columns });
   const columns = table.definition.columns.filter((c) => c.primaryKey).map((c) => c.name);
-  return Arr.isReadonlyArrayNonEmpty(columns) ? { name: undefined, columns } : undefined;
+  return Arr.isReadonlyArrayNonEmpty(columns)
+    ? Option.some({ name: Option.none(), columns })
+    : Option.none();
 };
 
 /** Snapshot a declaration, rendering SQL (views, index expressions) for `dialect`. */
@@ -266,7 +271,7 @@ export const fromDatabase = (database: Database.AnyDatabase, dialect: Dialect): 
       }
       const self = Table.qualifiedName(o);
       const deps = new Set<string>();
-      const dependOn = (table: string, namespace: string | undefined) => {
+      const dependOn = (table: string, namespace?: string) => {
         const name = qualifiedName(Option.fromUndefinedOr(namespace), table);
         if (name !== self) deps.add(relationKey(name));
       };

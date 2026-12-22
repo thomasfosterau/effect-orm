@@ -375,10 +375,11 @@ const alterColumnDefinition = (
 };
 
 /** The primary key as Postgres names it: declared, or `<table>_pkey`. */
-const primaryKey = (table: Snapshot.TableSnapshot) => {
-  const pk = Snapshot.primaryKeyOf(table);
-  return pk && { name: pk.name ?? `${table.name}_pkey`, columns: pk.columns };
-};
+const primaryKey = (table: Snapshot.TableSnapshot) =>
+  Option.map(Snapshot.primaryKeyOf(table), (pk) => ({
+    name: Option.getOrElse(pk.name, () => `${table.name}_pkey`),
+    columns: pk.columns,
+  }));
 
 const rlsOf = (table: Snapshot.TableSnapshot): Option.Option<RowLevelSecurity> =>
   Option.fromUndefinedOr(tableOptions(table).rowLevelSecurity);
@@ -443,7 +444,9 @@ const alterTable: Migration.TableRenderer["alter"] = (
   const validates = (c: Snapshot.ConstraintSnapshot) => validated.has(c.name);
   const statements = [
     ...partition.detach,
-    ...(pkChanged && pkBefore ? [`${t} DROP CONSTRAINT IF EXISTS ${q(pkBefore.name)}`] : []),
+    ...(pkChanged && Option.isSome(pkBefore)
+      ? [`${t} DROP CONSTRAINT IF EXISTS ${q(pkBefore.value.name)}`]
+      : []),
     ...others.flatMap((c) =>
       P.isTagged(c, "DropConstraint") && !validates(c.constraint)
         ? [`${t} DROP CONSTRAINT IF EXISTS ${q(c.constraint.name)}`]
@@ -467,8 +470,10 @@ const alterTable: Migration.TableRenderer["alter"] = (
         },
       });
     }),
-    ...(pkChanged && pkAfter
-      ? [`${t} ADD CONSTRAINT ${q(pkAfter.name)} PRIMARY KEY (${columnList(pkAfter.columns)})`]
+    ...(pkChanged && Option.isSome(pkAfter)
+      ? [
+          `${t} ADD CONSTRAINT ${q(pkAfter.value.name)} PRIMARY KEY (${columnList(pkAfter.value.columns)})`,
+        ]
       : []),
     ...others.flatMap((c) =>
       !P.isTagged(c, "AddConstraint")

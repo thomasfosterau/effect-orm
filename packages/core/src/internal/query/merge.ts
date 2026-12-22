@@ -73,7 +73,7 @@ export type MergeTarget<T extends Table.AnyTable> =
 export type MergeInsert<T extends Table.AnyTable, S extends string> = {
   readonly [K in keyof Table.Insert<T>]:
     | Table.Insert<T>[K]
-    | Expr<Exclude<Table.Insert<T>[K], AnyExpr | undefined>, S>;
+    | Expr<NonNullable<Exclude<Table.Insert<T>[K], AnyExpr>>, S>;
 };
 
 export type MergeAct =

@@ -107,13 +107,11 @@ export interface Relation<
   /** The column of the related rows the relation matches on. */
   readonly targetKey: Table.AnyColumn;
   /** For `through`: the junction table, and its columns pointing at each side. */
-  readonly junction:
-    | {
-        readonly table: Table.AnyTable;
-        readonly sourceKey: Table.AnyColumn;
-        readonly targetKey: Table.AnyColumn;
-      }
-    | undefined;
+  readonly junction: Option.Option<{
+    readonly table: Table.AnyTable;
+    readonly sourceKey: Table.AnyColumn;
+    readonly targetKey: Table.AnyColumn;
+  }>;
   /** The order of a parent's related rows (`many` and `through`). */
   readonly orderBy: ReadonlyArray<OrderTerm<any> | Expr<unknown, any>>;
   /** Relations to load on the related rows too. */
@@ -199,7 +197,7 @@ const make = (fields: {
 }): AnyRelation => {
   const self: AnyRelation = {
     [TypeId]: undefined as any,
-    junction: undefined,
+    junction: Option.none(),
     ...fields,
     orderBy: fields.orderBy ?? [],
     nested: fields.nested ?? {},
@@ -320,7 +318,7 @@ export const through = <From extends FkColumn, To extends FkColumn>(
       sourceKey,
       target: ownerOf(targetKey, `the column "${t.name}" references`),
       targetKey,
-      junction: { table: junction, sourceKey: f, targetKey: t },
+      junction: Option.some({ table: junction, sourceKey: f, targetKey: t }),
       orderBy: options?.orderBy,
     }),
   ) as any;
@@ -351,7 +349,7 @@ interface On {
  */
 export const on: On = (arg: Table.AnyColumn | AnyRelation): any => {
   if (isRelation(arg)) {
-    if (arg.junction !== undefined) {
+    if (Option.isSome(arg.junction)) {
       throw new DeclarationError({
         message: "Relation.on: a `through` relation joins two tables; join on each foreign key",
       });
@@ -410,9 +408,8 @@ const resolvers = new WeakMap<AnyRelation, WeakMap<object, unknown>>();
 const cached = <A>(relation: AnyRelation, db: WeakKey, build: () => A): A => {
   let byDb = resolvers.get(relation);
   if (byDb === undefined) resolvers.set(relation, (byDb = new WeakMap()));
-  let found = byDb.get(db) as A | undefined;
-  if (found === undefined) byDb.set(db, (found = build()));
-  return found;
+  if (!byDb.has(db)) byDb.set(db, build());
+  return byDb.get(db) as A;
 };
 
 /** Load one relation onto `parents`, giving each parent's value, in order. */
@@ -424,8 +421,8 @@ const loadOne = (
   const keyOf = (row: Row) => keyValue(row[relation.sourceKey.key]);
   const options = { orderBy: relation.orderBy };
   let values: Effect.Effect<ReadonlyArray<unknown>, QueryError>;
-  if (relation.junction !== undefined) {
-    values = loadThrough(db, parents, relation, relation.junction);
+  if (Option.isSome(relation.junction)) {
+    values = loadThrough(db, parents, relation, relation.junction.value);
   } else if (relation.cardinality === "many") {
     const lookup = cached(relation, db, () =>
       Resolver.grouped(db, relation.target as any, relation.targetKey as any, options),
@@ -494,7 +491,7 @@ const loadThrough = (
   db: Resolver.Queryable<any>,
   parents: ReadonlyArray<Row>,
   relation: AnyRelation,
-  j: NonNullable<AnyRelation["junction"]>,
+  j: Option.Option.Value<AnyRelation["junction"]>,
 ): Effect.Effect<ReadonlyArray<unknown>, QueryError> => {
   const links = cached(relation, db, () =>
     Resolver.grouped(db, j.table as any, j.sourceKey as any),
@@ -689,7 +686,7 @@ const jsonOf = (relation: AnyRelation, outer: string, depth: number): AnyExpr =>
   // The subquery yields the JSON value itself (not the `::text` a JSON
   // field is selected as), so it nests in the enclosing JSON as JSON.
   let query: any;
-  if (relation.junction === undefined) {
+  if (Option.isNone(relation.junction)) {
     const selection =
       relation.cardinality === "many"
         ? Json.agg(object, { orderBy: orderOf(relation, targetName, name) as any })
@@ -699,7 +696,7 @@ const jsonOf = (relation: AnyRelation, outer: string, depth: number): AnyExpr =>
       .from(target)
       .where(eq(aliasedColumn(target, relation.targetKey) as any, parentKey as any));
   } else {
-    const j = relation.junction;
+    const j = relation.junction.value;
     const junctionName = `_j${depth}`;
     const junction: any = Table.alias(j.table, junctionName);
     query = Query.unbound

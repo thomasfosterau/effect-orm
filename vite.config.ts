@@ -102,7 +102,6 @@ export default defineConfig({
       "effect/avoid-native-object-helpers": "warn",
       "effect/imperative-loops": "warn",
       "effect/no-unknown-parameters": "warn",
-      "effect/prefer-option-over-null": "warn",
       "effect/require-safety-comment-for-type-assertion": "warn",
       // `@effect/vitest`'s test functions are test blocks too.
       "vitest/no-standalone-expect": [
@@ -147,6 +146,15 @@ export default defineConfig({
       // `Option` at once.
       {
         files: ["packages/core/src/internal/wire.ts"],
+        rules: {
+          "effect/prefer-option-over-null": "off",
+        },
+      },
+      // `MaybeSelection` in selection.ts is a type parameter's bound, whose `undefined`
+      // marks `select()` with no selection; no value at run time has its type. It lives
+      // beside `Selection` because a module of its own raises the type budget.
+      {
+        files: ["packages/core/src/internal/query/selection.ts"],
         rules: {
           "effect/prefer-option-over-null": "off",
         },
