@@ -130,18 +130,18 @@ export interface TableMeta<TName extends string, Cols, TSqlName extends string =
         readonly body: Node;
         readonly recursive: boolean;
         /** `AS MATERIALIZED` (true) or `AS NOT MATERIALIZED` (false); unset lets the planner choose. */
-        readonly materialized?: boolean | undefined;
+        readonly materialized?: boolean;
         /** For a data-modifying CTE, the table it writes (qualified name). */
-        readonly writes?: string | undefined;
+        readonly writes?: string;
         /** Clauses after the body: Postgres's `SEARCH ...` and `CYCLE ...`. */
-        readonly clauses?: Node | undefined;
+        readonly clauses?: Node;
       }
     | undefined;
   /**
    * For a subquery source: the tables and views its query reads (qualified
    * names), so a client routes a query over it to the database that has them.
    */
-  readonly reads?: ReadonlyArray<string> | undefined;
+  readonly reads?: ReadonlyArray<string>;
   /** Table-level constraints, built on first use (see `Constraint`). */
   readonly constraints?: () => ReadonlyArray<AnyConstraint>;
   /** Schema objects the table needs beyond its columns' (see `requires`). */
@@ -1151,11 +1151,11 @@ export const unsafeMakeDerived = (
     readonly cte?: {
       readonly body: Node;
       readonly recursive: boolean;
-      readonly materialized?: boolean | undefined;
-      readonly writes?: string | undefined;
-      readonly clauses?: Node | undefined;
+      readonly materialized?: boolean;
+      readonly writes?: string;
+      readonly clauses?: Node;
     };
-    readonly namespace?: string | undefined;
+    readonly namespace?: string;
     readonly reads?: ReadonlyArray<string>;
   } = { sqlName: name },
 ): AnyTable => {

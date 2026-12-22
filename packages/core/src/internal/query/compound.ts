@@ -1,4 +1,5 @@
 import type * as Effect from "effect/Effect";
+import { definedKeys } from "../defined.ts";
 import { DeclarationError } from "../../DeclarationError.ts";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
@@ -364,7 +365,7 @@ export class CompoundQuery<
     const table = Table.unsafeMakeDerived(alias, this.state.plan.fieldSchemas, {
       sqlName: "",
       source,
-      cte: { body, recursive: false, materialized: options?.materialized },
+      cte: { body, recursive: false, ...definedKeys({ materialized: options?.materialized }) },
       reads: compoundSources(this.state),
     });
     return table as any;

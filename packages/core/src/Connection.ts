@@ -528,11 +528,11 @@ export interface BatchStep<A> {
    * The `Reactivity` keys a write invalidates once the batch succeeds, or a
    * function of the statement's decoded result that gives them.
    */
-  readonly keys?: Keys | ((result: unknown) => Keys) | undefined;
+  readonly keys?: Keys | ((result: unknown) => Keys);
   /** The table a write changes, whose declaration names its constraints. */
-  readonly table?: Table.AnyTable | undefined;
+  readonly table?: Table.AnyTable;
   /** The table a write changes, for read-your-writes (`Client.request`). */
-  readonly writes?: string | undefined;
+  readonly writes?: string;
 }
 
 export const BatchStepId: unique symbol = Symbol.for("effect-orm/BatchStep") as any;

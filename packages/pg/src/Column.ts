@@ -376,9 +376,9 @@ const NumberFromNumeric: Schema.Codec<number, string | number> = NumericText.pip
 
 interface NumericOptions {
   /** Total number of significant digits. */
-  readonly precision?: number | undefined;
+  readonly precision?: number;
   /** Digits after the decimal point. Needs `precision`. */
-  readonly scale?: number | undefined;
+  readonly scale?: number;
 }
 
 const numericType = (options: NumericOptions | undefined) =>
@@ -478,7 +478,7 @@ export const regconfig = () => custom("regconfig", Schema.String, { readAs: "tex
  */
 export const vector = (options: {
   readonly dimensions: number;
-  readonly extension?: Extension.Extension<"vector"> | undefined;
+  readonly extension?: Extension.Extension<"vector">;
 }): ColumnBuilder<
   Dialect.With<Requirement.With<Schema.Codec<ReadonlyArray<number>, string>, "vector">, "postgres">
 > =>

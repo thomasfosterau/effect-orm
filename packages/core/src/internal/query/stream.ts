@@ -31,7 +31,7 @@ export interface StreamOptions {
    * Rows per page where the driver cannot stream (SQLite) and the query is
    * read in pages. Default 1000. Ignored on Postgres.
    */
-  readonly pageSize?: number | undefined;
+  readonly pageSize?: number;
 }
 
 export const decodeRow = (plan: Plan, sql: string) => {

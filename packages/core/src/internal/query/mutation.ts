@@ -19,9 +19,9 @@ export interface MutationState {
   /** `undefined` means "every row", which must be asked for explicitly. */
   readonly where: ReadonlyArray<Node>;
   /** `UPDATE ... FROM` / `DELETE ... USING`: the other tables the statement reads. */
-  readonly from?: ReadonlyArray<Table.AnyTable> | undefined;
+  readonly from?: ReadonlyArray<Table.AnyTable>;
   /** `UPDATE OR ...` (SQLite). */
-  readonly or?: SqliteConflictAction | undefined;
+  readonly or?: SqliteConflictAction;
 }
 
 export const mutationKeys = (s: MutationState): Keys => {

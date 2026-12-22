@@ -3,6 +3,7 @@
  * statement embeds in a function or trigger body.
  */
 import * as P from "effect/Predicate";
+import { definedKeys } from "../defined.ts";
 import type { MutableRow } from "../row.ts";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
@@ -195,9 +196,11 @@ export class ReturningQuery<
       conn: this.conn,
       compiled: this.compileWith_(plan, render)(this.conn.dialect),
       decode: plan.decode as BatchStep<ReadonlyArray<Row>>["decode"],
-      keys: this.keys as BatchStep<unknown>["keys"],
       table: this.table,
-      writes: this.access._tag === "write" ? this.access.table : undefined,
+      ...definedKeys({
+        keys: this.keys as BatchStep<unknown>["keys"] | undefined,
+        writes: this.access._tag === "write" ? this.access.table : undefined,
+      }),
     }));
   }
 }

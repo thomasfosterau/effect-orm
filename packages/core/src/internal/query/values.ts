@@ -1,4 +1,5 @@
 import * as Option from "effect/Option";
+import { definedKeys } from "../defined.ts";
 import type { MutableRow, OpaqueColumns } from "../row.ts";
 import { DeclarationError } from "../../DeclarationError.ts";
 import * as Arr from "effect/Array";
@@ -256,7 +257,7 @@ export const recursive = <
   const table = Table.unsafeMakeDerived(name, fields, {
     sqlName: "",
     source: identifier(name),
-    cte: { body: compoundNode(combined["state"]), recursive: true, clauses },
+    cte: { body: compoundNode(combined["state"]), recursive: true, ...definedKeys({ clauses }) },
     reads: compoundSources(combined["state"]),
   });
   return table as any;

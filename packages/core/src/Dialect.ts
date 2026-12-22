@@ -7,6 +7,7 @@
  * dialect's `placeholder` is only used for `toSQL()` previews.
  */
 import { jsonText } from "./internal/json.ts";
+import { definedKeys } from "./internal/defined.ts";
 import { DeclarationError } from "./DeclarationError.ts";
 import * as Schema from "effect/Schema";
 import type * as Statement from "effect/sql/Statement";
@@ -236,7 +237,7 @@ export type Slot = ParamNode | FragmentNode;
  */
 export interface Compiled {
   /** How the dialect binds an encoded parameter (see `Dialect.bind`). */
-  readonly bind?: ((value: unknown) => unknown) | undefined;
+  readonly bind?: (value: unknown) => unknown;
   readonly text: string;
   readonly slots: ReadonlyArray<Slot>;
   readonly sql: string;
@@ -382,7 +383,7 @@ export class Compiler {
           ? bind(slot.value)
           : renderFragment(this.dialect, slot.fragment, bind, false),
     ).join("");
-    return { ...partial, sql, bind: this.dialect.bind };
+    return { ...partial, sql, ...definedKeys({ bind: this.dialect.bind }) };
   }
 }
 

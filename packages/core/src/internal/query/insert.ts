@@ -112,7 +112,7 @@ export const sqliteOr = (c: Compiler, or: SqliteConflictAction | undefined, what
 export interface ConflictTarget {
   readonly target: ReadonlyArray<string>;
   /** `ON CONFLICT ON CONSTRAINT name` (Postgres), instead of `target`. */
-  readonly constraint?: string | undefined;
+  readonly constraint?: string;
   /** The predicate of a partial unique index the target matches. */
   readonly targetWhere: Node | undefined;
 }
@@ -130,10 +130,10 @@ export interface InsertState {
   readonly table: Table.AnyTable;
   readonly rows: ReadonlyArray<MutableRow>;
   /** `INSERT ... SELECT`: the query whose rows are inserted, instead of `rows`. */
-  readonly select?: SelectState | undefined;
+  readonly select?: SelectState;
   readonly onConflict: OnConflict | undefined;
   /** `INSERT OR ...` (SQLite). */
-  readonly or?: SqliteConflictAction | undefined;
+  readonly or?: SqliteConflictAction;
 }
 
 export const insertInto = (c: Compiler, s: InsertState) =>
@@ -202,7 +202,10 @@ export const insertSelection = (s: SelectState): Record<string, AnyExpr> => {
       message: "insert(...).select(query) needs a flat selection: select({ a: t.a, ... })",
     });
   return R.fromEntries(
-    R.toEntries(selection).map(([k, e]) => [k, { ...(e as AnyExpr), selectNode: undefined }]),
+    R.toEntries(selection).map(([k, e]) => {
+      const { selectNode: _, ...expr } = e as AnyExpr;
+      return [k, expr];
+    }),
   );
 };
 

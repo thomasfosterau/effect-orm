@@ -101,7 +101,7 @@ export interface ColumnConfig {
   /** Application side default, evaluated for every inserted row. */
   readonly defaultFn: (() => unknown) | undefined;
   /** Application side default as an effect, run for every inserted row when the insert runs. */
-  readonly defaultEffect?: Effect.Effect<unknown> | undefined;
+  readonly defaultEffect?: Effect.Effect<unknown>;
   readonly references: (() => ColumnRef<unknown>) | undefined;
   readonly referenceOptions?: ReferenceOptions;
   /**
@@ -264,7 +264,8 @@ export class ColumnBuilder<
    * runs (like Drizzle's `$defaultFn`).
    */
   defaultFn(fn: () => S["Type"]): ColumnBuilder<S, NotNull, true, PrimaryKey, Generated, Ref> {
-    return this.with({ defaultFn: fn, defaultEffect: undefined });
+    const { defaultEffect: _, ...config } = this.config;
+    return new ColumnBuilder(this.schema, { ...config, defaultFn: fn });
   }
 
   /**

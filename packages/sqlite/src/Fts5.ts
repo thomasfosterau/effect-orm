@@ -285,9 +285,9 @@ export interface SnippetOptions<L extends string> {
   readonly open?: string;
   readonly close?: string;
   /** Text marking cut text at either end. `"…"` by default. */
-  readonly ellipsis?: string | undefined;
+  readonly ellipsis?: string;
   /** The most tokens to return, 1 to 64. 16 by default. */
-  readonly tokens?: number | undefined;
+  readonly tokens?: number;
 }
 
 /** `snippet(table, column, open, close, ellipsis, tokens)`: a short fragment around the matches. */

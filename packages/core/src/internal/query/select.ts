@@ -121,7 +121,7 @@ export interface CteOptions {
    * (false: let the planner inline it). Both dialects; unset leaves it to
    * the planner.
    */
-  readonly materialized?: boolean | undefined;
+  readonly materialized?: boolean;
 }
 
 /** What `db.with` takes: an uncorrelated subquery source, `query.as(name)` or `Query.recursive`. */
@@ -416,7 +416,7 @@ export class SelectQuery<
     const order = terms.map((t) =>
       isExpr(t)
         ? { node: t.node, direction: "ASC" as const }
-        : { node: t.expr.node, direction: t.direction, nulls: t.nulls },
+        : { node: t.expr.node, direction: t.direction, ...definedKeys({ nulls: t.nulls }) },
     );
     return this.with({ orderBy: [...this.state.orderBy, ...order] });
   }
@@ -516,7 +516,7 @@ export class SelectQuery<
     const table = Table.unsafeMakeDerived(alias, plan.fieldSchemas, {
       sqlName: "",
       source,
-      cte: { body, recursive: false, materialized: options?.materialized },
+      cte: { body, recursive: false, ...definedKeys({ materialized: options?.materialized }) },
       reads: sourcesOf(this.state),
     });
     return table as any;
