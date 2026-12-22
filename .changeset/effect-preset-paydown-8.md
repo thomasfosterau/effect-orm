@@ -17,3 +17,5 @@ In `@thomasfosterau/effect-orm-pg`, `Interval.parse` and `Interval.toDuration`, 
 In `@thomasfosterau/effect-orm-planetscale`, `QueryTags.invalid` returns an `Option` of the reason.
 
 `Table.partitioning` and `Table.partitionOfTable` (Postgres) return `Option`s.
+
+`Migration.Renderer`'s `comment` takes the comment as an `Option` (`none` clears it).

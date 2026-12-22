@@ -66,8 +66,8 @@ const lit = pg.literal;
 // Tables
 // ---------------------------------------------------------------------------
 
-const defaultOf = (col: Snapshot.ColumnSnapshot): string | undefined =>
-  col.default ? lit(col.default.value) : col.defaultSql;
+const defaultOf = (col: Snapshot.ColumnSnapshot): Option.Option<string> =>
+  col.default ? Option.some(lit(col.default.value)) : Option.fromUndefinedOr(col.defaultSql);
 
 const sameGenerated = (a: Snapshot.ColumnSnapshot, b: Snapshot.ColumnSnapshot) =>
   Equal.equals(a.generated, b.generated);
@@ -99,21 +99,25 @@ const identityClause = (identity: Snapshot.IdentitySnapshot): string => {
 };
 
 /** A column's identity, whether declared with `identity(...)` or `autoIncrement()`. */
-const identityOf = (col: Snapshot.ColumnSnapshot): Snapshot.IdentitySnapshot | undefined =>
-  col.identity ?? (col.autoIncrement ? { always: false } : undefined);
+const identityOf = (col: Snapshot.ColumnSnapshot): Option.Option<Snapshot.IdentitySnapshot> =>
+  col.identity
+    ? Option.some(col.identity)
+    : col.autoIncrement
+      ? Option.some({ always: false })
+      : Option.none();
 
 /** `ALTER COLUMN` statements that take a column from one identity to another. */
 const alterIdentity = (
   t: string,
   c: string,
-  before: Snapshot.IdentitySnapshot | undefined,
-  after: Snapshot.IdentitySnapshot | undefined,
+  from: Option.Option<Snapshot.IdentitySnapshot>,
+  to: Option.Option<Snapshot.IdentitySnapshot>,
 ): ReadonlyArray<string> => {
-  if (Equal.equals(before, after)) return [];
-  if (!after) return [`${t} ALTER COLUMN ${c} DROP IDENTITY IF EXISTS`];
-  if (!before) return [`${t} ALTER COLUMN ${c} ADD ${identityClause(after)}`];
-  const { always: a, ...next } = after;
-  const { always: b, ...prior } = before;
+  if (Equal.equals(from, to)) return [];
+  if (Option.isNone(to)) return [`${t} ALTER COLUMN ${c} DROP IDENTITY IF EXISTS`];
+  if (Option.isNone(from)) return [`${t} ALTER COLUMN ${c} ADD ${identityClause(to.value)}`];
+  const { always: a, ...next } = to.value;
+  const { always: b, ...prior } = from.value;
   const out: Array<string> = [];
   if (a !== b) out.push(`${t} ALTER COLUMN ${c} SET GENERATED ${a ? "ALWAYS" : "BY DEFAULT"}`);
   const options = Sequence.optionClauses(next, prior);
@@ -137,8 +141,7 @@ export const columnDefinition = (col: Snapshot.ColumnSnapshot): string => {
   if (col.primaryKey) line += " PRIMARY KEY";
   if (col.notNull && !col.primaryKey) line += " NOT NULL";
   if (col.unique) line += " UNIQUE";
-  const d = defaultOf(col);
-  if (d !== undefined) line += ` DEFAULT ${d}`;
+  line += Option.match(defaultOf(col), { onNone: () => "", onSome: (d) => ` DEFAULT ${d}` });
   if (col.references) {
     if (col.references.name !== undefined) line += ` CONSTRAINT ${q(col.references.name)}`;
     line += ` ${references(col.references)}`;
@@ -175,8 +178,7 @@ const addConstraint = (t: string, c: Snapshot.ConstraintSnapshot): string =>
 
 /** `PARTITION BY ...` for a partitioned table (see `Table.partitionBy`), or nothing. */
 const partitionClause = (table: Snapshot.TableSnapshot): string => {
-  const p = (table.definition.options as { readonly partitionBy?: PartitionBy } | undefined)
-    ?.partitionBy;
+  const p = tableOptions(table).partitionBy;
   return p ? ` PARTITION BY ${p.method} (${p.keys.join(", ")})` : "";
 };
 
@@ -187,10 +189,12 @@ interface TableOptions {
   readonly tablespace?: string;
   readonly inherits?: ReadonlyArray<ReadonlyArray<string>>;
   readonly partitionOf?: PartitionOf;
+  readonly partitionBy?: PartitionBy;
+  readonly rowLevelSecurity?: RowLevelSecurity;
 }
 
 const tableOptions = (table: Snapshot.TableSnapshot): TableOptions =>
-  (table.definition.options as TableOptions | undefined) ?? {};
+  table.definition.options ?? {};
 
 const qualified = (name: ReadonlyArray<string>): string => name.map(q).join(".");
 
@@ -236,18 +240,22 @@ export const createTable = (table: Snapshot.TableSnapshot): string => {
  */
 const alterPartition = (
   table: Snapshot.TableSnapshot,
-  before: PartitionOf | undefined,
-  after: PartitionOf | undefined,
+  before: Option.Option<PartitionOf>,
+  after: Option.Option<PartitionOf>,
 ): { readonly detach: ReadonlyArray<string>; readonly attach: ReadonlyArray<string> } =>
   Equal.equals(before, after)
     ? { detach: [], attach: [] }
     : {
-        detach: before
-          ? [`ALTER TABLE ${qualified(before.parent)} DETACH PARTITION ${qn(table)}`]
-          : [],
-        attach: after
-          ? [`ALTER TABLE ${qualified(after.parent)} ATTACH PARTITION ${qn(table)} ${after.bound}`]
-          : [],
+        detach: Option.match(before, {
+          onNone: () => [],
+          onSome: (p) => [`ALTER TABLE ${qualified(p.parent)} DETACH PARTITION ${qn(table)}`],
+        }),
+        attach: Option.match(after, {
+          onNone: () => [],
+          onSome: (p) => [
+            `ALTER TABLE ${qualified(p.parent)} ATTACH PARTITION ${qn(table)} ${p.bound}`,
+          ],
+        }),
       };
 
 /** `SET LOGGED`, storage parameters, `SET TABLESPACE` and `INHERIT` changes. */
@@ -280,9 +288,9 @@ const alterOptions = (
 const columnComment = (
   table: Snapshot.TableSnapshot,
   column: string,
-  text: string | undefined,
+  text: Option.Option<string>,
 ): string =>
-  `COMMENT ON COLUMN ${qn(table)}.${q(column)} IS ${text === undefined ? "NULL" : pg.literal(text)}`;
+  `COMMENT ON COLUMN ${qn(table)}.${q(column)} IS ${Option.match(text, { onNone: () => "NULL", onSome: pg.literal })}`;
 
 const alterColumn = (
   snapshot: Snapshot.TableSnapshot,
@@ -290,7 +298,9 @@ const alterColumn = (
   after: Snapshot.ColumnSnapshot,
 ): ReadonlyArray<string> => {
   const comment =
-    before.comment === after.comment ? [] : [columnComment(snapshot, after.name, after.comment)];
+    before.comment === after.comment
+      ? []
+      : [columnComment(snapshot, after.name, Option.fromUndefinedOr(after.comment))];
   const { comment: _b, ...b } = before;
   const { comment: _a, ...a } = after;
   if (Equal.equals(a, b)) return comment;
@@ -333,7 +343,7 @@ const alterColumnDefinition = (
     out.push(`${t} DROP CONSTRAINT IF EXISTS ${q(referenceName(table, before))}`);
   }
   if (before.type !== after.type) {
-    if (defaultOf(before) !== undefined) out.push(`${t} ALTER COLUMN ${c} DROP DEFAULT`);
+    if (Option.isSome(defaultOf(before))) out.push(`${t} ALTER COLUMN ${c} DROP DEFAULT`);
     out.push(
       `${t} ALTER COLUMN ${c} TYPE ${after.type}${after.collation ? ` COLLATE ${after.collation}` : ""} USING ${c}::${after.type}`,
     );
@@ -343,14 +353,14 @@ const alterColumnDefinition = (
   // An identity column must be NOT NULL: the identity goes before NOT NULL
   // is dropped, and comes after it is set.
   const identity = alterIdentity(t, c, identityOf(before), identityOf(after));
-  if (!identityOf(after)) out.push(...identity);
+  if (Option.isNone(identityOf(after))) out.push(...identity);
   if (before.notNull !== after.notNull) {
     out.push(`${t} ALTER COLUMN ${c} ${after.notNull ? "SET" : "DROP"} NOT NULL`);
   }
-  if (identityOf(after)) out.push(...identity);
+  if (Option.isSome(identityOf(after))) out.push(...identity);
   const d = defaultOf(after);
-  if (defaultOf(before) !== d || before.type !== after.type) {
-    if (d !== undefined) out.push(`${t} ALTER COLUMN ${c} SET DEFAULT ${d}`);
+  if (!Equal.equals(defaultOf(before), d) || before.type !== after.type) {
+    if (Option.isSome(d)) out.push(`${t} ALTER COLUMN ${c} SET DEFAULT ${d.value}`);
     else if (before.type === after.type) out.push(`${t} ALTER COLUMN ${c} DROP DEFAULT`);
   }
   if (!before.unique && after.unique) {
@@ -370,22 +380,25 @@ const primaryKey = (table: Snapshot.TableSnapshot) => {
   return pk && { name: pk.name ?? `${table.name}_pkey`, columns: pk.columns };
 };
 
-const rlsOf = (table: Snapshot.TableSnapshot): RowLevelSecurity | undefined =>
-  (table.definition.options as { readonly rowLevelSecurity?: RowLevelSecurity } | undefined)
-    ?.rowLevelSecurity;
+const rlsOf = (table: Snapshot.TableSnapshot): Option.Option<RowLevelSecurity> =>
+  Option.fromUndefinedOr(tableOptions(table).rowLevelSecurity);
+
+const forced = (rls: Option.Option<RowLevelSecurity>) => Option.exists(rls, (r) => r.force);
 
 /** `ALTER TABLE ... ENABLE / FORCE ROW LEVEL SECURITY` and back. */
 const alterRls = (
   t: string,
-  before: RowLevelSecurity | undefined,
-  after: RowLevelSecurity | undefined,
-): ReadonlyArray<string> => [
-  ...(!before && after ? [`${t} ENABLE ROW LEVEL SECURITY`] : []),
-  ...((before?.force ?? false) !== (after?.force ?? false)
-    ? [`${t} ${after?.force ? "FORCE" : "NO FORCE"} ROW LEVEL SECURITY`]
-    : []),
-  ...(before && !after ? [`${t} DISABLE ROW LEVEL SECURITY`] : []),
-];
+  before: Option.Option<RowLevelSecurity>,
+  after: Option.Option<RowLevelSecurity>,
+): ReadonlyArray<string> => {
+  return [
+    ...(Option.isNone(before) && Option.isSome(after) ? [`${t} ENABLE ROW LEVEL SECURITY`] : []),
+    ...(forced(before) !== forced(after)
+      ? [`${t} ${forced(after) ? "FORCE" : "NO FORCE"} ROW LEVEL SECURITY`]
+      : []),
+    ...(Option.isSome(before) && Option.isNone(after) ? [`${t} DISABLE ROW LEVEL SECURITY`] : []),
+  ];
+};
 
 const alterTable: Migration.TableRenderer["alter"] = (
   before,
@@ -394,11 +407,11 @@ const alterTable: Migration.TableRenderer["alter"] = (
   constraintChanges,
 ) => {
   const t = `ALTER TABLE ${qn(table)}`;
-  const partitionBefore = tableOptions(before).partitionOf;
-  const partitionAfter = tableOptions(table).partitionOf;
+  const partitionBefore = Option.fromUndefinedOr(tableOptions(before).partitionOf);
+  const partitionAfter = Option.fromUndefinedOr(tableOptions(table).partitionOf);
   const partition = alterPartition(table, partitionBefore, partitionAfter);
   // A partition's columns and constraints are its parent's: changed there.
-  const stays = partitionBefore !== undefined && partitionAfter !== undefined;
+  const stays = Option.isSome(partitionBefore) && Option.isSome(partitionAfter);
   const changes = stays ? [] : columnChanges;
   const constraints = stays ? [] : constraintChanges;
   if (partitionClause(before) !== partitionClause(table)) {
@@ -442,7 +455,7 @@ const alterTable: Migration.TableRenderer["alter"] = (
           return [
             `${t} ADD COLUMN ${columnDefinition({ ...ch.column, primaryKey: false })}`,
             ...(ch.column.comment !== undefined
-              ? [columnComment(table, ch.column.name, ch.column.comment)]
+              ? [columnComment(table, ch.column.name, Option.some(ch.column.comment))]
               : []),
           ];
         },
@@ -669,7 +682,10 @@ const extensionKind = Migration.kind<ExtensionDefinition>({
  * `COMMENT ON` an object: its target is what its kind's `DROP` names
  * (`TABLE t`, `FUNCTION f(int)`, `POLICY p ON t`...).
  */
-const commentOn = (o: Snapshot.ObjectSnapshot, text: string | undefined): ReadonlyArray<string> => {
+const commentOn = (
+  o: Snapshot.ObjectSnapshot,
+  text: Option.Option<string>,
+): ReadonlyArray<string> => {
   const drop = Snapshot.isTable(o)
     ? renderer.table.drop(o)
     : R.get({ ...Migration.defaultKinds(pg), ...renderer.kinds }, o.kind).pipe(
@@ -685,7 +701,7 @@ const commentOn = (o: Snapshot.ObjectSnapshot, text: string | undefined): Readon
   if (!target)
     return Migration.unsupported(`Postgres has no comments on ${o.kind} objects (${o.name})`);
   return [
-    `COMMENT ON ${target[1]} ${target[2]} IS ${text === undefined ? "NULL" : pg.literal(text)}`,
+    `COMMENT ON ${target[1]} ${target[2]} IS ${Option.match(text, { onNone: () => "NULL", onSome: pg.literal })}`,
   ];
 };
 
@@ -695,9 +711,9 @@ export const renderer: Migration.Renderer = {
   table: {
     create: (t) => [
       createTable(t),
-      ...alterRls(`ALTER TABLE ${qn(t)}`, undefined, rlsOf(t)),
+      ...alterRls(`ALTER TABLE ${qn(t)}`, Option.none(), rlsOf(t)),
       ...t.definition.columns.flatMap((c) =>
-        c.comment === undefined ? [] : [columnComment(t, c.name, c.comment)],
+        c.comment === undefined ? [] : [columnComment(t, c.name, Option.some(c.comment))],
       ),
     ],
     drop: (t) => [`DROP TABLE ${qn(t)}`],
