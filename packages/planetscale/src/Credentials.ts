@@ -148,10 +148,8 @@ export interface CreateOptions {
   >;
 }
 
-const ttlSeconds = (ttl: Duration.Input | undefined) =>
-  ttl === undefined
-    ? undefined
-    : Math.ceil(Duration.toMillis(Duration.fromInputUnsafe(ttl)) / 1000);
+const ttlSeconds = (ttl: Duration.Input) =>
+  Math.ceil(Duration.toMillis(Duration.fromInputUnsafe(ttl)) / 1000);
 
 /**
  * Create login credentials on a branch and grant them declared roles. If
@@ -163,7 +161,7 @@ export const create = (
 ): Effect.Effect<Credentials, Api.PlanetScaleError | SqlError, Api.Api> =>
   Effect.gen(function* () {
     const branch = ref.branch ?? "main";
-    const ttl = ttlSeconds(options.ttl);
+    const ttl = options.ttl === undefined ? undefined : ttlSeconds(options.ttl);
     const role = yield* Api.createRole(ref.database, branch, {
       ...definedKeys({ name: options.name, ttl }),
       inheritedRoles: options.inherit ?? [],

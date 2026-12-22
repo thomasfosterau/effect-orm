@@ -214,8 +214,8 @@ const decode =
         (cause) =>
           new Api.PlanetScaleError({
             request,
-            status: undefined,
-            code: undefined,
+            status: Option.none(),
+            code: Option.none(),
             message: `Unexpected response: ${String(cause)}`,
             cause,
           }),

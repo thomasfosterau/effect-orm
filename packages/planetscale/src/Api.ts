@@ -32,10 +32,10 @@ import * as Option from "effect/Option";
 export class PlanetScaleError extends Data.TaggedError("PlanetScaleError")<{
   /** `POST /organizations/acme/databases/app/branches`. */
   readonly request: string;
-  /** The HTTP status, or `undefined` when no response came back. */
-  readonly status: number | undefined;
-  /** PlanetScale's error code, e.g. `not_found`. */
-  readonly code: string | undefined;
+  /** The HTTP status, or `none` when no response came back. */
+  readonly status: Option.Option<number>;
+  /** PlanetScale's error code, e.g. `not_found`, when the response had one. */
+  readonly code: Option.Option<string>;
   readonly message: string;
   readonly cause?: unknown;
 }> {}
@@ -59,7 +59,7 @@ export interface ApiClient {
     path: string,
     options?: {
       readonly body?: unknown;
-      readonly query?: Readonly<Record<string, string | undefined>>;
+      readonly query?: Readonly<Record<string, string>>;
     },
   ) => Effect.Effect<unknown, PlanetScaleError>;
 }
@@ -83,8 +83,8 @@ export const make = (options: ApiOptions): Effect.Effect<ApiClient, never, HttpC
     const request: ApiClient["request"] = (method, path, opts = {}) => {
       const label = `${method} /organizations/${options.organization}${path}`;
       const fail = (
-        status: number | undefined,
-        code: string | undefined,
+        status: Option.Option<number>,
+        code: Option.Option<string>,
         message: string,
         cause?: unknown,
       ) => new PlanetScaleError({ request: label, status, code, message, cause });
@@ -92,19 +92,22 @@ export const make = (options: ApiOptions): Effect.Effect<ApiClient, never, HttpC
         HttpClientRequest.setHeader("authorization", authorization()),
         HttpClientRequest.acceptJson,
       );
-      const query = R.toEntries(opts.query ?? {}).filter(
-        (e): e is [string, string] => e[1] !== undefined,
-      );
+      const query = R.toEntries(opts.query ?? {});
       if (Arr.isReadonlyArrayNonEmpty(query)) req = HttpClientRequest.setUrlParams(req, query);
       if (opts.body !== undefined) req = HttpClientRequest.bodyJsonUnsafe(req, opts.body);
       return http.execute(req).pipe(
         Effect.mapError((cause) =>
-          fail(undefined, undefined, `Request failed: ${cause.message}`, cause),
+          fail(Option.none(), Option.none(), `Request failed: ${cause.message}`, cause),
         ),
         Effect.flatMap((response) =>
           Effect.gen(function* () {
             const text = yield* Effect.mapError(response.text, (cause) =>
-              fail(response.status, undefined, "Could not read the response", cause),
+              fail(
+                Option.some(response.status),
+                Option.none(),
+                "Could not read the response",
+                cause,
+              ),
             );
             const json: unknown =
               text === ""
@@ -112,16 +115,21 @@ export const make = (options: ApiOptions): Effect.Effect<ApiClient, never, HttpC
                 : yield* Effect.try({
                     try: () => parseJson(text),
                     catch: (cause) =>
-                      fail(response.status, undefined, `Not JSON: ${text.slice(0, 200)}`, cause),
+                      fail(
+                        Option.some(response.status),
+                        Option.none(),
+                        `Not JSON: ${text.slice(0, 200)}`,
+                        cause,
+                      ),
                   });
             if (response.status >= 200 && response.status < 300) return json;
             const body = Schema.decodeUnknownOption(ErrorBody)(json);
-            const code = Option.isSome(body) ? body.value.code : undefined;
+            const code = Option.flatMap(body, (b) => Option.fromUndefinedOr(b.code));
             const message =
               Option.isSome(body) && body.value.message !== undefined
                 ? body.value.message
                 : `HTTP ${response.status}`;
-            return yield* fail(response.status, code, message);
+            return yield* fail(Option.some(response.status), code, message);
           }),
         ),
       );
@@ -169,8 +177,8 @@ const decode =
       (cause) =>
         new PlanetScaleError({
           request,
-          status: undefined,
-          code: undefined,
+          status: Option.none(),
+          code: Option.none(),
           message: `Unexpected response: ${String(cause)}`,
           cause,
         }),
@@ -333,6 +341,6 @@ export const deleteRole = (
   Effect.gen(function* () {
     const api = yield* Api;
     yield* api.request("DELETE", path("databases", database, "branches", branch, "roles", id), {
-      query: { successor: options.successor },
+      query: definedKeys({ successor: options.successor }),
     });
   });
