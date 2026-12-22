@@ -223,8 +223,8 @@ catalogs:
       specifier: ^4.2.1
       version: 4.2.1
     '@electric-sql/pglite':
-      specifier: ^0.6.3
-      version: 0.6.3
+      specifier: ^0.6.4
+      version: 0.6.4
     '@electric-sql/pglite-postgis':
       specifier: ~0.3.3
       version: 0.3.3
@@ -387,7 +387,7 @@ importers:
         version: 4.2.1(effect@4.2.1)
       '@electric-sql/pglite':
         specifier: 'catalog:'
-        version: 0.6.3
+        version: 0.6.4
       '@thomasfosterau/effect-domain':
         specifier: 'catalog:'
         version: 0.2.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.4.0))(effect@4.2.1)
@@ -408,7 +408,7 @@ importers:
         version: 4.2.1(effect@4.2.1)
       '@electric-sql/pglite':
         specifier: 'catalog:'
-        version: 0.6.3
+        version: 0.6.4
       '@thomasfosterau/effect-orm':
         specifier: workspace:*
         version: link:../core
@@ -442,10 +442,10 @@ importers:
         version: 4.2.1(effect@4.2.1)
       '@electric-sql/pglite':
         specifier: 'catalog:'
-        version: 0.6.3
+        version: 0.6.4
       '@electric-sql/pglite-postgis':
         specifier: 'catalog:'
-        version: 0.3.3(@electric-sql/pglite@0.6.3)
+        version: 0.3.3(@electric-sql/pglite@0.6.4)
       effect:
         specifier: 'catalog:'
         version: 4.2.1
@@ -467,7 +467,7 @@ importers:
         version: 4.2.1(effect@4.2.1)
       '@electric-sql/pglite':
         specifier: 'catalog:'
-        version: 0.6.3
+        version: 0.6.4
       effect:
         specifier: 'catalog:'
         version: 4.2.1
@@ -900,8 +900,8 @@ packages:
   '@electric-sql/pglite@0.5.17':
     resolution: {integrity: sha512-8SvKjiUjaU+0O0dbxjOfN+jXz14TEqDWbwDkYOW1aQ11y/ph2JvFVI27ABBo5nfw+ZfSqy4hKCNlbnbB1TDE+g==}
 
-  '@electric-sql/pglite@0.6.3':
-    resolution: {integrity: sha512-iTCYXXUbH81ZxLZ2A79/pOSpVfPlP2lzxmWSCKTfvI6C6MoXuouHPl/PJwSPbvdq9YzJX+Vqp0SmsmykrUAYOQ==}
+  '@electric-sql/pglite@0.6.4':
+    resolution: {integrity: sha512-iRuBmkwJ0/vjJ9YQDJC1kk5s1eZI+hiNE9bvLXF7FaO0nvLyYc31l4sek+oDmBkBYz8rJp/XK6gg3SnTdNs0vQ==}
 
   '@emnapi/runtime@1.11.3':
     resolution: {integrity: sha512-Xz4Tpyki7XyrpbUK1jR1AhdAdaXyhhY4lZ3neLodmhpuWfy2PAQN5B46sAiU4liOXGLkHypn/qU+jvfWSCYYLA==}
@@ -3309,13 +3309,13 @@ snapshots:
       - '@vitest/ui'
       - vite
 
-  '@electric-sql/pglite-postgis@0.3.3(@electric-sql/pglite@0.6.3)':
+  '@electric-sql/pglite-postgis@0.3.3(@electric-sql/pglite@0.6.4)':
     dependencies:
-      '@electric-sql/pglite': 0.6.3
+      '@electric-sql/pglite': 0.6.4
 
   '@electric-sql/pglite@0.5.17': {}
 
-  '@electric-sql/pglite@0.6.3': {}
+  '@electric-sql/pglite@0.6.4': {}
 
   '@emnapi/runtime@1.11.3':
     dependencies:
