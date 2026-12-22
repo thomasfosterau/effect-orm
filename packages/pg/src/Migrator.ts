@@ -20,6 +20,8 @@
  */
 import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
 import * as Equal from "effect/Equal";
+import * as HashSet from "effect/HashSet";
+import * as HashMap from "effect/HashMap";
 import * as Effect from "effect/Effect";
 import { Dialect, Migration, Snapshot } from "@thomasfosterau/effect-orm";
 import type * as MigrationFiles from "@thomasfosterau/effect-orm/MigrationFiles";
@@ -427,21 +429,24 @@ const alterTable: Migration.TableRenderer["alter"] = (
   const pkChanged = !Equal.equals(pkBefore, pkAfter);
   const others = constraints.filter((c) => c.constraint.type !== "primaryKey");
   // A constraint that only stops being NOT VALID is validated, not recreated.
-  const added = new Map(
+  const added = HashMap.fromIterable(
     others.flatMap((c) =>
-      P.isTagged(c, "AddConstraint") ? [[c.constraint.name, c.constraint]] : [],
+      P.isTagged(c, "AddConstraint") ? [[c.constraint.name, c.constraint] as const] : [],
     ),
   );
-  const validated = new Set(
+  const validated = HashSet.fromIterable(
     others.flatMap((c) => {
       if (!P.isTagged(c, "DropConstraint") || !c.constraint.notValid) return [];
-      const next = added.get(c.constraint.name);
-      if (!next || next.notValid) return [];
       const { notValid: _b, ...rest } = c.constraint;
-      return Equal.equals(rest, next) ? [c.constraint.name] : [];
+      return Option.exists(
+        HashMap.get(added, c.constraint.name),
+        (next) => !next.notValid && Equal.equals(rest, next),
+      )
+        ? [c.constraint.name]
+        : [];
     }),
   );
-  const validates = (c: Snapshot.ConstraintSnapshot) => validated.has(c.name);
+  const validates = (c: Snapshot.ConstraintSnapshot) => HashSet.has(validated, c.name);
   const statements = [
     ...partition.detach,
     ...(pkChanged && Option.isSome(pkBefore)
@@ -478,7 +483,7 @@ const alterTable: Migration.TableRenderer["alter"] = (
     ...others.flatMap((c) =>
       !P.isTagged(c, "AddConstraint")
         ? []
-        : validated.has(c.constraint.name)
+        : HashSet.has(validated, c.constraint.name)
           ? [`${t} VALIDATE CONSTRAINT ${q(c.constraint.name)}`]
           : [addConstraint(t, c.constraint)],
     ),

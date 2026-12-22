@@ -19,6 +19,8 @@ import * as Inspectable from "effect/Inspectable";
 import type { MutableRow } from "./internal/row.ts";
 import { DeclarationError } from "./DeclarationError.ts";
 import * as HashSet from "effect/HashSet";
+import * as MutableHashMap from "effect/MutableHashMap";
+import * as MutableHashSet from "effect/MutableHashSet";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -129,7 +131,9 @@ export const ReadFromPrimary = Context.Reference<boolean>("effect-orm/ReadFromPr
  * `Option.none()` outside a request, where writes are not tracked.
  */
 export const RequestWrites = Context.Reference<
-  Option.Option<Map<SqlClient.SqlClient, Set<string>>>
+  Option.Option<
+    MutableHashMap.MutableHashMap<SqlClient.SqlClient, MutableHashSet.MutableHashSet<string>>
+  >
 >("effect-orm/RequestWrites", { defaultValue: () => Option.none() });
 
 /**
@@ -142,7 +146,7 @@ export const request = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<
     const writes = yield* RequestWrites;
     return yield* Option.isSome(writes)
       ? effect
-      : Effect.provideService(effect, RequestWrites, Option.some(new Map()));
+      : Effect.provideService(effect, RequestWrites, Option.some(MutableHashMap.empty()));
   });
 
 /**
@@ -157,9 +161,11 @@ export const recordWrite = (conn: Connection, table: string): Effect.Effect<void
       onSome: (byPrimary) =>
         conn.primary.afterCommit(
           Effect.sync(() => {
-            const tables = byPrimary.get(conn.primary) ?? new Set<string>();
-            tables.add(table);
-            byPrimary.set(conn.primary, tables);
+            const tables = Option.getOrElse(MutableHashMap.get(byPrimary, conn.primary), () =>
+              MutableHashSet.empty<string>(),
+            );
+            MutableHashSet.add(tables, table);
+            MutableHashMap.set(byPrimary, conn.primary, tables);
           }),
         ),
     }),
@@ -197,18 +203,24 @@ const routesToPrimary = (conn: Connection, access: Access): Effect.Effect<boolea
     if (Option.isSome(tx)) return true;
     // Read your writes: this request wrote one of the tables.
     const written = Option.flatMap(yield* RequestWrites, (byPrimary) =>
-      Option.fromUndefinedOr(byPrimary.get(conn.primary)),
+      MutableHashMap.get(byPrimary, conn.primary),
     );
-    return Option.isSome(written) && access.tables.some((t) => written.value.has(t));
+    return (
+      Option.isSome(written) && access.tables.some((t) => MutableHashSet.has(written.value, t))
+    );
   });
 
 /** The next replica in the rotation that is not resting, skipping `tried`. */
-const nextReplica = (conn: Connection, now: number, tried: ReadonlySet<number>): Target_ => {
+const nextReplica = (
+  conn: Connection,
+  now: number,
+  tried: MutableHashSet.MutableHashSet<number>,
+): Target_ => {
   const state = replicaStateOf(conn);
   const n = conn.replicas.length;
   for (let step = 0; step < n; step++) {
     const index = (state.cursor + step) % n;
-    if (tried.has(index) || Arr.getUnsafe(state.downUntil, index) > now) continue;
+    if (MutableHashSet.has(tried, index) || Arr.getUnsafe(state.downUntil, index) > now) continue;
     state.cursor = index + 1;
     return { _tag: "replica", index };
   }
@@ -222,7 +234,10 @@ const clientOf = (conn: Connection, target: Target_): SqlClient.SqlClient =>
 export const clientFor = (conn: Connection, access: Access): Effect.Effect<SqlClient.SqlClient> =>
   Effect.gen(function* () {
     if (yield* routesToPrimary(conn, access)) return conn.primary;
-    return clientOf(conn, nextReplica(conn, yield* Clock.currentTimeMillis, new Set()));
+    return clientOf(
+      conn,
+      nextReplica(conn, yield* Clock.currentTimeMillis, MutableHashSet.empty()),
+    );
   });
 
 const isConnectionError = (error: unknown): boolean =>
@@ -242,7 +257,7 @@ export const withClient = <A, E, R>(
 ): Effect.Effect<A, E, R> =>
   Effect.gen(function* () {
     if (yield* routesToPrimary(conn, access)) return yield* use(conn.primary);
-    const tried = new Set<number>();
+    const tried = MutableHashSet.empty<number>();
     const attempt = (target: Target_): Effect.Effect<A, E, R> =>
       isPrimary(target)
         ? use(conn.primary)
@@ -252,7 +267,7 @@ export const withClient = <A, E, R>(
                 const now = yield* Clock.currentTimeMillis;
                 const rest = Duration.toMillis(yield* ReplicaRetryAfter);
                 replicaStateOf(conn).downUntil[target.index] = now + rest;
-                tried.add(target.index);
+                MutableHashSet.add(tried, target.index);
                 yield* Effect.logWarning(
                   `effect-orm: replica ${target.index} of "${conn.database ?? "database"}" failed to connect; retrying the read elsewhere`,
                 ).pipe(Effect.annotateLogs({ cause: String(error) }));

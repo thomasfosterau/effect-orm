@@ -19,6 +19,7 @@
 import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
 import type { MutableRow } from "@thomasfosterau/effect-orm/internal/row";
 import * as Option from "effect/Option";
+import * as HashMap from "effect/HashMap";
 import * as HashSet from "effect/HashSet";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -257,17 +258,18 @@ export const kinds = {
     drop: (o) => [`DROP TYPE IF EXISTS ${qn(o)}`],
     // Fields are changed in place, so the columns of this type stay.
     replace: (before, after) => {
-      const b = new Map(before.definition.fields);
+      const b = HashMap.fromIterable(before.definition.fields);
       const a = after.definition.fields;
       const names = HashSet.fromIterable(a.map(([k]) => k));
       const actions = [
-        ...[...b.keys()].filter((k) => !HashSet.has(names, k)).map((k) => `DROP ATTRIBUTE ${q(k)}`),
+        ...before.definition.fields
+          .filter(([k]) => !HashSet.has(names, k))
+          .map(([k]) => `DROP ATTRIBUTE ${q(k)}`),
         ...a.flatMap(([k, t]) =>
-          !b.has(k)
-            ? [`ADD ATTRIBUTE ${q(k)} ${t}`]
-            : b.get(k) !== t
-              ? [`ALTER ATTRIBUTE ${q(k)} TYPE ${t} CASCADE`]
-              : [],
+          Option.match(HashMap.get(b, k), {
+            onNone: () => [`ADD ATTRIBUTE ${q(k)} ${t}`],
+            onSome: (was) => (was !== t ? [`ALTER ATTRIBUTE ${q(k)} TYPE ${t} CASCADE`] : []),
+          }),
         ),
       ];
       return Option.some(

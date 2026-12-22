@@ -3,6 +3,8 @@
  * build) and the rendering helpers every statement shares.
  */
 import type * as Effect from "effect/Effect";
+import * as MutableHashMap from "effect/MutableHashMap";
+import * as MutableHashSet from "effect/MutableHashSet";
 import * as Option from "effect/Option";
 import type { MutableRow } from "../row.ts";
 import { DeclarationError } from "../../DeclarationError.ts";
@@ -49,21 +51,22 @@ export const isFlatSelection = (selection: Selection): boolean =>
  * so a reused plan is the one `buildPlan` would make.
  */
 export interface PlanNode {
-  readonly next: Map<string, WeakMap<object, PlanNode>>;
-  plans?: Map<string, Plan>;
+  readonly next: MutableHashMap.MutableHashMap<string, WeakMap<object, PlanNode>>;
+  plans?: MutableHashMap.MutableHashMap<string, Plan>;
 }
 
-export const plans: PlanNode = { next: new Map() };
+export const plans: PlanNode = { next: MutableHashMap.empty() };
 export const nestedStart = {};
 export const nestedEnd = {};
 
 export const planNode = (selection: Selection): PlanNode => {
   let node = plans;
   const step = (key: string, value: WeakKey) => {
-    let byValue = node.next.get(key);
-    if (byValue === undefined) node.next.set(key, (byValue = new WeakMap()));
+    const found = MutableHashMap.get(node.next, key);
+    const byValue = Option.isSome(found) ? found.value : new WeakMap<object, PlanNode>();
+    if (Option.isNone(found)) MutableHashMap.set(node.next, key, byValue);
     let next = byValue.get(value);
-    if (next === undefined) byValue.set(value, (next = { next: new Map() }));
+    if (next === undefined) byValue.set(value, (next = { next: MutableHashMap.empty() }));
     node = next;
   };
   const walk = (sel: Selection) => {
@@ -81,7 +84,7 @@ export const planNode = (selection: Selection): PlanNode => {
 
 export const planSelection = (
   selection: Selection,
-  nullable: ReadonlySet<string>,
+  nullable: MutableHashSet.MutableHashSet<string>,
   /**
    * Column aliases by selection path (`[key]`, or `[key, column]` for a
    * table). Without it, aliases are `c0`, `c1`...: short and collision free.
@@ -90,12 +93,11 @@ export const planSelection = (
 ): Plan => {
   if (aliasFor !== undefined) return buildPlan(selection, nullable, aliasFor);
   const node = planNode(selection);
-  const key = nullable.size === 0 ? "" : [...nullable].sort().join("\0");
-  let plan = node.plans?.get(key);
-  if (plan === undefined) {
-    plan = buildPlan(selection, nullable);
-    (node.plans ??= new Map()).set(key, plan);
-  }
+  const key = MutableHashSet.size(nullable) === 0 ? "" : [...nullable].sort().join("\0");
+  const cached = node.plans === undefined ? Option.none() : MutableHashMap.get(node.plans, key);
+  if (Option.isSome(cached)) return cached.value;
+  const plan = buildPlan(selection, nullable);
+  MutableHashMap.set((node.plans ??= MutableHashMap.empty()), key, plan);
   return plan;
 };
 
@@ -107,7 +109,7 @@ interface Level {
 
 export const buildPlan = (
   selection: Selection,
-  nullable: ReadonlySet<string>,
+  nullable: MutableHashSet.MutableHashSet<string>,
   aliasFor?: (path: ReadonlyArray<string>) => string,
 ): Plan => {
   const fields: Array<{ alias: string; node: Node }> = [];
@@ -125,7 +127,7 @@ export const buildPlan = (
           fields.push({ alias, node: c.selectNode ?? c.node });
           return { key: c.key, alias };
         });
-        const isNullable = nullable.has(m.name);
+        const isNullable = MutableHashSet.has(nullable, m.name);
         builders.push((raw, out) => {
           if (isNullable && cols.every((c) => raw[c.alias] === null)) {
             out[key] = null;
@@ -151,7 +153,8 @@ export const buildPlan = (
           out[key] = raw[alias];
         });
         const isNullable =
-          field.propagatesNull && [...tablesOf(field.node)].some((t) => nullable.has(t));
+          field.propagatesNull &&
+          [...tablesOf(field.node)].some((t) => MutableHashSet.has(nullable, t));
         schemaFields[key] = isNullable ? nullableCodec(field.schema) : field.schema;
       }
     }

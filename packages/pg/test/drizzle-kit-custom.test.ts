@@ -2,6 +2,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { MutableRow } from "@thomasfosterau/effect-orm/internal/row";
 import * as Arr from "effect/Array";
+import type * as HashSet from "effect/HashSet";
+import * as Order from "effect/Order";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -101,6 +103,8 @@ const website = Database.make("website", {
 });
 const declared = Snapshot.fromDatabase(website, Dialect.postgres);
 
+const names = (set: HashSet.HashSet<string>) => Arr.sort([...set], Order.String);
+
 describe("DrizzleKit custom migrations", () => {
   it("reads what a custom migration's SQL sets up", () => {
     const t = DrizzleKit.touchedBy(
@@ -110,12 +114,12 @@ describe("DrizzleKit custom migrations", () => {
       CREATE MATERIALIZED VIEW core.stats AS SELECT 1;
       ALTER TYPE mood ADD VALUE 'ok';`,
     );
-    expect([...t.indexes]).toEqual(["core.node_version_single_create"]);
-    expect([...t.constraintTables]).toEqual(["core.node_version"]);
-    expect([...t.tables]).toEqual(["audit"]);
-    expect([...t.columns]).toEqual(["Audit.at", "Audit.Id"]);
-    expect([...t.views]).toEqual(["core.stats"]);
-    expect([...t.enums]).toEqual(["mood"]);
+    expect(names(t.indexes)).toEqual(["core.node_version_single_create"]);
+    expect(names(t.constraintTables)).toEqual(["core.node_version"]);
+    expect(names(t.tables)).toEqual(["audit"]);
+    expect(names(t.columns)).toEqual(["Audit.Id", "Audit.at"]);
+    expect(names(t.views)).toEqual(["core.stats"]);
+    expect(names(t.enums)).toEqual(["mood"]);
   });
 
   it("lists what a custom migration set up as unchecked, not as differences", () => {

@@ -99,7 +99,6 @@ export default defineConfig({
       // These still have findings, held at `warn` and capped by
       // lint-budget.json so the counts only go down. Move a rule back to
       // `error` (drop its line) once its count reaches zero.
-      "effect/avoid-native-object-helpers": "warn",
       "effect/imperative-loops": "warn",
       "effect/no-unknown-parameters": "warn",
       "effect/require-safety-comment-for-type-assertion": "warn",

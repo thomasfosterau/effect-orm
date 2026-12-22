@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as MutableHashSet from "effect/MutableHashSet";
 import type { MutableRow } from "../row.ts";
 import { DeclarationError } from "../../DeclarationError.ts";
 import * as R from "effect/Record";
@@ -105,17 +106,18 @@ export const keysetKeys = (s: SelectState): Option.Option<ReadonlyArray<KeysetKe
       ? Arr.findFirst(columns, (c) => c.name === node.name)
       : Option.none();
   const keys: Array<KeysetKey> = [];
-  const seen = new Set<string>();
+  const seen = MutableHashSet.empty<string>();
   for (const o of s.orderBy) {
     const found = columnOf(o.node);
     if (Option.isNone(found)) return Option.none();
     const c = found.value;
     if (!(c.config.notNull || c.config.primaryKey || pk.includes(c))) return Option.none();
-    if (seen.has(c.name)) continue;
-    seen.add(c.name);
+    if (MutableHashSet.has(seen, c.name)) continue;
+    MutableHashSet.add(seen, c.name);
     keys.push({ node: c.node, direction: o.direction });
   }
-  for (const c of pk) if (!seen.has(c.name)) keys.push({ node: c.node, direction: "ASC" });
+  for (const c of pk)
+    if (!MutableHashSet.has(seen, c.name)) keys.push({ node: c.node, direction: "ASC" });
   return Option.some(keys);
 };
 

@@ -681,7 +681,7 @@ const literalKind = (ast: SchemaAST.AST): Option.Option<"string" | "number" | "b
   const members = SchemaAST.isLiteral(ast) ? [ast] : SchemaAST.isUnion(ast) ? ast.types : [];
   if (Arr.isReadonlyArrayEmpty(members) || !members.every((t) => SchemaAST.isLiteral(t)))
     return Option.none();
-  const kinds = new Set(
+  const kinds = Arr.dedupe(
     members.map((t) =>
       P.isString(t.literal)
         ? "string"
@@ -692,9 +692,7 @@ const literalKind = (ast: SchemaAST.AST): Option.Option<"string" | "number" | "b
             : undefined,
     ),
   );
-  if (kinds.size !== 1) return Option.none();
-  const [kind] = kinds;
-  return Option.fromUndefinedOr(kind);
+  return kinds.length === 1 ? Option.fromUndefinedOr(kinds[0]) : Option.none();
 };
 
 const portable = (field: AnyCodec, ast: SchemaAST.AST): Option.Option<AnyColumnBuilder> => {

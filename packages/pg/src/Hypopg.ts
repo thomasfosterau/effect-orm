@@ -17,6 +17,7 @@
  * plans the query and removes them inside one transaction.
  */
 import * as Arr from "effect/Array";
+import * as HashMap from "effect/HashMap";
 import * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
 import type * as Statement from "effect/sql/Statement";
@@ -113,8 +114,10 @@ export const explain = (
           ? yield* sql.unsafe<{ "QUERY PLAN": unknown }>(`EXPLAIN (FORMAT JSON) ${query}`)
           : yield* sql<{ "QUERY PLAN": unknown }>`EXPLAIN (FORMAT JSON) ${query}`;
         const plan = yield* Explain.fromJson(rows[0]?.["QUERY PLAN"]);
-        const byHypoName = new Map(hypothetical.map((h) => [h.hypoName, h.index.name]));
-        const used = plan.indexes.map((n) => byHypoName.get(n) ?? n);
+        const byHypoName = HashMap.fromIterable(
+          hypothetical.map((h) => [h.hypoName, h.index.name] as const),
+        );
+        const used = plan.indexes.map((n) => Option.getOrElse(HashMap.get(byHypoName, n), () => n));
         return {
           plan: plan.json,
           cost: Option.getOrElse(plan.root.totalCost, () => Number.NaN),

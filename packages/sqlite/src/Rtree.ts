@@ -22,6 +22,7 @@
  * auxiliary, in order: min, max, min, max...
  */
 import * as Arr from "effect/Array";
+import * as HashSet from "effect/HashSet";
 import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import type { SqliteOnly } from "@thomasfosterau/effect-orm/Dialect";
 import { and, gte, lte, Table } from "@thomasfosterau/effect-orm";
@@ -53,10 +54,10 @@ const tableOf =
   (name, columns, options = {}) => {
     const nameOf = VirtualTable.columnNameOf(columns);
     const keys = R.keys(columns);
-    const auxiliary = new Set<string>(options.auxiliary ?? []);
+    const auxiliary = HashSet.fromIterable<string>(options.auxiliary ?? []);
     const [id, ...rest] = keys;
-    const coordinates = rest.filter((k) => !auxiliary.has(k));
-    if (id === undefined || auxiliary.has(id)) {
+    const coordinates = rest.filter((k) => !HashSet.has(auxiliary, k));
+    if (id === undefined || HashSet.has(auxiliary, id)) {
       throw new DeclarationError({
         message: `R*Tree table ${name}: the first column must be its integer id`,
       });
@@ -66,7 +67,7 @@ const tableOf =
         message: `R*Tree table ${name}: needs 1 to 5 min/max column pairs, not ${coordinates.length} columns`,
       });
     }
-    const aux = rest.filter((k) => auxiliary.has(k));
+    const aux = rest.filter((k) => HashSet.has(auxiliary, k));
     return VirtualTable.make(name, {
       extension,
       module: options.int32 ? "rtree_i32" : "rtree",

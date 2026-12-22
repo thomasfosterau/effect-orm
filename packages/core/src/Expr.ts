@@ -16,6 +16,7 @@
  */
 import type { SqlNullable } from "./internal/wire.ts";
 import * as Option from "effect/Option";
+import * as MutableHashSet from "effect/MutableHashSet";
 import { definedKeys } from "./internal/defined.ts";
 import { DeclarationError } from "./DeclarationError.ts";
 import { hasProperty } from "effect/Predicate";
@@ -139,10 +140,13 @@ export const identifier = (name: string): IdentifierNode => ({ _tag: "Identifier
  * Every table (or alias) referenced by a node. A subquery is its own scope:
  * the tables it reads are not referenced by the enclosing expression.
  */
-export const tablesOf = (node: Node, acc: Set<string> = new Set()): Set<string> => {
+export const tablesOf = (
+  node: Node,
+  acc: MutableHashSet.MutableHashSet<string> = MutableHashSet.empty(),
+): MutableHashSet.MutableHashSet<string> => {
   switch (node._tag) {
     case "Column":
-      acc.add(node.table);
+      MutableHashSet.add(acc, node.table);
       break;
     case "Raw":
       for (const p of node.parts) if (!P.isString(p)) tablesOf(p, acc);
@@ -155,10 +159,13 @@ export const tablesOf = (node: Node, acc: Set<string> = new Set()): Set<string> 
 };
 
 /** The SQL names of the tables read by the subqueries inside a node. */
-export const subquerySources = (node: Node, acc: Set<string> = new Set()): Set<string> => {
+export const subquerySources = (
+  node: Node,
+  acc: MutableHashSet.MutableHashSet<string> = MutableHashSet.empty(),
+): MutableHashSet.MutableHashSet<string> => {
   switch (node._tag) {
     case "Subquery":
-      for (const s of node.sources) acc.add(s);
+      for (const s of node.sources) MutableHashSet.add(acc, s);
       break;
     case "Raw":
       for (const p of node.parts) if (!P.isString(p)) subquerySources(p, acc);

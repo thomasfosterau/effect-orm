@@ -118,7 +118,7 @@ const tableOf =
     const nameOf = VirtualTable.columnNameOf(columns);
     const own = R.keys(columns).filter((k) => k !== "rowid");
     const ftsColumns = own.map((k) => quote(nameOf(k)));
-    const unindexed = new Set<string>(options.unindexed ?? []);
+    const unindexed = HashSet.fromIterable<string>(options.unindexed ?? []);
     const content = options.content;
     const external = content !== undefined && content !== "";
     const contentTable = external ? Table.getName(content) : undefined;
@@ -142,7 +142,7 @@ const tableOf =
           ? [options.prefix]
           : options.prefix;
     const args = [
-      ...own.map((k) => `${quote(nameOf(k))}${unindexed.has(k) ? " UNINDEXED" : ""}`),
+      ...own.map((k) => `${quote(nameOf(k))}${HashSet.has(unindexed, k) ? " UNINDEXED" : ""}`),
       ...(content === "" ? ["content=''"] : []),
       ...(external
         ? [`content=${literal(contentTable ?? "")}`, `content_rowid=${literal(rowid ?? "")}`]

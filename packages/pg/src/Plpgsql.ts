@@ -43,6 +43,8 @@
 import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
 import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import * as Option from "effect/Option";
+import * as MutableHashMap from "effect/MutableHashMap";
+import * as MutableHashSet from "effect/MutableHashSet";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import type * as Effect from "effect/Effect";
 import * as Fn from "effect/Function";
@@ -67,7 +69,7 @@ export type StatementTypeId = typeof StatementTypeId;
 interface RenderContext {
   readonly dialect: Dialect.Dialect;
   readonly expr: (node: Expr.Node) => string;
-  readonly sources: Set<string>;
+  readonly sources: MutableHashSet.MutableHashSet<string>;
 }
 
 /** A PL/pgSQL statement. `R` is what it returns, if it is (or holds) a `RETURN`. */
@@ -98,7 +100,7 @@ const indent = (lines: ReadonlyArray<string>): Array<string> => lines.map((l) =>
 
 const embed = (ctx: RenderContext, q: Query.Embeddable): Query.Embedded => {
   const e = q[Query.EmbedId]();
-  for (const s of e.sources) ctx.sources.add(s);
+  for (const s of e.sources) MutableHashSet.add(ctx.sources, s);
   return e;
 };
 
@@ -138,13 +140,15 @@ const token = (kind: "b" | "r" = "b") => `\u0001${kind}${nextToken++}\u0001`;
 const TOKEN = /\u0001([br])\d+\u0001/g;
 
 const renumber = (text: string): string => {
-  const names = new Map<string, string>();
+  const names = MutableHashMap.empty<string, string>();
   const counts = { b: 0, r: 0 };
-  return text.replace(TOKEN, (t, kind: "b" | "r") => {
-    let n = names.get(t);
-    if (n === undefined) names.set(t, (n = `_${kind}${++counts[kind]}`));
-    return n;
-  });
+  return text.replace(TOKEN, (t, kind: "b" | "r") =>
+    Option.getOrElse(MutableHashMap.get(names, t), () => {
+      const n = `_${kind}${++counts[kind]}`;
+      MutableHashMap.set(names, t, n);
+      return n;
+    }),
+  );
 };
 
 const LABEL = /^[a-z_][a-z0-9_]*$/;
@@ -255,7 +259,7 @@ const makeBlock = <R>(
 };
 
 const context = (dialect: Dialect.Dialect): RenderContext => {
-  const sources = new Set<string>();
+  const sources = MutableHashSet.empty<string>();
   return {
     dialect,
     sources,
