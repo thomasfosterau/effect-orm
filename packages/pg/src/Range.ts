@@ -12,6 +12,7 @@
  *     const week = Range.make("2024-01-01", "2024-01-08") // daterange [2024-01-01, 2024-01-08)
  */
 import * as BigDecimal from "effect/BigDecimal";
+import * as MutableHashMap from "effect/MutableHashMap";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -317,13 +318,13 @@ interface Codecs<T> {
   readonly multirange: Schema.Codec<Multirange<T>, string, never, never>;
 }
 
-const codecCache = new Map<string, Codecs<any>>();
+const codecCache = MutableHashMap.empty<string, Codecs<any>>();
 
 /** The codecs of the range type `name` over `e`, and its multirange's. */
 const codecsOf = <T>(name: string, e: ElementType<T>, multirangeType: string): Codecs<T> => {
   const key = `${name}\u0000${e.sqlType}\u0000${multirangeType}`;
-  const cached = codecCache.get(key);
-  if (cached) return cached;
+  const cached = MutableHashMap.get(codecCache, key);
+  if (Option.isSome(cached)) return cached.value;
   const elementCodec = Schema.String.pipe(
     Schema.decodeTo(
       e.schema,
@@ -384,7 +385,7 @@ const codecsOf = <T>(name: string, e: ElementType<T>, multirangeType: string): C
   infos.set(range, { ...shared, sqlType: name, multi: false });
   infos.set(multirange, { ...shared, sqlType: multirangeType, multi: true });
   const codecs: Codecs<T> = { element: elementCodec, range, multirange };
-  codecCache.set(key, codecs);
+  MutableHashMap.set(codecCache, key, codecs);
   return codecs;
 };
 

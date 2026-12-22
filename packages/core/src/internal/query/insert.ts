@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as MutableHashSet from "effect/MutableHashSet";
 import * as Option from "effect/Option";
 import type { MutableRow } from "../row.ts";
 import { DeclarationError } from "../../DeclarationError.ts";
@@ -323,7 +324,7 @@ export type ColumnOf<T extends Table.AnyTable> = ColumnsOf<T>[keyof ColumnsOf<T>
 export const insertSources = (s: InsertState) =>
   writeSources(s.table, [
     ...(s.select
-      ? [subqueryNode(s.select, planSelection(insertSelection(s.select), new Set()))]
+      ? [subqueryNode(s.select, planSelection(insertSelection(s.select), MutableHashSet.empty()))]
       : []),
     ...s.rows.flatMap(valueNodes),
     ...(s.onConflict?._tag === "Update" ? valueNodes(s.onConflict.set) : []),

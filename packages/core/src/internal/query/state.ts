@@ -3,6 +3,7 @@
  * streaming and `INSERT ... SELECT`.
  */
 import * as Option from "effect/Option";
+import * as MutableHashSet from "effect/MutableHashSet";
 import * as P from "effect/Predicate";
 import { DeclarationError } from "../../DeclarationError.ts";
 import * as R from "effect/Record";
@@ -244,10 +245,13 @@ export const sourcesOf = (s: SelectState): ReadonlyArray<string> =>
 export const keysOf = (s: SelectState): ReadonlyArray<string> =>
   readsOf(s, sourceKeys, subqueryKeys);
 
-export const subqueryKeys = (node: Node, acc: Set<string> = new Set()): Set<string> => {
+export const subqueryKeys = (
+  node: Node,
+  acc: MutableHashSet.MutableHashSet<string> = MutableHashSet.empty(),
+): MutableHashSet.MutableHashSet<string> => {
   switch (node._tag) {
     case "Subquery":
-      for (const k of node.keys ?? node.sources) acc.add(k);
+      for (const k of node.keys ?? node.sources) MutableHashSet.add(acc, k);
       break;
     case "Raw":
       for (const p of node.parts) if (!P.isString(p)) subqueryKeys(p, acc);
@@ -262,14 +266,14 @@ export const subqueryKeys = (node: Node, acc: Set<string> = new Set()): Set<stri
 export const readsOf = (
   s: SelectState,
   names: (table: Table.AnyTable) => ReadonlyArray<string>,
-  walk: (node: Node, acc: Set<string>) => void,
+  walk: (node: Node, acc: MutableHashSet.MutableHashSet<string>) => void,
 ): ReadonlyArray<string> => {
-  const acc = new Set<string>();
+  const acc = MutableHashSet.empty<string>();
   const tables = [s.from, ...s.joins.map((j) => j.table), ...s.ctes];
   for (const t of tables) {
     const cte = Table.meta(t).cte;
     if (cte) walk(cte.body, acc);
-    for (const name of names(t)) acc.add(name);
+    for (const name of names(t)) MutableHashSet.add(acc, name);
     const source = Table.meta(t).source;
     if (source) walk(source, acc);
   }
@@ -299,16 +303,17 @@ export const subqueryNode = (s: SelectState, plan: Plan): SubqueryNode => ({
  * The tables on the nullable side of an outer join: a LEFT JOIN's table, the
  * tables before a RIGHT JOIN, and both sides of a FULL JOIN.
  */
-export const outerJoined = (s: SelectState): Set<string> => {
+export const outerJoined = (s: SelectState): MutableHashSet.MutableHashSet<string> => {
   const before: Array<string> = [Table.meta(s.from).name];
-  const nullable = new Set<string>();
+  const nullable = MutableHashSet.empty<string>();
   for (const j of s.joins) {
     const name = Table.meta(j.table).name;
-    if (j.kind === "RIGHT" || j.kind === "FULL") for (const t of before) nullable.add(t);
-    if (j.kind === "LEFT" || j.kind === "FULL") nullable.add(name);
+    if (j.kind === "RIGHT" || j.kind === "FULL")
+      for (const t of before) MutableHashSet.add(nullable, t);
+    if (j.kind === "LEFT" || j.kind === "FULL") MutableHashSet.add(nullable, name);
     before.push(name);
   }
-  for (const t of s.groupingNullable ?? []) nullable.add(t);
+  for (const t of s.groupingNullable ?? []) MutableHashSet.add(nullable, t);
   return nullable;
 };
 

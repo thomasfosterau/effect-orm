@@ -3,6 +3,7 @@
  * statement embeds in a function or trigger body.
  */
 import * as P from "effect/Predicate";
+import * as MutableHashSet from "effect/MutableHashSet";
 import * as Option from "effect/Option";
 import { definedKeys } from "../defined.ts";
 import type { MutableRow } from "../row.ts";
@@ -70,7 +71,7 @@ export const embedFields = (plan: Plan): Embedded["fields"] =>
 
 /** The table a write targets, and the tables its expressions' subqueries read. */
 export const writeSources = (table: Table.AnyTable, nodes: ReadonlyArray<Node>) => {
-  const acc = new Set<string>([Table.qualifiedName(table)]);
+  const acc = MutableHashSet.make(Table.qualifiedName(table));
   for (const n of nodes) subquerySources(n, acc);
   return [...acc];
 };
@@ -215,7 +216,7 @@ export const namedAliases = (path: ReadonlyArray<string>) => path.join(".");
 export const returningPlan =
   (table: Table.AnyTable, selection?: Record<string, AnyExpr>) =>
   (aliasFor?: (path: ReadonlyArray<string>) => string) =>
-    planSelection(selection ?? Table.meta(table).columns, new Set(), aliasFor);
+    planSelection(selection ?? Table.meta(table).columns, MutableHashSet.empty(), aliasFor);
 
 /**
  * The keys a `RETURNING` write invalidates. When the write did not pin its

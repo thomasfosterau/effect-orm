@@ -15,6 +15,7 @@
  * when they all are. `catalog` lists what PlanetScale offers.
  */
 import * as Option from "effect/Option";
+import * as HashMap from "effect/HashMap";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
@@ -296,8 +297,10 @@ export const enable = (ref: BranchRef, names: ReadonlyArray<string>, options: En
   Effect.gen(function* () {
     if (Arr.isReadonlyArrayEmpty(names) && options.parameters === undefined) return undefined;
     const available = yield* list(ref);
-    const byName = new Map(available.map((e) => [e.name, e]));
-    const unknown = names.filter((n) => !byName.get(n)?.can_enable);
+    const byName = HashMap.fromIterable(available.map((e) => [e.name, e] as const));
+    const unknown = names.filter(
+      (n) => !Option.exists(HashMap.get(byName, n), (e) => e.can_enable),
+    );
     if (Arr.isReadonlyArrayNonEmpty(unknown))
       return yield* new ExtensionNotOfferedError({ names: unknown });
     const enabled = available
@@ -314,7 +317,7 @@ export const enable = (ref: BranchRef, names: ReadonlyArray<string>, options: En
       yield* api.request("PATCH", p, {
         body: {
           // The list replaces the cluster's: keep what is enabled.
-          extensions: Arr.sort(new Set([...enabled, ...names]), Order.String),
+          extensions: Arr.sort(Arr.dedupe([...enabled, ...names]), Order.String),
           ...definedKeys({ parameters: options.parameters }),
         },
       }),

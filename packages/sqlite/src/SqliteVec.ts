@@ -25,6 +25,7 @@
 import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
 import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import * as Option from "effect/Option";
+import * as HashSet from "effect/HashSet";
 import * as P from "effect/Predicate";
 import * as Result from "effect/Result";
 import type * as Dialect from "@thomasfosterau/effect-orm/Dialect";
@@ -187,8 +188,8 @@ const tableOf =
   (extension: Extension.AnyExtension): TableFn =>
   (name, columns, options = {}) => {
     const nameOf = VirtualTable.columnNameOf(columns);
-    const partition = new Set<string>(options.partitionKeys ?? []);
-    const auxiliary = new Set<string>(options.auxiliary ?? []);
+    const partition = HashSet.fromIterable<string>(options.partitionKeys ?? []);
+    const auxiliary = HashSet.fromIterable<string>(options.auxiliary ?? []);
     const metric = (options.distanceMetric ?? {}) as Record<string, DistanceMetric>;
     const entries = R.toEntries(columns);
     const pk = entries.find(([k, c]) => c.config.primaryKey && k !== "rowid")?.[0];
@@ -203,8 +204,8 @@ const tableOf =
         return `${n} ${vec}${m}`;
       }
       if (k === pk) return `${n} ${scalarType(c, k)} primary key`;
-      if (partition.has(k)) return `${n} ${scalarType(c, k)} partition key`;
-      if (auxiliary.has(k)) return `+${n} ${scalarType(c, k)}`;
+      if (HashSet.has(partition, k)) return `${n} ${scalarType(c, k)} partition key`;
+      if (HashSet.has(auxiliary, k)) return `+${n} ${scalarType(c, k)}`;
       return `${n} ${scalarType(c, k)}`;
     });
     if (options.chunkSize !== undefined) args.push(`chunk_size=${options.chunkSize}`);

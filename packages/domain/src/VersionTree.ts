@@ -48,6 +48,9 @@
  */
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as P from "effect/Predicate";
+import * as HashSet from "effect/HashSet";
+import * as MutableHashSet from "effect/MutableHashSet";
+import * as MutableHashMap from "effect/MutableHashMap";
 import * as R from "effect/Record";
 import * as Arr from "effect/Array";
 import type { AnyColumnBuilder } from "@thomasfosterau/effect-orm/Column";
@@ -497,9 +500,11 @@ export function tables<
     readonly stable: Table.AnyTable;
     readonly version: Table.AnyTable;
   }
-  const built = new Map<string, Built>();
+  const built = MutableHashMap.empty<string, Built>();
   const builtOf = (name: string): Built =>
-    built.get(name) ?? fail(`level "${name}" is built after a level that needs it`);
+    Option.getOrElse(MutableHashMap.get(built, name), () =>
+      fail(`level "${name}" is built after a level that needs it`),
+    );
   // Parents first, so a level's parent tables exist when it is built.
   const ordered = [...tree.levels].sort((a, b) => a.ancestors.length - b.ancestors.length);
   for (const level of ordered) {
@@ -585,7 +590,7 @@ export function tables<
         ...(hook.constraints?.(t) ?? []),
       ],
     );
-    built.set(level.name, { stable, version: levelVersion });
+    MutableHashMap.set(built, level.name, { stable, version: levelVersion });
   }
 
   const facts: Record<string, Record<string, Table.AnyTable>> = {};
@@ -674,18 +679,21 @@ export function tables<
   const all = [
     identity,
     version,
-    ...[...built.values()].flatMap(({ stable, version: versionTable }) => [stable, versionTable]),
+    ...[...MutableHashMap.values(built)].flatMap(({ stable, version: versionTable }) => [
+      stable,
+      versionTable,
+    ]),
     ...R.values(facts).flatMap((level) => R.values(level)),
     ...R.values(keyed),
     ...R.values(pointers),
   ];
-  const seen = new Set<string>();
+  const seen = MutableHashSet.empty<string>();
   for (const table of all) {
     const name = Table.getName(table);
-    if (seen.has(name)) {
+    if (MutableHashSet.has(seen, name)) {
       fail(`two of the tree's tables are named "${name}"; rename a level, key or pointer`);
     }
-    seen.add(name);
+    MutableHashSet.add(seen, name);
   }
 
   // SAFETY: every level, fact, key and pointer of `tree` was built above under its own name, as `Tables` maps them.
@@ -911,16 +919,16 @@ export const views = <
     view: string,
     parts: ReadonlyArray<{ readonly source: string; readonly selection: Selection }>,
   ) => {
-    const sources = new Map<string, string>();
+    const sources = MutableHashMap.empty<string, string>();
     for (const { source, selection } of parts) {
       for (const key of R.keys(selection)) {
-        const earlier = sources.get(key);
-        if (earlier !== undefined) {
+        const earlier = MutableHashMap.get(sources, key);
+        if (Option.isSome(earlier)) {
           fail(
-            `${view} selects "${key}" from both ${earlier} and ${source}; rename one, or project it under another key`,
+            `${view} selects "${key}" from both ${earlier.value} and ${source}; rename one, or project it under another key`,
           );
         }
-        sources.set(key, source);
+        MutableHashMap.set(sources, key, source);
       }
     }
     return R.fromEntries(parts.flatMap(({ selection }) => R.toEntries(selection)));
@@ -1175,7 +1183,9 @@ export const views = <
       }),
     );
     // The tables below the branch that `project` reads, by name.
-    const read = new Set(R.values(projection).flatMap((value) => [...tablesOf(value.node)]));
+    const read = HashSet.fromIterable(
+      R.values(projection).flatMap((value) => [...tablesOf(value.node)]),
+    );
     return makeView(`${name}_view`, (q) => {
       const versionZero = Table.alias(rootVersion, "version_zero");
       const driver = levelTables(name).version;
@@ -1214,16 +1224,17 @@ export const views = <
       for (const fact of factTables(spine)) query = query.leftJoin(fact, at(fact));
       // LEFT: a table below the branch only when `project` reads it.
       for (const fact of factTables(lower)) {
-        if (read.has(Table.getName(fact))) query = query.leftJoin(fact, at(fact));
+        if (HashSet.has(read, Table.getName(fact))) query = query.leftJoin(fact, at(fact));
       }
       for (const level of lower) {
         const { version: lowerVersion } = levelTables(level);
-        if (read.has(Table.getName(lowerVersion)))
+        if (HashSet.has(read, Table.getName(lowerVersion)))
           query = query.leftJoin(lowerVersion, at(lowerVersion));
       }
       for (const level of withStable(lower)) {
         const { stable } = levelTables(level);
-        if (read.has(Table.getName(stable))) query = query.leftJoin(stable, onId(id)(stable));
+        if (HashSet.has(read, Table.getName(stable)))
+          query = query.leftJoin(stable, onId(id)(stable));
       }
       // Fail closed: for the leaf `type` names, every level below the branch
       // on its path has a row at the head (each probe a per-row subplan:

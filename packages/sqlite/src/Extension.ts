@@ -25,6 +25,7 @@
  *     const vec = SqliteVec.extension.with({ path: "/opt/sqlite/vec0" })
  */
 import * as Effect from "effect/Effect";
+import * as MutableHashSet from "effect/MutableHashSet";
 import * as Option from "effect/Option";
 import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import type { SqlError } from "effect/sql/SqlError";
@@ -132,10 +133,10 @@ export const collect = (
   ...items: ReadonlyArray<AnyExtension | Database.AnyDatabase>
 ): ReadonlyArray<AnyExtension> => {
   const out: Array<AnyExtension> = [];
-  const seen = new Set<string>();
+  const seen = MutableHashSet.empty<string>();
   const visit = (e: AnyExtension) => {
-    if (seen.has(e.name)) return;
-    seen.add(e.name);
+    if (MutableHashSet.has(seen, e.name)) return;
+    MutableHashSet.add(seen, e.name);
     e.requires.forEach(visit);
     out.push(e);
   };
@@ -152,7 +153,7 @@ export interface Loader {
   readonly loadExtension: (path: string) => Effect.Effect<void, SqlError>;
 }
 
-const loaded = new WeakMap<Loader, Set<string>>();
+const loaded = new WeakMap<Loader, MutableHashSet.MutableHashSet<string>>();
 
 /**
  * Load the loadable extensions among `items` (and the ones they need) into
@@ -182,12 +183,12 @@ export const loadInto = (
           );
         }
         let done = loaded.get(client);
-        if (!done) loaded.set(client, (done = new Set()));
+        if (!done) loaded.set(client, (done = MutableHashSet.empty()));
         const paths = done;
-        if (paths.has(library.path)) return Effect.void;
+        if (MutableHashSet.has(paths, library.path)) return Effect.void;
         return client
           .loadExtension(library.path)
-          .pipe(Effect.tap(() => Effect.sync(() => paths.add(library.path))));
+          .pipe(Effect.tap(() => Effect.sync(() => MutableHashSet.add(paths, library.path))));
       }),
     { concurrency: 1, discard: true },
   );

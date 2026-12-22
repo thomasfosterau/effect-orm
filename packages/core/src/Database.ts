@@ -23,6 +23,7 @@
  *     )
  */
 import type * as Effect from "effect/Effect";
+import * as MutableHashSet from "effect/MutableHashSet";
 import { DeclarationError } from "./DeclarationError.ts";
 import type * as Client from "./Client.ts";
 import * as Option from "effect/Option";
@@ -266,7 +267,7 @@ const fromRecord = <Name extends string, O extends Objects>(
   objects: O,
   count?: number,
 ): Database<Name, O> => {
-  const seen = new Set<string>();
+  const seen = MutableHashSet.empty<string>();
   const tables: Record<string, Table.AnyTable> = {};
   for (const [key, object] of R.toEntries(objects)) {
     let id: string;
@@ -287,11 +288,11 @@ const fromRecord = <Name extends string, O extends Objects>(
         message: `Database "${name}": "${key}" is not a table or schema object`,
       });
     }
-    if (seen.has(id))
+    if (MutableHashSet.has(seen, id))
       throw new DeclarationError({ message: `Database "${name}": ${id} is declared twice` });
-    seen.add(id);
+    MutableHashSet.add(seen, id);
   }
-  if (count !== undefined && count !== seen.size) {
+  if (count !== undefined && count !== MutableHashSet.size(seen)) {
     throw new DeclarationError({ message: `Database "${name}": an object is declared twice` });
   }
   return withSteps(name, objects, tables as TablesOf<O>, []);

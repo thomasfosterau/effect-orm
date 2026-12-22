@@ -38,6 +38,7 @@
  * `Relation.many(emps.managerId, { from: emps })`.
  */
 import * as Arr from "effect/Array";
+import * as MutableHashMap from "effect/MutableHashMap";
 import type { MutableRow } from "./internal/row.ts";
 import { DeclarationError } from "./DeclarationError.ts";
 import * as Effect from "effect/Effect";
@@ -532,14 +533,11 @@ const loadThrough = (
         { concurrency: 1 },
       ),
     );
-    const rank = new Map<unknown, number>();
-    rows.forEach((r, i) => rank.set(r[relation.targetKey.key], i));
+    const rank = MutableHashMap.empty<unknown, number>();
+    rows.forEach((r, i) => MutableHashMap.set(rank, r[relation.targetKey.key], i));
     return perParent.map((ls) =>
       Arr.sort(
-        ls.flatMap((l) => {
-          const i = rank.get(l[j.targetKey.key]);
-          return i === undefined ? [] : [i];
-        }),
+        ls.flatMap((l) => Option.toArray(MutableHashMap.get(rank, l[j.targetKey.key]))),
         Order.Number,
       ).map((i) => rows[i]),
     );

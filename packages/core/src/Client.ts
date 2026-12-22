@@ -41,6 +41,7 @@ import type * as DialectTypes from "./Dialect.ts";
 import { DeclarationError } from "./DeclarationError.ts";
 import { definedKeys } from "./internal/defined.ts";
 import * as Context from "effect/Context";
+import * as MutableHashMap from "effect/MutableHashMap";
 import * as HashSet from "effect/HashSet";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -411,7 +412,7 @@ const reactivityFor = (primary: SqlClient.SqlClient): Effect.Effect<Reactivity.R
   });
 
 const databaseClient = (database: Database.AnyDatabase, conn: Connection): DatabaseClient<any> => {
-  const names = new Set(
+  const names = HashSet.fromIterable(
     (R.values(database.tables) as ReadonlyArray<Table.AnyTable>).map((t) => Table.qualifiedName(t)),
   );
   // SAFETY: the object implements every member of `DatabaseClient`; its builders are typed per table at the call site.
@@ -419,7 +420,7 @@ const databaseClient = (database: Database.AnyDatabase, conn: Connection): Datab
     ...builders((table) => {
       const reads = Table.meta(table).reads;
       if (reads !== undefined) {
-        const missing = reads.find((name) => !names.has(name));
+        const missing = reads.find((name) => !HashSet.has(names, name));
         if (missing !== undefined)
           throw new DeclarationError({
             message: `Subquery "${Table.meta(table).name}" reads "${missing}", which is not part of database "${database.name}"`,
@@ -427,7 +428,7 @@ const databaseClient = (database: Database.AnyDatabase, conn: Connection): Datab
         return conn;
       }
       const name = Table.qualifiedName(table);
-      if (!names.has(name))
+      if (!HashSet.has(names, name))
         throw new DeclarationError({
           message: `Table "${name}" is not part of database "${database.name}"`,
         });
@@ -493,9 +494,14 @@ const transaction = <A, E, R>(
  * that declares it. A table no database (or more than one) declares is a
  * defect in the caller, thrown when the query is built.
  */
+const ownersOf = (
+  owners: MutableHashMap.MutableHashMap<string, Array<Connection>>,
+  name: string,
+): ReadonlyArray<Connection> => Option.getOrElse(MutableHashMap.get(owners, name), () => []);
+
 const routeTo =
   (
-    owners: ReadonlyMap<string, ReadonlyArray<Connection>>,
+    owners: MutableHashMap.MutableHashMap<string, Array<Connection>>,
     connections: ReadonlyArray<Connection>,
   ) =>
   (table: Table.AnyTable): Connection => {
@@ -503,7 +509,7 @@ const routeTo =
     const reads = Table.meta(table).reads;
     if (reads !== undefined && Arr.isReadonlyArrayNonEmpty(reads)) {
       const shared = reads
-        .map((read) => owners.get(read) ?? [])
+        .map((read) => ownersOf(owners, read))
         .reduce((acc, conns) => acc.filter((conn) => conns.includes(conn)));
       if (shared.length !== 1) {
         throw new DeclarationError({
@@ -520,7 +526,7 @@ const routeTo =
     if (Table.meta(table).source !== undefined && connections.length === 1) {
       return Arr.getUnsafe(connections, 0);
     }
-    const found = owners.get(name) ?? [];
+    const found = ownersOf(owners, name);
     if (found.length !== 1) {
       throw new DeclarationError({
         message: Arr.isReadonlyArrayEmpty(found)
@@ -542,7 +548,7 @@ export const make = <const I extends ReadonlyArray<Input>>(
 ): Effect.Effect<Client<DatabaseOf<I[number]>>, ErrorOf<I[number]>, RequirementsOf<I[number]>> =>
   Effect.gen(function* () {
     const clients: Record<string, DatabaseClient<any>> = {};
-    const owners = new Map<string, Array<Connection>>();
+    const owners = MutableHashMap.empty<string, Array<Connection>>();
     yield* Effect.forEach(
       inputs,
       Effect.fnUntraced(function* (input) {
@@ -574,12 +580,12 @@ export const make = <const I extends ReadonlyArray<Input>>(
         clients[database.name] = client;
         for (const t of R.values(database.tables) as ReadonlyArray<Table.AnyTable>) {
           const name = Table.qualifiedName(t);
-          owners.set(name, [...(owners.get(name) ?? []), conn]);
+          MutableHashMap.set(owners, name, [...ownersOf(owners, name), conn]);
         }
       }),
       { concurrency: 1, discard: true },
     );
-    const connections = Arr.dedupe([...owners.values()].flat());
+    const connections = Arr.dedupe([...MutableHashMap.values(owners)].flat());
     const routed = builders(routeTo(owners, connections));
     const single = inputs.length === 1 ? R.values(clients)[0] : undefined;
     return { ...single, ...routed, ...clients, databases: clients } as any;

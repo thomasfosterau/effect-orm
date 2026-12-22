@@ -29,6 +29,7 @@
 import { Dialect, Expr, Query, SchemaObject, Table } from "@thomasfosterau/effect-orm";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as P from "effect/Predicate";
+import * as MutableHashSet from "effect/MutableHashSet";
 import * as R from "effect/Record";
 
 type Event = "INSERT" | "DELETE" | "UPDATE" | { readonly update: ReadonlyArray<Table.AnyColumn> };
@@ -141,12 +142,12 @@ export function make(
       const event = P.isString(options.event)
         ? options.event
         : `UPDATE OF ${options.event.update.map((c) => snap.dialect.quote(c.name)).join(", ")}`;
-      const sources = new Set<string>();
+      const sources = MutableHashSet.empty<string>();
       const rendered = statements
         ? statements.map((s) => {
             if (StatementTypeId in s) return s[StatementTypeId](snap.dialect);
             const e = s[Query.EmbedId]();
-            for (const source of e.sources) sources.add(source);
+            for (const source of e.sources) MutableHashSet.add(sources, source);
             return e.sql(snap.dialect);
           })
         : (() => {
@@ -162,7 +163,7 @@ export function make(
         ...definedKeys({ when: whenSql ? whenSql : undefined }),
         body: rendered,
       };
-      sources.delete(Table.qualifiedName(options.table));
+      MutableHashSet.remove(sources, Table.qualifiedName(options.table));
       return {
         dependsOn: [
           snap.relationKey(Table.qualifiedName(options.table)),

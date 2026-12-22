@@ -34,6 +34,7 @@ import { jsonText as toJsonText } from "./internal/json.ts";
 import type { MutableRow } from "./internal/row.ts";
 import { DeclarationError } from "./DeclarationError.ts";
 import * as P from "effect/Predicate";
+import * as MutableHashSet from "effect/MutableHashSet";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -495,30 +496,30 @@ type Scalar = "string" | "number" | "boolean";
 /** The scalar kind a schema stores in JSON, or `none` when it is not one scalar. */
 const scalarOf = (ast: AST.AST): Option.Option<Scalar> => {
   const e = AST.toEncoded(ast);
-  const kinds = new Set<Scalar>();
+  const kinds = MutableHashSet.empty<Scalar>();
   const visit = (a: AST.AST): boolean => {
     return Match.value(a).pipe(
       Match.tag("String", "TemplateLiteral", () => {
-        kinds.add("string");
+        MutableHashSet.add(kinds, "string");
         return true;
       }),
       Match.tag("Number", () => {
-        kinds.add("number");
+        MutableHashSet.add(kinds, "number");
         return true;
       }),
       Match.tag("Boolean", () => {
-        kinds.add("boolean");
+        MutableHashSet.add(kinds, "boolean");
         return true;
       }),
       Match.tag("Literal", (x) => {
-        if (P.isString(x.literal)) kinds.add("string");
-        else if (P.isNumber(x.literal)) kinds.add("number");
-        else if (P.isBoolean(x.literal)) kinds.add("boolean");
+        if (P.isString(x.literal)) MutableHashSet.add(kinds, "string");
+        else if (P.isNumber(x.literal)) MutableHashSet.add(kinds, "number");
+        else if (P.isBoolean(x.literal)) MutableHashSet.add(kinds, "boolean");
         else return false;
         return true;
       }),
       Match.tag("Enum", (x) => {
-        for (const [, v] of x.enums) kinds.add(P.isNumber(v) ? "number" : "string");
+        for (const [, v] of x.enums) MutableHashSet.add(kinds, P.isNumber(v) ? "number" : "string");
         return true;
       }),
       Match.tag("Null", () => {
@@ -535,7 +536,7 @@ const scalarOf = (ast: AST.AST): Option.Option<Scalar> => {
       }),
     );
   };
-  return visit(e) && kinds.size === 1 ? Arr.head([...kinds]) : Option.none();
+  return visit(e) && MutableHashSet.size(kinds) === 1 ? Arr.head([...kinds]) : Option.none();
 };
 
 /** Scalar types `value` can extract. */

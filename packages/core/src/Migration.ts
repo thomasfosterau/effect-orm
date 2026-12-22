@@ -39,6 +39,9 @@ import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as R from "effect/Record";
 import * as Match from "effect/Match";
+import * as HashSet from "effect/HashSet";
+import * as MutableHashMap from "effect/MutableHashMap";
+import * as MutableHashSet from "effect/MutableHashSet";
 
 // ---------------------------------------------------------------------------
 // Renderers
@@ -233,35 +236,40 @@ export const render = (
     Snapshot.isTable(o) ? renderer.table.drop(o) : renderKind(o).drop(o);
 
   const key = Snapshot.keyOf;
-  const dependents = new Map<string, Array<ObjectSnapshot>>();
+  const dependents = MutableHashMap.empty<string, Array<ObjectSnapshot>>();
   for (const o of to.objects) {
-    for (const d of o.dependsOn) dependents.set(d, [...(dependents.get(d) ?? []), o]);
+    for (const d of o.dependsOn) {
+      MutableHashMap.set(dependents, d, [
+        ...Option.getOrElse(MutableHashMap.get(dependents, d), () => []),
+        o,
+      ]);
+    }
   }
-  const oldByKey = new Map(from.objects.map((o) => [key(o), o]));
-  const changed = new Set(
+  const oldByKey = HashSet.fromIterable(from.objects.map(key));
+  const changed = HashSet.fromIterable(
     changes.map((c) => key(P.isTagged(c, "Create") || P.isTagged(c, "Drop") ? c.object : c.after)),
   );
 
-  const dropFirst = new Set<string>(); // keys of old objects to drop in phase 1
-  const recreate = new Set<string>(); // unchanged objects to drop and create again
-  const inPlace = new Map<string, ReadonlyArray<string>>();
-  const alters = new Map<string, ReadonlyArray<string>>();
+  const dropFirst = MutableHashSet.empty<string>(); // keys of old objects to drop in phase 1
+  const recreate = MutableHashSet.empty<string>(); // unchanged objects to drop and create again
+  const inPlace = MutableHashMap.empty<string, ReadonlyArray<string>>();
+  const alters = MutableHashMap.empty<string, ReadonlyArray<string>>();
 
   // Drop and recreate the dependents of `k`. Tables are never recreated: a
   // table only depends on other tables by name (foreign keys), and on types
   // that must then be changed in place.
   const invalidate = (k: string, which: (d: ObjectSnapshot) => boolean = () => true) => {
-    for (const d of dependents.get(k) ?? []) {
+    for (const d of Option.getOrElse(MutableHashMap.get(dependents, k), () => [])) {
       const dk = key(d);
-      if (!which(d) || recreate.has(dk) || !oldByKey.has(dk)) continue;
+      if (!which(d) || MutableHashSet.has(recreate, dk) || !HashSet.has(oldByKey, dk)) continue;
       if (Snapshot.isTable(d)) {
         if (k.startsWith("table:")) continue;
         unsupported(
           `Changing ${k} would mean recreating table ${d.name}; it can only be changed in place`,
         );
       }
-      recreate.add(dk);
-      dropFirst.add(dk);
+      MutableHashSet.add(recreate, dk);
+      MutableHashSet.add(dropFirst, dk);
       invalidate(dk);
     }
   };
@@ -270,7 +278,7 @@ export const render = (
     Match.valueTags(c, {
       Create: () => {},
       Drop: (ch) => {
-        dropFirst.add(key(ch.object));
+        MutableHashSet.add(dropFirst, key(ch.object));
       },
       Replace: (ch) => {
         if (
@@ -278,40 +286,59 @@ export const render = (
           same(ch.before.dependsOn, ch.after.dependsOn)
         ) {
           // Only the comment changed.
-          inPlace.set(key(ch.after), commentChange(ch.before, ch.after));
+          MutableHashMap.set(inPlace, key(ch.after), commentChange(ch.before, ch.after));
           return;
         }
         const replace = renderKind(ch.after).replace;
         const replaced = replace === undefined ? Option.none() : replace(ch.before, ch.after);
         Option.match(replaced, {
           onNone: () => {
-            dropFirst.add(key(ch.before));
+            MutableHashSet.add(dropFirst, key(ch.before));
             invalidate(key(ch.after));
           },
           onSome: (statements) =>
-            void inPlace.set(key(ch.after), [...statements, ...commentChange(ch.before, ch.after)]),
+            void MutableHashMap.set(inPlace, key(ch.after), [
+              ...statements,
+              ...commentChange(ch.before, ch.after),
+            ]),
         });
       },
       AlterTable: (ch) => {
         const r = renderer.table.alter(ch.before, ch.after, ch.columns, ch.constraints);
-        alters.set(key(ch.after), [...r.statements, ...commentChange(ch.before, ch.after)]);
+        MutableHashMap.set(alters, key(ch.after), [
+          ...r.statements,
+          ...commentChange(ch.before, ch.after),
+        ]);
         invalidate(key(ch.after), r.invalidates);
       },
     });
   }
   // A changed object that also has to be recreated is simply dropped and created.
-  for (const k of recreate) if (changed.has(k)) recreate.delete(k);
-  for (const k of inPlace.keys()) {
-    if (dropFirst.has(k)) inPlace.delete(k);
+  for (const k of recreate) if (HashSet.has(changed, k)) MutableHashSet.remove(recreate, k);
+  for (const k of MutableHashMap.keys(inPlace)) {
+    if (MutableHashSet.has(dropFirst, k)) MutableHashMap.remove(inPlace, k);
   }
 
   const statements: Array<string> = [];
-  for (const o of Arr.reverse(from.objects)) if (dropFirst.has(key(o))) statements.push(...drop(o));
-  const created = new Set(changes.flatMap((c) => (P.isTagged(c, "Create") ? [key(c.object)] : [])));
+  for (const o of Arr.reverse(from.objects))
+    if (MutableHashSet.has(dropFirst, key(o))) statements.push(...drop(o));
+  const created = HashSet.fromIterable(
+    changes.flatMap((c) => (P.isTagged(c, "Create") ? [key(c.object)] : [])),
+  );
   for (const o of to.objects) {
     const k = key(o);
-    if (created.has(k) || (dropFirst.has(k) && !alters.has(k))) statements.push(...create(o));
-    else statements.push(...(inPlace.get(k) ?? alters.get(k) ?? []));
+    if (
+      HashSet.has(created, k) ||
+      (MutableHashSet.has(dropFirst, k) && !MutableHashMap.has(alters, k))
+    )
+      statements.push(...create(o));
+    else
+      statements.push(
+        ...Option.getOrElse(
+          Option.orElse(MutableHashMap.get(inPlace, k), () => MutableHashMap.get(alters, k)),
+          () => [],
+        ),
+      );
   }
   return { statements, recreated: [...recreate] };
 };

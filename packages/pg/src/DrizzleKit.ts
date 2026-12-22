@@ -23,6 +23,8 @@ import * as R from "effect/Record";
 import * as Str from "effect/String";
 import * as Match from "effect/Match";
 import * as HashMap from "effect/HashMap";
+import * as MutableHashMap from "effect/MutableHashMap";
+import * as MutableHashSet from "effect/MutableHashSet";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Schema from "effect/Schema";
@@ -60,15 +62,15 @@ export interface CustomMigration {
 
 /** Names a migration's SQL creates or changes, spelled as the comparison spells them. */
 export interface Touches {
-  readonly tables: ReadonlySet<string>;
+  readonly tables: HashSet.HashSet<string>;
   /** `table.column`. */
-  readonly columns: ReadonlySet<string>;
+  readonly columns: HashSet.HashSet<string>;
   /** Tables it adds constraints to. */
-  readonly constraintTables: ReadonlySet<string>;
-  readonly indexes: ReadonlySet<string>;
-  readonly views: ReadonlySet<string>;
-  readonly enums: ReadonlySet<string>;
-  readonly schemas: ReadonlySet<string>;
+  readonly constraintTables: HashSet.HashSet<string>;
+  readonly indexes: HashSet.HashSet<string>;
+  readonly views: HashSet.HashSet<string>;
+  readonly enums: HashSet.HashSet<string>;
+  readonly schemas: HashSet.HashSet<string>;
 }
 
 export type SnapshotFile = MigrationFiles.SnapshotFile;
@@ -141,28 +143,29 @@ export const keyOf = (row: Row): string =>
   `${row.entityType}\0${jsonText(Option.getOrElse(HashMap.get(identity, row.entityType), () => (r: Row) => [r.schema, r.table, r.name])(row))}`;
 
 class Entities {
-  private readonly rows = new Map<string, Row>();
+  private readonly rows = MutableHashMap.empty<string, Row>();
   constructor(rows: ReadonlyArray<Row> = []) {
     for (const row of rows) this.create(row, "base");
   }
   create(row: Row, where: string) {
     const key = keyOf(row);
-    const existing = this.rows.get(key);
-    if (existing && !Equal.equals(existing, row)) {
+    const existing = MutableHashMap.get(this.rows, key);
+    if (Option.isSome(existing) && !Equal.equals(existing.value, row)) {
       fail(`${where} creates ${row.entityType} ${key.split("\0")[1]}, which already exists`);
     }
-    this.rows.set(key, row);
+    MutableHashMap.set(this.rows, key, row);
   }
   apply(delta: Delta, where: string) {
     if (delta.op === "create") return this.create(delta.row, where);
-    if (delta.op === "drop") return void this.rows.delete(delta.key);
-    const row = this.rows.get(delta.key);
-    if (!row) return fail(`${where} changes ${delta.key.replace("\0", " ")}, which does not exist`);
-    const next = { ...row, ...delta.set } as Row;
-    this.rows.delete(delta.key);
+    if (delta.op === "drop") return void MutableHashMap.remove(this.rows, delta.key);
+    const row = MutableHashMap.get(this.rows, delta.key);
+    if (Option.isNone(row))
+      return fail(`${where} changes ${delta.key.replace("\0", " ")}, which does not exist`);
+    const next = { ...row.value, ...delta.set } as Row;
+    MutableHashMap.remove(this.rows, delta.key);
     this.create(next, where);
   }
-  list = (): ReadonlyArray<Row> => [...this.rows.values()];
+  list = (): ReadonlyArray<Row> => [...MutableHashMap.values(this.rows)];
 }
 
 /**
@@ -191,15 +194,16 @@ export const reconstruct = (files: ReadonlyArray<SnapshotFile>): State => {
   const snapshots = kept.map(parse);
   if (Arr.isReadonlyArrayEmpty(snapshots))
     return fail("There are no drizzle-kit snapshots to read");
-  const byId = new Map(snapshots.map((s) => [s.id, s]));
+  const byId = MutableHashMap.fromIterable(snapshots.map((s) => [s.id, s] as const));
   const lookup = (id: string, from: string) =>
-    byId.get(id) ??
-    fail(`The parent ${id} of migration ${from} is missing; restore its folder from git`);
+    Option.getOrElse(MutableHashMap.get(byId, id), () =>
+      fail(`The parent ${id} of migration ${from} is missing; restore its folder from git`),
+    );
   for (const s of snapshots) {
     for (const id of s.prevIds) if (id !== originId) lookup(id, s.folder);
   }
-  const parents = new Set(snapshots.flatMap((s) => s.prevIds));
-  const heads = snapshots.filter((s) => !parents.has(s.id));
+  const parents = HashSet.fromIterable(snapshots.flatMap((s) => s.prevIds));
+  const heads = snapshots.filter((s) => !HashSet.has(parents, s.id));
   if (heads.length !== 1) {
     return fail(
       `The drizzle-kit history has ${heads.length} heads (${heads.map((h) => h.folder).join(", ")}); generate a migration with drizzle-kit to merge them first`,
@@ -208,12 +212,17 @@ export const reconstruct = (files: ReadonlyArray<SnapshotFile>): State => {
   const head = Arr.getUnsafe(heads, 0);
 
   // Every snapshot reachable from `ids`, except those in `known`.
-  const historyOf = (ids: ReadonlyArray<string>, from: string, known = new Set<string>()) => {
-    const found = new Set<string>();
+  const historyOf = (
+    ids: ReadonlyArray<string>,
+    from: string,
+    known = MutableHashSet.empty<string>(),
+  ) => {
+    const found = MutableHashSet.empty<string>();
     const stack = [...ids];
     for (let id = stack.pop(); id !== undefined; id = stack.pop()) {
-      if (id === originId || found.has(id) || known.has(id)) continue;
-      found.add(id);
+      if (id === originId || MutableHashSet.has(found, id) || MutableHashSet.has(known, id))
+        continue;
+      MutableHashSet.add(found, id);
       stack.push(...lookup(id, from).prevIds);
     }
     return found;
@@ -238,7 +247,7 @@ export const reconstruct = (files: ReadonlyArray<SnapshotFile>): State => {
         historyOf(step.prevIds.slice(0, 1), step.folder),
       );
       for (const other of snapshots) {
-        if (rest.has(other.id) && other.deltas) {
+        if (MutableHashSet.has(rest, other.id) && other.deltas) {
           for (const d of other.deltas) state.apply(d, `Migration ${other.folder}`);
         }
       }
@@ -319,13 +328,13 @@ const re = (pattern: string) => new RegExp(`^${pattern}`, "i");
  */
 export const touchedBy = (sql: string): Touches => {
   const t = {
-    tables: new Set<string>(),
-    columns: new Set<string>(),
-    constraintTables: new Set<string>(),
-    indexes: new Set<string>(),
-    views: new Set<string>(),
-    enums: new Set<string>(),
-    schemas: new Set<string>(),
+    tables: MutableHashSet.empty<string>(),
+    columns: MutableHashSet.empty<string>(),
+    constraintTables: MutableHashSet.empty<string>(),
+    indexes: MutableHashSet.empty<string>(),
+    views: MutableHashSet.empty<string>(),
+    enums: MutableHashSet.empty<string>(),
+    schemas: MutableHashSet.empty<string>(),
   };
   const statements = stripComments(sql)
     .split(";")
@@ -334,23 +343,26 @@ export const touchedBy = (sql: string): Touches => {
     [
       String.raw`CREATE (?:UNIQUE )?INDEX (?:CONCURRENTLY )?(?:IF NOT EXISTS )?(${identifier}) ON (?:ONLY )?(${qualifiedName})`,
       (m) =>
-        t.indexes.add(qualified(splitName(Arr.getUnsafe(m, 2))[0], unquote(Arr.getUnsafe(m, 1)))),
+        MutableHashSet.add(
+          t.indexes,
+          qualified(splitName(Arr.getUnsafe(m, 2))[0], unquote(Arr.getUnsafe(m, 1))),
+        ),
     ],
     [
       String.raw`CREATE (?:(?:UNLOGGED|TEMP|TEMPORARY) )?TABLE (?:IF NOT EXISTS )?(${qualifiedName})`,
-      (m) => t.tables.add(nameOf(Arr.getUnsafe(m, 1))),
+      (m) => MutableHashSet.add(t.tables, nameOf(Arr.getUnsafe(m, 1))),
     ],
     [
       String.raw`CREATE (?:OR REPLACE )?(?:MATERIALIZED )?VIEW (?:IF NOT EXISTS )?(${qualifiedName})`,
-      (m) => t.views.add(nameOf(Arr.getUnsafe(m, 1))),
+      (m) => MutableHashSet.add(t.views, nameOf(Arr.getUnsafe(m, 1))),
     ],
     [
       String.raw`(?:CREATE|ALTER) TYPE (${qualifiedName})`,
-      (m) => t.enums.add(nameOf(Arr.getUnsafe(m, 1))),
+      (m) => MutableHashSet.add(t.enums, nameOf(Arr.getUnsafe(m, 1))),
     ],
     [
       String.raw`CREATE SCHEMA (?:IF NOT EXISTS )?(${identifier})`,
-      (m) => t.schemas.add(unquote(Arr.getUnsafe(m, 1))),
+      (m) => MutableHashSet.add(t.schemas, unquote(Arr.getUnsafe(m, 1))),
     ],
     [
       String.raw`ALTER TABLE (?:IF EXISTS )?(?:ONLY )?(${qualifiedName}) (.*)$`,
@@ -358,7 +370,7 @@ export const touchedBy = (sql: string): Touches => {
         const table = nameOf(Arr.getUnsafe(m, 1));
         const actions = Arr.getUnsafe(m, 2);
         if (/\bADD (?:CONSTRAINT|PRIMARY|UNIQUE|CHECK|FOREIGN|EXCLUDE)\b/i.test(actions)) {
-          t.constraintTables.add(table);
+          MutableHashSet.add(t.constraintTables, table);
         }
         const columns = new RegExp(
           String.raw`\b(?:ADD (?:COLUMN )?(?:IF NOT EXISTS )?|ALTER (?:COLUMN )?)(${identifier})`,
@@ -366,7 +378,7 @@ export const touchedBy = (sql: string): Touches => {
         );
         for (const c of actions.matchAll(columns)) {
           const column = unquote(Arr.getUnsafe(c, 1));
-          if (!HashSet.has(notColumns, column)) t.columns.add(`${table}.${column}`);
+          if (!HashSet.has(notColumns, column)) MutableHashSet.add(t.columns, `${table}.${column}`);
         }
       },
     ],
@@ -379,7 +391,7 @@ export const touchedBy = (sql: string): Touches => {
       (run) => run(),
     );
   }
-  return t;
+  return R.map(t, (names) => HashSet.fromIterable(names));
 };
 
 // ---------------------------------------------------------------------------
@@ -461,37 +473,40 @@ const loose = (sql: string) =>
     .replace(/[\s"()]/g, "")
     .toLowerCase();
 
+type Names = MutableHashSet.MutableHashSet<string>;
+type ByName = MutableHashMap.MutableHashMap<string, string>;
+
 interface Facts {
-  readonly tables: Map<string, Map<string, string>>;
-  readonly constraints: Map<string, string>;
+  readonly tables: MutableHashMap.MutableHashMap<string, ByName>;
+  readonly constraints: ByName;
   /** The table each constraint is on, to skip those of a table missing on one side. */
-  readonly constraintTables: Map<string, string>;
-  readonly indexes: Map<string, string>;
-  readonly enums: Map<string, string>;
+  readonly constraintTables: ByName;
+  readonly indexes: ByName;
+  readonly enums: ByName;
   /** Views by name: `"materialized"` for a materialized view, otherwise `""`. */
-  readonly views: Map<string, string>;
-  readonly schemas: Set<string>;
-  readonly extensions: Map<string, string>;
+  readonly views: ByName;
+  readonly schemas: Names;
+  readonly extensions: ByName;
   /** Names of CHECK constraints, whose expressions are not compared. */
-  readonly checks: Set<string>;
+  readonly checks: Names;
   /** Generated columns, whose expressions are not compared. */
-  readonly generated: Set<string>;
+  readonly generated: Names;
   /** Names of declared raw objects, which may create a constraint or index of that name. */
-  readonly raw: Set<string>;
+  readonly raw: Names;
 }
 
 const emptyFacts = (): Facts => ({
-  tables: new Map(),
-  constraints: new Map(),
-  constraintTables: new Map(),
-  indexes: new Map(),
-  enums: new Map(),
-  views: new Map(),
-  schemas: new Set(),
-  extensions: new Map(),
-  checks: new Set(),
-  generated: new Set(),
-  raw: new Set(),
+  tables: MutableHashMap.empty(),
+  constraints: MutableHashMap.empty(),
+  constraintTables: MutableHashMap.empty(),
+  indexes: MutableHashMap.empty(),
+  enums: MutableHashMap.empty(),
+  views: MutableHashMap.empty(),
+  schemas: MutableHashSet.empty(),
+  extensions: MutableHashMap.empty(),
+  checks: MutableHashSet.empty(),
+  generated: MutableHashSet.empty(),
+  raw: MutableHashSet.empty(),
 });
 
 /** A name as the comparison spells it: `name` in `public`, `schema.name` elsewhere. */
@@ -501,8 +516,8 @@ const qualified = (schema: unknown, name: unknown): string =>
     : `${schema}.${String(name)}`;
 
 const setConstraint = (f: Facts, table: string, key: string, value: string) => {
-  f.constraints.set(key, value);
-  f.constraintTables.set(key, table);
+  MutableHashMap.set(f.constraints, key, value);
+  MutableHashMap.set(f.constraintTables, key, table);
 };
 
 const fkAction = (on: string, a: Option.Option<string>) =>
@@ -612,12 +627,12 @@ const declareColumns = (
   f: Facts,
   t: Snapshot.TableSnapshot,
   name: string,
-  columns: Map<string, string>,
+  columns: ByName,
 ): void => {
   const pk: Array<string> = [];
   for (const c of t.definition.columns) {
-    if (c.generated) f.generated.add(`${name}.${c.name}`);
-    columns.set(c.name, declaredColumnFact(c));
+    if (c.generated) MutableHashSet.add(f.generated, `${name}.${c.name}`);
+    MutableHashMap.set(columns, c.name, declaredColumnFact(c));
     if (c.primaryKey) pk.push(c.name);
     if (c.unique) setConstraint(f, name, `unique ${name}${cols([c.name])}`, "");
     if (c.references) {
@@ -669,7 +684,7 @@ const declareConstraints = (
           ),
         check: (c) => {
           setConstraint(f, name, `check ${c.name} on ${name}`, "");
-          f.checks.add(c.name);
+          MutableHashSet.add(f.checks, c.name);
         },
         exclude: (c) => {
           unchecked.push(
@@ -682,11 +697,11 @@ const declareConstraints = (
 };
 
 const declareTable: Declare = (f, o, name, unchecked) => {
-  const columns = new Map<string, string>();
+  const columns: ByName = MutableHashMap.empty();
   const t = o as Snapshot.TableSnapshot;
   declareColumns(f, t, name, columns);
   declareConstraints(f, t, name, unchecked);
-  f.tables.set(name, columns);
+  MutableHashMap.set(f.tables, name, columns);
 };
 
 const declareIndex: Declare = (f, o) => {
@@ -699,7 +714,8 @@ const declareIndex: Declare = (f, o) => {
     using?: string;
     with?: Record<string, string | number | boolean>;
   };
-  f.indexes.set(
+  MutableHashMap.set(
+    f.indexes,
     qualified(d.namespace, o.name),
     indexFact(
       d.unique,
@@ -714,12 +730,12 @@ const declareIndex: Declare = (f, o) => {
 
 const declareExtension: Declare = (f, o, _name, unchecked) => {
   const d = o.definition as { schema?: string; version?: string };
-  f.extensions.set(o.name, d.schema ?? "");
+  MutableHashMap.set(f.extensions, o.name, d.schema ?? "");
   if (d.version !== undefined) unchecked.push(`extension ${o.name}: its version is not compared`);
 };
 
 const declareOther: Declare = (f, o, name, unchecked) => {
-  if (o.kind === "raw") f.raw.add(o.name);
+  if (o.kind === "raw") MutableHashSet.add(f.raw, o.name);
   unchecked.push(`${o.kind} ${name}: drizzle-kit does not track it, so check it exists`);
 };
 
@@ -728,21 +744,22 @@ const declaredFacts = (snapshot: Snapshot.Snapshot, unchecked: Array<string>): F
   for (const o of snapshot.objects) {
     const name = qualified(o.namespace, o.name);
     // The migrator creates a schema for whatever is in it, declared or not.
-    if (o.namespace !== undefined && o.namespace !== "public") f.schemas.add(o.namespace);
+    if (o.namespace !== undefined && o.namespace !== "public")
+      MutableHashSet.add(f.schemas, o.namespace);
     const declare = Match.value(o.kind).pipe(
       Match.when("table", (): Declare => declareTable),
       Match.when("index", () => declareIndex),
       Match.when(
         "enum",
         (): Declare => (facts) =>
-          facts.enums.set(name, (o.definition as EnumDefinition).values.join(", ")),
+          MutableHashMap.set(facts.enums, name, (o.definition as EnumDefinition).values.join(", ")),
       ),
-      Match.when("view", (): Declare => (facts) => facts.views.set(name, "")),
+      Match.when("view", (): Declare => (facts) => MutableHashMap.set(facts.views, name, "")),
       Match.when(
         "materializedView",
-        (): Declare => (facts) => facts.views.set(name, "materialized"),
+        (): Declare => (facts) => MutableHashMap.set(facts.views, name, "materialized"),
       ),
-      Match.when("schema", (): Declare => (facts) => facts.schemas.add(o.name)),
+      Match.when("schema", (): Declare => (facts) => MutableHashSet.add(facts.schemas, o.name)),
       Match.when("extension", () => declareExtension),
       Match.orElse(() => declareOther),
     );
@@ -759,7 +776,7 @@ const stateFacts = (state: State, unchecked: Array<string>): Facts => {
 
   for (const t of of("tables")) {
     const name = qualified(t.schema, t.name);
-    f.tables.set(name, new Map());
+    MutableHashMap.set(f.tables, name, MutableHashMap.empty());
     if (t.isRlsEnabled) unchecked.push(`table ${name}: row level security`);
   }
   for (const c of of("columns")) {
@@ -771,14 +788,15 @@ const stateFacts = (state: State, unchecked: Array<string>): Facts => {
         ? "always"
         : "byDefault";
     const generated = isRecord(c.generated) ? (c.generated as { type?: string }) : undefined;
-    if (generated) f.generated.add(`${table}.${String(c.name)}`);
+    if (generated) MutableHashSet.add(f.generated, `${table}.${String(c.name)}`);
     const def = Option.liftPredicate(c.default, (d): d is string => P.isString(d) && !generated);
-    f.tables
-      .get(table)
-      ?.set(
+    Option.map(MutableHashMap.get(f.tables, table), (columns) =>
+      MutableHashMap.set(
+        columns,
         c.name as string,
         columnFact(type, c.notNull === true, def, identityKind, generated?.type ?? undefined),
-      );
+      ),
+    );
   }
   for (const pk of of("pks")) {
     const table = tableOf(pk);
@@ -810,7 +828,7 @@ const stateFacts = (state: State, unchecked: Array<string>): Facts => {
   for (const c of of("checks")) {
     const table = tableOf(c);
     setConstraint(f, table, `check ${String(c.name)} on ${table}`, "");
-    f.checks.add(c.name as string);
+    MutableHashSet.add(f.checks, c.name as string);
   }
   for (const i of of("indexes")) {
     const columns = i.columns as Array<{
@@ -837,7 +855,8 @@ const stateFacts = (state: State, unchecked: Array<string>): Facts => {
       unchecked.push(`index ${name}: operator classes`);
     }
     const storage = P.isString(i.with) ? i.with.replace(/\s/g, "").toLowerCase() : "";
-    f.indexes.set(
+    MutableHashMap.set(
+      f.indexes,
       name,
       indexFact(
         i.isUnique === true,
@@ -850,13 +869,23 @@ const stateFacts = (state: State, unchecked: Array<string>): Facts => {
     );
   }
   for (const e of of("enums")) {
-    f.enums.set(qualified(e.schema, e.name), (e.values as Array<string>).join(", "));
+    MutableHashMap.set(
+      f.enums,
+      qualified(e.schema, e.name),
+      (e.values as Array<string>).join(", "),
+    );
   }
-  for (const e of of("extensions")) f.extensions.set(e.name as string, e.schema as string);
+  for (const e of of("extensions"))
+    MutableHashMap.set(f.extensions, e.name as string, e.schema as string);
   for (const v of of("views")) {
-    f.views.set(qualified(v.schema, v.name), v.materialized === true ? "materialized" : "");
+    MutableHashMap.set(
+      f.views,
+      qualified(v.schema, v.name),
+      v.materialized === true ? "materialized" : "",
+    );
   }
-  for (const r of of("schemas")) if (r.name !== "public") f.schemas.add(r.name as string);
+  for (const r of of("schemas"))
+    if (r.name !== "public") MutableHashSet.add(f.schemas, r.name as string);
   for (const type of ["sequences", "roles", "policies", "privileges", "procedures"]) {
     for (const r of of(type)) {
       unchecked.push(`${type.replace(/s$/, "")} ${String(r.name ?? r.grantee)}: not modelled`);
@@ -867,26 +896,29 @@ const stateFacts = (state: State, unchecked: Array<string>): Facts => {
 
 const compareMaps = (
   what: string,
-  declared: ReadonlyMap<string, string>,
-  actual: ReadonlyMap<string, string>,
+  declared: ByName,
+  actual: ByName,
   out: Array<string>,
   /** Keys already reported another way, such as the constraints of a missing table. */
   skip: (key: string, value: string) => boolean = () => false,
 ) => {
   for (const [k, v] of declared) {
     if (skip(k, v)) continue;
-    const a = actual.get(k);
-    if (a === undefined) out.push(`${what}${k}: declared, but not in the database`);
-    else if (a !== v) out.push(`${what}${k}: declared ${v || "as is"}, but the database has ${a}`);
+    Option.match(MutableHashMap.get(actual, k), {
+      onNone: () => out.push(`${what}${k}: declared, but not in the database`),
+      onSome: (a) =>
+        a !== v && out.push(`${what}${k}: declared ${v || "as is"}, but the database has ${a}`),
+    });
   }
   for (const [k, a] of actual) {
     if (skip(k, a)) continue;
-    if (!declared.has(k))
+    if (!MutableHashMap.has(declared, k))
       out.push(`${what}${k}: in the database${a ? ` (${a})` : ""}, but not declared`);
   }
 };
 
-const schemas = (from: Set<string>) => new Map([...from].map((v) => [v, ""]));
+const schemas = (from: Names): ByName =>
+  MutableHashMap.fromIterable(Arr.map([...from], (v) => [v, ""] as const));
 
 /**
  * Compare a declaration, as `Snapshot.fromDatabase` renders it for Postgres,
@@ -900,25 +932,35 @@ export const compare = (declared: Snapshot.Snapshot, state: State): Comparison =
   const differences: Array<string> = [];
   const d = declaredFacts(declared, unchecked);
   const s = stateFacts(state, unchecked);
-  const oneSided = new Set<string>();
-  for (const name of new Set([...d.tables.keys(), ...s.tables.keys()])) {
-    const dc = d.tables.get(name);
-    const sc = s.tables.get(name);
-    if (!sc) differences.push(`table ${name}: declared, but not in the database`);
-    else if (!dc) differences.push(`table ${name}: in the database, but not declared`);
-    else compareMaps(`column ${name}.`, dc, sc, differences);
-    if (!sc || !dc) oneSided.add(name);
+  const oneSided = MutableHashSet.empty<string>();
+  const tableNames = MutableHashSet.fromIterable([
+    ...MutableHashMap.keys(d.tables),
+    ...MutableHashMap.keys(s.tables),
+  ]);
+  for (const name of tableNames) {
+    const dc = MutableHashMap.get(d.tables, name);
+    const sc = MutableHashMap.get(s.tables, name);
+    if (Option.isNone(sc)) differences.push(`table ${name}: declared, but not in the database`);
+    else if (Option.isNone(dc))
+      differences.push(`table ${name}: in the database, but not declared`);
+    else compareMaps(`column ${name}.`, dc.value, sc.value, differences);
+    if (Option.isNone(sc) || Option.isNone(dc)) MutableHashSet.add(oneSided, name);
   }
+  const constraintTable = (k: string) =>
+    Option.orElse(MutableHashMap.get(d.constraintTables, k), () =>
+      MutableHashMap.get(s.constraintTables, k),
+    );
   // A raw object's own constraint or index is in the database but not declared.
-  const ownedByRaw = (name: string) => d.raw.has(name.slice(name.lastIndexOf(".") + 1));
+  const ownedByRaw = (name: string) =>
+    MutableHashSet.has(d.raw, name.slice(name.lastIndexOf(".") + 1));
   compareMaps(
     "",
     d.constraints,
     s.constraints,
     differences,
     (k) =>
-      oneSided.has(d.constraintTables.get(k) ?? s.constraintTables.get(k) ?? "") ||
-      (!d.constraints.has(k) && ownedByRaw(/^check (\S+) on /.exec(k)?.[1] ?? "")),
+      Option.exists(constraintTable(k), (table) => MutableHashSet.has(oneSided, table)) ||
+      (!MutableHashMap.has(d.constraints, k) && ownedByRaw(/^check (\S+) on /.exec(k)?.[1] ?? "")),
   );
   compareMaps(
     "index ",
@@ -926,34 +968,40 @@ export const compare = (declared: Snapshot.Snapshot, state: State): Comparison =
     s.indexes,
     differences,
     (k, v) =>
-      oneSided.has(/^(?:unique )?on (\S+)/.exec(v)?.[1] ?? "") ||
-      (!d.indexes.has(k) && ownedByRaw(k)),
+      MutableHashSet.has(oneSided, /^(?:unique )?on (\S+)/.exec(v)?.[1] ?? "") ||
+      (!MutableHashMap.has(d.indexes, k) && ownedByRaw(k)),
   );
   compareMaps("enum ", d.enums, s.enums, differences);
   compareMaps("view ", d.views, s.views, differences);
   compareMaps("schema ", schemas(d.schemas), schemas(s.schemas), differences);
   if (state.extensions) {
     // An extension declared without a schema may be in any.
-    const actual = new Map(
-      [...s.extensions].map(([name, schema]) => [
-        name,
-        d.extensions.get(name) === "" ? "" : schema,
-      ]),
+    const actual: ByName = MutableHashMap.fromIterable(
+      Arr.map(
+        [...s.extensions],
+        ([name, schema]) =>
+          [
+            name,
+            Option.contains(MutableHashMap.get(d.extensions, name), "") ? "" : schema,
+          ] as const,
+      ),
     );
     compareMaps("extension ", d.extensions, actual, differences);
   } else {
-    for (const name of d.extensions.keys()) {
+    for (const name of MutableHashMap.keys(d.extensions)) {
       unchecked.push(`extension ${name}: drizzle-kit does not track it, so check it exists`);
     }
   }
-  const checks = [...d.checks].filter((name) => s.checks.has(name));
+  const checks = [...d.checks].filter((name) => MutableHashSet.has(s.checks, name));
   if (Arr.isReadonlyArrayNonEmpty(checks))
     unchecked.push(`checks (${checks.join(", ")}): expressions are not compared`);
-  const generated = [...d.generated].filter((name) => s.generated.has(name));
+  const generated = [...d.generated].filter((name) => MutableHashSet.has(s.generated, name));
   if (Arr.isReadonlyArrayNonEmpty(generated))
     unchecked.push(`generated columns (${generated.join(", ")}): expressions are not compared`);
-  if (d.views.size > 0)
-    unchecked.push(`views (${[...d.views.keys()].join(", ")}): bodies are not compared`);
+  if (!MutableHashMap.isEmpty(d.views))
+    unchecked.push(
+      `views (${[...MutableHashMap.keys(d.views)].join(", ")}): bodies are not compared`,
+    );
   const customs = state.custom;
   if (!customs || Arr.isReadonlyArrayEmpty(customs)) return { differences, unchecked };
   // What a custom migration set up is in the database but in no snapshot:
@@ -963,18 +1011,22 @@ export const compare = (declared: Snapshot.Snapshot, state: State): Comparison =
       const [kind, ...rest] = subject.split(" ");
       const name = rest.join(" ");
       return Match.value(kind).pipe(
-        Match.when("table", () => t.tables.has(name)),
+        Match.when("table", () => HashSet.has(t.tables, name)),
         Match.when(
           "column",
-          () => t.columns.has(name) || t.tables.has(name.slice(0, name.lastIndexOf("."))),
+          () =>
+            HashSet.has(t.columns, name) ||
+            HashSet.has(t.tables, name.slice(0, name.lastIndexOf("."))),
         ),
-        Match.when("index", () => t.indexes.has(name)),
-        Match.when("enum", () => t.enums.has(name)),
-        Match.when("view", () => t.views.has(name)),
-        Match.when("schema", () => t.schemas.has(name)),
+        Match.when("index", () => HashSet.has(t.indexes, name)),
+        Match.when("enum", () => HashSet.has(t.enums, name)),
+        Match.when("view", () => HashSet.has(t.views, name)),
+        Match.when("schema", () => HashSet.has(t.schemas, name)),
         Match.orElse(() => {
-          const table = d.constraintTables.get(subject) ?? s.constraintTables.get(subject);
-          return table !== undefined && (t.constraintTables.has(table) || t.tables.has(table));
+          return Option.exists(
+            constraintTable(subject),
+            (table) => HashSet.has(t.constraintTables, table) || HashSet.has(t.tables, table),
+          );
         }),
       );
     });
