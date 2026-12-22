@@ -939,7 +939,22 @@ yield * chain.book.update({ id, patch: { pages: 896 }, actor: "ada", expectedVer
 yield * chain.book.setPointer({ pointer: "live", id, version: Option.some(1n), actor: "ada" });
 ```
 
-Each level is a stable identity table plus a version table, joined up an `(id, version)` foreign-key chain to the root's `node` and `node_version`; a keyed leaf adds a table per key (a locale's translations), and each named pointer an append-only log. The views (`book_view`, `book_locale_view`, `book_live_view`, and a branch view per marker that asks for one) read the head version and fail closed: a node whose head is missing a level's row yields no row, never an older one. Every chain write appends a version in a savepoint, so a failed write leaves the caller's transaction usable, and two writers racing for one version get one `VersionConflict`. A fact-scoped level (`kind: "fact-scoped"`) keeps each of its columns in a `${level}_${column}` fact table keyed `(id, version)`, written only at the versions that hold a value, so its version table is a spine and its columns read as nullable. A level's `refinable` hook puts `ON UPDATE CASCADE` on the `(id, type)` keys of it and every level below it, so a node can move to a leaf further down its path; the chain has no `refine` operation yet. A level with several parents is not supported yet.
+Each level is a stable identity table plus a version table, joined up an `(id, version)` foreign-key chain to the root's `node` and `node_version`; a keyed leaf adds a table per key (a locale's translations), and each named pointer an append-only log. The views (`book_view`, `book_locale_view`, `book_live_view`, and a branch view per marker that asks for one) read the head version and fail closed: a node whose head is missing a level's row yields no row, never an older one. Every chain write appends a version in a savepoint, so a failed write leaves the caller's transaction usable, and two writers racing for one version get one `VersionConflict`. A fact-scoped level (`kind: "fact-scoped"`) keeps each of its columns in a `${level}_${column}` fact table keyed `(id, version)`, written only at the versions that hold a value, so its version table is a spine and its columns read as nullable. A level's `refinable` hook puts `ON UPDATE CASCADE` on the `(id, type)` keys of it and every level below it, so a node can move to a leaf further down its path, which the lower leaf's `save` does in the version it writes. A level with several parents is not supported yet.
+
+`OntologyTree` and `InstanceRepository` store an effect-domain aggregate without a tree of your own: `OntologyTree.make` derives a leaf per type, under its supertype, and `InstanceRepository.layer` is the aggregate's `Repository` and `History` over it. Every accepted command appends a version, with who made it, when and why; refining an instance moves its node, and each locale of a translated type is a row of its `locale` level.
+
+```ts
+import { InstanceRepository, OntologyTree, VersionTree } from "@thomasfosterau/effect-orm-domain";
+
+const pages = OntologyTree.make(Pages, { tables: { schema: catalogue } }); // Pages: Aggregate.forRoot(Page, ...)
+const app = Database.make("app", catalogue, VersionTree.group(pages.tables));
+class Db extends Client.Service<Db>()("app/Db", [app]) {}
+const PagesLive = InstanceRepository.layer(Pages, { ...pages, client: Db });
+
+yield * Transaction.atomically(Aggregate.execute(Pages, id, new Retitle({ title: "Dune" })));
+```
+
+Run it with effect-domain's `SqlTransaction.layer` over the same `SqlClient`. An aggregate's ids must encode to UUIDs.
 
 ## Portable tables
 

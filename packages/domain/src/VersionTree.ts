@@ -43,8 +43,8 @@
  * version is missing a level's row yields no row, never an older one.
  *
  * A level's `refinable` hook lets a node's `type` move to a leaf further down
- * its path (the `(id, type)` keys cascade); `VersionChain` has no `refine`
- * operation yet. Not yet here: a level with several parents.
+ * its path (the `(id, type)` keys cascade), which the lower leaf's
+ * `VersionChain` `save` does. Not yet here: a level with several parents.
  */
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as P from "effect/Predicate";
