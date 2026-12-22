@@ -141,6 +141,16 @@ export default defineConfig({
           "typescript/no-explicit-any": "off",
         },
       },
+      // The one place SQL's and JSON's own `null` is named: a driver returns
+      // NULL as `null`, a nullable codec encodes `none` to it, and JSON has a
+      // null of its own. Every other file uses these names and decodes to
+      // `Option` at once.
+      {
+        files: ["packages/core/src/internal/wire.ts"],
+        rules: {
+          "effect/prefer-option-over-null": "off",
+        },
+      },
       // A `ts-expect-error` directive is the assertion a type test makes, and `void x.prop`
       // under it the expression it checks.
       {

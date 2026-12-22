@@ -21,6 +21,7 @@
  * the cluster first (see `ClusterExtensions` in the PlanetScale package).
  * To run a job in another database, set `database`.
  */
+import type { SqlNullable } from "@thomasfosterau/effect-orm/internal/wire";
 import * as Arr from "effect/Array";
 import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
@@ -248,10 +249,10 @@ export const runs = (
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     sql<{
       runid: number | string | bigint;
-      status: string | null;
-      return_message: string | null;
-      start_time: Date | string | null;
-      end_time: Date | string | null;
+      status: SqlNullable<string>;
+      return_message: SqlNullable<string>;
+      start_time: SqlNullable<Date | string>;
+      end_time: SqlNullable<Date | string>;
     }>`SELECT d.runid, d.status, d.return_message, d.start_time, d.end_time
       FROM cron.job_run_details d JOIN cron.job j ON j.jobid = d.jobid
       WHERE j.jobname = ${P.isString(jobRef) ? jobRef : jobRef.name}

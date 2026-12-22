@@ -11,6 +11,7 @@
  *     Table.Select<typeof users> // { readonly id: number; readonly name: string; readonly bio: Option<string> }
  *     Table.selectSchema(users)  // the same row, as an Effect Schema
  */
+import type { SqlNullable } from "./internal/wire.ts";
 import { jsonText } from "./internal/json.ts";
 import type { MutableFields, UnknownFields } from "./internal/row.ts";
 import { DeclarationError } from "./DeclarationError.ts";
@@ -88,7 +89,7 @@ export interface Column<
   readonly codec: S;
   readonly schema: NotNull extends true
     ? S
-    : Schema.Codec<Option.Option<S["Type"]>, S["Encoded"] | null, never, never>;
+    : Schema.Codec<Option.Option<S["Type"]>, SqlNullable<S["Encoded"]>, never, never>;
   readonly config: ColumnConfig;
   readonly _NotNull: NotNull;
   readonly _HasDefault: HasDefault;

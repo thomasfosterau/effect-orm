@@ -1,7 +1,14 @@
 import type { Connection } from "../../Connection.ts";
 import { DeclarationError } from "../../DeclarationError.ts";
 import type * as DialectTypes from "../../Dialect.ts";
-import { count, type Expr, make as makeExpr, scalar, SqlNumber } from "../../Expr.ts";
+import {
+  count,
+  type Expr,
+  make as makeExpr,
+  type Predicate,
+  scalar,
+  SqlNumber,
+} from "../../Expr.ts";
 import type * as Table from "../../Table.ts";
 import { DeleteBuilder } from "./delete.ts";
 import { InsertBuilder, type InsertQuery } from "./insert.ts";
@@ -58,7 +65,7 @@ export interface UnboundBuilders {
  */
 export const countOf = <T extends Table.AnyTable, L extends string = never>(
   table: T,
-  where?: Expr<boolean | null, L>,
+  where?: Predicate<L>,
 ): Expr<number, Exclude<L, Table.Name<T>>> => {
   const q = unbound.select({ n: count() }).from(table as any);
   const query = where === undefined ? q : (q.where as any)(where);

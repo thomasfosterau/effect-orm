@@ -19,5 +19,3 @@ In `@thomasfosterau/effect-orm-planetscale`, `QueryTags.invalid` returns an `Opt
 `Table.partitioning` and `Table.partitionOfTable` (Postgres) return `Option`s.
 
 `Migration.Renderer`'s `comment` takes the comment as an `Option` (`none` clears it).
-
-`Column.ColumnConfig`'s `name`, `defaultValue`, `defaultSql`, `defaultFn`, `references` and `generated` are optional members: a column without one leaves the key out rather than holding `undefined`.

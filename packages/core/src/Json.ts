@@ -29,6 +29,7 @@
  * sub-schema. That keeps decoding identical on every driver, and a JSON
  * string scalar is never confused with JSON text.
  */
+import type { JsonScalar, Nullish } from "./internal/wire.ts";
 import { jsonText as toJsonText } from "./internal/json.ts";
 import type { MutableRow } from "./internal/row.ts";
 import { DeclarationError } from "./DeclarationError.ts";
@@ -165,7 +166,7 @@ export type Get<T, P> = P extends readonly [infer K, ...infer R]
   ? Get<StepDeclared<NonNull<T>, K>, R>
   : T;
 
-type StepDeclared<T, K> = T extends null | undefined
+type StepDeclared<T, K> = T extends Nullish
   ? never
   : T extends ReadonlyArray<infer E>
     ? K extends keyof T
@@ -189,7 +190,7 @@ type AtFrom<T, P, Missing extends boolean> = P extends readonly [infer K, ...inf
 
 /** `true` when the step `K` into `T` may find nothing. */
 type MayMiss<T, K> = true extends (
-  T extends null | undefined
+  T extends Nullish
     ? true
     : T extends ReadonlyArray<unknown>
       ? IsTuple<T> extends true
@@ -538,7 +539,7 @@ const scalarOf = (ast: AST.AST): Option.Option<Scalar> => {
 };
 
 /** Scalar types `value` can extract. */
-type ScalarValue = string | number | boolean | null;
+type ScalarValue = JsonScalar;
 type ScalarPath<T> =
   Path<T> extends infer P
     ? P extends ReadonlyArray<unknown>

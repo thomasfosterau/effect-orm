@@ -14,6 +14,7 @@
  * At runtime an expression is a small AST (`Node`) plus the Effect `Schema`
  * used to decode it when it appears in a select list.
  */
+import type { SqlNullable } from "./internal/wire.ts";
 import * as Option from "effect/Option";
 import { definedKeys } from "./internal/defined.ts";
 import { DeclarationError } from "./DeclarationError.ts";
@@ -257,7 +258,7 @@ const nullableCodecs = new WeakMap<AnyCodec, AnyCodec>();
  */
 export const nullable = <S extends AnyCodec>(
   schema: S,
-): Schema.Codec<Nullable<S["Type"]>, S["Encoded"] | null, never, never> => {
+): Schema.Codec<Nullable<S["Type"]>, SqlNullable<S["Encoded"]>, never, never> => {
   if (innerCodecs.has(schema)) return schema;
   const known = nullableCodecs.get(schema);
   if (known !== undefined) return known;

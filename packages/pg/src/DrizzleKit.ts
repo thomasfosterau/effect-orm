@@ -8,6 +8,7 @@
  * into the state after the newest migration, as drizzle-kit's own
  * `reconstruct` does, and {@link compare} checks a declaration against it.
  */
+import type { SqlNullable } from "@thomasfosterau/effect-orm/internal/wire";
 import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
 import type { UnknownFields } from "@thomasfosterau/effect-orm/internal/row";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
@@ -328,47 +329,54 @@ export const touchedBy = (sql: string): Touches => {
   const statements = stripComments(sql)
     .split(";")
     .map((s) => s.replace(/\s+/g, " ").trim());
+  const rules: ReadonlyArray<readonly [string, (m: RegExpExecArray) => void]> = [
+    [
+      String.raw`CREATE (?:UNIQUE )?INDEX (?:CONCURRENTLY )?(?:IF NOT EXISTS )?(${identifier}) ON (?:ONLY )?(${qualifiedName})`,
+      (m) =>
+        t.indexes.add(qualified(splitName(Arr.getUnsafe(m, 2))[0], unquote(Arr.getUnsafe(m, 1)))),
+    ],
+    [
+      String.raw`CREATE (?:(?:UNLOGGED|TEMP|TEMPORARY) )?TABLE (?:IF NOT EXISTS )?(${qualifiedName})`,
+      (m) => t.tables.add(nameOf(Arr.getUnsafe(m, 1))),
+    ],
+    [
+      String.raw`CREATE (?:OR REPLACE )?(?:MATERIALIZED )?VIEW (?:IF NOT EXISTS )?(${qualifiedName})`,
+      (m) => t.views.add(nameOf(Arr.getUnsafe(m, 1))),
+    ],
+    [
+      String.raw`(?:CREATE|ALTER) TYPE (${qualifiedName})`,
+      (m) => t.enums.add(nameOf(Arr.getUnsafe(m, 1))),
+    ],
+    [
+      String.raw`CREATE SCHEMA (?:IF NOT EXISTS )?(${identifier})`,
+      (m) => t.schemas.add(unquote(Arr.getUnsafe(m, 1))),
+    ],
+    [
+      String.raw`ALTER TABLE (?:IF EXISTS )?(?:ONLY )?(${qualifiedName}) (.*)$`,
+      (m) => {
+        const table = nameOf(Arr.getUnsafe(m, 1));
+        const actions = Arr.getUnsafe(m, 2);
+        if (/\bADD (?:CONSTRAINT|PRIMARY|UNIQUE|CHECK|FOREIGN|EXCLUDE)\b/i.test(actions)) {
+          t.constraintTables.add(table);
+        }
+        const columns = new RegExp(
+          String.raw`\b(?:ADD (?:COLUMN )?(?:IF NOT EXISTS )?|ALTER (?:COLUMN )?)(${identifier})`,
+          "gi",
+        );
+        for (const c of actions.matchAll(columns)) {
+          const column = unquote(Arr.getUnsafe(c, 1));
+          if (!HashSet.has(notColumns, column)) t.columns.add(`${table}.${column}`);
+        }
+      },
+    ],
+  ];
   for (const s of statements) {
-    let m: RegExpExecArray | null;
-    if (
-      (m = re(
-        String.raw`CREATE (?:UNIQUE )?INDEX (?:CONCURRENTLY )?(?:IF NOT EXISTS )?(${identifier}) ON (?:ONLY )?(${qualifiedName})`,
-      ).exec(s))
-    ) {
-      t.indexes.add(qualified(splitName(Arr.getUnsafe(m, 2))[0], unquote(Arr.getUnsafe(m, 1))));
-    } else if (
-      (m = re(
-        String.raw`CREATE (?:(?:UNLOGGED|TEMP|TEMPORARY) )?TABLE (?:IF NOT EXISTS )?(${qualifiedName})`,
-      ).exec(s))
-    ) {
-      t.tables.add(nameOf(Arr.getUnsafe(m, 1)));
-    } else if (
-      (m = re(
-        String.raw`CREATE (?:OR REPLACE )?(?:MATERIALIZED )?VIEW (?:IF NOT EXISTS )?(${qualifiedName})`,
-      ).exec(s))
-    ) {
-      t.views.add(nameOf(Arr.getUnsafe(m, 1)));
-    } else if ((m = re(String.raw`(?:CREATE|ALTER) TYPE (${qualifiedName})`).exec(s))) {
-      t.enums.add(nameOf(Arr.getUnsafe(m, 1)));
-    } else if ((m = re(String.raw`CREATE SCHEMA (?:IF NOT EXISTS )?(${identifier})`).exec(s))) {
-      t.schemas.add(unquote(Arr.getUnsafe(m, 1)));
-    } else if (
-      (m = re(String.raw`ALTER TABLE (?:IF EXISTS )?(?:ONLY )?(${qualifiedName}) (.*)$`).exec(s))
-    ) {
-      const table = nameOf(Arr.getUnsafe(m, 1));
-      const actions = Arr.getUnsafe(m, 2);
-      if (/\bADD (?:CONSTRAINT|PRIMARY|UNIQUE|CHECK|FOREIGN|EXCLUDE)\b/i.test(actions)) {
-        t.constraintTables.add(table);
-      }
-      const columns = new RegExp(
-        String.raw`\b(?:ADD (?:COLUMN )?(?:IF NOT EXISTS )?|ALTER (?:COLUMN )?)(${identifier})`,
-        "gi",
-      );
-      for (const c of actions.matchAll(columns)) {
-        const column = unquote(Arr.getUnsafe(c, 1));
-        if (!HashSet.has(notColumns, column)) t.columns.add(`${table}.${column}`);
-      }
-    }
+    Option.map(
+      Arr.findFirst(rules, ([pattern, apply]) =>
+        Option.map(Option.fromNullishOr(re(pattern).exec(s)), (m) => () => apply(m)),
+      ),
+      (run) => run(),
+    );
   }
   return t;
 };
@@ -798,7 +806,7 @@ const stateFacts = (state: State, unchecked: Array<string>): Facts => {
       isExpression: boolean;
       asc: boolean;
       nullsFirst: boolean;
-      opclass: { name?: string; default?: boolean } | null;
+      opclass: SqlNullable<{ name?: string; default?: boolean }>;
     }>;
     const keys = columns.map((c) => {
       // drizzle-kit keeps an operator class written into sql`...` in the expression.

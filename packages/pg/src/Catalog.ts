@@ -5,6 +5,7 @@
  * Rows use drizzle-kit's entity shapes (`DrizzleKit.Row`), so one comparison
  * serves both a drizzle-kit folder and a live database.
  */
+import type { SqlNullable } from "@thomasfosterau/effect-orm/internal/wire";
 import * as Match from "effect/Match";
 import * as HashSet from "effect/HashSet";
 import * as Effect from "effect/Effect";
@@ -53,12 +54,12 @@ export const read = Effect.gen(function* () {
       table: string;
       name: string;
       type: string;
-      typeSchema: string | null;
+      typeSchema: SqlNullable<string>;
       notNull: boolean;
-      default: string | null;
+      default: SqlNullable<string>;
       identity: string;
       generated: string;
-      generatedAs: string | null;
+      generatedAs: SqlNullable<string>;
     }>(`
     SELECT n.nspname AS schema, c.relname AS "table", a.attname AS name,
       format_type(a.atttypid, a.atttypmod) AS type,
@@ -82,9 +83,9 @@ export const read = Effect.gen(function* () {
       name: string;
       type: string;
       columns: Array<string>;
-      schemaTo: string | null;
-      tableTo: string | null;
-      columnsTo: Array<string> | null;
+      schemaTo: SqlNullable<string>;
+      tableTo: SqlNullable<string>;
+      columnsTo: SqlNullable<Array<string>>;
       onUpdate: string;
       onDelete: string;
       nullsNotDistinct: boolean;
@@ -114,8 +115,8 @@ export const read = Effect.gen(function* () {
       name: string;
       unique: boolean;
       method: string;
-      where: string | null;
-      with: string | null;
+      where: SqlNullable<string>;
+      with: SqlNullable<string>;
       keys: Array<string>;
       expressions: Array<boolean>;
       descending: Array<boolean>;

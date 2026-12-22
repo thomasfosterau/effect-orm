@@ -301,7 +301,7 @@ export const length = <V extends Operand>(
 /** `vec_type(v)`: `"float32"`, `"int8"` or `"bit"`. */
 export const type = <V extends Operand>(
   v: V,
-): Expr<"float32" | "int8" | "bit" | null, TablesOf<V> | SqliteOnly> =>
+): Expr<Option.Option<"float32" | "int8" | "bit">, TablesOf<V> | SqliteOnly> =>
   make(call("vec_type", [operand(v)]), nullable(Schema.Literals(["float32", "int8", "bit"])));
 
 const float32Result = <L extends string>(
