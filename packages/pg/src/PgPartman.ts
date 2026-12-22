@@ -25,6 +25,7 @@
  * documentation does; the functions here call it there.
  */
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -102,8 +103,8 @@ export const parent = <T extends Table.AnyTable>(
   options: ParentOptions = {},
 ): Parent => {
   const m = Table.meta(table);
-  const partition = partitioning(table);
-  if (partition?.method !== "RANGE" && partition?.method !== "LIST") {
+  const method = Option.map(partitioning(table), (p) => p.method);
+  if (!Option.contains(method, "RANGE") && !Option.contains(method, "LIST")) {
     throw new DeclarationError({
       message: `PgPartman.parent(${m.sqlName}): declare the table partitioned first (Table.partitionBy(table, "range", [...]))`,
     });

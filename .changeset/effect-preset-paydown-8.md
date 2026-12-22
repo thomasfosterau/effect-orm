@@ -15,3 +15,5 @@
 In `@thomasfosterau/effect-orm-pg`, `Interval.parse` and `Interval.toDuration`, `Roaringbitmap.deserialize` and `Composite.parseRow` return `Option`s, and `Composite.parseRow` / `formatRow` give and take each field as an `Option` (`none` for NULL).
 
 In `@thomasfosterau/effect-orm-planetscale`, `QueryTags.invalid` returns an `Option` of the reason.
+
+`Table.partitioning` and `Table.partitionOfTable` (Postgres) return `Option`s.

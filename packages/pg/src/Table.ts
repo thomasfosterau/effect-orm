@@ -110,9 +110,9 @@ export const partitionBy = <T extends Table.AnyTable>(
   };
 };
 
-/** How a table is partitioned, or `undefined`. */
-export const partitioning = (table: Table.AnyTable): PartitionBy | undefined =>
-  Table.meta(table).options?.["partitionBy"] as PartitionBy | undefined;
+/** How a table is partitioned, if it is. */
+export const partitioning = (table: Table.AnyTable): Option.Option<PartitionBy> =>
+  option<PartitionBy>(table, "partitionBy");
 
 /** A table's row-level security, as its snapshot stores it. */
 export interface RowLevelSecurity {
@@ -162,8 +162,9 @@ const withOption = <T extends Table.AnyTable>(table: T, key: string, value: unkn
   return { ...table, [Table.TableTypeId]: { ...m, options } } as Of<T>;
 };
 
-const option = <A>(table: Table.AnyTable, key: string): A | undefined =>
-  Table.meta(table).options?.[key] as A | undefined;
+const option = <A>(table: Table.AnyTable, key: string): Option.Option<A> =>
+  // SAFETY: each key is written only by its own setter in this module, with an `A`.
+  Option.fromUndefinedOr(Table.meta(table).options?.[key] as A | undefined);
 
 /**
  * Declare a table unlogged (`CREATE UNLOGGED TABLE`): writes skip the
@@ -180,7 +181,7 @@ export const unlogged = <T extends Table.AnyTable>(
 
 /** Whether a table is unlogged (see `unlogged`). */
 export const isUnlogged = (table: Table.AnyTable): boolean =>
-  option<boolean>(table, "unlogged") === true;
+  Option.contains(option<boolean>(table, "unlogged"), true);
 
 /**
  * A table's storage parameters (`WITH (...)`), e.g. `fillfactor` or the
@@ -239,7 +240,7 @@ export const storage = <T extends Table.AnyTable>(
 
 /** A table's storage parameters as SQL values, by name (see `storage`). */
 export const storageOf = (table: Table.AnyTable): Readonly<Record<string, string>> =>
-  option<Record<string, string>>(table, "storage") ?? {};
+  Option.getOrElse(option<Record<string, string>>(table, "storage"), () => ({}));
 
 /**
  * Put a table in a tablespace (`CREATE TABLE ... TABLESPACE name`). The
@@ -282,7 +283,7 @@ export const inherits = <T extends Table.AnyTable, const P extends ReadonlyArray
 
 /** The parents a table inherits from, each as `[namespace?, name]` (see `inherits`). */
 export const parentsOf = (table: Table.AnyTable): ReadonlyArray<ReadonlyArray<string>> =>
-  option<ReadonlyArray<ReadonlyArray<string>>>(table, "inherits") ?? [];
+  Option.getOrElse(option<ReadonlyArray<ReadonlyArray<string>>>(table, "inherits"), () => []);
 
 /** `MINVALUE` in a range partition's bound. */
 export interface MinValue {
@@ -379,6 +380,6 @@ export const partitionOf = <T extends Table.AnyTable, P extends Table.AnyTable>(
   return Table.requires(withOption(table, "partitionOf", value), parent);
 };
 
-/** The partition a table is, or `undefined` (see `partitionOf`). */
-export const partitionOfTable = (table: Table.AnyTable): PartitionOf | undefined =>
+/** The partition a table is, if it is one (see `partitionOf`). */
+export const partitionOfTable = (table: Table.AnyTable): Option.Option<PartitionOf> =>
   option<PartitionOf>(table, "partitionOf");
