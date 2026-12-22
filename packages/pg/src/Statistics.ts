@@ -103,8 +103,10 @@ export const kinds = {
     replace: (before, after) => {
       const { target: tb, ...b } = before.definition;
       const { target: ta, ...a } = after.definition;
-      if (!Equal.equals(a, b)) return undefined;
-      return tb === ta ? [] : [`ALTER STATISTICS ${qn(after)} SET STATISTICS ${ta ?? -1}`];
+      if (!Equal.equals(a, b)) return Option.none();
+      return Option.some(
+        tb === ta ? [] : [`ALTER STATISTICS ${qn(after)} SET STATISTICS ${ta ?? -1}`],
+      );
     },
   }),
 } satisfies Record<string, Migration.KindRenderer>;

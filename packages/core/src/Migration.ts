@@ -50,13 +50,14 @@ export interface KindRenderer {
   readonly create: (object: ObjectSnapshot) => ReadonlyArray<string>;
   readonly drop: (object: ObjectSnapshot) => ReadonlyArray<string>;
   /**
-   * Change an object in place, keeping its dependents. Return `undefined`
-   * to drop and recreate it (and its dependents) instead.
+   * Change an object in place, keeping its dependents: `Option.some` with the
+   * statements, or `Option.none()` to drop and recreate it (and its
+   * dependents) instead.
    */
   readonly replace?: (
     before: ObjectSnapshot,
     after: ObjectSnapshot,
-  ) => ReadonlyArray<string> | undefined;
+  ) => Option.Option<ReadonlyArray<string>>;
 }
 
 /** A renderer for a kind whose snapshots all hold a `D` definition. */
@@ -66,7 +67,7 @@ export interface TypedKindRenderer<D> {
   readonly replace?: (
     before: ObjectSnapshot & { readonly definition: D },
     after: ObjectSnapshot & { readonly definition: D },
-  ) => ReadonlyArray<string> | undefined;
+  ) => Option.Option<ReadonlyArray<string>>;
 }
 
 /**
@@ -158,7 +159,7 @@ export const defaultKinds = (dialect: Dialect): DefaultKinds => {
       replace: (before, after) => {
         const { concurrently: _b, ...b } = before.definition as IndexDefinition;
         const { concurrently: _a, ...a } = after.definition as IndexDefinition;
-        return Equal.equals(a, b) ? [] : undefined;
+        return Equal.equals(a, b) ? Option.some([]) : Option.none();
       },
       drop: (o) => [
         `DROP INDEX IF EXISTS ${quoteQualified(dialect, Option.fromUndefinedOr((o.definition as IndexDefinition).namespace), o.name)}`,
@@ -280,13 +281,16 @@ export const render = (
           inPlace.set(key(ch.after), commentChange(ch.before, ch.after));
           return;
         }
-        const replaced = renderKind(ch.after).replace?.(ch.before, ch.after);
-        const statements = replaced && [...replaced, ...commentChange(ch.before, ch.after)];
-        if (statements) inPlace.set(key(ch.after), statements);
-        else {
-          dropFirst.add(key(ch.before));
-          invalidate(key(ch.after));
-        }
+        const replace = renderKind(ch.after).replace;
+        const replaced = replace === undefined ? Option.none() : replace(ch.before, ch.after);
+        Option.match(replaced, {
+          onNone: () => {
+            dropFirst.add(key(ch.before));
+            invalidate(key(ch.after));
+          },
+          onSome: (statements) =>
+            void inPlace.set(key(ch.after), [...statements, ...commentChange(ch.before, ch.after)]),
+        });
       },
       AlterTable: (ch) => {
         const r = renderer.table.alter(ch.before, ch.after, ch.columns, ch.constraints);

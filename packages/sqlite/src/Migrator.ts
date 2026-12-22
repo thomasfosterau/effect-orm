@@ -136,10 +136,10 @@ const virtualTable = Migration.kind<VirtualTableDefinition>({
     const b = before.definition;
     const a = after.definition;
     const name = quote(after.name);
-    if (a.copy === "none") return undefined;
+    if (a.copy === "none") return Option.none();
     if (a.copy === "rebuild") {
       // Its `after` statements index the other table's rows again.
-      return [...dropVirtual(before), ...createVirtual(after)];
+      return Option.some([...dropVirtual(before), ...createVirtual(after)]);
     }
     const shared = a.columns.filter((c) => b.columns.includes(c)).map(quote);
     const rowid = a.rowid && b.rowid;
@@ -147,14 +147,14 @@ const virtualTable = Migration.kind<VirtualTableDefinition>({
     const from = [...(rowid ? [`rowid AS "__rowid"`] : []), ...shared].join(", ");
     const into = [...(rowid ? ["rowid"] : []), ...shared].join(", ");
     const back = [...(rowid ? [`"__rowid"`] : []), ...shared].join(", ");
-    if (into === "") return undefined;
-    return [
+    if (into === "") return Option.none();
+    return Option.some([
       `CREATE TABLE ${copy} AS SELECT ${from} FROM ${quote(before.name)}`,
       ...dropVirtual(before),
       ...createVirtual(after),
       `INSERT INTO ${name} (${into}) SELECT ${back} FROM ${copy}`,
       `DROP TABLE ${copy}`,
-    ];
+    ]);
   },
 });
 

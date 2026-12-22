@@ -270,9 +270,11 @@ export const kinds = {
               : [],
         ),
       ];
-      return Arr.isReadonlyArrayNonEmpty(actions)
-        ? [`ALTER TYPE ${qn(after)} ${actions.join(", ")} CASCADE`]
-        : [];
+      return Option.some(
+        Arr.isReadonlyArrayNonEmpty(actions)
+          ? [`ALTER TYPE ${qn(after)} ${actions.join(", ")} CASCADE`]
+          : [],
+      );
     },
   }),
 } satisfies Record<string, Migration.KindRenderer>;

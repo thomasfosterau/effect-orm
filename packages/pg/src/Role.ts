@@ -198,15 +198,13 @@ export const kinds = {
       `DO $$ BEGIN CREATE ROLE ${q(o.name)} NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$`,
     ],
     drop: (o: Snapshot.ObjectSnapshot) => [`DROP ROLE IF EXISTS ${q(o.name)}`],
-    replace: () => [],
+    replace: () => Option.some([]),
   },
   grant: Migration.kind<GrantDefinition>({
     create: (o) => grantStatements(o.definition),
     drop: (o) => revokeStatements(o.definition),
-    replace: (before, after) => [
-      ...revokeStatements(before.definition),
-      ...grantStatements(after.definition),
-    ],
+    replace: (before, after) =>
+      Option.some([...revokeStatements(before.definition), ...grantStatements(after.definition)]),
   }),
 } satisfies Record<string, Migration.KindRenderer>;
 

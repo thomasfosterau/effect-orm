@@ -241,7 +241,9 @@ export const kinds = {
           `PgPartman parent ${after.name}: changing the control column, interval or default partition needs a hand-written migration (see partman.partition_gap_fill and the pg_partman docs)`,
         );
       }
-      return [`UPDATE ${configTable(a)} SET ${configSet(a)} WHERE parent_table = ${parentName(a)}`];
+      return Option.some([
+        `UPDATE ${configTable(a)} SET ${configSet(a)} WHERE parent_table = ${parentName(a)}`,
+      ]);
     },
   }),
 } satisfies Record<string, Migration.KindRenderer>;
