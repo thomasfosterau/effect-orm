@@ -38,9 +38,20 @@ The **Release** workflow (`.github/workflows/release.yml`) runs on every push to
 
 A prerelease version (`0.2.0-rc.1`, from `pnpm changeset pre enter rc`) is published under the `next` dist-tag, anything else under `latest`.
 
-Publishing uses [npm trusted publishing](https://docs.npmjs.com/trusted-publishers): npm exchanges the job's GitHub OIDC token for a short-lived publish token, so no npm token is stored in GitHub. Each package's trusted publisher names this repository, `release.yml` and the `npm` environment, which only the `publish` job uses. Restrict that environment to `trunk` (Settings, Environments, `npm`, Deployment branches and tags).
+Publishing uses [npm trusted publishing](https://docs.npmjs.com/trusted-publishers): npm exchanges the job's GitHub OIDC token for a short-lived publish token, so no npm token is stored in GitHub. Each package's trusted publisher names this repository, `release.yml` and the `npm` environment, which only the `publish` job uses.
 
 The Version Packages PR is opened by `github-actions[bot]`, so GitHub holds CI on it for approval: its runs wait at "action required" until someone approves them in the Actions tab. CI is required by the `Trunk` ruleset, so the PR can't merge until its runs are approved and pass. It only changes versions and changelogs; CI has already run on everything it releases.
+
+## Repository settings
+
+[`alchemy.run.ts`](../alchemy.run.ts) declares the `npm` environment (deployments from `trunk` only, no required reviewers, since merging the version PR is the approval), the `trunk` and release-tag rulesets, immutable releases, Dependabot alerts, private vulnerability reporting and secret scanning with push protection. The owner runs it, never CI or an agent:
+
+```sh
+vp run github:plan     # what differs from the live settings
+vp run github:deploy   # applies it
+```
+
+Both need a `GITHUB_TOKEN` with admin access to this repository, and `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` for the state store, from the environment or an untracked `.env`. A later plan shows any setting changed by hand.
 
 ## First publish / new package
 

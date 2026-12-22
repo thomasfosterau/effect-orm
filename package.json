@@ -13,12 +13,17 @@
     "release": "bash scripts/release.sh"
   },
   "devDependencies": {
+    "@alchemy.run/cloudflare": "catalog:",
+    "@alchemy.run/github": "catalog:",
     "@changesets/cli": "catalog:",
+    "@effect/platform-node": "catalog:",
     "@effect/tsgo": "catalog:",
     "@effect/vitest": "catalog:",
     "@enfect/oxlint": "catalog:",
+    "@thomasfosterau/alchemy-github": "catalog:",
     "@types/node": "catalog:",
     "@vitest/coverage-v8": "catalog:",
+    "alchemy": "catalog:",
     "effect": "catalog:",
     "fallow": "catalog:",
     "typescript": "catalog:",

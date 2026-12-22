@@ -4,3 +4,6 @@ lib
 *.tsbuildinfo
 coverage
 .claude/worktrees
+
+# Alchemy's local cache (alchemy.run.ts).
+.alchemy/

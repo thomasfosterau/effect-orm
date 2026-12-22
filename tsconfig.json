@@ -59,6 +59,7 @@
     ]
   },
   "include": [
+    "alchemy.run.ts",
     "packages/*/src",
     "packages/*/test",
     "packages/*/examples",
