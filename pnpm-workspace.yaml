@@ -43,7 +43,7 @@ catalog:
   # Exact: `effect-tsgo patch` hard-errors on the oxlint and tsrs that
   # vite-plus 1.11.0 bundles (oxlint 1.98.0, tsrs 7.1.0-rc.5); 1.10.0 bundles
   # oxlint 1.97.0 and tsrs 7.1.0-rc.1, which @effect/tsgo 0.78.0 supports.
-  vite-plus: 1.10.0
+  vite-plus: 1.11.1
   # Must match the Vitest that vite-plus bundles exactly.
   "@vitest/coverage-v8": 5.1.2
   "@alchemy.run/cloudflare": 2.0.0-beta.88
