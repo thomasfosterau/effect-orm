@@ -207,7 +207,7 @@ type CallTables<C> = {
   [K in keyof C]: C[K] extends Expr.Expr<any, infer L> ? L : never;
 }[keyof C];
 
-type Returns<Ret> = Ret extends AnyBuilder ? TypeOf<Ret> : void;
+type Returns<Ret> = [Ret] extends [never] ? void : Ret extends AnyBuilder ? TypeOf<Ret> : void;
 
 /**
  * A typed function: a schema object, and callable in queries with named
@@ -223,7 +223,7 @@ export type TypedFunction<A extends Args, R> = PgFunction & {
     : { <const C extends CallArgs<A>>(args: C): Expr.Expr<R, CallTables<C> | PostgresOnly> });
 
 /** The language-neutral part of `CREATE FUNCTION`. */
-export interface Declaration<A extends Args, Ret extends AnyBuilder | undefined> {
+export interface Declaration<A extends Args, Ret extends AnyBuilder = never> {
   readonly args?: A;
   /** The return type. Left out, the function returns `void`. */
   readonly returns?: Ret;
@@ -269,7 +269,7 @@ const renderArgs = (dialect: Dialect.Dialect, args: Args, defaults = true): stri
     .join(", ");
 
 const optionsDefinition = (
-  d: Omit<Declaration<Args, AnyBuilder | undefined>, "args" | "returns">,
+  d: Omit<Declaration<Args, AnyBuilder>, "args" | "returns">,
 ): Partial<FunctionDefinition> => ({
   ...definedKeys({
     strict: d.strict ? (true as const) : undefined,
@@ -291,7 +291,7 @@ const optionsDefinition = (
 /** Build a schema object for a function whose body has been built. */
 const declare = (
   name: string,
-  d: Declaration<Args, AnyBuilder | undefined>,
+  d: Declaration<Args, AnyBuilder>,
   returnsSql: string,
   body: Body<unknown>,
   extraDependsOn: ReadonlyArray<object> = [],
@@ -327,12 +327,12 @@ const declare = (
 
 const callNode = (
   name: string,
-  namespace: string | undefined,
+  namespace: Option.Option<string>,
   args: Args,
   given: UnknownFields,
 ): Expr.Node => {
   const parts: Array<string | Expr.Node> = [];
-  if (namespace !== undefined) parts.push(Expr.identifier(namespace), ".");
+  if (Option.isSome(namespace)) parts.push(Expr.identifier(namespace.value), ".");
   parts.push(Expr.identifier(name), "(");
   let first = true;
   for (const [key, value] of R.toEntries(given)) {
@@ -353,7 +353,7 @@ const callNode = (
 
 const callable = <F extends object>(
   name: string,
-  namespace: string | undefined,
+  namespace: Option.Option<string>,
   args: Args,
   returns: AnyCodec,
   definition: SchemaObject.Definition,
@@ -362,7 +362,11 @@ const callable = <F extends object>(
   const fn = (given: UnknownFields = {}) =>
     Expr.make(callNode(name, namespace, args, given), returns);
   Object.defineProperty(fn, "name", { value: name });
-  return Object.assign(fn, fields, { namespace, args, [SchemaObject.TypeId]: definition });
+  return Object.assign(fn, fields, {
+    namespace: Option.getOrUndefined(namespace),
+    args,
+    [SchemaObject.TypeId]: definition,
+  });
 };
 
 /**
@@ -373,7 +377,7 @@ const callable = <F extends object>(
  * `Plpgsql.block(...)`), and the result is callable in queries. With
  * `FunctionOptions`, everything is a string, as before.
  */
-export function make<const A extends Args = {}, Ret extends AnyBuilder | undefined = undefined>(
+export function make<const A extends Args = {}, Ret extends AnyBuilder = never>(
   name: string,
   declaration: Declaration<A, Ret>,
   body: (args: ArgExprs<A>) => Body<Returns<Ret>>,
@@ -381,11 +385,11 @@ export function make<const A extends Args = {}, Ret extends AnyBuilder | undefin
 export function make(name: string, options: FunctionOptions): PgFunction;
 export function make(
   name: string,
-  options: FunctionOptions | Declaration<Args, AnyBuilder | undefined>,
+  options: FunctionOptions | Declaration<Args, AnyBuilder>,
   body?: (args: ArgExprs<Args>) => Body<unknown>,
 ): PgFunction {
   if (body === undefined) return makeUntyped(name, options as FunctionOptions);
-  const d = options as Declaration<Args, AnyBuilder | undefined>;
+  const d = options as Declaration<Args, AnyBuilder>;
   const args = d.args ?? {};
   const exprs = R.fromEntries(
     R.toEntries(args).map(([key, b]) => [key, Expr.make(argRef(name, key), codecOf(b))]),
@@ -393,7 +397,7 @@ export function make(
   const built = body(exprs);
   return callable(
     name,
-    d.namespace,
+    Option.fromUndefinedOr(d.namespace),
     args,
     d.returns ? codecOf(d.returns) : (Schema.Unknown as AnyCodec),
     declare(name, d, d.returns ? d.returns.config.sqlType : "void", built),
@@ -440,7 +444,7 @@ export type TableFunction<A extends Args, Row> = PgFunction & {
 
 /** A set-returning function's declaration: `returns` is its row. */
 export interface TableDeclaration<A extends Args, R extends TableReturns> extends Omit<
-  Declaration<A, undefined>,
+  Declaration<A>,
   "returns"
 > {
   /** `RETURNS TABLE (...)` from columns, or `RETURNS SETOF table` from a table. */
@@ -516,7 +520,7 @@ export const table = <const A extends Args = {}, const R extends TableReturns = 
   };
   const columnNames = R.keys(fields).map((k) => Expr.identifier(k));
   const fn = (alias: string, given: UnknownFields = {}) => {
-    const call = callNode(name, declaration.namespace, args, given);
+    const call = callNode(name, Option.fromUndefinedOr(declaration.namespace), args, given);
     const names: Array<string | Expr.Node> = [];
     columnNames.forEach((n, i) => names.push(...(i ? [", ", n] : [n])));
     return Table.unsafeMakeDerived(alias, fields, {
@@ -599,7 +603,12 @@ export const call = <A extends Args>(
     Effect.asVoid(
       client.unsafe(
         `CALL ${new Dialect.Compiler(Dialect.postgres, true).node(
-          callNode(proc.name, proc.namespace, proc.args, (args[0] ?? {}) as MutableFields),
+          callNode(
+            proc.name,
+            Option.fromUndefinedOr(proc.namespace),
+            proc.args,
+            (args[0] ?? {}) as MutableFields,
+          ),
         )}`,
       ).withoutTransform,
     ),
@@ -754,7 +763,7 @@ export type TriggerDeclaration<
   T extends Table.AnyTable,
   E extends TriggerEvent,
   F extends ForEach,
-> = Omit<Declaration<{}, undefined>, "args" | "returns" | "strict"> & {
+> = Omit<Declaration<{}>, "args" | "returns" | "strict"> & {
   readonly table: T;
   readonly events: ReadonlyArray<E>;
   /** `ROW` (the default) or `STATEMENT`. */
@@ -796,17 +805,14 @@ export function trigger(
     | ((ctx: AnyTriggerContext) => Body<unknown>)
     | { readonly dependsOn?: ReadonlyArray<object>; readonly namespace?: string },
 ): PgFunction {
-  if (P.isString(declaration)) {
-    const options = body as
-      | { readonly dependsOn?: ReadonlyArray<object>; readonly namespace?: string }
-      | undefined;
+  if (P.isString(declaration))
     return makeUntyped(name, {
       returns: "trigger",
       language: "plpgsql",
       body: declaration,
-      ...options,
+      // Spreading the options, or nothing when they were left out.
+      ...(body as { readonly dependsOn?: ReadonlyArray<object>; readonly namespace?: string }),
     });
-  }
   const forEach = declaration.forEach ?? "ROW";
   const built = (body as (ctx: AnyTriggerContext) => Body<unknown>)(
     triggerContext(declaration.table, declaration.events, forEach),

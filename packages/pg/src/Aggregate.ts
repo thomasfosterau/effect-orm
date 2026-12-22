@@ -32,7 +32,7 @@ import { nullable } from "@thomasfosterau/effect-orm/Expr";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as R from "effect/Record";
 
-export interface Options<A extends Args, S extends AnyBuilder, R extends AnyBuilder | undefined> {
+export interface Options<A extends Args, S extends AnyBuilder, R extends AnyBuilder = never> {
   readonly args: A;
   /** The state's type (`STYPE`). */
   readonly state: S;
@@ -78,14 +78,10 @@ const fnName = (f: PgFunction) => Dialect.quoteQualified(Dialect.postgres, f.nam
 
 const codecOf = (b: AnyBuilder): AnyCodec => (b.config.notNull ? b.schema : nullable(b.schema));
 
-export const make = <
-  const A extends Args,
-  S extends AnyBuilder,
-  R extends AnyBuilder | undefined = undefined,
->(
+export const make = <const A extends Args, S extends AnyBuilder, R extends AnyBuilder = never>(
   name: string,
   options: Options<A, S, R>,
-): Aggregate<A, R extends AnyBuilder ? TypeOf<R> : TypeOf<S>> => {
+): Aggregate<A, [R] extends [never] ? TypeOf<S> : TypeOf<R>> => {
   const result = options.returns ?? options.state;
   const call = (given: UnknownFields) => {
     const parts: Array<string | Expr.Node> = [];
