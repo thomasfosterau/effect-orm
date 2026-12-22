@@ -98,17 +98,17 @@ describe("VersionTree", () => {
 
   it("keeps the actor column's string name option backwards-compatible", () => {
     const conventional = VersionTree.tables(tree);
-    expectTypeOf<Table.Insert<typeof conventional.root.version>["actor"]>().toEqualTypeOf<
-      string | Option.Option<string> | undefined
-    >();
+    expectTypeOf<
+      NonNullable<Table.Insert<typeof conventional.root.version>["actor"]>
+    >().toEqualTypeOf<string | Option.Option<string>>();
 
     const named = VersionTree.tables(tree, { root: { actorColumn: "written_by" } });
     const actor = Table.getColumns(named.root.version).actor;
     expect(actor.name).toBe("written_by");
     expect(actor.config.sqlType).toBe("text");
     expect(actor.config.notNull).toBe(false);
-    expectTypeOf<Table.Insert<typeof named.root.version>["actor"]>().toEqualTypeOf<
-      string | Option.Option<string> | undefined
+    expectTypeOf<NonNullable<Table.Insert<typeof named.root.version>["actor"]>>().toEqualTypeOf<
+      string | Option.Option<string>
     >();
 
     const unnamed = VersionTree.tables(tree, {
@@ -132,12 +132,12 @@ describe("VersionTree", () => {
           },
         });
         const actorApp = Database.make("actor-app", users, VersionTree.group(actorTables));
-        expectTypeOf<Table.Insert<typeof actorTables.root.version>["actor"]>().toEqualTypeOf<
-          string | Option.Option<string> | undefined
-        >();
-        expectTypeOf<Table.Insert<typeof actorTables.pointers.live>["actor"]>().toEqualTypeOf<
-          string | Option.Option<string> | undefined
-        >();
+        expectTypeOf<
+          NonNullable<Table.Insert<typeof actorTables.root.version>["actor"]>
+        >().toEqualTypeOf<string | Option.Option<string>>();
+        expectTypeOf<
+          NonNullable<Table.Insert<typeof actorTables.pointers.live>["actor"]>
+        >().toEqualTypeOf<string | Option.Option<string>>();
         expect(Table.getColumns(actorTables.pointers.live).actor.name).toBe("user_id");
         expect(Table.getColumns(actorTables.pointers.live).actor.config.sqlType).toBe("uuid");
 
