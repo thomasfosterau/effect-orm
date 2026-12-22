@@ -149,18 +149,15 @@ interface ElementType<T> {
   /** The element's SQL type, for casts. */
   readonly sqlType: string;
   readonly schema: Schema.Codec<T, T, never, never>;
-  readonly parse: (text: string) => T | undefined;
+  readonly parse: (text: string) => Option.Option<T>;
   readonly format: (value: T) => string;
 }
 
 const element = <T>(e: ElementType<T>) => e;
 
 /** `2024-01-01 10:00:00+05:30` (or `+05`) as a `DateTime.Utc`. */
-const parseInstant = (text: string): DateTime.Utc | undefined => {
-  const iso = text.replace(" ", "T").replace(/([+-]\d\d)$/, "$1:00");
-  const dt = DateTime.make(iso);
-  return Option.isSome(dt) ? DateTime.toUtc(dt.value) : undefined;
-};
+const parseInstant = (text: string): Option.Option<DateTime.Utc> =>
+  Option.map(DateTime.make(text.replace(" ", "T").replace(/([+-]\d\d)$/, "$1:00")), DateTime.toUtc);
 
 /** The element type of each built-in range type. */
 interface RangeElements {
@@ -179,34 +176,31 @@ const elements: ElementTypes = {
   int4range: element<number>({
     sqlType: "integer",
     schema: Schema.Int,
-    parse: (s) => (Number.isFinite(Number(s)) ? Number(s) : undefined),
+    parse: (s) => Option.liftPredicate(Number(s), Number.isFinite),
     format: String,
   }),
   int8range: element<bigint>({
     sqlType: "bigint",
     schema: Schema.BigInt,
-    parse: (s) => Result.getOrUndefined(Result.try(() => BigInt(s))),
+    parse: (s) => Result.getSuccess(Result.try(() => BigInt(s))),
     format: String,
   }),
   numrange: element<BigDecimal.BigDecimal>({
     sqlType: "numeric",
     schema: Schema.BigDecimal,
-    parse: (s) => {
-      const d = BigDecimal.fromString(s);
-      return Option.isSome(d) ? d.value : undefined;
-    },
+    parse: BigDecimal.fromString,
     format: BigDecimal.format,
   }),
   daterange: element<string>({
     sqlType: "date",
     schema: Schema.String,
-    parse: (s) => s,
+    parse: Option.some,
     format: (s) => s,
   }),
   tsrange: element<string>({
     sqlType: "timestamp",
     schema: Schema.String,
-    parse: (s) => s,
+    parse: Option.some,
     format: (s) => s,
   }),
   tstzrange: element<DateTime.Utc>({
@@ -245,7 +239,9 @@ const subtypes: SubtypeTypes = {
     sqlType: "double precision",
     schema: Float,
     parse: (s) =>
-      s === "Infinity" || s === "-Infinity" || Number.isFinite(Number(s)) ? Number(s) : undefined,
+      s === "Infinity" || s === "-Infinity" || Number.isFinite(Number(s))
+        ? Option.some(Number(s))
+        : Option.none(),
     format: String,
   }),
 };
@@ -298,16 +294,20 @@ const typeSchema = <T>(e: ElementType<T>) =>
     }),
   ]) as Schema.Codec<Range<T>, Range<T>, never, never>;
 
-const decodeRange = <T>(e: ElementType<T>, text: string): Range<T> | undefined => {
+const decodeRange = <T>(e: ElementType<T>, text: string): Option.Option<Range<T>> => {
   const [r, end] = readRange(text, 0);
-  if (!r || end !== text.length) return undefined;
-  let ok = true;
-  const out = mapRange(r, (s) => {
-    const v = e.parse(s);
-    if (v === undefined) ok = false;
-    return v as T;
-  });
-  return ok ? out : undefined;
+  if (!r || end !== text.length) return Option.none();
+  if (r === "empty") return Option.some("empty");
+  // A bound that is there must parse; an unbounded side stays unbounded.
+  const bound = (side: Option.Option<string>): Option.Option<Option.Option<T>> =>
+    Option.match(side, {
+      onNone: () => Option.some(Option.none()),
+      onSome: (s) => Option.map(e.parse(s), Option.some),
+    });
+  return Option.map(
+    Option.all({ lower: bound(r.lower), upper: bound(r.upper) }),
+    ({ lower, upper }): Range<T> => ({ lower, upper, bounds: r.bounds }),
+  );
 };
 
 interface Codecs<T> {
@@ -327,12 +327,10 @@ const codecsOf = <T>(name: string, e: ElementType<T>, multirangeType: string): C
     Schema.decodeTo(
       e.schema,
       SchemaTransformation.transformEffect({
-        decode: (text: string) => {
-          const v = e.parse(text);
-          return v === undefined
-            ? Effect.fail(invalid(`Expected a ${e.sqlType}`, text))
-            : Effect.succeed(v);
-        },
+        decode: (text: string) =>
+          Effect.mapError(Effect.fromOption(e.parse(text)), () =>
+            invalid(`Expected a ${e.sqlType}`, text),
+          ),
         encode: (v: T) => Effect.succeed(e.format(v)),
       }),
     ),
@@ -341,12 +339,10 @@ const codecsOf = <T>(name: string, e: ElementType<T>, multirangeType: string): C
     Schema.decodeTo(
       typeSchema(e),
       SchemaTransformation.transformEffect({
-        decode: (text: string) => {
-          const r = decodeRange(e, text);
-          return r === undefined
-            ? Effect.fail(invalid(`Expected a ${name}`, text))
-            : Effect.succeed(r);
-        },
+        decode: (text: string) =>
+          Effect.mapError(Effect.fromOption(decodeRange(e, text)), () =>
+            invalid(`Expected a ${name}`, text),
+          ),
         encode: (r: Range<T>) => Effect.succeed(formatRange(mapRange(r, e.format))),
       }),
     ),
@@ -364,8 +360,8 @@ const codecsOf = <T>(name: string, e: ElementType<T>, multirangeType: string): C
             const [r, end] = readRange(text, i);
             if (!r) return fail;
             const decoded = decodeRange(e, text.slice(i, end));
-            if (decoded === undefined) return fail;
-            out.push(decoded);
+            if (Option.isNone(decoded)) return fail;
+            out.push(decoded.value);
             i = end;
             if (text[i] === ",") i++;
           }

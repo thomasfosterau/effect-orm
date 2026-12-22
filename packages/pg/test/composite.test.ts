@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Column, Composite } from "../src/index.ts";
+
+/** Fields as `parseRow` gives them: `undefined` for NULL. */
+const fieldsOf = (fields: ReadonlyArray<string | undefined>) => fields.map(Option.fromUndefinedOr);
 
 describe("Composite text form", () => {
   it.each([
@@ -14,18 +18,18 @@ describe("Composite text form", () => {
     ['("a,b","say ""hi""","back\\\\slash")', ["a,b", 'say "hi"', "back\\slash"]],
     ["(1 Main St,Melbourne,3000,f,)", ["1 Main St", "Melbourne", "3000", "f", undefined]],
   ] as const)("parses %s", (text, fields) => {
-    expect(Composite.parseRow(text)).toEqual(fields);
+    expect(Composite.parseRow(text)).toEqual(Option.some(fieldsOf(fields)));
   });
 
   it("refuses malformed text", () => {
-    expect(Composite.parseRow("a,b")).toBeUndefined();
-    expect(Composite.parseRow('("a"x)')).toBeUndefined();
-    expect(Composite.parseRow('("a)')).toBeUndefined();
+    expect(Composite.parseRow("a,b")).toEqual(Option.none());
+    expect(Composite.parseRow('("a"x)')).toEqual(Option.none());
+    expect(Composite.parseRow('("a)')).toEqual(Option.none());
   });
 
   it("formats what it parses", () => {
-    const fields = ["a,b", undefined, 'say "hi"', "back\\slash", ""];
-    expect(Composite.parseRow(Composite.formatRow(fields))).toEqual(fields);
+    const fields = fieldsOf(["a,b", undefined, 'say "hi"', "back\\slash", ""]);
+    expect(Composite.parseRow(Composite.formatRow(fields))).toEqual(Option.some(fields));
   });
 });
 

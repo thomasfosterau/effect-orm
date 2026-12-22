@@ -42,22 +42,20 @@ export class InvalidTagError extends Data.TaggedError("InvalidTagError")<{
 
 const allowed = /^[\w\-./:,]+$/;
 
-/** Why PlanetScale would reject a tag, or `undefined` when it would accept it. */
-export const invalid = (key: string, value: string): string | undefined => {
-  if (!allowed.test(key)) return `key must match [\\w\\-./:,]+`;
-  if (!allowed.test(value)) return `value must match [\\w\\-./:,]+`;
-  if (new TextEncoder().encode(key).length > 65) return "key is longer than 65 bytes";
-  if (new TextEncoder().encode(value).length > 1024) return "value is longer than 1024 bytes";
-  return undefined;
+/** Why PlanetScale would reject a tag, or `none` when it would accept it. */
+export const invalid = (key: string, value: string): Option.Option<string> => {
+  if (!allowed.test(key)) return Option.some(`key must match [\\w\\-./:,]+`);
+  if (!allowed.test(value)) return Option.some(`value must match [\\w\\-./:,]+`);
+  if (new TextEncoder().encode(key).length > 65) return Option.some("key is longer than 65 bytes");
+  if (new TextEncoder().encode(value).length > 1024)
+    return Option.some("value is longer than 1024 bytes");
+  return Option.none();
 };
 
-const firstInvalid = (tags: Tags): InvalidTagError | undefined => {
-  for (const [key, value] of R.toEntries(tags)) {
-    const reason = invalid(key, value);
-    if (reason !== undefined) return new InvalidTagError({ key, value, reason });
-  }
-  return undefined;
-};
+const firstInvalid = (tags: Tags): Option.Option<InvalidTagError> =>
+  Arr.findFirst(R.toEntries(tags), ([key, value]) =>
+    Option.map(invalid(key, value), (reason) => new InvalidTagError({ key, value, reason })),
+  );
 
 /**
  * The SQLCommenter comment for `tags`: keys sorted, keys and values
@@ -84,7 +82,7 @@ export const tagged =
   <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E | InvalidTagError, R> =>
     Effect.gen(function* () {
       const error = firstInvalid(tags);
-      if (error !== undefined) return yield* error;
+      if (Option.isSome(error)) return yield* error.value;
       const current = yield* CurrentTags;
       return yield* Effect.provideService(effect, CurrentTags, { ...current, ...tags });
     });
@@ -127,7 +125,7 @@ export const transformer =
  */
 export const layer = (tags: Tags = {}, options: Options = {}): Layer.Layer<never> => {
   const error = firstInvalid(tags);
-  if (error !== undefined) throw error;
+  if (Option.isSome(error)) throw error.value;
   return Layer.effectContext(
     Effect.gen(function* () {
       const previous = yield* Statement.CurrentTransformer;

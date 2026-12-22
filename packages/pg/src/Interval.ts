@@ -4,7 +4,7 @@
  * days, nor a day of hours (across a daylight saving change).
  *
  *     const week = Interval.make({ days: 7 })
- *     Interval.toDuration(Interval.make({ hours: 2 })) // Duration of 2 hours
+ *     Interval.toDuration(Interval.make({ hours: 2 })) // Option.some of a 2 hour Duration
  */
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -49,13 +49,15 @@ export const make = (parts: IntervalParts): Interval => ({
 });
 
 /**
- * The interval as a `Duration`, counting a day as 24 hours. `undefined`
- * when it has months, which have no fixed length.
+ * The interval as a `Duration`, counting a day as 24 hours. `none` when it
+ * has months, which have no fixed length.
  */
-export const toDuration = (interval: Interval): Duration.Duration | undefined =>
+export const toDuration = (interval: Interval): Option.Option<Duration.Duration> =>
   interval.months !== 0
-    ? undefined
-    : Duration.micros(BigInt(interval.days) * 86_400_000_000n + BigInt(interval.microseconds));
+    ? Option.none()
+    : Option.some(
+        Duration.micros(BigInt(interval.days) * 86_400_000_000n + BigInt(interval.microseconds)),
+      );
 
 /** A `Duration` as an interval of microseconds. */
 export const fromDuration = (duration: Duration.Duration): Interval => ({
@@ -83,7 +85,7 @@ const units = HashMap.fromIterable<string, (n: number) => Partial<Interval>>(
  * Parse Postgres's default (`IntervalStyle = postgres`) output, such as
  * `1 year 2 mons -3 days +04:05:06.5`, or ISO 8601 (`P1Y2M3DT4H5M6S`).
  */
-export const parse = (text: string): Interval | undefined => {
+export const parse = (text: string): Option.Option<Interval> => {
   const t = text.trim();
   if (t.startsWith("P") || t.startsWith("-P")) return parseIso(t);
   let months = 0;
@@ -96,11 +98,11 @@ export const parse = (text: string): Interval | undefined => {
     if (i >= t.length) break;
     re.lastIndex = i;
     const m = re.exec(t);
-    if (!m) return undefined;
+    if (!m) return Option.none();
     i = re.lastIndex;
     if (m[2] !== undefined) {
       const unit = HashMap.get(units, m[2].replace(/s$/, ""));
-      if (Option.isNone(unit)) return undefined;
+      if (Option.isNone(unit)) return Option.none();
       const part = unit.value(Number(m[1]));
       months += part.months ?? 0;
       days += part.days ?? 0;
@@ -112,26 +114,28 @@ export const parse = (text: string): Interval | undefined => {
         (Number(m[4]) * 3_600_000_000 + Number(m[5]) * 60_000_000 + Number(m[6] ?? 0) * 1_000_000);
     }
   }
-  return { months, days, microseconds: Math.round(micros) };
+  return Option.some({ months, days, microseconds: Math.round(micros) });
 };
 
-const parseIso = (text: string): Interval | undefined => {
+const parseIso = (text: string): Option.Option<Interval> => {
   const m =
     /^(-)?P(?:(-?\d+)Y)?(?:(-?\d+)M)?(?:(-?\d+)W)?(?:(-?\d+)D)?(?:T(?:(-?\d+)H)?(?:(-?\d+)M)?(?:(-?\d+(?:\.\d+)?)S)?)?$/.exec(
       text,
     );
-  if (!m) return undefined;
+  if (!m) return Option.none();
   const sign = m[1] ? -1 : 1;
   const n = (s: string | undefined) => (s === undefined ? 0 : Number(s) * sign);
-  return make({
-    years: n(m[2]),
-    months: n(m[3]),
-    weeks: n(m[4]),
-    days: n(m[5]),
-    hours: n(m[6]),
-    minutes: n(m[7]),
-    seconds: n(m[8]),
-  });
+  return Option.some(
+    make({
+      years: n(m[2]),
+      months: n(m[3]),
+      weeks: n(m[4]),
+      days: n(m[5]),
+      hours: n(m[6]),
+      minutes: n(m[7]),
+      seconds: n(m[8]),
+    }),
+  );
 };
 
 /** ISO 8601, which Postgres reads whatever its `IntervalStyle`. */
@@ -151,12 +155,11 @@ export const IntervalFromText: Schema.Codec<Interval, string> = Schema.String.pi
   Schema.decodeTo(
     IntervalStruct,
     SchemaTransformation.transformEffect({
-      decode: (text: string) => {
-        const v = parse(text);
-        return v === undefined
-          ? Effect.fail(new SchemaIssue.InvalidValue({ message: "Expected an interval" }, text))
-          : Effect.succeed(v);
-      },
+      decode: (text: string) =>
+        Effect.mapError(
+          Effect.fromOption(parse(text)),
+          () => new SchemaIssue.InvalidValue({ message: "Expected an interval" }, text),
+        ),
       encode: (v: Interval) => Effect.succeed(format(v)),
     }),
   ),
@@ -169,17 +172,15 @@ export const DurationFromText: Schema.Codec<Duration.Duration, string> = Interva
   Schema.decodeTo(
     Schema.Duration,
     SchemaTransformation.transformEffect({
-      decode: (v: Interval) => {
-        const d = toDuration(v);
-        return d === undefined
-          ? Effect.fail(
-              new SchemaIssue.InvalidValue(
-                { message: "An interval with months has no fixed Duration" },
-                v,
-              ),
-            )
-          : Effect.succeed(d);
-      },
+      decode: (v: Interval) =>
+        Effect.mapError(
+          Effect.fromOption(toDuration(v)),
+          () =>
+            new SchemaIssue.InvalidValue(
+              { message: "An interval with months has no fixed Duration" },
+              v,
+            ),
+        ),
       encode: (d: Duration.Duration) => Effect.succeed(fromDuration(d)),
     }),
   ),

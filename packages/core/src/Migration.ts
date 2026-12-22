@@ -35,6 +35,7 @@ import * as Snapshot from "./Snapshot.ts";
 import type { IndexDefinition } from "./TableIndex.ts";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
+import * as Option from "effect/Option";
 import * as R from "effect/Record";
 import * as Match from "effect/Match";
 
@@ -101,7 +102,7 @@ export interface Renderer {
    * `COMMENT ON` an object, or clearing it for `undefined`. Left out by a
    * dialect that keeps no comments: they are then left out too.
    */
-  readonly comment?: (o: ObjectSnapshot, text: string | undefined) => ReadonlyArray<string>;
+  readonly comment?: (o: ObjectSnapshot, text: Option.Option<string>) => ReadonlyArray<string>;
 }
 
 /** A change the dialect cannot make. Nothing was applied. */
@@ -218,14 +219,14 @@ export const render = (
     if (!k) return unsupported(`${renderer.dialect.name} has no ${o.kind} objects (${o.name})`);
     return k;
   };
-  const commentOn = (o: ObjectSnapshot, text: string | undefined) =>
+  const commentOn = (o: ObjectSnapshot, text: Option.Option<string>) =>
     renderer.comment?.(o, text) ?? [];
   const create = (o: ObjectSnapshot) => [
     ...(Snapshot.isTable(o) ? renderer.table.create(o) : renderKind(o).create(o)),
-    ...(o.comment !== undefined ? commentOn(o, o.comment) : []),
+    ...(o.comment !== undefined ? commentOn(o, Option.some(o.comment)) : []),
   ];
   const commentChange = (before: ObjectSnapshot, after: ObjectSnapshot) =>
-    before.comment === after.comment ? [] : commentOn(after, after.comment);
+    before.comment === after.comment ? [] : commentOn(after, Option.fromUndefinedOr(after.comment));
   const drop = (o: ObjectSnapshot) =>
     Snapshot.isTable(o) ? renderer.table.drop(o) : renderKind(o).drop(o);
 

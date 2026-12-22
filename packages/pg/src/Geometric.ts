@@ -6,6 +6,7 @@
  */
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 import * as SchemaTransformation from "effect/SchemaTransformation";
@@ -58,19 +59,18 @@ const PointStruct = Schema.Struct({ x: Float, y: Float });
 const textCodec = <T>(
   name: string,
   type: Schema.Codec<T, T, never, never>,
-  parse: (text: string) => T | undefined,
+  parse: (text: string) => Option.Option<T>,
   format: (value: T) => string,
 ): Schema.Codec<T, string> =>
   Schema.String.pipe(
     Schema.decodeTo(
       type,
       SchemaTransformation.transformEffect({
-        decode: (text: string) => {
-          const v = parse(text);
-          return v === undefined
-            ? Effect.fail(new SchemaIssue.InvalidValue({ message: `Expected a ${name}` }, text))
-            : Effect.succeed(v);
-        },
+        decode: (text: string) =>
+          Effect.mapError(
+            Effect.fromOption(parse(text)),
+            () => new SchemaIssue.InvalidValue({ message: `Expected a ${name}` }, text),
+          ),
         encode: (v: T) => Effect.succeed(format(v)),
       }),
     ),
@@ -80,10 +80,7 @@ const textCodec = <T>(
 export const PointFromText = textCodec<Point>(
   "point",
   PointStruct,
-  (t) => {
-    const [p] = points(numbers(t));
-    return p;
-  },
+  (t) => Arr.head(points(numbers(t))),
   pt,
 );
 
@@ -93,7 +90,9 @@ export const LineFromText = textCodec<Line>(
   Schema.Struct({ a: Float, b: Float, c: Float }),
   (t) => {
     const [a, b, c] = numbers(t);
-    return a === undefined || b === undefined || c === undefined ? undefined : { a, b, c };
+    return a === undefined || b === undefined || c === undefined
+      ? Option.none()
+      : Option.some({ a, b, c });
   },
   (l) => `{${l.a},${l.b},${l.c}}`,
 );
@@ -104,7 +103,7 @@ export const LsegFromText = textCodec<Lseg>(
   Schema.Struct({ start: PointStruct, end: PointStruct }),
   (t) => {
     const [start, end] = points(numbers(t));
-    return start && end && { start, end };
+    return start && end ? Option.some({ start, end }) : Option.none();
   },
   (l) => `[${pt(l.start)},${pt(l.end)}]`,
 );
@@ -115,7 +114,7 @@ export const BoxFromText = textCodec<Box>(
   Schema.Struct({ high: PointStruct, low: PointStruct }),
   (t) => {
     const [high, low] = points(numbers(t));
-    return high && low && { high, low };
+    return high && low ? Option.some({ high, low }) : Option.none();
   },
   (b) => `${pt(b.high)},${pt(b.low)}`,
 );
@@ -124,7 +123,7 @@ export const BoxFromText = textCodec<Box>(
 export const PathFromText = textCodec<Path>(
   "path",
   Schema.Struct({ points: Schema.Array(PointStruct), closed: Schema.Boolean }),
-  (t) => ({ points: points(numbers(t)), closed: t.trim().startsWith("(") }),
+  (t) => Option.some({ points: points(numbers(t)), closed: t.trim().startsWith("(") }),
   (p) => {
     const inner = p.points.map(pt).join(",");
     return p.closed ? `(${inner})` : `[${inner}]`;
@@ -135,7 +134,7 @@ export const PathFromText = textCodec<Path>(
 export const PolygonFromText = textCodec<Polygon>(
   "polygon",
   Schema.Struct({ points: Schema.Array(PointStruct) }),
-  (t) => ({ points: points(numbers(t)) }),
+  (t) => Option.some({ points: points(numbers(t)) }),
   (p) => `(${p.points.map(pt).join(",")})`,
 );
 
@@ -146,8 +145,8 @@ export const CircleFromText = textCodec<Circle>(
   (t) => {
     const [x, y, radius] = numbers(t);
     return x === undefined || y === undefined || radius === undefined
-      ? undefined
-      : { center: { x, y }, radius };
+      ? Option.none()
+      : Option.some({ center: { x, y }, radius });
   },
   (c) => `<${pt(c.center)},${c.radius}>`,
 );

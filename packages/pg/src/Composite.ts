@@ -66,22 +66,22 @@ export interface Composite<F extends Fields> extends SchemaObject.SchemaObject {
 const invalid = (message: string, actual: unknown) =>
   new SchemaIssue.InvalidValue({ message }, actual);
 
-/** Split a row's text form into its fields' texts (`undefined` for NULL). */
-export const parseRow = (text: string): ReadonlyArray<string | undefined> | undefined => {
-  if (text[0] !== "(" || text[text.length - 1] !== ")") return undefined;
-  const out: Array<string | undefined> = [];
+/** Split a row's text form into its fields' texts (`none` for NULL). */
+export const parseRow = (text: string): Option.Option<ReadonlyArray<Option.Option<string>>> => {
+  if (text[0] !== "(" || text[text.length - 1] !== ")") return Option.none();
+  const out: Array<Option.Option<string>> = [];
   const end = text.length - 1;
   let i = 1;
   for (;;) {
     // One field starts at i and runs to the next top-level "," or the closing ")".
     if (i === end || text[i] === ",") {
-      out.push(undefined);
+      out.push(Option.none());
     } else {
       let value = "";
       if (text[i] === '"') {
         i++;
         for (;;) {
-          if (i >= end) return undefined;
+          if (i >= end) return Option.none();
           const c = text.charAt(i);
           if (c === "\\") {
             value += text[i + 1] ?? "";
@@ -102,18 +102,23 @@ export const parseRow = (text: string): ReadonlyArray<string | undefined> | unde
       } else {
         while (i < end && text[i] !== ",") value += text[i++];
       }
-      out.push(value);
+      out.push(Option.some(value));
     }
-    if (i === end) return out;
-    if (text[i] !== ",") return undefined;
+    if (i === end) return Option.some(out);
+    if (text[i] !== ",") return Option.none();
     i++;
   }
 };
 
-/** A row's text form from its fields' texts (`undefined` for NULL). */
-export const formatRow = (fields: ReadonlyArray<string | undefined>): string =>
+/** A row's text form from its fields' texts (`none` for NULL). */
+export const formatRow = (fields: ReadonlyArray<Option.Option<string>>): string =>
   `(${fields
-    .map((f) => (f === undefined ? "" : `"${f.replaceAll("\\", "\\\\").replaceAll('"', '""')}"`))
+    .map((f) =>
+      Option.match(f, {
+        onNone: () => "",
+        onSome: (t) => `"${t.replaceAll("\\", "\\\\").replaceAll('"', '""')}"`,
+      }),
+    )
     .join(",")})`;
 
 const hex = (bytes: Uint8Array) =>
@@ -162,20 +167,23 @@ const codecFor = <F extends Fields>(name: string, fields: F) => {
       typeSchema,
       SchemaTransformation.transformEffect({
         decode: (text: string) => {
-          const parts = parseRow(text);
-          if (!parts || parts.length !== entries.length) {
+          const parsed = parseRow(text);
+          if (Option.isNone(parsed) || parsed.value.length !== entries.length) {
             return Effect.fail(invalid(`Expected a ${name}`, text));
           }
+          const parts = parsed.value;
           return Effect.map(
             Effect.forEach(
               entries,
               ([, b], i) => {
-                const part = parts[i];
                 const decode = SchemaParser.decodeUnknownEffect(fieldCodec(b));
-                if (part === undefined) return decode(null);
-                return isJson(b.config.sqlType)
-                  ? Effect.flatMap(decodeJsonText(part), decode)
-                  : decode(fromText(b.config.sqlType, part));
+                return Option.match(Option.flatten(Arr.get(parts, i)), {
+                  onNone: () => decode(null),
+                  onSome: (part) =>
+                    isJson(b.config.sqlType)
+                      ? Effect.flatMap(decodeJsonText(part), decode)
+                      : decode(fromText(b.config.sqlType, part)),
+                });
               },
               { concurrency: 1 },
             ),
@@ -189,10 +197,7 @@ const codecFor = <F extends Fields>(name: string, fields: F) => {
               ([k, b]) => SchemaParser.encodeUnknownEffect(fieldCodec(b))((value as MutableRow)[k]),
               { concurrency: 1 },
             ),
-            (encoded) =>
-              formatRow(
-                encoded.map((v) => (v === null || v === undefined ? undefined : toText(v))),
-              ),
+            (encoded) => formatRow(encoded.map((v) => Option.map(Option.fromNullishOr(v), toText))),
           ),
       }),
     ),
