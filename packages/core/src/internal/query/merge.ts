@@ -3,6 +3,7 @@ import type { MutableRow } from "../row.ts";
 import * as R from "effect/Record";
 import * as Match from "effect/Match";
 import * as Arr from "effect/Array";
+import * as Option from "effect/Option";
 import * as Effectable from "effect/Effectable";
 import type { SqlError } from "effect/sql/SqlError";
 import type * as Statement from "effect/sql/Statement";
@@ -83,7 +84,7 @@ export type MergeAct =
 
 export interface MergeClause {
   readonly when: "MATCHED" | "NOT MATCHED" | "NOT MATCHED BY SOURCE";
-  readonly and: Node | undefined;
+  readonly and: Option.Option<Node>;
   readonly act: MergeAct;
 }
 
@@ -134,12 +135,12 @@ export const renderMergeAct = (c: Compiler, table: Table.AnyTable, act: MergeAct
   });
 
 /** The statement's SQL, rendered with `c` (a statement's own, or an outer one's for a CTE). */
-export const renderMerge = (c: Compiler, s: MergeState, returning: Plan | undefined): string => {
+export const renderMerge = (c: Compiler, s: MergeState, returning?: Plan): string => {
   postgresOnly(c, "MERGE statements");
   let sql = `MERGE INTO ${renderTable(c, s.table)} USING ${renderTable(c, s.source)} ON ${c.node(s.on, true)}`;
   for (const clause of s.clauses) {
     sql += ` WHEN ${clause.when}`;
-    if (clause.and) sql += ` AND ${c.node(clause.and, true)}`;
+    if (Option.isSome(clause.and)) sql += ` AND ${c.node(clause.and.value, true)}`;
     sql += ` THEN ${renderMergeAct(c, s.table, clause.act)}`;
   }
   if (returning) sql += ` RETURNING ${renderFields(c, returning, true)}`;
@@ -147,7 +148,7 @@ export const renderMerge = (c: Compiler, s: MergeState, returning: Plan | undefi
 };
 
 export const compileMerge =
-  (s: MergeState, returning: Plan | undefined) =>
+  (s: MergeState, returning?: Plan) =>
   (dialect: Dialect): Compiled => {
     const c = new Compiler(dialect);
     return c.done(renderMerge(c, s, returning));
@@ -158,7 +159,7 @@ export const mergeSources = (s: MergeState) =>
     ...writeSources(s.table, [
       s.on,
       ...s.clauses.flatMap((cl) => [
-        ...(cl.and ? [cl.and] : []),
+        ...Option.toArray(cl.and),
         ...(cl.act._tag === "Update"
           ? valueNodes(cl.act.set)
           : cl.act._tag === "Insert"
@@ -183,14 +184,14 @@ export class MergeUsing<T extends Table.AnyTable, S extends string> {
    * matches. `condition` may read both.
    */
   whenMatched(condition?: Predicate<Table.Scope<T> | S>): MergeMatched<T, S> {
-    return new MergeMatched(this.state, "MATCHED", condition?.node);
+    return new MergeMatched(this.state, "MATCHED", Option.fromUndefinedOr(condition?.node));
   }
   /**
    * `WHEN NOT MATCHED [AND condition] THEN ...`: for a source row that
    * matches no target row. `condition` may read only the source.
    */
   whenNotMatched(condition?: Predicate<S>): MergeNotMatched<T, S> {
-    return new MergeNotMatched(this.state, condition?.node);
+    return new MergeNotMatched(this.state, Option.fromUndefinedOr(condition?.node));
   }
   /**
    * `WHEN NOT MATCHED BY SOURCE [AND condition] THEN ...` (Postgres 17+):
@@ -198,7 +199,11 @@ export class MergeUsing<T extends Table.AnyTable, S extends string> {
    * target.
    */
   whenNotMatchedBySource(condition?: Predicate<Table.Scope<T>>): MergeMatched<T, S, never> {
-    return new MergeMatched(this.state, "NOT MATCHED BY SOURCE", condition?.node);
+    return new MergeMatched(
+      this.state,
+      "NOT MATCHED BY SOURCE",
+      Option.fromUndefinedOr(condition?.node),
+    );
   }
 }
 
@@ -211,7 +216,7 @@ export class MergeMatched<T extends Table.AnyTable, S extends string, V extends 
   constructor(
     private readonly state: MergeState,
     private readonly when: "MATCHED" | "NOT MATCHED BY SOURCE",
-    private readonly and: Node | undefined,
+    private readonly and: Option.Option<Node>,
   ) {}
   /** `THEN UPDATE SET ...`: values, or expressions over the target and the source. */
   update(values: UpdateWith<T, V>): MergeQuery<T, S> {
@@ -235,7 +240,7 @@ export class MergeMatched<T extends Table.AnyTable, S extends string, V extends 
 export class MergeNotMatched<T extends Table.AnyTable, S extends string> {
   constructor(
     private readonly state: MergeState,
-    private readonly and: Node | undefined,
+    private readonly and: Option.Option<Node>,
   ) {}
   /**
    * `THEN INSERT (...) VALUES (...)`: values, or expressions over the
@@ -275,15 +280,19 @@ export class MergeQuery<T extends Table.AnyTable, S extends string> extends Effe
   }
   /** Another `WHEN MATCHED` clause, tried after the ones before it. */
   whenMatched(condition?: Predicate<Table.Scope<T> | S>): MergeMatched<T, S> {
-    return new MergeMatched(this.state, "MATCHED", condition?.node);
+    return new MergeMatched(this.state, "MATCHED", Option.fromUndefinedOr(condition?.node));
   }
   /** Another `WHEN NOT MATCHED` clause, tried after the ones before it. */
   whenNotMatched(condition?: Predicate<S>): MergeNotMatched<T, S> {
-    return new MergeNotMatched(this.state, condition?.node);
+    return new MergeNotMatched(this.state, Option.fromUndefinedOr(condition?.node));
   }
   /** Another `WHEN NOT MATCHED BY SOURCE` clause (Postgres 17+). */
   whenNotMatchedBySource(condition?: Predicate<Table.Scope<T>>): MergeMatched<T, S, never> {
-    return new MergeMatched(this.state, "NOT MATCHED BY SOURCE", condition?.node);
+    return new MergeMatched(
+      this.state,
+      "NOT MATCHED BY SOURCE",
+      Option.fromUndefinedOr(condition?.node),
+    );
   }
   /**
    * `RETURNING ...` (Postgres 17+): the target's rows as each action left
@@ -311,23 +320,21 @@ export class MergeQuery<T extends Table.AnyTable, S extends string> extends Effe
   [EmbedId](): Embedded {
     return {
       kind: "merge",
-      sql: (dialect) => inlineSql(compileMerge(this.state, undefined)(dialect), dialect),
+      sql: (dialect) => inlineSql(compileMerge(this.state)(dialect), dialect),
       fields: [],
       sources: mergeSources(this.state),
     };
   }
   asEffect(): Effect.Effect<void, SqlError | EncodeError | ConstraintViolation, never> {
     return Effect.flatMap(resolveMerge(this.state), (s) =>
-      executeRaw(
-        s.conn,
-        mutationTarget("MERGE", s.table),
-        compileMerge(s, undefined),
-        writeOf(s.table),
-      ).pipe(classify(s.conn.dialect, [s.table]), Effect.andThen(invalidate(s.conn, mergeKeys(s)))),
+      executeRaw(s.conn, mutationTarget("MERGE", s.table), compileMerge(s), writeOf(s.table)).pipe(
+        classify(s.conn.dialect, [s.table]),
+        Effect.andThen(invalidate(s.conn, mergeKeys(s))),
+      ),
     );
   }
   toSQL(dialect: Dialect = this.state.conn.dialect): SqlPreview {
-    return preview(compileMerge(this.state, undefined)(dialect));
+    return preview(compileMerge(this.state)(dialect));
   }
   /**
    * The statement as an `effect/sql` fragment, to embed in an `SqlClient`'s
@@ -336,14 +343,14 @@ export class MergeQuery<T extends Table.AnyTable, S extends string> extends Effe
    */
   toFragment(): Effect.Effect<Statement.Fragment, EncodeError> {
     return Effect.flatMap(resolveMerge(this.state), (s) =>
-      toFragment(compileMerge(s, undefined)(s.conn.dialect)),
+      toFragment(compileMerge(s)(s.conn.dialect)),
     );
   }
   /** @internal One statement of `db.batch`. */
   [BatchStepId](): Effect.Effect<BatchStep<void>> {
     return Effect.map(resolveMerge(this.state), (s) => ({
       conn: s.conn,
-      compiled: compileMerge(s, undefined)(s.conn.dialect),
+      compiled: compileMerge(s)(s.conn.dialect),
       decode: () => Effect.void,
       keys: mergeKeys(s),
       table: s.table,

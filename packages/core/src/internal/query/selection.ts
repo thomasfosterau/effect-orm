@@ -144,12 +144,12 @@ export const natural = (): NaturalJoin => ({ _tag: "NaturalJoin" });
 
 export const joinCondition = (
   condition: AnyExpr | JoinUsing<string> | NaturalJoin,
-): { on: Node | undefined; using?: ReadonlyArray<string>; natural?: boolean } =>
+): { on: Option.Option<Node>; using?: ReadonlyArray<string>; natural?: boolean } =>
   !("_tag" in condition)
-    ? { on: condition.node }
+    ? { on: Option.some(condition.node) }
     : P.isTagged(condition, "JoinUsing")
-      ? { on: undefined, using: condition.keys }
-      : { on: undefined, natural: true };
+      ? { on: Option.none(), using: condition.keys }
+      : { on: Option.none(), natural: true };
 
 /** The SQL names of join `i`'s USING columns, checked against the tables before it. */
 export const usingNames = (s: SelectState, i: number): ReadonlyArray<string> => {

@@ -5,7 +5,7 @@ import * as R from "effect/Record";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Effectable from "effect/Effectable";
-import type * as Option from "effect/Option";
+import * as Option from "effect/Option";
 import type * as Queue from "effect/Queue";
 import type * as EffectScope from "effect/Scope";
 import type * as Statement from "effect/sql/Statement";
@@ -289,7 +289,7 @@ export class SelectQuery<
     table: T & JoinTarget<T, InScope<TM>, DB>,
   ): SelectQuery<Sel, TM & { readonly [K in Table.Name<T>]: T }, Nullable, true, DB, Outer, Bound> {
     return this.with({
-      joins: [...this.state.joins, { kind: "CROSS", lateral: false, table, on: undefined }],
+      joins: [...this.state.joins, { kind: "CROSS", lateral: false, table, on: Option.none() }],
     });
   }
 
@@ -376,7 +376,10 @@ export class SelectQuery<
     on: Predicate<JoinScope<TM, T> | Outer>,
   ): SelectQuery<Sel, TM & { readonly [K in Table.Name<T>]: T }, Nullable, true, DB, Outer, Bound> {
     return this.with({
-      joins: [...this.state.joins, { kind: "INNER", lateral: true, table, on: on.node }],
+      joins: [
+        ...this.state.joins,
+        { kind: "INNER", lateral: true, table, on: Option.some(on.node) },
+      ],
     });
   }
 
@@ -394,7 +397,10 @@ export class SelectQuery<
     Bound
   > {
     return this.with({
-      joins: [...this.state.joins, { kind: "LEFT", lateral: true, table, on: on.node }],
+      joins: [
+        ...this.state.joins,
+        { kind: "LEFT", lateral: true, table, on: Option.some(on.node) },
+      ],
     });
   }
 
@@ -403,7 +409,7 @@ export class SelectQuery<
     table: T & LateralTarget<T, InScope<TM>>,
   ): SelectQuery<Sel, TM & { readonly [K in Table.Name<T>]: T }, Nullable, true, DB, Outer, Bound> {
     return this.with({
-      joins: [...this.state.joins, { kind: "CROSS", lateral: true, table, on: undefined }],
+      joins: [...this.state.joins, { kind: "CROSS", lateral: true, table, on: Option.none() }],
     });
   }
 
@@ -445,11 +451,11 @@ export class SelectQuery<
   }
 
   limit(n: number): this {
-    return this.with({ limit: n });
+    return this.with({ limit: Option.some(n) });
   }
 
   offset(n: number): this {
-    return this.with({ offset: n });
+    return this.with({ offset: Option.some(n) });
   }
 
   /**
@@ -484,11 +490,11 @@ export class SelectQuery<
     const of: ReadonlyArray<Table.AnyTable> =
       options.of === undefined ? [] : Array.isArray(options.of) ? options.of : [options.of];
     return this.with({
-      lock: {
+      lock: Option.some({
         strength,
         of: of.map((t) => Table.meta(t).name),
         wait: options.noWait ? " NOWAIT" : options.skipLocked ? " SKIP LOCKED" : "",
-      },
+      }),
     });
   }
 
@@ -797,18 +803,18 @@ export class SelectBuilder<
   > {
     return new SelectQuery({
       conn: this.route(table),
-      selection: this.selection,
+      selection: Option.fromUndefinedOr(this.selection),
       from: table,
       joins: [],
       where: [],
       groupBy: [],
       having: [],
       orderBy: [],
-      limit: undefined,
-      offset: undefined,
+      limit: Option.none(),
+      offset: Option.none(),
       distinct: this.distinct,
       primary: false,
-      lock: undefined,
+      lock: Option.none(),
       ctes: this.ctes,
     });
   }

@@ -137,8 +137,10 @@ export const seekPredicate = (
 };
 
 export interface PageState {
-  readonly after: ReadonlyArray<unknown> | undefined;
-  readonly remaining: number | undefined;
+  /** The last row's ordering keys, after the first page. */
+  readonly after: Option.Option<ReadonlyArray<unknown>>;
+  /** Rows left under the query's LIMIT, if it has one. */
+  readonly remaining: Option.Option<number>;
 }
 
 const keyAlias = (i: number) => `k${i}`;
@@ -156,34 +158,41 @@ export const streamPages = (
   };
   const orderBy = keys.map((k) => ({ node: k.node, direction: k.direction }));
   const page = (state: PageState) => {
-    const limit = state.remaining === undefined ? pageSize : Math.min(pageSize, state.remaining);
-    const first = state.after === undefined;
-    const pageState: SelectState = {
-      ...s,
-      where: first ? s.where : [...s.where, seekPredicate(keys, state.after)],
-      orderBy,
-      limit,
-      offset: first ? s.offset : undefined,
-    };
+    const limit = Option.match(state.remaining, {
+      onNone: () => pageSize,
+      onSome: (n) => Math.min(pageSize, n),
+    });
+    const pageState: SelectState = Option.match(state.after, {
+      onNone: () => ({ ...s, orderBy, limit: Option.some(limit) }),
+      onSome: (after) => ({
+        ...s,
+        where: [...s.where, seekPredicate(keys, after)],
+        orderBy,
+        limit: Option.some(limit),
+        offset: Option.none(),
+      }),
+    });
     const compile = compileSelect(pageState, plan);
     return Effect.flatMap(
       executeRaw(s.conn, selectTarget(s), compile, selectAccess(s)),
       ({ rows, sql }) =>
         Effect.map(plan.decode(rows, sql), (decoded) => {
-          const remaining =
-            state.remaining === undefined ? undefined : state.remaining - rows.length;
-          const last = rows[rows.length - 1];
-          const done = rows.length < limit || remaining === 0 || last === undefined;
-          const next: Option.Option<PageState> = done
-            ? Option.none()
-            : Option.some({ after: keys.map((_, i) => last[keyAlias(i)]), remaining });
+          const remaining = Option.map(state.remaining, (n) => n - rows.length);
+          const next: Option.Option<PageState> = Option.flatMap(Arr.last(rows), (last) =>
+            rows.length < limit || Option.contains(remaining, 0)
+              ? Option.none()
+              : Option.some({
+                  after: Option.some(keys.map((_, i) => last[keyAlias(i)])),
+                  remaining,
+                }),
+          );
           return [decoded, next] as const;
         }),
     );
   };
-  if (s.limit === 0) return Stream.empty;
+  if (Option.contains(s.limit, 0)) return Stream.empty;
   return Stream.paginate<PageState, unknown, QueryError>(
-    { after: undefined, remaining: s.limit },
+    { after: Option.none(), remaining: s.limit },
     page,
   );
 };

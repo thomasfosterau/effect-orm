@@ -10,14 +10,7 @@ import * as Schema from "effect/Schema";
 import { type Connection, executeDecoded, type QueryError, read } from "../../Connection.ts";
 import type * as DialectTypes from "../../Dialect.ts";
 import { Compiler, type Dialect, inlineSql } from "../../Dialect.ts";
-import {
-  identifier,
-  param,
-  raw,
-  type Subquery,
-  type SubqueryNode,
-  SubqueryTypeId,
-} from "../../Expr.ts";
+import { identifier, raw, type Subquery, type SubqueryNode, SubqueryTypeId } from "../../Expr.ts";
 import * as Table from "../../Table.ts";
 import {
   isFlatSelection,
@@ -30,7 +23,16 @@ import {
 import { type Embedded, EmbedId } from "./returning.ts";
 import type { AnySelect, CteOptions, Derived, SelectQuery } from "./select.ts";
 import type { Selection, TableNotInQuery, TablesDialects, Unbound } from "./selection.ts";
-import { keysOf, outerJoined, renderSelect, type SelectState, sourcesOf } from "./state.ts";
+import {
+  isLimited,
+  keysOf,
+  outerJoined,
+  renderLimit,
+  renderSelect,
+  type SelectState,
+  sourcesOf,
+} from "./state.ts";
+import * as Option from "effect/Option";
 
 export type SetOperator =
   | "UNION"
@@ -77,14 +79,14 @@ export interface CompoundState {
   readonly first: Operand;
   readonly parts: ReadonlyArray<{ readonly op: SetOperator; readonly operand: Operand }>;
   readonly orderBy: ReadonlyArray<{ readonly key: string; readonly direction: "ASC" | "DESC" }>;
-  readonly limit: number | undefined;
-  readonly offset: number | undefined;
+  readonly limit: Option.Option<number>;
+  readonly offset: Option.Option<number>;
 }
 
 /** A select's flat selection, planned with its fields in `keys` order (SQL matches columns by position). */
 export const planOrdered = (s: SelectState, keys: ReadonlyArray<string>): Plan => {
-  const selection = s.selection;
-  if (!selection || !isFlatSelection(selection)) {
+  const selection = Option.getOrUndefined(Option.filter(s.selection, isFlatSelection));
+  if (selection === undefined) {
     throw new DeclarationError({
       message: "A set operation needs flat selections: select({ a: t.a, ... })",
     });
@@ -110,7 +112,9 @@ export const operandOf = (q: AnySetOperand): Operand =>
     : { _tag: "Select", state: (q as AnySelect)["state"] };
 
 export const operandKeys = (o: Operand): ReadonlyArray<string> =>
-  P.isTagged(o, "Compound") ? o.state.keys : R.keys(o.state.selection ?? {});
+  P.isTagged(o, "Compound")
+    ? o.state.keys
+    : Option.match(o.state.selection, { onNone: () => [], onSome: R.keys });
 
 export const renderOperand = (
   c: Compiler,
@@ -124,7 +128,7 @@ export const renderOperand = (
   const s = o.state;
   const sql = renderSelect(c, s, planOrdered(s, keys));
   // Neither dialect lets ORDER BY / LIMIT inside an operand without a subquery (SQLite at all).
-  return s.orderBy.length || s.limit !== undefined || s.offset !== undefined || s.lock
+  return s.orderBy.length || isLimited(s) || Option.isSome(s.lock)
     ? `SELECT ${columns()} FROM (${sql}) AS ${c.quote(`_s${i}`)}`
     : sql;
 };
@@ -137,10 +141,7 @@ export const renderCompound = (c: Compiler, s: CompoundState): string => {
   });
   if (s.orderBy.length)
     sql += ` ORDER BY ${s.orderBy.map((o) => `${c.quote(o.key)} ${o.direction}`).join(", ")}`;
-  if (s.limit !== undefined || s.offset !== undefined) {
-    sql += ` LIMIT ${s.limit === undefined ? c.dialect.noLimit : c.node(param(s.limit, Schema.Finite))}`;
-    if (s.offset !== undefined) sql += ` OFFSET ${c.node(param(s.offset, Schema.Finite))}`;
-  }
+  sql += renderLimit(c, s.limit, s.offset);
   return sql;
 };
 
@@ -173,8 +174,8 @@ export const compoundStart = (first: Operand, conn: Connection): CompoundState =
     first,
     parts: [],
     orderBy: [],
-    limit: undefined,
-    offset: undefined,
+    limit: Option.none(),
+    offset: Option.none(),
   };
 };
 
@@ -192,8 +193,7 @@ export const combine = (
     // INTERSECT binds tighter than UNION and EXCEPT, and ORDER BY / LIMIT apply to the whole.
     const wrap =
       Arr.isReadonlyArrayNonEmpty(s.orderBy) ||
-      s.limit !== undefined ||
-      s.offset !== undefined ||
+      isLimited(s) ||
       (op.startsWith("INTERSECT") && s.parts.some((p) => !p.op.startsWith("INTERSECT")));
     base = wrap ? compoundStart(left, conn) : s;
   }
@@ -351,11 +351,11 @@ export class CompoundQuery<
   }
 
   limit(n: number): CompoundQuery<Row, Outer, A, Bound> {
-    return new CompoundQuery({ ...this.state, limit: n });
+    return new CompoundQuery({ ...this.state, limit: Option.some(n) });
   }
 
   offset(n: number): CompoundQuery<Row, Outer, A, Bound> {
-    return new CompoundQuery({ ...this.state, offset: n });
+    return new CompoundQuery({ ...this.state, offset: Option.some(n) });
   }
 
   /** The combined rows as a source for FROM or a join, under `alias`. */
