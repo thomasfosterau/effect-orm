@@ -30,6 +30,7 @@
  * string scalar is never confused with JSON text.
  */
 import { jsonText as toJsonText } from "./internal/json.ts";
+import type { MutableRow } from "./internal/row.ts";
 import { DeclarationError } from "./DeclarationError.ts";
 import * as P from "effect/Predicate";
 import * as Option from "effect/Option";
@@ -893,7 +894,7 @@ export type Source<A extends string, Cols, Deps extends string> = Table<A, Cols,
 };
 
 const sourceTable = (alias: string, columns: Record<string, AnyExpr>, source: Node): any => {
-  const cols: Record<string, unknown> = {};
+  const cols: MutableRow = {};
   for (const [key, c] of R.toEntries(columns))
     cols[key] = {
       ...c,

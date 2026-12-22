@@ -21,6 +21,7 @@
  * for the role in `duckdb.postgres_role`.
  */
 import * as Effect from "effect/Effect";
+import type { MutableRow } from "@thomasfosterau/effect-orm/internal/row";
 import * as Fn from "effect/Function";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
@@ -70,7 +71,7 @@ const source = <const A extends string, const B extends Record<string, AnyColumn
     literal(path),
     ...R.toEntries(options).map(([k, v]) => `${k} := ${literal(v)}`),
   ].join(", ");
-  const rebound: Record<string, unknown> = {};
+  const rebound: MutableRow = {};
   for (const [key, column] of R.toEntries(m.columns)) {
     const c = column as {
       readonly name: string;
@@ -191,8 +192,8 @@ export const createSimpleSecret = (options: {
  */
 export const query = (
   duckdbSql: string,
-): Effect.Effect<ReadonlyArray<Record<string, unknown>>, SqlError, SqlClient.SqlClient> =>
+): Effect.Effect<ReadonlyArray<MutableRow>, SqlError, SqlClient.SqlClient> =>
   Effect.flatMap(
     SqlClient.SqlClient,
-    (sql) => sql<Record<string, unknown>>`SELECT * FROM duckdb.query(${duckdbSql})`,
+    (sql) => sql<MutableRow>`SELECT * FROM duckdb.query(${duckdbSql})`,
   );

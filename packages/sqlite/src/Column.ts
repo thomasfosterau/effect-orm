@@ -3,6 +3,7 @@
  * `ColumnBuilder` from `effect-orm`.
  */
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Core from "@thomasfosterau/effect-orm/Column";
 import {
@@ -119,9 +120,9 @@ const isJson = (ast: SchemaAST.AST): boolean =>
 export const schemaRule: Core.SchemaRule = (field, ast) => {
   const ids = Core.schemaIds(ast);
   if (SchemaAST.isDeclaration(ast) && ids.includes("effect/schema/Uint8Array"))
-    return custom("BLOB", Core.composeStorage(Schema.Uint8Array as AnyCodec, field));
-  if (isJson(ast)) return json(Schema.toCodecJson(field) as AnyCodec);
-  return undefined;
+    return Option.some(custom("BLOB", Core.composeStorage(Schema.Uint8Array as AnyCodec, field)));
+  if (isJson(ast)) return Option.some(json(Schema.toCodecJson(field) as AnyCodec));
+  return Option.none();
 };
 
 /** `Column.fromSchema`, for SQLite: also stores bytes and JSON documents (see `schemaRule`). */

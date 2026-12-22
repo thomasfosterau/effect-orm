@@ -12,6 +12,7 @@
  *     Table.selectSchema(users)  // the same row, as an Effect Schema
  */
 import { jsonText } from "./internal/json.ts";
+import type { MutableFields, UnknownFields } from "./internal/row.ts";
 import { DeclarationError } from "./DeclarationError.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -51,6 +52,7 @@ import {
 } from "./Expr.ts";
 import type * as Dialect from "./Dialect.ts";
 import type * as Requirement from "./Requirement.ts";
+import * as Arr from "effect/Array";
 import * as R from "effect/Record";
 import * as P from "effect/Predicate";
 
@@ -129,18 +131,18 @@ export interface TableMeta<TName extends string, Cols, TSqlName extends string =
         readonly body: Node;
         readonly recursive: boolean;
         /** `AS MATERIALIZED` (true) or `AS NOT MATERIALIZED` (false); unset lets the planner choose. */
-        readonly materialized?: boolean | undefined;
+        readonly materialized?: boolean;
         /** For a data-modifying CTE, the table it writes (qualified name). */
-        readonly writes?: string | undefined;
+        readonly writes?: string;
         /** Clauses after the body: Postgres's `SEARCH ...` and `CYCLE ...`. */
-        readonly clauses?: Node | undefined;
+        readonly clauses?: Node;
       }
     | undefined;
   /**
    * For a subquery source: the tables and views its query reads (qualified
    * names), so a client routes a query over it to the database that has them.
    */
-  readonly reads?: ReadonlyArray<string> | undefined;
+  readonly reads?: ReadonlyArray<string>;
   /** Table-level constraints, built on first use (see `Constraint`). */
   readonly constraints?: () => ReadonlyArray<AnyConstraint>;
   /** Schema objects the table needs beyond its columns' (see `requires`). */
@@ -149,7 +151,7 @@ export interface TableMeta<TName extends string, Cols, TSqlName extends string =
    * Options of the table's dialect, kept in its snapshot as they are (plain
    * JSON) for the dialect's migrator: Postgres's `partitionBy`, say.
    */
-  readonly options?: Readonly<Record<string, unknown>>;
+  readonly options?: UnknownFields;
   /** The table's comment (see `comment`). */
   readonly comment?: string;
 }
@@ -248,7 +250,8 @@ export type Of<C> =
 const tables = new WeakMap<WeakKey, AnyTable>();
 
 /** The table (or alias) a column was declared on, if any. */
-export const ofColumn = (column: WeakKey): AnyTable | undefined => tables.get(column);
+export const ofColumn = (column: WeakKey): Option.Option<AnyTable> =>
+  Option.fromUndefinedOr(tables.get(column));
 
 const phantom = {} as Expr<any, any>[ExprTypeId];
 
@@ -553,10 +556,17 @@ const fromFields = (
   adjust?: (key: string, column: AnyColumnBuilder, overridden: boolean) => AnyColumnBuilder,
 ) => {
   const [overrides, constraints] = args as [
-    Record<string, unknown> | undefined,
+    MutableFields | undefined,
     ((table: any) => ReadonlyArray<AnyConstraint>) | undefined,
   ];
-  const naming = schema.ast && annotation<TableAnnotation>(schema.ast, "sqlTable")?.naming;
+  const naming = Option.getOrUndefined(
+    Option.flatMap(
+      Option.flatMap(Option.fromUndefinedOr(schema.ast), (ast) =>
+        annotation<TableAnnotation>(ast, "sqlTable"),
+      ),
+      (a) => Option.fromUndefinedOr(a.naming),
+    ),
+  );
   const nameOf = naming === "snake_case" ? snakeCase : naming;
   const named = (key: string, builder: AnyColumnBuilder) =>
     nameOf === undefined || builder.config.name !== undefined
@@ -568,7 +578,11 @@ const fromFields = (
     if (override !== undefined && !P.isFunction(override)) {
       // a replacement keeps the field's name annotation, unless it names itself
       const replacement = override as AnyColumnBuilder;
-      const fieldName = annotation<ColumnAnnotation>((field as AnyCodec).ast, "sqlColumn")?.name;
+      const fieldName = Option.getOrUndefined(
+        Option.flatMap(annotation<ColumnAnnotation>((field as AnyCodec).ast, "sqlColumn"), (a) =>
+          Option.fromUndefinedOr(a.name),
+        ),
+      );
       builders[key] = named(
         key,
         fieldName === undefined || replacement.config.name !== undefined
@@ -684,7 +698,7 @@ export interface FromModelFn<D extends Target> {
 /** `fromModel` for a target, trying `rule` first: for dialect packages. */
 export const fromModelWith = <D extends Target>(target: D, rule?: SchemaRule): FromModelFn<D> =>
   ((name: string, model: AnyModel, ...args: Array<unknown>) => {
-    const variants = model[VariantSchema.TypeId] as Record<string, unknown>;
+    const variants = model[VariantSchema.TypeId] as MutableFields;
     return fromFields(name, model, args, rule, target, (key, column, overridden) => {
       const variant = variants[key];
       if (!VariantSchema.isField(variant)) return column;
@@ -971,7 +985,7 @@ export type ModelFields<T extends AnyTable> = {
  * password: Model.Sensitive(Schema.String) }`.
  */
 export const modelFields = <T extends AnyTable>(table: T): ModelFields<T> => {
-  const out: Record<string, unknown> = {};
+  const out: MutableFields = {};
   for (const [k, c] of R.toEntries(meta(table).columns)) {
     const json = jsonOf(c.schema);
     out[k] = writtenByDatabase(c)
@@ -1113,10 +1127,18 @@ export const column = (table: AnyTable, name: string): Option.Option<AnyColumn> 
 };
 
 /** The primary key column, if the key is a single column. */
-export const primaryKey = (table: AnyTable): AnyColumn | undefined => {
+export const primaryKey = (table: AnyTable): Option.Option<AnyColumn> => {
   const pks = primaryKeyColumns(table);
-  return pks.length === 1 ? pks[0] : undefined;
+  return pks.length === 1 ? Arr.head(pks) : Option.none();
 };
+
+/** @internal The primary key column; throws, naming `what` needs it, when there isn't exactly one. */
+export const requirePrimaryKey = (table: AnyTable, what: string): AnyColumn =>
+  Option.getOrElse(primaryKey(table), () => {
+    throw new DeclarationError({
+      message: `${what} needs exactly one primary key column on "${meta(table).name}"`,
+    });
+  });
 
 /** The columns of a relation derived from a query (a view or a subquery), typed by its row. */
 export type DerivedColumns<TName extends string, Row> = {
@@ -1150,11 +1172,11 @@ export const unsafeMakeDerived = (
     readonly cte?: {
       readonly body: Node;
       readonly recursive: boolean;
-      readonly materialized?: boolean | undefined;
-      readonly writes?: string | undefined;
-      readonly clauses?: Node | undefined;
+      readonly materialized?: boolean;
+      readonly writes?: string;
+      readonly clauses?: Node;
     };
-    readonly namespace?: string | undefined;
+    readonly namespace?: string;
     readonly reads?: ReadonlyArray<string>;
   } = { sqlName: name },
 ): AnyTable => {

@@ -19,6 +19,7 @@
  * `max_replication_slots`.
  */
 import * as Effect from "effect/Effect";
+import type { MutableRow } from "@thomasfosterau/effect-orm/internal/row";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
@@ -245,12 +246,11 @@ export const isFor = (
   return (m.namespace === undefined || change.schema === m.namespace) && change.table === m.sqlName;
 };
 
-const record = (columns: ReadonlyArray<Column> | undefined): Record<string, unknown> =>
+const record = (columns: ReadonlyArray<Column> | undefined): MutableRow =>
   R.fromEntries((columns ?? []).map((c) => [c.name, c.value]));
 
 /** The new row of an insert or update, as column name to value. */
-export const row = (change: Insert | Update): Record<string, unknown> => record(change.columns);
+export const row = (change: Insert | Update): MutableRow => record(change.columns);
 
 /** The old row's identity columns of an update or delete. */
-export const identity = (change: Update | Delete): Record<string, unknown> =>
-  record(change.identity);
+export const identity = (change: Update | Delete): MutableRow => record(change.identity);

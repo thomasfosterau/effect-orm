@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import type { MutableRow } from "@thomasfosterau/effect-orm/internal/row";
 import * as Arr from "effect/Array";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
@@ -21,7 +22,7 @@ import { Column, DrizzleKit, Migrator, PgSchema } from "../src/index.ts";
 // The website's case (issue #114): a `drizzle-kit generate --custom` folder
 // whose SQL adds a partial unique index and a CHECK that no snapshot records.
 
-const column = (name: string, type: string, extra: Record<string, unknown> = {}) => ({
+const column = (name: string, type: string, extra: MutableRow = {}) => ({
   entityType: "columns",
   schema: "core",
   table: "node_version",

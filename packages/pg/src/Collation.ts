@@ -17,6 +17,7 @@
  * columns and indexes that use it would have to be rebuilt.
  */
 import { Dialect, Migration, SchemaObject } from "@thomasfosterau/effect-orm";
+import type { MutableFields } from "@thomasfosterau/effect-orm/internal/row";
 import type { CollationRef } from "@thomasfosterau/effect-orm/Column";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as P from "effect/Predicate";
@@ -73,7 +74,7 @@ const declare = (name: string, namespace: string | undefined, definition: Collat
 
 export const make = (name: string, options: Options): Collation => {
   const { namespace, ...rest } = options;
-  const definition: Record<string, unknown> = {};
+  const definition: MutableFields = {};
   for (const [k, v] of definedEntries(rest)) definition[k] = v;
   return declare(name, namespace, definition);
 };

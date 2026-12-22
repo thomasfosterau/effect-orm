@@ -5,6 +5,7 @@
  *     node scripts/coverage-summary.ts >> "$GITHUB_STEP_SUMMARY"
  */
 import * as P from "effect/Predicate";
+import type { UnknownFields } from "../packages/core/src/internal/row.ts";
 import { readFileSync } from "node:fs";
 import { relative } from "node:path";
 import * as Arr from "effect/Array";
@@ -17,7 +18,7 @@ interface Metric {
 type Metrics = Record<"lines" | "statements" | "functions" | "branches", Metric>;
 
 const keys = ["lines", "statements", "functions", "branches"] as const;
-const isRecord = (u: unknown): u is Record<string, unknown> => P.isObjectOrArray(u);
+const isRecord = (u: unknown): u is UnknownFields => P.isObjectOrArray(u);
 const isMetric = (u: unknown): u is Metric =>
   isRecord(u) && P.isNumber(u.total) && P.isNumber(u.covered);
 const isMetrics = (u: unknown): u is Metrics => isRecord(u) && keys.every((k) => isMetric(u[k]));

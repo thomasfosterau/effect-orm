@@ -15,6 +15,7 @@
  *              `POSTGRES_URL` is not set.
  */
 import * as Formatter from "effect/Formatter";
+import type { MutableRow } from "@thomasfosterau/effect-orm/internal/row";
 import { PgClient } from "@effect/sql-pg";
 import { PgliteClient } from "@effect/sql-pglite";
 import { PGlite } from "@electric-sql/pglite";
@@ -287,7 +288,7 @@ const isTag = <E extends { readonly _tag: string }, K extends E["_tag"]>(
 ): e is Extract<E, { readonly _tag: K }> => P.isTagged(e, tag);
 
 /** Raw rows from the current connection. */
-export const rawQuery = <A extends object = Record<string, unknown>>(
+export const rawQuery = <A extends object = MutableRow>(
   statement: string,
   params: ReadonlyArray<unknown> = [],
 ) =>

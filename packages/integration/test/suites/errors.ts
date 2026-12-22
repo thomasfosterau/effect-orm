@@ -242,8 +242,8 @@ export const errors = (h: Harness) => {
         expect(err.reason._tag).toBe("ConstraintError");
         // ...which fromSqlError classifies on request.
         const v = DatabaseError.fromSqlError(err, h.dialect);
-        expect(v?._tag).toBe("NotNullViolation");
-        expect(v?.columns).toEqual(["email"]);
+        expect(Option.map(v, (x) => x._tag)).toEqual(Option.some("NotNullViolation"));
+        expect(Option.map(v, (x) => x.columns)).toEqual(Option.some(["email"]));
       }));
 
     test("violations survive a round trip through their schema", (db, s) =>

@@ -7,10 +7,11 @@
  *     node scripts/lint-budget.ts --update   # write the current counts
  */
 import * as P from "effect/Predicate";
+import type { UnknownFields } from "../packages/core/src/internal/row.ts";
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 
-const isRecord = (u: unknown): u is Readonly<Record<string, unknown>> => P.isObjectOrArray(u);
+const isRecord = (u: unknown): u is UnknownFields => P.isObjectOrArray(u);
 
 const parse = (text: string): unknown => JSON.parse(text);
 

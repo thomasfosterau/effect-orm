@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import type { MutableRow, Row } from "@thomasfosterau/effect-orm/internal/row";
 import * as P from "effect/Predicate";
 import { plain } from "./plain.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -156,7 +157,7 @@ const applyWithAlchemy = (out: string, dialect: "postgres" | "sqlite") =>
     const executor: SqlExecutor = {
       dialect,
       query: (q, params) =>
-        sql.unsafe<Record<string, unknown>>(q, params).withoutTransform.pipe(
+        sql.unsafe<MutableRow>(q, params).withoutTransform.pipe(
           Effect.map((rows) => [...rows]),
           Effect.mapError(fail),
         ),
@@ -282,11 +283,7 @@ describe("Generate", () => {
 });
 
 // A folder drizzle-kit 1.0 wrote for the same schema as `pgV1`.
-const drizzleColumn = (
-  name: string,
-  type: string,
-  extra: Readonly<Record<string, unknown>> = {},
-) => ({
+const drizzleColumn = (name: string, type: string, extra: Row = {}) => ({
   entityType: "columns",
   schema: "public",
   table: "users",

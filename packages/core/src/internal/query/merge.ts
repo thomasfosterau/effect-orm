@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import type { MutableRow } from "../row.ts";
 import * as R from "effect/Record";
 import * as Match from "effect/Match";
 import * as Arr from "effect/Array";
@@ -75,8 +76,8 @@ export type MergeInsert<T extends Table.AnyTable, S extends string> = {
 };
 
 export type MergeAct =
-  | { readonly _tag: "Update"; readonly set: Record<string, unknown> }
-  | { readonly _tag: "Insert"; readonly values: Record<string, unknown> }
+  | { readonly _tag: "Update"; readonly set: MutableRow }
+  | { readonly _tag: "Insert"; readonly values: MutableRow }
   | { readonly _tag: "Delete" }
   | { readonly _tag: "Nothing" };
 
@@ -112,11 +113,7 @@ export const resolveMerge = (s: MergeState): Effect.Effect<MergeState> =>
   );
 
 /** `INSERT (a, b) VALUES (x, y)`, with application-side defaults applied. */
-export const renderMergeInsert = (
-  c: Compiler,
-  table: Table.AnyTable,
-  values: Record<string, unknown>,
-) => {
+export const renderMergeInsert = (c: Compiler, table: Table.AnyTable, values: MutableRow) => {
   const m = Table.meta(table);
   const row = withSyncDefaults(table, values);
   const columns = R.values(m.columns).filter((col) => row[col.key] !== undefined);
@@ -173,7 +170,7 @@ export const mergeSources = (s: MergeState) =>
   ]);
 
 /** A MERGE changes rows it can't name ahead of time: the whole table. */
-export const mergeKeys = (s: MergeState): Keys => writeKeys(s.table, undefined);
+export const mergeKeys = (s: MergeState): Keys => writeKeys(s.table);
 
 export const addClause = (s: MergeState, clause: MergeClause) =>
   new MergeQuery<any, any>({ ...s, clauses: [...s.clauses, clause] });

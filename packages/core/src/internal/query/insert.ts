@@ -1,4 +1,6 @@
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import type { MutableRow } from "../row.ts";
 import { DeclarationError } from "../../DeclarationError.ts";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
@@ -111,7 +113,7 @@ export const sqliteOr = (c: Compiler, or: SqliteConflictAction | undefined, what
 export interface ConflictTarget {
   readonly target: ReadonlyArray<string>;
   /** `ON CONFLICT ON CONSTRAINT name` (Postgres), instead of `target`. */
-  readonly constraint?: string | undefined;
+  readonly constraint?: string;
   /** The predicate of a partial unique index the target matches. */
   readonly targetWhere: Node | undefined;
 }
@@ -120,19 +122,19 @@ export type OnConflict =
   | ({ readonly _tag: "Nothing" } & ConflictTarget)
   | ({
       readonly _tag: "Update";
-      readonly set: Record<string, unknown>;
+      readonly set: MutableRow;
       readonly setWhere: Node | undefined;
     } & ConflictTarget);
 
 export interface InsertState {
   readonly conn: Connection;
   readonly table: Table.AnyTable;
-  readonly rows: ReadonlyArray<Record<string, unknown>>;
+  readonly rows: ReadonlyArray<MutableRow>;
   /** `INSERT ... SELECT`: the query whose rows are inserted, instead of `rows`. */
-  readonly select?: SelectState | undefined;
+  readonly select?: SelectState;
   readonly onConflict: OnConflict | undefined;
   /** `INSERT OR ...` (SQLite). */
-  readonly or?: SqliteConflictAction | undefined;
+  readonly or?: SqliteConflictAction;
 }
 
 export const insertInto = (c: Compiler, s: InsertState) =>
@@ -145,10 +147,7 @@ export const hasAppDefault = (col: Table.AnyColumn): boolean =>
  * `row` with the table's application-side defaults filled in, run in the
  * caller's fiber when the statement runs: `defaultFn`s and `defaultEffect`s.
  */
-export const withDefaults = (
-  table: Table.AnyTable,
-  row: Record<string, unknown>,
-): Effect.Effect<Record<string, unknown>> => {
+export const withDefaults = (table: Table.AnyTable, row: MutableRow): Effect.Effect<MutableRow> => {
   const missing = R.values(Table.meta(table).columns).filter(
     (col) => row[col.key] === undefined && hasAppDefault(col),
   );
@@ -170,7 +169,7 @@ export const withDefaults = (
  * `row` with its `defaultFn`s filled in, for a statement rendered outside
  * an effect (`toSQL()`, a function body). Effectful defaults are left out.
  */
-export const withSyncDefaults = (table: Table.AnyTable, row: Record<string, unknown>) => ({
+export const withSyncDefaults = (table: Table.AnyTable, row: MutableRow) => ({
   ...row,
   ...R.fromEntries(
     Arr.filterMap(R.values(Table.meta(table).columns), (col) =>
@@ -204,7 +203,10 @@ export const insertSelection = (s: SelectState): Record<string, AnyExpr> => {
       message: "insert(...).select(query) needs a flat selection: select({ a: t.a, ... })",
     });
   return R.fromEntries(
-    R.toEntries(selection).map(([k, e]) => [k, { ...(e as AnyExpr), selectNode: undefined }]),
+    R.toEntries(selection).map(([k, e]) => {
+      const { selectNode: _, ...expr } = e as AnyExpr;
+      return [k, expr];
+    }),
   );
 };
 
@@ -242,7 +244,7 @@ export const renderInsertSelect = (c: Compiler, s: InsertState, select: SelectSt
 export const renderSet = (
   c: Compiler,
   table: Table.AnyTable,
-  values: Record<string, unknown>,
+  values: MutableRow,
   qualify = false,
 ) => {
   const cols = Table.meta(table).columns;
@@ -331,12 +333,11 @@ export const insertKeys = (s: InsertState): Keys => {
   // Rows from a query: which keys they have is unknown, so the whole table
   // changes, and so do the tables its data-modifying CTEs write.
   if (s.select) return Arr.dedupe([Table.qualifiedName(s.table), ...cteWrites(s.select)]);
-  const pk = Table.primaryKey(s.table);
-  const ids = pk ? s.rows.map((r) => r[pk.key]) : [];
-  return writeKeys(
-    s.table,
-    pk && ids.every((id) => id !== undefined && id !== null) ? ids : undefined,
+  const ids = Option.filter(
+    Option.map(Table.primaryKey(s.table), (pk) => s.rows.map((r) => r[pk.key])),
+    (pinned) => pinned.every((id) => id !== undefined && id !== null),
   );
+  return writeKeys(s.table, ids);
 };
 
 export class InsertQuery<
@@ -493,7 +494,7 @@ export class InsertBuilder<T extends Table.AnyTable> {
     private readonly table: T,
   ) {}
   values(rows: Table.Insert<T> | ReadonlyArray<Table.Insert<T>>): InsertQuery<T> {
-    const list = (Array.isArray(rows) ? rows : [rows]) as ReadonlyArray<Record<string, unknown>>;
+    const list = (Array.isArray(rows) ? rows : [rows]) as ReadonlyArray<MutableRow>;
     return new InsertQuery({
       conn: this.conn,
       table: this.table,

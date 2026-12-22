@@ -38,6 +38,7 @@
  * `Relation.many(emps.managerId, { from: emps })`.
  */
 import * as Arr from "effect/Array";
+import type { MutableRow } from "./internal/row.ts";
 import { DeclarationError } from "./DeclarationError.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -171,10 +172,9 @@ type Nullable<C> = C extends { readonly _NotNull: true } ? false : true;
 // ---------------------------------------------------------------------------
 
 const ownerOf = (column: WeakKey, what: string): Table.AnyTable => {
-  const table = Table.ofColumn(column);
-  if (table === undefined)
+  return Option.getOrElse(Table.ofColumn(column), () => {
     throw new DeclarationError({ message: `Relation: ${what} is not a column of a table` });
-  return table;
+  });
 };
 
 const referencedBy = (column: Table.AnyColumn): Table.AnyColumn => {
@@ -367,7 +367,7 @@ export const isRelation = <A>(u: A): u is A & AnyRelation => P.isObjectOrArray(u
 // Loading
 // ---------------------------------------------------------------------------
 
-type Row = Record<string, unknown>;
+type Row = MutableRow;
 
 /** What `load` returns for a result `A` (a row, an array of rows or an `Option` of one). */
 export type With<A, S extends Spec> =

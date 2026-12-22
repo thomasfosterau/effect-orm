@@ -17,6 +17,7 @@
  * ATTRIBUTE`); Postgres refuses to retype a field of a type a column uses.
  */
 import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
+import type { MutableRow } from "@thomasfosterau/effect-orm/internal/row";
 import * as Option from "effect/Option";
 import * as HashSet from "effect/HashSet";
 import * as Effect from "effect/Effect";
@@ -185,10 +186,7 @@ const codecFor = <F extends Fields>(name: string, fields: F) => {
           Effect.map(
             Effect.forEach(
               entries,
-              ([k, b]) =>
-                SchemaParser.encodeUnknownEffect(fieldCodec(b))(
-                  (value as Record<string, unknown>)[k],
-                ),
+              ([k, b]) => SchemaParser.encodeUnknownEffect(fieldCodec(b))((value as MutableRow)[k]),
               { concurrency: 1 },
             ),
             (encoded) =>

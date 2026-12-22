@@ -1,5 +1,6 @@
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Metric from "effect/Metric";
 import * as Ref from "effect/Ref";
 import { describe, expect } from "vite-plus/test";
@@ -33,13 +34,13 @@ describe("observability", () => {
 
         const seen = yield* Ref.get(events);
         expect(seen.map((e) => [e.operation, e.access, e.database, e.failure])).toEqual([
-          ["INSERT", "write", "app", undefined],
-          ["SELECT", "read", "app", undefined],
-          ["INSERT", "write", "app", "SqlError"],
+          ["INSERT", "write", Option.some("app"), Option.none()],
+          ["SELECT", "read", Option.some("app"), Option.none()],
+          ["INSERT", "write", Option.some("app"), Option.some("SqlError")],
         ]);
         expect(Arr.getUnsafe(seen, 1).sql).toMatch(/^SELECT .* WHERE "users"."name" = \?$/);
         expect(Arr.getUnsafe(seen, 1).system).toBe("sqlite");
-        expect(Arr.getUnsafe(seen, 1).collection).toBe("users");
+        expect(Arr.getUnsafe(seen, 1).collection).toEqual(Option.some("users"));
       }),
     ),
   );

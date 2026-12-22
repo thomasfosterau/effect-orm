@@ -8,6 +8,7 @@
  * current declaration and render the changes for their dialect.
  */
 import * as Equal from "effect/Equal";
+import type { UnknownFields } from "./internal/row.ts";
 import { DeclarationError } from "./DeclarationError.ts";
 import { definedKeys } from "./internal/defined.ts";
 import * as HashSet from "effect/HashSet";
@@ -89,7 +90,7 @@ export interface IdentitySnapshot extends SequenceOptionsSnapshot {
 
 /** Sequence options as plain JSON: numbers as strings, unset ones left out. */
 export const sequenceOptions = (o: SequenceOptions): SequenceOptionsSnapshot => {
-  const out: Record<string, unknown> = {};
+  const out: Record<string, string | boolean> = {};
   for (const k of ["increment", "minValue", "maxValue", "start", "cache"] as const) {
     const v = o[k];
     if (v !== undefined) out[k] = String(v);
@@ -103,7 +104,7 @@ export interface TableDefinition {
   /** Table-level constraints. Left out when there are none. */
   readonly constraints?: ReadonlyArray<ConstraintSnapshot>;
   /** The dialect's table options (`Table.TableMeta.options`). Left out when there are none. */
-  readonly options?: Readonly<Record<string, unknown>>;
+  readonly options?: UnknownFields;
 }
 
 export interface TableSnapshot extends ObjectSnapshot {
@@ -297,7 +298,7 @@ export const fromDatabase = (database: Database.AnyDatabase, dialect: Dialect): 
         ...definedKeys({ comment: m.comment }),
       };
     }
-    return SchemaObject.snapshot(o as SchemaObject.SchemaObject, ctx);
+    return SchemaObject.snapshot(o, ctx);
   });
 
   // Include referenced objects that are not declared on their own, and

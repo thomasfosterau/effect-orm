@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import type { MutableRow } from "../row.ts";
 import { DeclarationError } from "../../DeclarationError.ts";
 import * as R from "effect/Record";
 import * as P from "effect/Predicate";
@@ -30,12 +31,12 @@ export interface StreamOptions {
    * Rows per page where the driver cannot stream (SQLite) and the query is
    * read in pages. Default 1000. Ignored on Postgres.
    */
-  readonly pageSize?: number | undefined;
+  readonly pageSize?: number;
 }
 
 export const decodeRow = (plan: Plan, sql: string) => {
   const decode = Schema.decodeUnknownEffect(plan.schema);
-  return (row: Record<string, unknown>) =>
+  return (row: MutableRow) =>
     decode(plan.prepare([row])[0]).pipe(
       Effect.mapError((cause) => new DecodeError({ cause, sql })),
     );

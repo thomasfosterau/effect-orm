@@ -4,6 +4,7 @@
  * replays.
  */
 import * as Match from "effect/Match";
+import type { UnknownFields } from "@thomasfosterau/effect-orm/internal/row";
 import * as R from "effect/Record";
 import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
 import * as P from "effect/Predicate";
@@ -107,7 +108,7 @@ const distinct = (v: unknown): unknown =>
     ),
     Match.when(Match.instanceOf(Date), (d) => d.toISOString()),
     Match.when(Arr.isArray, (xs: ReadonlyArray<unknown>) => xs.map(distinct)),
-    Match.when(P.isReadonlyObject, (o: { readonly [x: string]: unknown }) => R.map(o, distinct)),
+    Match.when(P.isReadonlyObject, (o: UnknownFields) => R.map(o, distinct)),
     Match.orElse((x) => x),
   );
 const canonical = (value: unknown): string => jsonText(distinct(value));

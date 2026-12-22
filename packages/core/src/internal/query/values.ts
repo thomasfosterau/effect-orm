@@ -1,4 +1,6 @@
 import * as Option from "effect/Option";
+import { definedKeys } from "../defined.ts";
+import type { MutableRow, OpaqueColumns } from "../row.ts";
 import { DeclarationError } from "../../DeclarationError.ts";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
@@ -82,7 +84,7 @@ export const values = <const A extends string, const C extends Record<string, Va
     rows.forEach((row, r) => {
       parts.push(r ? ", (" : "(");
       entries.forEach(([k, col], i) => {
-        const value = param((row as Record<string, unknown>)[k], codec(col));
+        const value = param((row as MutableRow)[k], codec(col));
         parts.push(
           ...(i ? [", "] : []),
           ...(cast ? ["CAST(", value, ` AS ${col.config.sqlType})`] : [value]),
@@ -199,9 +201,7 @@ export const recursive = <
 ): Derived<
   A,
   Simplify<
-    OperandRow<Q> & { readonly [K in Seq]: SearchOrder } & { readonly [K in Mark]: boolean } & {
-      readonly [K in Path]: CyclePath;
-    }
+    OperandRow<Q> & OpaqueColumns<Seq> & Readonly<Record<Mark, boolean>> & OpaqueColumns<Path>
   >,
   OperandOuter<Q> | Exclude<OperandOuter<S>, A>,
   OperandDialects<Q> | OperandDialects<S>
@@ -257,7 +257,7 @@ export const recursive = <
   const table = Table.unsafeMakeDerived(name, fields, {
     sqlName: "",
     source: identifier(name),
-    cte: { body: compoundNode(combined["state"]), recursive: true, clauses },
+    cte: { body: compoundNode(combined["state"]), recursive: true, ...definedKeys({ clauses }) },
     reads: compoundSources(combined["state"]),
   });
   return table as any;

@@ -15,6 +15,7 @@
  * used to decode it when it appears in a select list.
  */
 import * as Option from "effect/Option";
+import { definedKeys } from "./internal/defined.ts";
 import { DeclarationError } from "./DeclarationError.ts";
 import { hasProperty } from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -191,12 +192,12 @@ export interface Expr<out T, out Tables extends string = never> {
    * `node` (e.g. Postgres `jsonb` results are selected as `::text`, so every
    * driver returns JSON text for `schema` to parse).
    */
-  readonly selectNode?: Node | undefined;
+  readonly selectNode?: Node;
   /**
    * How to bind a plain value compared with this expression. Defaults to a
    * parameter encoded with `schema` (e.g. `jsonb` expressions add a cast).
    */
-  readonly bind?: ((value: unknown) => Node) | undefined;
+  readonly bind?: (value: unknown) => Node;
 }
 
 export type AnyExpr = Expr<any, string>;
@@ -722,7 +723,7 @@ export const coalesce = <T, L extends string, const Rest extends SameTypeArgs<T>
   const propagatesNull = rest.every(isExpr);
   return {
     ...make(raw(...parts), firstNonNull(first, rest), propagatesNull),
-    bind: first.bind,
+    ...definedKeys({ bind: first.bind }),
   };
 };
 
@@ -788,7 +789,7 @@ const extreme = (
       variant({ postgres: raw(`${pg}(`, ...list(nodes), ")"), sqlite: sqliteNode }),
       firstNonNull(first, rest),
     ),
-    bind: first.bind,
+    ...definedKeys({ bind: first.bind }),
   };
 };
 
@@ -1032,14 +1033,14 @@ export type Frame = (
    * peer group (it and the rows that sort equal to it), or its peers but
    * not itself (`ties`). None by default.
    */
-  readonly exclude?: "currentRow" | "group" | "ties" | "noOthers" | undefined;
+  readonly exclude?: "currentRow" | "group" | "ties" | "noOthers";
 };
 
 /** `OVER (PARTITION BY ... ORDER BY ... frame)`. Every part is optional. */
 export interface WindowSpec<L extends string = never> {
-  readonly partitionBy?: ReadonlyArray<Expr<unknown, L>> | undefined;
-  readonly orderBy?: ReadonlyArray<OrderTerm<L> | Expr<unknown, L>> | undefined;
-  readonly frame?: Frame | undefined;
+  readonly partitionBy?: ReadonlyArray<Expr<unknown, L>>;
+  readonly orderBy?: ReadonlyArray<OrderTerm<L> | Expr<unknown, L>>;
+  readonly frame?: Frame;
 }
 
 /** A window's own expressions can't be window functions. */
@@ -1190,7 +1191,7 @@ export const windowFunction = <T, Tables extends string>(
       Schema.isSchema(schema) ? schema : schema(spec),
       propagatesNull,
     ),
-    selectNode: selectNode && overNode(selectNode, spec),
+    ...definedKeys({ selectNode: selectNode && overNode(selectNode, spec) }),
   }),
 });
 
@@ -1332,11 +1333,11 @@ export interface OrderTerm<out Tables extends string = never> {
   readonly expr: Expr<unknown, Tables>;
   readonly direction: "ASC" | "DESC";
   /** Where NULLs sort. By default they sort as larger than any value on Postgres, smaller on SQLite. */
-  readonly nulls?: "first" | "last" | undefined;
+  readonly nulls?: "first" | "last";
 }
 
 export interface OrderOptions {
-  readonly nulls?: "first" | "last" | undefined;
+  readonly nulls?: "first" | "last";
 }
 
 export const asc = <L extends string>(
@@ -1346,7 +1347,7 @@ export const asc = <L extends string>(
   _tag: "OrderTerm",
   expr,
   direction: "ASC",
-  nulls: options?.nulls,
+  ...definedKeys({ nulls: options?.nulls }),
 });
 export const desc = <L extends string>(
   expr: Expr<unknown, L>,
@@ -1355,13 +1356,13 @@ export const desc = <L extends string>(
   _tag: "OrderTerm",
   expr,
   direction: "DESC",
-  nulls: options?.nulls,
+  ...definedKeys({ nulls: options?.nulls }),
 });
 
 /** ` ASC`, ` DESC NULLS LAST`...: the SQL after an ordering expression. */
 export const orderSuffix = (o: {
   readonly direction: "ASC" | "DESC";
-  readonly nulls?: "first" | "last" | undefined;
+  readonly nulls?: "first" | "last";
 }): string =>
   ` ${o.direction}${o.nulls === undefined ? "" : o.nulls === "first" ? " NULLS FIRST" : " NULLS LAST"}`;
 

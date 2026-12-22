@@ -3,6 +3,7 @@
  * build) and the rendering helpers every statement shares.
  */
 import type * as Effect from "effect/Effect";
+import type { MutableRow } from "../row.ts";
 import { DeclarationError } from "../../DeclarationError.ts";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
@@ -21,11 +22,11 @@ import type { NestedSelection, Selection, SelectionField } from "./selection.ts"
 export interface Plan {
   readonly fields: ReadonlyArray<{ readonly alias: string; readonly node: Node }>;
   readonly fieldSchemas: Record<string, AnyCodec>;
-  readonly prepare: (rows: ReadonlyArray<Record<string, unknown>>) => ReadonlyArray<unknown>;
+  readonly prepare: (rows: ReadonlyArray<MutableRow>) => ReadonlyArray<unknown>;
   readonly schema: AnyCodec;
   /** `prepare`, then decode with `schema`. */
   readonly decode: (
-    rows: ReadonlyArray<Record<string, unknown>>,
+    rows: ReadonlyArray<MutableRow>,
     sql: string,
   ) => Effect.Effect<ReadonlyArray<unknown>, DecodeError>;
 }
@@ -99,7 +100,7 @@ export const planSelection = (
 
 /** One planned level of a selection: its row builder and schema fields. */
 interface Level {
-  readonly build: (raw: Record<string, unknown>) => Record<string, unknown>;
+  readonly build: (raw: MutableRow) => MutableRow;
   readonly schema: Record<string, AnyCodec>;
 }
 
@@ -113,8 +114,7 @@ export const buildPlan = (
 
   /** Plans one level: its row builder, schema fields, and the aliases it reads. */
   const level = (sel: Selection, path: ReadonlyArray<string>): Level => {
-    const builders: Array<(raw: Record<string, unknown>, out: Record<string, unknown>) => void> =
-      [];
+    const builders: Array<(raw: MutableRow, out: MutableRow) => void> = [];
     const schemaFields: Record<string, AnyCodec> = {};
     for (const [key, field] of R.toEntries(sel)) {
       if (Table.isTable(field)) {
@@ -130,7 +130,7 @@ export const buildPlan = (
             out[key] = null;
             return;
           }
-          const obj: Record<string, unknown> = {};
+          const obj: MutableRow = {};
           for (const c of cols) obj[c.key] = raw[c.alias];
           out[key] = obj;
         });
@@ -156,7 +156,7 @@ export const buildPlan = (
     }
     return {
       build: (raw) => {
-        const out: Record<string, unknown> = {};
+        const out: MutableRow = {};
         for (const build of builders) build(raw, out);
         return out;
       },
@@ -166,7 +166,7 @@ export const buildPlan = (
 
   const top = level(selection, []);
   const schema: AnyCodec = Schema.Struct(top.schema);
-  const prepare = (rows: ReadonlyArray<Record<string, unknown>>) => rows.map(top.build);
+  const prepare = (rows: ReadonlyArray<MutableRow>) => rows.map(top.build);
   let decode: Plan["decode"] | undefined;
   return {
     fields,

@@ -16,6 +16,7 @@
  * @internal
  */
 import * as Inspectable from "effect/Inspectable";
+import type { MutableRow } from "./internal/row.ts";
 import { DeclarationError } from "./DeclarationError.ts";
 import * as HashSet from "effect/HashSet";
 import * as Cause from "effect/Cause";
@@ -321,7 +322,7 @@ export type WriteError = QueryError | ConstraintViolation;
 // Execution
 // ---------------------------------------------------------------------------
 
-type RawRows = ReadonlyArray<Record<string, unknown>>;
+type RawRows = ReadonlyArray<MutableRow>;
 
 /**
  * Encode a compiled statement's parameters and build the `effect/sql`
@@ -403,13 +404,17 @@ const spanAttributes = (span: QuerySpan) =>
 /** What a builder passes to `executeRaw`; the connection adds the database. */
 export type Target = Omit<QuerySpan, "database">;
 
-const failureOf = (exit: Exit.Exit<unknown, unknown>): string | undefined => {
-  if (Exit.isSuccess(exit)) return undefined;
-  return Option.match(Cause.findErrorOption(exit.cause), {
-    onNone: () => (Cause.hasInterrupts(exit.cause) ? "Interrupted" : "Defect"),
-    onSome: (error) =>
-      P.isObjectOrArray(error) && "_tag" in error && P.isString(error._tag) ? error._tag : "Error",
-  });
+const failureOf = (exit: Exit.Exit<unknown, unknown>): Option.Option<string> => {
+  if (Exit.isSuccess(exit)) return Option.none();
+  return Option.some(
+    Option.match(Cause.findErrorOption(exit.cause), {
+      onNone: () => (Cause.hasInterrupts(exit.cause) ? "Interrupted" : "Defect"),
+      onSome: (error) =>
+        P.isObjectOrArray(error) && "_tag" in error && P.isString(error._tag)
+          ? error._tag
+          : "Error",
+    }),
+  );
 };
 
 /** Report a finished statement to `Observability`: metrics, then hooks. */
@@ -424,10 +429,10 @@ const report = (
   Effect.flatMap(Clock.currentTimeNanos, (end) =>
     Observability.record({
       operation: target.operation,
-      collection: target.collection,
+      collection: Option.fromUndefinedOr(target.collection),
       sql,
       system: conn.dialect.name,
-      database: conn.database,
+      database: Option.fromUndefinedOr(conn.database),
       access: access._tag,
       duration: Duration.nanos(end - start),
       failure: failureOf(exit),
@@ -459,7 +464,7 @@ export const executeRaw: (
         const rows = yield* withClient(
           conn,
           access,
-          (sql) => sql<Record<string, unknown>>`${fragment}`.withoutTransform,
+          (sql) => sql<MutableRow>`${fragment}`.withoutTransform,
         );
         return { rows, sql: compiled.sql };
       }).pipe(Effect.onExit((exit) => report(conn, target, compiled.sql, access, start, exit)));
@@ -527,11 +532,11 @@ export interface BatchStep<A> {
    * The `Reactivity` keys a write invalidates once the batch succeeds, or a
    * function of the statement's decoded result that gives them.
    */
-  readonly keys?: Keys | ((result: unknown) => Keys) | undefined;
+  readonly keys?: Keys | ((result: unknown) => Keys);
   /** The table a write changes, whose declaration names its constraints. */
-  readonly table?: Table.AnyTable | undefined;
+  readonly table?: Table.AnyTable;
   /** The table a write changes, for read-your-writes (`Client.request`). */
-  readonly writes?: string | undefined;
+  readonly writes?: string;
 }
 
 export const BatchStepId: unique symbol = Symbol.for("effect-orm/BatchStep") as any;
@@ -579,7 +584,7 @@ export const executeBatch = (
     });
     // The builders alias their columns themselves, so no name transforms.
     const raw = conn.primary.withoutTransforms();
-    const run = raw.batch(fragments.map((fragment) => raw<Record<string, unknown>>`${fragment}`));
+    const run = raw.batch(fragments.map((fragment) => raw<MutableRow>`${fragment}`));
     const inTransaction = Option.isSome(
       yield* Effect.serviceOption(conn.primary.transactionService),
     );
@@ -634,7 +639,7 @@ export const streamRaw = (
   target: Target,
   compile: (dialect: Dialect) => Compiled,
   access: Access,
-): Stream.Stream<Record<string, unknown>, SqlError | EncodeError> =>
+): Stream.Stream<MutableRow, SqlError | EncodeError> =>
   Stream.unwrap(
     Effect.withFiber((fiber) => {
       const span: QuerySpan = definedKeys({ ...target, database: conn.database });
@@ -646,7 +651,7 @@ export const streamRaw = (
             const fragment = yield* toFragment(compiled);
             const sql = (yield* clientFor(conn, access)).withoutTransforms();
             // Reported once the stream ends: its duration spans every row read.
-            return sql<Record<string, unknown>>`${fragment}`.stream.pipe(
+            return sql<MutableRow>`${fragment}`.stream.pipe(
               Stream.onExit((exit) => report(conn, target, compiled.sql, access, start, exit)),
             );
           }),

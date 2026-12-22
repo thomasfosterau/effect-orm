@@ -22,6 +22,7 @@
  * `returns` with a `final` function. A changed aggregate is recreated.
  */
 import * as Option from "effect/Option";
+import type { UnknownFields } from "@thomasfosterau/effect-orm/internal/row";
 import { Dialect, Expr, SchemaObject } from "@thomasfosterau/effect-orm";
 import { Migration, type Snapshot } from "@thomasfosterau/effect-orm";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
@@ -86,7 +87,7 @@ export const make = <
   options: Options<A, S, R>,
 ): Aggregate<A, R extends AnyBuilder ? TypeOf<R> : TypeOf<S>> => {
   const result = options.returns ?? options.state;
-  const call = (given: Readonly<Record<string, unknown>>) => {
+  const call = (given: UnknownFields) => {
     const parts: Array<string | Expr.Node> = [];
     if (options.namespace !== undefined) parts.push(Expr.identifier(options.namespace), ".");
     parts.push(Expr.identifier(name), "(");
@@ -98,7 +99,7 @@ export const make = <
     parts.push(")");
     return Expr.aggregate(Expr.raw(...parts), Expr.nullable(result.schema));
   };
-  const fn = (given: Readonly<Record<string, unknown>>) => call(given);
+  const fn = (given: UnknownFields) => call(given);
   Object.defineProperty(fn, "name", { value: name });
   return Object.assign(fn, {
     namespace: options.namespace,

@@ -9,6 +9,7 @@
  * `reconstruct` does, and {@link compare} checks a declaration against it.
  */
 import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
+import type { UnknownFields } from "@thomasfosterau/effect-orm/internal/row";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as Equal from "effect/Equal";
 import * as HashSet from "effect/HashSet";
@@ -27,9 +28,8 @@ import * as Schema from "effect/Schema";
 const JsonText = Schema.fromJsonString(Schema.Unknown);
 
 /** One drizzle-kit entity: a table, column, index, constraint, enum, view... */
-export interface Row {
+export interface Row extends UnknownFields {
   readonly entityType: string;
-  readonly [field: string]: unknown;
 }
 
 /** The database as drizzle-kit last migrated it. */
@@ -86,7 +86,7 @@ type Delta =
   | {
       readonly op: "alter" | "rename";
       readonly key: string;
-      readonly set: Record<string, unknown>;
+      readonly set: UnknownFields;
     };
 
 interface Parsed {
@@ -97,8 +97,7 @@ interface Parsed {
   readonly deltas?: ReadonlyArray<Delta>;
 }
 
-const isRecord = (u: unknown): u is Record<string, unknown> =>
-  P.isObjectOrArray(u) && !Array.isArray(u);
+const isRecord = (u: unknown): u is UnknownFields => P.isObjectOrArray(u) && !Array.isArray(u);
 
 /**
  * Whether a parsed `snapshot.json` was written by drizzle-kit, of any

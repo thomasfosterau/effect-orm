@@ -49,19 +49,19 @@ export interface SelectState {
     readonly table: Table.AnyTable;
     readonly on: Node | undefined;
     /** `USING (...)`: the columns' keys, instead of `on`. */
-    readonly using?: ReadonlyArray<string> | undefined;
+    readonly using?: ReadonlyArray<string>;
     /** `NATURAL`: every column name both sides have. */
-    readonly natural?: boolean | undefined;
+    readonly natural?: boolean;
   }>;
   readonly where: ReadonlyArray<Node>;
   readonly groupBy: ReadonlyArray<Node>;
   /** The tables a grouping set groups by: NULL in its subtotal rows. */
-  readonly groupingNullable?: ReadonlyArray<string> | undefined;
+  readonly groupingNullable?: ReadonlyArray<string>;
   readonly having: ReadonlyArray<Node>;
   readonly orderBy: ReadonlyArray<{
     readonly node: Node;
     readonly direction: "ASC" | "DESC";
-    readonly nulls?: "first" | "last" | undefined;
+    readonly nulls?: "first" | "last";
   }>;
   readonly limit: number | undefined;
   readonly offset: number | undefined;

@@ -14,6 +14,7 @@
  * reads, and recreates it when they change.
  */
 import type * as DialectTypes from "./Dialect.ts";
+import type { AnyFields, UnknownFields } from "./internal/row.ts";
 import { DeclarationError } from "./DeclarationError.ts";
 import type * as Effect from "effect/Effect";
 import * as Arr from "effect/Array";
@@ -85,7 +86,7 @@ const builders: QueryBuilders = {
 };
 
 /** Any query a view can be defined by. */
-export type AnyQuery = SelectQuery<Record<string, any>, any, any, any, any, any, any>;
+export type AnyQuery = SelectQuery<AnyFields, any, any, any, any, any, any>;
 
 /** A view's definition: a query over the tables it names. */
 export type Define<Q> = (q: QueryBuilders) => Q & NoMissingTables<Q>;
@@ -107,19 +108,17 @@ export const unsafeMake = (options: {
   readonly kind: string;
   readonly namespace: string | undefined;
   readonly name: string;
-  readonly define: (
-    q: QueryBuilders,
-  ) => SelectQuery<Record<string, any>, any, any, any, any, any, any>;
-  readonly definition?: Readonly<Record<string, unknown>>;
+  readonly define: (q: QueryBuilders) => SelectQuery<AnyFields, any, any, any, any, any, any>;
+  readonly definition?: UnknownFields;
 }): any =>
   makeView(options.namespace, options.name, options.define, options.kind, options.definition);
 
 const makeView = (
   namespace: string | undefined,
   name: string,
-  define: (q: QueryBuilders) => SelectQuery<Record<string, any>, any, any, any, any, any, any>,
+  define: (q: QueryBuilders) => SelectQuery<AnyFields, any, any, any, any, any, any>,
   kind = "view",
-  extra: Readonly<Record<string, unknown>> = {},
+  extra: UnknownFields = {},
 ): any => {
   const definition = define(builders).viewDefinition();
   const table = Table.unsafeMakeDerived(name, definition.columns, {
@@ -147,7 +146,7 @@ const makeView = (
 
 export const make = <
   const Name extends string,
-  Q extends SelectQuery<Record<string, any>, any, any, any, any, any, any>,
+  Q extends SelectQuery<AnyFields, any, any, any, any, any, any>,
 >(
   name: Name,
   define: (q: QueryBuilders) => Q & NoMissingTables<Q>,
@@ -156,10 +155,7 @@ export const make = <
 /** `make`, for a view in a namespace (a Postgres schema). */
 export const makeIn =
   (namespace: string) =>
-  <
-    const Name extends string,
-    Q extends SelectQuery<Record<string, any>, any, any, any, any, any, any>,
-  >(
+  <const Name extends string, Q extends SelectQuery<AnyFields, any, any, any, any, any, any>>(
     name: Name,
     define: (q: QueryBuilders) => Q & NoMissingTables<Q>,
   ): View<Name, RowOf<Q>> =>

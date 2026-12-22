@@ -97,14 +97,8 @@ export type Fts5Table<Name extends string, B> = VirtualTable.VirtualTable<
 /** Any FTS5 table, or an alias of one. */
 export type AnyFts5Table = Table.AnyTable;
 
-const contentKey = (t: Table.AnyTable): AnyExpr => {
-  const pk = Table.primaryKey(t);
-  if (!pk)
-    throw new DeclarationError({
-      message: `FTS5: content table ${Table.getName(t)} has no single primary key`,
-    });
-  return pk;
-};
+const contentKey = (t: Table.AnyTable): AnyExpr =>
+  Table.requirePrimaryKey(t, "An FTS5 content table");
 
 const columnName = (e: AnyExpr): string => {
   if (e.node._tag !== "Column")
@@ -285,9 +279,9 @@ export interface SnippetOptions<L extends string> {
   readonly open?: string;
   readonly close?: string;
   /** Text marking cut text at either end. `"…"` by default. */
-  readonly ellipsis?: string | undefined;
+  readonly ellipsis?: string;
   /** The most tokens to return, 1 to 64. 16 by default. */
-  readonly tokens?: number | undefined;
+  readonly tokens?: number;
 }
 
 /** `snippet(table, column, open, close, ellipsis, tokens)`: a short fragment around the matches. */

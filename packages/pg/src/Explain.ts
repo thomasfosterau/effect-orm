@@ -21,6 +21,7 @@
  * and, after `analyze`, actual times).
  */
 import * as P from "effect/Predicate";
+import type { UnknownFields } from "@thomasfosterau/effect-orm/internal/row";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -78,7 +79,7 @@ export interface PlanNode {
   /** The node's children. */
   readonly plans: ReadonlyArray<PlanNode>;
   /** Every field Postgres reported for the node, children excepted. */
-  readonly raw: Readonly<Record<string, unknown>>;
+  readonly raw: UnknownFields;
 }
 
 export interface Plan {
@@ -88,7 +89,7 @@ export interface Plan {
   /** In milliseconds, with `analyze`. */
   readonly executionTime: Option.Option<number>;
   /** Trigger timings, with `analyze`. */
-  readonly triggers: ReadonlyArray<Readonly<Record<string, unknown>>>;
+  readonly triggers: ReadonlyArray<UnknownFields>;
   /** Changed settings, with `settings: true`. */
   readonly settings: Readonly<Record<string, string>>;
   /** Every node, depth first from the root. */
@@ -106,7 +107,7 @@ const optionalString = Schema.optionalKey(Schema.String);
 const optionalNumber = Schema.optionalKey(Schema.Finite);
 
 /** A plan node as `EXPLAIN (FORMAT JSON)` reports it: the fields read here, and any others. */
-interface RawNode {
+interface RawNode extends UnknownFields {
   readonly "Node Type": string;
   readonly "Relation Name"?: string;
   readonly Alias?: string;
@@ -122,7 +123,6 @@ interface RawNode {
   readonly "Actual Rows"?: number;
   readonly "Actual Loops"?: number;
   readonly Plans?: ReadonlyArray<RawNode>;
-  readonly [field: string]: unknown;
 }
 
 const RawNode: Schema.Codec<RawNode> = Schema.StructWithRest(

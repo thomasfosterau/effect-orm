@@ -3,6 +3,9 @@
  * statement embeds in a function or trigger body.
  */
 import * as P from "effect/Predicate";
+import * as Option from "effect/Option";
+import { definedKeys } from "../defined.ts";
+import type { MutableRow } from "../row.ts";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
 import * as Effect from "effect/Effect";
@@ -72,7 +75,7 @@ export const writeSources = (table: Table.AnyTable, nodes: ReadonlyArray<Node>) 
   return [...acc];
 };
 
-export const valueNodes = (values: Record<string, unknown>): Array<Node> =>
+export const valueNodes = (values: MutableRow): Array<Node> =>
   R.values(values).flatMap((v) => (isExpr(v) ? [v.node] : []));
 
 /**
@@ -194,9 +197,11 @@ export class ReturningQuery<
       conn: this.conn,
       compiled: this.compileWith_(plan, render)(this.conn.dialect),
       decode: plan.decode as BatchStep<ReadonlyArray<Row>>["decode"],
-      keys: this.keys as BatchStep<unknown>["keys"],
       table: this.table,
-      writes: this.access._tag === "write" ? this.access.table : undefined,
+      ...definedKeys({
+        keys: this.keys as BatchStep<unknown>["keys"] | undefined,
+        writes: this.access._tag === "write" ? this.access.table : undefined,
+      }),
     }));
   }
 }
@@ -222,9 +227,6 @@ export const returningKeys =
   (table: Table.AnyTable, keys: Keys, selection: Record<string, AnyExpr> | undefined) =>
   (rows: ReadonlyArray<unknown>): Keys => {
     const pk = Table.primaryKey(table);
-    if (!Array.isArray(keys) || selection !== undefined || !pk) return keys;
-    return writeKeys(
-      table,
-      rows.map((r) => (r as Record<string, unknown>)[pk.key]),
-    );
+    if (!Array.isArray(keys) || selection !== undefined || Option.isNone(pk)) return keys;
+    return writeKeys(table, Option.some(rows.map((r) => (r as MutableRow)[pk.value.key])));
   };

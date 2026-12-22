@@ -8,6 +8,7 @@
  * The migrator sets a comment after creating the object and changes it in
  * place. SQLite keeps no comments: there they are left out.
  */
+import * as Option from "effect/Option";
 import * as SchemaObject from "./SchemaObject.ts";
 import * as Table from "./Table.ts";
 
@@ -22,7 +23,11 @@ export const comment = <O extends Table.AnyTable | SchemaObject.SchemaObject>(
 };
 
 /** An object's comment, if it has one. */
-export const commentOf = (object: Table.AnyTable | SchemaObject.SchemaObject): string | undefined =>
-  SchemaObject.isSchemaObject(object)
-    ? SchemaObject.get(object).comment
-    : Table.meta(object).comment;
+export const commentOf = (
+  object: Table.AnyTable | SchemaObject.SchemaObject,
+): Option.Option<string> =>
+  Option.fromUndefinedOr(
+    SchemaObject.isSchemaObject(object)
+      ? SchemaObject.get(object).comment
+      : Table.meta(object).comment,
+  );

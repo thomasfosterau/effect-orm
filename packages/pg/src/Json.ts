@@ -14,6 +14,7 @@
  * schema transforms.
  */
 import * as Option from "effect/Option";
+import type { UnknownFields } from "@thomasfosterau/effect-orm/internal/row";
 import * as Schema from "effect/Schema";
 import {
   type AnyCodec,
@@ -133,12 +134,7 @@ export const stripNulls = <J extends Json.JsonInput<"jsonb">>(
  * A SQL/JSON path call. The path and its variables are bound parameters
  * (`$1::jsonpath`, `$2::jsonb`), never spliced into the SQL.
  */
-const pathCall = (
-  fn: string,
-  json: Node,
-  path: string,
-  vars: Record<string, unknown> | undefined,
-): Node =>
+const pathCall = (fn: string, json: Node, path: string, vars: UnknownFields | undefined): Node =>
   raw(
     `${fn}(`,
     json,
@@ -153,7 +149,7 @@ const pathCall = (
 export const pathExists = <J extends Json.JsonInput<"jsonb">>(
   json: J,
   path: string,
-  vars?: Record<string, unknown>,
+  vars?: UnknownFields,
 ): Predicate<ExprTables<J>> =>
   predicate(pathCall("jsonb_path_exists", json.node, path, vars), json);
 
@@ -161,7 +157,7 @@ export const pathExists = <J extends Json.JsonInput<"jsonb">>(
 export const pathMatch = <J extends Json.JsonInput<"jsonb">>(
   json: J,
   path: string,
-  vars?: Record<string, unknown>,
+  vars?: UnknownFields,
 ): Predicate<ExprTables<J>> => predicate(pathCall("jsonb_path_match", json.node, path, vars), json);
 
 /**
@@ -172,7 +168,7 @@ export const pathQuery = <J extends Json.JsonInput<"jsonb">, S extends AnyCodec>
   json: J,
   path: string,
   schema: S,
-  vars?: Record<string, unknown>,
+  vars?: UnknownFields,
 ): Json.JsonExpr<ReadonlyArray<S["Type"]>, ExprTables<J>, "jsonb"> =>
   Json.make(
     pathCall("jsonb_path_query_array", json.node, path, vars),
@@ -186,7 +182,7 @@ export const pathQueryFirst = <J extends Json.JsonInput<"jsonb">, S extends AnyC
   json: J,
   path: string,
   schema: S,
-  vars?: Record<string, unknown>,
+  vars?: UnknownFields,
 ): Json.JsonExpr<Option.Option<S["Type"]>, ExprTables<J>, "jsonb"> =>
   Json.make(pathCall("jsonb_path_query_first", json.node, path, vars), "jsonb", schema, true);
 
