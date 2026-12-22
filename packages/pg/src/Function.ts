@@ -248,21 +248,23 @@ const argRef = (fn: string, arg: string): Expr.Node =>
 
 const codecOf = (b: AnyBuilder): AnyCodec => (b.config.notNull ? b.schema : nullable(b.schema));
 
-const defaultOf = (dialect: Dialect.Dialect, b: AnyBuilder): string | undefined => {
+const defaultOf = (dialect: Dialect.Dialect, b: AnyBuilder): Option.Option<string> => {
   if (b.config.defaultValue)
-    return dialect.literal(
-      Schema.encodeUnknownSync(encoderFor(codecOf(b), b.config.defaultValue.value))(
-        b.config.defaultValue.value,
+    return Option.some(
+      dialect.literal(
+        Schema.encodeUnknownSync(encoderFor(codecOf(b), b.config.defaultValue.value))(
+          b.config.defaultValue.value,
+        ),
       ),
     );
-  return b.config.defaultSql;
+  return Option.fromUndefinedOr(b.config.defaultSql);
 };
 
 const renderArgs = (dialect: Dialect.Dialect, args: Args, defaults = true): string =>
   R.toEntries(args)
     .map(([name, b]) => {
-      const d = defaults ? defaultOf(dialect, b) : undefined;
-      return `${dialect.quote(name)} ${b.config.sqlType}${d === undefined ? "" : ` DEFAULT ${d}`}`;
+      const d = defaults ? defaultOf(dialect, b) : Option.none();
+      return `${dialect.quote(name)} ${b.config.sqlType}${Option.match(d, { onNone: () => "", onSome: (v) => ` DEFAULT ${v}` })}`;
     })
     .join(", ");
 
