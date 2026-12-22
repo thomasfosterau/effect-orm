@@ -14,6 +14,7 @@ import type * as Statement from "effect/sql/Statement";
 import type { FragmentNode, Node, ParamNode } from "./Expr.ts";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
+import * as Option from "effect/Option";
 
 export interface Dialect {
   readonly name: string;
@@ -213,18 +214,19 @@ export const postgres: Dialect = {
 };
 
 /** An identity string for an object in a namespace (Postgres schema): `core.node`, or `node`. */
-export const qualifiedName = (namespace: string | undefined, name: string): string =>
-  namespace === undefined ? name : `${namespace}.${name}`;
+export const qualifiedName = (namespace: Option.Option<string>, name: string): string =>
+  Option.match(namespace, { onNone: () => name, onSome: (schema) => `${schema}.${name}` });
 
 /** A quoted, namespace-qualified name: `"core"."node"`. */
 export const quoteQualified = (
   dialect: Dialect,
-  namespace: string | undefined,
+  namespace: Option.Option<string>,
   name: string,
 ): string =>
-  namespace === undefined
-    ? dialect.quote(name)
-    : `${dialect.quote(namespace)}.${dialect.quote(name)}`;
+  Option.match(namespace, {
+    onNone: () => dialect.quote(name),
+    onSome: (schema) => `${dialect.quote(schema)}.${dialect.quote(name)}`,
+  });
 
 /** A parameter or an embedded Effect fragment, in the order they appear. */
 export type Slot = ParamNode | FragmentNode;

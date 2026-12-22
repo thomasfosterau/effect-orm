@@ -19,6 +19,7 @@
  * usually simpler: Postgres recommends it over `serial`.
  */
 import { Dialect, SchemaObject, Snapshot } from "@thomasfosterau/effect-orm";
+import * as Option from "effect/Option";
 import type { SequenceOptions, SqlDefault } from "@thomasfosterau/effect-orm/Column";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 
@@ -64,7 +65,11 @@ export const make = (name: string, options: Options = {}): Sequence =>
 /** The sequence's name as a SQL string literal, which Postgres reads as a `regclass`. */
 export const regclass = (sequence: Sequence): string =>
   Dialect.postgres.literal(
-    Dialect.quoteQualified(Dialect.postgres, sequence.namespace, sequence.name),
+    Dialect.quoteQualified(
+      Dialect.postgres,
+      Option.fromUndefinedOr(sequence.namespace),
+      sequence.name,
+    ),
   );
 
 /**

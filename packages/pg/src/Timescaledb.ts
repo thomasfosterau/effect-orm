@@ -141,7 +141,8 @@ export const hypertable = <T extends Table.AnyTable>(
   );
 };
 
-const relation = (d: HypertableDefinition) => lit(Dialect.quoteQualified(pg, d.namespace, d.table));
+const relation = (d: HypertableDefinition) =>
+  lit(Dialect.quoteQualified(pg, Option.fromUndefinedOr(d.namespace), d.table));
 
 const createHypertable = (d: HypertableDefinition): Array<string> => [
   `SELECT create_hypertable(${relation(d)}, by_range(${lit(d.timeColumn)}${d.chunkInterval !== undefined ? `, INTERVAL ${lit(d.chunkInterval)}` : ""})${d.createDefaultIndexes === false ? ", create_default_indexes => false" : ""}${d.migrateData ? ", migrate_data => true" : ""}, if_not_exists => true)`,
@@ -274,7 +275,7 @@ export const histogram = <L extends string>(
 
 const relationOf = (table: Table.AnyTable) => {
   const m = Table.meta(table);
-  return Dialect.quoteQualified(pg, m.namespace, m.sqlName);
+  return Dialect.quoteQualified(pg, Option.fromUndefinedOr(m.namespace), m.sqlName);
 };
 
 const before = (older: Interval | Date): string =>

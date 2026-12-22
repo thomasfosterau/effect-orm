@@ -21,6 +21,7 @@
  * written `OPERATOR(schema.~~~)`. A changed operator is recreated.
  */
 import { Dialect, Expr, SchemaObject } from "@thomasfosterau/effect-orm";
+import * as Option from "effect/Option";
 import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import { Migration, type Snapshot } from "@thomasfosterau/effect-orm";
 import type { AnyCodec } from "@thomasfosterau/effect-orm/Column";
@@ -123,7 +124,7 @@ export const make = <
           right: options.right.config.sqlType,
           function: Dialect.quoteQualified(
             Dialect.postgres,
-            options.function.namespace,
+            Option.fromUndefinedOr(options.function.namespace),
             options.function.name,
           ),
           ...definedKeys({

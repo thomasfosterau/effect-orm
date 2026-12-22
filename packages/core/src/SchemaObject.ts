@@ -85,7 +85,7 @@ const isCallable = <A>(u: A): u is A & ((...args: ReadonlyArray<unknown>) => unk
  * none for `undefined`. The migrator sets it after creating the object and
  * changes it in place. SQLite keeps no comments: there it is left out.
  */
-export const withComment = <O extends SchemaObject>(object: O, text: string | undefined): O => {
+export const withComment = <O extends SchemaObject>(object: O, text?: string): O => {
   const definition: Definition = definedKeys({ ...get(object), comment: text });
   if (isCallable(object)) {
     const copy = (...args: ReadonlyArray<unknown>): unknown => object(...args);

@@ -15,7 +15,7 @@ import * as Table from "./Table.ts";
 /** The same table or schema object with this comment, or with none for `undefined`. */
 export const comment = <O extends Table.AnyTable | SchemaObject.SchemaObject>(
   object: O,
-  text: string | undefined,
+  text?: string,
 ): O => {
   if (SchemaObject.isSchemaObject(object)) return SchemaObject.withComment(object, text) as O;
   const m = Table.meta(object);

@@ -34,6 +34,7 @@
  * need no sequence privileges; `serial` columns' sequences are not covered.
  */
 import { Dialect, Migration, SchemaObject, type Snapshot, Table } from "@thomasfosterau/effect-orm";
+import * as Option from "effect/Option";
 import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import type { PgSchema } from "./PgSchema.ts";
@@ -168,7 +169,7 @@ const grantStatements = (d: GrantDefinition): ReadonlyArray<string> => {
   );
   return [
     ...namespaces.map((n) => `GRANT USAGE ON SCHEMA ${q(n)} TO ${role}`),
-    `GRANT ${privileges} ON ${relations.map((r) => Dialect.quoteQualified(pg, r.namespace, r.name)).join(", ")} TO ${role}`,
+    `GRANT ${privileges} ON ${relations.map((r) => Dialect.quoteQualified(pg, Option.fromUndefinedOr(r.namespace), r.name)).join(", ")} TO ${role}`,
   ];
 };
 
@@ -185,7 +186,7 @@ const revokeStatements = (d: GrantDefinition): ReadonlyArray<string> => {
   }
   const relations = d.relations ?? [];
   return [
-    `REVOKE ${privileges} ON ${relations.map((r) => Dialect.quoteQualified(pg, r.namespace, r.name)).join(", ")} FROM ${role}`,
+    `REVOKE ${privileges} ON ${relations.map((r) => Dialect.quoteQualified(pg, Option.fromUndefinedOr(r.namespace), r.name)).join(", ")} FROM ${role}`,
   ];
 };
 

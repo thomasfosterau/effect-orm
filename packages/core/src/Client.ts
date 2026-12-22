@@ -458,13 +458,13 @@ const databaseClient = (database: Database.AnyDatabase, conn: Connection): Datab
   });
 };
 
-const hasOptions = (options: TransactionOptions | undefined): options is TransactionOptions =>
+const hasOptions = (options?: TransactionOptions): options is TransactionOptions =>
   options !== undefined && Arr.isArrayNonEmpty(definedEntries(options));
 
 const transaction = <A, E, R>(
   conn: Connection,
   effect: Effect.Effect<A, E, R>,
-  options: TransactionOptions | undefined,
+  options?: TransactionOptions,
 ): Effect.Effect<A, E | SqlError, R> => {
   if (!hasOptions(options)) return conn.primary.withTransaction(effect);
   return Effect.gen(function* () {

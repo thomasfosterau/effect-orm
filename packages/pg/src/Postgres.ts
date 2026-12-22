@@ -433,7 +433,7 @@ export interface WithinGroup {
   readonly direction?: "asc" | "desc";
 }
 
-const withinGroup = (e: Expr<unknown, string>, options: WithinGroup | undefined): Node =>
+const withinGroup = (e: Expr<unknown, string>, options?: WithinGroup): Node =>
   raw(" WITHIN GROUP (ORDER BY ", e.node, options?.direction === "desc" ? " DESC)" : ")");
 
 const fraction = (f: number): string => {
@@ -1093,11 +1093,11 @@ type ElementOrRange<E> = Arg<E> | RangeArg<E>;
 
 const rangeInfo = (e: Expr<unknown, string>, fn: string): Range.RangeInfo => {
   const info = Range.infoOf(e.schema);
-  if (!info)
+  if (Option.isNone(info))
     throw new DeclarationError({
       message: `Postgres.${fn} needs a range or multirange column or expression`,
     });
-  return info;
+  return info.value;
 };
 
 /** A range or multirange value, cast to its type; an expression as is. */

@@ -121,7 +121,7 @@ export const unsupported = (reason: string): never => {
 
 /** An object's quoted, namespace-qualified name. */
 export const quoteName = (dialect: Dialect, object: ObjectSnapshot): string =>
-  quoteQualified(dialect, object.namespace, object.name);
+  quoteQualified(dialect, Option.fromUndefinedOr(object.namespace), object.name);
 
 /** The renderers of the kinds every dialect renders the same way. */
 export interface DefaultKinds extends Readonly<Record<string, KindRenderer>> {
@@ -149,7 +149,7 @@ export const defaultKinds = (dialect: Dialect): DefaultKinds => {
           : "";
         // An index lives in its table's namespace: the name is not qualified here.
         return [
-          `CREATE ${d.unique ? "UNIQUE " : ""}INDEX ${d.concurrently ? "IF NOT EXISTS " : ""}${q(o.name)} ON ${quoteQualified(dialect, d.namespace, d.table)}${d.using ? ` USING ${d.using}` : ""} (${d.on.join(", ")})${
+          `CREATE ${d.unique ? "UNIQUE " : ""}INDEX ${d.concurrently ? "IF NOT EXISTS " : ""}${q(o.name)} ON ${quoteQualified(dialect, Option.fromUndefinedOr(d.namespace), d.table)}${d.using ? ` USING ${d.using}` : ""} (${d.on.join(", ")})${
             d.include ? ` INCLUDE (${d.include.join(", ")})` : ""
           }${d.nullsNotDistinct ? " NULLS NOT DISTINCT" : ""}${params}${d.where ? ` WHERE ${d.where}` : ""}`,
         ];
@@ -161,7 +161,7 @@ export const defaultKinds = (dialect: Dialect): DefaultKinds => {
         return Equal.equals(a, b) ? [] : undefined;
       },
       drop: (o) => [
-        `DROP INDEX IF EXISTS ${quoteQualified(dialect, (o.definition as IndexDefinition).namespace, o.name)}`,
+        `DROP INDEX IF EXISTS ${quoteQualified(dialect, Option.fromUndefinedOr((o.definition as IndexDefinition).namespace), o.name)}`,
       ],
     },
     raw: {

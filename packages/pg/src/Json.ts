@@ -135,7 +135,7 @@ export const stripNulls = <J extends Json.JsonInput<"jsonb">>(
  * A SQL/JSON path call. The path and its variables are bound parameters
  * (`$1::jsonpath`, `$2::jsonb`), never spliced into the SQL.
  */
-const pathCall = (fn: string, json: Node, path: string, vars: UnknownFields | undefined): Node =>
+const pathCall = (fn: string, json: Node, path: string, vars?: UnknownFields): Node =>
   raw(
     `${fn}(`,
     json,

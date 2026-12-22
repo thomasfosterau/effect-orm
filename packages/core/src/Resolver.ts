@@ -136,7 +136,7 @@ const byReadTarget = <A extends Request.Any>(
 
 const limit = <A extends Request.Any>(
   resolver: RequestResolver.RequestResolver<A>,
-  options: Options | undefined,
+  options?: Options,
 ): RequestResolver.RequestResolver<A> =>
   RequestResolver.batchN(byReadTarget(resolver), options?.batchSize ?? 1000);
 

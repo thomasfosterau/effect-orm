@@ -239,14 +239,14 @@ export const value = <F extends Fields>(
     Expr.raw(
       "CAST(",
       Expr.param(v, type.codec as AnyCodec),
-      ` AS ${Dialect.quoteQualified(Dialect.postgres, type.namespace, type.name)})`,
+      ` AS ${Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(type.namespace), type.name)})`,
     ),
     type.codec,
   );
 
 const q = Dialect.postgres.quote;
 const qn = (o: Snapshot.ObjectSnapshot) =>
-  Dialect.quoteQualified(Dialect.postgres, o.namespace, o.name);
+  Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(o.namespace), o.name);
 
 /** The migrator's renderer for `composite` objects. */
 export const kinds = {

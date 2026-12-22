@@ -164,7 +164,7 @@ const withOption = <T extends Table.AnyTable>(table: T, key: string, value: unkn
 
 const option = <A>(table: Table.AnyTable, key: string): Option.Option<A> =>
   // SAFETY: each key is written only by its own setter in this module, with an `A`.
-  Option.fromUndefinedOr(Table.meta(table).options?.[key] as A | undefined);
+  Option.fromUndefinedOr<A>(Table.meta(table).options?.[key] as A);
 
 /**
  * Declare a table unlogged (`CREATE UNLOGGED TABLE`): writes skip the
@@ -250,7 +250,7 @@ export const storageOf = (table: Table.AnyTable): Readonly<Record<string, string
  */
 export const tablespace = <T extends Table.AnyTable>(
   table: T & Postgresable<T>,
-  name: string | undefined,
+  name?: string,
 ): Of<T> => withOption(table, "tablespace", name);
 
 /**

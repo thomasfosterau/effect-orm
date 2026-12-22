@@ -1284,7 +1284,7 @@ export interface AggregateOrder<L extends string> {
 }
 
 /** @internal ` ORDER BY ...` inside an aggregate call. */
-export const aggregateOrder = (options: AggregateOrder<string> | undefined): Array<string | Node> =>
+export const aggregateOrder = (options?: AggregateOrder<string>): Array<string | Node> =>
   options?.orderBy.length
     ? [
         " ORDER BY ",

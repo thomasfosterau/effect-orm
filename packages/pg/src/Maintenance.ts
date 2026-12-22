@@ -12,6 +12,7 @@
  * with `MaterializedView.refresh`.
  */
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { Dialect, SchemaObject, Table } from "@thomasfosterau/effect-orm";
@@ -26,19 +27,19 @@ const run = (statement: string): Maintenance =>
 
 const tableName = (t: Table.AnyTable) => {
   const m = Table.meta(t);
-  return Dialect.quoteQualified(Dialect.postgres, m.namespace, m.sqlName);
+  return Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(m.namespace), m.sqlName);
 };
 
 const objectName = (o: SchemaObject.SchemaObject) => {
   const d = SchemaObject.get(o);
-  return Dialect.quoteQualified(Dialect.postgres, d.namespace, d.name);
+  return Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(d.namespace), d.name);
 };
 
 /** An index: a declared one (`Index.make`). */
 type AnyIndex = SchemaObject.SchemaObject & { readonly name: string };
 
-const flags = (entries: ReadonlyArray<readonly [string, boolean | undefined]>) =>
-  entries.flatMap(([sql, v]) => (v === undefined ? [] : [`${sql} ${v ? "TRUE" : "FALSE"}`]));
+const flag = (sql: string, v?: boolean): ReadonlyArray<string> =>
+  v === undefined ? [] : [`${sql} ${v ? "TRUE" : "FALSE"}`];
 
 const optionList = (options: ReadonlyArray<string>) =>
   Arr.isReadonlyArrayEmpty(options) ? "" : ` (${options.join(", ")})`;
@@ -68,14 +69,12 @@ export const vacuum = (
 ): Maintenance =>
   run(
     `VACUUM${optionList([
-      ...flags([
-        ["FULL", options.full],
-        ["FREEZE", options.freeze],
-        ["ANALYZE", options.analyze],
-        ["VERBOSE", options.verbose],
-        ["SKIP_LOCKED", options.skipLocked],
-        ["TRUNCATE", options.truncate],
-      ]),
+      ...flag("FULL", options.full),
+      ...flag("FREEZE", options.freeze),
+      ...flag("ANALYZE", options.analyze),
+      ...flag("VERBOSE", options.verbose),
+      ...flag("SKIP_LOCKED", options.skipLocked),
+      ...flag("TRUNCATE", options.truncate),
       ...(options.indexCleanup === undefined
         ? []
         : [`INDEX_CLEANUP ${options.indexCleanup.toUpperCase()}`]),
@@ -89,12 +88,10 @@ export const analyze = (
   options: { readonly verbose?: boolean; readonly skipLocked?: boolean } = {},
 ): Maintenance =>
   run(
-    `ANALYZE${optionList(
-      flags([
-        ["VERBOSE", options.verbose],
-        ["SKIP_LOCKED", options.skipLocked],
-      ]),
-    )}${Arr.isReadonlyArrayEmpty(tables) ? "" : ` ${tables.map(tableName).join(", ")}`}`,
+    `ANALYZE${optionList([
+      ...flag("VERBOSE", options.verbose),
+      ...flag("SKIP_LOCKED", options.skipLocked),
+    ])}${Arr.isReadonlyArrayEmpty(tables) ? "" : ` ${tables.map(tableName).join(", ")}`}`,
   );
 
 /**
@@ -108,7 +105,7 @@ export const reindex = (
 ): Maintenance => {
   const isTable = Table.isTable(target);
   return run(
-    `REINDEX${optionList(flags([["VERBOSE", options.verbose]]))} ${isTable ? "TABLE" : "INDEX"}${
+    `REINDEX${optionList(flag("VERBOSE", options.verbose))} ${isTable ? "TABLE" : "INDEX"}${
       options.concurrently ? " CONCURRENTLY" : ""
     } ${isTable ? tableName(target) : objectName(target)}`,
   );

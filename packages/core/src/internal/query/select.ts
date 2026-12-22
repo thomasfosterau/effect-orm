@@ -686,7 +686,7 @@ export class SelectQuery<
     return this.state.conn.reactivity.query(this.reactiveKeys(options), this.fromPrimary()) as any;
   }
 
-  private reactiveKeys(options: ReactiveOptions | undefined): Keys {
+  private reactiveKeys(options?: ReactiveOptions): Keys {
     return options?.keys ?? keysOf(this.state);
   }
 

@@ -17,6 +17,7 @@
  * columns and indexes that use it would have to be rebuilt.
  */
 import { Dialect, Migration, SchemaObject } from "@thomasfosterau/effect-orm";
+import * as Option from "effect/Option";
 import type { MutableFields } from "@thomasfosterau/effect-orm/internal/row";
 import type { CollationRef } from "@thomasfosterau/effect-orm/Column";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
@@ -57,7 +58,7 @@ export interface CollationDefinition {
   readonly from?: string;
 }
 
-const declare = (name: string, namespace: string | undefined, definition: CollationDefinition) =>
+const declare = (name: string, definition: CollationDefinition, namespace?: string) =>
   SchemaObject.make(
     definedKeys({
       kind: "collation",
@@ -68,7 +69,7 @@ const declare = (name: string, namespace: string | undefined, definition: Collat
     {
       name,
       namespace,
-      collation: Dialect.quoteQualified(Dialect.postgres, namespace, name),
+      collation: Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(namespace), name),
     },
   ) as Collation;
 
@@ -76,7 +77,7 @@ export const make = (name: string, options: Options): Collation => {
   const { namespace, ...rest } = options;
   const definition: MutableFields = {};
   for (const [k, v] of definedEntries(rest)) definition[k] = v;
-  return declare(name, namespace, definition);
+  return declare(name, definition, namespace);
 };
 
 /** `CREATE COLLATION name FROM existing`: a copy of another collation under a new name. */
@@ -85,9 +86,11 @@ export const copy = (
   from: string | CollationRef,
   options?: { readonly namespace?: string },
 ): Collation =>
-  declare(name, options?.namespace, {
-    from: P.isString(from) ? Dialect.postgres.quote(from) : from.collation,
-  });
+  declare(
+    name,
+    { from: P.isString(from) ? Dialect.postgres.quote(from) : from.collation },
+    options?.namespace,
+  );
 
 const lit = Dialect.postgres.literal;
 
@@ -96,7 +99,11 @@ export const kinds = {
   collation: Migration.kind<CollationDefinition>({
     create: (o) => {
       const d = o.definition;
-      const name = Dialect.quoteQualified(Dialect.postgres, o.namespace, o.name);
+      const name = Dialect.quoteQualified(
+        Dialect.postgres,
+        Option.fromUndefinedOr(o.namespace),
+        o.name,
+      );
       if (d.from !== undefined) return [`CREATE COLLATION ${name} FROM ${d.from}`];
       const options = [
         d.provider !== undefined ? `provider = ${d.provider}` : undefined,
@@ -109,7 +116,7 @@ export const kinds = {
       return [`CREATE COLLATION ${name} (${options.join(", ")})`];
     },
     drop: (o) => [
-      `DROP COLLATION IF EXISTS ${Dialect.quoteQualified(Dialect.postgres, o.namespace, o.name)}`,
+      `DROP COLLATION IF EXISTS ${Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(o.namespace), o.name)}`,
     ],
     replace: (_before, after) =>
       Migration.unsupported(

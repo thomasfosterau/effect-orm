@@ -171,12 +171,12 @@ export const parent = <T extends Table.AnyTable>(
  * `schema.table`, as pg_partman names a parent in `part_config`, as SQL: a
  * table declared without a schema is the one in the current schema.
  */
-const nameSql = (namespace: string | undefined, table: string) =>
+const nameSql = (table: string, namespace?: string) =>
   namespace === undefined
     ? `current_schema() || ${lit(`.${table}`)}`
     : lit(`${namespace}.${table}`);
 
-const parentName = (d: ParentDefinition) => nameSql(d.namespace, d.table);
+const parentName = (d: ParentDefinition) => nameSql(d.table, d.namespace);
 
 /** The `part_config` settings a definition gives, all of them, for an UPDATE. */
 const configSet = (d: ParentDefinition): string =>
@@ -252,7 +252,7 @@ export const kinds = {
 
 const qualified = (table: Table.AnyTable) => {
   const m = Table.meta(table);
-  return nameSql(m.namespace, m.sqlName);
+  return nameSql(m.sqlName, m.namespace);
 };
 
 /**

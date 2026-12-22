@@ -489,7 +489,8 @@ export const table = <const A extends Args = {}, const R extends TableReturns = 
   if (Table.isTable(returns)) {
     const m = Table.meta(returns);
     for (const [k, c] of R.toEntries(m.columns)) fields[k] = c.schema;
-    returnsSql = (dialect) => `SETOF ${Dialect.quoteQualified(dialect, m.namespace, m.sqlName)}`;
+    returnsSql = (dialect) =>
+      `SETOF ${Dialect.quoteQualified(dialect, Option.fromUndefinedOr(m.namespace), m.sqlName)}`;
     extra.push(returns);
   } else {
     const columns = returns as Readonly<Record<string, AnyBuilder>>;
