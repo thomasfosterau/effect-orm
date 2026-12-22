@@ -1,6 +1,6 @@
 {
   "name": "@thomasfosterau/effect-orm-domain",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "effect-domain adapter for Effect ORM: stores @thomasfosterau/effect-domain version trees on Postgres, with fail-closed current-version views and the chain that writes them",
   "license": "MIT",
   "repository": {
