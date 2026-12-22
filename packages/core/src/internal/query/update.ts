@@ -41,14 +41,10 @@ import type { SelectionResult, Unbound } from "./selection.ts";
 import { mutationTarget, writeOf } from "./state.ts";
 
 /** The statement's SQL, rendered with `c` (a statement's own, or an outer one's for a CTE). */
-export const renderUpdate = (
-  c: Compiler,
-  s: MutationState,
-  returning: Plan | undefined,
-): string => {
+export const renderUpdate = (c: Compiler, s: MutationState, returning?: Plan): string => {
   // With other tables in scope, column references are qualified.
   const qualify = (s.from?.length ?? 0) > 0;
-  let sql = `UPDATE${sqliteOr(c, s.or, "UPDATE OR ...")} ${quoteTable(c, s.table)} SET ${renderSet(c, s.table, s.set, qualify)}`;
+  let sql = `UPDATE${sqliteOr(c, "UPDATE OR ...", s.or)} ${quoteTable(c, s.table)} SET ${renderSet(c, s.table, s.set, qualify)}`;
   sql += renderMutationFrom(c, "FROM", s);
   if (s.where.length) sql += ` WHERE ${andAll(c, s.where, qualify)}`;
   if (returning) sql += ` RETURNING ${renderFields(c, returning, qualifyReturning(c, qualify))}`;
@@ -56,7 +52,7 @@ export const renderUpdate = (
 };
 
 export const compileUpdate =
-  (s: MutationState, returning: Plan | undefined) =>
+  (s: MutationState, returning?: Plan) =>
   (dialect: Dialect): Compiled => {
     const c = new Compiler(dialect);
     return c.done(renderUpdate(c, s, returning));
@@ -101,7 +97,7 @@ export class UpdateQuery<
   [EmbedId](): Embedded {
     return {
       kind: "update",
-      sql: (dialect) => inlineSql(compileUpdate(this.state, undefined)(dialect), dialect),
+      sql: (dialect) => inlineSql(compileUpdate(this.state)(dialect), dialect),
       fields: [],
       sources: mutationSources(this.state),
     };
@@ -111,7 +107,7 @@ export class UpdateQuery<
     return executeRaw(
       this.state.conn,
       mutationTarget("UPDATE", this.state.table),
-      compileUpdate(this.state, undefined),
+      compileUpdate(this.state),
       writeOf(this.state.table),
     ).pipe(
       classify(this.state.conn.dialect, [this.state.table]),
@@ -119,7 +115,7 @@ export class UpdateQuery<
     );
   }
   toSQL(dialect: Dialect = this.state.conn.dialect): SqlPreview {
-    return preview(compileUpdate(this.state, undefined)(dialect));
+    return preview(compileUpdate(this.state)(dialect));
   }
   /**
    * The statement as an `effect/sql` fragment, to embed in an `SqlClient`'s
@@ -128,13 +124,13 @@ export class UpdateQuery<
    * because parameters are encoded with their columns' schemas.
    */
   toFragment(): Effect.Effect<Statement.Fragment, EncodeError> {
-    return toFragment(compileUpdate(this.state, undefined)(this.state.conn.dialect));
+    return toFragment(compileUpdate(this.state)(this.state.conn.dialect));
   }
   /** @internal One statement of `db.batch`. */
   [BatchStepId](): Effect.Effect<BatchStep<void>> {
     return Effect.succeed({
       conn: this.state.conn,
-      compiled: compileUpdate(this.state, undefined)(this.state.conn.dialect),
+      compiled: compileUpdate(this.state)(this.state.conn.dialect),
       decode: () => Effect.void,
       keys: mutationKeys(this.state),
       table: this.state.table,
@@ -150,7 +146,7 @@ export class UpdateQuery<
 export type UpdateWith<T extends Table.AnyTable, S extends string> = {
   readonly [K in keyof Table.Update<T>]?:
     | Table.Update<T>[K]
-    | Expr<Exclude<Table.Update<T>[K], AnyExpr | undefined>, Table.Scope<T> | S>;
+    | Expr<NonNullable<Exclude<Table.Update<T>[K], AnyExpr>>, Table.Scope<T> | S>;
 };
 
 /** A table `.from(...)` / `.using(...)` adds: not one already in the statement. */

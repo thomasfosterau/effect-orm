@@ -30,6 +30,7 @@ import type * as Requirement from "./Requirement.ts";
 import * as SchemaObject from "./SchemaObject.ts";
 import * as Table from "./Table.ts";
 import * as Arr from "effect/Array";
+import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 
 export const KeyTypeId: unique symbol = Symbol.for("effect-orm/IndexKey");
@@ -38,11 +39,11 @@ export const KeyTypeId: unique symbol = Symbol.for("effect-orm/IndexKey");
 export interface Key<out N extends string> {
   readonly [KeyTypeId]: typeof KeyTypeId;
   readonly expr: Expr<unknown, N>;
-  readonly opclass: string | undefined;
-  readonly order: "ASC" | "DESC" | undefined;
-  readonly nulls: "FIRST" | "LAST" | undefined;
+  readonly opclass: Option.Option<string>;
+  readonly order: Option.Option<"ASC" | "DESC">;
+  readonly nulls: Option.Option<"FIRST" | "LAST">;
   /** The key's collation, and the declared collation it needs, if any. */
-  readonly collation: { readonly sql: string; readonly ref?: CollationRef } | undefined;
+  readonly collation: Option.Option<{ readonly sql: string; readonly ref?: CollationRef }>;
   /** An operator class, such as `gin_trgm_ops`, `jsonb_path_ops` or `vector_cosine_ops`. */
   readonly op: (opclass: string) => Key<N>;
   readonly asc: () => Key<N>;
@@ -65,24 +66,30 @@ type KeyState<N extends string> = Pick<
 const makeKey = <N extends string>(s: KeyState<N>): Key<N> => ({
   [KeyTypeId]: KeyTypeId,
   ...s,
-  op: (opclass) => makeKey({ ...s, opclass }),
-  asc: () => makeKey({ ...s, order: "ASC" }),
-  desc: () => makeKey({ ...s, order: "DESC" }),
-  nullsFirst: () => makeKey({ ...s, nulls: "FIRST" }),
-  nullsLast: () => makeKey({ ...s, nulls: "LAST" }),
+  op: (opclass) => makeKey({ ...s, opclass: Option.some(opclass) }),
+  asc: () => makeKey({ ...s, order: Option.some("ASC") }),
+  desc: () => makeKey({ ...s, order: Option.some("DESC") }),
+  nullsFirst: () => makeKey({ ...s, nulls: Option.some("FIRST") }),
+  nullsLast: () => makeKey({ ...s, nulls: Option.some("LAST") }),
   collate: (collation) =>
     makeKey({
       ...s,
-      collation: {
+      collation: Option.some({
         sql: collationSql(collation),
         ...definedKeys({ ref: P.isString(collation) ? undefined : collation }),
-      },
+      }),
     }),
 });
 
 /** Start an index key from a column or expression, to add `.op(...)`, `.desc()`, `.nullsLast()`... */
 export const key = <N extends string>(expr: Expr<unknown, N>): Key<N> =>
-  makeKey({ expr, opclass: undefined, order: undefined, nulls: undefined, collation: undefined });
+  makeKey({
+    expr,
+    opclass: Option.none(),
+    order: Option.none(),
+    nulls: Option.none(),
+    collation: Option.none(),
+  });
 
 const isKey = <A>(u: A): u is A & Key<string> => P.isObjectOrArray(u) && KeyTypeId in u;
 
@@ -185,19 +192,19 @@ export const make = <
           // A bare column is written as is; any other expression goes in parentheses.
           const sql = c.node(k.expr.node, false);
           let out = k.expr.node._tag === "Column" ? sql : `(${sql})`;
-          if (k.opclass !== undefined) {
+          if (Option.isSome(k.opclass)) {
             postgresOnly("an operator class");
-            out += ` ${k.opclass}`;
+            out += ` ${k.opclass.value}`;
           }
-          if (k.collation !== undefined) out += ` COLLATE ${k.collation.sql}`;
-          if (k.order !== undefined) out += ` ${k.order}`;
-          if (k.nulls !== undefined) {
+          if (Option.isSome(k.collation)) out += ` COLLATE ${k.collation.value.sql}`;
+          if (Option.isSome(k.order)) out += ` ${k.order.value}`;
+          if (Option.isSome(k.nulls)) {
             if (ctx.dialect.name !== "postgres") {
               throw new DeclarationError({
-                message: `Index ${name}: NULLS ${k.nulls} is Postgres only in an index`,
+                message: `Index ${name}: NULLS ${k.nulls.value} is Postgres only in an index`,
               });
             }
-            out += ` NULLS ${k.nulls}`;
+            out += ` NULLS ${k.nulls.value}`;
           }
           return out;
         };
@@ -206,7 +213,11 @@ export const make = <
             ctx.relationKey(Table.qualifiedName(table)),
             ...(options?.requires ?? []).map(ctx.keyOf),
             ...on.flatMap((k) =>
-              isKey(k) && k.collation?.ref ? [ctx.keyOf(k.collation.ref)] : [],
+              isKey(k)
+                ? Option.toArray(
+                    Option.flatMapNullishOr(k.collation, (collation) => collation.ref),
+                  ).map(ctx.keyOf)
+                : [],
             ),
           ],
           definition: {

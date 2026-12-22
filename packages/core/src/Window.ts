@@ -46,7 +46,7 @@ const ranking = (node: Node, schema: AnyCodec = Int): WindowFunction<number> =>
 const valueWindow = <W>(
   e: AnyExpr,
   call: (arg: Node, select: boolean) => Node,
-  schema: AnyCodec | ((spec: { readonly frame?: unknown } | undefined) => AnyCodec),
+  schema: AnyCodec | ((spec?: { readonly frame?: unknown }) => AnyCodec),
 ): W =>
   windowFunction(call(e.node, false), schema, true, e.selectNode && call(e.selectNode, true)) as W;
 
@@ -74,12 +74,12 @@ export const ntile = (n: number): WindowFunction<number> => {
 
 const shift =
   (name: "lag" | "lead") =>
-  <T, L extends string, const D extends T | Expr<T, string> | undefined = undefined>(
+  <T, L extends string, const D extends T | Expr<T, string> = never>(
     e: Expr<T, L>,
     offset = 1,
     defaultValue?: D,
   ): ValueWindowFunction<
-    undefined extends D ? Nullable<T> : T,
+    [D] extends [never] ? Nullable<T> : T,
     L | (D extends Expr<any, infer DL> ? DL : never)
   > => {
     if (!Number.isSafeInteger(offset) || offset < 0)
@@ -125,7 +125,7 @@ export const lastValue = <T, L extends string>(e: Expr<T, L>): FrameValueWindowF
 /** `e`'s codec, nullable with an explicit frame, which may hold no rows. */
 const frameValue =
   (e: AnyExpr) =>
-  (spec: { readonly frame?: unknown } | undefined): AnyCodec =>
+  (spec?: { readonly frame?: unknown }): AnyCodec =>
     spec?.frame === undefined ? e.schema : nullable(e.schema);
 
 /** `nth_value(e, n)`: `e` on the frame's `n`th row (from 1), or NULL. */

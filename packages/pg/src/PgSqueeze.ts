@@ -19,6 +19,7 @@
  * cluster first. Only PlanetScale's default role may start a squeeze.
  */
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as Effect from "effect/Effect";
@@ -186,7 +187,7 @@ export const kinds = {
   squeezeTable: Migration.kind<ScheduledDefinition>({
     create: (o) => [insert(o.definition)],
     drop: (o) => [remove(o.definition)],
-    replace: (before, after) => [remove(before.definition), insert(after.definition)],
+    replace: (before, after) => Option.some([remove(before.definition), insert(after.definition)]),
   }),
 } satisfies Record<string, Migration.KindRenderer>;
 

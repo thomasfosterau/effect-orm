@@ -147,11 +147,13 @@ export const kinds = {
     replace: (before, after) => {
       const b = before.definition;
       const a = after.definition;
-      if (a.database !== b.database || a.username !== b.username) return undefined;
+      if (a.database !== b.database || a.username !== b.username) return Option.none();
       const out = scheduleSql(after.name, a);
-      return b.active === false && a.active !== false
-        ? [...out, `SELECT cron.alter_job(${jobId(after.name)}, active => true)`]
-        : out;
+      return Option.some(
+        b.active === false && a.active !== false
+          ? [...out, `SELECT cron.alter_job(${jobId(after.name)}, active => true)`]
+          : out,
+      );
     },
   }),
 } satisfies Record<string, Migration.KindRenderer>;

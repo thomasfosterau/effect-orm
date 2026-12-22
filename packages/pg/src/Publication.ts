@@ -141,9 +141,9 @@ export const kinds = {
       const a = after.definition;
       // FOR ALL TABLES can't be changed in place, nor every table removed.
       if (a.tables === "ALL TABLES" || b.tables === "ALL TABLES") {
-        if (a.tables !== b.tables) return undefined;
+        if (a.tables !== b.tables) return Option.none();
       } else if (Arr.isReadonlyArrayEmpty(a.tables) && Arr.isReadonlyArrayNonEmpty(b.tables))
-        return undefined;
+        return Option.none();
       const out: Array<string> = [];
       if (!Equal.equals(a.tables, b.tables)) {
         out.push(
@@ -155,7 +155,7 @@ export const kinds = {
           `ALTER PUBLICATION ${q(after.name)} SET${withClause(a, true).replace(" WITH", "")}`,
         );
       }
-      return out;
+      return Option.some(out);
     },
   }),
 } satisfies Record<string, Migration.KindRenderer>;

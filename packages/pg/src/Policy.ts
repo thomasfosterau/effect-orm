@@ -186,14 +186,16 @@ export const kinds = {
         (b.using !== undefined && a.using === undefined) ||
         (b.withCheck !== undefined && a.withCheck === undefined)
       ) {
-        return undefined;
+        return Option.none();
       }
       const parts = [
         ...(a.to.join() !== b.to.join() ? [`TO ${a.to.join(", ")}`] : []),
         ...(a.using !== b.using ? [`USING (${a.using})`] : []),
         ...(a.withCheck !== b.withCheck ? [`WITH CHECK (${a.withCheck})`] : []),
       ];
-      return Arr.isReadonlyArrayEmpty(parts) ? [] : [`ALTER POLICY ${on(a)} ${parts.join(" ")}`];
+      return Option.some(
+        Arr.isReadonlyArrayEmpty(parts) ? [] : [`ALTER POLICY ${on(a)} ${parts.join(" ")}`],
+      );
     },
   }),
 } satisfies Record<string, Migration.KindRenderer>;

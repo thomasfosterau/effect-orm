@@ -168,14 +168,18 @@ export const buildPlan = (
   const top = level(selection, []);
   const schema: AnyCodec = Schema.Struct(top.schema);
   const prepare = (rows: ReadonlyArray<MutableRow>) => rows.map(top.build);
-  let decode: Plan["decode"] | undefined;
+  let decode = Option.none<Plan["decode"]>();
   return {
     fields,
     fieldSchemas: top.schema,
     schema,
     prepare,
     get decode() {
-      return (decode ??= decodeRows(prepare, schema));
+      return Option.getOrElse(decode, () => {
+        const made = decodeRows(prepare, schema);
+        decode = Option.some(made);
+        return made;
+      });
     },
   };
 };

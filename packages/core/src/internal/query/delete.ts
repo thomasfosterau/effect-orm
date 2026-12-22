@@ -44,11 +44,7 @@ import { mutationTarget, writeOf } from "./state.ts";
 import type { NewSource } from "./update.ts";
 
 /** The statement's SQL, rendered with `c` (a statement's own, or an outer one's for a CTE). */
-export const renderDelete = (
-  c: Compiler,
-  s: MutationState,
-  returning: Plan | undefined,
-): string => {
+export const renderDelete = (c: Compiler, s: MutationState, returning?: Plan): string => {
   if (s.from?.length) postgresOnly(c, "DELETE ... USING statements");
   const qualify = (s.from?.length ?? 0) > 0;
   let sql = `DELETE FROM ${quoteTable(c, s.table)}`;
@@ -59,7 +55,7 @@ export const renderDelete = (
 };
 
 export const compileDelete =
-  (s: MutationState, returning: Plan | undefined) =>
+  (s: MutationState, returning?: Plan) =>
   (dialect: Dialect): Compiled => {
     const c = new Compiler(dialect);
     return c.done(renderDelete(c, s, returning));
@@ -97,7 +93,7 @@ export class DeleteQuery<
   [EmbedId](): Embedded {
     return {
       kind: "delete",
-      sql: (dialect) => inlineSql(compileDelete(this.state, undefined)(dialect), dialect),
+      sql: (dialect) => inlineSql(compileDelete(this.state)(dialect), dialect),
       fields: [],
       sources: mutationSources(this.state),
     };
@@ -107,7 +103,7 @@ export class DeleteQuery<
     return executeRaw(
       this.state.conn,
       mutationTarget("DELETE", this.state.table),
-      compileDelete(this.state, undefined),
+      compileDelete(this.state),
       writeOf(this.state.table),
     ).pipe(
       classify(this.state.conn.dialect, [this.state.table]),
@@ -115,7 +111,7 @@ export class DeleteQuery<
     );
   }
   toSQL(dialect: Dialect = this.state.conn.dialect): SqlPreview {
-    return preview(compileDelete(this.state, undefined)(dialect));
+    return preview(compileDelete(this.state)(dialect));
   }
   /**
    * The statement as an `effect/sql` fragment, to embed in an `SqlClient`'s
@@ -124,13 +120,13 @@ export class DeleteQuery<
    * because parameters are encoded with their columns' schemas.
    */
   toFragment(): Effect.Effect<Statement.Fragment, EncodeError> {
-    return toFragment(compileDelete(this.state, undefined)(this.state.conn.dialect));
+    return toFragment(compileDelete(this.state)(this.state.conn.dialect));
   }
   /** @internal One statement of `db.batch`. */
   [BatchStepId](): Effect.Effect<BatchStep<void>> {
     return Effect.succeed({
       conn: this.state.conn,
-      compiled: compileDelete(this.state, undefined)(this.state.conn.dialect),
+      compiled: compileDelete(this.state)(this.state.conn.dialect),
       decode: () => Effect.void,
       keys: mutationKeys(this.state),
       table: this.state.table,

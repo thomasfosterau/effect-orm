@@ -199,7 +199,7 @@ export class ReturningQuery<
       decode: plan.decode as BatchStep<ReadonlyArray<Row>>["decode"],
       table: this.table,
       ...definedKeys({
-        keys: this.keys as BatchStep<unknown>["keys"] | undefined,
+        keys: this.keys as BatchStep<unknown>["keys"],
         writes: this.access._tag === "write" ? this.access.table : undefined,
       }),
     }));
@@ -224,7 +224,7 @@ export const returningPlan =
  * row-level listeners (`["users:1"]`) hear about it too.
  */
 export const returningKeys =
-  (table: Table.AnyTable, keys: Keys, selection: Record<string, AnyExpr> | undefined) =>
+  (table: Table.AnyTable, keys: Keys, selection?: Record<string, AnyExpr>) =>
   (rows: ReadonlyArray<unknown>): Keys => {
     const pk = Table.primaryKey(table);
     if (!Array.isArray(keys) || selection !== undefined || Option.isNone(pk)) return keys;

@@ -97,8 +97,10 @@ export const kinds = {
     replace: (before, after) => {
       const { enabled: eb, ...b } = before.definition;
       const { enabled: ea, ...a } = after.definition;
-      if (!Equal.equals(a, b)) return undefined;
-      return eb === ea ? [] : [`ALTER EVENT TRIGGER ${q(after.name)} ${ea ? "ENABLE" : "DISABLE"}`];
+      if (!Equal.equals(a, b)) return Option.none();
+      return Option.some(
+        eb === ea ? [] : [`ALTER EVENT TRIGGER ${q(after.name)} ${ea ? "ENABLE" : "DISABLE"}`],
+      );
     },
   }),
 } satisfies Record<string, Migration.KindRenderer>;

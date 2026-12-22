@@ -2,6 +2,7 @@
  * A SELECT's state and rendering, shared by `SelectQuery`, set operations,
  * streaming and `INSERT ... SELECT`.
  */
+import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import { DeclarationError } from "../../DeclarationError.ts";
 import * as R from "effect/Record";
@@ -41,13 +42,13 @@ export interface InsertSourceState {
 
 export interface SelectState {
   readonly conn: Connection;
-  readonly selection: Selection | undefined;
+  readonly selection: Option.Option<Selection>;
   readonly from: Table.AnyTable;
   readonly joins: ReadonlyArray<{
     readonly kind: "INNER" | "LEFT" | "RIGHT" | "FULL" | "CROSS";
     readonly lateral: boolean;
     readonly table: Table.AnyTable;
-    readonly on: Node | undefined;
+    readonly on: Option.Option<Node>;
     /** `USING (...)`: the columns' keys, instead of `on`. */
     readonly using?: ReadonlyArray<string>;
     /** `NATURAL`: every column name both sides have. */
@@ -63,13 +64,13 @@ export interface SelectState {
     readonly direction: "ASC" | "DESC";
     readonly nulls?: "first" | "last";
   }>;
-  readonly limit: number | undefined;
-  readonly offset: number | undefined;
+  readonly limit: Option.Option<number>;
+  readonly offset: Option.Option<number>;
   /** `true` for DISTINCT, expressions for DISTINCT ON (Postgres). */
   readonly distinct: boolean | ReadonlyArray<Node>;
   /** Set by `.primary()`: read from the primary even with replicas. */
   readonly primary: boolean;
-  readonly lock: Lock | undefined;
+  readonly lock: Option.Option<Lock>;
   /** Common table expressions: `WITH name AS (query), ...` (see `db.with`). */
   readonly ctes: ReadonlyArray<Table.AnyTable>;
 }
@@ -108,7 +109,7 @@ export const mutationTarget = (operation: Operation, table: Table.AnyTable): Tar
 });
 
 export const effectiveSelection = (s: SelectState): Selection => {
-  if (s.selection) return s.selection;
+  if (Option.isSome(s.selection)) return s.selection.value;
   if (Arr.isReadonlyArrayEmpty(s.joins)) return Table.meta(s.from).columns;
   const out: Selection = { [Table.meta(s.from).name]: s.from };
   for (const j of s.joins) out[Table.meta(j.table).name] = j.table;
@@ -182,7 +183,7 @@ export const cteWrites = (s: SelectState): ReadonlyArray<string> =>
 
 /** How a select runs: on the primary when asked, when it locks, or when a CTE of it writes. */
 export const selectAccess = (s: SelectState) =>
-  read(keysOf(s), s.primary || s.lock !== undefined || Arr.isReadonlyArrayNonEmpty(cteWrites(s)));
+  read(keysOf(s), s.primary || Option.isSome(s.lock) || Arr.isReadonlyArrayNonEmpty(cteWrites(s)));
 
 export const renderSelect = (c: Compiler, s: SelectState, plan: Plan): string => {
   let sql = `${renderWith(c, s)}SELECT ${renderDistinct(c, s.distinct)}${renderFields(c, plan, true)} FROM ${renderTable(c, s.from)}`;
@@ -192,9 +193,7 @@ export const renderSelect = (c: Compiler, s: SelectState, plan: Plan): string =>
       ? ` USING (${usingNames(s, i)
           .map((n) => c.quote(n))
           .join(", ")})`
-      : j.on
-        ? ` ON ${c.node(j.on)}`
-        : "";
+      : Option.match(j.on, { onNone: () => "", onSome: (on) => ` ON ${c.node(on)}` });
     sql += ` ${j.natural ? "NATURAL " : ""}${j.kind} JOIN ${j.lateral ? "LATERAL " : ""}${renderTable(c, j.table)}${condition}`;
   });
   if (s.where.length) sql += ` WHERE ${andAll(c, s.where)}`;
@@ -202,13 +201,26 @@ export const renderSelect = (c: Compiler, s: SelectState, plan: Plan): string =>
   if (s.having.length) sql += ` HAVING ${andAll(c, s.having)}`;
   if (s.orderBy.length)
     sql += ` ORDER BY ${s.orderBy.map((o) => `${c.node(o.node)}${orderSuffix(o)}`).join(", ")}`;
-  if (s.limit !== undefined || s.offset !== undefined) {
-    sql += ` LIMIT ${s.limit === undefined ? c.dialect.noLimit : c.node(param(s.limit, Schema.Finite))}`;
-    if (s.offset !== undefined) sql += ` OFFSET ${c.node(param(s.offset, Schema.Finite))}`;
-  }
-  if (s.lock) sql += renderLock(c, s.lock);
+  sql += renderLimit(c, s.limit, s.offset);
+  if (Option.isSome(s.lock)) sql += renderLock(c, s.lock.value);
   return sql;
 };
+
+/** `LIMIT ... OFFSET ...`, or nothing when neither is set. */
+export const renderLimit = (
+  c: Compiler,
+  limit: Option.Option<number>,
+  offset: Option.Option<number>,
+): string =>
+  Option.isNone(limit) && Option.isNone(offset)
+    ? ""
+    : ` LIMIT ${Option.match(limit, { onNone: () => c.dialect.noLimit, onSome: (n) => c.node(param(n, Schema.Finite)) })}${Option.match(offset, { onNone: () => "", onSome: (n) => ` OFFSET ${c.node(param(n, Schema.Finite))}` })}`;
+
+/** Whether a LIMIT or OFFSET is set. */
+export const isLimited = (s: {
+  readonly limit: Option.Option<number>;
+  readonly offset: Option.Option<number>;
+}): boolean => Option.isSome(s.limit) || Option.isSome(s.offset);
 
 export const compileSelect =
   (s: SelectState, plan: Plan, inline = false) =>
@@ -266,7 +278,7 @@ export const readsOf = (
     ...s.having,
     ...s.groupBy,
     ...s.orderBy.map((o) => o.node),
-    ...s.joins.flatMap((j) => (j.on ? [j.on] : [])),
+    ...s.joins.flatMap((j) => Option.toArray(j.on)),
     ...(Array.isArray(s.distinct) ? s.distinct : []),
   ];
   const exprs = (sel: Selection): ReadonlyArray<AnyExpr> =>
@@ -302,8 +314,8 @@ export const outerJoined = (s: SelectState): Set<string> => {
 
 /** A flat selection, its columns named by their keys (for views and subqueries in FROM). */
 export const planFlat = (s: SelectState, what: string): Plan => {
-  const selection = s.selection;
-  if (!selection || !isFlatSelection(selection)) {
+  const selection = Option.getOrUndefined(Option.filter(s.selection, isFlatSelection));
+  if (selection === undefined) {
     throw new DeclarationError({
       message: `${what} needs a flat selection: select({ a: t.a, ... })`,
     });

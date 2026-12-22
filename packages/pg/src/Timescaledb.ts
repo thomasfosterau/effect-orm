@@ -171,11 +171,13 @@ export const kinds = {
           `Hypertable ${after.name}: only its chunk interval can change in place (its dimensions are fixed once it holds chunks)`,
         );
       }
-      return a.chunkInterval === b.chunkInterval
-        ? []
-        : [
-            `SELECT set_chunk_time_interval(${relation(a)}, INTERVAL ${lit(a.chunkInterval ?? "7 days")})`,
-          ];
+      return Option.some(
+        a.chunkInterval === b.chunkInterval
+          ? []
+          : [
+              `SELECT set_chunk_time_interval(${relation(a)}, INTERVAL ${lit(a.chunkInterval ?? "7 days")})`,
+            ],
+      );
     },
   }),
 } satisfies Record<string, Migration.KindRenderer>;

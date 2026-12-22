@@ -103,7 +103,7 @@ export type UpsertTarget<T extends Table.AnyTable> =
         : ConstraintTarget
       : never);
 
-export const sqliteOr = (c: Compiler, or: SqliteConflictAction | undefined, what: string) => {
+export const sqliteOr = (c: Compiler, what: string, or?: SqliteConflictAction) => {
   if (or === undefined) return "";
   if (c.dialect.name !== "sqlite")
     throw new DeclarationError({ message: `${what} is not supported on ${c.dialect.name}` });
@@ -115,7 +115,7 @@ export interface ConflictTarget {
   /** `ON CONFLICT ON CONSTRAINT name` (Postgres), instead of `target`. */
   readonly constraint?: string;
   /** The predicate of a partial unique index the target matches. */
-  readonly targetWhere: Node | undefined;
+  readonly targetWhere: Option.Option<Node>;
 }
 
 export type OnConflict =
@@ -123,7 +123,7 @@ export type OnConflict =
   | ({
       readonly _tag: "Update";
       readonly set: MutableRow;
-      readonly setWhere: Node | undefined;
+      readonly setWhere: Option.Option<Node>;
     } & ConflictTarget);
 
 export interface InsertState {
@@ -132,13 +132,13 @@ export interface InsertState {
   readonly rows: ReadonlyArray<MutableRow>;
   /** `INSERT ... SELECT`: the query whose rows are inserted, instead of `rows`. */
   readonly select?: SelectState;
-  readonly onConflict: OnConflict | undefined;
+  readonly onConflict?: OnConflict;
   /** `INSERT OR ...` (SQLite). */
   readonly or?: SqliteConflictAction;
 }
 
 export const insertInto = (c: Compiler, s: InsertState) =>
-  `INSERT${sqliteOr(c, s.or, "INSERT OR ...")} INTO ${quoteTable(c, s.table)}`;
+  `INSERT${sqliteOr(c, "INSERT OR ...", s.or)} INTO ${quoteTable(c, s.table)}`;
 
 export const hasAppDefault = (col: Table.AnyColumn): boolean =>
   col.config.defaultFn !== undefined || col.config.defaultEffect !== undefined;
@@ -196,8 +196,9 @@ export const resolveInsert = (s: InsertState): Effect.Effect<InsertState> =>
  * into a `jsonb` column as is, not as text).
  */
 export const insertSelection = (s: SelectState): Record<string, AnyExpr> => {
-  const selection: Selection =
-    s.selection ?? (Arr.isReadonlyArrayEmpty(s.joins) ? Table.meta(s.from).columns : {});
+  const selection: Selection = Option.getOrElse(s.selection, () =>
+    Arr.isReadonlyArrayEmpty(s.joins) ? Table.meta(s.from).columns : {},
+  );
   if (Arr.isReadonlyArrayEmpty(R.keys(selection)) || !isFlatSelection(selection))
     throw new DeclarationError({
       message: "insert(...).select(query) needs a flat selection: select({ a: t.a, ... })",
@@ -229,7 +230,7 @@ export const renderInsertSelect = (c: Compiler, s: InsertState, select: SelectSt
     s.onConflict && c.dialect.name === "sqlite" && Arr.isReadonlyArrayEmpty(select.where)
       ? [raw("true")]
       : select.where;
-  const state: SelectState = { ...select, selection, where };
+  const state: SelectState = { ...select, selection: Option.some(selection), where };
   const plan = planSelection(selection, outerJoined(state));
   // The query's WITH goes before INSERT: Postgres allows a data-modifying
   // CTE only at the top level.
@@ -261,7 +262,7 @@ export const renderSet = (
 };
 
 /** The statement's SQL, rendered with `c` (a statement's own, or an outer one's for a CTE). */
-export const renderInsert = (c: Compiler, s: InsertState, returning: Plan | undefined): string => {
+export const renderInsert = (c: Compiler, s: InsertState, returning?: Plan): string => {
   let sql = s.select ? renderInsertSelect(c, s, s.select) : insertValues(c, s);
   if (s.onConflict) {
     const oc = s.onConflict;
@@ -270,17 +271,17 @@ export const renderInsert = (c: Compiler, s: InsertState, returning: Plan | unde
       postgresOnly(c, "ON CONFLICT ON CONSTRAINT targets");
       target = ` ON CONSTRAINT ${c.quote(oc.constraint)}`;
     }
-    if (oc.targetWhere) target += ` WHERE ${c.node(oc.targetWhere, false)}`;
+    if (Option.isSome(oc.targetWhere)) target += ` WHERE ${c.node(oc.targetWhere.value, false)}`;
     sql += P.isTagged(oc, "Nothing")
       ? ` ON CONFLICT${target} DO NOTHING`
-      : ` ON CONFLICT${target} DO UPDATE SET ${renderSet(c, s.table, oc.set, true)}${oc.setWhere ? ` WHERE ${c.node(oc.setWhere)}` : ""}`;
+      : ` ON CONFLICT${target} DO UPDATE SET ${renderSet(c, s.table, oc.set, true)}${Option.match(oc.setWhere, { onNone: () => "", onSome: (w) => ` WHERE ${c.node(w)}` })}`;
   }
   if (returning) sql += ` RETURNING ${renderFields(c, returning, false)}`;
   return sql;
 };
 
 export const compileInsert =
-  (s: InsertState, returning: Plan | undefined) =>
+  (s: InsertState, returning?: Plan) =>
   (dialect: Dialect): Compiled => {
     const c = new Compiler(dialect);
     return c.done(renderInsert(c, s, returning));
@@ -326,7 +327,7 @@ export const insertSources = (s: InsertState) =>
       : []),
     ...s.rows.flatMap(valueNodes),
     ...(s.onConflict?._tag === "Update" ? valueNodes(s.onConflict.set) : []),
-    ...(s.onConflict?._tag === "Update" && s.onConflict.setWhere ? [s.onConflict.setWhere] : []),
+    ...(s.onConflict?._tag === "Update" ? Option.toArray(s.onConflict.setWhere) : []),
   ]);
 
 export const insertKeys = (s: InsertState): Keys => {
@@ -374,7 +375,7 @@ export class InsertQuery<
       onConflict: {
         _tag: "Nothing",
         ...conflictTarget(options?.target),
-        targetWhere: options?.where?.node,
+        targetWhere: Option.fromUndefinedOr(options?.where?.node),
       },
     });
   }
@@ -400,9 +401,9 @@ export class InsertQuery<
       onConflict: {
         _tag: "Update",
         ...conflictTarget(options.target),
-        targetWhere: options.targetWhere?.node,
+        targetWhere: Option.fromUndefinedOr(options.targetWhere?.node),
         set: options.set,
-        setWhere: options.setWhere?.node,
+        setWhere: Option.fromUndefinedOr(options.setWhere?.node),
       },
     });
   }
@@ -429,7 +430,7 @@ export class InsertQuery<
   [EmbedId](): Embedded {
     return {
       kind: "insert",
-      sql: (dialect) => inlineSql(compileInsert(this.state, undefined)(dialect), dialect),
+      sql: (dialect) => inlineSql(compileInsert(this.state)(dialect), dialect),
       fields: [],
       sources: insertSources(this.state),
     };
@@ -440,7 +441,7 @@ export class InsertQuery<
       executeRaw(
         s.conn,
         mutationTarget("INSERT", s.table),
-        compileInsert(s, undefined),
+        compileInsert(s),
         writeOf(s.table),
       ).pipe(
         classify(s.conn.dialect, [s.table]),
@@ -451,7 +452,7 @@ export class InsertQuery<
 
   /** The SQL, as a preview: `defaultFn`s run, `defaultEffect`s are left out. */
   toSQL(dialect: Dialect = this.state.conn.dialect): SqlPreview {
-    return preview(compileInsert(this.state, undefined)(dialect));
+    return preview(compileInsert(this.state)(dialect));
   }
   /**
    * The statement as an `effect/sql` fragment, to embed in an `SqlClient`'s
@@ -461,14 +462,14 @@ export class InsertQuery<
    */
   toFragment(): Effect.Effect<Statement.Fragment, EncodeError> {
     return Effect.flatMap(resolveInsert(this.state), (s) =>
-      toFragment(compileInsert(s, undefined)(s.conn.dialect)),
+      toFragment(compileInsert(s)(s.conn.dialect)),
     );
   }
   /** @internal One statement of `db.batch`. */
   [BatchStepId](): Effect.Effect<BatchStep<void>> {
     return Effect.map(resolveInsert(this.state), (s) => ({
       conn: s.conn,
-      compiled: compileInsert(s, undefined)(s.conn.dialect),
+      compiled: compileInsert(s)(s.conn.dialect),
       decode: () => Effect.void,
       keys: insertKeys(s),
       table: s.table,
@@ -478,7 +479,7 @@ export class InsertQuery<
 }
 
 export const conflictTarget = (
-  target: Table.AnyColumn | ReadonlyArray<Table.AnyColumn> | ConstraintTarget | undefined,
+  target?: Table.AnyColumn | ReadonlyArray<Table.AnyColumn> | ConstraintTarget,
 ): Pick<ConflictTarget, "target" | "constraint"> =>
   target === undefined
     ? { target: [] }
@@ -499,7 +500,6 @@ export class InsertBuilder<T extends Table.AnyTable> {
       conn: this.conn,
       table: this.table,
       rows: list,
-      onConflict: undefined,
     });
   }
   /**
@@ -517,7 +517,6 @@ export class InsertBuilder<T extends Table.AnyTable> {
       table: this.table,
       rows: [],
       select: query[InsertSourceId]().state,
-      onConflict: undefined,
     });
   }
 }

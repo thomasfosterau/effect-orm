@@ -247,7 +247,8 @@ export const dialectTypeTests = () => {
     expectTypeOf<Table.Dialects<typeof ids>>().toEqualTypeOf<"postgres">();
     // GENERATED ALWAYS is never written; BY DEFAULT and the sequence default are optional.
     expectTypeOf<keyof Table.Insert<typeof ids>>().toEqualTypeOf<"byDefault" | "next" | "name">();
-    expectTypeOf<Table.Insert<typeof ids>["byDefault"]>().toEqualTypeOf<number | undefined>();
+    expectTypeOf<{ name: string }>().toExtend<Table.Insert<typeof ids>>();
+    expectTypeOf<NonNullable<Table.Insert<typeof ids>["byDefault"]>>().toEqualTypeOf<number>();
     const q = lite.select({ n: Pg.Postgres.nextval(seq) }).from(liteDocs);
     expectTypeOf<Run<typeof q>>().toEqualTypeOf<TableNotInQuery<PostgresOnly>>();
     // An identity marks a SQLite column Postgres too.

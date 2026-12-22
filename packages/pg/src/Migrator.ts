@@ -375,10 +375,11 @@ const alterColumnDefinition = (
 };
 
 /** The primary key as Postgres names it: declared, or `<table>_pkey`. */
-const primaryKey = (table: Snapshot.TableSnapshot) => {
-  const pk = Snapshot.primaryKeyOf(table);
-  return pk && { name: pk.name ?? `${table.name}_pkey`, columns: pk.columns };
-};
+const primaryKey = (table: Snapshot.TableSnapshot) =>
+  Option.map(Snapshot.primaryKeyOf(table), (pk) => ({
+    name: Option.getOrElse(pk.name, () => `${table.name}_pkey`),
+    columns: pk.columns,
+  }));
 
 const rlsOf = (table: Snapshot.TableSnapshot): Option.Option<RowLevelSecurity> =>
   Option.fromUndefinedOr(tableOptions(table).rowLevelSecurity);
@@ -443,7 +444,9 @@ const alterTable: Migration.TableRenderer["alter"] = (
   const validates = (c: Snapshot.ConstraintSnapshot) => validated.has(c.name);
   const statements = [
     ...partition.detach,
-    ...(pkChanged && pkBefore ? [`${t} DROP CONSTRAINT IF EXISTS ${q(pkBefore.name)}`] : []),
+    ...(pkChanged && Option.isSome(pkBefore)
+      ? [`${t} DROP CONSTRAINT IF EXISTS ${q(pkBefore.value.name)}`]
+      : []),
     ...others.flatMap((c) =>
       P.isTagged(c, "DropConstraint") && !validates(c.constraint)
         ? [`${t} DROP CONSTRAINT IF EXISTS ${q(c.constraint.name)}`]
@@ -467,8 +470,10 @@ const alterTable: Migration.TableRenderer["alter"] = (
         },
       });
     }),
-    ...(pkChanged && pkAfter
-      ? [`${t} ADD CONSTRAINT ${q(pkAfter.name)} PRIMARY KEY (${columnList(pkAfter.columns)})`]
+    ...(pkChanged && Option.isSome(pkAfter)
+      ? [
+          `${t} ADD CONSTRAINT ${q(pkAfter.value.name)} PRIMARY KEY (${columnList(pkAfter.value.columns)})`,
+        ]
       : []),
     ...others.flatMap((c) =>
       !P.isTagged(c, "AddConstraint")
@@ -511,13 +516,15 @@ const enumKind = Migration.kind<EnumDefinition>({
         `Enum ${after.name}: values can only be added (removing or reordering ${jsonText(old)} → ${jsonText(next)} needs a hand-written migration)`,
       );
     }
-    return next.flatMap((v, i) => {
-      if (old.includes(v)) return [];
-      const anchor = next.slice(i + 1).find((n) => old.includes(n));
-      return [
-        `ALTER TYPE ${qn(after)} ADD VALUE ${lit(v)}${anchor ? ` BEFORE ${lit(anchor)}` : ""}`,
-      ];
-    });
+    return Option.some(
+      next.flatMap((v, i) => {
+        if (old.includes(v)) return [];
+        const anchor = next.slice(i + 1).find((n) => old.includes(n));
+        return [
+          `ALTER TYPE ${qn(after)} ADD VALUE ${lit(v)}${anchor ? ` BEFORE ${lit(anchor)}` : ""}`,
+        ];
+      }),
+    );
   },
 });
 
@@ -546,7 +553,7 @@ const domainKind = Migration.kind<DomainDefinition>({
     if (a.notNull !== b.notNull) out.push(`${t} ${a.notNull ? "SET" : "DROP"} NOT NULL`);
     if (a.defaultSql !== b.defaultSql)
       out.push(a.defaultSql ? `${t} SET DEFAULT ${a.defaultSql}` : `${t} DROP DEFAULT`);
-    return out;
+    return Option.some(out);
   },
 });
 
@@ -613,7 +620,7 @@ const procedureKind = Migration.kind<ProcedureDefinition>({
   replace: (before, after) => {
     const b = before.definition;
     const a = after.definition;
-    return a.args === b.args ? [createProcedure(after, a)] : undefined;
+    return a.args === b.args ? Option.some([createProcedure(after, a)]) : Option.none();
   },
 });
 
@@ -627,7 +634,9 @@ const functionKind = Migration.kind<FunctionDefinition>({
     const b = before.definition;
     const a = after.definition;
     // CREATE OR REPLACE keeps dependents, but only for the same signature.
-    return a.args === b.args && a.returns === b.returns ? [createFunction(after, a)] : undefined;
+    return a.args === b.args && a.returns === b.returns
+      ? Option.some([createFunction(after, a)])
+      : Option.none();
   },
 });
 
@@ -674,7 +683,7 @@ const extensionKind = Migration.kind<ExtensionDefinition>({
       }
       out.push(`${t} SET SCHEMA ${q(a.schema)}`);
     }
-    return out;
+    return Option.some(out);
   },
 });
 
@@ -744,7 +753,7 @@ export const renderer: Migration.Renderer = {
       // In place, so the defaults that use it stay.
       replace: (before, after) => {
         const options = Sequence.optionsSql(after.definition, before.definition);
-        return options ? [`ALTER SEQUENCE ${qn(after)} ${options}`] : [];
+        return Option.some(options ? [`ALTER SEQUENCE ${qn(after)} ${options}`] : []);
       },
     }),
     enum: enumKind,
