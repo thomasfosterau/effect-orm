@@ -163,7 +163,7 @@ export const make = <T extends Table.AnyTable>(
 const q = Dialect.postgres.quote;
 
 const on = (d: PolicyDefinition) =>
-  `${q(d.policy)} ON ${Dialect.quoteQualified(Dialect.postgres, d.tableNamespace, d.table)}`;
+  `${q(d.policy)} ON ${Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(d.tableNamespace), d.table)}`;
 
 /** The migrator's renderer for `policy` objects. */
 export const kinds = {

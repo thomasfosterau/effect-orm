@@ -8,6 +8,7 @@
  * current declaration and render the changes for their dialect.
  */
 import * as Equal from "effect/Equal";
+import * as Option from "effect/Option";
 import type { UnknownFields } from "./internal/row.ts";
 import { DeclarationError } from "./DeclarationError.ts";
 import { definedKeys } from "./internal/defined.ts";
@@ -266,7 +267,7 @@ export const fromDatabase = (database: Database.AnyDatabase, dialect: Dialect): 
       const self = Table.qualifiedName(o);
       const deps = new Set<string>();
       const dependOn = (table: string, namespace: string | undefined) => {
-        const name = qualifiedName(namespace, table);
+        const name = qualifiedName(Option.fromUndefinedOr(namespace), table);
         if (name !== self) deps.add(relationKey(name));
       };
       for (const c of cols) {

@@ -119,7 +119,7 @@ export const lockTable = (
   if (Arr.isReadonlyArrayEmpty(tables)) return Effect.void;
   const names = tables.map((t) => {
     const m = Table.meta(t);
-    return Dialect.quoteQualified(Dialect.postgres, m.namespace, m.sqlName);
+    return Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(m.namespace), m.sqlName);
   });
   return Effect.asVoid(
     run(

@@ -296,35 +296,35 @@ export const json = <S extends AnyCodec>(
 ): ColumnBuilder<Dialect.With<Json.JsonCodec<"json", S>, "postgres">> =>
   Json.column("json", "json", schema, jsonCodec(schema)) as any;
 
+/** A type's quoted, schema-qualified name. */
+const quoteType = (type: { readonly namespace?: string }, name: string) =>
+  Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(type.namespace), name);
+
 /** A column of a Postgres enum type. */
 export const enumOf = <const Values extends ReadonlyArray<string>>(type: EnumType<Values>) =>
-  custom(
-    Dialect.quoteQualified(Dialect.postgres, type.namespace, type.name),
-    Schema.Literals(type.values),
-    {
-      dependsOn: [type],
-    },
-  );
+  custom(quoteType(type, type.name), Schema.Literals(type.values), {
+    dependsOn: [type],
+  });
 
 /**
  * A column of a composite type (`Composite.make`), decoded field by field.
  * Read as text: the row's text form is the same on every driver.
  */
 export const compositeOf = <F extends Composite.Fields>(type: Composite.Composite<F>) =>
-  custom(Dialect.quoteQualified(Dialect.postgres, type.namespace, type.name), type.codec, {
+  custom(quoteType(type, type.name), type.codec, {
     dependsOn: [type],
     readAs: "text",
   });
 
 /** A column of a Postgres domain, decoded with the domain's schema. */
 export const domainOf = <S extends AnyCodec>(type: DomainType<S>) =>
-  custom(Dialect.quoteQualified(Dialect.postgres, type.namespace, type.name), type.schema, {
+  custom(quoteType(type, type.name), type.schema, {
     dependsOn: [type],
   });
 
 const customRange = <S extends Range.Subtype>(type: RangeType<S>) => {
-  const name = Dialect.quoteQualified(Dialect.postgres, type.namespace, type.name);
-  const multi = Dialect.quoteQualified(Dialect.postgres, type.namespace, type.multirangeName);
+  const name = quoteType(type, type.name);
+  const multi = quoteType(type, type.multirangeName);
   return { name, multi, codecs: Range.customCodecs(name, type.subtype, multi) };
 };
 

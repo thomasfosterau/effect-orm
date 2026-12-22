@@ -74,7 +74,8 @@ export type Aggregate<A extends Args, T> = SchemaObject.SchemaObject & {
     args: C,
   ) => Expr.Windowable<Option.Option<T>, CallTables<C> | PostgresOnly>);
 
-const fnName = (f: PgFunction) => Dialect.quoteQualified(Dialect.postgres, f.namespace, f.name);
+const fnName = (f: PgFunction) =>
+  Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(f.namespace), f.name);
 
 const codecOf = (b: AnyBuilder): AnyCodec => (b.config.notNull ? b.schema : nullable(b.schema));
 
@@ -141,7 +142,7 @@ export const make = <const A extends Args, S extends AnyBuilder, R extends AnyBu
 };
 
 const qn = (o: Snapshot.ObjectSnapshot) =>
-  Dialect.quoteQualified(Dialect.postgres, o.namespace, o.name);
+  Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(o.namespace), o.name);
 
 /** The migrator's renderer for `aggregate` objects. */
 export const kinds = {

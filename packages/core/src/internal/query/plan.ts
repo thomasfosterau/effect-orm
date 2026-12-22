@@ -3,6 +3,7 @@
  * build) and the rendering helpers every statement shares.
  */
 import type * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import type { MutableRow } from "../row.ts";
 import { DeclarationError } from "../../DeclarationError.ts";
 import * as R from "effect/Record";
@@ -185,14 +186,14 @@ export const renderFields = (c: Compiler, plan: Plan, qualify: boolean) =>
 /** The table's real, namespace-qualified name, for INSERT / UPDATE / DELETE. */
 export const quoteTable = (c: Compiler, table: Table.AnyTable) => {
   const m = Table.meta(table);
-  return quoteQualified(c.dialect, m.namespace, m.sqlName);
+  return quoteQualified(c.dialect, Option.fromUndefinedOr(m.namespace), m.sqlName);
 };
 
 export const renderTable = (c: Compiler, table: Table.AnyTable) => {
   const m = Table.meta(table);
   if (c.ctes.has(table)) return c.quote(m.name);
   if (m.source) return c.node(m.source);
-  const real = quoteQualified(c.dialect, m.namespace, m.sqlName);
+  const real = quoteQualified(c.dialect, Option.fromUndefinedOr(m.namespace), m.sqlName);
   return m.sqlName === m.name ? real : `${real} AS ${c.quote(m.name)}`;
 };
 

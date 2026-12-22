@@ -809,7 +809,7 @@ interface AggTail {
   readonly filter: Node;
 }
 
-const aggTail = (options: AggOptions<string> | undefined): AggTail => {
+const aggTail = (options?: AggOptions<string>): AggTail => {
   const terms = options?.orderBy
     ? Array.isArray(options.orderBy)
       ? options.orderBy

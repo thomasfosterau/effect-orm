@@ -16,6 +16,7 @@
  * disables it in place.
  */
 import * as Equal from "effect/Equal";
+import * as Option from "effect/Option";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import { Dialect, SchemaObject } from "@thomasfosterau/effect-orm";
 import { Migration } from "@thomasfosterau/effect-orm";
@@ -62,7 +63,7 @@ export const make = (name: string, options: Options): EventTrigger =>
           on: options.on,
           function: Dialect.quoteQualified(
             Dialect.postgres,
-            options.execute.namespace,
+            Option.fromUndefinedOr(options.execute.namespace),
             options.execute.name,
           ),
           ...definedKeys({

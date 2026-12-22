@@ -12,6 +12,7 @@
  * anything else.
  */
 import * as Equal from "effect/Equal";
+import * as Option from "effect/Option";
 import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import { Dialect, SchemaObject, Table } from "@thomasfosterau/effect-orm";
 import { Migration, type Snapshot } from "@thomasfosterau/effect-orm";
@@ -86,7 +87,7 @@ export const make = <T extends Table.AnyTable>(
 };
 
 const qn = (o: Snapshot.ObjectSnapshot) =>
-  Dialect.quoteQualified(Dialect.postgres, o.namespace, o.name);
+  Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(o.namespace), o.name);
 
 /** The migrator's renderer for `statistics` objects. */
 export const kinds = {
@@ -94,7 +95,7 @@ export const kinds = {
     create: (o) => {
       const d = o.definition;
       return [
-        `CREATE STATISTICS ${qn(o)}${d.kinds ? ` (${d.kinds.join(", ")})` : ""} ON ${d.on.join(", ")} FROM ${Dialect.quoteQualified(Dialect.postgres, d.tableNamespace, d.table)}`,
+        `CREATE STATISTICS ${qn(o)}${d.kinds ? ` (${d.kinds.join(", ")})` : ""} ON ${d.on.join(", ")} FROM ${Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(d.tableNamespace), d.table)}`,
         ...(d.target !== undefined ? [`ALTER STATISTICS ${qn(o)} SET STATISTICS ${d.target}`] : []),
       ];
     },

@@ -59,7 +59,7 @@ const pg = Dialect.postgres;
 const q = pg.quote;
 /** An object's namespace-qualified name: `"core"."node"`. */
 const qn = (o: { readonly name: string; readonly namespace?: string }) =>
-  Dialect.quoteQualified(pg, o.namespace, o.name);
+  Dialect.quoteQualified(pg, Option.fromUndefinedOr(o.namespace), o.name);
 const lit = pg.literal;
 
 // ---------------------------------------------------------------------------
@@ -82,7 +82,7 @@ const referenceName = (table: string, col: Snapshot.ColumnSnapshot) =>
   col.references?.name ?? `${table}_${col.name}_fkey`;
 
 const references = (ref: NonNullable<Snapshot.ColumnSnapshot["references"]>) =>
-  `REFERENCES ${Dialect.quoteQualified(pg, ref.namespace, ref.table)}(${q(ref.column)})${actions(ref)}`;
+  `REFERENCES ${Dialect.quoteQualified(pg, Option.fromUndefinedOr(ref.namespace), ref.table)}(${q(ref.column)})${actions(ref)}`;
 
 const sameReference = (
   a: NonNullable<Snapshot.ColumnSnapshot["references"]>,
@@ -155,7 +155,7 @@ export const constraintDefinition = (c: Snapshot.ConstraintSnapshot): string => 
     unique: (k) =>
       `UNIQUE${k.nullsNotDistinct ? " NULLS NOT DISTINCT" : ""} (${columnList(k.columns)})`,
     foreignKey: (k) =>
-      `FOREIGN KEY (${columnList(k.columns)}) REFERENCES ${Dialect.quoteQualified(pg, k.references.namespace, k.references.table)}(${columnList(k.references.columns)})${actions(k)}`,
+      `FOREIGN KEY (${columnList(k.columns)}) REFERENCES ${Dialect.quoteQualified(pg, Option.fromUndefinedOr(k.references.namespace), k.references.table)}(${columnList(k.references.columns)})${actions(k)}`,
     exclude: (k) =>
       `EXCLUDE USING ${k.using} (${k.elements.map((e) => `${e.expression} WITH ${e.operator}`).join(", ")})${k.where !== undefined ? ` WHERE (${k.where})` : ""}`,
   });

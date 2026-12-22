@@ -18,6 +18,7 @@ import type { AnyFields, UnknownFields } from "./internal/row.ts";
 import { DeclarationError } from "./DeclarationError.ts";
 import type * as Effect from "effect/Effect";
 import * as Arr from "effect/Array";
+import * as Option from "effect/Option";
 import type { Connection } from "./Connection.ts";
 import type { Dialect } from "./Dialect.ts";
 import type { AnyExpr, ExprTables } from "./Expr.ts";
@@ -30,7 +31,7 @@ import {
 } from "./Query.ts";
 import * as SchemaObject from "./SchemaObject.ts";
 import * as Table from "./Table.ts";
-import { defined, definedKeys } from "./internal/defined.ts";
+import { defined } from "./internal/defined.ts";
 import * as P from "effect/Predicate";
 
 export const ViewTypeId: unique symbol = Symbol.for("effect-orm/View");
@@ -106,7 +107,7 @@ type NoMissingTables<Q> =
  */
 export const unsafeMake = (options: {
   readonly kind: string;
-  readonly namespace: string | undefined;
+  readonly namespace: Option.Option<string>;
   readonly name: string;
   readonly define: (q: QueryBuilders) => SelectQuery<AnyFields, any, any, any, any, any, any>;
   readonly definition?: UnknownFields;
@@ -114,7 +115,7 @@ export const unsafeMake = (options: {
   makeView(options.namespace, options.name, options.define, options.kind, options.definition);
 
 const makeView = (
-  namespace: string | undefined,
+  namespace: Option.Option<string>,
   name: string,
   define: (q: QueryBuilders) => SelectQuery<AnyFields, any, any, any, any, any, any>,
   kind = "view",
@@ -123,14 +124,14 @@ const makeView = (
   const definition = define(builders).viewDefinition();
   const table = Table.unsafeMakeDerived(name, definition.columns, {
     sqlName: name,
-    ...definedKeys({ namespace }),
+    ...Option.match(namespace, { onNone: () => ({}), onSome: (schema) => ({ namespace: schema }) }),
   });
   return {
     ...SchemaObject.make(
       defined<SchemaObject.Definition>({
         kind,
         name,
-        namespace,
+        namespace: Option.getOrUndefined(namespace),
         snapshot: (ctx) => ({
           dependsOn: Arr.dedupe(definition.sources.map(ctx.relationKey)),
           definition: { sql: definition.sql(ctx.dialect), ...extra },
@@ -150,7 +151,7 @@ export const make = <
 >(
   name: Name,
   define: (q: QueryBuilders) => Q & NoMissingTables<Q>,
-): View<Name, RowOf<Q>> => makeView(undefined, name, define);
+): View<Name, RowOf<Q>> => makeView(Option.none(), name, define);
 
 /** `make`, for a view in a namespace (a Postgres schema). */
 export const makeIn =
@@ -159,4 +160,4 @@ export const makeIn =
     name: Name,
     define: (q: QueryBuilders) => Q & NoMissingTables<Q>,
   ): View<Name, RowOf<Q>> =>
-    makeView(namespace, name, define);
+    makeView(Option.some(namespace), name, define);

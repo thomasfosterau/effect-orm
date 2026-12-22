@@ -13,6 +13,7 @@
  * casts the binary representation as it is. A changed cast is recreated.
  */
 import { Dialect, SchemaObject } from "@thomasfosterau/effect-orm";
+import * as Option from "effect/Option";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import { Migration } from "@thomasfosterau/effect-orm";
 import type { AnyBuilder, PgFunction } from "./Function.ts";
@@ -51,7 +52,7 @@ export const make = (source: AnyBuilder, target: AnyBuilder, options: Options = 
         source: s,
         target: t,
         via: options.function
-          ? `WITH FUNCTION ${Dialect.quoteQualified(Dialect.postgres, options.function.namespace, options.function.name)}(${s})`
+          ? `WITH FUNCTION ${Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(options.function.namespace), options.function.name)}(${s})`
           : options.inout
             ? "WITH INOUT"
             : "WITHOUT FUNCTION",

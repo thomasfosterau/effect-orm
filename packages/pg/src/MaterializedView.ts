@@ -16,6 +16,7 @@
  * written to.
  */
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { Dialect, Table, View } from "@thomasfosterau/effect-orm";
@@ -37,7 +38,7 @@ export type Make = <const Name extends string, Q extends View.AnyQuery>(
 ) => View.View<Name, View.RowOf<Q>>;
 
 const build =
-  (namespace: string | undefined): Make =>
+  (namespace: Option.Option<string>): Make =>
   (name, define, options) =>
     View.unsafeMake({
       kind: "materializedView",
@@ -48,10 +49,10 @@ const build =
     });
 
 /** A materialized view, typed like `View.make`. */
-export const make: Make = build(undefined);
+export const make: Make = build(Option.none());
 
 /** `make`, in a Postgres schema. `PgSchema.make("core").materializedView(...)` calls it. */
-export const makeIn = (namespace: string): Make => build(namespace);
+export const makeIn = (namespace: string): Make => build(Option.some(namespace));
 
 /** `REFRESH MATERIALIZED VIEW`. `concurrently` needs a unique index on the view. */
 export const refresh = (
@@ -62,7 +63,7 @@ export const refresh = (
     const m = Table.meta(view);
     return Effect.asVoid(
       sql.unsafe(
-        `REFRESH MATERIALIZED VIEW${options?.concurrently ? " CONCURRENTLY" : ""} ${Dialect.quoteQualified(Dialect.postgres, m.namespace, m.sqlName)}`,
+        `REFRESH MATERIALIZED VIEW${options?.concurrently ? " CONCURRENTLY" : ""} ${Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(m.namespace), m.sqlName)}`,
       ),
     );
   });

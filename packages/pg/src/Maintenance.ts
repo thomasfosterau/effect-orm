@@ -12,6 +12,7 @@
  * with `MaterializedView.refresh`.
  */
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { Dialect, SchemaObject, Table } from "@thomasfosterau/effect-orm";
@@ -26,12 +27,12 @@ const run = (statement: string): Maintenance =>
 
 const tableName = (t: Table.AnyTable) => {
   const m = Table.meta(t);
-  return Dialect.quoteQualified(Dialect.postgres, m.namespace, m.sqlName);
+  return Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(m.namespace), m.sqlName);
 };
 
 const objectName = (o: SchemaObject.SchemaObject) => {
   const d = SchemaObject.get(o);
-  return Dialect.quoteQualified(Dialect.postgres, d.namespace, d.name);
+  return Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(d.namespace), d.name);
 };
 
 /** An index: a declared one (`Index.make`). */

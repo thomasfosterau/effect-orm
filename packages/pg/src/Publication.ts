@@ -19,6 +19,7 @@
  * ... SET`).
  */
 import * as Equal from "effect/Equal";
+import * as Option from "effect/Option";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import { Dialect, SchemaObject, Table } from "@thomasfosterau/effect-orm";
 import { Migration } from "@thomasfosterau/effect-orm";
@@ -52,7 +53,7 @@ export const table = <T extends Table.AnyTable>(
     const m = Table.meta(t);
     const where = P.isFunction(options.where) ? options.where(t) : options.where;
     const columns = options.columns as ReadonlyArray<{ readonly name: string }> | undefined;
-    return `${Dialect.quoteQualified(Dialect.postgres, m.namespace, m.sqlName)}${
+    return `${Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(m.namespace), m.sqlName)}${
       columns && Arr.isReadonlyArrayNonEmpty(columns)
         ? ` (${columns.map((col) => Dialect.postgres.quote(col.name)).join(", ")})`
         : ""
