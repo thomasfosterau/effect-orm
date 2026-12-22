@@ -190,9 +190,10 @@ const generate = Command.make(
         yield* MigrationFiles.withoutSteps(t.database);
         const generated = yield* MigrationFiles.generate(fileOptions(t));
         yield* Console.log(
-          generated.written
-            ? `${t.database.name}: wrote ${generated.written}`
-            : `${t.database.name}: no changes`,
+          Option.match(generated.written, {
+            onNone: () => `${t.database.name}: no changes`,
+            onSome: (dir) => `${t.database.name}: wrote ${dir}`,
+          }),
         );
       }),
     ),
@@ -210,6 +211,8 @@ const check = Command.make("check", {}, () =>
     "Fail if the declaration has changes without a migration, or migrations from two branches conflict",
   ),
 );
+
+const noComparison: MigrationFiles.Comparison = { differences: [], unchecked: [] };
 
 const baseline = Command.make(
   "baseline",
@@ -229,12 +232,13 @@ const baseline = Command.make(
           out: t.out,
           force,
         });
-        if (!result.written) {
+        if (Option.isNone(result.written)) {
           return yield* Console.log(`${t.database.name}: nothing to take over`);
         }
-        yield* Console.log(`${t.database.name}: wrote ${result.written}`);
-        yield* list("Differences, written anyway:", result.comparison?.differences ?? []);
-        yield* list("Not compared, left as they are:", result.comparison?.unchecked ?? []);
+        yield* Console.log(`${t.database.name}: wrote ${result.written.value}`);
+        const comparison = Option.getOrElse(result.comparison, () => noComparison);
+        yield* list("Differences, written anyway:", comparison.differences);
+        yield* list("Not compared, left as they are:", comparison.unchecked);
       }),
     ),
 ).pipe(Command.withDescription("Take a migrations folder over from drizzle-kit"));

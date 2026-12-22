@@ -265,7 +265,7 @@ export const layer = <
       id: key,
       stable: columns.stable,
       ...(Option.isSome(tree.level(leaf).keyed) && { keyed: toLocales(binding, state) }),
-      actor: Option.getOrUndefined(change.actor),
+      actor: change.actor,
       at: change.at,
       root: {
         [detail.note]: change.details.note,

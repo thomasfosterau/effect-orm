@@ -148,12 +148,14 @@ const renumber = (text: string): string => {
 };
 
 const LABEL = /^[a-z_][a-z0-9_]*$/;
-const checkLabel = (label: string | undefined) => {
+const endLabelled = (keyword: string, label: Option.Option<string>) =>
+  Option.match(label, { onNone: () => `${keyword};`, onSome: (l) => `${keyword} ${l};` });
+const checkLabel = (label?: string): Option.Option<string> => {
   if (label !== undefined && !LABEL.test(label))
     throw new DeclarationError({
       message: `Invalid PL/pgSQL label ${jsonText(label)}: use [a-z_][a-z0-9_]*`,
     });
-  return label;
+  return Option.fromUndefinedOr(label);
 };
 
 // ---------------------------------------------------------------------------
@@ -204,14 +206,14 @@ const renderCondition = (dialect: Dialect.Dialect, condition: string): string =>
     .join(" OR ");
 
 const makeBlock = <R>(
-  label: string | undefined,
+  label: Option.Option<string>,
   declarations: ReadonlyArray<readonly [string, Function.AnyBuilder]>,
   body: ReadonlyArray<Stmt>,
-  handlers: Handlers | undefined,
+  handlers?: Handlers,
 ): Block<R> => {
   const render = (ctx: RenderContext, top: boolean): ReadonlyArray<string> => {
     const lines: Array<string> = [];
-    if (label !== undefined) lines.push(`<<${label}>>`);
+    if (Option.isSome(label)) lines.push(`<<${label.value}>>`);
     if (declarations.length) {
       lines.push("DECLARE");
       for (const [name, b] of declarations) {
@@ -233,7 +235,7 @@ const makeBlock = <R>(
           ...indent(indent(renderList(ctx, list))),
         );
     }
-    lines.push(top ? "END" : label !== undefined ? `END ${label};` : "END;");
+    lines.push(top ? "END" : endLabelled("END", label));
     return lines;
   };
   const renderTop = (dialect: Dialect.Dialect) => {
@@ -286,23 +288,25 @@ export function block(
   first: ReadonlyArray<Stmt> | BlockOptions<Declarations, Handlers>,
   body?: (variables: Variables<Declarations>) => ReadonlyArray<Stmt>,
 ): Block<unknown> {
-  if (Array.isArray(first))
-    return makeBlock(undefined, [], first as ReadonlyArray<Stmt>, undefined);
+  if (Array.isArray(first)) return makeBlock(Option.none(), [], first as ReadonlyArray<Stmt>);
   const options = first as BlockOptions<Declarations, Handlers>;
   const declarations = R.toEntries<string, Function.AnyBuilder>(options.declare ?? {});
-  const label = checkLabel(options.label) ?? (declarations.length ? token() : undefined);
-  const vars =
-    label === undefined
-      ? {}
-      : R.fromEntries(
-          declarations.map(([name, b]) => [
-            name,
-            Function.makeVar(
-              Expr.raw(Expr.identifier(label), ".", Expr.identifier(name)),
-              b.config.notNull ? b.schema : nullable(b.schema),
-            ),
-          ]),
-        );
+  const label = Option.orElse(checkLabel(options.label), () =>
+    declarations.length ? Option.some(token()) : Option.none(),
+  );
+  const vars = Option.match(label, {
+    onNone: () => ({}),
+    onSome: (name) =>
+      R.fromEntries(
+        declarations.map(([key, b]) => [
+          key,
+          Function.makeVar(
+            Expr.raw(Expr.identifier(name), ".", Expr.identifier(key)),
+            b.config.notNull ? b.schema : nullable(b.schema),
+          ),
+        ]),
+      ),
+  });
   return makeBlock(label, declarations, body?.(vars as any) ?? [], options.exception);
 }
 
@@ -420,18 +424,18 @@ export interface LoopOptions {
   readonly label?: string;
 }
 
-const loopLabel = (label: string | undefined) => checkLabel(label) ?? token();
+const loopLabel = (label?: string) => Option.getOrElse(checkLabel(label), () => token());
 
 const renderLoop = (
   ctx: RenderContext,
-  label: string | undefined,
+  label: Option.Option<string>,
   head: string,
   body: ReadonlyArray<Stmt>,
 ): ReadonlyArray<string> => [
-  ...(label !== undefined ? [`<<${label}>>`] : []),
+  ...Option.match(label, { onNone: () => [], onSome: (l) => [`<<${l}>>`] }),
   `${head}LOOP`,
   ...indent(renderList(ctx, body)),
-  label !== undefined ? `END LOOP ${label};` : "END LOOP;",
+  endLabelled("END LOOP", label),
 ];
 
 /**
@@ -490,7 +494,7 @@ function for_<const S extends ReadonlyArray<Stmt>>(
   return statement((ctx) =>
     renderLoop(
       ctx,
-      label,
+      Option.some(label),
       `FOR "i" IN ${range.reverse ? "REVERSE " : ""}${ctx.expr(bound(range.from))}..${ctx.expr(bound(range.to))}${
         range.by === undefined ? "" : ` BY ${ctx.expr(bound(range.by))}`
       } `,
@@ -526,7 +530,7 @@ const jump =
   }): Statement => {
     const label = checkLabel(options?.label);
     return statement((ctx) => [
-      `${keyword}${label ? ` ${label}` : ""}${options?.when ? ` WHEN ${ctx.expr(options.when.node)}` : ""};`,
+      `${keyword}${Option.match(label, { onNone: () => "", onSome: (l) => ` ${l}` })}${options?.when ? ` WHEN ${ctx.expr(options.when.node)}` : ""};`,
     ]);
   };
 
@@ -548,7 +552,7 @@ export interface If<out R> extends Statement<R> {
 
 const makeIf = (
   branches: ReadonlyArray<readonly [Expr.Node, ReadonlyArray<Stmt>]>,
-  otherwise: ReadonlyArray<Stmt> | undefined,
+  otherwise?: ReadonlyArray<Stmt>,
 ): If<any> => {
   const s = statement((ctx) => {
     const lines: Array<string> = [];
@@ -564,7 +568,7 @@ const makeIf = (
   });
   return {
     ...s,
-    elsif: (condition, then) => makeIf([...branches, [condition.node, then]], undefined),
+    elsif: (condition, then) => makeIf([...branches, [condition.node, then]]),
     else: (list) => makeIf(branches, list),
   };
 };
@@ -574,7 +578,7 @@ function if_<const S extends ReadonlyArray<Stmt>>(
   condition: Expr.Predicate<PostgresOnly>,
   then: S,
 ): If<Results<S>> {
-  return makeIf([[condition.node, then]], undefined);
+  return makeIf([[condition.node, then]]);
 }
 
 export interface Case<T, out R> extends Statement<R> {
@@ -588,7 +592,7 @@ export interface Case<T, out R> extends Statement<R> {
 const makeCase = (
   subject: Expr.AnyExpr,
   whens: ReadonlyArray<readonly [ReadonlyArray<unknown>, ReadonlyArray<Stmt>]>,
-  otherwise: ReadonlyArray<Stmt> | undefined,
+  otherwise?: ReadonlyArray<Stmt>,
 ): Case<any, any> => {
   const s = statement((ctx) => [
     `CASE ${ctx.expr(subject.node)}`,
@@ -612,7 +616,7 @@ const makeCase = (
  * branch matches raises `case_not_found`.
  */
 function case_<T>(subject: Expr.Expr<T, PostgresOnly>): Case<T, never> {
-  return makeCase(subject, [], undefined) as Case<T, never>;
+  return makeCase(subject, []) as Case<T, never>;
 }
 
 // ---------------------------------------------------------------------------
@@ -653,7 +657,7 @@ export const onEvent = <
     const list = (f as (ctx: unknown) => ReadonlyArray<Stmt>)(Function.narrow(ctx, event as E));
     return [Expr.raw("TG_OP = ", literalOf(event)), list] as const;
   });
-  return makeIf(branches, undefined) as Statement<any>;
+  return makeIf(branches) as Statement<any>;
 };
 
 // ---------------------------------------------------------------------------

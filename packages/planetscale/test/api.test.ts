@@ -47,8 +47,8 @@ describe("PlanetScale API", () => {
       const error = yield* Effect.flip(Api.getBranch("app", "nope")).pipe(Effect.provide(layer()));
       expect(error).toBeInstanceOf(Api.PlanetScaleError);
       expect(error).toMatchObject({
-        status: 404,
-        code: "not_found",
+        status: Option.some(404),
+        code: Option.some("not_found"),
         message: "Not Found",
         request: "GET /organizations/acme/databases/app/branches/nope",
       });
@@ -124,7 +124,7 @@ describe("PlanetScale API", () => {
       );
       const json = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(error);
       expect(json).not.toContain("very-secret");
-      expect(error.status).toBe(401);
+      expect(error.status).toEqual(Option.some(401));
     }),
   );
 });

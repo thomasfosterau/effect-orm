@@ -48,14 +48,14 @@ describe("VersionChain", () => {
           state: { title: "Dune", pages: 412 },
           keyed: { fr: { blurb: "Épice" } },
           identity: { slug: "dune" },
-          actor: "ada",
+          actor: Option.some("ada"),
         });
         expect(version).toBe(0n);
         const next = yield* chain.book.update({
           id,
           patch: { pages: 896 },
           keyed: { en: Option.some({ blurb: "Spice" }), fr: Option.none() },
-          actor: "ada",
+          actor: Option.some("ada"),
           root: { proposedBy: "bea" },
           expectedVersion: 0n,
         });
@@ -83,23 +83,23 @@ describe("VersionChain", () => {
         expect(DateTime.isDateTime(v0.timestamp)).toBe(true);
 
         const stale = yield* Effect.flip(
-          chain.book.update({ id, patch: { pages: 1 }, actor: undefined, expectedVersion: 0n }),
+          chain.book.update({ id, patch: { pages: 1 }, actor: Option.none(), expectedVersion: 0n }),
         );
         expect(stale).toEqual(
           new VersionChain.StaleVersion({ type: "book", id, expected: 0n, current: 1n }),
         );
 
-        const deleted = yield* chain.book.delete(id, { actor: "ada" });
+        const deleted = yield* chain.book.delete(id, { actor: Option.some("ada") });
         expect(deleted).toEqual({ id, version: 2n, alreadyDeleted: false });
-        expect(yield* chain.book.delete(id, { actor: "ada" })).toEqual({
+        expect(yield* chain.book.delete(id, { actor: Option.some("ada") })).toEqual({
           id,
           version: 2n,
           alreadyDeleted: true,
         });
-        expect(yield* Effect.flip(chain.book.update({ id, patch: {}, actor: undefined }))).toEqual(
-          new VersionChain.NodeNotFound({ type: "book", id }),
-        );
-        const restored = yield* chain.book.restoreVersion(id, 0n, { actor: "ada" });
+        expect(
+          yield* Effect.flip(chain.book.update({ id, patch: {}, actor: Option.none() })),
+        ).toEqual(new VersionChain.NodeNotFound({ type: "book", id }));
+        const restored = yield* chain.book.restoreVersion(id, 0n, { actor: Option.some("ada") });
         expect(restored.version).toBe(3n);
         expect(plain((yield* chain.book.getVersion(id, 3n)).state)).toEqual({
           title: "Dune",
@@ -135,24 +135,24 @@ describe("VersionChain", () => {
             yield* chain.film.create({
               id,
               state: { title: "Alien", minutes: 117 },
-              actor: undefined,
+              actor: Option.none(),
             });
             const again = yield* Effect.flip(
-              chain.book.create({ id, state: { title: "Alien" }, actor: undefined }),
+              chain.book.create({ id, state: { title: "Alien" }, actor: Option.none() }),
             );
             expect(again).toEqual(new VersionChain.NodeAlreadyExists({ type: "book", id }));
             // The failed create rolled back to its savepoint: the transaction goes on.
-            yield* chain.film.update({ id, patch: { minutes: 116 }, actor: undefined });
+            yield* chain.film.update({ id, patch: { minutes: 116 }, actor: Option.none() });
           }),
         );
         expect(Option.map(yield* chain.film.head(id), (e) => e.version)).toEqual(Option.some(1n));
 
-        const book = yield* chain.book.create({ state: { title: "Dune" }, actor: undefined });
+        const book = yield* chain.book.create({ state: { title: "Dune" }, actor: Option.none() });
         yield* chain.book.setPointer({
           pointer: "live",
           id: book.id,
           version: Option.some(0n),
-          actor: "ada",
+          actor: Option.some("ada"),
         });
         const live = yield* db
           .select({ id: views.pointers.live.leaves.book.id })
@@ -164,7 +164,7 @@ describe("VersionChain", () => {
               pointer: "live",
               id: book.id,
               version: Option.some(5n),
-              actor: undefined,
+              actor: Option.none(),
             }),
           ),
         ).toEqual(new VersionChain.VersionNotFound({ type: "book", id: book.id, version: 5n }));
@@ -216,12 +216,12 @@ describe("VersionChain with generated columns", () => {
       const { id } = yield* generatedChain.memo.create({
         state: { title: "Spice", body: "a" },
         keyed: { en: { blurb: "melange" } },
-        actor: undefined,
+        actor: Option.none(),
       });
       // The update carries the head forward, generated values included.
-      yield* generatedChain.memo.update({ id, patch: { body: "b" }, actor: undefined });
-      yield* generatedChain.memo.delete(id, { actor: undefined });
-      yield* generatedChain.memo.restoreVersion(id, 0n, { actor: undefined });
+      yield* generatedChain.memo.update({ id, patch: { body: "b" }, actor: Option.none() });
+      yield* generatedChain.memo.delete(id, { actor: Option.none() });
+      yield* generatedChain.memo.restoreVersion(id, 0n, { actor: Option.none() });
       const head = yield* generatedChain.memo.load(id);
       expect(
         plain(Option.map(head, ({ version, state, keyed }) => ({ version, state, keyed }))),

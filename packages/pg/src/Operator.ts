@@ -29,11 +29,7 @@ import type { AnyBuilder, PgFunction, TypeOf } from "./Function.ts";
 import { nullable } from "@thomasfosterau/effect-orm/Expr";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 
-export interface Options<
-  L extends AnyBuilder | undefined,
-  R extends AnyBuilder,
-  Ret extends AnyBuilder,
-> {
+export interface Options<L extends AnyBuilder, R extends AnyBuilder, Ret extends AnyBuilder> {
   /** The left operand's type; left out for a prefix operator. */
   readonly left?: L;
   readonly right: R;
@@ -68,25 +64,21 @@ type Operand<T> = T | Expr.Expr<T, string>;
 type TablesOf<X> = X extends Expr.Expr<any, infer L> ? L : never;
 
 /** An operator: a schema object, and callable in queries. */
-export type Operator<
-  L extends AnyBuilder | undefined,
-  R extends AnyBuilder,
-  T,
-> = SchemaObject.SchemaObject & {
+export type Operator<L extends AnyBuilder, R extends AnyBuilder, T> = SchemaObject.SchemaObject & {
   readonly symbol: string;
-} & (L extends AnyBuilder
-    ? <const X extends Operand<TypeOf<L>>, const Y extends Operand<TypeOf<R>>>(
+} & ([L] extends [never]
+    ? <const Y extends Operand<TypeOf<R>>>(right: Y) => Expr.Expr<T, TablesOf<Y> | PostgresOnly>
+    : <const X extends Operand<TypeOf<L>>, const Y extends Operand<TypeOf<R>>>(
         left: X,
         right: Y,
-      ) => Expr.Expr<T, TablesOf<X> | TablesOf<Y> | PostgresOnly>
-    : <const Y extends Operand<TypeOf<R>>>(right: Y) => Expr.Expr<T, TablesOf<Y> | PostgresOnly>);
+      ) => Expr.Expr<T, TablesOf<X> | TablesOf<Y> | PostgresOnly>);
 
 const symbolPattern = /^[+\-*/<>=~!@#%^&|`?]+$/;
 
 const codecOf = (b: AnyBuilder): AnyCodec => (b.config.notNull ? b.schema : nullable(b.schema));
 
 export const make = <
-  L extends AnyBuilder | undefined = undefined,
+  L extends AnyBuilder = never,
   R extends AnyBuilder = AnyBuilder,
   Ret extends AnyBuilder = AnyBuilder,
 >(

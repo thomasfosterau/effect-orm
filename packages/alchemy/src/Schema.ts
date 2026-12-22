@@ -375,10 +375,10 @@ export const SchemaProvider = () =>
                 force: news.baseline === "force",
               }),
             );
-            if (baselined.written) {
-              const c = baselined.comparison;
+            if (Option.isSome(baselined.written) && Option.isSome(baselined.comparison)) {
+              const c = baselined.comparison.value;
               yield* session.note(
-                `Wrote baseline ${baselined.written} for ${news.database}, taking over from drizzle-kit` +
+                `Wrote baseline ${baselined.written.value} for ${news.database}, taking over from drizzle-kit` +
                   (Arr.isReadonlyArrayNonEmpty(c.differences)
                     ? ` despite ${c.differences.length} differences`
                     : "") +
@@ -389,8 +389,8 @@ export const SchemaProvider = () =>
             }
           }
           const generated = yield* provide(Generate.generate(options(news)));
-          if (generated.written) {
-            yield* session.note(`Wrote migration ${generated.written} for ${news.database}`);
+          if (Option.isSome(generated.written)) {
+            yield* session.note(`Wrote migration ${generated.written.value} for ${news.database}`);
           }
           return {
             out: relativeOut(resolveOut(news)),
