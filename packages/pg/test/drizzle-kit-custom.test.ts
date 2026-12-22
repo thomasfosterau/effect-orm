@@ -1,3 +1,4 @@
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { MutableRow } from "@thomasfosterau/effect-orm/internal/row";
 import * as Arr from "effect/Array";
@@ -18,6 +19,9 @@ import {
 } from "@thomasfosterau/effect-orm";
 import * as MigrationFiles from "@thomasfosterau/effect-orm/MigrationFiles";
 import { Column, DrizzleKit, Migrator, PgSchema } from "../src/index.ts";
+
+const dir = (r: { readonly written: Option.Option<string> }): string =>
+  Option.getOrElse(r.written, () => "");
 
 // The website's case (issue #114): a `drizzle-kit generate --custom` folder
 // whose SQL adds a partial unique index and a CHECK that no snapshot records.
@@ -186,8 +190,8 @@ describe("DrizzleKit custom migrations", () => {
         snapshot: declared,
         out,
       });
-      expect(result.written).toMatch(/_website_baseline$/);
-      expect(result.comparison?.unchecked).toHaveLength(2);
+      expect(dir(result)).toMatch(/_website_baseline$/);
+      expect(Option.getOrUndefined(result.comparison)?.unchecked).toHaveLength(2);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

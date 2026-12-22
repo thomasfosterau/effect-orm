@@ -17,7 +17,6 @@
  * (`check`) and writes hand-written migrations (`custom`).
  */
 import { jsonText, parseJson, prettyJsonText } from "./internal/json.ts";
-import { definedKeys } from "./internal/defined.ts";
 import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
@@ -122,11 +121,12 @@ export class DestructiveMigrationError extends Data.TaggedError("DestructiveMigr
 /** A stored `snapshot.json` could not be read. */
 export class InvalidSnapshotError extends Data.TaggedError("InvalidSnapshotError")<{
   readonly file: string;
-  /** Why it failed to decode; undefined when it is not JSON at all. */
-  readonly cause: Schema.SchemaError | undefined;
+  /** Why it failed to decode; none when it is not JSON at all. */
+  readonly cause: Option.Option<Schema.SchemaError>;
 }> {
   override get message() {
-    return `Invalid effect-orm snapshot at ${this.file}: ${this.cause?.message ?? "not JSON"}`;
+    const why = Option.match(this.cause, { onNone: () => "not JSON", onSome: (e) => e.message });
+    return `Invalid effect-orm snapshot at ${this.file}: ${why}`;
   }
 }
 
@@ -165,7 +165,7 @@ export interface Generated {
   /** Every migration directory under `out`, oldest first. */
   readonly migrations: ReadonlyArray<string>;
   /** The directory written by this call, if there were changes. */
-  readonly written: string | undefined;
+  readonly written: Option.Option<string>;
   /** sha256 of the newest snapshot. Unchanged while the declaration is. */
   readonly snapshotHash: string;
 }
@@ -199,27 +199,31 @@ export const snapshotJson = (snapshot: Snapshot.Snapshot): string =>
  * was generated from (its sha256, or `drizzle-kit:<id>` after a baseline),
  * so that `check` can tell when two branches each added a migration.
  */
-const fileJson = (snapshot: Snapshot.Snapshot, parent: string | undefined): string => {
+const fileJson = (snapshot: Snapshot.Snapshot, parent: Option.Option<string>): string => {
   const { version, objects } = parseJson(encodeSnapshot(snapshot)) as {
     version: number;
     objects: unknown;
   };
   return prettyJsonText({
     version,
-    ...definedKeys({ parent: parent === undefined ? undefined : parent }),
+    ...Option.match(parent, { onNone: () => ({}), onSome: (p) => ({ parent: p }) }),
     objects,
   });
 };
 
 /** The `parent` a migration written after `latest` records. */
 const parentOf = (
-  latest: StoredSnapshot | undefined,
-): Effect.Effect<string | undefined, InvalidSnapshotError> =>
-  latest === undefined
-    ? Effect.undefined
-    : latest.writer === "drizzle-kit"
-      ? Effect.succeed(`drizzle-kit:${String((latest.json as { id: unknown }).id)}`)
-      : Effect.flatMap(decodeStored(latest), (snapshot) => sha256(snapshotJson(snapshot)));
+  latest: Option.Option<StoredSnapshot>,
+): Effect.Effect<Option.Option<string>, InvalidSnapshotError> =>
+  Option.match(latest, {
+    onNone: () => Effect.succeedNone,
+    onSome: (stored) => Effect.asSome(parentHash(stored)),
+  });
+
+const parentHash = (stored: StoredSnapshot): Effect.Effect<string, InvalidSnapshotError> =>
+  stored.writer === "drizzle-kit"
+    ? Effect.succeed(`drizzle-kit:${String((stored.json as { id: unknown }).id)}`)
+    : Effect.flatMap(decodeStored(stored), (snapshot) => sha256(snapshotJson(snapshot)));
 
 /** Migration directories under `out`, oldest first. Empty when `out` does not exist. */
 export const listMigrations = Effect.fn("effect-orm.listMigrations")(function* (out: string) {
@@ -262,7 +266,7 @@ export const readSnapshots = Effect.fn("effect-orm.readSnapshots")(function* (ou
     if (Option.isNone(found)) return Option.none<StoredSnapshot>();
     const { file, text } = found.value;
     const json = yield* Schema.decodeEffect(JsonText)(text).pipe(
-      Effect.mapError(() => new InvalidSnapshotError({ file, cause: undefined })),
+      Effect.mapError(() => new InvalidSnapshotError({ file, cause: Option.none() })),
     );
     return Option.some<StoredSnapshot>({
       dir,
@@ -277,7 +281,9 @@ export const readSnapshots = Effect.fn("effect-orm.readSnapshots")(function* (ou
 
 const decodeStored = (stored: StoredSnapshot) =>
   decodeSnapshot(jsonText(stored.json)).pipe(
-    Effect.mapError((cause) => new InvalidSnapshotError({ file: stored.file, cause })),
+    Effect.mapError(
+      (cause) => new InvalidSnapshotError({ file: stored.file, cause: Option.some(cause) }),
+    ),
   );
 
 /**
@@ -348,7 +354,7 @@ const writeMigration = Effect.fn("effect-orm.writeMigration")(function* (
   sql: string,
   snapshot: Snapshot.Snapshot,
 ) {
-  const parent = yield* parentOf((yield* readSnapshots(out)).at(-1));
+  const parent = yield* parentOf(Arr.last(yield* readSnapshots(out)));
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const newest = (yield* listMigrations(out)).at(-1)?.match(migrationDir)?.[1];
@@ -369,7 +375,7 @@ const writeMigration = Effect.fn("effect-orm.writeMigration")(function* (
  */
 export const generate = Effect.fn("effect-orm.generate")(function* (options: GenerateOptions) {
   const next = yield* pending(options);
-  let written: string | undefined;
+  let written = Option.none<string>();
   if (Arr.isReadonlyArrayNonEmpty(next.changes)) {
     if (next.destructive && !options.allowDestructive) {
       return yield* new DestructiveMigrationError({
@@ -377,14 +383,17 @@ export const generate = Effect.fn("effect-orm.generate")(function* (options: Gen
         changes: next.changes.filter(Snapshot.isDestructive),
       });
     }
-    written = yield* writeMigration(
-      options.out,
-      options.database,
-      // Postgres and SQLite runners send the file whole, so every statement
-      // ends with a semicolon; MySQL-style runners split on the markers.
-      next.statements.map((s) => `${s.replace(/;\s*$/, "")};`).join(`\n${statementBreakpoint}\n`) +
-        "\n",
-      options.snapshot,
+    written = yield* Effect.asSome(
+      writeMigration(
+        options.out,
+        options.database,
+        // Postgres and SQLite runners send the file whole, so every statement
+        // ends with a semicolon; MySQL-style runners split on the markers.
+        next.statements
+          .map((s) => `${s.replace(/;\s*$/, "")};`)
+          .join(`\n${statementBreakpoint}\n`) + "\n",
+        options.snapshot,
+      ),
     );
   }
   return {
@@ -474,10 +483,10 @@ export interface BaselineOptions {
 }
 
 export interface Baselined {
-  /** The directory written, or undefined when the folder needed no baseline. */
-  readonly written: string | undefined;
+  /** The directory written, or none when the folder needed no baseline. */
+  readonly written: Option.Option<string>;
   /** How the declaration compared with drizzle-kit's state, when it was compared. */
-  readonly comparison: Comparison | undefined;
+  readonly comparison: Option.Option<Comparison>;
 }
 
 /** Whether the newest snapshot under `out` was written by drizzle-kit. */
@@ -505,7 +514,7 @@ export const needsBaseline = Effect.fn("effect-orm.needsBaseline")(function* (ou
 export const baseline = Effect.fn("effect-orm.baseline")(function* (options: BaselineOptions) {
   const stored = yield* readSnapshots(options.out);
   if (stored.at(-1)?.writer !== "drizzle-kit") {
-    return { written: undefined, comparison: undefined };
+    return { written: Option.none<string>(), comparison: Option.none<Comparison>() };
   }
   const read = options.dialect.drizzleKit;
   if (!read) {
@@ -542,7 +551,7 @@ export const baseline = Effect.fn("effect-orm.baseline")(function* (options: Bas
     `-- effect-orm baseline: the declaration of "${options.database}" takes over from drizzle-kit\n-- after snapshot ${id}. Nothing to run.\n`,
     options.snapshot,
   );
-  return { written, comparison };
+  return { written: Option.some(written), comparison: Option.some(comparison) };
 });
 
 // ---------------------------------------------------------------------------
@@ -580,9 +589,9 @@ export const check = Effect.fn("effect-orm.check")(function* (options: GenerateO
   const stored = yield* readSnapshots(options.out);
   // Each migration against the one before it.
   const problemOf = Effect.fnUntraced(function* (s: StoredSnapshot, i: number) {
-    const previous = i === 0 ? undefined : stored[i - 1];
+    const previous = i === 0 ? Option.none<StoredSnapshot>() : Arr.get(stored, i - 1);
     if (s.writer === "drizzle-kit") {
-      return previous?.writer === "effect-orm"
+      return Option.exists(previous, (p) => p.writer === "effect-orm")
         ? Option.some(
             `${s.dir}: drizzle-kit wrote it after the folder was taken over; generate it with effect-orm instead`,
           )
@@ -590,9 +599,9 @@ export const check = Effect.fn("effect-orm.check")(function* (options: GenerateO
     }
     const parent = (s.json as { parent?: unknown }).parent;
     const expected = yield* parentOf(previous);
-    return P.isString(parent) && parent !== expected
+    return P.isString(parent) && !Option.contains(expected, parent)
       ? Option.some(
-          `${s.dir}: generated from another snapshot than ${previous?.dir ?? "an empty folder"}'s, so it misses changes (two branches each added a migration). Delete it and generate it again`,
+          `${s.dir}: generated from another snapshot than ${Option.match(previous, { onNone: () => "an empty folder", onSome: (p) => p.dir })}'s, so it misses changes (two branches each added a migration). Delete it and generate it again`,
         )
       : Option.none();
   });
