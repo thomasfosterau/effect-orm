@@ -58,9 +58,9 @@ const SERIAL_COOKIE_NO_RUN = 12346;
 const SERIAL_COOKIE = 12347;
 
 /** Decode Roaring's portable serialization (what `bytea` output holds). */
-export const deserialize = (bytes: Uint8Array): Array<number> | undefined => {
+export const deserialize = (bytes: Uint8Array): Option.Option<Array<number>> => {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (bytes.length < 4) return bytes.byteLength === 0 ? [] : undefined;
+  if (bytes.length < 4) return bytes.byteLength === 0 ? Option.some([]) : Option.none();
   let pos = 0;
   const u16 = () => {
     const v = view.getUint16(pos, true);
@@ -82,7 +82,7 @@ export const deserialize = (bytes: Uint8Array): Array<number> | undefined => {
     pos += n;
   } else if (cookie === SERIAL_COOKIE_NO_RUN) {
     size = u32();
-  } else return undefined;
+  } else return Option.none();
   const keys: Array<number> = [];
   const cards: Array<number> = [];
   for (let i = 0; i < size; i++) {
@@ -113,7 +113,7 @@ export const deserialize = (bytes: Uint8Array): Array<number> | undefined => {
       }
     }
   }
-  return out;
+  return Option.some(out);
 };
 
 const fromHex = (hex: string): Uint8Array => {
@@ -123,21 +123,21 @@ const fromHex = (hex: string): Uint8Array => {
   return bytes;
 };
 
-const parse = (text: string): Array<number> | undefined => {
+const parse = (text: string): Option.Option<Array<number>> => {
   const t = text.trim();
   if (t.startsWith("\\x")) {
     const hex = t.slice(2);
     return /^[0-9a-fA-F]*$/.test(hex) && hex.length % 2 === 0
       ? deserialize(fromHex(hex))
-      : undefined;
+      : Option.none();
   }
   if (t.startsWith("{") && t.endsWith("}")) {
     const inner = t.slice(1, -1).trim();
-    if (inner === "") return [];
+    if (inner === "") return Option.some([]);
     const values = inner.split(",").map((v) => Number(v.trim()));
-    return values.every(Number.isInteger) ? values : undefined;
+    return values.every(Number.isInteger) ? Option.some(values) : Option.none();
   }
-  return undefined;
+  return Option.none();
 };
 
 /** A bitmap as its text: `{1,2,3}`, or the hex `bytea` form the server prints by default. */
@@ -145,14 +145,11 @@ export const codec: Schema.Codec<ReadonlyArray<number>, string> = Schema.String.
   Schema.decodeTo(
     Schema.Array(Schema.Int),
     SchemaTransformation.transformEffect<ReadonlyArray<number>, string>({
-      decode: (text) => {
-        const values = parse(text);
-        return values
-          ? Effect.succeed(values)
-          : Effect.fail(
-              new SchemaIssue.InvalidValue({ message: "Expected a roaringbitmap" }, text),
-            );
-      },
+      decode: (text) =>
+        Effect.mapError(
+          Effect.fromOption(parse(text)),
+          () => new SchemaIssue.InvalidValue({ message: "Expected a roaringbitmap" }, text),
+        ),
       // 32-bit unsigned values are written as the int4 that has their bits.
       encode: (values) => Effect.succeed(`{${values.map((v) => v >> 0).join(",")}}`),
     }),

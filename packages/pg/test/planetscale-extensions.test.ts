@@ -170,7 +170,7 @@ describe("roaringbitmap", () => {
       1,
       0, //             values
     ]);
-    expect(Roaringbitmap.deserialize(bytes)).toEqual([1, 2, 65537]);
+    expect(Roaringbitmap.deserialize(bytes)).toEqual(Option.some([1, 2, 65537]));
     const hex = `\\x${[...bytes].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
     const decode = Schema.decodeUnknownSync(Roaringbitmap.codec);
     expect(decode(hex)).toEqual([1, 2, 65537]);

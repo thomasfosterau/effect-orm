@@ -24,6 +24,7 @@
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import type * as Brand from "effect/Brand";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 import * as SchemaTransformation from "effect/SchemaTransformation";
@@ -72,17 +73,20 @@ export interface Point {
 const hexByte = (hex: string, i: number) => Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
 
 /** Decode a hex (E)WKB point. */
-const parsePoint = (hex: string): Point | undefined => {
-  if (!/^[0-9a-fA-F]+$/.test(hex) || hex.length < 42) return undefined;
+const parsePoint = (hex: string): Option.Option<Point> => {
+  if (!/^[0-9a-fA-F]+$/.test(hex) || hex.length < 42) return Option.none();
   const bytes = new Uint8Array(hex.length / 2);
   for (let i = 0; i < bytes.length; i++) bytes[i] = hexByte(hex, i);
   const view = new DataView(bytes.buffer);
   const little = bytes[0] === 1;
   const type = view.getUint32(1, little);
-  if ((type & 0xffff) !== 1) return undefined;
+  if ((type & 0xffff) !== 1) return Option.none();
   const offset = type & 0x20000000 ? 9 : 5;
-  if (bytes.length < offset + 16) return undefined;
-  return { x: view.getFloat64(offset, little), y: view.getFloat64(offset + 8, little) };
+  if (bytes.length < offset + 16) return Option.none();
+  return Option.some({
+    x: view.getFloat64(offset, little),
+    y: view.getFloat64(offset + 8, little),
+  });
 };
 
 const pointCodec = (srid: number): Schema.Codec<Point, string> =>
@@ -90,12 +94,11 @@ const pointCodec = (srid: number): Schema.Codec<Point, string> =>
     Schema.decodeTo(
       Schema.Struct({ x: Schema.Finite, y: Schema.Finite }),
       SchemaTransformation.transformEffect<Point, string>({
-        decode: (hex) => {
-          const point = parsePoint(hex);
-          return point
-            ? Effect.succeed(point)
-            : Effect.fail(new SchemaIssue.InvalidValue({ message: "Expected a point" }, hex));
-        },
+        decode: (hex) =>
+          Effect.mapError(
+            Effect.fromOption(parsePoint(hex)),
+            () => new SchemaIssue.InvalidValue({ message: "Expected a point" }, hex),
+          ),
         encode: (p) => Effect.succeed(`SRID=${srid};POINT(${p.x} ${p.y})`),
       }),
     ),
