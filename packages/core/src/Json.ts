@@ -491,8 +491,8 @@ export const get = <J extends JsonInput, const P extends Path<ExprType<J>>>(
 
 type Scalar = "string" | "number" | "boolean";
 
-/** The scalar kind a schema stores in JSON, or undefined when it is not one scalar. */
-const scalarOf = (ast: AST.AST): Scalar | undefined => {
+/** The scalar kind a schema stores in JSON, or `none` when it is not one scalar. */
+const scalarOf = (ast: AST.AST): Option.Option<Scalar> => {
   const e = AST.toEncoded(ast);
   const kinds = new Set<Scalar>();
   const visit = (a: AST.AST): boolean => {
@@ -534,7 +534,7 @@ const scalarOf = (ast: AST.AST): Scalar | undefined => {
       }),
     );
   };
-  return visit(e) && kinds.size === 1 ? [...kinds][0] : undefined;
+  return visit(e) && kinds.size === 1 ? Arr.head([...kinds]) : Option.none();
 };
 
 /** Scalar types `value` can extract. */
@@ -564,11 +564,11 @@ export const value = <J extends JsonInput, const P extends ScalarPath<ExprType<J
 ): Expr<At<ExprType<J>, P>, ExprTables<J>> => {
   const i = info(json);
   const at = locate(i, path);
-  const scalar = scalarOf(at.ast);
-  if (!scalar)
+  const scalar = Option.getOrElse(scalarOf(at.ast), () => {
     throw new DeclarationError({
       message: `Json.value: ${toJsonText(path)} is not a string, number or boolean; use Json.get`,
     });
+  });
   const text = pgSteps(json.node, path, "->>");
   const pg =
     scalar === "number"

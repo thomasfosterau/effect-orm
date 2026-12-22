@@ -1152,10 +1152,6 @@ const derivedConfig = (name: string): ColumnConfig => ({
   primaryKey: false,
   autoIncrement: false,
   unique: false,
-  defaultValue: undefined,
-  defaultSql: undefined,
-  defaultFn: undefined,
-  references: undefined,
   dependsOn: [],
 });
 
