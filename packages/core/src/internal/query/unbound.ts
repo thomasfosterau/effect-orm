@@ -16,6 +16,7 @@ import { SelectBuilder } from "./select.ts";
 import type { Selection } from "./selection.ts";
 import { UpdateBuilder } from "./update.ts";
 
+// SAFETY: every member throws when read, so the empty object is never used as a connection.
 export const unboundConnection: Connection = new Proxy({} as Connection, {
   get: () => {
     throw new DeclarationError({
@@ -67,14 +68,18 @@ export const countOf = <T extends Table.AnyTable, L extends string = never>(
   table: T,
   where?: Predicate<L>,
 ): Expr<number, Exclude<L, Table.Name<T>>> => {
+  // SAFETY: the count reads `table`, which the signature takes.
   const q = unbound.select({ n: count() }).from(table as any);
+  // SAFETY: the condition is over the query's tables, as the signature types it.
   const query = where === undefined ? q : (q.where as any)(where);
+  // SAFETY: the count query is a subquery of one `n` column.
   return makeExpr(scalar(query as any).node, SqlNumber);
 };
 
 export const unbound: UnboundBuilders = {
   select: (selection) => new SelectBuilder(unboundRoute, selection, false),
   selectDistinct: (selection) => new SelectBuilder(unboundRoute, selection, true),
+  // SAFETY: the builder is made for `table`; `Builders` types it per table at the call site.
   insert: (table) => new InsertBuilder(unboundConnection, table) as any,
   update: (table) => new UpdateBuilder(unboundConnection, table),
   deleteFrom: (table) => new DeleteBuilder(unboundConnection, table),

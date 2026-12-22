@@ -31,6 +31,7 @@ const action = (code: string) =>
   ({ a: "NO ACTION", r: "RESTRICT", c: "CASCADE", n: "SET NULL", d: "SET DEFAULT" })[code] ?? null;
 
 const list = <A>(value: unknown): Array<A> =>
+  // SAFETY: the caller names the element type of the catalog's array column.
   Array.isArray(value) ? value : P.isString(value) ? (parseArray(value) as Array<A>) : [];
 
 export const read = Effect.gen(function* () {

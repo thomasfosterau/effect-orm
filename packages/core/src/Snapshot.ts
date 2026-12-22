@@ -577,18 +577,21 @@ export const describe = (change: Change): string => {
 // ---------------------------------------------------------------------------
 
 /** Decodes a snapshot stored as JSON text, as migrators keep it. */
-export const SnapshotFromJson: Schema.Codec<Snapshot, string> = Schema.fromJsonString(
-  Schema.Struct({
-    version: Schema.Literal(2),
-    objects: Schema.Array(
-      Schema.Struct({
-        kind: Schema.String,
-        name: Schema.String,
-        namespace: Schema.optionalKey(Schema.String),
-        dependsOn: Schema.Array(Schema.String),
-        definition: Schema.Unknown,
-        comment: Schema.optionalKey(Schema.String),
-      }),
-    ),
-  }),
-) as any;
+export const SnapshotFromJson: Schema.Codec<Snapshot, string> =
+  // SAFETY: the struct decodes every field of `Snapshot` but an object's definition, which the
+  // migrator stored from a `Snapshot`, so it has its kind's shape.
+  Schema.fromJsonString(
+    Schema.Struct({
+      version: Schema.Literal(2),
+      objects: Schema.Array(
+        Schema.Struct({
+          kind: Schema.String,
+          name: Schema.String,
+          namespace: Schema.optionalKey(Schema.String),
+          dependsOn: Schema.Array(Schema.String),
+          definition: Schema.Unknown,
+          comment: Schema.optionalKey(Schema.String),
+        }),
+      ),
+    }),
+  ) as any;

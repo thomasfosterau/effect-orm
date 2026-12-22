@@ -84,6 +84,7 @@ export const values = <const A extends string, const C extends Record<string, Va
     rows.forEach((row, r) => {
       parts.push(r ? ", (" : "(");
       entries.forEach(([k, col], i) => {
+        // SAFETY: each row is a record of the declared column keys.
         const value = param((row as MutableRow)[k], codec(col));
         parts.push(
           ...(i ? [", "] : []),
@@ -117,6 +118,7 @@ export const values = <const A extends string, const C extends Record<string, Va
       source,
     },
   );
+  // SAFETY: the table is built from the declared columns, named `A`, as the signature states.
   return table as any;
 };
 
@@ -214,7 +216,10 @@ export const recursive = <
     source: identifier(name),
     reads: operandSources(first),
   });
+  // SAFETY: `self` is the CTE so far, with the base query's columns, as the step's parameter type
+  // states.
   const combined = combine(first, options?.distinct ? "UNION" : "UNION ALL", step(self as any));
+  // SAFETY: `search` and `cycle` are Postgres options whose shapes `RecursiveOptions` declares.
   const { search, cycle } = (options ?? {}) as {
     search?: { first: "depth" | "breadth"; by: ReadonlyArray<string>; set: string };
     cycle?: { by: ReadonlyArray<string>; set: string; using: string };
@@ -260,5 +265,7 @@ export const recursive = <
     cte: { body: compoundNode(combined["state"]), recursive: true, ...definedKeys({ clauses }) },
     reads: compoundSources(combined["state"]),
   });
+  // SAFETY: the table is built from the recursive query's columns, named `A`, as the signature
+  // states.
   return table as any;
 };

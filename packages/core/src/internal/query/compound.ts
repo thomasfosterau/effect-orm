@@ -107,6 +107,7 @@ export const planOrdered = (s: SelectState, keys: ReadonlyArray<string>): Plan =
 };
 
 export const operandOf = (q: AnySetOperand): Operand =>
+  // SAFETY: a set operand that is not a compound query is a select builder.
   q instanceof CompoundQuery
     ? { _tag: "Compound", state: q["state"] }
     : { _tag: "Select", state: (q as AnySelect)["state"] };
@@ -334,11 +335,17 @@ export class CompoundQuery<
   }
 
   private ops = setOperations(() => ({ _tag: "Compound", state: this.state }));
+  // SAFETY: the set operations combine this query's state; `SetOperations` types them by its row.
   union: SetOperations<Row, Outer, A, Bound>["union"] = this.ops.union as any;
+  // SAFETY: the set operations combine this query's state; `SetOperations` types them by its row.
   unionAll: SetOperations<Row, Outer, A, Bound>["unionAll"] = this.ops.unionAll as any;
+  // SAFETY: the set operations combine this query's state; `SetOperations` types them by its row.
   intersect: SetOperations<Row, Outer, A, Bound>["intersect"] = this.ops.intersect as any;
+  // SAFETY: the set operations combine this query's state; `SetOperations` types them by its row.
   intersectAll: SetOperations<Row, Outer, A, Bound>["intersectAll"] = this.ops.intersectAll as any;
+  // SAFETY: the set operations combine this query's state; `SetOperations` types them by its row.
   except: SetOperations<Row, Outer, A, Bound>["except"] = this.ops.except as any;
+  // SAFETY: the set operations combine this query's state; `SetOperations` types them by its row.
   exceptAll: SetOperations<Row, Outer, A, Bound>["exceptAll"] = this.ops.exceptAll as any;
 
   orderBy(...terms: ReadonlyArray<CompoundOrder<Row>>): CompoundQuery<Row, Outer, A, Bound> {
@@ -368,6 +375,7 @@ export class CompoundQuery<
       cte: { body, recursive: false, ...definedKeys({ materialized: options?.materialized }) },
       reads: compoundSources(this.state),
     });
+    // SAFETY: the table is built from this query's columns, named `A`, as the signature states.
     return table as any;
   }
 
@@ -387,6 +395,7 @@ export class CompoundQuery<
 
   /** @internal */
   get [SubqueryTypeId](): Subquery<Row, Outer>[SubqueryTypeId] {
+    // SAFETY: the subquery's node and columns come from this query's plan, which decodes `Row`.
     return {
       node: compoundNode(this.state),
       columns: R.values(this.state.plan.fieldSchemas),
@@ -399,6 +408,7 @@ export class CompoundQuery<
     [Outer] extends [never] ? never : TableNotInQuery<Outer>
   > {
     const { plan } = this.state;
+    // SAFETY: the plan's schema decodes `Row`; the requirement is type-level.
     return executeDecoded(
       this.state.conn,
       { operation: "SELECT" },

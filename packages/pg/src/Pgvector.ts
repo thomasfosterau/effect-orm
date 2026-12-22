@@ -139,6 +139,7 @@ const sparseText = /^\{([^}]*)\}\/(\d+)$/;
 export const sparseCodec = (dimensions?: number): Schema.Codec<SparseVector, string> =>
   Schema.String.pipe(
     Schema.decodeTo(
+      // SAFETY: the struct decodes `SparseVector`, with the dimension check applied.
       Schema.Struct({
         dimensions: Schema.Int,
         values: Schema.Record(Schema.String, Schema.Finite),
@@ -196,7 +197,11 @@ type NullIf<Inputs, T> = NullableIf<Inputs, T>;
 
 /** The pgvector type of an expression: a column's declared type, or `vector`. */
 const typeOf = (e: AnyExpr): string => {
+  // SAFETY: a column carries its declared SQL type in `config.sqlType`; reading an absent one is
+  // `undefined`.
   const sqlType = (e as { readonly config?: { readonly sqlType?: string } }).config?.sqlType;
+  // SAFETY: a vector expression carries its type in `vectorType`; reading an absent one is
+  // `undefined`.
   const known = (e as { readonly vectorType?: string }).vectorType ?? sqlType ?? "vector";
   return known.replace(/\(.*$/, "");
 };
@@ -396,6 +401,7 @@ export const hnsw = <const N extends string, T extends Table.AnyTable>(
         options.m !== undefined || options.efConstruction !== undefined
           ? definedKeys({ m: options.m, ef_construction: options.efConstruction })
           : undefined,
+      // SAFETY: the condition is over `table`'s columns, as `HnswOptions` types it.
       where: options.where !== undefined ? (options.where as never) : undefined,
     }),
     requires: [extension],
@@ -411,6 +417,7 @@ export const ivfflat = <const N extends string, T extends Table.AnyTable>(
   Index.make(name, table, [Index.key(column).op(opsFor(column, options.distance))], {
     using: "ivfflat",
     with: { lists: options.lists },
+    // SAFETY: the condition is over `table`'s columns, as `IvfflatOptions` types it.
     ...definedKeys({ where: options.where !== undefined ? (options.where as never) : undefined }),
     requires: [extension],
   });
@@ -463,13 +470,16 @@ interface WithSearch {
  * so they last for its queries only. Its queries must run on the same
  * `SqlClient` (in a `Db`, on the primary).
  */
-export const withSearch: WithSearch = ((...args: Array<any>) =>
-  args.length === 1
-    ? (effect: Effect.Effect<any, any, any>) => withSearch(effect, args[0])
-    : withLocalSettings(
-        args[0],
-        definedEntries(args[1] as SearchSettings).map(([k, v]) => [
-          settingNames[k as keyof SearchSettings],
-          String(v),
-        ]),
-      )) as any;
+export const withSearch: WithSearch =
+  // SAFETY: the implementation takes the arguments `WithSearch`'s overloads accept: an effect
+  // and settings, or settings alone for a pipeable form.
+  ((...args: Array<any>) =>
+    args.length === 1
+      ? (effect: Effect.Effect<any, any, any>) => withSearch(effect, args[0])
+      : withLocalSettings(
+          args[0],
+          definedEntries(args[1] as SearchSettings).map(([k, v]) => [
+            settingNames[k as keyof SearchSettings],
+            String(v),
+          ]),
+        )) as any;

@@ -160,9 +160,11 @@ const fieldCodec = (b: AnyBuilder): AnyCodec => (b.config.notNull ? b.schema : n
 
 const codecFor = <F extends Fields>(name: string, fields: F) => {
   const entries = R.toEntries(fields);
+  // SAFETY: the struct of the fields' decoded types decodes and encodes `Value<F>`.
   const typeSchema = Schema.Struct(
     R.fromEntries(entries.map(([k, b]) => [k, Schema.toType(fieldCodec(b))])),
   ) as Schema.Codec<Value<F>, Value<F>, never, never>;
+  // SAFETY: the text form decodes to `Value<F>` through the struct above.
   return Schema.String.pipe(
     Schema.decodeTo(
       typeSchema,
@@ -188,6 +190,7 @@ const codecFor = <F extends Fields>(name: string, fields: F) => {
               },
               { concurrency: 1 },
             ),
+            // SAFETY: the values are the fields' values, in the fields' order.
             (values) => R.fromEntries(entries.map(([k], i) => [k, values[i]])) as Value<F>,
           );
         },
@@ -195,6 +198,7 @@ const codecFor = <F extends Fields>(name: string, fields: F) => {
           Effect.map(
             Effect.forEach(
               entries,
+              // SAFETY: the value is a `Value<F>`, a record of the fields.
               ([k, b]) => SchemaParser.encodeUnknownEffect(fieldCodec(b))((value as MutableRow)[k]),
               { concurrency: 1 },
             ),
@@ -210,6 +214,8 @@ export const make = <const F extends Fields>(
   fields: F,
   options?: { readonly namespace?: string },
 ): Composite<F> =>
+  // SAFETY: the schema object is the composite type, with its codec and fields, as `Composite<F>`
+  // states.
   SchemaObject.make(
     defined<SchemaObject.Definition>({
       kind: "composite",
@@ -239,6 +245,7 @@ export const value = <F extends Fields>(
   Expr.make(
     Expr.raw(
       "CAST(",
+      // SAFETY: the type's codec encodes its values.
       Expr.param(v, type.codec as AnyCodec),
       ` AS ${Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(type.namespace), type.name)})`,
     ),

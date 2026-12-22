@@ -73,6 +73,7 @@ const source = <const A extends string, const B extends Record<string, AnyColumn
   ].join(", ");
   const rebound: MutableRow = {};
   for (const [key, column] of R.toEntries(m.columns)) {
+    // SAFETY: every column of a table has a name and a config with its SQL type.
     const c = column as {
       readonly name: string;
       readonly config: { readonly sqlType: string; readonly readAs?: string };

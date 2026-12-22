@@ -200,6 +200,7 @@ export const snapshotJson = (snapshot: Snapshot.Snapshot): string =>
  * so that `check` can tell when two branches each added a migration.
  */
 const fileJson = (snapshot: Snapshot.Snapshot, parent: Option.Option<string>): string => {
+  // SAFETY: the encoded snapshot is JSON of a `Snapshot`, so it has these two fields.
   const { version, objects } = parseJson(encodeSnapshot(snapshot)) as {
     version: number;
     objects: unknown;
@@ -221,6 +222,7 @@ const parentOf = (
   });
 
 const parentHash = (stored: StoredSnapshot): Effect.Effect<string, InvalidSnapshotError> =>
+  // SAFETY: a drizzle-kit snapshot is an object with an `id`.
   stored.writer === "drizzle-kit"
     ? Effect.succeed(`drizzle-kit:${String((stored.json as { id: unknown }).id)}`)
     : Effect.flatMap(decodeStored(stored), (snapshot) => sha256(snapshotJson(snapshot)));
@@ -246,7 +248,11 @@ export interface StoredSnapshot {
 /** drizzle-kit's snapshots carry an `id` and a `dialect`; ours have neither. */
 const isDrizzleKitSnapshot = (u: unknown): boolean =>
   P.isObjectOrArray(u) &&
+  // SAFETY: `u` is an object; reading an absent property is `undefined`, and the predicate checks
+  // the type.
   P.isString((u as { id?: unknown }).id) &&
+  // SAFETY: `u` is an object; reading an absent property is `undefined`, and the predicate checks
+  // the type.
   P.isString((u as { dialect?: unknown }).dialect);
 
 /** A file of one migration folder, with its path, if the folder has it. */
@@ -597,6 +603,7 @@ export const check = Effect.fn("effect-orm.check")(function* (options: GenerateO
           )
         : Option.none();
     }
+    // SAFETY: an effect-orm snapshot file is an object; reading an absent `parent` is `undefined`.
     const parent = (s.json as { parent?: unknown }).parent;
     const expected = yield* parentOf(previous);
     return P.isString(parent) && !Option.contains(expected, parent)

@@ -338,6 +338,7 @@ export const index = <const N extends string, T extends Table.AnyTable>(
   }
   return Index.make(name, table, [column], {
     using: "tin",
+    // SAFETY: the condition is over the index's table, as the options type it.
     ...withAndWhere(withOptions, options.where as never),
     requires: [extension],
   });

@@ -89,6 +89,7 @@ export type ResultOf<S> = S extends Statement<infer R> ? R : never;
 
 type Results<S extends ReadonlyArray<Stmt>> = ResultOf<S[number]>;
 
+// SAFETY: the result type is a phantom: nothing reads it at run time.
 const statement = <R = never>(
   render: (ctx: RenderContext) => ReadonlyArray<string>,
 ): Statement<R> => ({ [StatementTypeId]: { R: undefined as never, render } });
@@ -124,6 +125,7 @@ const operand = (value: unknown, schema: AnyCodec): Expr.Node =>
   Expr.isExpr(value) ? value.node : Expr.param(value, schema);
 
 const literalOf = (value: string | number | boolean | bigint | Option.Option<never>): Expr.Node =>
+  // SAFETY: widens the codec to the untyped one parameters take; a literal binds as it is.
   Option.isOption(value) ? Expr.raw("NULL") : Expr.param(value, Schema.Unknown as AnyCodec);
 
 // ---------------------------------------------------------------------------
@@ -250,7 +252,9 @@ const makeBlock = <R>(
     return { text: renumber(lines.join("\n")), sources: ctx.sources };
   };
   return {
+    // SAFETY: the result types are phantoms: nothing reads them at run time.
     [StatementTypeId]: { R: undefined as never, render: (ctx) => render(ctx, false) },
+    // SAFETY: the result types are phantoms: nothing reads them at run time.
     [Function.BodyTypeId]: { R: undefined as never },
     language: "plpgsql",
     render: (dialect) => renderTop(dialect).text,
@@ -292,7 +296,12 @@ export function block(
   first: ReadonlyArray<Stmt> | BlockOptions<Declarations, Handlers>,
   body?: (variables: Variables<Declarations>) => ReadonlyArray<Stmt>,
 ): Block<unknown> {
-  if (Array.isArray(first)) return makeBlock(Option.none(), [], first as ReadonlyArray<Stmt>);
+  if (Array.isArray(first)) {
+    // SAFETY: an array first argument is the block's statements (`Array.isArray` does not narrow
+    // a readonly array).
+    return makeBlock(Option.none(), [], first as ReadonlyArray<Stmt>);
+  }
+  // SAFETY: what is left of the union is the block's options.
   const options = first as BlockOptions<Declarations, Handlers>;
   const declarations = R.toEntries<string, Function.AnyBuilder>(options.declare ?? {});
   const label = Option.orElse(checkLabel(options.label), () =>
@@ -311,6 +320,7 @@ export function block(
         ]),
       ),
   });
+  // SAFETY: the variables are built from the declarations, keyed as `Variables` keys them.
   return makeBlock(label, declarations, body?.(vars as any) ?? [], options.exception);
 }
 
@@ -344,6 +354,8 @@ function return_(value?: unknown): Statement<unknown> {
     if (value === undefined) return ["RETURN;"];
     if (Function.isRowRef(value)) return [`RETURN ${ctx.expr(value[Function.RowRefTypeId].node)};`];
     if (Expr.isExpr(value)) return [`RETURN ${ctx.expr(value.node)};`];
+    // SAFETY: the overloads take nothing, a row reference, an expression or a literal, and the
+    // others were handled above.
     return [`RETURN ${ctx.expr(literalOf(value as string | Option.Option<never>))};`];
   });
 }
@@ -459,6 +471,7 @@ export const forEach = <Q extends Query.Embeddable, const S extends ReadonlyArra
       Expr.make(Expr.raw(Expr.identifier(record), ".", Expr.identifier(key)), codec),
     ]),
   );
+  // SAFETY: the record's fields are the query's selection, as the callback's parameter type states.
   const list = body(row as any);
   const label = checkLabel(options?.label);
   return statement((ctx) => {
@@ -474,6 +487,7 @@ export const forEach = <Q extends Query.Embeddable, const S extends ReadonlyArra
   });
 };
 
+// SAFETY: widens the codec to the untyped one operands take.
 const bound = (v: number | Expr.Expr<number, PostgresOnly>) => operand(v, Schema.Int as AnyCodec);
 
 /**
@@ -492,6 +506,7 @@ function for_<const S extends ReadonlyArray<Stmt>>(
   const label = loopLabel(range.label);
   const i = Expr.make<number>(
     Expr.raw(Expr.identifier(label), ".", Expr.identifier("i")),
+    // SAFETY: widens the codec to the untyped one expressions take.
     Expr.SqlInt as AnyCodec,
   );
   const list = body(i);
@@ -620,6 +635,7 @@ const makeCase = (
  * branch matches raises `case_not_found`.
  */
 function case_<T>(subject: Expr.Expr<T, PostgresOnly>): Case<T, never> {
+  // SAFETY: a `CASE` with no branches yet has none of their result types.
   return makeCase(subject, []) as Case<T, never>;
 }
 
@@ -658,9 +674,12 @@ export const onEvent = <
 ): Statement<HandlerResults<H>> => {
   const branches = Struct.keys(handlers).map((event) => {
     const f = handlers[event];
+    // SAFETY: each handler is a function of the trigger context narrowed to its event, and `event`
+    // is a key of `handlers`, so one of `E`.
     const list = (f as (ctx: unknown) => ReadonlyArray<Stmt>)(Function.narrow(ctx, event as E));
     return [Expr.raw("TG_OP = ", literalOf(event)), list] as const;
   });
+  // SAFETY: the branches' results are the handlers' results, as `HandlerResults<H>` states.
   return makeIf(branches) as Statement<any>;
 };
 
@@ -694,8 +713,10 @@ const makeRaise = (
 ): Raise => {
   const s = statement((ctx) => {
     const using = definedEntries(options).map(
+      // SAFETY: widens the codec to the untyped one operands take.
       ([k, v]) => `${k.toUpperCase()} = ${ctx.expr(operand(v, Schema.String as AnyCodec))}`,
     );
+    // SAFETY: widens the codec to the untyped one operands take.
     const params = args
       .map((a) => `, ${ctx.expr(operand(a, Schema.Unknown as AnyCodec))}`)
       .join("");
@@ -750,9 +771,11 @@ export const found: Expr.Expr<boolean> = Expr.make(Expr.raw("FOUND"), Expr.SqlBo
 /** `SQLSTATE` of the error, in an `exception` handler. */
 export const sqlstate: Expr.Expr<string> = Expr.make(
   Expr.raw("SQLSTATE"),
+  // SAFETY: widens the codec to the untyped one expressions take.
   Schema.String as AnyCodec,
 );
 /** `SQLERRM`, the error's message, in an `exception` handler. */
+// SAFETY: widens the codec to the untyped one expressions take.
 export const sqlerrm: Expr.Expr<string> = Expr.make(Expr.raw("SQLERRM"), Schema.String as AnyCodec);
 
 /** `GET DIAGNOSTICS target = ROW_COUNT`: the rows the last query processed. */

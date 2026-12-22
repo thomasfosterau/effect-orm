@@ -38,6 +38,7 @@ import {
 import * as Extension from "./Extension.ts";
 import { type Blob, call, type Num, type TablesOf, type Text as TextArg } from "./internal/fn.ts";
 
+// SAFETY: `nullable` takes any codec; the brand of `Uint8Array`'s schema does not matter here.
 const Bytes = nullable(Schema.Uint8Array as never);
 const Str = nullable(Schema.String);
 const Int = nullable(SqlInt);
@@ -54,15 +55,19 @@ type Fn2<R> = <X extends Data | Num, Y extends Data | Num>(
 const fn1 =
   <R>(name: string, codec: Schema.Top): Fn1<R> =>
   (x) =>
+    // SAFETY: the codec decodes `R`, as each call site names it.
     make(call(name, [x]), codec as never);
 const fn2 =
   <R>(name: string, codec: Schema.Top): Fn2<R> =>
   (x, y) =>
+    // SAFETY: the codec decodes `R`, as each call site names it.
     make(call(name, [x, y]), codec as never);
 const aggregate = <X>(
   name: string,
   args: ReadonlyArray<any>,
 ): Aggregate<Option.Option<number>, TablesOf<X>> =>
+  // SAFETY: an aggregate over real values is a nullable real, and never NULL because an argument
+  // is.
   ({ ...make(call(name, args), Real), propagatesNull: false }) as never;
 
 const defineModule = <const Name extends string>(name: Name, library: string) =>
@@ -97,6 +102,7 @@ const cryptoMembers = {
     algorithm: HashAlgorithm,
     data: X,
   ): Aggregate<Option.Option<Uint8Array>, TablesOf<X>> =>
+    // SAFETY: an aggregate over bytes is nullable bytes, and never NULL because an argument is.
     ({ ...make(call(`crypto_${algorithm}_agg`, [data]), Bytes), propagatesNull: false }) as never,
   /** `crypto_encode(data, encoding)`: bytes as text. */
   encode: <X extends Data>(
@@ -248,6 +254,7 @@ export const seq = <const A extends string>(
   step: number,
   alias: A,
 ): Table.Table<A, Table.DerivedColumns<A, { value: number }>, never> =>
+  // SAFETY: the derived table has the one `value` column declared, under `alias`.
   Table.unsafeMakeDerived(
     alias,
     { value: SqlInt },
@@ -408,6 +415,7 @@ export type Duration = number;
 
 type TimeArg = Expr<OrNullable<Time>, string> | Time;
 type TimeResult<A> = Expr<Option.Option<Time>, TablesOf<A>>;
+// SAFETY: sqlean's time values are blobs, which `Bytes` decodes.
 const asTime = (node: ReturnType<typeof call>) => make(node, Bytes) as never;
 
 export type TimeField =
@@ -433,6 +441,7 @@ export type TimeField =
 
 const timeMembers = {
   /** `time_now()`. */
+  // SAFETY: sqlean's time values are blobs, which `Uint8Array`'s schema decodes.
   now: (): Expr<Time, SqliteOnly> => make(call("time_now", []), Schema.Uint8Array as never),
   /** `time_date(year, month, day, hour, minute, second, nsec, offsetSec)`. */
   date: (
@@ -441,6 +450,7 @@ const timeMembers = {
     day: Num,
     ...rest: [hour?: Num, minute?: Num, second?: Num, nsec?: Num, offsetSec?: Num]
   ): Expr<Option.Option<Time>, string> =>
+    // SAFETY: `call` takes the arguments as they are; the optional ones are left out.
     asTime(call("time_date", [year, month, day, ...rest] as never)),
   /** `time_get(t, field)`: one field of the time. */
   get: <T extends TimeArg>(
@@ -547,4 +557,5 @@ type ModuleName =
  * declaring the bundle.
  */
 export const extension: Extension.Extension<"sqlean"> & Requirement.Provides<ModuleName> =
+  // SAFETY: the sqlean extension provides the modules `ModuleName` names.
   Extension.make("sqlean", { load: "sqlean" }) as never;

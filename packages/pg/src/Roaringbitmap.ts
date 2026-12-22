@@ -249,6 +249,8 @@ type Test<X> = <B extends BitmapArg<string>, O extends X>(
 ) => Expr<NullIf<TypeOf<B> | TypeOf<O>, boolean>, TablesOf<B> | TablesOf<O> | PostgresOnly>;
 
 const otherNode = (o: IntArg<string> | BitmapArg<string>): Node =>
+  // SAFETY: what is left of the union after numbers: an array is a bitmap's members, anything else
+  // an expression.
   P.isNumber(o)
     ? intNode(o)
     : Array.isArray(o)
@@ -370,6 +372,7 @@ const bitmapAgg =
   <L extends string>(
     b: Expr<OrNullable<Bitmap>, L>,
   ): Aggregate<Option.Option<Bitmap>, L | PostgresOnly> =>
+    // SAFETY: the aggregate decodes a nullable bitmap, as its signature states.
     bitmap<Option.Option<Bitmap>, L | PostgresOnly>(
       call(name, [b.node]),
       nullable(codec),
@@ -381,6 +384,8 @@ const countAgg =
   <L extends string>(
     b: Expr<OrNullable<Bitmap>, L>,
   ): Aggregate<Option.Option<number>, L | PostgresOnly> =>
+    // SAFETY: the aggregate decodes a nullable number over the bitmap's tables, as its signature
+    // states.
     make(call(name, [b.node]), nullable(SqlNumber), false) as Aggregate<
       Option.Option<number>,
       L | PostgresOnly
@@ -390,6 +395,7 @@ const countAgg =
 export const buildAgg = <L extends string>(
   n: Expr<OrNullable<number>, L>,
 ): Aggregate<Option.Option<Bitmap>, L | PostgresOnly> =>
+  // SAFETY: the aggregate decodes a nullable bitmap, as its signature states.
   bitmap<Option.Option<Bitmap>, L | PostgresOnly>(
     call("rb_build_agg", [n.node]),
     nullable(codec),

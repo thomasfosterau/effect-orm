@@ -206,6 +206,7 @@ export const insertSelection = (s: SelectState): Record<string, AnyExpr> => {
     });
   return R.fromEntries(
     R.toEntries(selection).map(([k, e]) => {
+      // SAFETY: `insertSelection` is only called with selections of expressions.
       const { selectNode: _, ...expr } = e as AnyExpr;
       return [k, expr];
     }),
@@ -482,6 +483,7 @@ export class InsertQuery<
 export const conflictTarget = (
   target?: Table.AnyColumn | ReadonlyArray<Table.AnyColumn> | ConstraintTarget,
 ): Pick<ConflictTarget, "target" | "constraint"> =>
+  // SAFETY: what is left of the union is one column.
   target === undefined
     ? { target: [] }
     : Array.isArray(target)
@@ -496,6 +498,7 @@ export class InsertBuilder<T extends Table.AnyTable> {
     private readonly table: T,
   ) {}
   values(rows: Table.Insert<T> | ReadonlyArray<Table.Insert<T>>): InsertQuery<T> {
+    // SAFETY: rows to insert are records of column keys.
     const list = (Array.isArray(rows) ? rows : [rows]) as ReadonlyArray<MutableRow>;
     return new InsertQuery({
       conn: this.conn,

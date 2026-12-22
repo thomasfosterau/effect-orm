@@ -59,6 +59,7 @@ export interface CollationDefinition {
 }
 
 const declare = (name: string, definition: CollationDefinition, namespace?: string) =>
+  // SAFETY: the schema object is the collation, as `Collation` states.
   SchemaObject.make(
     definedKeys({
       kind: "collation",

@@ -214,6 +214,7 @@ export const group = <const I extends ReadonlyArray<Item>>(
   ...items: I
 ): Group<Flatten<I[number]>> => ({
   [GroupTypeId]: GroupTypeId,
+  // SAFETY: `flatten` keeps the items' objects, so their union type.
   objects: flatten(items) as Array<Flatten<I[number]>>,
   pipe() {
     return pipeArguments(this, arguments);
@@ -251,6 +252,7 @@ export const make: Make = (name: string, ...args: ReadonlyArray<unknown>): any =
     !Table.isTable(args[0]) &&
     !SchemaObject.isSchemaObject(args[0]) &&
     !isGroup(args[0]);
+  // SAFETY: a single argument that is no table, schema object or group is the record of objects.
   const objects: Objects = record
     ? (args[0] as Objects)
     : R.fromEntries(
@@ -295,6 +297,7 @@ const fromRecord = <Name extends string, O extends Objects>(
   if (count !== undefined && count !== MutableHashSet.size(seen)) {
     throw new DeclarationError({ message: `Database "${name}": an object is declared twice` });
   }
+  // SAFETY: `tables` holds every table of `objects`, by key, as `TablesOf<O>` keys them.
   return withSteps(name, objects, tables as TablesOf<O>, []);
 };
 
@@ -305,6 +308,7 @@ const withSteps = <Name extends string, O extends Objects, E, R>(
   steps: ReadonlyArray<Step>,
 ): Database<Name, O, E, R> => ({
   [TypeId]: TypeId,
+  // SAFETY: the error and requirement types are phantoms: nothing calls them at run time.
   [StepsTypeId]: { _E: () => undefined as never, _R: () => undefined as never },
   name,
   objects,
@@ -381,6 +385,7 @@ export const table = <D extends AnyDatabase>(
   database: D,
   name: string,
 ): Option.Option<AnyTableOf<D>> => {
+  // SAFETY: a database's tables are tables, by key.
   const tables = database.tables as Record<string, Table.AnyTable>;
   const byKey = Object.hasOwn(tables, name) ? tables[name] : undefined;
   return Option.fromUndefinedOr(

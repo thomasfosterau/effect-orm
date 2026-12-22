@@ -69,6 +69,7 @@ export interface QueryBuilders {
   ): SelectBuilder<S, never, ExprTables<On[number]> | DialectTypes.PostgresOnly>;
 }
 
+// SAFETY: every member throws when read, so the empty object is never used as a connection.
 const unbound: Connection = new Proxy({} as Connection, {
   get: () => {
     throw new DeclarationError({ message: "A view definition cannot be run as a query" });

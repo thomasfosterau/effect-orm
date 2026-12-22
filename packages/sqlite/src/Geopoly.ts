@@ -110,8 +110,10 @@ type TableFn = <const Name extends string, const B extends Record<string, AnyCol
 
 const tableOf =
   (extension: Extension.AnyExtension): TableFn =>
+  // SAFETY: no auxiliary columns is the empty record.
   (name, auxiliary = {} as never) => {
     const names = VirtualTable.columnNames(auxiliary);
+    // SAFETY: the table has the `shape` column declared above.
     const table = VirtualTable.make(name, {
       extension,
       module: "geopoly",
@@ -122,6 +124,7 @@ const tableOf =
     }) as { shape: { node: ReturnType<typeof call>; selectNode?: unknown } };
     // `_shape` reads as a blob: select it as JSON.
     Object.assign(table.shape, { selectNode: raw("geopoly_json(", table.shape.node, ")") });
+    // SAFETY: the table is built from the declared columns, named `name`, as `TableFn` states.
     return table as never;
   };
 
@@ -169,6 +172,7 @@ export const bbox = <P extends Operand>(
 export const groupBbox = <P extends Operand>(
   p: P,
 ): Aggregate<Option.Option<Polygon>, TablesOf<P>> =>
+  // SAFETY: the aggregate decodes a nullable polygon, and is never NULL because an argument is.
   ({
     ...polygonResult(raw("geopoly_group_bbox(", operand(p), ")")),
     propagatesNull: false,
@@ -235,4 +239,7 @@ export const table: TableFn = tableOf(extension);
  */
 export const polygon = (): ColumnBuilder<
   Dialect.With<Requirement.With<typeof PolygonFromJson, "geopoly">, "sqlite">
-> => custom("TEXT", PolygonFromJson, { dependsOn: [extension] }) as never;
+> =>
+  // SAFETY: the column stores the polygon as JSON text and depends on the extension, as the
+  // declared builder states.
+  custom("TEXT", PolygonFromJson, { dependsOn: [extension] }) as never;

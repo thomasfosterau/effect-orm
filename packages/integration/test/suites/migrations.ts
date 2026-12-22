@@ -587,6 +587,7 @@ export const migrations = (h: Harness) => {
         const cols: Record<string, ReturnType<typeof c.text>> = {};
         // Version i adds column c{i} and writes a row with it.
         const version = Effect.fnUntraced(function* (i: number) {
+          // SAFETY: the columns are typed loosely to build a table of many versions.
           cols[`c${i}`] = c.text().nullable() as never;
           const t = Table.make("wide", { id: c.integer().autoIncrement(), ...cols });
           yield* m.apply(Database.make("lib", { wide: t }));

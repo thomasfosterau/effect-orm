@@ -85,6 +85,7 @@ const bytes = (u: Uint8Array): ArrayBuffer => {
 };
 
 /** A float32 vector, as its binary form (a BLOB) or JSON text. */
+// SAFETY: the transformation decodes the float32 BLOB to its elements, and encodes them back.
 export const Float32: Schema.Codec<ReadonlyArray<number>, Uint8Array> = Schema.Uint8Array.pipe(
   Schema.decodeTo(
     Schema.Array(Float),
@@ -96,6 +97,7 @@ export const Float32: Schema.Codec<ReadonlyArray<number>, Uint8Array> = Schema.U
 ) as never;
 
 /** An int8 vector: each element an integer from -128 to 127. */
+// SAFETY: the transformation decodes the int8 BLOB to its elements, and encodes them back.
 export const Int8: Schema.Codec<ReadonlyArray<number>, Uint8Array> = Schema.Uint8Array.pipe(
   Schema.decodeTo(
     Schema.Array(Schema.Int),
@@ -126,8 +128,11 @@ const vector =
   ) =>
   (dimensions: number): VecColumn<S> => {
     // A codec per column type, so `vec0` knows its dimensions.
+    // SAFETY: `annotate` keeps the codec's type.
     const codec = base.annotate({}) as S;
     vecTypes.set(codec, `${element}[${dimensions}]`);
+    // SAFETY: the column stores the vector as a BLOB and depends on the extension, as
+    // `VecColumn<S>` states.
     return custom("BLOB", codec, { dependsOn: [extension] }) as never;
   };
 
@@ -190,6 +195,7 @@ const tableOf =
     const nameOf = VirtualTable.columnNameOf(columns);
     const partition = HashSet.fromIterable<string>(options.partitionKeys ?? []);
     const auxiliary = HashSet.fromIterable<string>(options.auxiliary ?? []);
+    // SAFETY: `distanceMetric` maps column keys to metrics.
     const metric = (options.distanceMetric ?? {}) as Record<string, DistanceMetric>;
     const entries = R.toEntries(columns);
     const pk = entries.find(([k, c]) => c.config.primaryKey && k !== "rowid")?.[0];
@@ -218,6 +224,7 @@ const tableOf =
         c.config.sqlType.toUpperCase() === "INTEGER" ? new ColumnBuilder(BoundInt, c.config) : c,
       ]),
     );
+    // SAFETY: the table is built from the declared columns, named `name`, as `TableFn` states.
     return VirtualTable.make(name, {
       extension,
       module: "vec0",

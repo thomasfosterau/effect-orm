@@ -122,6 +122,8 @@ const checkCompatible = (
   forEach: string,
   fn: Function.PgFunction,
 ) => {
+  // SAFETY: a trigger function made by `Function.trigger` carries `trigger`; reading it on another
+  // is `undefined`.
   const info = (fn as Partial<Function.TriggerFunction<Table.AnyTable, Event, Function.ForEach>>)
     .trigger;
   if (!info) return;
@@ -129,6 +131,7 @@ const checkCompatible = (
     throw new DeclarationError({
       message: `Trigger ${name}: function ${fn.name} was written for table ${Table.qualifiedName(info.table)}`,
     });
+  // SAFETY: the function's events are trigger events, which are strings.
   const missing = events.filter((e) => !(info.events as ReadonlyArray<string>).includes(e));
   if (missing.length)
     throw new DeclarationError({
@@ -169,17 +172,22 @@ export function make(
 ): SchemaObject.SchemaObject {
   const forEach = options.forEach ?? "ROW";
   if (body === undefined) {
+    // SAFETY: without a body, the overloads take the options of a trigger over an existing
+    // function.
     const o = options as TriggerOptions<Table.AnyTable>;
     checkCompatible(name, o.table, o.events, forEach, o.function);
     return makeTrigger(name, o);
   }
+  // SAFETY: with a body, the overloads take inline options.
   const o = options as InlineOptions<Table.AnyTable, Event, Function.ForEach>;
   const fn = Function.trigger(
     o.functionName ?? name,
+    // SAFETY: the inline options carry the trigger function's declaration.
     {
       ...o,
       namespace: o.functionNamespace,
     } as Function.TriggerDeclaration<Table.AnyTable, Event, Function.ForEach>,
+    // SAFETY: the body is a function of the trigger context, as the overloads take it.
     body as any,
   );
   const when = o.when;

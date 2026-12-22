@@ -236,16 +236,28 @@ export class SelectQuery<
   }
 
   private ops = setOperations(() => ({ _tag: "Select", state: this.state }));
+  // SAFETY: the set operations combine this select's state; `SelectSetOperations` types them by its
+  // selection.
   union: SelectSetOperations<Sel, TM, Nullable, Joined, Outer, Bound>["union"] = this.ops
     .union as any;
+  // SAFETY: the set operations combine this select's state; `SelectSetOperations` types them by its
+  // selection.
   unionAll: SelectSetOperations<Sel, TM, Nullable, Joined, Outer, Bound>["unionAll"] = this.ops
     .unionAll as any;
+  // SAFETY: the set operations combine this select's state; `SelectSetOperations` types them by its
+  // selection.
   intersect: SelectSetOperations<Sel, TM, Nullable, Joined, Outer, Bound>["intersect"] = this.ops
     .intersect as any;
+  // SAFETY: the set operations combine this select's state; `SelectSetOperations` types them by its
+  // selection.
   intersectAll: SelectSetOperations<Sel, TM, Nullable, Joined, Outer, Bound>["intersectAll"] = this
     .ops.intersectAll as any;
+  // SAFETY: the set operations combine this select's state; `SelectSetOperations` types them by its
+  // selection.
   except: SelectSetOperations<Sel, TM, Nullable, Joined, Outer, Bound>["except"] = this.ops
     .except as any;
+  // SAFETY: the set operations combine this select's state; `SelectSetOperations` types them by its
+  // selection.
   exceptAll: SelectSetOperations<Sel, TM, Nullable, Joined, Outer, Bound>["exceptAll"] = this.ops
     .exceptAll as any;
 
@@ -463,6 +475,7 @@ export class SelectQuery<
    * primary inside a transaction and once the request wrote a table they read.
    */
   primary(): this {
+    // SAFETY: `with` keeps the builder's class and type parameters, changing only the routing.
     return this.with({ primary: true }) as this;
   }
 
@@ -525,6 +538,8 @@ export class SelectQuery<
       cte: { body, recursive: false, ...definedKeys({ materialized: options?.materialized }) },
       reads: sourcesOf(this.state),
     });
+    // SAFETY: the table is built from this select's flat selection, named `A`, as the signature
+    // states.
     return table as any;
   }
 
@@ -551,6 +566,8 @@ export class SelectQuery<
   >[SubqueryTypeId] {
     const plan = planSelect(this.state);
     const flat = isFlatSelection(effectiveSelection(this.state));
+    // SAFETY: the subquery's node and columns come from this select's plan, which decodes its row
+    // type.
     return {
       node: subqueryNode(this.state, plan),
       // A whole table is several columns, whatever its key count.
@@ -564,6 +581,8 @@ export class SelectQuery<
     QueryError,
     Requirements<Sel, InScope<TM>, Outer> | Unbound<Bound>
   > {
+    // SAFETY: the rows decode to the row type, so their head is an `Option` of it; the requirements
+    // are type-level.
     return Effect.map(this.limit(1).asEffect(), Arr.head) as any;
   }
 
@@ -579,6 +598,7 @@ export class SelectQuery<
     Requirements<Sel, InScope<TM>, Outer> | Unbound<Bound>
   > {
     const q = this.limit(1);
+    // SAFETY: the rows decode to the row type; the requirements are type-level.
     return Effect.flatMap(q.asEffect(), (rows) =>
       Arr.isReadonlyArrayNonEmpty(rows)
         ? Effect.succeed(rows[0])
@@ -601,6 +621,7 @@ export class SelectQuery<
       plan.schema,
       selectAccess(this.state),
     );
+    // SAFETY: the plan's schema decodes the row type; the requirements are type-level.
     return (
       writes.length ? Effect.tap(run, () => invalidate(this.state.conn, writes)) : run
     ) as any;
@@ -632,6 +653,7 @@ export class SelectQuery<
     QueryError,
     Requirements<Sel, InScope<TM>, Outer> | Unbound<Bound>
   > {
+    // SAFETY: the stream decodes rows with this select's plan; the requirements are type-level.
     return streamSelect(this.state, options) as any;
   }
 
@@ -659,6 +681,7 @@ export class SelectQuery<
     return Effect.succeed({
       conn: this.state.conn,
       compiled: compileSelect(this.state, plan)(this.state.conn.dialect),
+      // SAFETY: the plan's decoder decodes the row type.
       decode: plan.decode as any,
     });
   }
@@ -678,6 +701,8 @@ export class SelectQuery<
     QueryError,
     Requirements<Sel, InScope<TM>, Outer> | Unbound<Bound>
   > {
+    // SAFETY: the reactive query reruns this select, so it yields its rows; the requirements are
+    // type-level.
     return this.state.conn.reactivity.stream(this.reactiveKeys(options), this.fromPrimary()) as any;
   }
 
@@ -689,6 +714,8 @@ export class SelectQuery<
     never,
     Requirements<Sel, InScope<TM>, Outer> | Unbound<Bound> | EffectScope.Scope
   > {
+    // SAFETY: the reactive query reruns this select, so it yields its rows; the requirements are
+    // type-level.
     return this.state.conn.reactivity.query(this.reactiveKeys(options), this.fromPrimary()) as any;
   }
 

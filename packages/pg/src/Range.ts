@@ -119,6 +119,7 @@ const readRange = (text: string, i: number): [Option.Option<Range<string>>, numb
   }
   const close = text[j];
   if (close !== "]" && close !== ")") return [Option.none(), i];
+  // SAFETY: `open` is `[` or `(` and `close` is `]` or `)`, checked above, so together a `Bounds`.
   return [Option.some({ lower, upper, bounds: `${open}${close}` as Bounds }), j + 1];
 };
 
@@ -286,6 +287,7 @@ export const infoOf = (schema: AnyCodec): Option.Option<RangeInfo> =>
   Option.fromUndefinedOr(infos.get(schema) ?? infos.get(nonNull(schema)));
 
 const typeSchema = <T>(e: ElementType<T>) =>
+  // SAFETY: the union decodes ranges of `T`.
   Schema.Union([
     Schema.Literal("empty"),
     Schema.Struct({

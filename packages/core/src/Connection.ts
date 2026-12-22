@@ -242,7 +242,9 @@ export const clientFor = (conn: Connection, access: Access): Effect.Effect<SqlCl
 
 const isConnectionError = (error: unknown): boolean =>
   P.isObjectOrArray(error) &&
+  // SAFETY: `error` is an object; reading an absent property is `undefined`.
   (error as { readonly _tag?: unknown })._tag === "SqlError" &&
+  // SAFETY: `error` is an object; reading an absent property is `undefined`.
   (error as { readonly reason?: { readonly _tag?: unknown } }).reason?._tag === "ConnectionError";
 
 /**
@@ -526,6 +528,7 @@ const rowsDecoder = <A>(schema: Schema.Codec<A, any, never, never>) => {
     decoder = Schema.decodeUnknownEffect(Schema.Array(schema));
     rowsDecoders.set(schema, decoder);
   }
+  // SAFETY: the decoder was built from `Schema.Array(schema)`, so it decodes an array of `A`.
   return decoder as (input: unknown) => Effect.Effect<ReadonlyArray<A>, Schema.SchemaError>;
 };
 
@@ -559,6 +562,8 @@ export interface BatchStep<A> {
   readonly writes?: string;
 }
 
+// SAFETY: `Symbol.for` returns the same symbol for the same key; declaring it `unique` gives it a
+// type of its own.
 export const BatchStepId: unique symbol = Symbol.for("effect-orm/BatchStep") as any;
 
 /** A query that can run as one statement of `db.batch`. */
@@ -620,6 +625,7 @@ export const executeBatch = (
     );
     const decoded = yield* Effect.forEach(
       steps,
+      // SAFETY: the driver returns one result set per statement, in order.
       (step, i) => step.decode(results[i] as RawRows, step.compiled.sql),
       { concurrency: 1 },
     );

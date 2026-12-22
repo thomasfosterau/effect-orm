@@ -110,6 +110,7 @@ export const schedule = (
   range("daysOfWeek", 0, 7, when.daysOfWeek);
   const m = Table.meta(table);
   const index = options.clusteringIndex;
+  // SAFETY: the schema object is the squeeze registration, as its declared type states.
   return SchemaObject.make(
     {
       kind: "squeezeTable",
@@ -159,19 +160,25 @@ const insert = (d: ScheduledDefinition): string => {
     ["tabschema", schemaSql(d)],
     ["tabname", lit(d.tabname)],
     ["schedule", scheduleValue(d.schedule)],
+    // SAFETY: a pair of a parameter's name and its SQL.
     ...(d.freeSpaceExtra !== undefined
       ? [["free_space_extra", numericLiteral(d.freeSpaceExtra)] as [string, string]]
       : []),
+    // SAFETY: a pair of a parameter's name and its SQL.
     ...(d.minSize !== undefined
       ? [["min_size", numericLiteral(d.minSize)] as [string, string]]
       : []),
+    // SAFETY: a pair of a parameter's name and its SQL.
     ...(d.vacuumMaxAge !== undefined
       ? [["vacuum_max_age", `${lit(d.vacuumMaxAge)}::interval`] as [string, string]]
       : []),
+    // SAFETY: a pair of a parameter's name and its SQL.
     ...(d.maxRetry !== undefined
       ? [["max_retry", numericLiteral(d.maxRetry)] as [string, string]]
       : []),
+    // SAFETY: a pair of a parameter's name and its SQL.
     ...(d.skipAnalyze ? [["skip_analyze", "true"] as [string, string]] : []),
+    // SAFETY: a pair of a parameter's name and its SQL.
     ...(d.clusteringIndex !== undefined
       ? [["clustering_index", lit(d.clusteringIndex)] as [string, string]]
       : []),

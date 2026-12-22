@@ -153,6 +153,7 @@ export type Constraint<L extends string = string> =
 
 export type AnyConstraint = Constraint<any>;
 
+// SAFETY: the brand is a phantom type: nothing reads it at run time.
 const phantom = {} as Base<any>[TypeId];
 
 /**
@@ -293,6 +294,7 @@ export const exclude = (name?: string, using = "gist"): ExcludeBuilder => ({
   on: (...elements) => {
     const named = Option.fromUndefinedOr(name);
     const base = makeExclude<any>({ name: named, using, elements, where: Option.none() });
+    // SAFETY: the builder's constraint is typed by the elements' tables at the call site.
     return Object.assign(base, {
       where: (condition: AnyExpr) =>
         makeExclude<any>({ name: named, using, elements, where: Option.some(condition) }),

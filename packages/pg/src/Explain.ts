@@ -268,6 +268,7 @@ export const explain = <E = never>(
       .withTransaction(Effect.flatMap(run, (plan) => Effect.fail(new Rollback(plan))))
       .pipe(
         Effect.catch((e: unknown) =>
+          // SAFETY: a `Rollback` carries the plan; any other failure is the run's own.
           e instanceof Rollback
             ? Effect.succeed(e.value as Plan)
             : Effect.fail(e as SqlError | Schema.SchemaError),

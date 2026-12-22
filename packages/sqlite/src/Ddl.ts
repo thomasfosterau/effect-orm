@@ -91,9 +91,11 @@ const postgresOptions = [
 
 /** Whether a table is `STRICT` (see `Table.strict`). */
 export const isStrict = (table: Snapshot.TableSnapshot): boolean =>
+  // SAFETY: a SQLite table's options are its `strict` and `withoutRowid` flags.
   ((table.definition.options ?? {}) as { readonly strict?: boolean }).strict === true;
 
 export const createTable = (table: Snapshot.TableSnapshot, name: string = table.name): string => {
+  // SAFETY: a SQLite table's options are its `strict` and `withoutRowid` flags.
   const options = (table.definition.options ?? {}) as {
     readonly strict?: boolean;
     readonly withoutRowid?: boolean;

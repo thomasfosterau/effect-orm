@@ -44,6 +44,7 @@ export const json = <S extends Schema.Top>(
   name: string,
   schema: S & Schema.Codec<S["Type"], S["Encoded"]>,
 ): Channel<S["Type"]> =>
+  // SAFETY: `fromJsonString` decodes `S`'s type from its JSON text.
   make(name, Schema.fromJsonString(schema) as Schema.Codec<S["Type"], string>);
 
 /** `listen` was given a client that cannot hold a listening connection. */
@@ -72,6 +73,8 @@ interface Listener {
 }
 
 const hasListen = (client: unknown): client is Listener =>
+  // SAFETY: `client` is an object; reading an absent `listen` is `undefined`, and the predicate
+  // checks it.
   P.isFunction((client as Partial<Listener>).listen);
 
 /** Send `value` on `channel` (`pg_notify`): on commit, inside a transaction. */

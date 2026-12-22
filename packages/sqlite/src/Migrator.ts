@@ -116,6 +116,7 @@ const trigger = Migration.kind<TriggerDefinition>({
 const extension: Migration.KindRenderer = { create: () => [], drop: () => [] };
 
 const createVirtual = (o: Snapshot.ObjectSnapshot): Array<string> => {
+  // SAFETY: a virtual table's definition is a `VirtualTableDefinition`.
   const d = o.definition as VirtualTableDefinition;
   return [
     `CREATE VIRTUAL TABLE ${quote(o.name)} USING ${d.module}(${d.args.join(", ")})`,
@@ -124,6 +125,7 @@ const createVirtual = (o: Snapshot.ObjectSnapshot): Array<string> => {
 };
 
 const dropVirtual = (o: Snapshot.ObjectSnapshot): Array<string> => [
+  // SAFETY: a virtual table's definition is a `VirtualTableDefinition`.
   ...(o.definition as VirtualTableDefinition).drop,
   `DROP TABLE IF EXISTS ${quote(o.name)}`,
 ];
@@ -215,6 +217,8 @@ export const { plan, baseline, history } = migrator;
 
 /** Migrate to the declaration, after loading its loadable extensions. */
 export const apply: typeof migrator.apply = (database, options) =>
+  // SAFETY: loading the extensions first adds no error or requirement of its own beyond
+  // `migrator.apply`'s.
   withExtensions(database, migrator.apply(database, options)) as never;
 export const stateTable = Migration.stateTable;
 

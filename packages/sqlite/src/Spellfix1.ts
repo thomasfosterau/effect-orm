@@ -60,6 +60,7 @@ type TableFn = <const Name extends string>(
 const tableOf =
   (extension: Extension.AnyExtension): TableFn =>
   (name) =>
+    // SAFETY: the table has spellfix1's columns, named `name`, as `TableFn` states.
     VirtualTable.make(name, {
       extension,
       module: "spellfix1",

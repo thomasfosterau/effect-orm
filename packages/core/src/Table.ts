@@ -252,6 +252,7 @@ const tables = new WeakMap<WeakKey, AnyTable>();
 export const ofColumn = (column: WeakKey): Option.Option<AnyTable> =>
   Option.fromUndefinedOr(tables.get(column));
 
+// SAFETY: the brand is a phantom type: nothing reads it at run time.
 const phantom = {} as Expr<any, any>[ExprTypeId];
 
 const bindColumn = (
@@ -263,6 +264,7 @@ const bindColumn = (
 ): AnyColumn => {
   const name = config.name ?? key;
   const node: Node = { _tag: "Column", table, name };
+  // SAFETY: every member of `AnyColumn` is set here, and its expression brand is the phantom above.
   return {
     [ExprTypeId]: phantom,
     _tag: "Column",
@@ -328,6 +330,8 @@ type BuildersAllowed<B extends Record<string, AnyColumnBuilder>> = Dialect.Allow
   Dialect.DialectsOf<B[keyof B]["schema"]>
 >;
 
+// SAFETY: `build` makes the table from `columns` at run time; its precise type is `make`'s declared
+// result.
 export const make = <const TName extends string, const B extends Record<string, AnyColumnBuilder>>(
   name: TName,
   columns: B,
@@ -349,6 +353,8 @@ export const makeIn =
       table: Table<TName, BindColumns<TName, B>>,
     ) => ReadonlyArray<Constraint<NoInfer<TName> | BuildersAllowed<B>>>,
   ): Table<TName, BindColumns<TName, B>> =>
+    // SAFETY: `build` makes the table from `columns` at run time; its precise type is the declared
+    // result.
     build(name, name, columns, constraints, namespace) as any;
 
 // ---------------------------------------------------------------------------
@@ -583,8 +589,10 @@ const fromFields = (
     const override = overrides[key];
     if (override !== undefined && !P.isFunction(override)) {
       // a replacement keeps the field's name annotation, unless it names itself
+      // SAFETY: an override that is not a function is a column builder, as `Overrides` types it.
       const replacement = override as AnyColumnBuilder;
       const fieldName = Option.getOrUndefined(
+        // SAFETY: every field of a schema struct is a codec.
         Option.flatMap(annotation<ColumnAnnotation>((field as AnyCodec).ast, "sqlColumn"), (a) =>
           Option.fromUndefinedOr(a.name),
         ),
@@ -597,20 +605,27 @@ const fromFields = (
       );
       continue;
     }
+    // SAFETY: every field of a schema struct is a codec.
     const inferred = columnFromSchemaWith(field as AnyCodec, rule, target, key);
     const column = adjust ? adjust(key, inferred, override !== undefined) : inferred;
     builders[key] = named(
       key,
+      // SAFETY: a function override maps the inferred builder to a builder, as `Overrides` types
+      // it.
       P.isFunction(override)
         ? (override as (c: AnyColumnBuilder) => AnyColumnBuilder)(column)
         : column,
     );
   }
+  // SAFETY: `build` makes the table from the derived builders; `FromSchemaFn` states its precise
+  // type.
   return build(name, name, builders, constraints) as any;
 };
 
 /** `fromSchema` for a target, trying `rule` first: for dialect packages. */
 export const fromSchemaWith = <D extends Target>(target: D, rule?: SchemaRule): FromSchemaFn<D> =>
+  // SAFETY: the implementation takes the arguments `FromSchemaFn`'s overloads accept, and returns
+  // what they state.
   ((
     name: string,
     schema: { readonly fields: Schema.Struct.Fields; readonly ast?: SchemaAST.AST },
@@ -703,7 +718,10 @@ export interface FromModelFn<D extends Target> {
 
 /** `fromModel` for a target, trying `rule` first: for dialect packages. */
 export const fromModelWith = <D extends Target>(target: D, rule?: SchemaRule): FromModelFn<D> =>
+  // SAFETY: the implementation takes the arguments `FromModelFn`'s overloads accept, and returns
+  // what they state.
   ((name: string, model: AnyModel, ...args: Array<unknown>) => {
+    // SAFETY: a `Model.Class` keeps its variant fields under `VariantSchema.TypeId`.
     const variants = model[VariantSchema.TypeId] as MutableFields;
     return fromFields(
       name,
@@ -714,6 +732,7 @@ export const fromModelWith = <D extends Target>(target: D, rule?: SchemaRule): F
       (key, column, overridden) => {
         const variant = variants[key];
         if (!VariantSchema.isField(variant)) return column;
+        // SAFETY: a variant field's schemas are keyed by variant name.
         const insert = R.get(variant.schemas as Readonly<Record<string, Schema.Top>>, "insert");
         if (Option.isNone(insert)) {
           if (!overridden)
@@ -811,6 +830,8 @@ export const alias = <T extends AnyTable, const A extends string>(
   const defs: Record<string, { schema: AnyCodec; config: ColumnConfig }> = {};
   for (const [key, col] of R.toEntries(m.columns))
     defs[key] = { schema: col.codec, config: col.config };
+  // SAFETY: `build` copies the table's columns under the alias; the declared result is their
+  // rebound type.
   return build(aliasName, m.sqlName, defs, undefined, m.namespace) as any;
 };
 
@@ -916,6 +937,7 @@ export const selectSchema = <T extends AnyTable>(
     schema = Schema.Struct(mapColumns(table, (c) => c.schema));
     selectSchemas.set(table, schema);
   }
+  // SAFETY: the schema is built from the table's columns, so it decodes `Select<T>`.
   return schema as any;
 };
 
@@ -923,6 +945,8 @@ export const selectSchema = <T extends AnyTable>(
 export const insertSchema = <T extends AnyTable>(
   table: T,
 ): Schema.Struct<InsertFields<Columns<T>>> =>
+  // SAFETY: the struct is built from the table's columns, optional where an insert may leave them
+  // out.
   Schema.Struct(
     mapColumns(
       table,
@@ -935,6 +959,7 @@ export const insertSchema = <T extends AnyTable>(
 export const updateSchema = <T extends AnyTable>(
   table: T,
 ): Schema.Struct<UpdateFields<Columns<T>>> =>
+  // SAFETY: the struct is built from the table's columns, each optional.
   Schema.Struct(mapColumns(table, (c) => Schema.optionalKey(c.schema), true)) as any;
 
 /** A column's value as JSON: its decoded type, encoded the way `Schema.toCodecJson` does. */
@@ -945,6 +970,7 @@ type JsonOf<S extends Schema.Top> =
 
 // A nullable column is `null` in JSON, not a tagged `Option`.
 const jsonOf = (schema: Schema.Top): Schema.Top =>
+  // SAFETY: a column's schema is a codec.
   isNullable(schema as AnyCodec)
     ? Schema.OptionFromNullOr(jsonOf(nonNull(schema as AnyCodec)))
     : Schema.toCodecJson(Schema.toType(schema));
@@ -961,6 +987,7 @@ type JsonFields<Cols> = {
  * a string, ...) instead of to the driver's row.
  */
 export const jsonSchema = <T extends AnyTable>(table: T): Schema.Struct<JsonFields<Columns<T>>> =>
+  // SAFETY: the struct is built from the table's columns, each encoded to JSON as `JsonOf` states.
   Schema.Struct(mapColumns(table, (c) => jsonOf(c.schema))) as any;
 
 type ModelField<C> = C extends { readonly schema: infer S extends AnyCodec }
@@ -1014,6 +1041,7 @@ export const modelFields = <T extends AnyTable>(table: T): ModelFields<T> => {
           jsonUpdate: json,
         });
   }
+  // SAFETY: `out` has a field for each column, built as `ModelFields` states.
   return out as ModelFields<T>;
 };
 
@@ -1083,6 +1111,7 @@ export const getConfig = <T extends AnyTable>(table: T): TableConfig<T> => {
   return {
     name: m.name,
     sqlName: m.sqlName,
+    // SAFETY: the table's columns are `Columns<T>`; `meta` returns them untyped.
     columns: m.columns as Columns<T>,
     primaryKey: primaryKeyColumns(table),
     uniques: [
@@ -1197,9 +1226,11 @@ export const unsafeMakeDerived = (
   for (const [key, schema] of R.toEntries(columns))
     defs[key] = { schema, config: derivedConfig(key) };
   const table = build(name, options.sqlName, defs, undefined, options.namespace);
+  // SAFETY: the derived table keeps every member of the built one, plus its source, CTE and reads.
   return {
     ...table,
     [TableTypeId]: {
+      // SAFETY: a table's metadata is an object.
       ...(table[TableTypeId] as object),
       ...definedKeys({ source: options.source, cte: options.cte, reads: options.reads }),
     },

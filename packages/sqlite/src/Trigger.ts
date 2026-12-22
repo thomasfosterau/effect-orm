@@ -131,6 +131,7 @@ export function make(
     readonly OLD: Row<Table.AnyTable>;
   }) => ReadonlyArray<Stmt>,
 ): SchemaObject.SchemaObject {
+  // SAFETY: `NEW` and `OLD` are rows of the trigger's table, as the body's parameter types them.
   const ctx = { NEW: row(options.table, "new"), OLD: row(options.table, "old") } as any;
   const statements = body?.(ctx);
   const when = P.isFunction(options.when) ? options.when(ctx) : options.when;
@@ -151,6 +152,7 @@ export function make(
             return e.sql(snap.dialect);
           })
         : (() => {
+            // SAFETY: without statements, the options are the untyped ones that carry a `body`.
             const b = (options as TriggerOptions<Table.AnyTable>).body;
             return P.isString(b) ? [b] : b;
           })();

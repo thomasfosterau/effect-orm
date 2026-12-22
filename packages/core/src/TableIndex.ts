@@ -168,6 +168,8 @@ export const make = <
   on: ReadonlyArray<Expr<unknown, Table.Scope<T>> | Key<Table.Name<T>>>,
   options?: O,
 ): Index<N, RequiresOf<O>> =>
+  // SAFETY: the index is made from the declaration; its name and requirements are the declared
+  // ones.
   SchemaObject.make(
     {
       kind: "index",

@@ -147,6 +147,7 @@ export const kinds = {
       const out: Array<string> = [];
       if (!Equal.equals(a.tables, b.tables)) {
         out.push(
+          // SAFETY: a publication's `tables` are the qualified names of the tables it publishes.
           `ALTER PUBLICATION ${q(after.name)} SET TABLE ${(a.tables as ReadonlyArray<string>).join(", ")}`,
         );
       }

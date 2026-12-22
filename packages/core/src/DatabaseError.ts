@@ -203,6 +203,7 @@ export const mapConstraint =
       if (!isConstraintViolation(e) || Option.isNone(e.constraint)) return e;
       const name = e.constraint.value;
       const handler = Object.hasOwn(handlers, name) ? handlers[name] : undefined;
+      // SAFETY: `handler` is the handler of `H` for this constraint.
       return handler ? (handler(e) as ReturnType<H[keyof H]>) : e;
     });
 

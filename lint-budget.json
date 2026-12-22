@@ -1,5 +1,4 @@
 {
   "effect(imperative-loops)": 184,
-  "effect(no-unknown-parameters)": 109,
-  "effect(require-safety-comment-for-type-assertion)": 471
+  "effect(no-unknown-parameters)": 109
 }

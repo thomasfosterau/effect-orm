@@ -324,6 +324,7 @@ export const connect = <
   const O extends ConnectOptions<any, any> = {},
 >(
   database: D,
+  // SAFETY: an omitted options object is the empty options, which `O` defaults to.
   options: O = {} as O,
 ): Connect<D, O> => ({ _tag: "Connect", database, options });
 
@@ -371,6 +372,8 @@ const builders = (
   route: (table: Table.AnyTable) => Connection,
   ctes: ReadonlyArray<Table.AnyTable> = [],
 ): Builders<any> =>
+  // SAFETY: each builder is made for the table it is given, routed by `route`; `Builders` types
+  // them per table at the call site.
   ({
     select: (selection?: Selection) => new SelectBuilder(route, selection, false, ctes),
     selectDistinct: (selection?: Selection) => new SelectBuilder(route, selection, true, ctes),
@@ -390,6 +393,8 @@ const builders = (
     deleteFrom: (table: Table.AnyTable) => new DeleteBuilder(route(table), table),
     mergeInto: (table: Table.AnyTable) => new MergeBuilder(route(table), table),
     count: (table: Table.AnyTable, where?: AnyExpr) => {
+      // SAFETY: the count query reads `table`, which `Builders["count"]` checked; its one row is `{
+      // n }`.
       const q = new SelectBuilder(route, { n: count() }, false, ctes).from(table as any) as any;
       return Effect.map(
         (where === undefined ? q : q.where(where)).asEffect(),
@@ -413,6 +418,7 @@ const reactivityFor = (primary: SqlClient.SqlClient): Effect.Effect<Reactivity.R
 
 const databaseClient = (database: Database.AnyDatabase, conn: Connection): DatabaseClient<any> => {
   const names = HashSet.fromIterable(
+    // SAFETY: a database's tables are tables.
     (R.values(database.tables) as ReadonlyArray<Table.AnyTable>).map((t) => Table.qualifiedName(t)),
   );
   // SAFETY: the object implements every member of `DatabaseClient`; its builders are typed per table at the call site.
@@ -546,12 +552,15 @@ export class ClientConfigError extends Schema.TaggedError<ClientConfigError>(
 export const make = <const I extends ReadonlyArray<Input>>(
   ...inputs: I
 ): Effect.Effect<Client<DatabaseOf<I[number]>>, ErrorOf<I[number]>, RequirementsOf<I[number]>> =>
+  // SAFETY: the client is built from the inputs' databases and connections; the error and
+  // requirement types are the connections' own.
   Effect.gen(function* () {
     const clients: Record<string, DatabaseClient<any>> = {};
     const owners = MutableHashMap.empty<string, Array<Connection>>();
     yield* Effect.forEach(
       inputs,
       Effect.fnUntraced(function* (input) {
+        // SAFETY: a bare database connects with no options.
         const { database, options } = Database.isDatabase(input)
           ? { database: input, options: {} as ConnectOptions<any, any> }
           : input;
@@ -578,6 +587,7 @@ export const make = <const I extends ReadonlyArray<Input>>(
         };
         const client = databaseClient(database, conn);
         clients[database.name] = client;
+        // SAFETY: a database's tables are tables.
         for (const t of R.values(database.tables) as ReadonlyArray<Table.AnyTable>) {
           const name = Table.qualifiedName(t);
           MutableHashMap.set(owners, name, [...ownersOf(owners, name), conn]);
@@ -588,6 +598,8 @@ export const make = <const I extends ReadonlyArray<Input>>(
     const connections = Arr.dedupe([...MutableHashMap.values(owners)].flat());
     const routed = builders(routeTo(owners, connections));
     const single = inputs.length === 1 ? R.values(clients)[0] : undefined;
+    // SAFETY: the client has the routed builders, every database's client by name, and the only
+    // database's own members when there is one, as `Client` states.
     return { ...single, ...routed, ...clients, databases: clients } as any;
   }) as any;
 
@@ -746,6 +758,8 @@ export const Service =
                     message: `Client.Service "${id}": no connection for database "${database.name}"`,
                   }),
                 );
+              // SAFETY: a layer entry is the database's primary; anything else is its full
+              // configuration.
               const options: DatabaseConfig<any, any> = Layer.isLayer(entry)
                 ? { primary: entry as Layer.Layer<SqlClient.SqlClient, any, any> }
                 : (entry as DatabaseConfig<any, any>);
@@ -765,7 +779,10 @@ export const Service =
           );
         }),
       );
+    // SAFETY: `make` over the declared databases builds the client `Tag` holds, from the
+    // `SqlClient` in the environment.
     const layerFromEnv = Layer.effect(Tag, make(...databases) as any);
+    // SAFETY: the service tag carries the layers and helpers `ServiceClass` declares.
     return Object.assign(Tag, {
       databases,
       layer,

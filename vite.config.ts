@@ -101,7 +101,6 @@ export default defineConfig({
       // `error` (drop its line) once its count reaches zero.
       "effect/imperative-loops": "warn",
       "effect/no-unknown-parameters": "warn",
-      "effect/require-safety-comment-for-type-assertion": "warn",
       // `@effect/vitest`'s test functions are test blocks too.
       "vitest/no-standalone-expect": [
         "error",

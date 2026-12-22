@@ -75,6 +75,7 @@ export const keyPredicates = (
   const size = Math.max(1, maxParameters - otherParameters());
   const chunks: Array<Predicate<string>> = [];
   for (let i = 0; i < keys.length; i += size)
+    // SAFETY: the keys are values of `column`.
     chunks.push(inArray(column, keys.slice(i, i + size) as ReadonlyArray<any>));
   return chunks;
 };

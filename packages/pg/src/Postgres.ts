@@ -526,6 +526,7 @@ const quantifier =
       const schema = singleColumn(source);
       return make(raw(`${word} `, parenthesized(source)), schema);
     }
+    // SAFETY: what is left of `Quantifier`'s arguments after a subquery is an array expression.
     const e = source as Expr<unknown, string>;
     return make(raw(`${word} (`, e.node, ")"), Schema.Unknown);
   };
@@ -599,6 +600,8 @@ export const generateSeries = <const A extends string>(
     fields: { value: SqlNumber },
     ordinality: false,
   });
+  // SAFETY: the table is built from the series' column, named by the alias, as the signature
+  // states.
   return table as never;
 };
 
@@ -651,6 +654,7 @@ export const unnest = <
   const codec = (col: UnnestColumn<any>): AnyCodec =>
     col.config.notNull ? col.schema : nullable(col.schema);
   const casts = R.toEntries(columns).map(([k, col]) => {
+    // SAFETY: `arrays` holds an array for each declared column, by key.
     const array = (arrays as Record<string, ReadonlyArray<unknown>>)[k] ?? [];
     return raw("CAST(", param(array, Schema.Array(codec(col))), ` AS ${col.config.sqlType}[])`);
   });
@@ -678,6 +682,8 @@ export const unnest = <
     fields: columnFields,
     ordinality: ordinality !== undefined,
   });
+  // SAFETY: the table is built from the declared columns, named by the alias, as the signature
+  // states.
   return table as never;
 };
 
@@ -746,6 +752,8 @@ export const rowsFrom = <
   const ordinality = options?.ordinality;
   const names = [...R.keys(fields), ...(ordinality ? [ordinality] : [])].map(quoteId).join(", ");
   if (ordinality) fields[ordinality] = SqlInt;
+  // SAFETY: the table is built from the sources' columns, named by the alias, as the signature
+  // states.
   return Table.unsafeMakeDerived(alias, fields, {
     sqlName: "",
     source: variant({
@@ -815,6 +823,7 @@ export const grouping = <
 >(
   ...es: Es
 ): NoInfer<Aggregate<number, Tables<Es> | PostgresOnly>> =>
+  // SAFETY: `GROUPING` decodes to an integer, never NULL.
   make(raw("GROUPING(", ...list(es), ")"), SqlInt, false) as never;
 
 // ---------------------------------------------------------------------------
@@ -898,6 +907,8 @@ type Element<A> = NonNull<A> extends ReadonlyArray<infer E> ? E : never;
 /** The element codec of an array codec (through a nullable one), or `Unknown`. */
 const elementCodec = (codec: AnyCodec): AnyCodec => {
   const schema = nonNull(codec);
+  // SAFETY: array schemas keep their element in `value` and unions their members in `members`;
+  // reading an absent one is `undefined`.
   const s = schema as { readonly value?: AnyCodec; readonly members?: ReadonlyArray<AnyCodec> };
   if (s.value && schema.ast._tag === "Arrays") return s.value;
   if (s.members) {
