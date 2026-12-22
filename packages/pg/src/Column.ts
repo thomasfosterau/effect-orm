@@ -630,4 +630,4 @@ export const schemaRule: Core.SchemaRule = (field, ast) => {
  */
 export const fromSchema: <S extends AnyCodec>(field: S) => Core.FromSchema<S, "postgres"> = (
   field,
-) => Core.fromSchemaWith(field, schemaRule, "postgres") as any;
+) => Core.fromSchemaWith(field, Option.some(schemaRule), "postgres") as any;

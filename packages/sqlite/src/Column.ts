@@ -127,4 +127,4 @@ export const schemaRule: Core.SchemaRule = (field, ast) => {
 
 /** `Column.fromSchema`, for SQLite: also stores bytes and JSON documents (see `schemaRule`). */
 export const fromSchema: <S extends AnyCodec>(field: S) => Core.FromSchema<S, "sqlite"> = (field) =>
-  Core.fromSchemaWith(field, schemaRule, "sqlite") as any;
+  Core.fromSchemaWith(field, Option.some(schemaRule), "sqlite") as any;
