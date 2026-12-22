@@ -560,7 +560,7 @@ export const annotation = <A>(ast: SchemaAST.AST, key: string): Option.Option<A>
   Arr.findLast(
     [ast.annotations, ...(ast.checks ?? []).map((c) => c.annotations)],
     // SAFETY: the caller names the annotation's type along with its key.
-    (annotations) => Option.fromUndefinedOr(annotations?.[key] as A | undefined),
+    (annotations) => Option.map(Option.fromUndefinedOr(annotations?.[key]), (value) => value as A),
   );
 
 /** `snake_case` for a camelCase key: `createdAt` -> `created_at`, `userID` -> `user_id`. */
@@ -653,21 +653,25 @@ export type SchemaRule = (
   encoded: SchemaAST.AST,
 ) => Option.Option<AnyColumnBuilder>;
 
-const checkIds = (
-  ast: SchemaAST.AST,
-): ReadonlyArray<{ readonly id: string; readonly payload: any }> =>
-  (ast.checks ?? []).flatMap((check) => {
-    const representation = check.annotations?.["representation"] as
-      | { readonly id: string; readonly payload: unknown }
-      | undefined;
-    return representation ? [representation] : [];
-  });
+type Representation = { readonly id: string; readonly payload: any };
+
+const representationOf = (
+  annotations: SchemaAST.AST["annotations"],
+): Option.Option<Representation> =>
+  Option.map(
+    Option.fromUndefinedOr(annotations?.["representation"]),
+    // SAFETY: Schema annotates its checks and declarations' `representation` with this shape.
+    (representation) => representation as Representation,
+  );
+
+const checkIds = (ast: SchemaAST.AST): ReadonlyArray<Representation> =>
+  (ast.checks ?? []).flatMap((check) => Arr.fromOption(representationOf(check.annotations)));
 
 /** The id of a checked or declared schema (`effect/schema/isInt`, `effect/schema/Date`...). */
-export const schemaIds = (ast: SchemaAST.AST): ReadonlyArray<string> => {
-  const own = ast.annotations?.["representation"] as { readonly id: string } | undefined;
-  return [...(own ? [own.id] : []), ...checkIds(ast).map((r) => r.id)];
-};
+export const schemaIds = (ast: SchemaAST.AST): ReadonlyArray<string> => [
+  ...Arr.fromOption(Option.map(representationOf(ast.annotations), (r) => r.id)),
+  ...checkIds(ast).map((r) => r.id),
+];
 
 /** `storage`, decoding on to `field` (whose encoded side is `storage`'s decoded side). */
 export const composeStorage = (storage: AnyCodec, field: AnyCodec): AnyCodec =>
@@ -760,12 +764,12 @@ const withAnnotation = (
  *     Column.fromSchema(Schema.String.check(Schema.isMaxLength(80))) // varchar(80)
  */
 export const fromSchema: <S extends AnyCodec>(field: S) => FromSchema<S> = (field) =>
-  fromSchemaWith(field, undefined, "portable") as any;
+  fromSchemaWith(field, Option.none(), "portable") as any;
 
 /** `fromSchema`, trying a dialect's own rule first: for dialect packages. */
 export const fromSchemaWith = (
   field: AnyCodec,
-  rule: SchemaRule | undefined,
+  rule: Option.Option<SchemaRule>,
   target: Target,
   key?: string,
 ): AnyColumnBuilder => {
@@ -779,13 +783,17 @@ export const fromSchemaWith = (
   let nullable = false;
   if (SchemaAST.isUnion(ast) && ast.types.some((t) => SchemaAST.isNull(t))) {
     const from = (field as { readonly from?: { readonly members?: unknown } }).from;
-    const members = (from?.members ?? undefined) as ReadonlyArray<AnyCodec> | undefined;
-    const rest = members?.filter((m) => SchemaAST.toEncoded(m.ast)._tag !== "Null");
-    if (members === undefined || rest === undefined || rest.length !== 1)
+    const rest = Option.fromUndefinedOr(from?.members).pipe(
+      // SAFETY: a union schema's `members` are its member codecs.
+      Option.filter((members): members is ReadonlyArray<AnyCodec> => Array.isArray(members)),
+      Option.map((members) => members.filter((m) => SchemaAST.toEncoded(m.ast)._tag !== "Null")),
+      Option.flatMap((rest) => (rest.length === 1 ? Arr.head(rest) : Option.none())),
+    );
+    if (Option.isNone(rest))
       throw new DeclarationError({
         message: `Column.fromSchema${where}: a field that encodes null must be Schema.OptionFromNullOr(...), or overridden`,
       });
-    inner = Arr.getUnsafe(rest, 0);
+    inner = rest.value;
     ast = SchemaAST.toEncoded(inner.ast);
     nullable = true;
   }
@@ -797,7 +805,10 @@ export const fromSchemaWith = (
           ...Option.getOrUndefined(annotation<ColumnAnnotation>(field.ast, "sqlColumn")),
         };
   const inferred = Option.getOrUndefined(
-    Option.orElse(rule ? rule(inner, ast) : Option.none(), () => portable(inner, ast)),
+    Option.orElse(
+      Option.flatMap(rule, (f) => f(inner, ast)),
+      () => portable(inner, ast),
+    ),
   );
   const column = inferred === undefined ? undefined : withAnnotation(inferred, annotated);
   if (column === undefined)

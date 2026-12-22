@@ -127,18 +127,16 @@ export interface TableMeta<TName extends string, Cols, TSqlName extends string =
    * For a subquery source: its query, for `WITH name AS (query)` when the
    * source is a common table expression (`db.with(source)`).
    */
-  readonly cte?:
-    | {
-        readonly body: Node;
-        readonly recursive: boolean;
-        /** `AS MATERIALIZED` (true) or `AS NOT MATERIALIZED` (false); unset lets the planner choose. */
-        readonly materialized?: boolean;
-        /** For a data-modifying CTE, the table it writes (qualified name). */
-        readonly writes?: string;
-        /** Clauses after the body: Postgres's `SEARCH ...` and `CYCLE ...`. */
-        readonly clauses?: Node;
-      }
-    | undefined;
+  readonly cte?: {
+    readonly body: Node;
+    readonly recursive: boolean;
+    /** `AS MATERIALIZED` (true) or `AS NOT MATERIALIZED` (false); unset lets the planner choose. */
+    readonly materialized?: boolean;
+    /** For a data-modifying CTE, the table it writes (qualified name). */
+    readonly writes?: string;
+    /** Clauses after the body: Postgres's `SEARCH ...` and `CYCLE ...`. */
+    readonly clauses?: Node;
+  };
   /**
    * For a subquery source: the tables and views its query reads (qualified
    * names), so a client routes a query over it to the database that has them.
@@ -258,7 +256,7 @@ const phantom = {} as Expr<any, any>[ExprTypeId];
 
 const bindColumn = (
   table: string,
-  namespace: string | undefined,
+  schemaName: Option.Option<string>,
   key: string,
   schema: AnyCodec,
   config: ColumnConfig,
@@ -274,7 +272,7 @@ const bindColumn = (
     key,
     name,
     table,
-    ...definedKeys({ namespace }),
+    ...Option.match(schemaName, { onNone: () => ({}), onSome: (namespace) => ({ namespace }) }),
     codec: schema,
     schema: config.notNull ? schema : nullable(schema),
     config,
@@ -290,8 +288,8 @@ const build = (
 ) => {
   const columns: Record<string, AnyColumn> = {};
   for (const [key, def] of R.toEntries(defs))
-    columns[key] = bindColumn(name, namespace, key, def.schema, def.config);
-  let built: ReadonlyArray<AnyConstraint> | undefined;
+    columns[key] = bindColumn(name, Option.fromUndefinedOr(namespace), key, def.schema, def.config);
+  let built = Option.none<ReadonlyArray<AnyConstraint>>();
   const table = {
     ...columns,
     [TableTypeId]: {
@@ -301,7 +299,12 @@ const build = (
       columns,
       ...definedKeys({
         constraints: constraintsOf
-          ? (): ReadonlyArray<AnyConstraint> => (built ??= constraintsOf(table))
+          ? (): ReadonlyArray<AnyConstraint> =>
+              Option.getOrElse(built, () => {
+                const made = constraintsOf(table);
+                built = Option.some(made);
+                return made;
+              })
           : undefined,
       }),
     },
@@ -552,14 +555,16 @@ const fromFields = (
   name: string,
   schema: { readonly fields: Schema.Struct.Fields; readonly ast?: SchemaAST.AST },
   args: ReadonlyArray<unknown>,
-  rule: SchemaRule | undefined,
+  rule: Option.Option<SchemaRule>,
   target: Target,
   adjust?: (key: string, column: AnyColumnBuilder, overridden: boolean) => AnyColumnBuilder,
 ) => {
-  const [overrides, constraints] = args as [
-    MutableFields | undefined,
-    ((table: any) => ReadonlyArray<AnyConstraint>) | undefined,
-  ];
+  const overrides: MutableFields = P.isObject(args[0]) ? args[0] : {};
+  const constraints = Option.getOrUndefined(
+    Option.liftPredicate(args[1], (f): f is (table: any) => ReadonlyArray<AnyConstraint> =>
+      P.isFunction(f),
+    ),
+  );
   const naming = Option.getOrUndefined(
     Option.flatMap(
       Option.flatMap(Option.fromUndefinedOr(schema.ast), (ast) =>
@@ -575,7 +580,7 @@ const fromFields = (
       : builder.named(nameOf(key));
   const builders: Record<string, AnyColumnBuilder> = {};
   for (const [key, field] of R.toEntries(schema.fields)) {
-    const override = overrides?.[key];
+    const override = overrides[key];
     if (override !== undefined && !P.isFunction(override)) {
       // a replacement keeps the field's name annotation, unless it names itself
       const replacement = override as AnyColumnBuilder;
@@ -610,7 +615,7 @@ export const fromSchemaWith = <D extends Target>(target: D, rule?: SchemaRule): 
     name: string,
     schema: { readonly fields: Schema.Struct.Fields; readonly ast?: SchemaAST.AST },
     ...args: Array<unknown>
-  ) => fromFields(name, schema, args, rule, target)) as FromSchemaFn<D>;
+  ) => fromFields(name, schema, args, Option.fromUndefinedOr(rule), target)) as FromSchemaFn<D>;
 
 /**
  * A table from an Effect Schema: a `Schema.Struct`, a `Schema.Class` or
@@ -700,20 +705,29 @@ export interface FromModelFn<D extends Target> {
 export const fromModelWith = <D extends Target>(target: D, rule?: SchemaRule): FromModelFn<D> =>
   ((name: string, model: AnyModel, ...args: Array<unknown>) => {
     const variants = model[VariantSchema.TypeId] as MutableFields;
-    return fromFields(name, model, args, rule, target, (key, column, overridden) => {
-      const variant = variants[key];
-      if (!VariantSchema.isField(variant)) return column;
-      const insert = (variant.schemas as Record<string, Schema.Top | undefined>)["insert"];
-      if (insert === undefined) {
-        if (!overridden)
-          throw new DeclarationError({
-            message: `Table.fromModel: field ${jsonText(key)} is generated by the database; override it with how (e.g. (c) => c.primaryKey().autoIncrement(), or .defaultSql(...))`,
-          });
-        return column;
-      }
-      const made = insert.ast.context?.constructorDefault as Effect.Effect<unknown> | undefined;
-      return made === undefined ? column : column.defaultEffect(Effect.orDie(made));
-    });
+    return fromFields(
+      name,
+      model,
+      args,
+      Option.fromUndefinedOr(rule),
+      target,
+      (key, column, overridden) => {
+        const variant = variants[key];
+        if (!VariantSchema.isField(variant)) return column;
+        const insert = R.get(variant.schemas as Readonly<Record<string, Schema.Top>>, "insert");
+        if (Option.isNone(insert)) {
+          if (!overridden)
+            throw new DeclarationError({
+              message: `Table.fromModel: field ${jsonText(key)} is generated by the database; override it with how (e.g. (c) => c.primaryKey().autoIncrement(), or .defaultSql(...))`,
+            });
+          return column;
+        }
+        return Option.match(Option.fromUndefinedOr(insert.value.ast.context?.constructorDefault), {
+          onNone: () => column,
+          onSome: (made) => column.defaultEffect(Effect.orDie(made)),
+        });
+      },
+    );
   }) as FromModelFn<D>;
 
 /**
@@ -1187,9 +1201,7 @@ export const unsafeMakeDerived = (
     ...table,
     [TableTypeId]: {
       ...(table[TableTypeId] as object),
-      source: options.source,
-      cte: options.cte,
-      reads: options.reads,
+      ...definedKeys({ source: options.source, cte: options.cte, reads: options.reads }),
     },
   } as AnyTable;
 };
