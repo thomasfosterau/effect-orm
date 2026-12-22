@@ -83,12 +83,12 @@ const allowed = {
 
 /** The options are rendered into raw SQL, so reject anything outside the declared values. */
 const checkValues = (options: TransactionOptions): void => {
-  for (const key of ["isolationLevel", "accessMode", "behavior"] as const) {
+  Arr.forEach(["isolationLevel", "accessMode", "behavior"] as const, (key) => {
     const value = options[key];
     // SAFETY: `allowed` lists the accepted values of each option.
     if (value !== undefined && !(allowed[key] as ReadonlyArray<string>).includes(value))
       throw new TransactionOptionsError(`Invalid transaction option ${key}: ${value}`);
-  }
+  });
   if (options.deferrable !== undefined && !P.isBoolean(options.deferrable))
     throw new TransactionOptionsError(
       `Invalid transaction option deferrable: ${String(options.deferrable)}`,
@@ -260,7 +260,7 @@ export const splitSlots = <A>(
 ): Array<A> => {
   const out: Array<A> = [];
   let last = 0;
-  for (const m of compiled.text.matchAll(MARKER)) {
+  Arr.forEach(compiled.text.matchAll(MARKER), (m) => {
     if (m.index > last) out.push(onText(compiled.text.slice(last, m.index)));
     const i = Number(m[1]);
     const slot = compiled.slots[i];
@@ -268,7 +268,7 @@ export const splitSlots = <A>(
       throw new DeclarationError({ message: `Compiled SQL refers to a missing slot ${i}` });
     out.push(onSlot(slot, i));
     last = m.index + m[0].length;
-  }
+  });
   if (last < compiled.text.length) out.push(onText(compiled.text.slice(last)));
   return out;
 };
@@ -289,7 +289,9 @@ const renderFragment = (
               message: "An Effect fragment with literal parameters cannot be inlined",
             });
           // A literal's own placeholders are already in its text.
-          for (const p of segment.params ?? []) bind(p);
+          Arr.forEach(segment.params ?? [], (p) => {
+            bind(p);
+          });
           return segment.value;
         case "Identifier":
           return dialect.quote(segment.value);

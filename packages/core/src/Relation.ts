@@ -477,11 +477,11 @@ const loadOne = (
   // One more round per nested relation, over every related row at once.
   return Effect.flatMap(values, (vs) => {
     const flat: Array<Row> = [];
-    for (const v of vs) {
+    Arr.forEach(vs, (v) => {
       // SAFETY: a `many` relation's value is an array of target rows, an `optional` one's an
       // `Option` of one, and a `one` relation's the row itself.
       flat.push(...(Array.isArray(v) ? v : Option.isOption(v) ? Option.toArray(v) : [v as Row]));
-    }
+    });
     return Effect.map(loadRows(db, flat, relation.nested), (loaded) => {
       let i = 0;
       return vs.map((v) =>

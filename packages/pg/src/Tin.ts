@@ -331,11 +331,11 @@ export const index = <const N extends string, T extends Table.AnyTable>(
   options: IndexOptions = {},
 ): Index.Index<N, "tin"> => {
   const withOptions: Record<string, string | number> = {};
-  for (const [key, sqlName] of R.toEntries(optionNames)) {
+  Arr.forEach(R.toEntries(optionNames), ([key, sqlName]) => {
     const value = options[key];
-    if (value === undefined) continue;
+    if (value === undefined) return;
     withOptions[sqlName] = P.isString(value) || P.isNumber(value) ? value : value.join(",");
-  }
+  });
   return Index.make(name, table, [column], {
     using: "tin",
     // SAFETY: the condition is over the index's table, as the options type it.

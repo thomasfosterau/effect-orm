@@ -289,8 +289,9 @@ const build = (
   namespace?: string,
 ) => {
   const columns: Record<string, AnyColumn> = {};
-  for (const [key, def] of R.toEntries(defs))
+  Arr.forEach(R.toEntries(defs), ([key, def]) => {
     columns[key] = bindColumn(name, Option.fromUndefinedOr(namespace), key, def.schema, def.config);
+  });
   let built = Option.none<ReadonlyArray<AnyConstraint>>();
   const table = {
     ...columns,
@@ -311,7 +312,9 @@ const build = (
       }),
     },
   };
-  for (const c of R.values(columns)) tables.set(c, table);
+  Arr.forEach(R.values(columns), (c) => {
+    tables.set(c, table);
+  });
   return table;
 };
 
@@ -585,7 +588,7 @@ const fromFields = (
       ? builder
       : builder.named(nameOf(key));
   const builders: Record<string, AnyColumnBuilder> = {};
-  for (const [key, field] of R.toEntries(schema.fields)) {
+  Arr.forEach(R.toEntries(schema.fields), ([key, field]) => {
     const override = overrides[key];
     if (override !== undefined && !P.isFunction(override)) {
       // a replacement keeps the field's name annotation, unless it names itself
@@ -603,7 +606,7 @@ const fromFields = (
           ? replacement
           : replacement.named(fieldName),
       );
-      continue;
+      return;
     }
     // SAFETY: every field of a schema struct is a codec.
     const inferred = columnFromSchemaWith(field as AnyCodec, rule, target, key);
@@ -616,7 +619,7 @@ const fromFields = (
         ? (override as (c: AnyColumnBuilder) => AnyColumnBuilder)(column)
         : column,
     );
-  }
+  });
   // SAFETY: `build` makes the table from the derived builders; `FromSchemaFn` states its precise
   // type.
   return build(name, name, builders, constraints) as any;
@@ -828,8 +831,9 @@ export const alias = <T extends AnyTable, const A extends string>(
 ): Table<A, RebindColumns<A, Columns<T>>, SqlName<T>> & DialectOf<T> => {
   const m = meta(table);
   const defs: Record<string, { schema: AnyCodec; config: ColumnConfig }> = {};
-  for (const [key, col] of R.toEntries(m.columns))
+  Arr.forEach(R.toEntries(m.columns), ([key, col]) => {
     defs[key] = { schema: col.codec, config: col.config };
+  });
   // SAFETY: `build` copies the table's columns under the alias; the declared result is their
   // rebound type.
   return build(aliasName, m.sqlName, defs, undefined, m.namespace) as any;
@@ -1028,7 +1032,7 @@ export type ModelFields<T extends AnyTable> = {
  */
 export const modelFields = <T extends AnyTable>(table: T): ModelFields<T> => {
   const out: MutableFields = {};
-  for (const [k, c] of R.toEntries(meta(table).columns)) {
+  Arr.forEach(R.toEntries(meta(table).columns), ([k, c]) => {
     const json = jsonOf(c.schema);
     out[k] = writtenByDatabase(c)
       ? Model.Field({ select: c.schema, json })
@@ -1040,7 +1044,7 @@ export const modelFields = <T extends AnyTable>(table: T): ModelFields<T> => {
           jsonCreate: isOptionalOnInsert(c) ? Schema.optionalKey(json) : json,
           jsonUpdate: json,
         });
-  }
+  });
   // SAFETY: `out` has a field for each column, built as `ModelFields` states.
   return out as ModelFields<T>;
 };
@@ -1223,8 +1227,9 @@ export const unsafeMakeDerived = (
   } = { sqlName: name },
 ): AnyTable => {
   const defs: Record<string, { schema: AnyCodec; config: ColumnConfig }> = {};
-  for (const [key, schema] of R.toEntries(columns))
+  Arr.forEach(R.toEntries(columns), ([key, schema]) => {
     defs[key] = { schema, config: derivedConfig(key) };
+  });
   const table = build(name, options.sqlName, defs, undefined, options.namespace);
   // SAFETY: the derived table keeps every member of the built one, plus its source, CTE and reads.
   return {

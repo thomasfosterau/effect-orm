@@ -25,6 +25,7 @@
  *     const vec = SqliteVec.extension.with({ path: "/opt/sqlite/vec0" })
  */
 import * as Effect from "effect/Effect";
+import * as Arr from "effect/Array";
 import * as MutableHashSet from "effect/MutableHashSet";
 import * as Option from "effect/Option";
 import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
@@ -140,11 +141,13 @@ export const collect = (
     e.requires.forEach(visit);
     out.push(e);
   };
-  for (const item of items) {
+  Arr.forEach(items, (item) => {
     if (Database.isDatabase(item)) {
-      for (const o of R.values(item.objects)) if (isExtension(o)) visit(o);
+      Arr.forEach(R.values(item.objects), (o) => {
+        if (isExtension(o)) visit(o);
+      });
     } else visit(item);
-  }
+  });
   return out;
 };
 

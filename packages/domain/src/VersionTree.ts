@@ -375,13 +375,13 @@ const rejectShared = (
   existing: { readonly source: string; readonly keys: ReadonlyArray<string> },
   injected: { readonly source: string; readonly keys: ReadonlyArray<string> },
 ): void => {
-  for (const key of injected.keys) {
+  Arr.forEach(injected.keys, (key) => {
     if (existing.keys.includes(key)) {
       fail(
         `${target} gets "${key}" from both ${existing.source} and ${injected.source}; rename the ${injected.source} key`,
       );
     }
-  }
+  });
 };
 
 const inList = (column: AnyExpr, values: ReadonlyArray<string>) =>
@@ -511,7 +511,7 @@ export function tables<
     );
   // Parents first, so a level's parent tables exist when it is built.
   const ordered = [...tree.levels].sort((a, b) => a.ancestors.length - b.ancestors.length);
-  for (const level of ordered) {
+  Arr.forEach(ordered, (level) => {
     const parent = Option.match(level.parent, {
       onNone: () => ({ name: identityName, stable: identity, version }),
       onSome: (name) => ({ name, ...builtOf(name) }),
@@ -600,15 +600,15 @@ export function tables<
       ],
     );
     MutableHashMap.set(built, level.name, { stable, version: levelVersion });
-  }
+  });
 
   const facts: Record<string, Record<string, Table.AnyTable>> = {};
-  for (const level of tree.levels) {
+  Arr.forEach(tree.levels, (level) => {
     const levelFacts: Record<string, Table.AnyTable> = {};
     facts[level.name] = levelFacts;
-    if (!level.factScoped) continue;
+    if (!level.factScoped) return;
     const levelVersion = builtOf(level.name).version;
-    for (const [key, builder] of R.toEntries(level.columns)) {
+    Arr.forEach(R.toEntries(level.columns), ([key, builder]) => {
       const name = `${level.name}_${columnName(key, builder)}`;
       levelFacts[key] = make(
         name,
@@ -628,12 +628,12 @@ export function tables<
           }),
         ],
       );
-    }
-  }
+    });
+  });
 
   const keyed: Record<string, Table.AnyTable> = {};
-  for (const level of tree.levels) {
-    if (Option.isNone(level.keyed)) continue;
+  Arr.forEach(tree.levels, (level) => {
+    if (Option.isNone(level.keyed)) return;
     const spec = level.keyed.value;
     const leafVersion = builtOf(level.name).version;
     const name = `${level.name}_${spec.name}`;
@@ -658,11 +658,11 @@ export function tables<
         }),
       ],
     );
-  }
+  });
 
   const pointers: Record<string, Table.AnyTable> = {};
   const indexes: Array<SchemaObject.SchemaObject> = [];
-  for (const pointer of root.pointers ?? []) {
+  Arr.forEach(root.pointers ?? [], (pointer) => {
     const name = `${pointer}_pointer`;
     const log: Table.AnyTable = make(
       name,
@@ -690,7 +690,7 @@ export function tables<
     indexes.push(
       Index.make(`${name}_id_seq_idx`, log, [columnOf(log, "id"), columnOf(log, "seq")]),
     );
-  }
+  });
 
   const all = [
     identity,
@@ -704,13 +704,13 @@ export function tables<
     ...R.values(pointers),
   ];
   const seen = MutableHashSet.empty<string>();
-  for (const table of all) {
+  Arr.forEach(all, (table) => {
     const name = Table.getName(table);
     if (MutableHashSet.has(seen, name)) {
       fail(`two of the tree's tables are named "${name}"; rename a level, key or pointer`);
     }
     MutableHashSet.add(seen, name);
-  }
+  });
 
   // SAFETY: every level, fact, key and pointer of `tree` was built above under its own name, as `Tables` maps them.
   return Fn.cast<object, Tables<S, H, IE, VE, P, I, V, A>>({
@@ -936,8 +936,8 @@ export const views = <
     parts: ReadonlyArray<{ readonly source: string; readonly selection: Selection }>,
   ) => {
     const sources = MutableHashMap.empty<string, string>();
-    for (const { source, selection } of parts) {
-      for (const key of R.keys(selection)) {
+    Arr.forEach(parts, ({ source, selection }) => {
+      Arr.forEach(R.keys(selection), (key) => {
         const earlier = MutableHashMap.get(sources, key);
         if (Option.isSome(earlier)) {
           fail(
@@ -945,8 +945,8 @@ export const views = <
           );
         }
         MutableHashMap.set(sources, key, source);
-      }
-    }
+      });
+    });
     return R.fromEntries(parts.flatMap(({ selection }) => R.toEntries(selection)));
   };
   const levelParts = (levels: ReadonlyArray<string>) =>
@@ -1050,13 +1050,15 @@ export const views = <
       .from(driver)
       .innerJoin(rootVersion, at(rootVersion))
       .innerJoin(identity, onId(id)(identity));
-    for (const name of joined) {
+    Arr.forEach(joined, (name) => {
       query = query.innerJoin(levelTables(name).version, at(levelTables(name).version));
-    }
-    for (const name of withStable(path)) {
+    });
+    Arr.forEach(withStable(path), (name) => {
       query = query.innerJoin(levelTables(name).stable, onId(id)(levelTables(name).stable));
-    }
-    for (const factTable of factTables(path)) query = query.leftJoin(factTable, at(factTable));
+    });
+    Arr.forEach(factTables(path), (factTable) => {
+      query = query.leftJoin(factTable, at(factTable));
+    });
     if (options.keyed) query = query.leftJoin(options.keyed, at(options.keyed));
     if (headRow) query = query.innerJoin(headRow, onId(id)(headRow));
     query = query.innerJoin(
@@ -1106,12 +1108,12 @@ export const views = <
         fail(
           `pointers names "${pointer}", which has no log; name it in VersionTree.tables' root.pointers`,
         );
-      for (const leaf of names) {
+      Arr.forEach(names, (leaf) => {
         // SAFETY: the tree's leaves are level names, which are strings.
         if (!(tree.leaves as ReadonlyArray<string>).includes(leaf)) {
           fail(`pointers.${pointer} names "${leaf}", which is not a leaf of this tree`);
         }
-      }
+      });
       const of = { name: pointer, log };
       return [
         pointer,
@@ -1239,27 +1241,29 @@ export const views = <
           versionZero,
           and(eq(id, columnOf(versionZero, "id")), eq(columnOf(versionZero, "version"), 0n)),
         );
-      for (const level of branch.ancestors) {
+      Arr.forEach(branch.ancestors, (level) => {
         query = query.innerJoin(levelTables(level).version, at(levelTables(level).version));
-      }
-      for (const level of withStable(spine)) {
+      });
+      Arr.forEach(withStable(spine), (level) => {
         query = query.innerJoin(levelTables(level).stable, onId(id)(levelTables(level).stable));
-      }
-      for (const fact of factTables(spine)) query = query.leftJoin(fact, at(fact));
+      });
+      Arr.forEach(factTables(spine), (fact) => {
+        query = query.leftJoin(fact, at(fact));
+      });
       // LEFT: a table below the branch only when `project` reads it.
-      for (const fact of factTables(lower)) {
+      Arr.forEach(factTables(lower), (fact) => {
         if (HashSet.has(read, Table.getName(fact))) query = query.leftJoin(fact, at(fact));
-      }
-      for (const level of lower) {
+      });
+      Arr.forEach(lower, (level) => {
         const { version: lowerVersion } = levelTables(level);
         if (HashSet.has(read, Table.getName(lowerVersion)))
           query = query.leftJoin(lowerVersion, at(lowerVersion));
-      }
-      for (const level of withStable(lower)) {
+      });
+      Arr.forEach(withStable(lower), (level) => {
         const { stable } = levelTables(level);
         if (HashSet.has(read, Table.getName(stable)))
           query = query.leftJoin(stable, onId(id)(stable));
-      }
+      });
       // Fail closed: for the leaf `type` names, every level below the branch
       // on its path has a row at the head (each probe a per-row subplan:
       // `OFFSET 0` keeps the planner from hashing it over the whole table).

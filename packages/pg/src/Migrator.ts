@@ -207,11 +207,10 @@ const storageList = (storage: Readonly<Record<string, string>>): string =>
 
 export const createTable = (table: Snapshot.TableSnapshot): string => {
   const o = tableOptions(table);
-  for (const k of ["strict", "withoutRowid"]) {
-    if (k in o) {
-      return Migration.unsupported(`Table ${table.name}: Postgres has no ${k} (a SQLite option)`);
-    }
-  }
+  Option.map(
+    Arr.findFirst(["strict", "withoutRowid"], (k) => k in o),
+    (k) => Migration.unsupported(`Table ${table.name}: Postgres has no ${k} (a SQLite option)`),
+  );
   const inherits = o.inherits?.length ? ` INHERITS (${o.inherits.map(qualified).join(", ")})` : "";
   const storage = o.storage && Arr.isReadonlyArrayNonEmpty(R.keys(o.storage));
   const tail = `${partitionClause(table)}${storage ? ` WITH (${storageList(o.storage)})` : ""}${
@@ -281,8 +280,12 @@ const alterOptions = (
   }
   const pb = (before.inherits ?? []).map(qualified);
   const pa = (after.inherits ?? []).map(qualified);
-  for (const p of pb) if (!pa.includes(p)) out.push(`${t} NO INHERIT ${p}`);
-  for (const p of pa) if (!pb.includes(p)) out.push(`${t} INHERIT ${p}`);
+  Arr.forEach(pb, (p) => {
+    if (!pa.includes(p)) out.push(`${t} NO INHERIT ${p}`);
+  });
+  Arr.forEach(pa, (p) => {
+    if (!pb.includes(p)) out.push(`${t} INHERIT ${p}`);
+  });
   return out;
 };
 
@@ -593,10 +596,9 @@ const functionOptions = (d: FunctionDefinition): string =>
   ].join("");
 
 /** A dollar quote the body does not contain. */
-const dollarQuote = (body: string): string => {
-  let tag = "fn";
-  for (let i = 1; body.includes("$" + tag + "$"); i++) tag = "fn" + i;
-  return "$" + tag + "$";
+const dollarQuote = (body: string, i = 0): string => {
+  const tag = i === 0 ? "$fn$" : `$fn${i}$`;
+  return body.includes(tag) ? dollarQuote(body, i + 1) : tag;
 };
 
 const createFunction = (o: Snapshot.ObjectSnapshot, d: FunctionDefinition) => {

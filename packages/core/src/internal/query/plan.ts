@@ -3,6 +3,7 @@
  * build) and the rendering helpers every statement shares.
  */
 import type * as Effect from "effect/Effect";
+import * as Arr from "effect/Array";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as MutableHashSet from "effect/MutableHashSet";
 import * as Option from "effect/Option";
@@ -70,13 +71,13 @@ export const planNode = (selection: Selection): PlanNode => {
     node = next;
   };
   const walk = (sel: Selection) => {
-    for (const [key, field] of R.toEntries(sel)) {
+    Arr.forEach(R.toEntries(sel), ([key, field]) => {
       if (isNested(field)) {
         step(key, nestedStart);
         walk(field);
         step(key, nestedEnd);
       } else step(key, field);
-    }
+    });
   };
   walk(selection);
   return node;
@@ -119,7 +120,7 @@ export const buildPlan = (
   const level = (sel: Selection, path: ReadonlyArray<string>): Level => {
     const builders: Array<(raw: MutableRow, out: MutableRow) => void> = [];
     const schemaFields: Record<string, AnyCodec> = {};
-    for (const [key, field] of R.toEntries(sel)) {
+    Arr.forEach(R.toEntries(sel), ([key, field]) => {
       if (Table.isTable(field)) {
         const m = Table.meta(field);
         const cols = R.values(m.columns).map((c) => {
@@ -134,7 +135,9 @@ export const buildPlan = (
             return;
           }
           const obj: MutableRow = {};
-          for (const c of cols) obj[c.key] = raw[c.alias];
+          Arr.forEach(cols, (c) => {
+            obj[c.key] = raw[c.alias];
+          });
           out[key] = obj;
         });
         const s = Table.selectSchema(field);
@@ -157,11 +160,13 @@ export const buildPlan = (
           [...tablesOf(field.node)].some((t) => MutableHashSet.has(nullable, t));
         schemaFields[key] = isNullable ? nullableCodec(field.schema) : field.schema;
       }
-    }
+    });
     return {
       build: (raw) => {
         const out: MutableRow = {};
-        for (const build of builders) build(raw, out);
+        Arr.forEach(builders, (build) => {
+          build(raw, out);
+        });
         return out;
       },
       schema: schemaFields,

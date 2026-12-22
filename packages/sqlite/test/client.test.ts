@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as Arr from "effect/Array";
 import * as Layer from "effect/Layer";
 import * as Reactivity from "effect/reactivity/Reactivity";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -177,11 +178,11 @@ describe("Client dialect detection", () => {
           ),
         { concurrency: 1 },
       );
-      for (const { error, driver } of failures) {
+      Arr.forEach(failures, ({ error, driver }) => {
         expect(error).toBeInstanceOf(Client.UnsupportedDialectError);
         expect(error).toMatchObject({ _tag: "UnsupportedDialectError", driver });
         expect(error.message).toContain(driver);
-      }
+      });
     }),
   );
 

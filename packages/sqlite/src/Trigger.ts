@@ -27,6 +27,7 @@
  * definition changes, and recreates it when the table is rebuilt.
  */
 import { Dialect, Expr, Query, SchemaObject, Table } from "@thomasfosterau/effect-orm";
+import * as Arr from "effect/Array";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as P from "effect/Predicate";
 import * as MutableHashSet from "effect/MutableHashSet";
@@ -148,7 +149,9 @@ export function make(
         ? statements.map((s) => {
             if (StatementTypeId in s) return s[StatementTypeId](snap.dialect);
             const e = s[Query.EmbedId]();
-            for (const source of e.sources) MutableHashSet.add(sources, source);
+            Arr.forEach(e.sources, (source) => {
+              MutableHashSet.add(sources, source);
+            });
             return e.sql(snap.dialect);
           })
         : (() => {

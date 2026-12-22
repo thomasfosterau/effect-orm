@@ -730,7 +730,7 @@ export const rowsFrom = <
 ): Derived<A, RowsFromRow<Ss, O>, never, "postgres"> => {
   const calls: Array<Node> = [];
   const fields: Record<string, AnyCodec> = {};
-  for (const source of sources) {
+  Arr.forEach(sources, (source) => {
     const srf = srfCalls.get(source);
     if (!srf)
       throw new DeclarationError({
@@ -741,14 +741,14 @@ export const rowsFrom = <
         message: `rowsFrom("${alias}"): give ordinality to rowsFrom, not to its sources`,
       });
     calls.push(...srf.calls);
-    for (const [k, codec] of R.toEntries(srf.fields)) {
+    Arr.forEach(R.toEntries(srf.fields), ([k, codec]) => {
       if (k in fields)
         throw new DeclarationError({
           message: `rowsFrom("${alias}"): two sources have a column "${k}"`,
         });
       fields[k] = nullable(codec);
-    }
-  }
+    });
+  });
   const ordinality = options?.ordinality;
   const names = [...R.keys(fields), ...(ordinality ? [ordinality] : [])].map(quoteId).join(", ");
   if (ordinality) fields[ordinality] = SqlInt;
@@ -911,13 +911,13 @@ const elementCodec = (codec: AnyCodec): AnyCodec => {
   // reading an absent one is `undefined`.
   const s = schema as { readonly value?: AnyCodec; readonly members?: ReadonlyArray<AnyCodec> };
   if (s.value && schema.ast._tag === "Arrays") return s.value;
-  if (s.members) {
-    for (const m of s.members) {
+  return Option.getOrElse(
+    Arr.findFirst(s.members ?? [], (m) => {
       const e = elementCodec(m);
-      if (e !== Schema.Unknown) return e;
-    }
-  }
-  return Schema.Unknown;
+      return e !== Schema.Unknown ? Option.some(e) : Option.none();
+    }),
+    (): AnyCodec => Schema.Unknown,
+  );
 };
 
 /**

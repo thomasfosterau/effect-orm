@@ -338,8 +338,8 @@ const callNode = (
   if (Option.isSome(namespace)) parts.push(Expr.identifier(namespace.value), ".");
   parts.push(Expr.identifier(name), "(");
   let first = true;
-  for (const [key, value] of R.toEntries(given)) {
-    if (value === undefined) continue;
+  Arr.forEach(R.toEntries(given), ([key, value]) => {
+    if (value === undefined) return;
     const b = args[key];
     if (!b) throw new DeclarationError({ message: `Function ${name} has no argument ${key}` });
     if (!first) parts.push(", ");
@@ -349,7 +349,7 @@ const callNode = (
       " => ",
       Expr.isExpr(value) ? value.node : Expr.param(value, codecOf(b)),
     );
-  }
+  });
   parts.push(")");
   return Expr.raw(...parts);
 };
@@ -501,7 +501,9 @@ export const table = <const A extends Args = {}, const R extends TableReturns = 
   const extra: Array<object> = [];
   if (Table.isTable(returns)) {
     const m = Table.meta(returns);
-    for (const [k, c] of R.toEntries(m.columns)) fields[k] = c.schema;
+    Arr.forEach(R.toEntries(m.columns), ([k, c]) => {
+      fields[k] = c.schema;
+    });
     returnsSql = (dialect) =>
       `SETOF ${Dialect.quoteQualified(dialect, Option.fromUndefinedOr(m.namespace), m.sqlName)}`;
     extra.push(returns);
@@ -509,10 +511,10 @@ export const table = <const A extends Args = {}, const R extends TableReturns = 
     // SAFETY: a set-returning function's `returns` is a table or a record of column builders, and
     // the table was handled above.
     const columns = returns as Readonly<Record<string, AnyBuilder>>;
-    for (const [k, b] of R.toEntries(columns)) {
+    Arr.forEach(R.toEntries(columns), ([k, b]) => {
       fields[k] = codecOf(b);
       extra.push(...b.config.dependsOn);
-    }
+    });
     returnsSql = (dialect) =>
       `TABLE(${R.toEntries(columns)
         .map(([k, b]) => `${dialect.quote(k)} ${b.config.sqlType}`)

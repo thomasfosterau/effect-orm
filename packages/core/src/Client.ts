@@ -588,10 +588,10 @@ export const make = <const I extends ReadonlyArray<Input>>(
         const client = databaseClient(database, conn);
         clients[database.name] = client;
         // SAFETY: a database's tables are tables.
-        for (const t of R.values(database.tables) as ReadonlyArray<Table.AnyTable>) {
+        Arr.forEach(R.values(database.tables) as ReadonlyArray<Table.AnyTable>, (t) => {
           const name = Table.qualifiedName(t);
           MutableHashMap.set(owners, name, [...ownersOf(owners, name), conn]);
-        }
+        });
       }),
       { concurrency: 1, discard: true },
     );

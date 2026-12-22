@@ -149,10 +149,14 @@ export const tablesOf = (
       MutableHashSet.add(acc, node.table);
       break;
     case "Raw":
-      for (const p of node.parts) if (!P.isString(p)) tablesOf(p, acc);
+      Arr.forEach(node.parts, (p) => {
+        if (!P.isString(p)) tablesOf(p, acc);
+      });
       break;
     case "Variant":
-      for (const v of R.values(node.variants)) tablesOf(v, acc);
+      Arr.forEach(R.values(node.variants), (v) => {
+        tablesOf(v, acc);
+      });
       break;
   }
   return acc;
@@ -165,13 +169,19 @@ export const subquerySources = (
 ): MutableHashSet.MutableHashSet<string> => {
   switch (node._tag) {
     case "Subquery":
-      for (const s of node.sources) MutableHashSet.add(acc, s);
+      Arr.forEach(node.sources, (s) => {
+        MutableHashSet.add(acc, s);
+      });
       break;
     case "Raw":
-      for (const p of node.parts) if (!P.isString(p)) subquerySources(p, acc);
+      Arr.forEach(node.parts, (p) => {
+        if (!P.isString(p)) subquerySources(p, acc);
+      });
       break;
     case "Variant":
-      for (const v of R.values(node.variants)) subquerySources(v, acc);
+      Arr.forEach(R.values(node.variants), (v) => {
+        subquerySources(v, acc);
+      });
       break;
   }
   return acc;
@@ -734,7 +744,9 @@ export const coalesce = <T, L extends string, const Rest extends SameTypeArgs<T>
   ...rest: Rest
 ): Expr<AnyNonNull<Rest> extends true ? NonNull<T> : T, L | ArgTables<Rest>> => {
   const parts: Array<string | Node> = ["COALESCE(", first.node];
-  for (const a of rest) parts.push(", ", operand(first, a));
+  Arr.forEach(rest, (a) => {
+    parts.push(", ", operand(first, a));
+  });
   parts.push(")");
   // A plain fallback value is never NULL, even when the other arguments' table is outer-joined.
   const propagatesNull = rest.every(isExpr);
@@ -923,7 +935,7 @@ const renderCase = (s: CaseState, otherwise: Option.Option<unknown>) => {
   const typed = values.some(isExpr) ? typing : Option.none();
   const parts: Array<string | Node> = ["(CASE"];
   if (Option.isSome(s.subject)) parts.push(" ", s.subject.value.node);
-  for (const b of s.branches) {
+  Arr.forEach(s.branches, (b) => {
     parts.push(
       " WHEN ",
       Option.match(s.subject, {
@@ -934,7 +946,7 @@ const renderCase = (s: CaseState, otherwise: Option.Option<unknown>) => {
       " THEN ",
       caseValue(typed, b.result),
     );
-  }
+  });
   if (Option.isSome(otherwise)) parts.push(" ELSE ", caseValue(typed, otherwise.value));
   parts.push(" END)");
   const schema = nonNull(

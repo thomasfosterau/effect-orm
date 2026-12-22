@@ -113,7 +113,9 @@ export const effectiveSelection = (s: SelectState): Selection => {
   if (Option.isSome(s.selection)) return s.selection.value;
   if (Arr.isReadonlyArrayEmpty(s.joins)) return Table.meta(s.from).columns;
   const out: Selection = { [Table.meta(s.from).name]: s.from };
-  for (const j of s.joins) out[Table.meta(j.table).name] = j.table;
+  Arr.forEach(s.joins, (j) => {
+    out[Table.meta(j.table).name] = j.table;
+  });
   return out;
 };
 
@@ -143,10 +145,10 @@ export const renderLock = (c: Compiler, lock: Lock) => {
 export const renderWith = (c: Compiler, s: SelectState): string => {
   const ctes = [...s.ctes];
   // Recursive and data-modifying CTEs are only valid in WITH: hoist them there.
-  for (const t of [s.from, ...s.joins.map((j) => j.table)]) {
+  Arr.forEach([s.from, ...s.joins.map((j) => j.table)], (t) => {
     const cte = Table.meta(t).cte;
     if ((cte?.recursive || cte?.writes) && !c.ctes.has(t) && !ctes.includes(t)) ctes.push(t);
-  }
+  });
   const fresh = ctes.filter((t) => !c.ctes.has(t));
   if (Arr.isReadonlyArrayEmpty(fresh)) return "";
   const recursive = fresh.some((t) => Table.meta(t).cte?.recursive);
@@ -251,13 +253,19 @@ export const subqueryKeys = (
 ): MutableHashSet.MutableHashSet<string> => {
   switch (node._tag) {
     case "Subquery":
-      for (const k of node.keys ?? node.sources) MutableHashSet.add(acc, k);
+      Arr.forEach(node.keys ?? node.sources, (k) => {
+        MutableHashSet.add(acc, k);
+      });
       break;
     case "Raw":
-      for (const p of node.parts) if (!P.isString(p)) subqueryKeys(p, acc);
+      Arr.forEach(node.parts, (p) => {
+        if (!P.isString(p)) subqueryKeys(p, acc);
+      });
       break;
     case "Variant":
-      for (const v of R.values(node.variants)) subqueryKeys(v, acc);
+      Arr.forEach(R.values(node.variants), (v) => {
+        subqueryKeys(v, acc);
+      });
       break;
   }
   return acc;
@@ -270,13 +278,15 @@ export const readsOf = (
 ): ReadonlyArray<string> => {
   const acc = MutableHashSet.empty<string>();
   const tables = [s.from, ...s.joins.map((j) => j.table), ...s.ctes];
-  for (const t of tables) {
+  Arr.forEach(tables, (t) => {
     const cte = Table.meta(t).cte;
     if (cte) walk(cte.body, acc);
-    for (const name of names(t)) MutableHashSet.add(acc, name);
+    Arr.forEach(names(t), (name) => {
+      MutableHashSet.add(acc, name);
+    });
     const source = Table.meta(t).source;
     if (source) walk(source, acc);
-  }
+  });
   const nodes: Array<Node> = [
     ...s.where,
     ...s.having,
@@ -287,8 +297,12 @@ export const readsOf = (
   ];
   const exprs = (sel: Selection): ReadonlyArray<AnyExpr> =>
     R.values(sel).flatMap((f) => (Table.isTable(f) ? [] : isNested(f) ? exprs(f) : [f]));
-  for (const field of exprs(effectiveSelection(s))) nodes.push(field.selectNode ?? field.node);
-  for (const n of nodes) walk(n, acc);
+  Arr.forEach(exprs(effectiveSelection(s)), (field) => {
+    nodes.push(field.selectNode ?? field.node);
+  });
+  Arr.forEach(nodes, (n) => {
+    walk(n, acc);
+  });
   return [...acc];
 };
 
@@ -306,14 +320,18 @@ export const subqueryNode = (s: SelectState, plan: Plan): SubqueryNode => ({
 export const outerJoined = (s: SelectState): MutableHashSet.MutableHashSet<string> => {
   const before: Array<string> = [Table.meta(s.from).name];
   const nullable = MutableHashSet.empty<string>();
-  for (const j of s.joins) {
+  Arr.forEach(s.joins, (j) => {
     const name = Table.meta(j.table).name;
     if (j.kind === "RIGHT" || j.kind === "FULL")
-      for (const t of before) MutableHashSet.add(nullable, t);
+      Arr.forEach(before, (t) => {
+        MutableHashSet.add(nullable, t);
+      });
     if (j.kind === "LEFT" || j.kind === "FULL") MutableHashSet.add(nullable, name);
     before.push(name);
-  }
-  for (const t of s.groupingNullable ?? []) MutableHashSet.add(nullable, t);
+  });
+  Arr.forEach(s.groupingNullable ?? [], (t) => {
+    MutableHashSet.add(nullable, t);
+  });
   return nullable;
 };
 

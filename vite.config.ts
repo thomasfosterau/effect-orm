@@ -99,7 +99,6 @@ export default defineConfig({
       // These still have findings, held at `warn` and capped by
       // lint-budget.json so the counts only go down. Move a rule back to
       // `error` (drop its line) once its count reaches zero.
-      "effect/imperative-loops": "warn",
       "effect/no-unknown-parameters": "warn",
       // `@effect/vitest`'s test functions are test blocks too.
       "vitest/no-standalone-expect": [
@@ -234,6 +233,17 @@ export default defineConfig({
           "effect/no-runtime-typeof": "off",
           "effect/effect-run-in-body": "off",
         },
+      },
+      // Decoders of Postgres's text and binary formats (ranges, intervals,
+      // composite records, roaring bitmaps) walk their input with an index.
+      {
+        files: [
+          "packages/pg/src/Composite.ts",
+          "packages/pg/src/Interval.ts",
+          "packages/pg/src/Range.ts",
+          "packages/pg/src/Roaringbitmap.ts",
+        ],
+        rules: { "effect/imperative-loops": "off" },
       },
       // Entry points that provide the layers they run on: the CLI provides the
       // config's connection to each command, and the examples are programs.

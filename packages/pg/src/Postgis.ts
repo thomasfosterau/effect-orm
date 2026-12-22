@@ -77,8 +77,7 @@ const hexByte = (hex: string, i: number) => Number.parseInt(hex.slice(i * 2, i *
 /** Decode a hex (E)WKB point. */
 const parsePoint = (hex: string): Option.Option<Point> => {
   if (!/^[0-9a-fA-F]+$/.test(hex) || hex.length < 42) return Option.none();
-  const bytes = new Uint8Array(hex.length / 2);
-  for (let i = 0; i < bytes.length; i++) bytes[i] = hexByte(hex, i);
+  const bytes = Uint8Array.from({ length: hex.length / 2 }, (_, i) => hexByte(hex, i));
   const view = new DataView(bytes.buffer);
   const little = bytes[0] === 1;
   const type = view.getUint32(1, little);

@@ -165,12 +165,15 @@ export const sparseCodec = (dimensions?: number): Schema.Codec<SparseVector, str
             );
           }
           const values: Record<number, number> = {};
-          for (const pair of Arr.getUnsafe(m, 1)
-            .split(",")
-            .filter((p) => p.trim() !== "")) {
-            const [i, v] = pair.split(":");
-            values[Number(i)] = Number(v);
-          }
+          Arr.forEach(
+            Arr.getUnsafe(m, 1)
+              .split(",")
+              .filter((p) => p.trim() !== ""),
+            (pair) => {
+              const [i, v] = pair.split(":");
+              values[Number(i)] = Number(v);
+            },
+          );
           return Effect.succeed({ dimensions: Number(m[2]), values });
         },
         encode: (v) =>

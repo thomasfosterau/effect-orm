@@ -244,14 +244,14 @@ export const render = (
 
   const key = Snapshot.keyOf;
   const dependents = MutableHashMap.empty<string, Array<ObjectSnapshot>>();
-  for (const o of to.objects) {
-    for (const d of o.dependsOn) {
+  Arr.forEach(to.objects, (o) => {
+    Arr.forEach(o.dependsOn, (d) => {
       MutableHashMap.set(dependents, d, [
         ...Option.getOrElse(MutableHashMap.get(dependents, d), () => []),
         o,
       ]);
-    }
-  }
+    });
+  });
   const oldByKey = HashSet.fromIterable(from.objects.map(key));
   const changed = HashSet.fromIterable(
     changes.map((c) => key(P.isTagged(c, "Create") || P.isTagged(c, "Drop") ? c.object : c.after)),
@@ -266,22 +266,25 @@ export const render = (
   // table only depends on other tables by name (foreign keys), and on types
   // that must then be changed in place.
   const invalidate = (k: string, which: (d: ObjectSnapshot) => boolean = () => true) => {
-    for (const d of Option.getOrElse(MutableHashMap.get(dependents, k), () => [])) {
-      const dk = key(d);
-      if (!which(d) || MutableHashSet.has(recreate, dk) || !HashSet.has(oldByKey, dk)) continue;
-      if (Snapshot.isTable(d)) {
-        if (k.startsWith("table:")) continue;
-        unsupported(
-          `Changing ${k} would mean recreating table ${d.name}; it can only be changed in place`,
-        );
-      }
-      MutableHashSet.add(recreate, dk);
-      MutableHashSet.add(dropFirst, dk);
-      invalidate(dk);
-    }
+    Arr.forEach(
+      Option.getOrElse(MutableHashMap.get(dependents, k), () => []),
+      (d) => {
+        const dk = key(d);
+        if (!which(d) || MutableHashSet.has(recreate, dk) || !HashSet.has(oldByKey, dk)) return;
+        if (Snapshot.isTable(d)) {
+          if (k.startsWith("table:")) return;
+          unsupported(
+            `Changing ${k} would mean recreating table ${d.name}; it can only be changed in place`,
+          );
+        }
+        MutableHashSet.add(recreate, dk);
+        MutableHashSet.add(dropFirst, dk);
+        invalidate(dk);
+      },
+    );
   };
 
-  for (const c of changes) {
+  Arr.forEach(changes, (c) => {
     Match.valueTags(c, {
       Create: () => {},
       Drop: (ch) => {
@@ -319,20 +322,23 @@ export const render = (
         invalidate(key(ch.after), r.invalidates);
       },
     });
-  }
+  });
   // A changed object that also has to be recreated is simply dropped and created.
-  for (const k of recreate) if (HashSet.has(changed, k)) MutableHashSet.remove(recreate, k);
-  for (const k of MutableHashMap.keys(inPlace)) {
+  Arr.forEach(recreate, (k) => {
+    if (HashSet.has(changed, k)) MutableHashSet.remove(recreate, k);
+  });
+  Arr.forEach(MutableHashMap.keys(inPlace), (k) => {
     if (MutableHashSet.has(dropFirst, k)) MutableHashMap.remove(inPlace, k);
-  }
+  });
 
   const statements: Array<string> = [];
-  for (const o of Arr.reverse(from.objects))
+  Arr.forEach(Arr.reverse(from.objects), (o) => {
     if (MutableHashSet.has(dropFirst, key(o))) statements.push(...drop(o));
+  });
   const created = HashSet.fromIterable(
     changes.flatMap((c) => (P.isTagged(c, "Create") ? [key(c.object)] : [])),
   );
-  for (const o of to.objects) {
+  Arr.forEach(to.objects, (o) => {
     const k = key(o);
     if (
       HashSet.has(created, k) ||
@@ -346,7 +352,7 @@ export const render = (
           () => [],
         ),
       );
-  }
+  });
   return { statements, recreated: [...recreate] };
 };
 
@@ -584,9 +590,10 @@ export const make = (options: MigratorOptions): Migrator => {
       }
       if (Arr.isReadonlyArrayEmpty(from.objects)) return 0;
       // Migrated before it had a chain: find the version it is at.
-      for (let i = steps; i >= 0; i--) {
-        if (Arr.isReadonlyArrayEmpty(Snapshot.diff(from, Arr.getUnsafe(versions, i)))) return i;
-      }
+      const at = Arr.findLast(Arr.range(0, steps), (i) =>
+        Arr.isReadonlyArrayEmpty(Snapshot.diff(from, Arr.getUnsafe(versions, i))),
+      );
+      if (Option.isSome(at)) return at.value;
       return yield* new ChainStateError({
         database: database.name,
         reason:

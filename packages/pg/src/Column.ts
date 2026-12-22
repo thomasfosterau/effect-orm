@@ -425,10 +425,11 @@ export function numeric(
 
 const hexBytes = (str: string): Option.Option<Uint8Array> => {
   if (!/^\\x([0-9a-fA-F]{2})*$/.test(str)) return Option.none();
-  const out = new Uint8Array((str.length - 2) / 2);
-  for (let i = 0; i < out.length; i++)
-    out[i] = Number.parseInt(str.slice(2 + i * 2, 4 + i * 2), 16);
-  return Option.some(out);
+  return Option.some(
+    Uint8Array.from({ length: (str.length - 2) / 2 }, (_, i) =>
+      Number.parseInt(str.slice(2 + i * 2, 4 + i * 2), 16),
+    ),
+  );
 };
 
 /**
