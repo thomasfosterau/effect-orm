@@ -1,5 +1,21 @@
 # @thomasfosterau/effect-orm-domain
 
+## 0.7.0
+
+### Minor Changes
+
+- 958e89c: Store effect-domain aggregates on version trees. `OntologyTree.make` derives the tree and tables of an aggregate, a leaf per type, and `InstanceRepository.layer` is its `Repository` and `History` over them. `VersionChain` gains `save` (a whole state in one version, moving the node to a lower leaf when the type is refined), `stable`, `log` and `versionAt`. Needs `@thomasfosterau/effect-domain` 0.2.0.
+
+### Patch Changes
+
+- Updated dependencies [8791c57]
+- Updated dependencies [91e1ae4]
+- Updated dependencies [aa101ad]
+- Updated dependencies [ec7b4ec]
+- Updated dependencies [5af687b]
+  - @thomasfosterau/effect-orm@0.7.0
+  - @thomasfosterau/effect-orm-pg@0.7.0
+
 ## 0.6.0
 
 ### Minor Changes

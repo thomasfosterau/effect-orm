@@ -1,5 +1,23 @@
 # @thomasfosterau/effect-orm-alchemy
 
+## 0.7.0
+
+### Patch Changes
+
+- aa101ad: Remove every `!` non-null assertion. A value that was assumed present is now read through a total function or a checked index. Malformed Postgres geometric text now fails to decode instead of producing `undefined` coordinates.
+
+  Leave optional keys out of objects with `definedKeys` rather than a conditional spread of an empty object; the objects built are unchanged.
+
+- 5af687b: Follow Effect's idioms where the Effect lint presets flagged code. A client that can't connect its declaration now dies with a `ClientConfigError`, and a missing optional peer of an Alchemy binding with a `PeerNotInstalled`, instead of a plain `Error`.
+- Updated dependencies [8791c57]
+- Updated dependencies [91e1ae4]
+- Updated dependencies [aa101ad]
+- Updated dependencies [ec7b4ec]
+- Updated dependencies [5af687b]
+  - @thomasfosterau/effect-orm@0.7.0
+  - @thomasfosterau/effect-orm-pg@0.7.0
+  - @thomasfosterau/effect-orm-sqlite@0.7.0
+
 ## 0.6.0
 
 ### Patch Changes
