@@ -52,6 +52,7 @@ import {
 } from "./Expr.ts";
 import type * as Dialect from "./Dialect.ts";
 import type * as Requirement from "./Requirement.ts";
+import * as Arr from "effect/Array";
 import * as R from "effect/Record";
 import * as P from "effect/Predicate";
 
@@ -249,7 +250,8 @@ export type Of<C> =
 const tables = new WeakMap<WeakKey, AnyTable>();
 
 /** The table (or alias) a column was declared on, if any. */
-export const ofColumn = (column: WeakKey): AnyTable | undefined => tables.get(column);
+export const ofColumn = (column: WeakKey): Option.Option<AnyTable> =>
+  Option.fromUndefinedOr(tables.get(column));
 
 const phantom = {} as Expr<any, any>[ExprTypeId];
 
@@ -1114,10 +1116,18 @@ export const column = (table: AnyTable, name: string): Option.Option<AnyColumn> 
 };
 
 /** The primary key column, if the key is a single column. */
-export const primaryKey = (table: AnyTable): AnyColumn | undefined => {
+export const primaryKey = (table: AnyTable): Option.Option<AnyColumn> => {
   const pks = primaryKeyColumns(table);
-  return pks.length === 1 ? pks[0] : undefined;
+  return pks.length === 1 ? Arr.head(pks) : Option.none();
 };
+
+/** @internal The primary key column; throws, naming `what` needs it, when there isn't exactly one. */
+export const requirePrimaryKey = (table: AnyTable, what: string): AnyColumn =>
+  Option.getOrElse(primaryKey(table), () => {
+    throw new DeclarationError({
+      message: `${what} needs exactly one primary key column on "${meta(table).name}"`,
+    });
+  });
 
 /** The columns of a relation derived from a query (a view or a subquery), typed by its row. */
 export type DerivedColumns<TName extends string, Row> = {

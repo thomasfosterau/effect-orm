@@ -34,7 +34,6 @@
  */
 import * as DateTime from "effect/DateTime";
 import type { MutableRow } from "./internal/row.ts";
-import { DeclarationError } from "./DeclarationError.ts";
 import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -168,11 +167,7 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
   options: Options<T> = {},
 ): Repository<T> => {
   const m = Table.meta(table);
-  const pk = Table.primaryKey(table);
-  if (pk === undefined)
-    throw new DeclarationError({
-      message: `Repository.make: "${m.sqlName}" needs exactly one primary key column`,
-    });
+  const pk = Table.requirePrimaryKey(table, "Repository.make");
   const softDelete = options.softDelete as Table.AnyColumn | undefined;
   const prefix = options.spanPrefix ?? `${m.sqlName}Repository`;
   // The builders are typed by the table they were given; here the table is

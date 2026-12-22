@@ -172,10 +172,9 @@ type Nullable<C> = C extends { readonly _NotNull: true } ? false : true;
 // ---------------------------------------------------------------------------
 
 const ownerOf = (column: WeakKey, what: string): Table.AnyTable => {
-  const table = Table.ofColumn(column);
-  if (table === undefined)
+  return Option.getOrElse(Table.ofColumn(column), () => {
     throw new DeclarationError({ message: `Relation: ${what} is not a column of a table` });
-  return table;
+  });
 };
 
 const referencedBy = (column: Table.AnyColumn): Table.AnyColumn => {

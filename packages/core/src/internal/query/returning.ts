@@ -3,6 +3,7 @@
  * statement embeds in a function or trigger body.
  */
 import * as P from "effect/Predicate";
+import * as Option from "effect/Option";
 import { definedKeys } from "../defined.ts";
 import type { MutableRow } from "../row.ts";
 import * as Arr from "effect/Array";
@@ -226,9 +227,6 @@ export const returningKeys =
   (table: Table.AnyTable, keys: Keys, selection: Record<string, AnyExpr> | undefined) =>
   (rows: ReadonlyArray<unknown>): Keys => {
     const pk = Table.primaryKey(table);
-    if (!Array.isArray(keys) || selection !== undefined || !pk) return keys;
-    return writeKeys(
-      table,
-      rows.map((r) => (r as MutableRow)[pk.key]),
-    );
+    if (!Array.isArray(keys) || selection !== undefined || Option.isNone(pk)) return keys;
+    return writeKeys(table, Option.some(rows.map((r) => (r as MutableRow)[pk.value.key])));
   };

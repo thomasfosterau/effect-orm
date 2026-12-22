@@ -1,5 +1,6 @@
 import { plain } from "./plain.ts";
 import * as TestPglite from "./pglite.ts";
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { it } from "@effect/vitest";
@@ -111,8 +112,8 @@ describe("Postgres constraints", () => {
         ]);
         expect((yield* Migrator.apply(app)).changes).toEqual([]);
         expect(Table.primaryKeyColumns(notes).map((c) => c.name)).toEqual(["id", "version"]);
-        expect(Table.primaryKey(notes)).toBeUndefined();
-        expect(Table.primaryKey(owners)?.name).toBe("id");
+        expect(Table.primaryKey(notes)).toEqual(Option.none());
+        expect(Option.map(Table.primaryKey(owners), (c) => c.name)).toEqual(Option.some("id"));
       }),
     ),
   );

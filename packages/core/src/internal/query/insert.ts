@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import type { MutableRow } from "../row.ts";
 import { DeclarationError } from "../../DeclarationError.ts";
 import * as P from "effect/Predicate";
@@ -332,12 +333,11 @@ export const insertKeys = (s: InsertState): Keys => {
   // Rows from a query: which keys they have is unknown, so the whole table
   // changes, and so do the tables its data-modifying CTEs write.
   if (s.select) return Arr.dedupe([Table.qualifiedName(s.table), ...cteWrites(s.select)]);
-  const pk = Table.primaryKey(s.table);
-  const ids = pk ? s.rows.map((r) => r[pk.key]) : [];
-  return writeKeys(
-    s.table,
-    pk && ids.every((id) => id !== undefined && id !== null) ? ids : undefined,
+  const ids = Option.filter(
+    Option.map(Table.primaryKey(s.table), (pk) => s.rows.map((r) => r[pk.key])),
+    (pinned) => pinned.every((id) => id !== undefined && id !== null),
   );
+  return writeKeys(s.table, ids);
 };
 
 export class InsertQuery<

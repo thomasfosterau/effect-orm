@@ -238,12 +238,7 @@ export const findById = <Dbs extends Database.AnyDatabase, T extends Table.AnyTa
   table: T & Target<T, Dbs>,
   options?: Options,
 ): FindBy<PrimaryKey<T>, Table.Select<T>> => {
-  const pk = Table.primaryKey(table);
-  if (pk === undefined) {
-    throw new DeclarationError({
-      message: `Resolver.findById needs exactly one primary key column on "${Table.meta(table).name}"`,
-    });
-  }
+  const pk = Table.requirePrimaryKey(table, "Resolver.findById");
   return findBy(db as Queryable<any>, table as any, pk as any, options) as any;
 };
 

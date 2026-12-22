@@ -170,7 +170,7 @@ export const mergeSources = (s: MergeState) =>
   ]);
 
 /** A MERGE changes rows it can't name ahead of time: the whole table. */
-export const mergeKeys = (s: MergeState): Keys => writeKeys(s.table, undefined);
+export const mergeKeys = (s: MergeState): Keys => writeKeys(s.table);
 
 export const addClause = (s: MergeState, clause: MergeClause) =>
   new MergeQuery<any, any>({ ...s, clauses: [...s.clauses, clause] });

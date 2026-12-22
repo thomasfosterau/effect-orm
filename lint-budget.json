@@ -1,7 +1,7 @@
 {
   "effect(avoid-native-object-helpers)": 100,
-  "effect(imperative-loops)": 187,
+  "effect(imperative-loops)": 186,
   "effect(no-unknown-parameters)": 109,
-  "effect(prefer-option-over-null)": 292,
+  "effect(prefer-option-over-null)": 287,
   "effect(require-safety-comment-for-type-assertion)": 485
 }

@@ -2,6 +2,7 @@
  * State and rendering shared by UPDATE and DELETE.
  */
 import type { Connection, Keys } from "../../Connection.ts";
+import * as Option from "effect/Option";
 import type { MutableRow } from "../row.ts";
 import * as Arr from "effect/Array";
 import type { Compiler } from "../../Dialect.ts";
@@ -25,14 +26,9 @@ export interface MutationState {
 }
 
 export const mutationKeys = (s: MutationState): Keys => {
-  const pk = Table.primaryKey(s.table);
-  let ids: ReadonlyArray<unknown> | undefined;
-  if (pk) {
-    for (const node of s.where) {
-      ids = pinnedIds(pk, node);
-      if (ids) break;
-    }
-  }
+  const ids = Option.flatMap(Table.primaryKey(s.table), (pk) =>
+    Arr.findFirst(s.where, (node) => pinnedIds(pk, node)),
+  );
   return writeKeys(s.table, ids);
 };
 
