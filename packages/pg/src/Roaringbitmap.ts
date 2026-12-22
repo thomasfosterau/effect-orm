@@ -74,11 +74,11 @@ export const deserialize = (bytes: Uint8Array): Option.Option<Array<number>> => 
   };
   const cookie = u32();
   let size: number;
-  let runs: Uint8Array | undefined;
+  let runs: Option.Option<Uint8Array> = Option.none();
   if ((cookie & 0xffff) === SERIAL_COOKIE) {
     size = (cookie >>> 16) + 1;
     const n = Math.ceil(size / 8);
-    runs = bytes.subarray(pos, pos + n);
+    runs = Option.some(bytes.subarray(pos, pos + n));
     pos += n;
   } else if (cookie === SERIAL_COOKIE_NO_RUN) {
     size = u32();
@@ -89,12 +89,12 @@ export const deserialize = (bytes: Uint8Array): Option.Option<Array<number>> => 
     keys.push(u16());
     cards.push(u16() + 1);
   }
-  if (runs === undefined || size >= 4) pos += 4 * size; // offsets
+  if (Option.isNone(runs) || size >= 4) pos += 4 * size; // offsets
   const out: Array<number> = [];
   const push = (key: number, low: number) => out.push(((key << 16) | low) >> 0);
   for (let i = 0; i < size; i++) {
     const key = Arr.getUnsafe(keys, i);
-    const isRun = runs !== undefined && (((runs[i >> 3] ?? 0) >> (i & 7)) & 1) === 1;
+    const isRun = Option.isSome(runs) && (((runs.value[i >> 3] ?? 0) >> (i & 7)) & 1) === 1;
     if (isRun) {
       const n = u16();
       for (let r = 0; r < n; r++) {

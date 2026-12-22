@@ -38,8 +38,8 @@ const objectName = (o: SchemaObject.SchemaObject) => {
 /** An index: a declared one (`Index.make`). */
 type AnyIndex = SchemaObject.SchemaObject & { readonly name: string };
 
-const flags = (entries: ReadonlyArray<readonly [string, boolean | undefined]>) =>
-  entries.flatMap(([sql, v]) => (v === undefined ? [] : [`${sql} ${v ? "TRUE" : "FALSE"}`]));
+const flag = (sql: string, v?: boolean): ReadonlyArray<string> =>
+  v === undefined ? [] : [`${sql} ${v ? "TRUE" : "FALSE"}`];
 
 const optionList = (options: ReadonlyArray<string>) =>
   Arr.isReadonlyArrayEmpty(options) ? "" : ` (${options.join(", ")})`;
@@ -69,14 +69,12 @@ export const vacuum = (
 ): Maintenance =>
   run(
     `VACUUM${optionList([
-      ...flags([
-        ["FULL", options.full],
-        ["FREEZE", options.freeze],
-        ["ANALYZE", options.analyze],
-        ["VERBOSE", options.verbose],
-        ["SKIP_LOCKED", options.skipLocked],
-        ["TRUNCATE", options.truncate],
-      ]),
+      ...flag("FULL", options.full),
+      ...flag("FREEZE", options.freeze),
+      ...flag("ANALYZE", options.analyze),
+      ...flag("VERBOSE", options.verbose),
+      ...flag("SKIP_LOCKED", options.skipLocked),
+      ...flag("TRUNCATE", options.truncate),
       ...(options.indexCleanup === undefined
         ? []
         : [`INDEX_CLEANUP ${options.indexCleanup.toUpperCase()}`]),
@@ -90,12 +88,10 @@ export const analyze = (
   options: { readonly verbose?: boolean; readonly skipLocked?: boolean } = {},
 ): Maintenance =>
   run(
-    `ANALYZE${optionList(
-      flags([
-        ["VERBOSE", options.verbose],
-        ["SKIP_LOCKED", options.skipLocked],
-      ]),
-    )}${Arr.isReadonlyArrayEmpty(tables) ? "" : ` ${tables.map(tableName).join(", ")}`}`,
+    `ANALYZE${optionList([
+      ...flag("VERBOSE", options.verbose),
+      ...flag("SKIP_LOCKED", options.skipLocked),
+    ])}${Arr.isReadonlyArrayEmpty(tables) ? "" : ` ${tables.map(tableName).join(", ")}`}`,
   );
 
 /**
@@ -109,7 +105,7 @@ export const reindex = (
 ): Maintenance => {
   const isTable = Table.isTable(target);
   return run(
-    `REINDEX${optionList(flags([["VERBOSE", options.verbose]]))} ${isTable ? "TABLE" : "INDEX"}${
+    `REINDEX${optionList(flag("VERBOSE", options.verbose))} ${isTable ? "TABLE" : "INDEX"}${
       options.concurrently ? " CONCURRENTLY" : ""
     } ${isTable ? tableName(target) : objectName(target)}`,
   );

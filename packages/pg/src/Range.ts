@@ -99,12 +99,12 @@ const readBound = (text: string, i: number, end: string): [Option.Option<string>
 };
 
 /** Parse the range at `i`: its bounds as text, and where it ends. */
-const readRange = (text: string, i: number): [Range<string> | undefined, number] => {
-  if (text.startsWith("empty", i)) return ["empty", i + 5];
+const readRange = (text: string, i: number): [Option.Option<Range<string>>, number] => {
+  if (text.startsWith("empty", i)) return [Option.some("empty"), i + 5];
   const open = text[i];
-  if (open !== "[" && open !== "(") return [undefined, i];
+  if (open !== "[" && open !== "(") return [Option.none(), i];
   const [lower, afterLower] = readBound(text, i + 1, "");
-  if (text[afterLower] !== ",") return [undefined, i];
+  if (text[afterLower] !== ",") return [Option.none(), i];
   let j = afterLower + 1;
   // The closing bracket ends a bare upper bound.
   let upper: Option.Option<string>;
@@ -117,8 +117,8 @@ const readRange = (text: string, i: number): [Range<string> | undefined, number]
     j = k;
   }
   const close = text[j];
-  if (close !== "]" && close !== ")") return [undefined, i];
-  return [{ lower, upper, bounds: `${open}${close}` as Bounds }, j + 1];
+  if (close !== "]" && close !== ")") return [Option.none(), i];
+  return [Option.some({ lower, upper, bounds: `${open}${close}` as Bounds }), j + 1];
 };
 
 const quote = (s: string) => `"${s.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
@@ -281,8 +281,8 @@ export interface RangeInfo {
 const infos = new WeakMap<object, RangeInfo>();
 
 /** The SQL types of a range or multirange codec (through a nullable one). @internal */
-export const infoOf = (schema: AnyCodec): RangeInfo | undefined =>
-  infos.get(schema) ?? infos.get(nonNull(schema));
+export const infoOf = (schema: AnyCodec): Option.Option<RangeInfo> =>
+  Option.fromUndefinedOr(infos.get(schema) ?? infos.get(nonNull(schema)));
 
 const typeSchema = <T>(e: ElementType<T>) =>
   Schema.Union([
@@ -295,8 +295,9 @@ const typeSchema = <T>(e: ElementType<T>) =>
   ]) as Schema.Codec<Range<T>, Range<T>, never, never>;
 
 const decodeRange = <T>(e: ElementType<T>, text: string): Option.Option<Range<T>> => {
-  const [r, end] = readRange(text, 0);
-  if (!r || end !== text.length) return Option.none();
+  const [parsed, end] = readRange(text, 0);
+  if (Option.isNone(parsed) || end !== text.length) return Option.none();
+  const r = parsed.value;
   if (r === "empty") return Option.some("empty");
   // A bound that is there must parse; an unbounded side stays unbounded.
   const bound = (side: Option.Option<string>): Option.Option<Option.Option<T>> =>
@@ -358,7 +359,7 @@ const codecsOf = <T>(name: string, e: ElementType<T>, multirangeType: string): C
           let i = 1;
           while (i < text.length - 1) {
             const [r, end] = readRange(text, i);
-            if (!r) return fail;
+            if (Option.isNone(r)) return fail;
             const decoded = decodeRange(e, text.slice(i, end));
             if (Option.isNone(decoded)) return fail;
             out.push(decoded.value);

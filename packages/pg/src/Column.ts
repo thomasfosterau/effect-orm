@@ -188,7 +188,7 @@ export const tstzmultirange = () => multirange("tstzrange");
 const asText = <S extends AnyCodec>(sqlType: string, schema: S) =>
   custom(sqlType, schema, { readAs: "text" });
 
-const withLength = (type: string, length: number | undefined) =>
+const withLength = (type: string, length?: number) =>
   length === undefined ? type : `${type}(${length})`;
 
 /**
@@ -381,7 +381,7 @@ interface NumericOptions {
   readonly scale?: number;
 }
 
-const numericType = (options: NumericOptions | undefined) =>
+const numericType = (options?: NumericOptions) =>
   options?.precision === undefined
     ? "numeric"
     : options.scale === undefined

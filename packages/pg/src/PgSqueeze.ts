@@ -86,12 +86,7 @@ export interface Scheduled extends Requirement.Requires<"pg_squeeze">, SchemaObj
   readonly table: Table.AnyTable;
 }
 
-const range = (
-  name: string,
-  values: ReadonlyArray<number> | undefined,
-  min: number,
-  max: number,
-) => {
+const range = (name: string, min: number, max: number, values?: ReadonlyArray<number>) => {
   for (const v of values ?? []) {
     if (!Number.isInteger(v) || v < min || v > max) {
       throw new DeclarationError({
@@ -107,11 +102,11 @@ export const schedule = (
   when: Schedule,
   options: ScheduleOptions = {},
 ): Scheduled => {
-  range("minutes", when.minutes, 0, 59);
-  range("hours", when.hours, 0, 23);
-  range("daysOfMonth", when.daysOfMonth, 1, 31);
-  range("months", when.months, 1, 12);
-  range("daysOfWeek", when.daysOfWeek, 0, 7);
+  range("minutes", 0, 59, when.minutes);
+  range("hours", 0, 23, when.hours);
+  range("daysOfMonth", 1, 31, when.daysOfMonth);
+  range("months", 1, 12, when.months);
+  range("daysOfWeek", 0, 7, when.daysOfWeek);
   const m = Table.meta(table);
   const index = options.clusteringIndex;
   return SchemaObject.make(
@@ -150,7 +145,7 @@ export const schedule = (
 const schemaSql = (d: ScheduledDefinition) =>
   d.tabschema === undefined ? "current_schema()" : lit(d.tabschema);
 
-const ints = (values: ReadonlyArray<number> | undefined) =>
+const ints = (values?: ReadonlyArray<number>) =>
   values === undefined || Arr.isReadonlyArrayEmpty(values)
     ? "NULL"
     : `'{${values.map(Number).join(",")}}'`;

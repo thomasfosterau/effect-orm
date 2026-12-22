@@ -58,7 +58,7 @@ export interface CollationDefinition {
   readonly from?: string;
 }
 
-const declare = (name: string, namespace: string | undefined, definition: CollationDefinition) =>
+const declare = (name: string, definition: CollationDefinition, namespace?: string) =>
   SchemaObject.make(
     definedKeys({
       kind: "collation",
@@ -77,7 +77,7 @@ export const make = (name: string, options: Options): Collation => {
   const { namespace, ...rest } = options;
   const definition: MutableFields = {};
   for (const [k, v] of definedEntries(rest)) definition[k] = v;
-  return declare(name, namespace, definition);
+  return declare(name, definition, namespace);
 };
 
 /** `CREATE COLLATION name FROM existing`: a copy of another collation under a new name. */
@@ -86,9 +86,11 @@ export const copy = (
   from: string | CollationRef,
   options?: { readonly namespace?: string },
 ): Collation =>
-  declare(name, options?.namespace, {
-    from: P.isString(from) ? Dialect.postgres.quote(from) : from.collation,
-  });
+  declare(
+    name,
+    { from: P.isString(from) ? Dialect.postgres.quote(from) : from.collation },
+    options?.namespace,
+  );
 
 const lit = Dialect.postgres.literal;
 

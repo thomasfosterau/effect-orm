@@ -44,17 +44,16 @@ export const table = <T extends Table.AnyTable>(
     readonly columns?: ReadonlyArray<Table.Columns<T>[keyof Table.Columns<T>]>;
     readonly where?:
       | Expr<OrNullable<boolean>, Table.Scope<T>>
-      | ((table: T) => Expr<OrNullable<boolean>, Table.Scope<T>>)
-      | undefined;
+      | ((table: T) => Expr<OrNullable<boolean>, Table.Scope<T>>);
   } = {},
 ): PublishedTable => ({
   table: t,
   sql: (c) => {
     const m = Table.meta(t);
     const where = P.isFunction(options.where) ? options.where(t) : options.where;
-    const columns = options.columns as ReadonlyArray<{ readonly name: string }> | undefined;
+    const columns: ReadonlyArray<{ readonly name: string }> = options.columns ?? [];
     return `${Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(m.namespace), m.sqlName)}${
-      columns && Arr.isReadonlyArrayNonEmpty(columns)
+      Arr.isReadonlyArrayNonEmpty(columns)
         ? ` (${columns.map((col) => Dialect.postgres.quote(col.name)).join(", ")})`
         : ""
     }${where ? ` WHERE (${c.node(where.node)})` : ""}`;

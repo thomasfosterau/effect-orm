@@ -148,7 +148,7 @@ const tableName = (table: Table.AnyTable | string): string => {
 /** The plugin options for `pg_logical_slot_get_changes`, as name/value pairs. */
 export const pluginOptions = (options: Options = {}): ReadonlyArray<readonly [string, string]> => {
   const out: Array<readonly [string, string]> = [["format-version", "2"]];
-  const flag = (name: string, value: boolean | undefined) => {
+  const flag = (name: string, value?: boolean) => {
     if (value !== undefined) out.push([name, value ? "true" : "false"]);
   };
   if (options.tables !== undefined)
@@ -246,7 +246,7 @@ export const isFor = (
   return (m.namespace === undefined || change.schema === m.namespace) && change.table === m.sqlName;
 };
 
-const record = (columns: ReadonlyArray<Column> | undefined): MutableRow =>
+const record = (columns?: ReadonlyArray<Column>): MutableRow =>
   R.fromEntries((columns ?? []).map((c) => [c.name, c.value]));
 
 /** The new row of an insert or update, as column name to value. */

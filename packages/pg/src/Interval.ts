@@ -124,7 +124,7 @@ const parseIso = (text: string): Option.Option<Interval> => {
     );
   if (!m) return Option.none();
   const sign = m[1] ? -1 : 1;
-  const n = (s: string | undefined) => (s === undefined ? 0 : Number(s) * sign);
+  const n = (s?: string) => (s === undefined ? 0 : Number(s) * sign);
   return Option.some(
     make({
       years: n(m[2]),
