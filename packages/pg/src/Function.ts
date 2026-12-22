@@ -141,6 +141,7 @@ export const makeBody = <R>(options: {
   readonly render: (dialect: Dialect.Dialect) => string;
   readonly sources?: () => ReadonlyArray<string>;
 }): Body<R> => ({
+  // SAFETY: the body's return type is a phantom: nothing reads it at run time.
   [BodyTypeId]: { R: undefined as never },
   language: options.language,
   render: options.render,
@@ -277,6 +278,8 @@ const optionsDefinition = (
   }),
   ...definedKeys({
     parallel:
+      // SAFETY: `parallel` is one of "safe", "restricted" or "unsafe", and "unsafe" is left out
+      // here.
       d.parallel && d.parallel !== "unsafe"
         ? (d.parallel.toUpperCase() as "SAFE" | "RESTRICTED")
         : undefined,
@@ -388,17 +391,24 @@ export function make(
   options: FunctionOptions | Declaration<Args, AnyBuilder>,
   body?: (args: ArgExprs<Args>) => Body<unknown>,
 ): PgFunction {
-  if (body === undefined) return makeUntyped(name, options as FunctionOptions);
+  if (body === undefined) {
+    // SAFETY: the overloads take a body only with a declaration, so without one these are options.
+    return makeUntyped(name, options as FunctionOptions);
+  }
+  // SAFETY: the overloads take a body only with a declaration.
   const d = options as Declaration<Args, AnyBuilder>;
   const args = d.args ?? {};
   const exprs = R.fromEntries(
     R.toEntries(args).map(([key, b]) => [key, Expr.make(argRef(name, key), codecOf(b))]),
   );
   const built = body(exprs);
+  // SAFETY: `callable` builds the function from its declaration; the overloads state its precise
+  // type.
   return callable(
     name,
     Option.fromUndefinedOr(d.namespace),
     args,
+    // SAFETY: a function without `returns` returns `void`, which decodes as nothing in particular.
     d.returns ? codecOf(d.returns) : (Schema.Unknown as AnyCodec),
     declare(name, d, d.returns ? d.returns.config.sqlType : "void", built),
     {},
@@ -477,7 +487,10 @@ export const table = <const A extends Args = {}, const R extends TableReturns = 
   declaration: TableDeclaration<A, R>,
   body: (args: ArgExprs<A>) => Body<unknown>,
 ): TableFunction<A, RowOf<R>> => {
+  // SAFETY: a declaration without `args` takes none, and the empty record has every key of none.
   const args = declaration.args ?? ({} as A);
+  // SAFETY: each argument expression is built from its declared builder, keyed as `ArgExprs<A>`
+  // keys them.
   const exprs = R.fromEntries(
     R.toEntries(args).map(([key, b]) => [key, Expr.make(argRef(name, key), codecOf(b))]),
   ) as ArgExprs<A>;
@@ -493,6 +506,8 @@ export const table = <const A extends Args = {}, const R extends TableReturns = 
       `SETOF ${Dialect.quoteQualified(dialect, Option.fromUndefinedOr(m.namespace), m.sqlName)}`;
     extra.push(returns);
   } else {
+    // SAFETY: a set-returning function's `returns` is a table or a record of column builders, and
+    // the table was handled above.
     const columns = returns as Readonly<Record<string, AnyBuilder>>;
     for (const [k, b] of R.toEntries(columns)) {
       fields[k] = codecOf(b);
@@ -512,6 +527,7 @@ export const table = <const A extends Args = {}, const R extends TableReturns = 
       return {
         ...s,
         definition: {
+          // SAFETY: `declare` snapshots a function, whose definition is a `FunctionDefinition`.
           ...(s.definition as FunctionDefinition),
           returns: returnsSql(ctx.dialect),
           ...definedKeys({ rows }),
@@ -533,6 +549,8 @@ export const table = <const A extends Args = {}, const R extends TableReturns = 
     });
   };
   Object.defineProperty(fn, "name", { value: name });
+  // SAFETY: the callable is a `TableFunction`: a function from an alias and arguments to a source,
+  // with its declaration attached.
   return Object.assign(fn, {
     namespace: declaration.namespace,
     args,
@@ -573,17 +591,23 @@ export const procedure = <const A extends Args = {}>(
   declaration: ProcedureDeclaration<A>,
   body: (args: ArgExprs<A>) => Body<unknown>,
 ): Procedure<A> => {
+  // SAFETY: a declaration without `args` takes none, and the empty record has every key of none.
   const args = declaration.args ?? ({} as A);
+  // SAFETY: each argument expression is built from its declared builder, keyed as `ArgExprs<A>`
+  // keys them.
   const exprs = R.fromEntries(
     R.toEntries(args).map(([key, b]) => [key, Expr.make(argRef(name, key), codecOf(b))]),
   ) as ArgExprs<A>;
   const definition = declare(name, declaration, "", body(exprs));
+  // SAFETY: the procedure's schema object is the declaration with its arguments, as `Procedure<A>`
+  // states.
   return SchemaObject.make(
     {
       ...definition,
       kind: "procedure",
       snapshot: (ctx) => {
         const s = definition.snapshot(ctx);
+        // SAFETY: `declare` snapshots a function, whose definition is a `FunctionDefinition`.
         const { returns: _r, volatility: _v, ...d } = s.definition as FunctionDefinition;
         return { ...s, definition: d };
       },
@@ -608,6 +632,7 @@ export const call = <A extends Args>(
             proc.name,
             Option.fromUndefinedOr(proc.namespace),
             proc.args,
+            // SAFETY: `call`'s signature types the arguments by the procedure's declaration.
             (args[0] ?? {}) as MutableFields,
           ),
         )}`,
@@ -711,6 +736,7 @@ const rowRef = (target: Table.AnyTable, name: "new" | "old", assignable: boolean
   ),
 });
 
+// SAFETY: trigger variables (`TG_OP`, `TG_TABLE_NAME`, ...) are text.
 const special = <T>(name: string) => Expr.make<T>(Expr.raw(name), Schema.String as AnyCodec);
 
 /** @internal The context a trigger body gets. */
@@ -719,6 +745,8 @@ export const triggerContext = (
   events: ReadonlyArray<TriggerEvent>,
   forEach: ForEach,
 ): AnyTriggerContext =>
+  // SAFETY: the context has the table, events and trigger variables, and `NEW` / `OLD` exactly when
+  // the trigger fires per row, as `TriggerContext` states.
   ({
     table: target,
     events,
@@ -735,6 +763,7 @@ export const triggerContext = (
   }) as any;
 
 /** The context for one of its events, as when `TG_OP` is that event. */
+// SAFETY: narrowing changes only `events`, which holds just `event`, one of `E`.
 export const narrow = <
   T extends Table.AnyTable,
   E extends TriggerEvent,
@@ -812,9 +841,11 @@ export function trigger(
       language: "plpgsql",
       body: declaration,
       // Spreading the options, or nothing when they were left out.
+      // SAFETY: with a string body, the third argument is the options, or nothing.
       ...(body as { readonly dependsOn?: ReadonlyArray<object>; readonly namespace?: string }),
     });
   const forEach = declaration.forEach ?? "ROW";
+  // SAFETY: with a declaration, the overloads take a body function of the trigger context.
   const built = (body as (ctx: AnyTriggerContext) => Body<unknown>)(
     triggerContext(declaration.table, declaration.events, forEach),
   );

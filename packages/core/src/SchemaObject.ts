@@ -58,6 +58,7 @@ export const key = (kind: string, name: string, namespace?: string): string =>
   `${kind}:${namespace === undefined ? name : `${namespace}.${name}`}`;
 
 export const make = <A extends object = {}>(definition: Definition, fields?: A): A & SchemaObject =>
+  // SAFETY: the object has every field of `fields`, and its definition under `TypeId`.
   ({ ...fields, [TypeId]: definition }) as A & SchemaObject;
 
 /** Schema objects may be callable (typed Postgres functions are). */

@@ -48,6 +48,7 @@ export const custom = <S extends AnyCodec>(
   schema: S,
   options?: Parameters<typeof neutral>[2],
 ): ColumnBuilder<Dialect.With<S, "postgres">> =>
+  // SAFETY: `Dialect.With` only marks the codec as Postgres's at the type level.
   neutral(sqlType, schema as Dialect.With<S, "postgres">, options);
 
 export const integer = () => custom("integer", SqlInt);
@@ -275,6 +276,7 @@ const jsonCodec = (schema: AnyCodec): AnyCodec =>
     Schema.decodeTo(
       schema,
       SchemaTransformation.transform({
+        // SAFETY: the driver's parsed JSON is the encoded side the document schema decodes.
         decode: (parsed: unknown) => parsed as AnyCodec["Encoded"],
         encode: (value: AnyCodec["Encoded"]): unknown => jsonText(value),
       }),
@@ -288,12 +290,16 @@ const jsonCodec = (schema: AnyCodec): AnyCodec =>
 export const jsonb = <S extends AnyCodec>(
   schema: S,
 ): ColumnBuilder<Dialect.With<Json.JsonCodec<"jsonb", S>, "postgres">> =>
+  // SAFETY: the JSON column decodes `S`, stored as `jsonb`, and is Postgres's, as the builder's
+  // type states.
   Json.column("jsonb", "jsonb", schema, jsonCodec(schema)) as any;
 
 /** Any schema, stored as `json` (text, kept as written). Prefer `jsonb`. */
 export const json = <S extends AnyCodec>(
   schema: S,
 ): ColumnBuilder<Dialect.With<Json.JsonCodec<"json", S>, "postgres">> =>
+  // SAFETY: the JSON column decodes `S`, stored as `json`, and is Postgres's, as the builder's type
+  // states.
   Json.column("json", "json", schema, jsonCodec(schema)) as any;
 
 /** A type's quoted, schema-qualified name. */
@@ -620,7 +626,10 @@ export const schemaRule: Core.SchemaRule = (field, ast) => {
     return Option.some(custom("timestamptz", Core.composeStorage(Schema.Date, field)));
   if (SchemaAST.isDeclaration(ast) && ids.includes("effect/schema/Uint8Array"))
     return Option.some(custom("bytea", Core.composeStorage(BytesFromBytea, field)));
-  if (isJson(ast)) return Option.some(jsonb(Schema.toCodecJson(field) as AnyCodec));
+  if (isJson(ast)) {
+    // SAFETY: `toCodecJson` keeps the field's decoded type and encodes it to JSON.
+    return Option.some(jsonb(Schema.toCodecJson(field) as AnyCodec));
+  }
   return Option.none();
 };
 
@@ -630,4 +639,6 @@ export const schemaRule: Core.SchemaRule = (field, ast) => {
  */
 export const fromSchema: <S extends AnyCodec>(field: S) => Core.FromSchema<S, "postgres"> = (
   field,
-) => Core.fromSchemaWith(field, Option.some(schemaRule), "postgres") as any;
+) =>
+  // SAFETY: `fromSchemaWith` derives the builder of `field`, as `FromSchema<S, "postgres">` types it.
+  Core.fromSchemaWith(field, Option.some(schemaRule), "postgres") as any;

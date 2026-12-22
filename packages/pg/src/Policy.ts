@@ -142,6 +142,8 @@ export const make = <T extends Table.AnyTable>(
             table: m.sqlName,
             ...definedKeys({ tableNamespace: m.namespace }),
             as: options.as === "restrictive" ? "RESTRICTIVE" : "PERMISSIVE",
+            // SAFETY: `command` is one of the commands whose upper case `PolicyDefinition["for"]`
+            // lists.
             for: command.toUpperCase() as PolicyDefinition["for"],
             to: (options.to ?? ["public"]).map(roleSql),
             ...definedKeys({

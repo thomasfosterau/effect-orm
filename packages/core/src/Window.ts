@@ -36,6 +36,7 @@ const Int: AnyCodec = SqlNumber;
 
 /** A ranking function: never NULL, whatever its window reads. */
 const ranking = (node: Node, schema: AnyCodec = Int): WindowFunction<number> =>
+  // SAFETY: a ranking function decodes to a number.
   windowFunction(node, schema) as WindowFunction<number>;
 
 /**
@@ -48,6 +49,7 @@ const valueWindow = <W>(
   call: (arg: Node, select: boolean) => Node,
   schema: AnyCodec | ((spec?: { readonly frame?: unknown }) => AnyCodec),
 ): W =>
+  // SAFETY: the window function decodes with the aggregate's schema, as `W` states.
   windowFunction(call(e.node, false), schema, true, e.selectNode && call(e.selectNode, true)) as W;
 
 /** `row_number()`: the row's position in its partition, from 1. */

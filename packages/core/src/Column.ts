@@ -317,6 +317,8 @@ export class ColumnBuilder<
     Ref
   > {
     return new ColumnBuilder(
+      // SAFETY: the array column's codec decodes arrays of the element's type, as the builder's
+      // type states.
       Schema.Array(this.schema) as any,
       defined<ColumnConfig>({
         ...this.config,
@@ -459,6 +461,7 @@ export const boolean = () => custom("boolean", Bool);
  * declaration, which a union tries against any input; behind `ObjectKeyword`
  * a number or a string skips it. Typed by what it encodes to, a `Date`.
  */
+// SAFETY: the transformation decodes a `Date` object to a `DateTime.Utc`.
 const DateTimeUtcFromDateObject = Schema.ObjectKeyword.pipe(
   Schema.decodeTo(Schema.DateTimeUtcFromDate, SchemaTransformation.passthrough({ strict: false })),
 ) as Schema.Codec<DateTime.Utc, Date, never, never>;
@@ -675,6 +678,7 @@ export const schemaIds = (ast: SchemaAST.AST): ReadonlyArray<string> => [
 
 /** `storage`, decoding on to `field` (whose encoded side is `storage`'s decoded side). */
 export const composeStorage = (storage: AnyCodec, field: AnyCodec): AnyCodec =>
+  // SAFETY: `field`'s encoded side is `storage`'s decoded side, as the caller guarantees.
   storage.pipe(Schema.decodeTo(field as Schema.Codec<unknown, unknown>));
 
 const literalKind = (ast: SchemaAST.AST): Option.Option<"string" | "number" | "boolean"> => {
@@ -711,7 +715,9 @@ const portable = (field: AnyCodec, ast: SchemaAST.AST): Option.Option<AnyColumnB
       ids.includes("effect/schema/isInt") ||
       ids.includes("effect/schema/isInt32") ||
       (literal === "number" &&
+        // SAFETY: what is not a literal here is a union of literals, checked by `literalKind`.
         (SchemaAST.isLiteral(ast) ? [ast] : (ast as SchemaAST.Union).types).every((t) =>
+          // SAFETY: every member is a literal, checked by `literalKind`.
           Number.isInteger((t as SchemaAST.Literal).literal),
         ));
     return store(isInt ? integer() : real());
@@ -762,6 +768,7 @@ const withAnnotation = (
  *     Column.fromSchema(Schema.String.check(Schema.isMaxLength(80))) // varchar(80)
  */
 export const fromSchema: <S extends AnyCodec>(field: S) => FromSchema<S> = (field) =>
+  // SAFETY: `fromSchemaWith` derives the builder of `field`, as `FromSchema<S>` types it.
   fromSchemaWith(field, Option.none(), "portable") as any;
 
 /** `fromSchema`, trying a dialect's own rule first: for dialect packages. */
@@ -780,6 +787,8 @@ export const fromSchemaWith = (
   let ast = SchemaAST.toEncoded(field.ast);
   let nullable = false;
   if (SchemaAST.isUnion(ast) && ast.types.some((t) => SchemaAST.isNull(t))) {
+    // SAFETY: a union schema keeps its member codecs in `from.members`; reading an absent one is
+    // `undefined`.
     const from = (field as { readonly from?: { readonly members?: unknown } }).from;
     const rest = Option.fromUndefinedOr(from?.members).pipe(
       // SAFETY: a union schema's `members` are its member codecs.

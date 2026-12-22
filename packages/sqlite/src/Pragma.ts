@@ -51,6 +51,7 @@ export type JournalMode = "delete" | "truncate" | "persist" | "memory" | "wal" |
 /** `PRAGMA journal_mode`. */
 export const journalMode: Pragma<JournalMode> = Effect.map(
   value("PRAGMA journal_mode"),
+  // SAFETY: SQLite reports the journal mode as one of `JournalMode`'s values, in any case.
   (v) => String(v).toLowerCase() as JournalMode,
 );
 
@@ -61,6 +62,7 @@ export const journalMode: Pragma<JournalMode> = Effect.map(
 export const setJournalMode = (mode: JournalMode): Pragma<JournalMode> =>
   Effect.map(
     value(`PRAGMA journal_mode = ${mode.toUpperCase()}`),
+    // SAFETY: SQLite reports the journal mode as one of `JournalMode`'s values, in any case.
     (v) => String(v).toLowerCase() as JournalMode,
   );
 

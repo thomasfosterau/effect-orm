@@ -105,6 +105,7 @@ export const job = <const Name extends string>(
 ): Job<Name> => {
   checkSchedule(name, schedule);
   const sql = commandSql(command);
+  // SAFETY: the schema object is the cron job, as its declared type states.
   return SchemaObject.make(
     {
       kind: "cronJob",

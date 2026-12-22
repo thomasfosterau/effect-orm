@@ -218,6 +218,7 @@ export interface Aggregate<out T, out Tables extends string = never> extends Exp
 export type ExprType<E> = E extends Expr<infer T, any> ? T : never;
 export type ExprTables<E> = E extends Expr<any, infer Tb> ? Tb : never;
 
+// SAFETY: the brand is a phantom type: nothing reads it at run time.
 const phantom = {} as Expr<any, any>[ExprTypeId];
 
 export const make = <T, Tables extends string = never>(
@@ -410,6 +411,8 @@ export interface Comparison {
 }
 
 const binary = (op: string): Comparison =>
+  // SAFETY: the implementation takes the operands `Comparison`'s overloads accept, and its result
+  // is the boolean they state.
   ((left: AnyExpr, right: unknown) =>
     make(raw(left.node, ` ${op} `, operand(left, right)), truthOf(left, right))) as Comparison;
 
@@ -576,9 +579,9 @@ export const row = <const Es extends readonly [AnyExpr, AnyExpr, ...Array<AnyExp
   return {
     ...make(raw(...parts), nullableIf(Schema.Unknown, ...es.map((e) => e.schema))),
     bind: (value: unknown) => {
-      const values = value as ReadonlyArray<unknown>;
-      if (!Array.isArray(values) || values.length !== es.length)
+      if (!Array.isArray(value) || value.length !== es.length)
         throw new DeclarationError({ message: `A row of ${es.length} values was expected` });
+      const values: ReadonlyArray<unknown> = value;
       const bound: Array<Node | string> = ["("];
       es.forEach((e, i) => bound.push(...(i ? [", "] : []), bindTo(e, values[i])));
       bound.push(")");
@@ -604,6 +607,8 @@ export interface Membership {
 }
 
 const membership = (op: "IN" | "NOT IN", empty: string): Membership =>
+  // SAFETY: the implementation takes the operands `Membership`'s overloads accept, and its result
+  // is the boolean they state.
   ((left: AnyExpr, values: ReadonlyArray<unknown> | AnySubquery) => {
     if (isSubquery(values)) {
       singleColumn(values);
@@ -675,12 +680,16 @@ interface DistinctFrom {
     right: Expr<U, R>,
   ): Expr<boolean, L | R>;
 }
-export const isDistinctFrom: DistinctFrom = ((left: AnyExpr, right: unknown) =>
-  make(distinct(left, right, "IS DISTINCT FROM", "IS NOT"), SqlBoolean)) as any;
+export const isDistinctFrom: DistinctFrom =
+  // SAFETY: the implementation takes the operands `DistinctFrom`'s overloads accept, and is never NULL.
+  ((left: AnyExpr, right: unknown) =>
+    make(distinct(left, right, "IS DISTINCT FROM", "IS NOT"), SqlBoolean)) as any;
 
 /** `a IS NOT DISTINCT FROM b`: `=` that treats NULL as a value. Never NULL. */
-export const isNotDistinctFrom: DistinctFrom = ((left: AnyExpr, right: unknown) =>
-  make(distinct(left, right, "IS NOT DISTINCT FROM", "IS"), SqlBoolean)) as any;
+export const isNotDistinctFrom: DistinctFrom =
+  // SAFETY: the implementation takes the operands `DistinctFrom`'s overloads accept, and is never NULL.
+  ((left: AnyExpr, right: unknown) =>
+    make(distinct(left, right, "IS NOT DISTINCT FROM", "IS"), SqlBoolean)) as any;
 
 function distinct(left: AnyExpr, right: unknown, pg: string, sqlite: string): Node {
   const r = Option.isOption(right)
@@ -749,8 +758,10 @@ interface Nullif {
     right: Expr<OrNullable<NoInfer<T>>, R>,
   ): Expr<Nullable<T>, L | R>;
 }
-export const nullif: Nullif = ((left: AnyExpr, right: unknown) =>
-  make(raw("NULLIF(", left.node, ", ", operand(left, right), ")"), nullable(left.schema))) as any;
+export const nullif: Nullif =
+  // SAFETY: the implementation takes the operands `Nullif`'s overloads accept; its result is the left operand's type, nullable.
+  ((left: AnyExpr, right: unknown) =>
+    make(raw("NULLIF(", left.node, ", ", operand(left, right), ")"), nullable(left.schema))) as any;
 
 /**
  * The largest argument, ignoring NULLs: NULL only when all are. Postgres
@@ -761,6 +772,8 @@ export const greatest = <T, L extends string, const Rest extends SameTypeArgs<T>
   first: Expr<T, L>,
   ...rest: Rest
 ): Expr<AnyNonNull<Rest> extends true ? NonNull<T> : T, L | ArgTables<Rest>> =>
+  // SAFETY: `extreme` keeps the first argument's type, non-null when an argument is, as the
+  // signature states.
   extreme("GREATEST", "max", first, rest) as any;
 
 /** The smallest argument, ignoring NULLs: NULL only when all are. See `greatest`. */
@@ -768,6 +781,8 @@ export const least = <T, L extends string, const Rest extends SameTypeArgs<T>>(
   first: Expr<T, L>,
   ...rest: Rest
 ): Expr<AnyNonNull<Rest> extends true ? NonNull<T> : T, L | ArgTables<Rest>> =>
+  // SAFETY: `extreme` keeps the first argument's type, non-null when an argument is, as the
+  // signature states.
   extreme("LEAST", "min", first, rest) as any;
 
 const list = (nodes: ReadonlyArray<Node>): Array<string | Node> =>
@@ -912,6 +927,7 @@ const renderCase = (s: CaseState, otherwise: Option.Option<unknown>) => {
     parts.push(
       " WHEN ",
       Option.match(s.subject, {
+        // SAFETY: without a subject, every `when` is a condition expression.
         onNone: () => (b.when as AnyExpr).node,
         onSome: (subject) => operand(subject, b.when),
       }),
@@ -1237,11 +1253,14 @@ export const aggregate = <T, Tables extends string>(
 ): Windowable<T, Tables> => {
   const node = filtered(call, filters);
   return {
+    // SAFETY: `make` builds the aggregate's expression with the declared `T` and `Tables`.
     ...(make<T, Tables>(node, schema, false) as Aggregate<T, Tables>),
+    // SAFETY: `over` makes the same expression as a window function, as `Over` states.
     over: ((spec?: WindowSpec<string>) => make(overNode(node, spec), schema, false)) as Over<
       T,
       Tables
     >,
+    // SAFETY: `filter` makes the same aggregate with one more filter, as `Windowable` states.
     filter: ((where: AnyExpr) => aggregate(call, schema, [...filters, where.node])) as Windowable<
       T,
       Tables
@@ -1258,7 +1277,10 @@ export const filterableAggregate = <T, Tables extends string>(
   schema: AnyCodec,
   filters: ReadonlyArray<Node> = [],
 ): FilterableAggregate<T, Tables> => ({
+  // SAFETY: `make` builds the aggregate's expression with the declared `T` and `Tables`.
   ...(make<T, Tables>(filtered(call, filters), schema, false) as Aggregate<T, Tables>),
+  // SAFETY: `filter` makes the same aggregate with one more filter, as `FilterableAggregate`
+  // states.
   filter: ((where: AnyExpr) =>
     filterableAggregate(call, schema, [...filters, where.node])) as FilterableAggregate<
     T,
@@ -1414,6 +1436,7 @@ const sqlExpr = <Tables extends string>(node: Node): SqlExpr<unknown, Tables> =>
 
 /** An expression is inlined, a subquery parenthesized, anything else bound as a parameter. */
 const chunk = (a: unknown): Node =>
+  // SAFETY: a value carrying `Statement.SegmentTypeId` is an `effect/sql` segment.
   isExpr(a)
     ? a.node
     : isSubquery(a)
@@ -1466,30 +1489,33 @@ export const sql: {
   ) => SqlExpr<unknown, InterpolatedTables<Chunks> | ChunkTables<Sep>>;
   /** No SQL at all, for optional fragments. */
   readonly empty: () => SqlExpr<unknown, never>;
-} = Object.assign(
-  <const Args extends ReadonlyArray<unknown>>(
-    strings: TemplateStringsArray,
-    ...args: Args
-  ): SqlExpr<unknown, InterpolatedTables<Args>> => {
-    const parts: Array<string | Node> = [];
-    strings.forEach((s, i) => {
-      parts.push(s);
-      if (i < args.length) parts.push(chunk(args[i]));
-    });
-    return sqlExpr(raw(...parts));
-  },
-  {
-    raw: (text: string) => sqlExpr<never>(raw(text)),
-    identifier: (name: string) => sqlExpr<never>(identifier(name)),
-    join: (chunks: ReadonlyArray<unknown>, separator: AnyExpr | string = "") => {
-      const sep: string | Node = P.isString(separator) ? separator : separator.node;
+} =
+  // SAFETY: the tag and its helpers build the expressions the declared signatures state; the
+  // interpolated tables are a type-level record.
+  Object.assign(
+    <const Args extends ReadonlyArray<unknown>>(
+      strings: TemplateStringsArray,
+      ...args: Args
+    ): SqlExpr<unknown, InterpolatedTables<Args>> => {
       const parts: Array<string | Node> = [];
-      chunks.forEach((c, i) => {
-        if (i > 0) parts.push(sep);
-        parts.push(chunk(c));
+      strings.forEach((s, i) => {
+        parts.push(s);
+        if (i < args.length) parts.push(chunk(args[i]));
       });
       return sqlExpr(raw(...parts));
     },
-    empty: () => sqlExpr<never>(raw()),
-  },
-) as any;
+    {
+      raw: (text: string) => sqlExpr<never>(raw(text)),
+      identifier: (name: string) => sqlExpr<never>(identifier(name)),
+      join: (chunks: ReadonlyArray<unknown>, separator: AnyExpr | string = "") => {
+        const sep: string | Node = P.isString(separator) ? separator : separator.node;
+        const parts: Array<string | Node> = [];
+        chunks.forEach((c, i) => {
+          if (i > 0) parts.push(sep);
+          parts.push(chunk(c));
+        });
+        return sqlExpr(raw(...parts));
+      },
+      empty: () => sqlExpr<never>(raw()),
+    },
+  ) as any;

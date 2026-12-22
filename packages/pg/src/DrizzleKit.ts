@@ -114,10 +114,17 @@ const parse = ({ folder, snapshot: s }: SnapshotFile): Parsed => {
   if (!isRecord(s) || s.dialect !== "postgres") {
     return fail(`${folder}/snapshot.json is not a drizzle-kit Postgres snapshot`);
   }
+  // SAFETY: drizzle-kit writes `prevIds` as an array of snapshot ids.
   const prevIds = Array.isArray(s.prevIds) ? (s.prevIds as Array<string>) : [];
-  const id = s.id as string;
-  if (Array.isArray(s.deltas)) return { folder, id, prevIds, deltas: s.deltas as Array<Delta> };
-  if (Array.isArray(s.ddl)) return { folder, id, prevIds, ddl: s.ddl as Array<Row> };
+  const id = String(s.id);
+  if (Array.isArray(s.deltas)) {
+    // SAFETY: a format 9 `diff` snapshot's `deltas` are drizzle-kit's entity changes.
+    return { folder, id, prevIds, deltas: s.deltas as Array<Delta> };
+  }
+  if (Array.isArray(s.ddl)) {
+    // SAFETY: a format 9 `base` snapshot's `ddl` holds one row per entity.
+    return { folder, id, prevIds, ddl: s.ddl as Array<Row> };
+  }
   return fail(
     `${folder}/snapshot.json is in drizzle-kit's format ${String(s.version)}, from before drizzle-kit 1.0. Run drizzle-kit up to upgrade the folder first.`,
   );
@@ -161,6 +168,7 @@ class Entities {
     const row = MutableHashMap.get(this.rows, delta.key);
     if (Option.isNone(row))
       return fail(`${where} changes ${delta.key.replace("\0", " ")}, which does not exist`);
+    // SAFETY: an `alter` delta's `set` holds columns of the row's own entity type.
     const next = { ...row.value, ...delta.set } as Row;
     MutableHashMap.remove(this.rows, delta.key);
     this.create(next, where);
@@ -698,6 +706,7 @@ const declareConstraints = (
 
 const declareTable: Declare = (f, o, name, unchecked) => {
   const columns: ByName = MutableHashMap.empty();
+  // SAFETY: `declareTable` is only called for objects of kind `table`.
   const t = o as Snapshot.TableSnapshot;
   declareColumns(f, t, name, columns);
   declareConstraints(f, t, name, unchecked);
@@ -705,6 +714,8 @@ const declareTable: Declare = (f, o, name, unchecked) => {
 };
 
 const declareIndex: Declare = (f, o) => {
+  // SAFETY: `declareIndex` is only called for objects of kind `index`, whose definition is an
+  // `IndexDefinition`.
   const d = o.definition as {
     table: string;
     namespace?: string;
@@ -729,6 +740,7 @@ const declareIndex: Declare = (f, o) => {
 };
 
 const declareExtension: Declare = (f, o, _name, unchecked) => {
+  // SAFETY: `declareExtension` is only called for objects of kind `extension`.
   const d = o.definition as { schema?: string; version?: string };
   MutableHashMap.set(f.extensions, o.name, d.schema ?? "");
   if (d.version !== undefined) unchecked.push(`extension ${o.name}: its version is not compared`);
@@ -752,6 +764,7 @@ const declaredFacts = (snapshot: Snapshot.Snapshot, unchecked: Array<string>): F
       Match.when(
         "enum",
         (): Declare => (facts) =>
+          // SAFETY: an `enum` object's definition is an `EnumDefinition`.
           MutableHashMap.set(facts.enums, name, (o.definition as EnumDefinition).values.join(", ")),
       ),
       Match.when("view", (): Declare => (facts) => MutableHashMap.set(facts.views, name, "")),
@@ -782,24 +795,27 @@ const stateFacts = (state: State, unchecked: Array<string>): Facts => {
   for (const c of of("columns")) {
     const table = tableOf(c);
     const type = `${c.typeSchema === null || c.typeSchema === undefined ? "" : qualified(c.typeSchema, "")}${String(c.type)}${"[]".repeat(Number(c.dimensions ?? 0))}`;
+    // SAFETY: drizzle-kit writes a column's `identity` as `{ type: "always" | "byDefault", ... }`.
     const identityKind = !isRecord(c.identity)
       ? false
       : (c.identity as { type?: string }).type === "always"
         ? "always"
         : "byDefault";
+    // SAFETY: drizzle-kit writes a column's `generated` as `{ type: "stored" | "virtual", as }`.
     const generated = isRecord(c.generated) ? (c.generated as { type?: string }) : undefined;
     if (generated) MutableHashSet.add(f.generated, `${table}.${String(c.name)}`);
     const def = Option.liftPredicate(c.default, (d): d is string => P.isString(d) && !generated);
     Option.map(MutableHashMap.get(f.tables, table), (columns) =>
       MutableHashMap.set(
         columns,
-        c.name as string,
+        String(c.name),
         columnFact(type, c.notNull === true, def, identityKind, generated?.type ?? undefined),
       ),
     );
   }
   for (const pk of of("pks")) {
     const table = tableOf(pk);
+    // SAFETY: drizzle-kit writes a primary key's `columns` as an array of column names.
     setConstraint(f, table, `primary key ${table}`, cols(pk.columns as Array<string>));
   }
   for (const u of of("uniques")) {
@@ -807,6 +823,7 @@ const stateFacts = (state: State, unchecked: Array<string>): Facts => {
     setConstraint(
       f,
       table,
+      // SAFETY: drizzle-kit writes a unique constraint's `columns` as an array of column names.
       `unique ${table}${cols(u.columns as Array<string>)}`,
       u.nullsNotDistinct === true ? "nulls not distinct" : "",
     );
@@ -816,9 +833,11 @@ const stateFacts = (state: State, unchecked: Array<string>): Facts => {
     setConstraint(
       f,
       table,
+      // SAFETY: drizzle-kit writes a foreign key's `columns` as an array of column names.
       `foreign key ${table}${cols(fk.columns as Array<string>)}`,
       foreignKeyFact(
         qualified(fk.schemaTo, fk.tableTo),
+        // SAFETY: drizzle-kit writes a foreign key's `columnsTo` as an array of column names.
         fk.columnsTo as Array<string>,
         Option.liftPredicate(fk.onDelete, P.isString),
         Option.liftPredicate(fk.onUpdate, P.isString),
@@ -828,9 +847,10 @@ const stateFacts = (state: State, unchecked: Array<string>): Facts => {
   for (const c of of("checks")) {
     const table = tableOf(c);
     setConstraint(f, table, `check ${String(c.name)} on ${table}`, "");
-    MutableHashSet.add(f.checks, c.name as string);
+    MutableHashSet.add(f.checks, String(c.name));
   }
   for (const i of of("indexes")) {
+    // SAFETY: drizzle-kit writes an index's `columns` in this shape.
     const columns = i.columns as Array<{
       value: string;
       isExpression: boolean;
@@ -872,11 +892,12 @@ const stateFacts = (state: State, unchecked: Array<string>): Facts => {
     MutableHashMap.set(
       f.enums,
       qualified(e.schema, e.name),
+      // SAFETY: drizzle-kit writes an enum's `values` as an array of strings.
       (e.values as Array<string>).join(", "),
     );
   }
   for (const e of of("extensions"))
-    MutableHashMap.set(f.extensions, e.name as string, e.schema as string);
+    MutableHashMap.set(f.extensions, String(e.name), String(e.schema));
   for (const v of of("views")) {
     MutableHashMap.set(
       f.views,
@@ -885,7 +906,7 @@ const stateFacts = (state: State, unchecked: Array<string>): Facts => {
     );
   }
   for (const r of of("schemas"))
-    if (r.name !== "public") MutableHashSet.add(f.schemas, r.name as string);
+    if (r.name !== "public") MutableHashSet.add(f.schemas, String(r.name));
   for (const type of ["sequences", "roles", "policies", "privileges", "procedures"]) {
     for (const r of of(type)) {
       unchecked.push(`${type.replace(/s$/, "")} ${String(r.name ?? r.grantee)}: not modelled`);

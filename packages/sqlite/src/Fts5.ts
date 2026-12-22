@@ -162,6 +162,7 @@ const tableOf =
     const insert = `INSERT INTO ${q} (rowid, ${cols}) VALUES (${values("new")})`;
     const remove = `INSERT INTO ${q} (${q}, rowid, ${cols}) VALUES ('delete', ${values("old")})`;
     const ct = contentTable !== undefined ? quote(contentTable) : "";
+    // SAFETY: the table is built from the declared columns, named `name`, as `TableFn` states.
     return VirtualTable.make(name, {
       extension,
       module: "fts5",
@@ -244,6 +245,7 @@ const columnIndex = (table: Table.AnyTable, column?: AnyExpr): Node => {
   if (column === undefined) return raw("-1");
   const own = R.values(Table.getColumns(table)).filter((c) => c.key !== "rowid");
   const i = own.findIndex(
+    // SAFETY: a column's node names it; reading an absent `name` is `undefined`.
     (c) => c.node === column.node || c.name === (column.node as { name?: string }).name,
   );
   if (i < 0)

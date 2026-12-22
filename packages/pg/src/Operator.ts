@@ -109,6 +109,7 @@ export const make = <
           result,
         );
   const types = `${options.left?.config.sqlType ?? "NONE"}, ${options.right.config.sqlType}`;
+  // SAFETY: the operator is the callable with its declaration, as `Operator` states.
   return Object.assign(fn, {
     symbol,
     [SchemaObject.TypeId]: {
@@ -142,6 +143,7 @@ export const make = <
 };
 
 const name = (o: Snapshot.ObjectSnapshot) => {
+  // SAFETY: an operator's definition is an `OperatorDefinition`.
   const d = o.definition as OperatorDefinition;
   return o.namespace === undefined
     ? d.symbol

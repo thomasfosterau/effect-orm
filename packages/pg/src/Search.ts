@@ -85,6 +85,8 @@ type QueryBuilder = {
 const queryBuilder =
   (name: string): QueryBuilder =>
   (...args: ReadonlyArray<Config<string>>) =>
+    // SAFETY: the implementation takes the arguments the overloads accept: text, or a configuration
+    // and text.
     make(
       args.length === 1
         ? call(name, [textNode(Arr.getUnsafe(args, 0))])
@@ -112,13 +114,19 @@ interface ToTsvector {
 }
 
 /** `to_tsvector`: a document from text, for a `tsvector` column's generated value or a query. */
-export const toTsvector: ToTsvector = ((...args: ReadonlyArray<Config<string>>) =>
-  make(
-    args.length === 1
-      ? call("to_tsvector", [textNode(Arr.getUnsafe(args, 0))])
-      : call("to_tsvector", [configNode(Arr.getUnsafe(args, 0)), textNode(Arr.getUnsafe(args, 1))]),
-    resultOf(Schema.String, ...args),
-  )) as any;
+export const toTsvector: ToTsvector =
+  // SAFETY: the implementation takes the arguments `ToTsvector`'s overloads accept: text, or a
+  // configuration and text.
+  ((...args: ReadonlyArray<Config<string>>) =>
+    make(
+      args.length === 1
+        ? call("to_tsvector", [textNode(Arr.getUnsafe(args, 0))])
+        : call("to_tsvector", [
+            configNode(Arr.getUnsafe(args, 0)),
+            textNode(Arr.getUnsafe(args, 1)),
+          ]),
+      resultOf(Schema.String, ...args),
+    )) as any;
 
 /** `setweight`: label every lexeme of a document with a weight, for `ts_rank`. */
 export const setweight = <T extends OrNullable<string>, L extends string>(
@@ -272,8 +280,12 @@ type Distance = <
 
 /** The pgvector type of `left` (a `halfvec` column's is `halfvec`), to cast a value to. */
 const vectorType = (left: AnyExpr): string =>
+  // SAFETY: a vector expression carries its type in `vectorType` and a column its SQL type in
+  // `config.sqlType`; reading an absent one is `undefined`.
   (
     (left as { readonly vectorType?: string }).vectorType ??
+    // SAFETY: a column carries its SQL type in `config.sqlType`; reading an absent one is
+    // `undefined`.
     (left as { readonly config?: { readonly sqlType?: string } }).config?.sqlType ??
     "vector"
   ).replace(/\(.*$/, "");

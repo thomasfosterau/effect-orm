@@ -35,6 +35,7 @@ const report = parse(lint());
 const diagnostics = isRecord(report) ? report["diagnostics"] : undefined;
 if (!Array.isArray(diagnostics)) throw new Error("vp lint --format json printed no diagnostics");
 const counts: Record<string, number> = {};
+// SAFETY: `diagnostics` is the array oxlint's JSON report holds.
 for (const d of diagnostics as ReadonlyArray<unknown>) {
   if (isRecord(d) && d["severity"] === "warning" && P.isString(d["code"])) {
     counts[d["code"]] = (counts[d["code"]] ?? 0) + 1;

@@ -116,6 +116,8 @@ export interface Grouped<K, A> {
  * parameters and decode rows themselves. So `SqlResolver`'s schemas pass
  * values through as they are.
  */
+// SAFETY: `Schema.Unknown` passes every value through unchanged, so it decodes and encodes `A` as
+// `A`.
 const passthrough = <A>(): Schema.Codec<A, A> => Schema.Unknown as any;
 
 /**
@@ -145,6 +147,7 @@ const limit = <A extends Request.Any>(
  * pass values through unchecked, so it cannot happen.
  */
 const noSchemaError = <A, E, R>(effect: Effect.Effect<A, E | Schema.SchemaError, R>) =>
+  // SAFETY: the defect handler removes every `SchemaError` from the error channel.
   Effect.catchIf(
     effect,
     (e): e is Schema.SchemaError => Schema.isSchemaError(e),
@@ -167,6 +170,8 @@ const selectWhereIn = (
   column: Table.AnyColumn,
   orderBy: ReadonlyArray<OrderTerm<any> | Expr<unknown, any>>,
 ) => {
+  // SAFETY: `columnOf` checked that `column` is a column of `table`, which the caller's client
+  // accepts.
   const from = db.select().from(table as any);
   const where = (predicate: Predicate<string>) => from.where(predicate).orderBy(...orderBy);
   return (keys: ReadonlyArray<unknown>) =>
@@ -175,9 +180,11 @@ const selectWhereIn = (
         keyPredicates(
           column,
           keys,
+          // SAFETY: the keys are values of `column`.
           () => where(inArray(column, [keys[0]] as ReadonlyArray<any>)).toSQL().params.length - 1,
         ),
         (predicate) =>
+          // SAFETY: a `select()` of the whole table yields its rows.
           where(predicate).asEffect() as Effect.Effect<ReadonlyArray<MutableRow>, QueryError>,
         { concurrency: 1 },
       ),
@@ -218,6 +225,8 @@ export const findBy = <
     options,
   );
   const execute = (key: unknown) => noSchemaError(SqlResolver.request(key, resolver));
+  // SAFETY: the resolver looks rows up by the column's values; `FindBy` types them at the call
+  // site.
   return {
     execute,
     executeOption: (key) => Effect.catchNoSuchElement(execute(key)),
@@ -239,6 +248,7 @@ export const findById = <Dbs extends Database.AnyDatabase, T extends Table.AnyTa
   options?: Options,
 ): FindBy<PrimaryKey<T>, Table.Select<T>> => {
   const pk = Table.requirePrimaryKey(table, "Resolver.findById");
+  // SAFETY: the primary key column is a column of `table`, and its rows are the table's.
   return findBy(db as Queryable<any>, table as any, pk as any, options) as any;
 };
 
@@ -279,6 +289,7 @@ export const grouped = <
     }),
     options,
   );
+  // SAFETY: the resolver groups rows by the column's values; `Grouped` types them at the call site.
   return {
     execute: (key: unknown) =>
       noSchemaError(SqlResolver.request(key, resolver)).pipe(

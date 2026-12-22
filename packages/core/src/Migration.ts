@@ -140,11 +140,13 @@ export const defaultKinds = (dialect: Dialect): DefaultKinds => {
   const qn = (o: ObjectSnapshot) => quoteName(dialect, o);
   return {
     view: {
+      // SAFETY: a view's definition holds its SQL.
       create: (o) => [`CREATE VIEW ${qn(o)} AS ${(o.definition as { sql: string }).sql}`],
       drop: (o) => [`DROP VIEW IF EXISTS ${qn(o)}`],
     },
     index: {
       create: (o) => {
+        // SAFETY: an index's definition is an `IndexDefinition`.
         const d = o.definition as IndexDefinition;
         const params = d.with
           ? ` WITH (${R.toEntries(d.with)
@@ -160,16 +162,21 @@ export const defaultKinds = (dialect: Dialect): DefaultKinds => {
       },
       // Building it concurrently or not changes how it is created, not the index.
       replace: (before, after) => {
+        // SAFETY: an index's definition is an `IndexDefinition`.
         const { concurrently: _b, ...b } = before.definition as IndexDefinition;
+        // SAFETY: an index's definition is an `IndexDefinition`.
         const { concurrently: _a, ...a } = after.definition as IndexDefinition;
         return Equal.equals(a, b) ? Option.some([]) : Option.none();
       },
       drop: (o) => [
+        // SAFETY: an index's definition is an `IndexDefinition`.
         `DROP INDEX IF EXISTS ${quoteQualified(dialect, Option.fromUndefinedOr((o.definition as IndexDefinition).namespace), o.name)}`,
       ],
     },
     raw: {
+      // SAFETY: a raw object's definition holds its create and drop statements.
       create: (o) => (o.definition as { create: Array<string> }).create,
+      // SAFETY: a raw object's definition holds its create and drop statements.
       drop: (o) => (o.definition as { drop: Array<string> }).drop,
     },
   };

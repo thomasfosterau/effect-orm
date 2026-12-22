@@ -503,6 +503,8 @@ export const make = <S, T extends AnyTables, I>(config: {
   const { tree, tables } = config;
   // Untyped here: the chain is assembled from the runtime tree, and named by
   // `VersionChain` on the way out.
+  // SAFETY: `config.client` is a client service over the tree's tables, whose requirement is `I`;
+  // its members are reached untyped here.
   const client = config.client as Effect.Effect<any, never, I>;
   const identity = tables.root.identity;
   const rootVersion = tables.root.version;
@@ -534,6 +536,8 @@ export const make = <S, T extends AnyTables, I>(config: {
   // The erased client's queries type their requirements as `unknown`; they need only `I`.
   const atomically = <A, E>(id: string, version: bigint, write: Effect.Effect<A, E, unknown>) =>
     Effect.flatMap(client, (db) =>
+      // SAFETY: the write runs on the client's own transaction, which adds only `SqlError` and
+      // needs only the client.
       (db.transaction(write) as Effect.Effect<A, E | SqlError, I>).pipe(
         Effect.catchIf(isUniqueOn(rootVersionKey), () =>
           Effect.fail(new VersionConflict({ id, version })),
@@ -633,6 +637,7 @@ export const make = <S, T extends AnyTables, I>(config: {
           and(eq(columnOf(keyed.table, "id"), id), eq(columnOf(keyed.table, "version"), version)),
         )
         .orderBy(asc(keyed.key));
+      // SAFETY: each row is a keyed row of the level, with its key under `__key`.
       return R.fromEntries(rows.map(({ __key, ...values }) => [__key, values])) as KeyedRows;
     });
 
@@ -682,15 +687,20 @@ export const make = <S, T extends AnyTables, I>(config: {
                 .where(eq(columnOf(newest, "id"), id)),
             )
           : version;
+      // SAFETY: the query selects the level's columns, plus the version, action and timestamp under
+      // `__` keys.
       const [row] = (yield* query
         .where(and(eq(root.id, id), eq(root.version, at), eq(identityType, type)))
         .limit(1)) as ReadonlyArray<Row>;
       if (row === undefined) return Option.none<Snapshot<Row, KeyedRows>>();
       const { __version, __action, __timestamp, ...values } = row;
+      // SAFETY: `__version` is the root version's `version` column, a bigint.
       const found = __version as bigint;
       return Option.some({
         version: found,
+        // SAFETY: `__action` is the root version's `action` column.
         action: __action as VersionAction,
+        // SAFETY: `__timestamp` is the root version's timestamp column.
         timestamp: __timestamp as DateTime.Utc,
         state: values,
         keyed: yield* keyedAt(id, found),
@@ -814,6 +824,7 @@ export const make = <S, T extends AnyTables, I>(config: {
         );
       }
       const write = Effect.fn("VersionChain.create.write")(function* () {
+        // SAFETY: the insert returns the identity table's `id`.
         const inserted = (yield* db
           .insert(identity)
           .values({
@@ -1062,6 +1073,7 @@ export const make = <S, T extends AnyTables, I>(config: {
         return yield* new VersionNotFound({ type: leaf, id, version: input.version.value });
       }
       const db = yield* client;
+      // SAFETY: the insert returns the pointer log's `seq`, a bigint.
       const rows = (yield* db
         .insert(pointer)
         .values({

@@ -172,10 +172,13 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
   const prefix = options.spanPrefix ?? `${m.sqlName}Repository`;
   // The builders are typed by the table they were given; here the table is
   // generic, so go through `any` once and type the methods instead.
+  // SAFETY: `db` is a client whose builders accept `table`; `Repository` types the methods instead.
   const b = db as Client.Builders<any>;
+  // SAFETY: `db` is a client whose builders accept `table`; `Repository` types the methods instead.
   const t = table as any;
 
   const byId = (id: unknown): Predicate<any> => {
+    // SAFETY: `id` is a value of the primary key column, as the methods' signatures require.
     const match = eq(pk as any, id as any) as Predicate<any>;
     return Option.match(softDelete, {
       onNone: () => match,
@@ -206,11 +209,13 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
   // Lookups by id go through a resolver, so concurrent ones share a query.
   // It sees soft-deleted rows too; they are dropped here.
   const byIdResolver = Resolver.findById(
+    // SAFETY: `db` is a client whose builders accept `table`.
     db as Resolver.Queryable<any>,
     t,
     options.batchSize === undefined ? undefined : { batchSize: options.batchSize },
   );
   const lookup = (id: unknown): Effect.Effect<Option.Option<any>, QueryError> =>
+    // SAFETY: `id` is a value of the primary key column, as the methods' signatures require.
     byIdResolver.executeOption(id as never).pipe(
       Effect.map(
         Option.match(softDelete, {
@@ -250,6 +255,7 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
       // Nothing to change: just read the row, so a missing one still fails.
       if (Arr.isReadonlyArrayEmpty(R.keys(set)))
         return b.select().from(t).where(byId(id)).one().pipe(span("update", id));
+      // SAFETY: `set` holds columns of `table`, so the update returns its rows.
       return b
         .update(t)
         .set(set)
@@ -290,5 +296,6 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
         .reactive({ keys: [rowKey(id)] })
         .pipe(Stream.map(Arr.head)),
   };
+  // SAFETY: every method is built over `table`'s rows, as `Repository<T>` types them.
   return repository as Repository<T>;
 };

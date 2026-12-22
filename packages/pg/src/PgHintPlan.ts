@@ -128,6 +128,7 @@ export const noMemoize = join("NoMemoize");
 export type Order = TableRef | readonly [Order, Order];
 
 const order = (o: Order): string =>
+  // SAFETY: what is left of `Order` after a pair is a table reference.
   Array.isArray(o) ? `(${order(o[0])} ${order(o[1])})` : tableName(o as TableRef);
 
 interface Leading {
@@ -140,6 +141,7 @@ interface Leading {
  * `leading([[a, b], c])` is `Leading(((a b) c))`.
  */
 export const leading: Leading = (...args: ReadonlyArray<Order>) =>
+  // SAFETY: one array argument is a join order pair; otherwise each argument is a table reference.
   args.length === 1 && Array.isArray(args[0])
     ? hint(`Leading(${order(args[0] as readonly [Order, Order])})`)
     : hint(`Leading(${args.map((t) => tableName(t as TableRef)).join(" ")})`);

@@ -77,6 +77,7 @@ const generateSeries = <const A extends string>(
   step: number,
   alias: A,
 ): Series<A> =>
+  // SAFETY: the series table has the one `value` column declared, under `alias`.
   Table.unsafeMakeDerived(
     alias,
     { value: SqlInt },
@@ -108,6 +109,7 @@ export const Uuid = {
   blob: <X extends Text | Expr<OrNullable<Uint8Array>, string>>(
     x: X,
   ): Expr<Option.Option<Uint8Array>, TablesOf<X> | SqliteOnly> =>
+    // SAFETY: `nullable` takes any codec; the brand of `Uint8Array`'s schema does not matter here.
     make(call("uuid_blob", [x]), nullable(Schema.Uint8Array as never)),
 };
 
@@ -133,6 +135,7 @@ export const regexp: Extension.Extension<"regexp"> = Extension.make("regexp", {
 
 type Agg<X> = Aggregate<Option.Option<number>, TablesOf<X>>;
 const agg = (node: ReturnType<typeof call>) =>
+  // SAFETY: an aggregate decodes a nullable number, and is never NULL because an argument is.
   ({ ...make(node, nullable(SqlNumber)), propagatesNull: false }) as never;
 
 /** The functions of `percentile`. */
@@ -191,6 +194,7 @@ export const Decimal = {
     make(call("decimal_cmp", [a, b]), nullable(SqlInt)),
   /** `decimal_sum(x)`: an exact sum. */
   sum: <X extends Text>(x: X): Aggregate<Option.Option<string>, TablesOf<X>> =>
+    // SAFETY: the aggregate decodes nullable text, and is never NULL because an argument is.
     ({
       ...make(call("decimal_sum", [x]), nullable(Schema.String)),
       propagatesNull: false,
@@ -209,6 +213,7 @@ export const Sha3 = {
     x: X,
     bits: 224 | 256 | 384 | 512 = 256,
   ): Expr<Option.Option<Uint8Array>, TablesOf<X> | SqliteOnly> =>
+    // SAFETY: `nullable` takes any codec; the brand of `Uint8Array`'s schema does not matter here.
     make(call("sha3", [x, bits]), nullable(Schema.Uint8Array as never)),
 };
 

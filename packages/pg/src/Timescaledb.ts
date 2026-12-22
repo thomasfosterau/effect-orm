@@ -235,6 +235,7 @@ export const first = <T, L extends string, L2 extends string>(
   value: Expr<T, L>,
   time: Expr<unknown, L2>,
 ): Aggregate<Option.Option<T>, L | L2 | PostgresOnly> =>
+  // SAFETY: the aggregate decodes a nullable value of the column's type, as its signature states.
   make(call("first", [value.node, time.node]), nullable(value.schema), false) as Aggregate<
     Option.Option<T>,
     L | L2 | PostgresOnly
@@ -245,6 +246,7 @@ export const last = <T, L extends string, L2 extends string>(
   value: Expr<T, L>,
   time: Expr<unknown, L2>,
 ): Aggregate<Option.Option<T>, L | L2 | PostgresOnly> =>
+  // SAFETY: the aggregate decodes a nullable value of the column's type, as its signature states.
   make(call("last", [value.node, time.node]), nullable(value.schema), false) as Aggregate<
     Option.Option<T>,
     L | L2 | PostgresOnly
@@ -260,6 +262,7 @@ export const histogram = <L extends string>(
   max: number,
   buckets: number,
 ): Aggregate<Option.Option<ReadonlyArray<number>>, L | PostgresOnly> =>
+  // SAFETY: the aggregate decodes a nullable array of numbers, as its signature states.
   make(
     call("histogram", [
       value.node,

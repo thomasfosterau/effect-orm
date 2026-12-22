@@ -131,6 +131,8 @@ export class ReturningQuery<
       : { readonly "Data-modifying CTEs are Postgres only": never },
     alias: A,
   ): Derived<A, Row, never, D> {
+    // SAFETY: the parameter type admits only a Postgres `ReturningQuery`; anything else is the
+    // error marker.
     const self = this as ReturningQuery<Row, D, B>;
     const plan = self.makePlan((path) => path.join("."));
     const body: SubqueryNode = {
@@ -148,6 +150,8 @@ export class ReturningQuery<
       cte: { body, recursive: false, writes: Table.qualifiedName(self.table) },
       reads: Arr.dedupe([Table.qualifiedName(self.table), ...self.sources]),
     });
+    // SAFETY: the table is built from this write's returning fields, named `A`, as the signature
+    // states.
     return table as any;
   }
 
@@ -155,6 +159,8 @@ export class ReturningQuery<
   [EmbedId](): Embedded {
     const plan = this.makePlan(namedAliases);
     return {
+      // SAFETY: the write's operation is `INSERT`, `UPDATE` or `DELETE`, whose lower case
+      // `Embedded["kind"]` lists.
       kind: this.target.operation.toLowerCase() as Embedded["kind"],
       sql: (dialect) => inlineSql(this.compileWith_(plan)(dialect), dialect),
       fields: embedFields(plan),
@@ -197,9 +203,11 @@ export class ReturningQuery<
     return Effect.map(this.prepare, (render) => ({
       conn: this.conn,
       compiled: this.compileWith_(plan, render)(this.conn.dialect),
+      // SAFETY: the plan's decoder decodes the returned rows.
       decode: plan.decode as BatchStep<ReadonlyArray<Row>>["decode"],
       table: this.table,
       ...definedKeys({
+        // SAFETY: the write's keys are the Reactivity keys a batch step invalidates.
         keys: this.keys as BatchStep<unknown>["keys"],
         writes: this.access._tag === "write" ? this.access.table : undefined,
       }),
@@ -229,5 +237,6 @@ export const returningKeys =
   (rows: ReadonlyArray<unknown>): Keys => {
     const pk = Table.primaryKey(table);
     if (!Array.isArray(keys) || selection !== undefined || Option.isNone(pk)) return keys;
+    // SAFETY: the returned rows are rows of `table`.
     return writeKeys(table, Option.some(rows.map((r) => (r as MutableRow)[pk.value.key])));
   };

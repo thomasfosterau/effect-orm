@@ -27,6 +27,7 @@ export const make = <const TName extends string, const B extends Record<string, 
   columns: B,
   constraints?: Parameters<typeof Table.make<TName, B>>[2],
 ): Of<Table.Table<TName, Table.BindColumns<TName, B>>> =>
+  // SAFETY: `Of` only marks the table as Postgres's at the type level.
   Table.make(name, columns, constraints) as Of<Table.Table<TName, Table.BindColumns<TName, B>>>;
 
 /** `Table.makeIn`, for a table of Postgres in a namespace. */
@@ -37,6 +38,7 @@ export const makeIn =
     columns: B,
     constraints?: Parameters<typeof Table.make<TName, B>>[2],
   ): Of<Table.Table<TName, Table.BindColumns<TName, B>>> =>
+    // SAFETY: `Of` only marks the table as Postgres's at the type level.
     Table.makeIn(namespace)(name, columns, constraints) as Of<
       Table.Table<TName, Table.BindColumns<TName, B>>
     >;
@@ -57,7 +59,9 @@ export const fromModel: Table.FromModelFn<"postgres"> = Table.fromModelWith("pos
  * Declare a table built elsewhere (e.g. from core columns) to be of Postgres,
  * so its queries accept Postgres's own syntax. The same table at run time.
  */
-export const of = <T extends Table.AnyTable>(table: T): Of<T> => table as Of<T>;
+export const of = <T extends Table.AnyTable>(table: T): Of<T> =>
+  // SAFETY: `Of` only marks the table as Postgres's at the type level.
+  table as Of<T>;
 
 /** How a partitioned table splits its rows, as its snapshot stores it. */
 export interface PartitionBy {
@@ -96,6 +100,8 @@ export const partitionBy = <T extends Table.AnyTable>(
     });
   const c = new Compiler(postgres, true);
   const partition: PartitionBy = {
+    // SAFETY: `method` is one of "range", "list" or "hash", whose upper case
+    // `PartitionBy["method"]` lists.
     method: method.toUpperCase() as PartitionBy["method"],
     keys: keys.map((k) => {
       const e = P.isFunction(k) ? k(table) : k;
@@ -159,6 +165,7 @@ const withOption = <T extends Table.AnyTable>(table: T, key: string, value: unkn
   const options = { ...m.options };
   if (value === undefined) delete options[key];
   else options[key] = value;
+  // SAFETY: the table keeps its type; only its storage options change.
   return { ...table, [Table.TableTypeId]: { ...m, options } } as Of<T>;
 };
 

@@ -36,6 +36,8 @@ const bundle = async (): Promise<string> => {
         name: "refuse-node-builtins",
         enforce: "pre",
         resolveId(id, importer, options) {
+          // SAFETY: rolldown passes `resolveId` an options object; reading an absent `kind` is
+          // `undefined`.
           const kind = (options as { readonly kind?: string }).kind;
           if (builtins.has(id) && kind !== "dynamic-import") {
             refused.push(`${id} (from ${importer ?? "?"})`);
@@ -47,8 +49,10 @@ const bundle = async (): Promise<string> => {
     ],
   });
   expect(refused).toEqual([]);
+  // SAFETY: `generate` returns one output or an array of them.
   const outputs = (Array.isArray(output) ? output : [output]) as Array<Rolldown.RolldownOutput>;
   const chunk = outputs[0]?.output.find((o) => o.type === "chunk");
+  // SAFETY: the bundle has an entry chunk, so `find` finds one.
   return (chunk as Rolldown.OutputChunk).code;
 };
 

@@ -309,6 +309,8 @@ export const client = (h: Harness) => {
           .where(eq(events.name, "login"))
           .as("recent");
         expect(yield* db.select().from(recent)).toEqual([{ name: "login" }]);
+        // SAFETY: the call must throw at run time for a table of another database, which the types
+        // would refuse.
         expect(() => db.databases.app.select().from(recent as never)).toThrow(
           /not part of database "app"/,
         );

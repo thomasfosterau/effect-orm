@@ -87,6 +87,7 @@ export const diskann = <const N extends string, T extends Table.AnyTable>(
     ],
     {
       using: "diskann",
+      // SAFETY: the condition is over the index's table, as `DiskannOptions` types it.
       ...withAndWhere(withOptions, options.where as never),
       requires: [extension],
     },

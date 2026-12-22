@@ -57,6 +57,7 @@ export const make = (source: AnyBuilder, target: AnyBuilder, options: Options = 
             ? "WITH INOUT"
             : "WITHOUT FUNCTION",
         ...definedKeys({
+          // SAFETY: `context` is "implicit" or "assignment", whose upper case is listed.
           context: options.context
             ? (options.context.toUpperCase() as "IMPLICIT" | "ASSIGNMENT")
             : undefined,

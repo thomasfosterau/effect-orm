@@ -28,6 +28,7 @@ export type TypeOf<A> = A extends Expr<infer T, any> ? T : A;
 /** `T`, or `Option<T>` when any of `Inputs` can be NULL. */
 export type NullIf<Inputs, T> = NullableIf<Inputs, T>;
 
+// SAFETY: widens `Uint8Array`'s schema to the untyped codec expressions take.
 const Bytes: AnyCodec = Schema.Uint8Array as never;
 
 export const node = (value: Arg): Node => {
@@ -47,6 +48,7 @@ export const list = (args: ReadonlyArray<Arg | Node>): Node => {
   args.forEach((a, i) => {
     if (i) parts.push(", ");
     const isNode = !isExpr(a) && P.hasProperty(a, "_tag");
+    // SAFETY: what is not a node is an argument: an expression or a plain value.
     parts.push(isNode ? a : node(a as Arg));
   });
   return raw(...parts);

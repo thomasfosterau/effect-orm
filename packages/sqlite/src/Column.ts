@@ -23,6 +23,7 @@ export * from "@thomasfosterau/effect-orm/Column";
 
 /** A core column, as a column of SQLite. */
 const ofSqlite = <S extends AnyCodec>(builder: ColumnBuilder<S>) =>
+  // SAFETY: `Dialect.With` only marks the codec as SQLite's at the type level.
   builder as ColumnBuilder<Dialect.With<S, "sqlite">>;
 
 /** `varchar(length)`: `TEXT` affinity, the length checked when a value is encoded. */
@@ -42,6 +43,7 @@ export const custom = <S extends AnyCodec>(
   schema: S,
   options?: Parameters<typeof neutral>[2],
 ): ColumnBuilder<Dialect.With<S, "sqlite">> =>
+  // SAFETY: `Dialect.With` only marks the codec as SQLite's at the type level.
   neutral(sqlType, schema as Dialect.With<S, "sqlite">, options);
 
 /**
@@ -83,6 +85,8 @@ export const now = (): DateTime.Utc => DateTime.nowUnsafe();
 export const json = <S extends AnyCodec>(
   schema: S,
 ): ColumnBuilder<Dialect.With<Json.JsonCodec<"json", S>, "sqlite">> =>
+  // SAFETY: the JSON column decodes `S`, stored as JSON text, and is SQLite's, as the builder's
+  // type states.
   Json.column("TEXT", "json", schema, Schema.fromJsonString(schema)) as any;
 
 /**
@@ -120,11 +124,16 @@ const isJson = (ast: SchemaAST.AST): boolean =>
 export const schemaRule: Core.SchemaRule = (field, ast) => {
   const ids = Core.schemaIds(ast);
   if (SchemaAST.isDeclaration(ast) && ids.includes("effect/schema/Uint8Array"))
+    // SAFETY: widens `Uint8Array`'s schema to the untyped codec `composeStorage` takes.
     return Option.some(custom("BLOB", Core.composeStorage(Schema.Uint8Array as AnyCodec, field)));
-  if (isJson(ast)) return Option.some(json(Schema.toCodecJson(field) as AnyCodec));
+  if (isJson(ast)) {
+    // SAFETY: `toCodecJson` keeps the field's decoded type and encodes it to JSON.
+    return Option.some(json(Schema.toCodecJson(field) as AnyCodec));
+  }
   return Option.none();
 };
 
 /** `Column.fromSchema`, for SQLite: also stores bytes and JSON documents (see `schemaRule`). */
 export const fromSchema: <S extends AnyCodec>(field: S) => Core.FromSchema<S, "sqlite"> = (field) =>
+  // SAFETY: `fromSchemaWith` derives the builder of `field`, as `FromSchema<S, "sqlite">` types it.
   Core.fromSchemaWith(field, Option.some(schemaRule), "sqlite") as any;

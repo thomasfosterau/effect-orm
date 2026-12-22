@@ -96,6 +96,8 @@ export const make = <const Name extends string, Requires extends Extension<strin
             schema: S,
             typeOptions?: { readonly readAs?: string },
           ) =>
+            // SAFETY: the column is the extension's type, which requires the extension, as the
+            // declared builder states.
             custom(sqlType, schema, {
               dependsOn: [extension],
               ...definedKeys({

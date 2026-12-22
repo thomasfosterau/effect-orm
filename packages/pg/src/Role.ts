@@ -105,6 +105,7 @@ export const grant = (role: Role, privileges: ReadonlyArray<Privilege>, on: Gran
     throw new DeclarationError({ message: `Grant to ${role.name}: no tables` });
   }
   const schemaName =
+    // SAFETY: what is left of the grant target after tables and `{ schema }` is a schema.
     relations !== undefined ? undefined : "schema" in on ? on.schema : (on as PgSchema).name;
   const target =
     relations !== undefined

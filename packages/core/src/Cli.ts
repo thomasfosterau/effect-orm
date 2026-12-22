@@ -90,6 +90,7 @@ export const loadConfig = Effect.fn("effect-orm.cli.loadConfig")(function* (
       ),
     );
   const loaded = yield* Effect.tryPromise({
+    // SAFETY: a config module's exports are an object, with its config as the default export.
     try: () => import(url.href) as Promise<{ readonly default?: unknown }>,
     catch: (cause) =>
       new CliError.UserError({ cause, userMessage: `Could not load ${file}: ${String(cause)}` }),

@@ -22,10 +22,14 @@ type Loose<T> = { readonly [K in Exclude<keyof T, OptionalKeys<T>>]: T[K] } & {
 
 /** `fields` without the keys whose value is `undefined`. */
 export const definedKeys = <A extends object>(fields: A): DefinedKeys<A> =>
+  // SAFETY: `DefinedKeys<A>` is `A` with the keys whose value is `undefined` left out, which this
+  // filter does.
   R.fromEntries(R.toEntries(fields).filter(([, value]) => value !== undefined)) as DefinedKeys<A>;
 
 /** A `T` from fields whose optional keys may be `undefined`, those keys left out. */
-export const defined = <T extends object>(fields: Loose<T>): T => definedKeys(fields) as T;
+export const defined = <T extends object>(fields: Loose<T>): T =>
+  // SAFETY: leaving out the `undefined` keys of a `Loose<T>` gives a `T`.
+  definedKeys(fields) as T;
 
 /** The entries of `fields` whose value is not `undefined`, for objects with optional keys. */
 export const definedEntries = <A extends object>(

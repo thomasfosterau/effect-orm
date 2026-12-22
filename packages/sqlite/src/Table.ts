@@ -18,6 +18,7 @@ export const make = <const TName extends string, const B extends Record<string, 
   columns: B,
   constraints?: Parameters<typeof Table.make<TName, B>>[2],
 ): Of<Table.Table<TName, Table.BindColumns<TName, B>>> =>
+  // SAFETY: `Of` only marks the table as SQLite's at the type level.
   Table.make(name, columns, constraints) as Of<Table.Table<TName, Table.BindColumns<TName, B>>>;
 
 /** `Table.makeIn`, for a table of SQLite in a namespace. */
@@ -28,6 +29,7 @@ export const makeIn =
     columns: B,
     constraints?: Parameters<typeof Table.make<TName, B>>[2],
   ): Of<Table.Table<TName, Table.BindColumns<TName, B>>> =>
+    // SAFETY: `Of` only marks the table as SQLite's at the type level.
     Table.makeIn(namespace)(name, columns, constraints) as Of<
       Table.Table<TName, Table.BindColumns<TName, B>>
     >;
@@ -45,7 +47,9 @@ export const fromModel: Table.FromModelFn<"sqlite"> = Table.fromModelWith("sqlit
  * Declare a table built elsewhere (e.g. from core columns) to be of SQLite,
  * so its queries accept SQLite's own syntax. The same table at run time.
  */
-export const of = <T extends Table.AnyTable>(table: T): Of<T> => table as Of<T>;
+export const of = <T extends Table.AnyTable>(table: T): Of<T> =>
+  // SAFETY: `Of` only marks the table as SQLite's at the type level.
+  table as Of<T>;
 
 /**
  * `unknown` for a table that may become one of SQLite (a portable table, or
@@ -62,6 +66,7 @@ const withOption = <T extends Table.AnyTable>(table: T, key: string, on: boolean
   const options = { ...m.options };
   if (on) options[key] = true;
   else delete options[key];
+  // SAFETY: the table keeps its type; only its options change.
   return { ...table, [Table.TableTypeId]: { ...m, options } } as Of<T>;
 };
 

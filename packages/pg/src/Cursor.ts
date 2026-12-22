@@ -102,6 +102,7 @@ export const open = <Q extends Batchable<ReadonlyArray<unknown>>>(
       () => Effect.ignore(sql.unsafe(`CLOSE ${quoted}`)),
     );
     const decode = (rows: ReadonlyArray<MutableRow>, statement: string) =>
+      // SAFETY: the step decodes the query's rows.
       step.decode(rows, statement) as Effect.Effect<ReadonlyArray<Row<Q>>, DecodeError>;
     return {
       name,

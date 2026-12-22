@@ -85,6 +85,7 @@ const allowed = {
 const checkValues = (options: TransactionOptions): void => {
   for (const key of ["isolationLevel", "accessMode", "behavior"] as const) {
     const value = options[key];
+    // SAFETY: `allowed` lists the accepted values of each option.
     if (value !== undefined && !(allowed[key] as ReadonlyArray<string>).includes(value))
       throw new TransactionOptionsError(`Invalid transaction option ${key}: ${value}`);
   }

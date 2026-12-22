@@ -130,6 +130,7 @@ export const column = <K extends Kind, S extends AnyCodec>(
   schema: S,
   codec: AnyCodec,
 ): ColumnBuilder<JsonCodec<K, S>> =>
+  // SAFETY: the column's codec decodes the JSON document of `S`, stored as `K`.
   custom(sqlType, codec as JsonCodec<K, S>, { json: { kind, schema } });
 
 // ---------------------------------------------------------------------------
@@ -340,6 +341,8 @@ const schemaOf = (ast: AST.AST): AnyCodec => Schema.make(ast);
 
 /** The JSON facts of a JSON column or `JsonExpr`. */
 export const info = (e: AnyExpr): JsonInfo => {
+  // SAFETY: JSON columns carry their facts in `config.json`, and JSON expressions in `json`;
+  // reading an absent one is `undefined`.
   const i = (e as any).json ?? (e as any).config?.json;
   if (!i)
     throw new DeclarationError({
@@ -420,8 +423,11 @@ const jsonArg = (e: AnyExpr): Node =>
   isJson(e) ? variant({ postgres: e.node, sqlite: raw("json(", e.node, ")") }) : e.node;
 
 const isJson = (e: AnyExpr): boolean =>
+  // SAFETY: JSON columns carry their facts in `config.json`, and JSON expressions in `json`;
+  // reading an absent one is `undefined`.
   (e as any).json !== undefined || (e as any).config?.json !== undefined;
 
+// SAFETY: the brand is a phantom type: nothing reads it at run time.
 const phantom = {} as Expr<any, any>[ExprTypeId];
 
 /** Decode JSON text with `schema` (SQL NULL as `Option.none()`, when nullable). */
@@ -453,6 +459,7 @@ export const make = <T, Tables extends string = never, K extends Kind = Kind>(
     propagatesNull,
     selectNode: variant({ postgres: raw("(", node, ")::text"), sqlite: node }),
     bind: (value) => bindJson(kind, value, schema),
+    // SAFETY: `codec` is the document's schema, read by `Expr`'s untyped column plumbing.
     codec: schema as any,
     json,
   };
@@ -488,6 +495,7 @@ export const get = <J extends JsonInput, const P extends Path<ExprType<J>>>(
     postgres: pgSteps(json.node, path, "->"),
     sqlite: raw("(", json.node, ` -> `, sqlitePath(path), `)`),
   });
+  // SAFETY: an expression's storage kind is the kind its JSON facts record.
   return make(node, i.kind as KindOf<J>, schemaOf(at.ast), at.nullable);
 };
 
@@ -682,6 +690,7 @@ export const set = <J extends JsonInput, const P extends Path<ExprType<J>>>(
     ),
     sqlite: raw("json_set(", json.node, `, `, sqlitePath(path), `, `, v, ")"),
   });
+  // SAFETY: an expression's storage kind is the kind its JSON facts record.
   return make(node, i.kind as KindOf<J>, i.schema, i.nullable);
 };
 
@@ -713,6 +722,7 @@ export const append = <J extends JsonInput, const P extends ArrayPath<ExprType<J
     ),
     sqlite: raw("json_insert(", json.node, `, `, sqlitePath(path, true), `, `, v, ")"),
   });
+  // SAFETY: an expression's storage kind is the kind its JSON facts record.
   return make(node, i.kind as KindOf<J>, i.schema, i.nullable);
 };
 
@@ -731,6 +741,7 @@ export const remove = <J extends JsonInput, const P extends RemovablePath<ExprTy
     postgres: fromJsonb(i.kind, raw("(", asJsonb(i.kind, json.node), ` #- ${pgPathArray(path)})`)),
     sqlite: raw("json_remove(", json.node, `, `, sqlitePath(path), `)`),
   });
+  // SAFETY: an expression's storage kind is the kind its JSON facts record.
   return make(node, i.kind as KindOf<J>, i.schema, i.nullable);
 };
 
@@ -768,6 +779,7 @@ export const object = <const F extends Record<string, AnyExpr>>(
     postgres: raw("jsonb_build_object(", args, ")"),
     sqlite: raw("json_object(", args, ")"),
   });
+  // SAFETY: a struct schema is a codec.
   return make(node, "jsonb", Schema.Struct(schemas) as AnyCodec, false);
 };
 
@@ -785,6 +797,7 @@ export const array = <const E extends ReadonlyArray<AnyExpr>>(
     postgres: raw("jsonb_build_array(", args, ")"),
     sqlite: raw("json_array(", args, ")"),
   });
+  // SAFETY: a tuple schema is a codec.
   return make(node, "jsonb", Schema.Tuple(elements.map(elementSchema)) as AnyCodec, false);
 };
 
@@ -811,6 +824,7 @@ interface AggTail {
 }
 
 const aggTail = (options?: AggOptions<string>): AggTail => {
+  // SAFETY: `orderBy` is one term or an array of them, and the array was handled first.
   const terms = options?.orderBy
     ? Array.isArray(options.orderBy)
       ? options.orderBy
@@ -840,6 +854,8 @@ export const agg = <E extends AnyExpr, Tables extends string = never>(
     postgres: raw("coalesce(jsonb_agg(", expr.node, order, ")", filter, ", '[]'::jsonb)"),
     sqlite: raw("json_group_array(", jsonArg(expr), order, ")", filter),
   });
+  // SAFETY: an array schema is a codec; the aggregate's declared type is the array of its element's
+  // type.
   return make(node, "jsonb", Schema.Array(elementSchema(expr)) as AnyCodec, false, false) as any;
 };
 
@@ -871,9 +887,12 @@ export const objectAgg = <
     ),
     sqlite: raw("json_group_object(", key.node, ", ", jsonArg(val), order, ")", filter),
   });
+  // SAFETY: a record schema is a codec; the aggregate's declared type is the record of its value's
+  // type.
   return make(
     node,
     "jsonb",
+    // SAFETY: a record schema is a codec.
     Schema.Record(Schema.String, elementSchema(val)) as AnyCodec,
     false,
     false,
@@ -904,7 +923,11 @@ const sourceTable = (alias: string, columns: Record<string, AnyExpr>, source: No
       key,
       name: key,
       table: alias,
+      // SAFETY: a JSON expression carries its facts in `json`; reading an absent one is
+      // `undefined`.
       codec: (c as any).json?.schema ?? c.schema,
+      // SAFETY: a JSON expression carries its facts in `json`; reading an absent one is
+      // `undefined`.
       config: { notNull: true, json: (c as any).json },
     };
   return {
@@ -1019,4 +1042,5 @@ export const entries = <J extends JsonInput, const A extends string>(
 
 /** @internal */
 export const isJsonExpr = (u: unknown): u is JsonExpr<unknown, string> =>
+  // SAFETY: a JSON expression carries its facts in `json`; reading an absent one is `undefined`.
   isExpr(u) && (u as any).json !== undefined;

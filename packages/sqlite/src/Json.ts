@@ -104,6 +104,8 @@ export const tree = <J extends Json.JsonInput, const A extends string>(
   alias: A,
 ): Json.Source<A, Table.DerivedColumns<A, TreeRow>, ExprTables<J>> =>
   // The dependency on `json`'s tables is in the type only, as for `Json.elements`.
+  // SAFETY: the table is built from `json_tree`'s columns, named by the alias, as the signature
+  // states.
   Table.unsafeMakeDerived(alias, treeFields, {
     sqlName: "",
     source: variant({

@@ -68,6 +68,7 @@ const tableOf =
       });
     }
     const aux = rest.filter((k) => HashSet.has(auxiliary, k));
+    // SAFETY: the table is built from the declared columns, named `name`, as `TableFn` states.
     return VirtualTable.make(name, {
       extension,
       module: options.int32 ? "rtree_i32" : "rtree",
@@ -87,6 +88,7 @@ export type Box<T extends Table.AnyTable> = { readonly [K in keyof ColumnsOf<T>]
 
 /** The box's coordinate columns, as min/max pairs in the table's column order. */
 const pairs = <T extends Table.AnyTable>(table: T, box: Box<T>) => {
+  // SAFETY: `Box<T>` holds a number for each coordinate column, by key.
   const bounds = box as Record<string, number>;
   const columns = R.toEntries(Table.getColumns(table)).flatMap(([k, c]) =>
     Option.match(R.get(bounds, k), {
@@ -110,6 +112,7 @@ export const overlaps = <T extends Table.AnyTable>(
   table: T,
   box: Box<T>,
 ): Predicate<Table.Name<T> | SqliteOnly> =>
+  // SAFETY: the comparisons are over the table's columns, so the predicate is over its name.
   and(...pairs(table, box).flatMap(([min, max, lo, hi]) => [gte(max, lo), lte(min, hi)])) as never;
 
 /** Rows whose box lies inside `box`. */
@@ -117,6 +120,7 @@ export const within = <T extends Table.AnyTable>(
   table: T,
   box: Box<T>,
 ): Predicate<Table.Name<T> | SqliteOnly> =>
+  // SAFETY: the comparisons are over the table's columns, so the predicate is over its name.
   and(...pairs(table, box).flatMap(([min, max, lo, hi]) => [gte(min, lo), lte(max, hi)])) as never;
 
 /** Rows whose box contains `box`. */
@@ -124,6 +128,7 @@ export const contains = <T extends Table.AnyTable>(
   table: T,
   box: Box<T>,
 ): Predicate<Table.Name<T> | SqliteOnly> =>
+  // SAFETY: the comparisons are over the table's columns, so the predicate is over its name.
   and(...pairs(table, box).flatMap(([min, max, lo, hi]) => [lte(min, lo), gte(max, hi)])) as never;
 
 /** R*Tree, compiled into SQLite. Declare it in a database with R*Tree tables. */

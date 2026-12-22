@@ -98,6 +98,7 @@ export const make = <const A extends Args, S extends AnyBuilder, R extends AnyBu
   };
   const fn = (given: UnknownFields) => call(given);
   Object.defineProperty(fn, "name", { value: name });
+  // SAFETY: the aggregate is the callable with its declaration, as `Aggregate` states.
   return Object.assign(fn, {
     namespace: options.namespace,
     args: options.args,
@@ -131,6 +132,8 @@ export const make = <const A extends Args, S extends AnyBuilder, R extends AnyBu
           }),
           ...definedKeys({
             parallel:
+              // SAFETY: `parallel` is one of "safe", "restricted" or "unsafe", and "unsafe" is left
+              // out here.
               options.parallel && options.parallel !== "unsafe"
                 ? (options.parallel.toUpperCase() as "SAFE" | "RESTRICTED")
                 : undefined,

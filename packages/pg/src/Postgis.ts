@@ -62,7 +62,9 @@ export const Geometry: Schema.Codec<Geometry, string> = Schema.String.pipe(
 );
 
 /** A geometry from its WKT or EWKT text, to write or compare with. */
-export const ewkt = (text: string): Geometry => text as Geometry;
+export const ewkt = (text: string): Geometry =>
+  // SAFETY: a geometry is its (E)WKT text, branded; the database parses it.
+  text as Geometry;
 
 /** A point, decoded from a `geometry(Point)` column. */
 export interface Point {

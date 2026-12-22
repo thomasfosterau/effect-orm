@@ -12,6 +12,8 @@ export const SourceKeys: unique symbol = Symbol.for("effect-orm/SourceKeys");
 
 /** The table keys a source is invalidated by: its SQL name, or a view's sources. */
 export const sourceKeys = (table: Table.AnyTable): ReadonlyArray<string> => {
+  // SAFETY: a view carries its source tables' keys under `SourceKeys`; reading an absent one is
+  // `undefined`.
   const keys = (table as { readonly [SourceKeys]?: ReadonlyArray<string> })[SourceKeys];
   if (keys) return keys;
   // Table-valued functions (e.g. `Json.elements`) have no SQL name.

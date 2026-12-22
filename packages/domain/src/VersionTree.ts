@@ -439,6 +439,8 @@ export function tables<
 ): Tables<S, H, IE, VE, P, I, V, A> {
   // Untyped here: every table is built from the runtime tree, and named by
   // `Tables` on the way out.
+  // SAFETY: both builders make a Postgres table from a name, columns and constraints; the runtime
+  // tree decides the columns, so they are typed loosely here.
   const make = (config.schema ? config.schema.table : PgTable.make) as (
     name: string,
     columns: Columns,
@@ -455,6 +457,7 @@ export function tables<
     const name = P.isString(root.actorColumn) ? root.actorColumn : (builder.config.name ?? "actor");
     return builder.named(name);
   };
+  // SAFETY: `config.levels` is keyed by level name, and each entry holds that level's hooks.
   const hooks = (config.levels ?? {}) as Readonly<Record<string, LevelHooks>>;
 
   rejectShared(
@@ -483,6 +486,7 @@ export function tables<
   const version: Table.AnyTable = make(
     versionName,
     {
+      // SAFETY: the identity table's `id` has the type of every chain's `id` column.
       id: idColumn().references(() => identityId as any, { onDelete: "cascade" }),
       version: versionColumn(),
       action: actionColumn(),
@@ -539,6 +543,7 @@ export function tables<
     const stable: Table.AnyTable = make(
       level.name,
       {
+        // SAFETY: the parent's `id` has the type of every chain's `id` column.
         id: idKey().references(() => parentId as any, { onDelete: "cascade" }),
         type: typeColumn(),
         ...hook.stableColumns,
@@ -548,6 +553,7 @@ export function tables<
         Constraint.foreignKey({
           name: `${level.name}_id_type_fk`,
           columns: [t.id, t.type],
+          // SAFETY: the parent's `(id, type)` key has the same column types as this level's.
           foreignColumns: [parentId, parentType] as any,
           ...definedKeys({
             onUpdate: [...level.ancestors, level.name].some(
@@ -566,6 +572,7 @@ export function tables<
     const levelVersion: Table.AnyTable = make(
       `${level.name}_version`,
       {
+        // SAFETY: the stable table's `id` has the type of every chain's `id` column.
         id: idColumn().references(() => stableId as any, {
           onDelete: "cascade",
           onUpdate: "cascade",
@@ -581,6 +588,8 @@ export function tables<
         Constraint.foreignKey({
           name: `${level.name}_version_${Table.getName(parentVersion)}_fk`,
           columns: [t.id, t.version],
+          // SAFETY: the parent version table's `(id, version)` has the same column types as this
+          // one's.
           foreignColumns: [
             columnOf(parentVersion, "id"),
             columnOf(parentVersion, "version"),
@@ -609,6 +618,8 @@ export function tables<
           Constraint.foreignKey({
             name: `${name}_${Table.getName(levelVersion)}_fk`,
             columns: [t.id, t.version],
+            // SAFETY: the level version table's `(id, version)` has the same column types as the
+            // fact table's.
             foreignColumns: [
               columnOf(levelVersion, "id"),
               columnOf(levelVersion, "version"),
@@ -640,6 +651,8 @@ export function tables<
         Constraint.foreignKey({
           name: `${name}_${Table.getName(leafVersion)}_fk`,
           columns: [t.id, t.version],
+          // SAFETY: the leaf version table's `(id, version)` has the same column types as the keyed
+          // table's.
           foreignColumns: [columnOf(leafVersion, "id"), columnOf(leafVersion, "version")] as any,
           onDelete: "cascade",
         }),
@@ -655,6 +668,7 @@ export function tables<
       name,
       {
         seq: seqColumn(),
+        // SAFETY: the identity table's `id` has the type of every chain's `id` column.
         id: idColumn().references(() => identityId as any, { onDelete: "cascade" }),
         version: pointerVersionColumn(),
         at: timestampColumn(),
@@ -665,6 +679,8 @@ export function tables<
         Constraint.foreignKey({
           name: `${name}_${versionName}_fk`,
           columns: [t.id, t.version],
+          // SAFETY: the version table's `(id, version)` has the same column types as the pointer
+          // log's.
           foreignColumns: [columnOf(version, "id"), columnOf(version, "version")] as any,
           onDelete: "cascade",
         }),
@@ -948,6 +964,7 @@ export const views = <
   ) => {
     const newer = Table.alias(rootVersion, "newer");
     return notExists(
+      // SAFETY: the views are built from the runtime tree, so their queries are untyped (`Query`).
       (q.select({ one: sql`1` }) as Query)
         .from(newer)
         .correlate(driver)
@@ -982,6 +999,8 @@ export const views = <
     const fact: Option.Option<Table.AnyTable> = Option.map(
       Option.fromUndefinedOr(pointer),
       ({ log }) =>
+        // SAFETY: the views are built from the runtime tree, so their queries are untyped
+        // (`Query`).
         (
           q.selectDistinctOn([columnOf(log, "id")], {
             id: columnOf(log, "id"),
@@ -1026,6 +1045,7 @@ export const views = <
       },
     ]);
     const joined = Option.isSome(fact) ? path : path.filter((name) => name !== leaf);
+    // SAFETY: the views are built from the runtime tree, so their queries are untyped (`Query`).
     let query: Query = (q.select(selection) as Query)
       .from(driver)
       .innerJoin(rootVersion, at(rootVersion))
@@ -1077,6 +1097,7 @@ export const views = <
     }),
   );
 
+  // SAFETY: `config.pointers` maps each pointer name to the leaves it reads.
   const pointerEntries = (config.pointers ?? {}) as Readonly<Record<string, ReadonlyArray<string>>>;
   const pointers = R.fromEntries(
     R.toEntries(pointerEntries).map(([pointer, names]) => {
@@ -1086,6 +1107,7 @@ export const views = <
           `pointers names "${pointer}", which has no log; name it in VersionTree.tables' root.pointers`,
         );
       for (const leaf of names) {
+        // SAFETY: the tree's leaves are level names, which are strings.
         if (!(tree.leaves as ReadonlyArray<string>).includes(leaf)) {
           fail(`pointers.${pointer} names "${leaf}", which is not a leaf of this tree`);
         }
@@ -1123,6 +1145,7 @@ export const views = <
     }),
   );
 
+  // SAFETY: `config.branches` maps each branch name to its options.
   const branchEntries = (config.branches ?? {}) as Readonly<
     Record<string, true | BranchConfig<Selection>>
   >;
@@ -1207,6 +1230,7 @@ export const views = <
         { source: "the chain's timestamps", selection: timestampsOf(versionZero) },
         { source: "project", selection: projection },
       ]);
+      // SAFETY: the views are built from the runtime tree, so their queries are untyped (`Query`).
       let query: Query = (q.select(selection) as Query)
         .from(driver)
         .innerJoin(rootVersion, at(rootVersion))
@@ -1241,6 +1265,8 @@ export const views = <
       // `OFFSET 0` keeps the planner from hashing it over the whole table).
       const probe = (table: Table.AnyTable, on: AnyExpr) =>
         exists(
+          // SAFETY: the views are built from the runtime tree, so their queries are untyped
+          // (`Query`).
           (q.select({ one: sql`1` }) as Query).from(table).correlate(driver).where(on).offset(0),
         );
       const arms = leavesBelow.map((leaf) => {
@@ -1252,6 +1278,8 @@ export const views = <
             probe(levelTables(level).stable, onId(id)(levelTables(level).stable)),
           ),
         ];
+        // SAFETY: `present` holds one probe per level below the leaf, and a leaf has at least its
+        // own level.
         return sql`WHEN ${sql.raw(`'${leaf.replaceAll("'", "''")}'`)} THEN ${and(...(present as [any, ...Array<any>]))}`;
       });
       const failClosed: Expr<boolean, string> =
@@ -1260,6 +1288,8 @@ export const views = <
     });
   }
 
+  // SAFETY: each record was built from the tree's leaves, keys, pointers and branches, as `Views`
+  // names them.
   return { leaves, keyed, pointers, branches } as Views<S, T, B, PV>;
 };
 
@@ -1305,5 +1335,6 @@ export const group = (
       ...R.values(derived.branches),
     );
   }
+  // SAFETY: every item is a table or view the tree derived, so a database item.
   return Database.group(...(items as Array<Database.Item>));
 };

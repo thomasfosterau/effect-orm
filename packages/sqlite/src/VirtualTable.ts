@@ -128,5 +128,7 @@ export const make = <
   Object.assign(table, definition, {
     [TypeId]: { module: options.module, extension: options.extension },
   });
+  // SAFETY: the table is built from the declared columns, named and of the module the signature
+  // states.
   return table as never;
 };

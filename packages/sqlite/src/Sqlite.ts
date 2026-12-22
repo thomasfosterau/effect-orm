@@ -111,6 +111,7 @@ export const printf = <const A extends ReadonlyArray<Arg<unknown>>>(
   make(
     call("printf", [
       param(format, Schema.String),
+      // SAFETY: widens the codec to the untyped one parameters take; a value binds as it is.
       ...args.map((a) => (isExpr(a) ? a.node : param(a, Schema.Unknown as AnyCodec))),
     ]),
     Schema.String,
@@ -147,6 +148,7 @@ export const unicode = <T extends Str, L extends string>(
 
 /** `randomblob(n)`: `n` random bytes. */
 export const randomblob = (n: number): Result<Uint8Array, never> =>
+  // SAFETY: widens `Uint8Array`'s schema to the untyped codec expressions take.
   make(call("randomblob", [param(n, SqlInt)]), Schema.Uint8Array as AnyCodec);
 
 // ---------------------------------------------------------------------------
