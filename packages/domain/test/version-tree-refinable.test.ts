@@ -2,6 +2,7 @@ import { PgliteClient } from "@effect/sql-pglite";
 import * as P from "effect/Predicate";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { Client, Database, eq } from "@thomasfosterau/effect-orm";
@@ -26,7 +27,7 @@ const refine = (refinable: boolean) => {
   return Effect.gen(function* () {
     yield* Migrator.apply(app);
     const db = yield* Db;
-    const { id } = yield* chain.entity.create({ state: { label: "Ada" }, actor: undefined });
+    const { id } = yield* chain.entity.create({ state: { label: "Ada" }, actor: Option.none() });
     const { identity } = tables.root;
     yield* db.update(identity).set({ type: "person" }).where(eq(identity.id, id));
     return yield* db

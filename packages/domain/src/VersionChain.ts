@@ -6,8 +6,8 @@
  *     class Db extends Client.Service<Db>()("app/Db", [app]) {}
  *     const chain = VersionChain.make({ tree, tables, client: Db })
  *
- *     const { id } = yield* chain.book.create({ state: { title: "Dune", pages: 412 }, actor: "ada" })
- *     yield* chain.book.update({ id, patch: { pages: 896 }, actor: "ada", expectedVersion: 0n })
+ *     const { id } = yield* chain.book.create({ state: { title: "Dune", pages: 412 }, actor: Option.some("ada") })
+ *     yield* chain.book.update({ id, patch: { pages: 896 }, actor: Option.some("ada"), expectedVersion: 0n })
  *     const v0 = yield* chain.book.getVersion(id, 0n)
  *
  * The chain is append-only: every write appends version `head + 1` at every
@@ -56,7 +56,6 @@ import {
   VersionTreeError,
 } from "./VersionTree.ts";
 import * as Arr from "effect/Array";
-import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 
 // ---------------------------------------------------------------------------
@@ -233,9 +232,9 @@ export type VersionExtrasState<T extends AnyTables> = Omit<
   "id" | "version" | "action" | "timestamp" | "actor"
 >;
 
-/** Who wrote a version: required, so every caller says (`undefined` for no session). */
+/** Who wrote a version: required, so every caller says (`Option.none()` for no session). */
 export interface Actor<VE> {
-  readonly actor: string | undefined;
+  readonly actor: Option.Option<string>;
   /** The root version table's extras for this version. */
   readonly root?: VE;
   /** When the version was written; the database's clock when absent. */
@@ -291,7 +290,7 @@ export interface PointerInput<P extends string> extends Precondition {
   readonly version: Option.Option<bigint>;
   /** When the fact takes effect; now when absent. */
   readonly at?: DateTime.Utc;
-  readonly actor: string | undefined;
+  readonly actor: Option.Option<string>;
 }
 
 /** What a write returns: the node and the version it landed at. */
@@ -475,18 +474,15 @@ const writableKeysOf = (table: Table.AnyTable, drop: ReadonlyArray<string>) =>
 
 const applyKeyed = (
   level: KeyedRows,
-  patch: Readonly<Record<string, Option.Option<Row> | undefined>> | undefined,
-) => {
-  const changes = R.filter(patch ?? {}, P.isNotUndefined);
-  return {
-    ...R.filter(level, (_, key) => !R.has(changes, key)),
-    ...R.getSomes(
-      R.map(changes, (change, key) =>
-        Option.map(change, (row) => ({ ...level[key], ...present(row) })),
-      ),
+  changes: Readonly<Record<string, Option.Option<Row>>> = {},
+) => ({
+  ...R.filter(level, (_, key) => !R.has(changes, key)),
+  ...R.getSomes(
+    R.map(changes, (change, key) =>
+      Option.map(change, (row) => ({ ...level[key], ...present(row) })),
     ),
-  };
-};
+  ),
+});
 
 const isUniqueOn =
   (name: string) =>
@@ -727,7 +723,7 @@ export const make = <S, T extends AnyTables, I>(config: {
         id,
         version,
         action,
-        actor: Option.fromUndefinedOr(who.actor),
+        actor: who.actor,
       });
       // A fact table holds a row only at the versions that have a value.
       const writeFact = Effect.fnUntraced(function* ([
@@ -851,7 +847,7 @@ export const make = <S, T extends AnyTables, I>(config: {
     });
 
     const merge = (
-      input: UpdateInput<Row, Row, Readonly<Record<string, Option.Option<Row> | undefined>>>,
+      input: UpdateInput<Row, Row, Readonly<Record<string, Option.Option<Row>>>>,
       allowDeleted: boolean,
     ) =>
       Effect.gen(function* () {
@@ -872,13 +868,13 @@ export const make = <S, T extends AnyTables, I>(config: {
       });
 
     const update = Effect.fn(`${leaf}.update`)(function* (
-      input: UpdateInput<Row, Row, Readonly<Record<string, Option.Option<Row> | undefined>>>,
+      input: UpdateInput<Row, Row, Readonly<Record<string, Option.Option<Row>>>>,
     ) {
       return yield* merge(input, false);
     });
 
     const restore = Effect.fn(`${leaf}.restore`)(function* (
-      input: UpdateInput<Row, Row, Readonly<Record<string, Option.Option<Row> | undefined>>>,
+      input: UpdateInput<Row, Row, Readonly<Record<string, Option.Option<Row>>>>,
     ) {
       return yield* merge(input, true);
     });
@@ -1071,7 +1067,7 @@ export const make = <S, T extends AnyTables, I>(config: {
         .values({
           id,
           version: input.version,
-          actor: Option.fromUndefinedOr(input.actor),
+          actor: input.actor,
           ...definedKeys({ at: input.at === undefined ? undefined : input.at }),
         })
         .returning({ seq: columnOf(pointer, "seq") })) as ReadonlyArray<{ readonly seq: bigint }>;

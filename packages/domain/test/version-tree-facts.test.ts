@@ -88,10 +88,10 @@ describe("VersionTree fact-scoped levels", () => {
       Effect.gen(function* () {
         const { id } = yield* chain.book.create({
           state: { title: "Dune", isbn: "978-0441013593", pages: 412 },
-          actor: "ada",
+          actor: Option.some("ada"),
         });
-        yield* chain.book.update({ id, patch: { publisher: "Ace" }, actor: "ada" });
-        yield* chain.book.update({ id, patch: { isbn: Option.none() }, actor: "ada" });
+        yield* chain.book.update({ id, patch: { publisher: "Ace" }, actor: Option.some("ada") });
+        yield* chain.book.update({ id, patch: { isbn: Option.none() }, actor: Option.some("ada") });
 
         const v0 = yield* chain.book.getVersion(id, 0n);
         // A fact reads as nullable even when its column is NOT NULL.
@@ -137,7 +137,7 @@ describe("VersionTree fact-scoped levels", () => {
           pointer: "live",
           id,
           version: Option.some(0n),
-          actor: "ada",
+          actor: Option.some("ada"),
         });
         const live = yield* db
           .select({ isbn: views.pointers.live.leaves.book.isbn })
@@ -145,7 +145,7 @@ describe("VersionTree fact-scoped levels", () => {
         expect(plain(live)).toEqual([{ isbn: "978-0441013593" }]);
 
         // Restoring version 0 brings its facts back.
-        yield* chain.book.restoreVersion(id, 0n, { actor: "ada" });
+        yield* chain.book.restoreVersion(id, 0n, { actor: Option.some("ada") });
         const restored = yield* chain.book.load(id);
         expect(Option.flatMap(restored, ({ state }) => state.isbn)).toEqual(
           Option.some("978-0441013593"),
