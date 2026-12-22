@@ -32,6 +32,7 @@ import type { JsonCodec, JsonInfo } from "./Json.ts";
 import type * as Requirement from "./Requirement.ts";
 import { defined, definedKeys } from "./internal/defined.ts";
 import * as Arr from "effect/Array";
+import * as Option from "effect/Option";
 
 /** A codec with no service requirements. */
 export type AnyCodec = Schema.Codec<any, any, never, never>;
@@ -561,14 +562,12 @@ declare module "effect/Schema" {
  * An annotation of a schema, wherever on it: its own annotations, then its
  * checks' (an `.annotate(...)` after `.check(...)` lands on the last check).
  */
-export const annotation = <A>(ast: SchemaAST.AST, key: string): A | undefined => {
-  let found: A | undefined;
-  for (const annotations of [ast.annotations, ...(ast.checks ?? []).map((c) => c.annotations)]) {
-    const value = annotations?.[key] as A | undefined;
-    if (value !== undefined) found = value;
-  }
-  return found;
-};
+export const annotation = <A>(ast: SchemaAST.AST, key: string): Option.Option<A> =>
+  Arr.findLast(
+    [ast.annotations, ...(ast.checks ?? []).map((c) => c.annotations)],
+    // SAFETY: the caller names the annotation's type along with its key.
+    (annotations) => Option.fromUndefinedOr(annotations?.[key] as A | undefined),
+  );
 
 /** `snake_case` for a camelCase key: `createdAt` -> `created_at`, `userID` -> `user_id`. */
 export const snakeCase = (key: string): string =>
@@ -793,10 +792,10 @@ export const fromSchemaWith = (
   }
   const annotated: ColumnAnnotation =
     inner === field
-      ? { ...annotation<ColumnAnnotation>(inner.ast, "sqlColumn") }
+      ? Option.getOrElse(annotation<ColumnAnnotation>(inner.ast, "sqlColumn"), () => ({}))
       : {
-          ...annotation<ColumnAnnotation>(inner.ast, "sqlColumn"),
-          ...annotation<ColumnAnnotation>(field.ast, "sqlColumn"),
+          ...Option.getOrUndefined(annotation<ColumnAnnotation>(inner.ast, "sqlColumn")),
+          ...Option.getOrUndefined(annotation<ColumnAnnotation>(field.ast, "sqlColumn")),
         };
   const inferred = rule?.(inner, ast) ?? portable(inner, ast);
   const column = inferred === undefined ? undefined : withAnnotation(inferred, annotated);

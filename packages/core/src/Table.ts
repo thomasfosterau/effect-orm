@@ -559,7 +559,14 @@ const fromFields = (
     MutableFields | undefined,
     ((table: any) => ReadonlyArray<AnyConstraint>) | undefined,
   ];
-  const naming = schema.ast && annotation<TableAnnotation>(schema.ast, "sqlTable")?.naming;
+  const naming = Option.getOrUndefined(
+    Option.flatMap(
+      Option.flatMap(Option.fromUndefinedOr(schema.ast), (ast) =>
+        annotation<TableAnnotation>(ast, "sqlTable"),
+      ),
+      (a) => Option.fromUndefinedOr(a.naming),
+    ),
+  );
   const nameOf = naming === "snake_case" ? snakeCase : naming;
   const named = (key: string, builder: AnyColumnBuilder) =>
     nameOf === undefined || builder.config.name !== undefined
@@ -571,7 +578,11 @@ const fromFields = (
     if (override !== undefined && !P.isFunction(override)) {
       // a replacement keeps the field's name annotation, unless it names itself
       const replacement = override as AnyColumnBuilder;
-      const fieldName = annotation<ColumnAnnotation>((field as AnyCodec).ast, "sqlColumn")?.name;
+      const fieldName = Option.getOrUndefined(
+        Option.flatMap(annotation<ColumnAnnotation>((field as AnyCodec).ast, "sqlColumn"), (a) =>
+          Option.fromUndefinedOr(a.name),
+        ),
+      );
       builders[key] = named(
         key,
         fieldName === undefined || replacement.config.name !== undefined
