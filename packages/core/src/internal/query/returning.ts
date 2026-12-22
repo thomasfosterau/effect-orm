@@ -72,7 +72,9 @@ export const embedFields = (plan: Plan): Embedded["fields"] =>
 /** The table a write targets, and the tables its expressions' subqueries read. */
 export const writeSources = (table: Table.AnyTable, nodes: ReadonlyArray<Node>) => {
   const acc = MutableHashSet.make(Table.qualifiedName(table));
-  for (const n of nodes) subquerySources(n, acc);
+  Arr.forEach(nodes, (n) => {
+    subquerySources(n, acc);
+  });
   return [...acc];
 };
 

@@ -663,7 +663,7 @@ export const make = <S, T extends AnyTables, I>(config: {
         })
         .from(rootVersion)
         .innerJoin(identity, eq(identityId, root.id));
-      for (const level of levels) {
+      Arr.forEach(levels, (level) => {
         query = query.innerJoin(
           level.version,
           and(
@@ -671,13 +671,13 @@ export const make = <S, T extends AnyTables, I>(config: {
             eq(columnOf(level.version, "version"), root.version),
           ),
         );
-        for (const [, fact] of level.facts) {
+        Arr.forEach(level.facts, ([, fact]) => {
           query = query.leftJoin(
             fact,
             and(eq(columnOf(fact, "id"), root.id), eq(columnOf(fact, "version"), root.version)),
           );
-        }
-      }
+        });
+      });
       const at =
         version === "head"
           ? scalar(

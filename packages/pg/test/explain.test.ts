@@ -1,4 +1,5 @@
 import * as Cause from "effect/Cause";
+import * as Arr from "effect/Array";
 import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -22,13 +23,13 @@ describe("Explain.fromJson", () => {
         "Planning Time": 0.1,
       },
     ];
-    for (const json of [output, jsonText(output)]) {
+    Arr.forEach([output, jsonText(output)], (json) => {
       const exit = run(json);
       expect(Exit.isSuccess(exit)).toBe(true);
       const plan = Exit.isSuccess(exit) ? exit.value : undefined;
       expect(plan?.root.plans[0]?.indexName).toEqual(Option.some("posts_author_idx"));
       expect(plan?.indexes).toEqual(["posts_author_idx"]);
-    }
+    });
   });
 
   it("fails with a schema error on output it does not recognise", () => {

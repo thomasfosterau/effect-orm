@@ -218,13 +218,13 @@ const nextReplica = (
 ): Target_ => {
   const state = replicaStateOf(conn);
   const n = conn.replicas.length;
-  for (let step = 0; step < n; step++) {
-    const index = (state.cursor + step) % n;
-    if (MutableHashSet.has(tried, index) || Arr.getUnsafe(state.downUntil, index) > now) continue;
-    state.cursor = index + 1;
-    return { _tag: "replica", index };
-  }
-  return primaryTarget;
+  const next = Arr.findFirst(
+    Arr.makeBy(n, (step) => (state.cursor + step) % n),
+    (index) => !MutableHashSet.has(tried, index) && Arr.getUnsafe(state.downUntil, index) <= now,
+  );
+  if (Option.isNone(next)) return primaryTarget;
+  state.cursor = next.value + 1;
+  return { _tag: "replica", index: next.value };
 };
 
 const clientOf = (conn: Connection, target: Target_): SqlClient.SqlClient =>

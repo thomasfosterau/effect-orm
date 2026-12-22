@@ -258,7 +258,7 @@ const knownConstraints = (table: Table.AnyTable, dialect: Dialect): ReadonlyArra
   if (list) return list;
   const m = Table.meta(table);
   const out: Array<Known> = [];
-  for (const col of R.values(m.columns)) {
+  Arr.forEach(R.values(m.columns), (col) => {
     const cfg = col.config;
     if (cfg.primaryKey)
       out.push({
@@ -279,11 +279,11 @@ const knownConstraints = (table: Table.AnyTable, dialect: Dialect): ReadonlyArra
           cfg.referenceOptions?.name ?? Constraint.defaultName(m.sqlName, "foreignKey", [col.name]),
         columns: [col.name],
       });
-  }
-  for (const c of Table.constraints(table)) {
+  });
+  Arr.forEach(Table.constraints(table), (c) => {
     const s = Constraint.snapshot(c, m.name, m.sqlName, dialect);
     out.push({ type: s.type, name: s.name, columns: "columns" in s ? s.columns : [] });
-  }
+  });
   list = out;
   known.set(table, list);
   return list;

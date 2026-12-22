@@ -11,6 +11,7 @@
  *     db.select({ initial: upper(substr(users.name, 1, 1)) }).from(users)
  */
 import type * as DateTime from "effect/DateTime";
+import * as Arr from "effect/Array";
 import * as Schema from "effect/Schema";
 import {
   type AnyCodec,
@@ -211,7 +212,9 @@ export const concat = <
   ...rest: Rest
 ): Result<Nullable<T | ArgType<Rest[number]>, string>, L | ArgTables<Rest[number]>> => {
   const parts: Array<string | Node> = ["(", first.node];
-  for (const r of rest) parts.push(" || ", arg(r, Schema.String));
+  Arr.forEach(rest, (r) => {
+    parts.push(" || ", arg(r, Schema.String));
+  });
   parts.push(")");
   return make(raw(...parts), text(first, ...rest));
 };

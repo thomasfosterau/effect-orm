@@ -4,6 +4,7 @@
  * any size is one statement text with one parameter; others are listed in
  * `IN (...)` chunks small enough for D1's 100 bound parameters.
  */
+import * as Arr from "effect/Array";
 import { jsonText } from "./json.ts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -73,9 +74,8 @@ export const keyPredicates = (
   const encoded = Option.all(keys.map((k) => portable(column, k)));
   if (Option.isSome(encoded)) return [oneParameter(column, encoded.value)];
   const size = Math.max(1, maxParameters - otherParameters());
-  const chunks: Array<Predicate<string>> = [];
-  for (let i = 0; i < keys.length; i += size)
+  return Arr.chunksOf(keys, size).map((chunk) =>
     // SAFETY: the keys are values of `column`.
-    chunks.push(inArray(column, keys.slice(i, i + size) as ReadonlyArray<any>));
-  return chunks;
+    inArray(column, chunk as ReadonlyArray<any>),
+  );
 };

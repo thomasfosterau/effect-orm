@@ -88,13 +88,13 @@ export interface Scheduled extends Requirement.Requires<"pg_squeeze">, SchemaObj
 }
 
 const range = (name: string, min: number, max: number, values?: ReadonlyArray<number>) => {
-  for (const v of values ?? []) {
+  Arr.forEach(values ?? [], (v) => {
     if (!Number.isInteger(v) || v < min || v > max) {
       throw new DeclarationError({
         message: `PgSqueeze schedule: ${name} must be whole numbers from ${min} to ${max}`,
       });
     }
-  }
+  });
 };
 
 /** Squeeze `table` when it is bloated, checked on `schedule`. */

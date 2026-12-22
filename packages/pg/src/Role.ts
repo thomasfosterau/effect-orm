@@ -118,7 +118,9 @@ export const grant = (role: Role, privileges: ReadonlyArray<Privilege>, on: Gran
       snapshot: (ctx) => {
         const dependsOn = [ctx.keyOf(role)];
         if (relations !== undefined) {
-          for (const t of relations) dependsOn.push(ctx.keyOf(t));
+          Arr.forEach(relations, (t) => {
+            dependsOn.push(ctx.keyOf(t));
+          });
         } else if (SchemaObject.isSchemaObject(on)) {
           dependsOn.push(ctx.keyOf(on));
         }

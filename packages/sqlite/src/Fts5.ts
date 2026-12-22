@@ -127,13 +127,13 @@ const tableOf =
       const available = HashSet.fromIterable(
         R.values(Table.getColumns(content)).map((c) => c.name),
       );
-      for (const k of own) {
+      Arr.forEach(own, (k) => {
         if (!HashSet.has(available, nameOf(k))) {
           throw new DeclarationError({
             message: `FTS5 table ${name}: content table ${contentTable} has no column ${nameOf(k)}`,
           });
         }
-      }
+      });
     }
     const prefix =
       options.prefix === undefined

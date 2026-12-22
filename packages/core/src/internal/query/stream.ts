@@ -105,19 +105,29 @@ export const keysetKeys = (s: SelectState): Option.Option<ReadonlyArray<KeysetKe
     P.isTagged(node, "Column") && node.table === m.name
       ? Arr.findFirst(columns, (c) => c.name === node.name)
       : Option.none();
+  // Every ordering term must be a non-null column of the table.
+  const ordered = Option.all(
+    s.orderBy.map((o) =>
+      Option.map(
+        Option.filter(
+          columnOf(o.node),
+          (c) => c.config.notNull || c.config.primaryKey || pk.includes(c),
+        ),
+        (c) => ({ c, direction: o.direction }),
+      ),
+    ),
+  );
+  if (Option.isNone(ordered)) return Option.none();
   const keys: Array<KeysetKey> = [];
   const seen = MutableHashSet.empty<string>();
-  for (const o of s.orderBy) {
-    const found = columnOf(o.node);
-    if (Option.isNone(found)) return Option.none();
-    const c = found.value;
-    if (!(c.config.notNull || c.config.primaryKey || pk.includes(c))) return Option.none();
-    if (MutableHashSet.has(seen, c.name)) continue;
+  Arr.forEach(ordered.value, ({ c, direction }) => {
+    if (MutableHashSet.has(seen, c.name)) return;
     MutableHashSet.add(seen, c.name);
-    keys.push({ node: c.node, direction: o.direction });
-  }
-  for (const c of pk)
+    keys.push({ node: c.node, direction });
+  });
+  Arr.forEach(pk, (c) => {
     if (!MutableHashSet.has(seen, c.name)) keys.push({ node: c.node, direction: "ASC" });
+  });
   return Option.some(keys);
 };
 

@@ -1,6 +1,7 @@
 /**
  * Reactivity keys: what invalidates a source, and what a write invalidates.
  */
+import * as Arr from "effect/Array";
 import * as P from "effect/Predicate";
 import * as Option from "effect/Option";
 import type { Keys } from "../../Connection.ts";
@@ -34,23 +35,26 @@ export const pinnedIds = (
     return P.isTagged(v, "Param") ? Option.some([v.value]) : Option.none();
   }
   if (isPk(parts[0]) && parts[1] === " IN (" && parts[parts.length - 1] === ")") {
-    const values: Array<unknown> = [];
-    for (let i = 2; i < parts.length - 1; i += 2) {
-      const v = parts[i];
-      if (!P.isTagged(v, "Param")) return Option.none();
-      if (i + 1 < parts.length - 1 && parts[i + 1] !== ", ") return Option.none();
-      values.push(v.value);
-    }
-    return Option.some(values);
+    // `v0, ", ", v1, ...` between the parentheses.
+    const list = parts.slice(2, -1);
+    if (!list.every((p, i) => i % 2 === 0 || p === ", ")) return Option.none();
+    return Option.all(
+      list
+        .filter((_, i) => i % 2 === 0)
+        .map((v) => (P.isTagged(v, "Param") ? Option.some(v.value) : Option.none())),
+    );
   }
   // `and(...)` renders as "(", p1, " AND ", p2, ..., ")".
   if (parts[0] === "(" && parts[parts.length - 1] === ")" && parts[2] === " AND ") {
-    for (let i = 1; i < parts.length - 1; i += 2) {
-      const p = parts[i];
-      if (p === undefined || P.isString(p)) return Option.none();
-      const ids = pinnedIds(pk, p);
-      if (Option.isSome(ids)) return ids;
-    }
+    // The first term that pins the ids; none once a term is not a predicate.
+    const terms = parts.slice(1, -1).filter((_, i) => i % 2 === 0);
+    return Option.flatten(
+      Arr.findFirst(terms, (p) => {
+        if (P.isString(p)) return Option.some(Option.none());
+        const ids = pinnedIds(pk, p);
+        return Option.isSome(ids) ? Option.some(ids) : Option.none();
+      }),
+    );
   }
   return Option.none();
 };

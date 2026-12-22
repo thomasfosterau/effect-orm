@@ -221,11 +221,12 @@ export const renderInsertSelect = (c: Compiler, s: InsertState, select: SelectSt
     if (!col) throw new DeclarationError({ message: `${key} is not a column of ${m.sqlName}` });
     return col;
   });
-  for (const col of R.values(m.columns))
+  Arr.forEach(R.values(m.columns), (col) => {
     if (hasAppDefault(col) && !(col.key in selection))
       throw new DeclarationError({
         message: `insert(${m.sqlName}).select(...) can't run ${col.key}'s ${col.config.defaultEffect ? "defaultEffect" : "defaultFn"} in the database: select a value for it`,
       });
+  });
   // SQLite parses `SELECT ... FROM t ON CONFLICT` as a join unless the
   // SELECT has a WHERE: add `WHERE true`, as its docs advise.
   const where =
@@ -252,12 +253,12 @@ export const renderSet = (
 ) => {
   const cols = Table.meta(table).columns;
   const parts: Array<string> = [];
-  for (const [key, value] of R.toEntries(values)) {
+  Arr.forEach(R.toEntries(values), ([key, value]) => {
     const col = cols[key];
-    if (!col || value === undefined) continue;
+    if (!col || value === undefined) return;
     const rhs = isExpr(value) ? value.node : bindTo(col, value);
     parts.push(`${c.quote(col.name)} = ${c.node(rhs, qualify)}`);
-  }
+  });
   if (Arr.isReadonlyArrayEmpty(parts))
     throw new DeclarationError({ message: `Empty SET for table ${Table.meta(table).sqlName}` });
   return parts.join(", ");

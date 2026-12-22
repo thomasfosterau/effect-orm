@@ -138,11 +138,11 @@ export const renderMergeAct = (c: Compiler, table: Table.AnyTable, act: MergeAct
 export const renderMerge = (c: Compiler, s: MergeState, returning?: Plan): string => {
   postgresOnly(c, "MERGE statements");
   let sql = `MERGE INTO ${renderTable(c, s.table)} USING ${renderTable(c, s.source)} ON ${c.node(s.on, true)}`;
-  for (const clause of s.clauses) {
+  Arr.forEach(s.clauses, (clause) => {
     sql += ` WHEN ${clause.when}`;
     if (Option.isSome(clause.and)) sql += ` AND ${c.node(clause.and.value, true)}`;
     sql += ` THEN ${renderMergeAct(c, s.table, clause.act)}`;
-  }
+  });
   if (returning) sql += ` RETURNING ${renderFields(c, returning, true)}`;
   return sql;
 };

@@ -21,6 +21,7 @@
  * for the role in `duckdb.postgres_role`.
  */
 import * as Effect from "effect/Effect";
+import * as Arr from "effect/Array";
 import type { MutableRow } from "@thomasfosterau/effect-orm/internal/row";
 import * as Fn from "effect/Function";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -72,7 +73,7 @@ const source = <const A extends string, const B extends Record<string, AnyColumn
     ...R.toEntries(options).map(([k, v]) => `${k} := ${literal(v)}`),
   ].join(", ");
   const rebound: MutableRow = {};
-  for (const [key, column] of R.toEntries(m.columns)) {
+  Arr.forEach(R.toEntries(m.columns), ([key, column]) => {
     // SAFETY: every column of a table has a name and a config with its SQL type.
     const c = column as {
       readonly name: string;
@@ -85,7 +86,7 @@ const source = <const A extends string, const B extends Record<string, AnyColumn
       node,
       selectNode: c.config.readAs ? raw("CAST(", node, ` AS ${c.config.readAs})`) : undefined,
     };
-  }
+  });
   // SAFETY: `rebound` holds every column of `table`, under the same keys, with only its nodes replaced.
   const columnsOut = Fn.cast<typeof rebound, Table.BindColumns<A, B>>(rebound);
   // SAFETY: `table` with its columns rebound and its source replaced, which is what `Source` describes.

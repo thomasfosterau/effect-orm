@@ -188,7 +188,9 @@ const node = (raw: RawNode): PlanNode => {
 
 const flatten = (n: PlanNode, acc: Array<PlanNode> = []): Array<PlanNode> => {
   acc.push(n);
-  for (const c of n.plans) flatten(c, acc);
+  Arr.forEach(n.plans, (c) => {
+    flatten(c, acc);
+  });
   return acc;
 };
 

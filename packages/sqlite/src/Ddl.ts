@@ -1,6 +1,8 @@
 /**
  * SQLite DDL rendering from schema snapshots.
  */
+import * as Option from "effect/Option";
+import * as Arr from "effect/Array";
 import { constraintBody } from "@thomasfosterau/effect-orm/internal/constraintBody";
 import { Dialect, Migration, type Snapshot } from "@thomasfosterau/effect-orm";
 
@@ -100,11 +102,10 @@ export const createTable = (table: Snapshot.TableSnapshot, name: string = table.
     readonly strict?: boolean;
     readonly withoutRowid?: boolean;
   };
-  for (const k of postgresOptions) {
-    if (k in options) {
-      return Migration.unsupported(`Table ${table.name}: SQLite has no ${k} (a Postgres option)`);
-    }
-  }
+  Option.map(
+    Arr.findFirst(postgresOptions, (k) => k in options),
+    (k) => Migration.unsupported(`Table ${table.name}: SQLite has no ${k} (a Postgres option)`),
+  );
   const strict = options.strict === true;
   const suffix = [
     ...(options.withoutRowid ? ["WITHOUT ROWID"] : []),

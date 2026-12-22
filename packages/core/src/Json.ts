@@ -250,16 +250,14 @@ type ValueOf<T> =
 type Key = string | number;
 
 /** Follow suspensions and encodings to the node that describes the stored JSON structure. */
-const structural = (ast: AST.AST): AST.AST => {
-  let a: AST.AST = ast;
-  for (let i = 0; i < 32; i++) {
-    if (AST.isSuspend(a)) a = a.thunk();
-    else if (a.encoding && !AST.isObjects(a) && !AST.isArrays(a))
-      a = Arr.lastNonEmpty(a.encoding).to;
-    else return a;
-  }
-  return a;
-};
+const structural = (a: AST.AST, depth = 0): AST.AST =>
+  depth >= 32
+    ? a
+    : AST.isSuspend(a)
+      ? structural(a.thunk(), depth + 1)
+      : a.encoding && !AST.isObjects(a) && !AST.isArrays(a)
+        ? structural(Arr.lastNonEmpty(a.encoding).to, depth + 1)
+        : a;
 
 interface Located {
   readonly ast: AST.AST;
@@ -295,11 +293,11 @@ const stepAst = (ast: AST.AST, key: Key, path: ReadonlyArray<Key>): Located => {
     Match.tag("Union", (x) => {
       const found: Array<AST.AST> = [];
       let canBeNull = false;
-      for (const member of x.types) {
+      Arr.forEach(x.types, (member) => {
         const m = structural(member);
         if (AST.isNull(m) || AST.isUndefined(m)) {
           canBeNull = true;
-          continue;
+          return;
         }
         const step = Result.try(() => stepAst(member, key, path));
         if (Result.isSuccess(step)) {
@@ -310,7 +308,7 @@ const stepAst = (ast: AST.AST, key: Key, path: ReadonlyArray<Key>): Located => {
         } else {
           throw step.failure;
         }
-      }
+      });
       if (Arr.isReadonlyArrayEmpty(found)) return fail();
       return {
         ast: found.length === 1 ? Arr.getUnsafe(found, 0) : new AST.Union(found),
@@ -329,11 +327,11 @@ const stepAst = (ast: AST.AST, key: Key, path: ReadonlyArray<Key>): Located => {
 const locate = (info: JsonInfo, path: ReadonlyArray<Key>): Located => {
   let ast: AST.AST = info.schema.ast;
   let canBeNull = info.nullable;
-  for (const key of path) {
+  Arr.forEach(path, (key) => {
     const r = stepAst(ast, key, path);
     ast = r.ast;
     canBeNull ||= r.nullable;
-  }
+  });
   return { ast, nullable: canBeNull };
 };
 
@@ -382,23 +380,25 @@ const pgPathArray = (path: ReadonlyArray<Key>): string =>
  * SQLite, leaving the same expression usable on Postgres.
  */
 const sqlitePath = (path: ReadonlyArray<Key>, append = false): Node => {
-  let out = "$";
-  for (const k of path) {
-    if (P.isNumber(k)) out += `[${k}]`;
-    else if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) out += `.${k}`;
-    // A quoted label reads JSON string escapes, so a backslash must be escaped too.
-    else if (!k.includes('"')) out += `.${toJsonText(k)}`;
-    else
-      return {
-        _tag: "Subquery",
-        sources: [],
-        render: () => {
-          throw new DeclarationError({
-            message: `SQLite JSON paths cannot address the key ${toJsonText(k)}`,
-          });
-        },
-      };
-  }
+  const unquotable = Arr.findFirst(path, (k): k is string => P.isString(k) && k.includes('"'));
+  if (Option.isSome(unquotable))
+    return {
+      _tag: "Subquery",
+      sources: [],
+      render: () => {
+        throw new DeclarationError({
+          message: `SQLite JSON paths cannot address the key ${toJsonText(unquotable.value)}`,
+        });
+      },
+    };
+  const segment = (k: Key) =>
+    P.isNumber(k)
+      ? `[${k}]`
+      : /^[A-Za-z_][A-Za-z0-9_]*$/.test(k)
+        ? `.${k}`
+        : // A quoted label reads JSON string escapes, so a backslash must be escaped too.
+          `.${toJsonText(k)}`;
+  const out = `$${path.map(segment).join("")}`;
   return raw(quoteString(append ? `${out}[#]` : out));
 };
 
@@ -527,7 +527,9 @@ const scalarOf = (ast: AST.AST): Option.Option<Scalar> => {
         return true;
       }),
       Match.tag("Enum", (x) => {
-        for (const [, v] of x.enums) MutableHashSet.add(kinds, P.isNumber(v) ? "number" : "string");
+        Arr.forEach(x.enums, ([, v]) => {
+          MutableHashSet.add(kinds, P.isNumber(v) ? "number" : "string");
+        });
         return true;
       }),
       Match.tag("Null", () => {
@@ -916,7 +918,7 @@ export type Source<A extends string, Cols, Deps extends string> = Table<A, Cols,
 
 const sourceTable = (alias: string, columns: Record<string, AnyExpr>, source: Node): any => {
   const cols: MutableRow = {};
-  for (const [key, c] of R.toEntries(columns))
+  Arr.forEach(R.toEntries(columns), ([key, c]) => {
     cols[key] = {
       ...c,
       _tag: "Column",
@@ -930,6 +932,7 @@ const sourceTable = (alias: string, columns: Record<string, AnyExpr>, source: No
       // `undefined`.
       config: { notNull: true, json: (c as any).json },
     };
+  });
   return {
     ...cols,
     [TableTypeId]: { name: alias, sqlName: "", columns: cols, source },

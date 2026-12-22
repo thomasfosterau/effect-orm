@@ -98,13 +98,13 @@ const pairs = <T extends Table.AnyTable>(table: T, box: Box<T>) => {
   );
   if (columns.length % 2 !== 0)
     throw new DeclarationError({ message: "R*Tree: a box needs both ends of each dimension" });
-  const out: Array<[min: Table.AnyColumn, max: Table.AnyColumn, lo: number, hi: number]> = [];
-  for (let i = 0; i < columns.length; i += 2) {
-    const [min, lo] = Arr.getUnsafe(columns, i);
-    const [max, hi] = Arr.getUnsafe(columns, i + 1);
-    out.push([min, max, lo, hi]);
-  }
-  return out;
+  return Arr.chunksOf(columns, 2).map(
+    (pair): [min: Table.AnyColumn, max: Table.AnyColumn, lo: number, hi: number] => {
+      const [min, lo] = Arr.getUnsafe(pair, 0);
+      const [max, hi] = Arr.getUnsafe(pair, 1);
+      return [min, max, lo, hi];
+    },
+  );
 };
 
 /** Rows whose box overlaps `box`: each dimension's ranges intersect. */

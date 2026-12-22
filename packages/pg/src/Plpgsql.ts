@@ -101,7 +101,9 @@ const indent = (lines: ReadonlyArray<string>): Array<string> => lines.map((l) =>
 
 const embed = (ctx: RenderContext, q: Query.Embeddable): Query.Embedded => {
   const e = q[Query.EmbedId]();
-  for (const s of e.sources) MutableHashSet.add(ctx.sources, s);
+  Arr.forEach(e.sources, (s) => {
+    MutableHashSet.add(ctx.sources, s);
+  });
   return e;
 };
 
@@ -222,7 +224,7 @@ const makeBlock = <R>(
     if (Option.isSome(label)) lines.push(`<<${label.value}>>`);
     if (declarations.length) {
       lines.push("DECLARE");
-      for (const [name, b] of declarations) {
+      Arr.forEach(declarations, ([name, b]) => {
         const d = b.config.defaultValue
           ? ctx.dialect.literal(Schema.encodeUnknownSync(b.schema)(b.config.defaultValue.value))
           : b.config.defaultSql;
@@ -230,16 +232,17 @@ const makeBlock = <R>(
         lines.push(
           `  ${ctx.dialect.quote(name)} ${b.config.sqlType}${notNull}${d === undefined ? "" : ` := ${d}`};`,
         );
-      }
+      });
     }
     lines.push("BEGIN", ...indent(renderList(ctx, body)));
     if (handlers && R.keys(handlers).length) {
       lines.push("EXCEPTION");
-      for (const [condition, list] of R.toEntries(handlers))
+      Arr.forEach(R.toEntries(handlers), ([condition, list]) => {
         lines.push(
           `  WHEN ${renderCondition(ctx.dialect, condition)} THEN`,
           ...indent(indent(renderList(ctx, list))),
         );
+      });
     }
     lines.push(top ? "END" : endLabelled("END", label));
     return lines;

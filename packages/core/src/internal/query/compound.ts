@@ -444,7 +444,9 @@ export const setFunction =
     if (Arr.isReadonlyArrayEmpty(rest))
       throw new DeclarationError({ message: `${op} needs at least two queries` });
     let acc: any = first;
-    for (const q of rest) acc = acc[op](q);
+    Arr.forEach(rest, (q) => {
+      acc = acc[op](q);
+    });
     return acc;
   };
 
