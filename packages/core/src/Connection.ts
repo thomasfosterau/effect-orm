@@ -404,13 +404,17 @@ const spanAttributes = (span: QuerySpan) =>
 /** What a builder passes to `executeRaw`; the connection adds the database. */
 export type Target = Omit<QuerySpan, "database">;
 
-const failureOf = (exit: Exit.Exit<unknown, unknown>): string | undefined => {
-  if (Exit.isSuccess(exit)) return undefined;
-  return Option.match(Cause.findErrorOption(exit.cause), {
-    onNone: () => (Cause.hasInterrupts(exit.cause) ? "Interrupted" : "Defect"),
-    onSome: (error) =>
-      P.isObjectOrArray(error) && "_tag" in error && P.isString(error._tag) ? error._tag : "Error",
-  });
+const failureOf = (exit: Exit.Exit<unknown, unknown>): Option.Option<string> => {
+  if (Exit.isSuccess(exit)) return Option.none();
+  return Option.some(
+    Option.match(Cause.findErrorOption(exit.cause), {
+      onNone: () => (Cause.hasInterrupts(exit.cause) ? "Interrupted" : "Defect"),
+      onSome: (error) =>
+        P.isObjectOrArray(error) && "_tag" in error && P.isString(error._tag)
+          ? error._tag
+          : "Error",
+    }),
+  );
 };
 
 /** Report a finished statement to `Observability`: metrics, then hooks. */
@@ -425,10 +429,10 @@ const report = (
   Effect.flatMap(Clock.currentTimeNanos, (end) =>
     Observability.record({
       operation: target.operation,
-      collection: target.collection,
+      collection: Option.fromUndefinedOr(target.collection),
       sql,
       system: conn.dialect.name,
-      database: conn.database,
+      database: Option.fromUndefinedOr(conn.database),
       access: access._tag,
       duration: Duration.nanos(end - start),
       failure: failureOf(exit),

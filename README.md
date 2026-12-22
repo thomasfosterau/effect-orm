@@ -1431,7 +1431,7 @@ const countQueries = <A, E, R>(handler: Effect.Effect<A, E, R>) =>
   });
 ```
 
-The event carries the operation, table, SQL, dialect, database, read or write access, duration and the failure's tag.
+The event carries the operation, table, SQL, dialect, database, read or write access, duration and the failure's tag; the table, database and failure are `Option`s.
 
 ## How it leans on Effect
 

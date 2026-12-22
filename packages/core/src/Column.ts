@@ -654,7 +654,10 @@ export type FromSchema<S extends AnyCodec, D extends Target = "portable"> =
  * `OptionFromNullOr`) whose encoded side is `encoded`, or `undefined` to fall back to
  * the portable rules.
  */
-export type SchemaRule = (field: AnyCodec, encoded: SchemaAST.AST) => AnyColumnBuilder | undefined;
+export type SchemaRule = (
+  field: AnyCodec,
+  encoded: SchemaAST.AST,
+) => Option.Option<AnyColumnBuilder>;
 
 const checkIds = (
   ast: SchemaAST.AST,
@@ -676,10 +679,10 @@ export const schemaIds = (ast: SchemaAST.AST): ReadonlyArray<string> => {
 export const composeStorage = (storage: AnyCodec, field: AnyCodec): AnyCodec =>
   storage.pipe(Schema.decodeTo(field as Schema.Codec<unknown, unknown>));
 
-const literalKind = (ast: SchemaAST.AST): "string" | "number" | "boolean" | undefined => {
+const literalKind = (ast: SchemaAST.AST): Option.Option<"string" | "number" | "boolean"> => {
   const members = SchemaAST.isLiteral(ast) ? [ast] : SchemaAST.isUnion(ast) ? ast.types : [];
   if (Arr.isReadonlyArrayEmpty(members) || !members.every((t) => SchemaAST.isLiteral(t)))
-    return undefined;
+    return Option.none();
   const kinds = new Set(
     members.map((t) =>
       P.isString(t.literal)
@@ -691,16 +694,18 @@ const literalKind = (ast: SchemaAST.AST): "string" | "number" | "boolean" | unde
             : undefined,
     ),
   );
-  if (kinds.size !== 1) return undefined;
+  if (kinds.size !== 1) return Option.none();
   const [kind] = kinds;
-  return kind;
+  return Option.fromUndefinedOr(kind);
 };
 
-const portable = (field: AnyCodec, ast: SchemaAST.AST): AnyColumnBuilder | undefined => {
+const portable = (field: AnyCodec, ast: SchemaAST.AST): Option.Option<AnyColumnBuilder> => {
   const ids = schemaIds(ast);
   const store = (builder: AnyColumnBuilder, sqlType = builder.config.sqlType) =>
-    new ColumnBuilder(composeStorage(builder.schema, field), { ...builder.config, sqlType });
-  const literal = literalKind(ast);
+    Option.some<AnyColumnBuilder>(
+      new ColumnBuilder(composeStorage(builder.schema, field), { ...builder.config, sqlType }),
+    );
+  const literal = Option.getOrUndefined(literalKind(ast));
   if (SchemaAST.isString(ast) || literal === "string") {
     const max = checkIds(ast).find((r) => r.id === "effect/schema/isMaxLength");
     return store(text(), max ? `varchar(${max.payload.maxLength})` : "text");
@@ -719,7 +724,7 @@ const portable = (field: AnyCodec, ast: SchemaAST.AST): AnyColumnBuilder | undef
   if (SchemaAST.isBigInt(ast)) return store(bigint());
   if (SchemaAST.isDeclaration(ast) && ids.includes("effect/schema/DateTimeUtc"))
     return store(timestamp());
-  return undefined;
+  return Option.none();
 };
 
 const describe = (ast: SchemaAST.AST): string => {
@@ -797,7 +802,9 @@ export const fromSchemaWith = (
           ...Option.getOrUndefined(annotation<ColumnAnnotation>(inner.ast, "sqlColumn")),
           ...Option.getOrUndefined(annotation<ColumnAnnotation>(field.ast, "sqlColumn")),
         };
-  const inferred = rule?.(inner, ast) ?? portable(inner, ast);
+  const inferred = Option.getOrUndefined(
+    Option.orElse(rule ? rule(inner, ast) : Option.none(), () => portable(inner, ast)),
+  );
   const column = inferred === undefined ? undefined : withAnnotation(inferred, annotated);
   if (column === undefined)
     throw new DeclarationError({

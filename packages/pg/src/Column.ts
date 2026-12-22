@@ -615,13 +615,13 @@ const isJson = (ast: SchemaAST.AST): boolean =>
 export const schemaRule: Core.SchemaRule = (field, ast) => {
   const ids = Core.schemaIds(ast);
   if (SchemaAST.isString(ast) && ids.includes("effect/schema/isUUID"))
-    return custom("uuid", Core.composeStorage(Schema.String, field));
+    return Option.some(custom("uuid", Core.composeStorage(Schema.String, field)));
   if (SchemaAST.isDeclaration(ast) && ids.includes("effect/schema/Date"))
-    return custom("timestamptz", Core.composeStorage(Schema.Date, field));
+    return Option.some(custom("timestamptz", Core.composeStorage(Schema.Date, field)));
   if (SchemaAST.isDeclaration(ast) && ids.includes("effect/schema/Uint8Array"))
-    return custom("bytea", Core.composeStorage(BytesFromBytea, field));
-  if (isJson(ast)) return jsonb(Schema.toCodecJson(field) as AnyCodec);
-  return undefined;
+    return Option.some(custom("bytea", Core.composeStorage(BytesFromBytea, field)));
+  if (isJson(ast)) return Option.some(jsonb(Schema.toCodecJson(field) as AnyCodec));
+  return Option.none();
 };
 
 /**
