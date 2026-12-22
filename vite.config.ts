@@ -151,6 +151,15 @@ export default defineConfig({
           "effect/prefer-option-over-null": "off",
         },
       },
+      // `definedKeys` is the exactOptionalPropertyTypes edge: its input type takes
+      // `undefined` for an optional key, so that callers holding one can pass it,
+      // and drops those keys at run time.
+      {
+        files: ["packages/core/src/internal/defined.ts"],
+        rules: {
+          "effect/prefer-option-over-null": "off",
+        },
+      },
       // A `ts-expect-error` directive is the assertion a type test makes, and `void x.prop`
       // under it the expression it checks.
       {

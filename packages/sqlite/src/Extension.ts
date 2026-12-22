@@ -25,6 +25,7 @@
  *     const vec = SqliteVec.extension.with({ path: "/opt/sqlite/vec0" })
  */
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import type { SqlError } from "effect/sql/SqlError";
 import { Requirement } from "@thomasfosterau/effect-orm";
@@ -67,8 +68,8 @@ export interface Extension<Name extends string = string, Deps extends string = n
   readonly requires: ReadonlyArray<Extension<string, any>>;
   /** Whether it is loaded from a shared library, rather than compiled into SQLite. */
   readonly loadable: boolean;
-  /** Its library, resolved. `undefined` for a built-in extension. */
-  readonly library: () => Load | undefined;
+  /** Its library, resolved. `Option.none()` for a built-in extension. */
+  readonly library: () => Option.Option<Load>;
   /**
    * The same extension, loaded from another library:
    * `SqliteVec.extension.with({ path: "/opt/sqlite/vec0" })`.
@@ -84,10 +85,11 @@ export const TypeId: unique symbol = Symbol.for("effect-orm/sqlite/Extension");
 /** Whether `u` is a SQLite extension. */
 export const isExtension = (u: unknown): u is AnyExtension => P.isObjectOrArray(u) && TypeId in u;
 
-const resolve = (load: ExtensionOptions["load"]): Load | undefined => {
-  const l = P.isFunction(load) ? load() : load;
-  return P.isString(l) ? { path: l } : l;
-};
+const resolve = (load: ExtensionOptions["load"]): Option.Option<Load> =>
+  Option.map(Option.fromUndefinedOr(load), (given) => {
+    const l = P.isFunction(given) ? given() : given;
+    return P.isString(l) ? { path: l } : l;
+  });
 
 /**
  * An extension, by name. Give `load` for a loadable one; without it, the
@@ -169,8 +171,9 @@ export const loadInto = (
     collect(...items),
     (e) =>
       Effect.suspend((): Effect.Effect<void, SqlError> => {
-        const library = e.library();
-        if (library === undefined) return Effect.void;
+        const resolved = e.library();
+        if (Option.isNone(resolved)) return Effect.void;
+        const library = resolved.value;
         if (library.entryPoint !== undefined) {
           return Effect.die(
             new DeclarationError({

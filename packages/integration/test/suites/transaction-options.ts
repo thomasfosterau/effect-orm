@@ -160,12 +160,10 @@ export const transactionOptions = (h: Harness) => {
         expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 2 });
       }));
 
-    test("no options, or only undefined ones, nest as before", (db, s) =>
+    test("no options, or empty ones, nest as before", (db, s) =>
       Effect.gen(function* () {
         yield* db.transaction(
-          db.transaction(db.insert(s.users).values({ name: "Ada", email: "a@x" }), {
-            isolationLevel: undefined,
-          }),
+          db.transaction(db.insert(s.users).values({ name: "Ada", email: "a@x" }), {}),
         );
         expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 1 });
       }));

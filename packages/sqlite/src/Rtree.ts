@@ -30,6 +30,7 @@ import type { AnyColumnBuilder } from "@thomasfosterau/effect-orm/Column";
 import { Dialect } from "@thomasfosterau/effect-orm";
 import * as Extension from "./Extension.ts";
 import * as VirtualTable from "./VirtualTable.ts";
+import * as Option from "effect/Option";
 import * as R from "effect/Record";
 
 const quote = Dialect.sqlite.quote;
@@ -85,11 +86,13 @@ export type Box<T extends Table.AnyTable> = { readonly [K in keyof ColumnsOf<T>]
 
 /** The box's coordinate columns, as min/max pairs in the table's column order. */
 const pairs = <T extends Table.AnyTable>(table: T, box: Box<T>) => {
-  const bounds = box as Record<string, number | undefined>;
-  const columns = R.toEntries(Table.getColumns(table)).flatMap(([k, c]) => {
-    const value = bounds[k];
-    return value === undefined ? [] : [[c, value] as const];
-  });
+  const bounds = box as Record<string, number>;
+  const columns = R.toEntries(Table.getColumns(table)).flatMap(([k, c]) =>
+    Option.match(R.get(bounds, k), {
+      onNone: () => [],
+      onSome: (value) => [[c, value] as const],
+    }),
+  );
   if (columns.length % 2 !== 0)
     throw new DeclarationError({ message: "R*Tree: a box needs both ends of each dimension" });
   const out: Array<[min: Table.AnyColumn, max: Table.AnyColumn, lo: number, hi: number]> = [];

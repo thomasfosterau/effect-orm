@@ -86,7 +86,7 @@ export const match = <T extends Table.AnyTable, W extends Text>(
 ): Predicate<Table.Name<T> | TablesOf<W> | SqliteOnly> => {
   const t = Table.meta(table).name;
   const col = (name: string) => ({ _tag: "Column" as const, table: t, name });
-  const extra = (name: string, value: number | undefined) =>
+  const extra = (name: string, value?: number) =>
     value === undefined ? [] : [" AND ", col(name), " = ", param(value, Schema.Int)];
   return make(
     raw(

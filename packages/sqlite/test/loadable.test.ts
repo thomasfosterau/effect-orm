@@ -90,9 +90,11 @@ describe("sqlean", () => {
     Database.make("b", Sqlean.regexp, needsRegexp);
     // @ts-expect-error neither the bundle nor the module is declared
     Database.make("c", needsRegexp);
-    expect(Sqlean.extension.library()).toEqual({ path: "sqlean" });
-    expect(Sqlean.uuid.library()).toEqual({ path: "uuid" });
-    expect(Sqlean.extension.with("/opt/sqlean").library()).toEqual({ path: "/opt/sqlean" });
+    expect(Sqlean.extension.library()).toEqual(Option.some({ path: "sqlean" }));
+    expect(Sqlean.uuid.library()).toEqual(Option.some({ path: "uuid" }));
+    expect(Sqlean.extension.with("/opt/sqlean").library()).toEqual(
+      Option.some({ path: "/opt/sqlean" }),
+    );
   });
 });
 
@@ -131,9 +133,9 @@ describe("Extensions", () => {
           .where(Extensions.Regexp.matches(users.name, "^A"))
           .toSQL().sql,
       ).toBe(`SELECT "users"."id" AS "c0" FROM "users" WHERE "users"."name" REGEXP ?`);
-      expect(Extensions.sha3.library()).toEqual({ path: "shathree" });
+      expect(Extensions.sha3.library()).toEqual(Option.some({ path: "shathree" }));
       expect(Extensions.dbstat.loadable).toBe(false);
-      expect(SqliteVec.extension.library()?.path).toMatch(/vec0/);
+      expect(Option.getOrUndefined(SqliteVec.extension.library())?.path).toMatch(/vec0/);
       expect(Extension.isExtension(Extensions.uuid)).toBe(true);
     }),
   );

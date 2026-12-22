@@ -126,12 +126,11 @@ export const ReadFromPrimary = Context.Reference<boolean>("effect-orm/ReadFromPr
 
 /**
  * The tables the current request wrote, per database (keyed by its primary).
- * `undefined` outside a request, where writes are not tracked.
+ * `Option.none()` outside a request, where writes are not tracked.
  */
-export const RequestWrites = Context.Reference<Map<SqlClient.SqlClient, Set<string>> | undefined>(
-  "effect-orm/RequestWrites",
-  { defaultValue: () => undefined },
-);
+export const RequestWrites = Context.Reference<
+  Option.Option<Map<SqlClient.SqlClient, Set<string>>>
+>("effect-orm/RequestWrites", { defaultValue: () => Option.none() });
 
 /**
  * Run `effect` as one request: once it writes a table, its later reads of
@@ -141,7 +140,9 @@ export const RequestWrites = Context.Reference<Map<SqlClient.SqlClient, Set<stri
 export const request = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
   Effect.gen(function* () {
     const writes = yield* RequestWrites;
-    return yield* writes ? effect : Effect.provideService(effect, RequestWrites, new Map());
+    return yield* Option.isSome(writes)
+      ? effect
+      : Effect.provideService(effect, RequestWrites, Option.some(new Map()));
   });
 
 /**
@@ -151,15 +152,17 @@ export const request = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<
  */
 export const recordWrite = (conn: Connection, table: string): Effect.Effect<void> =>
   Effect.flatMap(RequestWrites, (writes) =>
-    writes
-      ? conn.primary.afterCommit(
+    Option.match(writes, {
+      onNone: () => Effect.void,
+      onSome: (byPrimary) =>
+        conn.primary.afterCommit(
           Effect.sync(() => {
-            const tables = writes.get(conn.primary) ?? new Set<string>();
+            const tables = byPrimary.get(conn.primary) ?? new Set<string>();
             tables.add(table);
-            writes.set(conn.primary, tables);
+            byPrimary.set(conn.primary, tables);
           }),
-        )
-      : Effect.void,
+        ),
+    }),
   );
 
 /** Connections built without replica state (by hand, in tests) get one here. */
@@ -193,8 +196,10 @@ const routesToPrimary = (conn: Connection, access: Access): Effect.Effect<boolea
     const tx = yield* Effect.serviceOption(conn.primary.transactionService);
     if (Option.isSome(tx)) return true;
     // Read your writes: this request wrote one of the tables.
-    const written = (yield* RequestWrites)?.get(conn.primary);
-    return written !== undefined && access.tables.some((t) => written.has(t));
+    const written = Option.flatMap(yield* RequestWrites, (byPrimary) =>
+      Option.fromUndefinedOr(byPrimary.get(conn.primary)),
+    );
+    return Option.isSome(written) && access.tables.some((t) => written.value.has(t));
   });
 
 /** The next replica in the rotation that is not resting, skipping `tried`. */
