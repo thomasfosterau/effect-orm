@@ -36,6 +36,7 @@ import type { Expr } from "@thomasfosterau/effect-orm/Expr";
 import type { Role } from "./Role.ts";
 import { type OrNullable } from "@thomasfosterau/effect-orm/Expr";
 import * as P from "effect/Predicate";
+import * as Option from "effect/Option";
 import * as HashSet from "effect/HashSet";
 import * as Arr from "effect/Array";
 
@@ -118,11 +119,10 @@ export const make = <T extends Table.AnyTable>(
       message: `Policy ${name}: a ${command.toUpperCase()} policy takes using only`,
     });
   }
-  const condition = (c: Condition<T> | undefined): string | undefined => {
-    if (c === undefined) return undefined;
-    const e = P.isFunction(c) ? c(table) : c;
-    return new Compiler(Dialect.postgres, true).node(e.node);
-  };
+  const condition = (c?: Condition<T>): Option.Option<string> =>
+    Option.map(Option.fromUndefinedOr(c), (given) =>
+      new Compiler(Dialect.postgres, true).node((P.isFunction(given) ? given(table) : given).node),
+    );
   const m = Table.meta(table);
   return SchemaObject.make(
     {
@@ -144,7 +144,10 @@ export const make = <T extends Table.AnyTable>(
             as: options.as === "restrictive" ? "RESTRICTIVE" : "PERMISSIVE",
             for: command.toUpperCase() as PolicyDefinition["for"],
             to: (options.to ?? ["public"]).map(roleSql),
-            ...definedKeys({ using, withCheck }),
+            ...definedKeys({
+              using: Option.getOrUndefined(using),
+              withCheck: Option.getOrUndefined(withCheck),
+            }),
           } satisfies PolicyDefinition,
         };
       },

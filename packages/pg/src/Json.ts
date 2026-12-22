@@ -13,6 +13,7 @@
  * cannot encode a partial document), so use the stored form for values the
  * schema transforms.
  */
+import type { Nullish } from "@thomasfosterau/effect-orm/internal/wire";
 import * as Option from "effect/Option";
 import type { UnknownFields } from "@thomasfosterau/effect-orm/internal/row";
 import * as Schema from "effect/Schema";
@@ -33,7 +34,7 @@ import {
 import * as Json from "@thomasfosterau/effect-orm/Json";
 
 /** A JSON value that `@>` can find inside a `T`: any part of it, arrays matching a subset of elements. */
-export type Containable<T> = T extends null | undefined
+export type Containable<T> = T extends Nullish
   ? T
   : T extends ReadonlyArray<infer E>
     ? ReadonlyArray<Containable<E>>

@@ -23,6 +23,7 @@
  * implements the same SQL under the same name, without the index.
  */
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
@@ -65,26 +66,29 @@ const queryNode = (q: QueryArg<string>): Node =>
 const textNode = (t: Expr<OrNullable<string>, string> | string): Node =>
   isExpr(t) ? t.node : param(t, Schema.String);
 
-const call = (name: string, args: ReadonlyArray<Node | undefined>): Node => {
+const call = (name: string, args: ReadonlyArray<Node | Option.Option<Node>>): Node => {
   const parts: Array<string | Node> = [`${name}(`];
   args
-    .filter((a): a is Node => a !== undefined)
+    .flatMap((a) => (Option.isOption(a) ? Option.toArray(a) : [a]))
     .forEach((a, i) => parts.push(...(i ? [", ", a] : [a])));
   return raw(...parts, ")");
 };
 
-const named = (name: string, value: Node | undefined): Node | undefined =>
-  value === undefined ? undefined : raw(`${name} => `, value);
+const named = (name: string, value: Option.Option<Node>): Option.Option<Node> =>
+  Option.map(value, (v) => raw(`${name} => `, v));
 
-const real = (n: number | undefined): Node | undefined =>
-  n === undefined ? undefined : raw(param(n, Schema.Finite), "::real");
+const real = (n?: number): Option.Option<Node> =>
+  Option.map(Option.fromUndefinedOr(n), (v) => raw(param(v, Schema.Finite), "::real"));
 
-const texts = (values: ReadonlyArray<string> | undefined): Node | undefined =>
-  values === undefined
-    ? undefined
-    : Arr.isReadonlyArrayEmpty(values)
+const texts = (values?: ReadonlyArray<string>): Option.Option<Node> =>
+  Option.map(Option.fromUndefinedOr(values), (vs) =>
+    Arr.isReadonlyArrayEmpty(vs)
       ? raw("ARRAY[]::text[]")
-      : raw("ARRAY[", ...values.flatMap((v, i) => [i ? ", " : "", param(v, Schema.String)]), "]");
+      : raw("ARRAY[", ...vs.flatMap((v, i) => [i ? ", " : "", param(v, Schema.String)]), "]"),
+  );
+
+const stringArg = (value?: string): Option.Option<Node> =>
+  Option.map(Option.fromUndefinedOr(value), (v) => param(v, Schema.String));
 
 // ---------------------------------------------------------------------------
 // Matching
@@ -175,8 +179,8 @@ export const fullScore = <T extends Table.AnyTable>(
       ? call("tin.full_score", [ctid(table)])
       : call("tin.full_score", [
           ctid(table),
-          real(options.k1) ?? raw("NULL::real"),
-          real(options.b) ?? raw("NULL::real"),
+          Option.getOrElse(real(options.k1), () => raw("NULL::real")),
+          Option.getOrElse(real(options.b), () => raw("NULL::real")),
         ]),
     SqlNumber,
   );
@@ -214,12 +218,9 @@ export const highlight = <T extends OrNullable<string>, L extends string, Q exte
   make(
     call("tin.highlight", [
       textNode(text),
-      named(
-        "begin_tag",
-        options.begin === undefined ? undefined : param(options.begin, Schema.String),
-      ),
-      named("end_tag", options.end === undefined ? undefined : param(options.end, Schema.String)),
-      named("query", options.query === undefined ? undefined : queryNode(options.query)),
+      named("begin_tag", stringArg(options.begin)),
+      named("end_tag", stringArg(options.end)),
+      named("query", Option.map(Option.fromUndefinedOr(options.query), queryNode)),
     ]),
     resultOf(Schema.String, text, options),
   );
@@ -238,11 +239,11 @@ export const highlightAnsi = <
       textNode(text),
       named(
         "wrap_to",
-        options.wrapTo === undefined
-          ? undefined
-          : raw(param(options.wrapTo, Schema.Int), "::integer"),
+        Option.map(Option.fromUndefinedOr(options.wrapTo), (w) =>
+          raw(param(w, Schema.Int), "::integer"),
+        ),
       ),
-      named("query", options.query === undefined ? undefined : queryNode(options.query)),
+      named("query", Option.map(Option.fromUndefinedOr(options.query), queryNode)),
     ]),
     resultOf(Schema.String, text, options),
   );

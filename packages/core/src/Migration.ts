@@ -18,6 +18,7 @@
  * `allowDestructive` is set, and changes a dialect cannot express fail with
  * `UnsupportedChangeError` before anything runs.
  */
+import type { SqlNullable } from "./internal/wire.ts";
 import { jsonText } from "./internal/json.ts";
 import * as Equal from "effect/Equal";
 import * as Clock from "effect/Clock";
@@ -498,7 +499,7 @@ export const make = (options: MigratorOptions): Migrator => {
 
   const recordedStep = (sql: SqlClient.SqlClient, database: string) =>
     Effect.map(
-      sql.unsafe<{ step: number | string | null }>(
+      sql.unsafe<{ step: SqlNullable<number | string> }>(
         `SELECT MAX(${q("step")}) AS ${q("step")} FROM ${q(stepsTable)} WHERE ${q("database")} = ${d.placeholder(0)}`,
         [database],
       ).withoutTransform,

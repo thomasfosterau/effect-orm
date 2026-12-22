@@ -155,7 +155,8 @@ const typeColumn = () => Column.text();
 const actionColumn = () => Column.literals(VERSION_ACTIONS);
 const timestampColumn = () => Column.timestamp().defaultSql(Column.nowSql);
 const actorColumn = () => Column.text().nullable();
-type ActorBuilder<A> = A extends AnyColumnBuilder ? A : ReturnType<typeof actorColumn>;
+/** The default actor column: nullable text. */
+export type DefaultActor = ReturnType<typeof actorColumn>;
 const seqColumn = () => Column.bigint().autoIncrement();
 const pointerVersionColumn = () => Column.bigint().nullable();
 
@@ -177,12 +178,12 @@ export type IdentityColumns<IE> = {
 } & IE;
 
 /** The root version table's columns: the `(id, version)` key, `action`, `timestamp`, the actor, then the extras. */
-export type RootVersionColumns<VE, A extends AnyColumnBuilder | undefined = undefined> = {
+export type RootVersionColumns<VE, A extends AnyColumnBuilder = DefaultActor> = {
   readonly id: ReturnType<typeof idColumn>;
   readonly version: ReturnType<typeof versionColumn>;
   readonly action: ReturnType<typeof actionColumn>;
   readonly timestamp: ReturnType<typeof timestampColumn>;
-  readonly actor: ActorBuilder<A>;
+  readonly actor: A;
 } & VE;
 
 /** A level's stable table columns: `id`, the leaf `type`, then its `stableColumns`. */
@@ -203,7 +204,7 @@ export type KeyedColumns<N extends string, X> = VersionColumns<
 >;
 
 /** A pointer log's columns. */
-export interface PointerColumns<A extends AnyColumnBuilder | undefined = undefined> {
+export interface PointerColumns<A extends AnyColumnBuilder = DefaultActor> {
   /** The log's order. */
   readonly seq: ReturnType<typeof seqColumn>;
   readonly id: ReturnType<typeof idColumn>;
@@ -211,7 +212,7 @@ export interface PointerColumns<A extends AnyColumnBuilder | undefined = undefin
   readonly version: ReturnType<typeof pointerVersionColumn>;
   /** When the fact takes effect. */
   readonly at: ReturnType<typeof timestampColumn>;
-  readonly actor: ActorBuilder<A>;
+  readonly actor: A;
   /** When the fact was written. */
   readonly recordedAt: ReturnType<typeof timestampColumn>;
 }
@@ -244,7 +245,7 @@ export interface RootConfig<
   P extends string,
   I extends string,
   V extends string,
-  A extends AnyColumnBuilder | undefined = undefined,
+  A extends AnyColumnBuilder = DefaultActor,
 > {
   /** The identity table's name; `node` when absent. */
   readonly identity?: I;
@@ -270,7 +271,7 @@ export interface TablesConfig<
   P extends string,
   I extends string,
   V extends string,
-  A extends AnyColumnBuilder | undefined = undefined,
+  A extends AnyColumnBuilder = DefaultActor,
 > {
   /** The schema every table is created in; `public` when absent. */
   readonly schema?: PgSchema;
@@ -325,7 +326,7 @@ export interface Tables<
   P extends string = never,
   I extends string = "node",
   V extends string = `${I}_version`,
-  A extends AnyColumnBuilder | undefined = undefined,
+  A extends AnyColumnBuilder = DefaultActor,
 > {
   readonly root: {
     readonly identity: TableOf<I, IdentityColumns<IE>>;
@@ -364,12 +365,14 @@ export const columnOf = (table: Table.AnyTable, key: string): Table.AnyColumn =>
     `table "${Table.getName(table)}" has no "${key}" column; was it built by VersionTree.tables?`,
   );
 
+const keysOf = (columns?: Columns): ReadonlyArray<string> => R.keys(columns ?? {});
+
 const rejectShared = (
   target: string,
   existing: { readonly source: string; readonly keys: ReadonlyArray<string> },
-  injected: { readonly source: string; readonly columns: Columns | undefined },
+  injected: { readonly source: string; readonly keys: ReadonlyArray<string> },
 ): void => {
-  for (const key of R.keys(injected.columns ?? {})) {
+  for (const key of injected.keys) {
     if (existing.keys.includes(key)) {
       fail(
         `${target} gets "${key}" from both ${existing.source} and ${injected.source}; rename the ${injected.source} key`,
@@ -416,8 +419,8 @@ export function tables<
   const V extends string = `${I}_version`,
 >(
   tree: Tree<S>,
-  config?: TablesConfig<H, IE, VE, P, I, V, undefined>,
-): Tables<S, H, IE, VE, P, I, V, undefined>;
+  config?: TablesConfig<H, IE, VE, P, I, V, DefaultActor>,
+): Tables<S, H, IE, VE, P, I, V, DefaultActor>;
 export function tables<
   S,
   const H extends { readonly [K in keyof S]?: LevelHooks } = {},
@@ -426,7 +429,7 @@ export function tables<
   const P extends string = never,
   const I extends string = "node",
   const V extends string = `${I}_version`,
-  const A extends AnyColumnBuilder | undefined = undefined,
+  const A extends AnyColumnBuilder = DefaultActor,
 >(
   tree: Tree<S>,
   config: TablesConfig<H, IE, VE, P, I, V, A> = {},
@@ -449,12 +452,12 @@ export function tables<
     const name = P.isString(root.actorColumn) ? root.actorColumn : (builder.config.name ?? "actor");
     return builder.named(name);
   };
-  const hooks = (config.levels ?? {}) as Readonly<Record<string, LevelHooks | undefined>>;
+  const hooks = (config.levels ?? {}) as Readonly<Record<string, LevelHooks>>;
 
   rejectShared(
     `table "${identityName}"`,
     { source: "the identity table's own columns", keys: ["id", "type"] },
-    { source: "root.identityColumns", columns: root.identityColumns },
+    { source: "root.identityColumns", keys: keysOf(root.identityColumns) },
   );
   rejectShared(
     `table "${versionName}"`,
@@ -462,7 +465,7 @@ export function tables<
       source: "the root version table's own columns",
       keys: ["id", "version", "action", "timestamp", "actor"],
     },
-    { source: "root.versionColumns", columns: root.versionColumns },
+    { source: "root.versionColumns", keys: keysOf(root.versionColumns) },
   );
 
   const identity: Table.AnyTable = make(
@@ -510,21 +513,21 @@ export function tables<
     rejectShared(
       `table "${level.name}_version"`,
       { source: `level "${level.name}"'s columns`, keys: ["id", "version", ...R.keys(own)] },
-      { source: `levels.${level.name}.columns`, columns: hook.columns },
+      { source: `levels.${level.name}.columns`, keys: keysOf(hook.columns) },
     );
     rejectShared(
       `table "${level.name}"`,
       { source: "the stable table's own columns", keys: ["id", "type"] },
-      { source: `levels.${level.name}.stableColumns`, columns: hook.stableColumns },
+      { source: `levels.${level.name}.stableColumns`, keys: keysOf(hook.stableColumns) },
     );
     // Both tables reach every view through the level, under their keys.
     rejectShared(
       `level "${level.name}"`,
       {
         source: `level "${level.name}"'s version columns`,
-        keys: ["version", ...R.keys(own), ...R.keys(hook.columns ?? {})],
+        keys: ["version", ...R.keys(own), ...keysOf(hook.columns)],
       },
-      { source: `levels.${level.name}.stableColumns`, columns: hook.stableColumns },
+      { source: `levels.${level.name}.stableColumns`, keys: keysOf(hook.stableColumns) },
     );
     const parentId = columnOf(parent.stable, "id");
     const parentType = columnOf(parent.stable, "type");
@@ -706,13 +709,18 @@ type TablesOfLevel<T extends AnyTables, L> = L extends keyof T["levels"] ? T["le
 
 type FactsOfLevel<T extends AnyTables, L> = L extends keyof T["facts"] ? T["facts"][L] : {};
 
-/** A fact-scoped level's facts in a row: each nullable, as a version may lack its row. */
+/** A value a view's outer join may leave as NULL, which decodes to `Option.none()`. */
+type Nullable<X> = [X] extends [never]
+  ? never
+  : X extends Option.Option<any>
+    ? X
+    : Option.Option<X>;
+
+/** A fact-scoped level's facts in a row: each an `Option`, as a version may lack its row. */
 export type FactRow<T extends AnyTables, L> = {
-  readonly [F in keyof FactsOfLevel<T, L> & string]:
-    | (F extends keyof ColumnsOf<FactsOfLevel<T, L>[F]>
-        ? ColumnsOf<FactsOfLevel<T, L>[F]>[F]
-        : never)
-    | null;
+  readonly [F in keyof FactsOfLevel<T, L> & string]: Nullable<
+    F extends keyof ColumnsOf<FactsOfLevel<T, L>[F]> ? ColumnsOf<FactsOfLevel<T, L>[F]>[F] : never
+  >;
 };
 
 /** What one level adds to a view: its stable extras, its version columns, then its facts. */
@@ -748,9 +756,9 @@ export type LeafRow<S, T extends AnyTables, K> = Simplify<
 
 type KeyedRow<T extends AnyTables, K> = K extends keyof T["keyed"]
   ? {
-      readonly [C in keyof Row<T["keyed"][K], "id" | "version">]:
-        | Row<T["keyed"][K], "id" | "version">[C]
-        | null;
+      readonly [C in keyof Row<T["keyed"][K], "id" | "version">]: Nullable<
+        Row<T["keyed"][K], "id" | "version">[C]
+      >;
     }
   : {};
 
@@ -963,20 +971,22 @@ export const views = <
     // A pointer arm drives from the effective fact: per node the latest
     // recorded (`seq`) whose `at` has arrived. A fact naming no version joins
     // no root row, so it hides the node.
-    const fact: Table.AnyTable | undefined = pointer
-      ? (
-          q.selectDistinctOn([columnOf(pointer.log, "id")], {
-            id: columnOf(pointer.log, "id"),
-            version: columnOf(pointer.log, "version"),
-            at: columnOf(pointer.log, "at"),
+    const fact: Option.Option<Table.AnyTable> = Option.map(
+      Option.fromUndefinedOr(pointer),
+      ({ log }) =>
+        (
+          q.selectDistinctOn([columnOf(log, "id")], {
+            id: columnOf(log, "id"),
+            version: columnOf(log, "version"),
+            at: columnOf(log, "at"),
           }) as Query
         )
-          .from(pointer.log)
-          .where(lte(columnOf(pointer.log, "at"), sql`now()`))
-          .orderBy(columnOf(pointer.log, "id"), desc(columnOf(pointer.log, "seq")))
-          .as("pointer")
-      : undefined;
-    const driver = fact ?? levelTables(leaf).version;
+          .from(log)
+          .where(lte(columnOf(log, "at"), sql`now()`))
+          .orderBy(columnOf(log, "id"), desc(columnOf(log, "seq")))
+          .as("pointer"),
+    );
+    const driver = Option.getOrElse(fact, () => levelTables(leaf).version);
     const id = columnOf(driver, "id");
     const version = columnOf(driver, "version");
     const at = atKey(id, version);
@@ -999,10 +1009,15 @@ export const views = <
       { source: "the chain's timestamps", selection: timestampsOf(versionZero) },
       {
         source: "the pointer",
-        selection: pointer && fact ? { [`${pointer.name}At`]: columnOf(fact, "at") } : {},
+        selection: Option.getOrElse(
+          Option.zipWith(Option.fromUndefinedOr(pointer), fact, ({ name }, table) => ({
+            [`${name}At`]: columnOf(table, "at"),
+          })),
+          () => ({}),
+        ),
       },
     ]);
-    const joined = fact ? path : path.filter((name) => name !== leaf);
+    const joined = Option.isSome(fact) ? path : path.filter((name) => name !== leaf);
     let query: Query = (q.select(selection) as Query)
       .from(driver)
       .innerJoin(rootVersion, at(rootVersion))

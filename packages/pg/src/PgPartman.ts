@@ -24,6 +24,7 @@
  * `PgPartman.extension` installs into the `partman` schema, as pg_partman's
  * documentation does; the functions here call it there.
  */
+import type { SqlNullable } from "@thomasfosterau/effect-orm/internal/wire";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
@@ -304,7 +305,7 @@ export const partitionData = (
 ): Effect.Effect<number, SqlError, SqlClient.SqlClient> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     sql
-      .unsafe<{ moved: number | string | bigint | null }>(
+      .unsafe<{ moved: SqlNullable<number | string | bigint> }>(
         `SELECT partman.partition_data_${options.kind}(${qualified(table)}, p_batch_count => ${numericLiteral(options.batches ?? 1)}) AS moved`,
       )
       .pipe(Effect.map((rows) => Number(rows[0]?.moved ?? 0))),

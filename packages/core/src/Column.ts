@@ -84,7 +84,7 @@ export interface IdentityOptions extends SequenceOptions {
 
 export interface ColumnConfig {
   readonly sqlType: string;
-  readonly name: string | undefined;
+  readonly name?: string;
   readonly notNull: boolean;
   readonly primaryKey: boolean;
   readonly autoIncrement: boolean;
@@ -96,14 +96,14 @@ export interface ColumnConfig {
   readonly identity?: IdentityOptions;
   readonly unique: boolean;
   /** Encoded once at DDL time and used as the SQL `DEFAULT`. */
-  readonly defaultValue: { readonly value: unknown } | undefined;
+  readonly defaultValue?: { readonly value: unknown };
   /** A raw SQL default expression, e.g. `CURRENT_TIMESTAMP`. */
-  readonly defaultSql: string | undefined;
+  readonly defaultSql?: string;
   /** Application side default, evaluated for every inserted row. */
-  readonly defaultFn: (() => unknown) | undefined;
+  readonly defaultFn?: () => unknown;
   /** Application side default as an effect, run for every inserted row when the insert runs. */
   readonly defaultEffect?: Effect.Effect<unknown>;
-  readonly references: (() => ColumnRef<unknown>) | undefined;
+  readonly references?: () => ColumnRef<unknown>;
   readonly referenceOptions?: ReferenceOptions;
   /**
    * Schema objects the column's type needs, e.g. a Postgres enum type. The
@@ -113,12 +113,10 @@ export interface ColumnConfig {
   /** Set for JSON columns: what the typed functions in `Json` need. */
   readonly json?: JsonInfo;
   /** Set for generated columns. */
-  readonly generated?:
-    | {
-        readonly expression: string | Expr<unknown, any> | (() => Expr<unknown, any>);
-        readonly mode: "stored" | "virtual";
-      }
-    | undefined;
+  readonly generated?: {
+    readonly expression: string | Expr<unknown, any> | (() => Expr<unknown, any>);
+    readonly mode: "stored" | "virtual";
+  };
   /**
    * Read the column as `CAST(column AS <readAs>)`. For types a driver cannot
    * parse (e.g. `tsvector` or `vector` on `@effect/sql-pg`): the codec then
@@ -280,7 +278,8 @@ export class ColumnBuilder<
   defaultEffect(
     effect: Effect.Effect<S["Type"]>,
   ): ColumnBuilder<S, NotNull, true, PrimaryKey, Generated, Ref> {
-    return this.with({ defaultEffect: effect, defaultFn: undefined });
+    const { defaultFn: _, ...config } = this.config;
+    return new ColumnBuilder(this.schema, { ...config, defaultEffect: effect });
   }
 
   /**
@@ -372,15 +371,10 @@ export type AnyColumnBuilder = ColumnBuilder<AnyCodec, boolean, boolean, boolean
 
 const base = (sqlType: string): ColumnConfig => ({
   sqlType,
-  name: undefined,
   notNull: true,
   primaryKey: false,
   autoIncrement: false,
   unique: false,
-  defaultValue: undefined,
-  defaultSql: undefined,
-  defaultFn: undefined,
-  references: undefined,
   dependsOn: [],
 });
 

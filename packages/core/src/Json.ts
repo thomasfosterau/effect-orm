@@ -29,6 +29,7 @@
  * sub-schema. That keeps decoding identical on every driver, and a JSON
  * string scalar is never confused with JSON text.
  */
+import type { JsonScalar, Nullish } from "./internal/wire.ts";
 import { jsonText as toJsonText } from "./internal/json.ts";
 import type { MutableRow } from "./internal/row.ts";
 import { DeclarationError } from "./DeclarationError.ts";
@@ -165,7 +166,7 @@ export type Get<T, P> = P extends readonly [infer K, ...infer R]
   ? Get<StepDeclared<NonNull<T>, K>, R>
   : T;
 
-type StepDeclared<T, K> = T extends null | undefined
+type StepDeclared<T, K> = T extends Nullish
   ? never
   : T extends ReadonlyArray<infer E>
     ? K extends keyof T
@@ -189,7 +190,7 @@ type AtFrom<T, P, Missing extends boolean> = P extends readonly [infer K, ...inf
 
 /** `true` when the step `K` into `T` may find nothing. */
 type MayMiss<T, K> = true extends (
-  T extends null | undefined
+  T extends Nullish
     ? true
     : T extends ReadonlyArray<unknown>
       ? IsTuple<T> extends true
@@ -491,8 +492,8 @@ export const get = <J extends JsonInput, const P extends Path<ExprType<J>>>(
 
 type Scalar = "string" | "number" | "boolean";
 
-/** The scalar kind a schema stores in JSON, or undefined when it is not one scalar. */
-const scalarOf = (ast: AST.AST): Scalar | undefined => {
+/** The scalar kind a schema stores in JSON, or `none` when it is not one scalar. */
+const scalarOf = (ast: AST.AST): Option.Option<Scalar> => {
   const e = AST.toEncoded(ast);
   const kinds = new Set<Scalar>();
   const visit = (a: AST.AST): boolean => {
@@ -534,11 +535,11 @@ const scalarOf = (ast: AST.AST): Scalar | undefined => {
       }),
     );
   };
-  return visit(e) && kinds.size === 1 ? [...kinds][0] : undefined;
+  return visit(e) && kinds.size === 1 ? Arr.head([...kinds]) : Option.none();
 };
 
 /** Scalar types `value` can extract. */
-type ScalarValue = string | number | boolean | null;
+type ScalarValue = JsonScalar;
 type ScalarPath<T> =
   Path<T> extends infer P
     ? P extends ReadonlyArray<unknown>
@@ -564,11 +565,11 @@ export const value = <J extends JsonInput, const P extends ScalarPath<ExprType<J
 ): Expr<At<ExprType<J>, P>, ExprTables<J>> => {
   const i = info(json);
   const at = locate(i, path);
-  const scalar = scalarOf(at.ast);
-  if (!scalar)
+  const scalar = Option.getOrElse(scalarOf(at.ast), () => {
     throw new DeclarationError({
       message: `Json.value: ${toJsonText(path)} is not a string, number or boolean; use Json.get`,
     });
+  });
   const text = pgSteps(json.node, path, "->>");
   const pg =
     scalar === "number"

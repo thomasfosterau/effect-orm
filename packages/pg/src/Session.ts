@@ -30,6 +30,7 @@
  * inside `db.transaction` (or on a dedicated connection), where every
  * statement shares one.
  */
+import type { SqlNullable } from "@thomasfosterau/effect-orm/internal/wire";
 import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -67,7 +68,7 @@ export const set = (
  */
 export const show = (name: string): Session<Option.Option<string>> =>
   Effect.map(
-    run<{ value: string | null }>(`SELECT current_setting($1, true) AS value`, [name]),
+    run<{ value: SqlNullable<string> }>(`SELECT current_setting($1, true) AS value`, [name]),
     (rows) => Option.fromNullishOr(rows[0]?.value),
   );
 
@@ -146,7 +147,7 @@ const advisory = (fn: string, key: AdvisoryKey, shared: boolean) => {
   const name = shared
     ? fn.replace(/_lock$/, "_lock_shared").replace(/_unlock$/, "_unlock_shared")
     : fn;
-  return run<{ ok: boolean | null }>(`SELECT ${name}(${k.sql}) AS ok`, k.params);
+  return run<{ ok: SqlNullable<boolean> }>(`SELECT ${name}(${k.sql}) AS ok`, k.params);
 };
 
 interface LockOptions {

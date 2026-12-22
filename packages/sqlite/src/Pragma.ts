@@ -10,6 +10,7 @@
  * Pragmas that change the connection (`foreign_keys`, `journal_mode`)
  * apply to the connection they run on.
  */
+import type { SqlNullable } from "@thomasfosterau/effect-orm/internal/wire";
 import * as Option from "effect/Option";
 import type { MutableRow } from "@thomasfosterau/effect-orm/internal/row";
 import * as Effect from "effect/Effect";
@@ -91,7 +92,7 @@ export const tableInfo = (table: Table.AnyTable | string): Pragma<ReadonlyArray<
       name: string;
       type: string;
       notnull: number | bigint;
-      dflt_value: string | null;
+      dflt_value: SqlNullable<string>;
       pk: number | bigint;
     }>(`PRAGMA table_info(${tableName(table)})`),
     (r) =>
@@ -135,7 +136,12 @@ export const foreignKeyCheck = (
   table?: Table.AnyTable | string,
 ): Pragma<ReadonlyArray<ForeignKeyViolation>> =>
   Effect.map(
-    rows<{ table: string; rowid: number | bigint | null; parent: string; fkid: number | bigint }>(
+    rows<{
+      table: string;
+      rowid: SqlNullable<number | bigint>;
+      parent: string;
+      fkid: number | bigint;
+    }>(
       table === undefined
         ? "PRAGMA foreign_key_check"
         : `PRAGMA foreign_key_check(${tableName(table)})`,

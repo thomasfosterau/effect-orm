@@ -59,7 +59,7 @@ export const streamSelect = (
       message: `stream({ pageSize }) must be a positive integer, got ${pageSize}`,
     });
   const keys = keysetKeys(s);
-  if (keys === undefined) {
+  if (Option.isNone(keys)) {
     // No total order to seek by: read the whole result, then stream it.
     const plan = planSelect(s);
     return Stream.fromIterableEffect(
@@ -73,7 +73,7 @@ export const streamSelect = (
       ),
     );
   }
-  return streamPages(s, keys, pageSize);
+  return streamPages(s, keys.value, pageSize);
 };
 
 export interface KeysetKey {
@@ -83,31 +83,40 @@ export interface KeysetKey {
 
 /**
  * The ordering keyset pagination seeks by: the query's ORDER BY, then the
- * primary key columns it leaves out. `undefined` when that is not a total
+export interface KeysetKey {
+  readonly node: Node;
+  readonly direction: "ASC" | "DESC";
+}
+
+/**
+ * The ordering keyset pagination seeks by: the query's ORDER BY, then the
+ * primary key columns it leaves out. `none` when that is not a total
  * order the seek predicate can follow (joins, grouping, nullable keys...).
  */
-export const keysetKeys = (s: SelectState): ReadonlyArray<KeysetKey> | undefined => {
-  if (s.joins.length || s.groupBy.length || s.having.length || s.distinct) return undefined;
+export const keysetKeys = (s: SelectState): Option.Option<ReadonlyArray<KeysetKey>> => {
+  if (s.joins.length || s.groupBy.length || s.having.length || s.distinct) return Option.none();
   const m = Table.meta(s.from);
-  if (m.source) return undefined;
+  if (m.source) return Option.none();
   const pk = Table.primaryKeyColumns(s.from);
-  if (Arr.isReadonlyArrayEmpty(pk)) return undefined;
+  if (Arr.isReadonlyArrayEmpty(pk)) return Option.none();
   const columns = R.values(m.columns);
   const columnOf = (node: Node) =>
     P.isTagged(node, "Column") && node.table === m.name
-      ? columns.find((c) => c.name === node.name)
-      : undefined;
+      ? Arr.findFirst(columns, (c) => c.name === node.name)
+      : Option.none();
   const keys: Array<KeysetKey> = [];
   const seen = new Set<string>();
   for (const o of s.orderBy) {
-    const c = columnOf(o.node);
-    if (!c || !(c.config.notNull || c.config.primaryKey || pk.includes(c))) return undefined;
+    const found = columnOf(o.node);
+    if (Option.isNone(found)) return Option.none();
+    const c = found.value;
+    if (!(c.config.notNull || c.config.primaryKey || pk.includes(c))) return Option.none();
     if (seen.has(c.name)) continue;
     seen.add(c.name);
     keys.push({ node: c.node, direction: o.direction });
   }
   for (const c of pk) if (!seen.has(c.name)) keys.push({ node: c.node, direction: "ASC" });
-  return keys;
+  return Option.some(keys);
 };
 
 /** Already encoded values, read back from the driver: bound as they are. */

@@ -30,6 +30,7 @@ import type { AnyExpr, Expr } from "./Expr.ts";
 import * as Arr from "effect/Array";
 import * as P from "effect/Predicate";
 import * as Match from "effect/Match";
+import * as Option from "effect/Option";
 
 export type { ReferentialAction } from "./Column.ts";
 
@@ -73,10 +74,15 @@ interface Options {
 interface Base<L extends string> extends Options {
   /** Phantom: the table whose columns the constraint uses. */
   readonly [TypeId]: { readonly _Table: (_: never) => L };
-  readonly name: string | undefined;
 }
 
-export interface PrimaryKey<L extends string = string> extends Base<L> {
+/** A constraint whose name may be left to the dialect's default. */
+interface Named {
+  /** The name it was declared with; none gets the dialect's default name. */
+  readonly name: Option.Option<string>;
+}
+
+export interface PrimaryKey<L extends string = string> extends Base<L>, Named {
   readonly _tag: "PrimaryKey";
   readonly columns: ReadonlyArray<KeyColumn>;
   /** `DEFERRABLE [INITIALLY DEFERRED]` (Postgres): checked later than each row. */
@@ -85,7 +91,7 @@ export interface PrimaryKey<L extends string = string> extends Base<L> {
   readonly onConflict: (resolution: ConflictResolution) => PrimaryKey<L | SqliteOnly>;
 }
 
-export interface Unique<L extends string = string> extends Base<L> {
+export interface Unique<L extends string = string> extends Base<L>, Named {
   readonly _tag: "Unique";
   readonly columns: ReadonlyArray<KeyColumn>;
   /** Whether rows whose key columns are `NULL` collide. SQL's default is `"distinct"`: they don't. */
@@ -109,12 +115,12 @@ export interface Check<L extends string = string> extends Base<L> {
   readonly notValid: () => Check<L | PostgresOnly>;
 }
 
-export interface ForeignKey<L extends string = string> extends Base<L> {
+export interface ForeignKey<L extends string = string> extends Base<L>, Named {
   readonly _tag: "ForeignKey";
   readonly columns: ReadonlyArray<KeyColumn>;
   readonly foreignColumns: ReadonlyArray<KeyColumn>;
-  readonly onDelete: ReferentialAction | undefined;
-  readonly onUpdate: ReferentialAction | undefined;
+  readonly onDelete: Option.Option<ReferentialAction>;
+  readonly onUpdate: Option.Option<ReferentialAction>;
   /** `DEFERRABLE [INITIALLY DEFERRED]`: checked later than each row (both dialects). */
   readonly deferrable: (options?: DeferrableOptions) => ForeignKey<L>;
   /**
@@ -127,12 +133,13 @@ export interface ForeignKey<L extends string = string> extends Base<L> {
 /** One element of an exclusion constraint: an expression and the operator rows must not all match by. */
 export type ExcludeElement<L extends string> = readonly [Expr<unknown, L>, string];
 
-export interface Exclude<L extends string = string> extends Base<L> {
+export interface Exclude<L extends string = string> extends Base<L>, Named {
   readonly _tag: "Exclude";
   /** The index method: `gist` (the usual one), `spgist`, `btree`, `hash`. */
   readonly using: string;
   readonly elements: ReadonlyArray<readonly [AnyExpr, string]>;
-  readonly where: AnyExpr | undefined;
+  /** `WHERE`: the rows it applies to; none for every row. */
+  readonly where: Option.Option<AnyExpr>;
   /** `DEFERRABLE [INITIALLY DEFERRED]`. */
   readonly deferrable: (options?: DeferrableOptions) => Exclude<L>;
 }
@@ -156,7 +163,7 @@ const deferral = (options?: DeferrableOptions) =>
   options?.initiallyDeferred ? ("deferred" as const) : ("immediate" as const);
 
 const makePrimaryKey = <L extends string>(
-  name: string | undefined,
+  name: Option.Option<string>,
   columns: ReadonlyArray<KeyColumn>,
   options: Options,
 ): PrimaryKey<L> => ({
@@ -172,10 +179,11 @@ const makePrimaryKey = <L extends string>(
 export const primaryKey = <const C extends Columns>(options: {
   readonly columns: C;
   readonly name?: string;
-}): PrimaryKey<TableOf<C>> => makePrimaryKey(options.name, options.columns, {});
+}): PrimaryKey<TableOf<C>> =>
+  makePrimaryKey(Option.fromUndefinedOr(options.name), options.columns, {});
 
 const makeUnique = <L extends string>(
-  name: string | undefined,
+  name: Option.Option<string>,
   columns: ReadonlyArray<KeyColumn>,
   nulls: Unique["nulls"],
   options: Options = {},
@@ -203,7 +211,7 @@ export interface UniqueBuilder {
  *     Constraint.unique().on(t.ownerId, t.slug).nullsNotDistinct()
  */
 export const unique = (name?: string): UniqueBuilder => ({
-  on: (...columns) => makeUnique(name, columns, "distinct"),
+  on: (...columns) => makeUnique(Option.fromUndefinedOr(name), columns, "distinct"),
 });
 
 /**
@@ -245,11 +253,11 @@ export const foreignKey = <const C extends Columns>(options: {
   readonly onUpdate?: ReferentialAction;
 }): ForeignKey<TableOf<C>> =>
   makeForeignKey({
-    name: options.name,
+    name: Option.fromUndefinedOr(options.name),
     columns: options.columns,
     foreignColumns: options.foreignColumns,
-    onDelete: options.onDelete,
-    onUpdate: options.onUpdate,
+    onDelete: Option.fromUndefinedOr(options.onDelete),
+    onUpdate: Option.fromUndefinedOr(options.onUpdate),
   });
 
 const makeForeignKey = <L extends string>(
@@ -283,9 +291,11 @@ const makeExclude = <L extends string>(
  */
 export const exclude = (name?: string, using = "gist"): ExcludeBuilder => ({
   on: (...elements) => {
-    const base = makeExclude<any>({ name, using, elements, where: undefined });
+    const named = Option.fromUndefinedOr(name);
+    const base = makeExclude<any>({ name: named, using, elements, where: Option.none() });
     return Object.assign(base, {
-      where: (condition: AnyExpr) => makeExclude<any>({ name, using, elements, where: condition }),
+      where: (condition: AnyExpr) =>
+        makeExclude<any>({ name: named, using, elements, where: Option.some(condition) }),
     }) as any;
   },
 });
@@ -411,14 +421,14 @@ const snapshotFields = (
       const columns = k.elements.map(([e]) =>
         P.isTagged(e.node, "Column") ? e.node.name : undefined,
       );
-      if (k.name === undefined && columns.some((c) => c === undefined)) {
+      if (Option.isNone(k.name) && columns.some((c) => c === undefined)) {
         throw new DeclarationError({
           message: `An exclusion k on ${sqlName} over expressions needs a name`,
         });
       }
       return {
         type: "exclude",
-        name: k.name ?? `${sqlName}_${columns.join("_")}_excl`,
+        name: Option.getOrElse(k.name, () => `${sqlName}_${columns.join("_")}_excl`),
         using: k.using,
         elements: k.elements.map(([e, operator]) => ({
           expression: P.isTagged(e.node, "Column")
@@ -426,14 +436,16 @@ const snapshotFields = (
             : `(${sqlExpr(dialect, e)})`,
           operator,
         })),
-        ...definedKeys({ where: k.where !== undefined ? sqlExpr(dialect, k.where) : undefined }),
+        ...definedKeys({
+          where: Option.getOrUndefined(Option.map(k.where, (w) => sqlExpr(dialect, w))),
+        }),
       };
     },
     PrimaryKey: (k): ConstraintSnapshot => {
       const columns = columnNames(table, "Primary key", k.columns);
       return {
         type: "primaryKey",
-        name: k.name ?? defaultName(sqlName, "primaryKey", columns),
+        name: Option.getOrElse(k.name, () => defaultName(sqlName, "primaryKey", columns)),
         columns,
       };
     },
@@ -441,7 +453,7 @@ const snapshotFields = (
       const columns = columnNames(table, "Unique k", k.columns);
       return {
         type: "unique",
-        name: k.name ?? defaultName(sqlName, "unique", columns),
+        name: Option.getOrElse(k.name, () => defaultName(sqlName, "unique", columns)),
         columns,
         ...definedKeys({
           nullsNotDistinct: k.nulls === "not distinct" ? (true as const) : undefined,
@@ -468,7 +480,7 @@ const snapshotFields = (
       const namespace = Arr.getUnsafe(foreign, 0).namespace;
       return {
         type: "foreignKey",
-        name: k.name ?? defaultName(sqlName, "foreignKey", columns),
+        name: Option.getOrElse(k.name, () => defaultName(sqlName, "foreignKey", columns)),
         columns,
         references: {
           table: target,
@@ -476,8 +488,8 @@ const snapshotFields = (
           columns: columnNames(target, label, foreign),
         },
         ...definedKeys({
-          onDelete: k.onDelete ? k.onDelete : undefined,
-          onUpdate: k.onUpdate ? k.onUpdate : undefined,
+          onDelete: Option.getOrUndefined(k.onDelete),
+          onUpdate: Option.getOrUndefined(k.onUpdate),
         }),
       };
     },

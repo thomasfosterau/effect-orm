@@ -8,6 +8,7 @@
  * into the state after the newest migration, as drizzle-kit's own
  * `reconstruct` does, and {@link compare} checks a declaration against it.
  */
+import type { SqlNullable } from "@thomasfosterau/effect-orm/internal/wire";
 import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
 import type { UnknownFields } from "@thomasfosterau/effect-orm/internal/row";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
@@ -19,6 +20,7 @@ import type { EnumDefinition } from "./Type.ts";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
+import * as Str from "effect/String";
 import * as Match from "effect/Match";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
@@ -176,13 +178,13 @@ export const reconstruct = (files: ReadonlyArray<SnapshotFile>): State => {
   const custom: Array<CustomMigration> = [];
   const kept: Array<SnapshotFile> = [];
   for (const file of sorted) {
-    const previous = kept.at(-1);
+    const previous = Arr.last(kept);
     const sql = customSql(file, previous);
     if (Option.isSome(sql)) {
       custom.push({ folder: file.folder, touches: touchedBy(sql.value) });
       // A verbatim copy, id included, would read as a second head: it adds
       // nothing to replay.
-      if (previous && sameJson(file.snapshot, previous.snapshot)) continue;
+      if (Option.exists(previous, (p) => sameJson(file.snapshot, p.snapshot))) continue;
     }
     kept.push(file);
   }
@@ -270,7 +272,7 @@ const stripComments = (sql: string) =>
  */
 const customSql = (
   file: SnapshotFile,
-  previous: SnapshotFile | undefined,
+  previous: Option.Option<SnapshotFile>,
 ): Option.Option<string> => {
   const sql = file.sql;
   if (sql === undefined || stripComments(sql).trim() === "") return Option.none();
@@ -278,7 +280,7 @@ const customSql = (
   const custom =
     isRecord(s) && Array.isArray(s.deltas)
       ? Arr.isReadonlyArrayEmpty(s.deltas)
-      : previous !== undefined && sameJson(contentOf(s), contentOf(previous.snapshot));
+      : Option.exists(previous, (p) => sameJson(contentOf(s), contentOf(p.snapshot)));
   return custom ? Option.some(sql) : Option.none();
 };
 
@@ -290,11 +292,11 @@ const unquote = (id: string) =>
   id.startsWith('"') ? id.slice(1, -1).replace(/""/g, '"') : id.toLowerCase();
 
 /** `[schema, name]` of a possibly qualified name. */
-const splitName = (name: string): [string | undefined, string] => {
+const splitName = (name: string): readonly [schema: string, name: string] => {
   const parts = (name.match(new RegExp(identifier, "g")) ?? []).map(unquote);
   return parts.length > 1
-    ? [parts[0], Arr.getUnsafe(parts, 1)]
-    : [undefined, Arr.getUnsafe(parts, 0)];
+    ? [Arr.getUnsafe(parts, 0), Arr.getUnsafe(parts, 1)]
+    : ["", Arr.getUnsafe(parts, 0)];
 };
 const nameOf = (name: string) => qualified(...splitName(name));
 
@@ -328,47 +330,54 @@ export const touchedBy = (sql: string): Touches => {
   const statements = stripComments(sql)
     .split(";")
     .map((s) => s.replace(/\s+/g, " ").trim());
+  const rules: ReadonlyArray<readonly [string, (m: RegExpExecArray) => void]> = [
+    [
+      String.raw`CREATE (?:UNIQUE )?INDEX (?:CONCURRENTLY )?(?:IF NOT EXISTS )?(${identifier}) ON (?:ONLY )?(${qualifiedName})`,
+      (m) =>
+        t.indexes.add(qualified(splitName(Arr.getUnsafe(m, 2))[0], unquote(Arr.getUnsafe(m, 1)))),
+    ],
+    [
+      String.raw`CREATE (?:(?:UNLOGGED|TEMP|TEMPORARY) )?TABLE (?:IF NOT EXISTS )?(${qualifiedName})`,
+      (m) => t.tables.add(nameOf(Arr.getUnsafe(m, 1))),
+    ],
+    [
+      String.raw`CREATE (?:OR REPLACE )?(?:MATERIALIZED )?VIEW (?:IF NOT EXISTS )?(${qualifiedName})`,
+      (m) => t.views.add(nameOf(Arr.getUnsafe(m, 1))),
+    ],
+    [
+      String.raw`(?:CREATE|ALTER) TYPE (${qualifiedName})`,
+      (m) => t.enums.add(nameOf(Arr.getUnsafe(m, 1))),
+    ],
+    [
+      String.raw`CREATE SCHEMA (?:IF NOT EXISTS )?(${identifier})`,
+      (m) => t.schemas.add(unquote(Arr.getUnsafe(m, 1))),
+    ],
+    [
+      String.raw`ALTER TABLE (?:IF EXISTS )?(?:ONLY )?(${qualifiedName}) (.*)$`,
+      (m) => {
+        const table = nameOf(Arr.getUnsafe(m, 1));
+        const actions = Arr.getUnsafe(m, 2);
+        if (/\bADD (?:CONSTRAINT|PRIMARY|UNIQUE|CHECK|FOREIGN|EXCLUDE)\b/i.test(actions)) {
+          t.constraintTables.add(table);
+        }
+        const columns = new RegExp(
+          String.raw`\b(?:ADD (?:COLUMN )?(?:IF NOT EXISTS )?|ALTER (?:COLUMN )?)(${identifier})`,
+          "gi",
+        );
+        for (const c of actions.matchAll(columns)) {
+          const column = unquote(Arr.getUnsafe(c, 1));
+          if (!HashSet.has(notColumns, column)) t.columns.add(`${table}.${column}`);
+        }
+      },
+    ],
+  ];
   for (const s of statements) {
-    let m: RegExpExecArray | null;
-    if (
-      (m = re(
-        String.raw`CREATE (?:UNIQUE )?INDEX (?:CONCURRENTLY )?(?:IF NOT EXISTS )?(${identifier}) ON (?:ONLY )?(${qualifiedName})`,
-      ).exec(s))
-    ) {
-      t.indexes.add(qualified(splitName(Arr.getUnsafe(m, 2))[0], unquote(Arr.getUnsafe(m, 1))));
-    } else if (
-      (m = re(
-        String.raw`CREATE (?:(?:UNLOGGED|TEMP|TEMPORARY) )?TABLE (?:IF NOT EXISTS )?(${qualifiedName})`,
-      ).exec(s))
-    ) {
-      t.tables.add(nameOf(Arr.getUnsafe(m, 1)));
-    } else if (
-      (m = re(
-        String.raw`CREATE (?:OR REPLACE )?(?:MATERIALIZED )?VIEW (?:IF NOT EXISTS )?(${qualifiedName})`,
-      ).exec(s))
-    ) {
-      t.views.add(nameOf(Arr.getUnsafe(m, 1)));
-    } else if ((m = re(String.raw`(?:CREATE|ALTER) TYPE (${qualifiedName})`).exec(s))) {
-      t.enums.add(nameOf(Arr.getUnsafe(m, 1)));
-    } else if ((m = re(String.raw`CREATE SCHEMA (?:IF NOT EXISTS )?(${identifier})`).exec(s))) {
-      t.schemas.add(unquote(Arr.getUnsafe(m, 1)));
-    } else if (
-      (m = re(String.raw`ALTER TABLE (?:IF EXISTS )?(?:ONLY )?(${qualifiedName}) (.*)$`).exec(s))
-    ) {
-      const table = nameOf(Arr.getUnsafe(m, 1));
-      const actions = Arr.getUnsafe(m, 2);
-      if (/\bADD (?:CONSTRAINT|PRIMARY|UNIQUE|CHECK|FOREIGN|EXCLUDE)\b/i.test(actions)) {
-        t.constraintTables.add(table);
-      }
-      const columns = new RegExp(
-        String.raw`\b(?:ADD (?:COLUMN )?(?:IF NOT EXISTS )?|ALTER (?:COLUMN )?)(${identifier})`,
-        "gi",
-      );
-      for (const c of actions.matchAll(columns)) {
-        const column = unquote(Arr.getUnsafe(c, 1));
-        if (!HashSet.has(notColumns, column)) t.columns.add(`${table}.${column}`);
-      }
-    }
+    Option.map(
+      Arr.findFirst(rules, ([pattern, apply]) =>
+        Option.map(Option.fromNullishOr(re(pattern).exec(s)), (m) => () => apply(m)),
+      ),
+      (run) => run(),
+    );
   }
   return t;
 };
@@ -496,25 +505,28 @@ const setConstraint = (f: Facts, table: string, key: string, value: string) => {
   f.constraintTables.set(key, table);
 };
 
-const fkAction = (on: string, a: string | undefined) =>
-  a === undefined || a.toLowerCase() === "no action" ? "" : ` on ${on} ${a.toLowerCase()}`;
+const fkAction = (on: string, a: Option.Option<string>) =>
+  Option.match(
+    Option.filter(a, (x) => x.toLowerCase() !== "no action"),
+    { onNone: () => "", onSome: (x) => ` on ${on} ${x.toLowerCase()}` },
+  );
 
 /** A foreign key's target and actions, with `NO ACTION` (the default) left out. */
 const foreignKeyFact = (
   table: string,
   columns: ReadonlyArray<string>,
-  onDelete: string | undefined,
-  onUpdate: string | undefined,
+  onDelete: Option.Option<string>,
+  onUpdate: Option.Option<string>,
 ) => `${table}${cols(columns)}${fkAction("delete", onDelete)}${fkAction("update", onUpdate)}`;
 
 const columnFact = (
   type: string,
   notNull: boolean,
-  def: string | undefined,
+  def: Option.Option<string>,
   identityKind: false | "byDefault" | "always",
   generated?: string,
 ) =>
-  `${normalizeType(type)}${notNull ? " not null" : ""}${def === undefined ? "" : ` default ${normalizeDefault(def)}`}${identityKind === "always" ? " identity always" : identityKind ? " identity" : ""}${generated ? ` generated ${generated}` : ""}`;
+  `${normalizeType(type)}${notNull ? " not null" : ""}${Option.match(def, { onNone: () => "", onSome: (d) => ` default ${normalizeDefault(d)}` })}${identityKind === "always" ? " identity always" : identityKind ? " identity" : ""}${generated ? ` generated ${generated}` : ""}`;
 
 const cols = (names: ReadonlyArray<unknown>) => `(${names.join(", ")})`;
 
@@ -522,52 +534,56 @@ const cols = (names: ReadonlyArray<unknown>) => `(${names.join(", ")})`;
  * An index key, spelled one way: its expression, operator class, `desc`, and
  * its NULLS placement only where it isn't the default for its direction.
  */
-const indexKey = (expr: string, opclass: string | undefined, desc: boolean, nullsFirst: boolean) =>
-  `${loose(expr)}${opclass ? ` ${opclass.toLowerCase()}` : ""}${desc ? " desc" : ""}${nullsFirst === desc ? "" : nullsFirst ? " nulls first" : " nulls last"}`;
+const indexKey = (
+  expr: string,
+  opclass: Option.Option<string>,
+  desc: boolean,
+  nullsFirst: boolean,
+) =>
+  `${loose(expr)}${Option.match(Option.filter(opclass, Str.isNonEmpty), { onNone: () => "", onSome: (o) => ` ${o.toLowerCase()}` })}${desc ? " desc" : ""}${nullsFirst === desc ? "" : nullsFirst ? " nulls first" : " nulls last"}`;
 
 /** Parse a declared key: `"col"`, `(expr)`, then an operator class, ASC/DESC and NULLS. */
 const declaredIndexKey = (sql: string): string => {
   let rest = sql.trim();
-  let nulls: boolean | undefined;
-  const n = /\s+NULLS\s+(FIRST|LAST)$/i.exec(rest);
-  if (n) {
-    nulls = Arr.getUnsafe(n, 1).toUpperCase() === "FIRST";
-    rest = rest.slice(0, n.index);
-  }
+  const n = Option.fromNullishOr(/\s+NULLS\s+(FIRST|LAST)$/i.exec(rest));
+  const nulls = Option.map(n, (m) => Arr.getUnsafe(m, 1).toUpperCase() === "FIRST");
+  if (Option.isSome(n)) rest = rest.slice(0, n.value.index);
   let desc = false;
   const o = /\s+(ASC|DESC)$/i.exec(rest);
   if (o) {
     desc = Arr.getUnsafe(o, 1).toUpperCase() === "DESC";
     rest = rest.slice(0, o.index);
   }
-  let opclass: string | undefined;
-  const c = /^(\(.*\)|"[^"]*"|[a-z_][a-z0-9_]*)\s+([a-z_][a-z0-9_.]*)$/is.exec(rest);
-  if (c) {
-    rest = Arr.getUnsafe(c, 1);
-    opclass = c[2];
-  }
-  return indexKey(rest, opclass, desc, nulls ?? desc);
+  const c = Option.fromNullishOr(
+    /^(\(.*\)|"[^"]*"|[a-z_][a-z0-9_]*)\s+([a-z_][a-z0-9_.]*)$/is.exec(rest),
+  );
+  const opclass = Option.map(c, (m) => Arr.getUnsafe(m, 2));
+  if (Option.isSome(c)) rest = Arr.getUnsafe(c.value, 1);
+  return indexKey(
+    rest,
+    opclass,
+    desc,
+    Option.getOrElse(nulls, () => desc),
+  );
 };
 
-const withFact = (w: Readonly<Record<string, string | number | boolean>> | undefined) =>
-  w === undefined
-    ? ""
-    : Arr.sort(
-        R.toEntries(w).map(([k, v]) => `${k}=${String(v)}`),
-        Order.String,
-      )
-        .join(",")
-        .toLowerCase();
+const withFact = (w: Readonly<Record<string, string | number | boolean>> = {}) =>
+  Arr.sort(
+    R.toEntries(w).map(([k, v]) => `${k}=${String(v)}`),
+    Order.String,
+  )
+    .join(",")
+    .toLowerCase();
 
 const indexFact = (
   unique: boolean,
   table: string,
   method: string,
   keys: ReadonlyArray<string>,
-  where: string | undefined,
+  where: Option.Option<string>,
   storage: string,
 ) =>
-  `${unique ? "unique " : ""}on ${table}${method === "btree" ? "" : ` using ${method}`} ${keys.join(",")}${where ? ` where ${loose(where)}` : ""}${storage ? ` with ${storage}` : ""}`;
+  `${unique ? "unique " : ""}on ${table}${method === "btree" ? "" : ` using ${method}`} ${keys.join(",")}${Option.match(Option.filter(where, Str.isNonEmpty), { onNone: () => "", onSome: (w) => ` where ${loose(w)}` })}${storage ? ` with ${storage}` : ""}`;
 
 /** Records one declared object's facts, in the facts a `snapshot.json` state yields. */
 type Declare = (
@@ -582,7 +598,11 @@ const declaredColumnFact = (c: Snapshot.TableSnapshot["definition"]["columns"][n
   columnFact(
     c.type,
     c.notNull || c.primaryKey,
-    c.generated ? undefined : c.default ? pg.literal(c.default.value) : c.defaultSql,
+    c.generated
+      ? Option.none()
+      : c.default
+        ? Option.some(pg.literal(c.default.value))
+        : Option.fromUndefinedOr(c.defaultSql),
     c.identity ? (c.identity.always ? "always" : "byDefault") : c.autoIncrement && "byDefault",
     c.generated?.mode,
   );
@@ -608,8 +628,8 @@ const declareColumns = (
         foreignKeyFact(
           qualified(c.references.namespace, c.references.table),
           [c.references.column],
-          c.references.onDelete,
-          c.references.onUpdate,
+          Option.fromUndefinedOr(c.references.onDelete),
+          Option.fromUndefinedOr(c.references.onUpdate),
         ),
       );
     }
@@ -643,8 +663,8 @@ const declareConstraints = (
             foreignKeyFact(
               qualified(c.references.namespace, c.references.table),
               c.references.columns,
-              c.onDelete,
-              c.onUpdate,
+              Option.fromUndefinedOr(c.onDelete),
+              Option.fromUndefinedOr(c.onUpdate),
             ),
           ),
         check: (c) => {
@@ -686,7 +706,7 @@ const declareIndex: Declare = (f, o) => {
       qualified(d.namespace, d.table),
       d.using ?? "btree",
       d.on.map(declaredIndexKey),
-      d.where,
+      Option.fromUndefinedOr(d.where),
       withFact(d.with),
     ),
   );
@@ -752,7 +772,7 @@ const stateFacts = (state: State, unchecked: Array<string>): Facts => {
         : "byDefault";
     const generated = isRecord(c.generated) ? (c.generated as { type?: string }) : undefined;
     if (generated) f.generated.add(`${table}.${String(c.name)}`);
-    const def = P.isString(c.default) && !generated ? c.default : undefined;
+    const def = Option.liftPredicate(c.default, (d): d is string => P.isString(d) && !generated);
     f.tables
       .get(table)
       ?.set(
@@ -782,8 +802,8 @@ const stateFacts = (state: State, unchecked: Array<string>): Facts => {
       foreignKeyFact(
         qualified(fk.schemaTo, fk.tableTo),
         fk.columnsTo as Array<string>,
-        P.isString(fk.onDelete) ? fk.onDelete : undefined,
-        P.isString(fk.onUpdate) ? fk.onUpdate : undefined,
+        Option.liftPredicate(fk.onDelete, P.isString),
+        Option.liftPredicate(fk.onUpdate, P.isString),
       ),
     );
   }
@@ -798,14 +818,16 @@ const stateFacts = (state: State, unchecked: Array<string>): Facts => {
       isExpression: boolean;
       asc: boolean;
       nullsFirst: boolean;
-      opclass: { name?: string; default?: boolean } | null;
+      opclass: SqlNullable<{ name?: string; default?: boolean }>;
     }>;
     const keys = columns.map((c) => {
       // drizzle-kit keeps an operator class written into sql`...` in the expression.
       const inline = c.isExpression ? /^(.*\S)\s+([a-z_][a-z0-9_]*_ops)$/is.exec(c.value) : null;
       return indexKey(
         inline ? Arr.getUnsafe(inline, 1) : c.isExpression ? `(${c.value})` : c.value,
-        c.opclass && !c.opclass.default ? c.opclass.name : inline?.[2],
+        c.opclass && !c.opclass.default
+          ? Option.fromUndefinedOr(c.opclass.name)
+          : Option.map(Option.fromNullishOr(inline), (m) => Arr.getUnsafe(m, 2)),
         !c.asc,
         c.nullsFirst,
       );
@@ -822,7 +844,7 @@ const stateFacts = (state: State, unchecked: Array<string>): Facts => {
         tableOf(i),
         P.isString(i.method) ? i.method : "btree",
         keys,
-        P.isString(i.where) ? i.where : undefined,
+        Option.liftPredicate(i.where, P.isString),
         Arr.sort(storage.split(",").filter(Boolean), Order.String).join(","),
       ),
     );

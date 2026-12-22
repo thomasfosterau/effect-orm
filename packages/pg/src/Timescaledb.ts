@@ -29,6 +29,7 @@
  * TimescaleDB is loaded at server start: on PlanetScale, enable it on the
  * cluster first.
  */
+import type { SqlNullable } from "@thomasfosterau/effect-orm/internal/wire";
 import * as Equal from "effect/Equal";
 import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
@@ -314,7 +315,7 @@ export const dropChunks = (
 export const size = (table: Table.AnyTable): Effect.Effect<number, SqlError, SqlClient.SqlClient> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     sql
-      .unsafe<{ size: number | string | bigint | null }>(
+      .unsafe<{ size: SqlNullable<number | string | bigint> }>(
         `SELECT hypertable_size(${lit(relationOf(table))}) AS size`,
       )
       .pipe(Effect.map((rows) => Number(rows[0]?.size ?? 0))),
@@ -326,7 +327,7 @@ export const approximateRowCount = (
 ): Effect.Effect<number, SqlError, SqlClient.SqlClient> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     sql
-      .unsafe<{ n: number | string | bigint | null }>(
+      .unsafe<{ n: SqlNullable<number | string | bigint> }>(
         `SELECT approximate_row_count(${lit(relationOf(table))}) AS n`,
       )
       .pipe(Effect.map((rows) => Number(rows[0]?.n ?? 0))),
