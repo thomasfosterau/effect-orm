@@ -229,8 +229,8 @@ catalogs:
       specifier: ~0.3.3
       version: 0.3.3
     '@enfect/oxlint':
-      specifier: ^0.11.0
-      version: 0.11.0
+      specifier: ^0.14.0
+      version: 0.14.0
     '@thomasfosterau/alchemy-github':
       specifier: ^0.1.1
       version: 0.1.1
@@ -289,7 +289,7 @@ importers:
         version: 4.2.1(@vitest/browser-preview@5.1.2)(@vitest/browser@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(typescript@7.0.2)(yaml@2.9.1))(effect@4.2.1)(vitest@5.1.2)
       '@enfect/oxlint':
         specifier: 'catalog:'
-        version: 0.11.0
+        version: 0.14.0
       '@thomasfosterau/alchemy-github':
         specifier: 'catalog:'
         version: 0.1.1(@alchemy.run/github@2.0.0-beta.88(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.4.0))(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(typescript@7.0.2)(yaml@2.9.1))(effect@4.2.1)(ws@8.23.1))(effect@4.2.1))(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.4.0))(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@26.6.12)(typescript@7.0.2)(yaml@2.9.1))(effect@4.2.1)(ws@8.23.1))(effect@4.2.1)
@@ -906,8 +906,8 @@ packages:
   '@emnapi/runtime@1.11.3':
     resolution: {integrity: sha512-Xz4Tpyki7XyrpbUK1jR1AhdAdaXyhhY4lZ3neLodmhpuWfy2PAQN5B46sAiU4liOXGLkHypn/qU+jvfWSCYYLA==}
 
-  '@enfect/oxlint@0.11.0':
-    resolution: {integrity: sha512-mOtoF9Op3isRQTGGu/Sw5KpBoZX2jNqb2qRRwLt8fRT8rh2Uxoh/5zSxcteucwkO44K7+JPUX8clZcPoBdhXJw==}
+  '@enfect/oxlint@0.14.0':
+    resolution: {integrity: sha512-T6tWrzLQsSMalW/RDmu/IeijeEFPx+0ljDPOaFKtpWQsITUF9jMuAaT5SexYxo9gqDVwzUFHOrDlzAMsyipWgg==}
 
   '@fallow-cli/darwin-arm64@3.59.1':
     resolution: {integrity: sha512-LZQbKcyifqFCsJQztkI4YVZ5ULl7d/UcuEpBIZTWMbrhimHiN0H0yrX+sKN6gdeD7yN6v+ZC/GKb4UjjiIV/PA==}
@@ -2247,9 +2247,6 @@ packages:
     peerDependencies:
       effect: ^4.0.0
 
-  effect@4.1.7:
-    resolution: {integrity: sha512-8QUe2XO3auHF5r7+bfIDWxyXlLA0sso4Sia1QYP+vrYA7qb3sq1u2eJmhyXGmKc8yZ+TY2SNxPozeMdyKmWing==}
-
   effect@4.2.1:
     resolution: {integrity: sha512-8iAVVp7ERkoZ/UnvdLryTMv84qJZTdcBHDJgKuPWsfZNrIvcE+otuWtFeEXvobvCmJqoJ++V18Va7ZjNbF2+xw==}
 
@@ -3322,11 +3319,11 @@ snapshots:
       tslib: 2.9.1
     optional: true
 
-  '@enfect/oxlint@0.11.0':
+  '@enfect/oxlint@0.14.0':
     dependencies:
       '@oxlint/plugins': 1.98.0
-      effect: 4.1.7
-      effect-oxlint: 0.4.0(effect@4.1.7)
+      effect: 4.2.1
+      effect-oxlint: 0.4.0(effect@4.2.1)
 
   '@fallow-cli/darwin-arm64@3.59.1':
     optional: true
@@ -4270,12 +4267,10 @@ snapshots:
 
   dom-accessibility-api@0.5.16: {}
 
-  effect-oxlint@0.4.0(effect@4.1.7):
+  effect-oxlint@0.4.0(effect@4.2.1):
     dependencies:
       '@oxlint/plugins': 1.98.0
-      effect: 4.1.7
-
-  effect@4.1.7: {}
+      effect: 4.2.1
 
   effect@4.2.1: {}
 
