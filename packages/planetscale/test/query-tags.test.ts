@@ -1,4 +1,5 @@
 import { PgliteClient } from "@effect/sql-pglite";
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -16,6 +17,10 @@ const currentQuery = Effect.flatMap(SqlClient.SqlClient, (sql) =>
   sql<{ q: string }>`SELECT current_query() AS q`.pipe(Effect.map((rows) => rows[0]?.q ?? "")),
 );
 
+/** Why PlanetScale would reject the tag, or "" when it would accept it. */
+const reason = (key: string, value: string) =>
+  Option.getOrElse(QueryTags.invalid(key, value), () => "");
+
 describe("QueryTags", () => {
   it("renders SQLCommenter comments, sorted and URL-encoded", () => {
     expect(QueryTags.comment({})).toBe("");
@@ -25,10 +30,10 @@ describe("QueryTags", () => {
   });
 
   it("checks tags against PlanetScale's rules", () => {
-    expect(QueryTags.invalid("route", "api/export:v2")).toBeUndefined();
-    expect(QueryTags.invalid("route", "a b")).toMatch(/value/);
-    expect(QueryTags.invalid("ro ute", "x")).toMatch(/key/);
-    expect(QueryTags.invalid("k".repeat(66), "x")).toMatch(/65 bytes/);
+    expect(QueryTags.invalid("route", "api/export:v2")).toEqual(Option.none());
+    expect(reason("route", "a b")).toMatch(/value/);
+    expect(reason("ro ute", "x")).toMatch(/key/);
+    expect(reason("k".repeat(66), "x")).toMatch(/65 bytes/);
     expect(() => QueryTags.layer({ app: "has space" })).toThrow(QueryTags.InvalidTagError);
   });
 
