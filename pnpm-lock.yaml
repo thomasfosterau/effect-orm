@@ -358,6 +358,9 @@ importers:
         specifier: workspace:*
         version: link:../pg
     devDependencies:
+      '@effect/sql-pg':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1)
       '@effect/sql-pglite':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1)

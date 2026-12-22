@@ -16,6 +16,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./*": "./src/*.ts",
+    "./internal/*": null,
     "./package.json": "./package.json"
   },
   "publishConfig": {
@@ -28,6 +29,7 @@
         "types": "./lib/*.d.ts",
         "default": "./lib/*.js"
       },
+      "./internal/*": null,
       "./package.json": "./package.json"
     },
     "access": "public"
@@ -37,6 +39,7 @@
     "@thomasfosterau/effect-orm-pg": "workspace:*"
   },
   "devDependencies": {
+    "@effect/sql-pg": "catalog:",
     "@effect/sql-pglite": "catalog:",
     "@electric-sql/pglite": "catalog:",
     "@thomasfosterau/effect-domain": "catalog:",

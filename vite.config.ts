@@ -1677,7 +1677,7 @@ export default defineConfig({
       // The files that talk to a real server; needs POSTGRES_URL.
       "ci:postgres": {
         command:
-          "vp test run packages/integration/test/postgres.test.ts packages/planetscale/test/roles-postgres.test.ts",
+          "vp test run packages/integration/test/postgres.test.ts packages/domain/test/instance-repository.test.ts packages/planetscale/test/roles-postgres.test.ts",
         cache: false,
       },
     },
