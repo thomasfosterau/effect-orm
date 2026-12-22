@@ -1497,7 +1497,7 @@ db.insert(users)
 // Effect<void, EmailTaken | NoSuchAuthor | ConstraintViolation | SqlError | EncodeError>
 ```
 
-SQLite doesn't report constraint names, so they are looked up in the table's declaration: `users_email_key` names the same constraint on both dialects. SQLite gives no detail for foreign keys, so there `constraint` and `columns` are empty. Other failures stay `SqlError`s; retry the transient ones with `Effect.retry({ while: DatabaseError.isRetryable })`. `DatabaseError.fromSqlError(err, dialect)` classifies a raw `db.sql` error.
+SQLite doesn't report constraint names, so they are looked up in the table's declaration: `users_email_key` names the same constraint on both dialects. SQLite gives no detail for foreign keys, so there `constraint` and `columns` are empty. Other failures stay `SqlError`s; retry the transient ones with `Effect.retry({ while: DatabaseError.isRetryable })`. `DatabaseError.fromSqlError(err, dialect)` classifies a raw `db.sql` error, as an `Option`.
 
 ## What the types catch
 

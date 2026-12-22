@@ -1,0 +1,5 @@
+---
+"@thomasfosterau/effect-orm": minor
+---
+
+`DatabaseError.fromSqlError` returns an `Option` of the violation instead of the violation or `undefined`. Replace `fromSqlError(e, dialect) ?? e` with `Option.getOrElse(fromSqlError(e, dialect), () => e)`.
