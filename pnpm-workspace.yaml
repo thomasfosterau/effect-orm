@@ -56,7 +56,7 @@ catalog:
   alchemy: 2.0.0-beta.88
   # The kernel whose VersionTree model effect-orm-domain stores.
   "@thomasfosterau/effect-domain": ^0.2.0
-  workerd: ^1.20261214.1
+  workerd: ^1.20261217.1
 
 # Agent skills dependencies ship (pnpm 12.11+). Only `fallow` is linked, since
 # the repository is already set up.
