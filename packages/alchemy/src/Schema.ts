@@ -1,4 +1,5 @@
 import { Database, Dialect as Dialects, Snapshot } from "@thomasfosterau/effect-orm";
+import type { UnknownFields } from "@thomasfosterau/effect-orm/internal/row";
 import { isResolved } from "alchemy/Diff";
 import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
@@ -50,7 +51,7 @@ const describeSource = (source: DatabaseSource) =>
 
 const pickExport = (
   source: { readonly module: string; readonly export?: string },
-  module: Record<string, unknown>,
+  module: UnknownFields,
 ): Database.AnyDatabase => {
   const fail = (message: string): never => {
     throw new DatabaseSourceError({ source: describeSource(source), message });

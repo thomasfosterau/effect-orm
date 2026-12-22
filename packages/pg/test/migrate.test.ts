@@ -308,7 +308,7 @@ function peopleColumns() {
 }
 
 /** The app database with some objects swapped out. */
-function redeclare(overrides: Record<string, object>) {
+function redeclare(overrides: Database.Objects) {
   return Database.make("app", {
     people,
     notes,

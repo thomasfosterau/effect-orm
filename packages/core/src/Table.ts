@@ -12,6 +12,7 @@
  *     Table.selectSchema(users)  // the same row, as an Effect Schema
  */
 import { jsonText } from "./internal/json.ts";
+import type { MutableFields, UnknownFields } from "./internal/row.ts";
 import { DeclarationError } from "./DeclarationError.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -149,7 +150,7 @@ export interface TableMeta<TName extends string, Cols, TSqlName extends string =
    * Options of the table's dialect, kept in its snapshot as they are (plain
    * JSON) for the dialect's migrator: Postgres's `partitionBy`, say.
    */
-  readonly options?: Readonly<Record<string, unknown>>;
+  readonly options?: UnknownFields;
   /** The table's comment (see `comment`). */
   readonly comment?: string;
 }
@@ -553,7 +554,7 @@ const fromFields = (
   adjust?: (key: string, column: AnyColumnBuilder, overridden: boolean) => AnyColumnBuilder,
 ) => {
   const [overrides, constraints] = args as [
-    Record<string, unknown> | undefined,
+    MutableFields | undefined,
     ((table: any) => ReadonlyArray<AnyConstraint>) | undefined,
   ];
   const naming = schema.ast && annotation<TableAnnotation>(schema.ast, "sqlTable")?.naming;
@@ -684,7 +685,7 @@ export interface FromModelFn<D extends Target> {
 /** `fromModel` for a target, trying `rule` first: for dialect packages. */
 export const fromModelWith = <D extends Target>(target: D, rule?: SchemaRule): FromModelFn<D> =>
   ((name: string, model: AnyModel, ...args: Array<unknown>) => {
-    const variants = model[VariantSchema.TypeId] as Record<string, unknown>;
+    const variants = model[VariantSchema.TypeId] as MutableFields;
     return fromFields(name, model, args, rule, target, (key, column, overridden) => {
       const variant = variants[key];
       if (!VariantSchema.isField(variant)) return column;
@@ -971,7 +972,7 @@ export type ModelFields<T extends AnyTable> = {
  * password: Model.Sensitive(Schema.String) }`.
  */
 export const modelFields = <T extends AnyTable>(table: T): ModelFields<T> => {
-  const out: Record<string, unknown> = {};
+  const out: MutableFields = {};
   for (const [k, c] of R.toEntries(meta(table).columns)) {
     const json = jsonOf(c.schema);
     out[k] = writtenByDatabase(c)

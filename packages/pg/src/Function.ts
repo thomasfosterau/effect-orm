@@ -33,6 +33,7 @@
  * signature drops and recreates the function and everything that uses it.
  */
 import * as Option from "effect/Option";
+import type { MutableFields, UnknownFields } from "@thomasfosterau/effect-orm/internal/row";
 import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import * as Arr from "effect/Array";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
@@ -326,7 +327,7 @@ const callNode = (
   name: string,
   namespace: string | undefined,
   args: Args,
-  given: Readonly<Record<string, unknown>>,
+  given: UnknownFields,
 ): Expr.Node => {
   const parts: Array<string | Expr.Node> = [];
   if (namespace !== undefined) parts.push(Expr.identifier(namespace), ".");
@@ -356,7 +357,7 @@ const callable = <F extends object>(
   definition: SchemaObject.Definition,
   fields: F,
 ) => {
-  const fn = (given: Readonly<Record<string, unknown>> = {}) =>
+  const fn = (given: UnknownFields = {}) =>
     Expr.make(callNode(name, namespace, args, given), returns);
   Object.defineProperty(fn, "name", { value: name });
   return Object.assign(fn, fields, { namespace, args, [SchemaObject.TypeId]: definition });
@@ -512,7 +513,7 @@ export const table = <const A extends Args = {}, const R extends TableReturns = 
     },
   };
   const columnNames = R.keys(fields).map((k) => Expr.identifier(k));
-  const fn = (alias: string, given: Readonly<Record<string, unknown>> = {}) => {
+  const fn = (alias: string, given: UnknownFields = {}) => {
     const call = callNode(name, declaration.namespace, args, given);
     const names: Array<string | Expr.Node> = [];
     columnNames.forEach((n, i) => names.push(...(i ? [", ", n] : [n])));
@@ -596,12 +597,7 @@ export const call = <A extends Args>(
     Effect.asVoid(
       client.unsafe(
         `CALL ${new Dialect.Compiler(Dialect.postgres, true).node(
-          callNode(
-            proc.name,
-            proc.namespace,
-            proc.args,
-            (args[0] ?? {}) as Record<string, unknown>,
-          ),
+          callNode(proc.name, proc.namespace, proc.args, (args[0] ?? {}) as MutableFields),
         )}`,
       ).withoutTransform,
     ),

@@ -25,6 +25,7 @@
  * closed when the stream or scope ends.
  */
 import * as Effect from "effect/Effect";
+import type { MutableRow } from "@thomasfosterau/effect-orm/internal/row";
 import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
@@ -100,15 +101,13 @@ export const open = <Q extends Batchable<ReadonlyArray<unknown>>>(
       )}${fragment}`,
       () => Effect.ignore(sql.unsafe(`CLOSE ${quoted}`)),
     );
-    const decode = (rows: ReadonlyArray<Record<string, unknown>>, statement: string) =>
+    const decode = (rows: ReadonlyArray<MutableRow>, statement: string) =>
       step.decode(rows, statement) as Effect.Effect<ReadonlyArray<Row<Q>>, DecodeError>;
     return {
       name,
       fetch: (direction = "next") => {
         const statement = `FETCH ${directionSql(direction)} FROM ${quoted}`;
-        return Effect.flatMap(sql.unsafe<Record<string, unknown>>(statement), (rows) =>
-          decode(rows, statement),
-        );
+        return Effect.flatMap(sql.unsafe<MutableRow>(statement), (rows) => decode(rows, statement));
       },
       move: (direction) =>
         Effect.asVoid(sql.unsafe(`MOVE ${directionSql(direction)} IN ${quoted}`)),

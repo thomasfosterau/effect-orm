@@ -16,6 +16,7 @@
  * @internal
  */
 import * as Inspectable from "effect/Inspectable";
+import type { MutableRow } from "./internal/row.ts";
 import { DeclarationError } from "./DeclarationError.ts";
 import * as HashSet from "effect/HashSet";
 import * as Cause from "effect/Cause";
@@ -321,7 +322,7 @@ export type WriteError = QueryError | ConstraintViolation;
 // Execution
 // ---------------------------------------------------------------------------
 
-type RawRows = ReadonlyArray<Record<string, unknown>>;
+type RawRows = ReadonlyArray<MutableRow>;
 
 /**
  * Encode a compiled statement's parameters and build the `effect/sql`
@@ -459,7 +460,7 @@ export const executeRaw: (
         const rows = yield* withClient(
           conn,
           access,
-          (sql) => sql<Record<string, unknown>>`${fragment}`.withoutTransform,
+          (sql) => sql<MutableRow>`${fragment}`.withoutTransform,
         );
         return { rows, sql: compiled.sql };
       }).pipe(Effect.onExit((exit) => report(conn, target, compiled.sql, access, start, exit)));
@@ -579,7 +580,7 @@ export const executeBatch = (
     });
     // The builders alias their columns themselves, so no name transforms.
     const raw = conn.primary.withoutTransforms();
-    const run = raw.batch(fragments.map((fragment) => raw<Record<string, unknown>>`${fragment}`));
+    const run = raw.batch(fragments.map((fragment) => raw<MutableRow>`${fragment}`));
     const inTransaction = Option.isSome(
       yield* Effect.serviceOption(conn.primary.transactionService),
     );
@@ -634,7 +635,7 @@ export const streamRaw = (
   target: Target,
   compile: (dialect: Dialect) => Compiled,
   access: Access,
-): Stream.Stream<Record<string, unknown>, SqlError | EncodeError> =>
+): Stream.Stream<MutableRow, SqlError | EncodeError> =>
   Stream.unwrap(
     Effect.withFiber((fiber) => {
       const span: QuerySpan = definedKeys({ ...target, database: conn.database });
@@ -646,7 +647,7 @@ export const streamRaw = (
             const fragment = yield* toFragment(compiled);
             const sql = (yield* clientFor(conn, access)).withoutTransforms();
             // Reported once the stream ends: its duration spans every row read.
-            return sql<Record<string, unknown>>`${fragment}`.stream.pipe(
+            return sql<MutableRow>`${fragment}`.stream.pipe(
               Stream.onExit((exit) => report(conn, target, compiled.sql, access, start, exit)),
             );
           }),

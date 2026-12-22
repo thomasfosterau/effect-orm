@@ -5,6 +5,7 @@
  * row per locale.
  */
 import * as Locale from "@thomasfosterau/effect-domain/Locale";
+import type { Row } from "@thomasfosterau/effect-orm/internal/row";
 import type * as Type from "@thomasfosterau/effect-domain/Type";
 import * as Table from "@thomasfosterau/effect-orm/Table";
 import * as Arr from "effect/Array";
@@ -17,7 +18,7 @@ import * as SchemaAST from "effect/SchemaAST";
 import { type AnyTables, type Tree, VersionTreeError } from "../VersionTree.ts";
 
 /** Column values, keyed by field. */
-export type Row = Readonly<Record<string, unknown>>;
+export type { Row };
 
 /** A keyed level's rows, by key. */
 export type KeyedRows = Readonly<Record<string, Row>>;

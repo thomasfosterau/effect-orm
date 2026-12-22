@@ -24,6 +24,7 @@
  * resolver batches only its own lookups.
  */
 import * as Arr from "effect/Array";
+import type { MutableRow } from "./internal/row.ts";
 import { DeclarationError } from "./DeclarationError.ts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -177,10 +178,7 @@ const selectWhereIn = (
           () => where(inArray(column, [keys[0]] as ReadonlyArray<any>)).toSQL().params.length - 1,
         ),
         (predicate) =>
-          where(predicate).asEffect() as Effect.Effect<
-            ReadonlyArray<Record<string, unknown>>,
-            QueryError
-          >,
+          where(predicate).asEffect() as Effect.Effect<ReadonlyArray<MutableRow>, QueryError>,
         { concurrency: 1 },
       ),
       Arr.flatten,
@@ -213,7 +211,7 @@ export const findBy = <
   const resolver = limit(
     SqlResolver.findById({
       Id: passthrough<unknown>(),
-      Result: passthrough<Record<string, unknown>>(),
+      Result: passthrough<MutableRow>(),
       ResultId: (row) => keyOf(row[col.key]),
       execute: query,
     }),
@@ -280,7 +278,7 @@ export const grouped = <
     SqlResolver.grouped({
       Request: passthrough<unknown>(),
       RequestGroupKey: (key) => key,
-      Result: passthrough<Record<string, unknown>>(),
+      Result: passthrough<MutableRow>(),
       ResultGroupKey: (row) => keyOf(row[col.key]),
       execute: query,
     }),

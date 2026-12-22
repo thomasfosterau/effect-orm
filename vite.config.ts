@@ -102,7 +102,6 @@ export default defineConfig({
       "effect/avoid-native-object-helpers": "warn",
       "effect/imperative-loops": "warn",
       "effect/no-unknown-parameters": "warn",
-      "effect/no-unsafe-dictionary-type": "warn",
       "effect/prefer-option-over-null": "warn",
       "effect/require-safety-comment-for-type-assertion": "warn",
       // `@effect/vitest`'s test functions are test blocks too.
@@ -130,6 +129,18 @@ export default defineConfig({
       typeCheck: true,
     },
     overrides: [
+      // The one place untyped dictionaries are named: a driver's row and an
+      // object from outside are keyed by strings whose values no schema has
+      // read yet, and `AnyFields` constrains type parameters that take any
+      // selection (`unknown` values would make them reject typed ones).
+      // Every other file uses these names.
+      {
+        files: ["packages/core/src/internal/row.ts"],
+        rules: {
+          "effect/no-unsafe-dictionary-type": "off",
+          "typescript/no-explicit-any": "off",
+        },
+      },
       // A `ts-expect-error` directive is the assertion a type test makes, and `void x.prop`
       // under it the expression it checks.
       {

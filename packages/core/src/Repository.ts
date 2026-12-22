@@ -33,6 +33,7 @@
  * a table whose key is a table-level `Constraint.primaryKey`, for now.
  */
 import * as DateTime from "effect/DateTime";
+import type { MutableRow } from "./internal/row.ts";
 import { DeclarationError } from "./DeclarationError.ts";
 import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
@@ -199,7 +200,7 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
         }),
       );
 
-  const split = (row: Record<string, unknown>) => {
+  const split = (row: MutableRow) => {
     const { [pk.key]: id, ...set } = row;
     return { id, set };
   };

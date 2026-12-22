@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import type { MutableRow } from "../row.ts";
 import { DeclarationError } from "../../DeclarationError.ts";
 import * as P from "effect/Predicate";
 import * as Arr from "effect/Array";
@@ -120,14 +121,14 @@ export type OnConflict =
   | ({ readonly _tag: "Nothing" } & ConflictTarget)
   | ({
       readonly _tag: "Update";
-      readonly set: Record<string, unknown>;
+      readonly set: MutableRow;
       readonly setWhere: Node | undefined;
     } & ConflictTarget);
 
 export interface InsertState {
   readonly conn: Connection;
   readonly table: Table.AnyTable;
-  readonly rows: ReadonlyArray<Record<string, unknown>>;
+  readonly rows: ReadonlyArray<MutableRow>;
   /** `INSERT ... SELECT`: the query whose rows are inserted, instead of `rows`. */
   readonly select?: SelectState | undefined;
   readonly onConflict: OnConflict | undefined;
@@ -145,10 +146,7 @@ export const hasAppDefault = (col: Table.AnyColumn): boolean =>
  * `row` with the table's application-side defaults filled in, run in the
  * caller's fiber when the statement runs: `defaultFn`s and `defaultEffect`s.
  */
-export const withDefaults = (
-  table: Table.AnyTable,
-  row: Record<string, unknown>,
-): Effect.Effect<Record<string, unknown>> => {
+export const withDefaults = (table: Table.AnyTable, row: MutableRow): Effect.Effect<MutableRow> => {
   const missing = R.values(Table.meta(table).columns).filter(
     (col) => row[col.key] === undefined && hasAppDefault(col),
   );
@@ -170,7 +168,7 @@ export const withDefaults = (
  * `row` with its `defaultFn`s filled in, for a statement rendered outside
  * an effect (`toSQL()`, a function body). Effectful defaults are left out.
  */
-export const withSyncDefaults = (table: Table.AnyTable, row: Record<string, unknown>) => ({
+export const withSyncDefaults = (table: Table.AnyTable, row: MutableRow) => ({
   ...row,
   ...R.fromEntries(
     Arr.filterMap(R.values(Table.meta(table).columns), (col) =>
@@ -242,7 +240,7 @@ export const renderInsertSelect = (c: Compiler, s: InsertState, select: SelectSt
 export const renderSet = (
   c: Compiler,
   table: Table.AnyTable,
-  values: Record<string, unknown>,
+  values: MutableRow,
   qualify = false,
 ) => {
   const cols = Table.meta(table).columns;
@@ -493,7 +491,7 @@ export class InsertBuilder<T extends Table.AnyTable> {
     private readonly table: T,
   ) {}
   values(rows: Table.Insert<T> | ReadonlyArray<Table.Insert<T>>): InsertQuery<T> {
-    const list = (Array.isArray(rows) ? rows : [rows]) as ReadonlyArray<Record<string, unknown>>;
+    const list = (Array.isArray(rows) ? rows : [rows]) as ReadonlyArray<MutableRow>;
     return new InsertQuery({
       conn: this.conn,
       table: this.table,

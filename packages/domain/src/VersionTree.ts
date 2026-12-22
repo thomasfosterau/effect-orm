@@ -1248,18 +1248,18 @@ export const views = <
 export const group = (
   treeTables: AnyTables,
   derived?: {
-    readonly leaves: Readonly<Record<string, object>>;
-    readonly keyed: Readonly<Record<string, object>>;
+    readonly leaves: Readonly<Record<string, Database.Declarable>>;
+    readonly keyed: Readonly<Record<string, Database.Declarable>>;
     readonly pointers: Readonly<
       Record<
         string,
         {
-          readonly leaves: Readonly<Record<string, object>>;
-          readonly keyed: Readonly<Record<string, object>>;
+          readonly leaves: Readonly<Record<string, Database.Declarable>>;
+          readonly keyed: Readonly<Record<string, Database.Declarable>>;
         }
       >
     >;
-    readonly branches: Readonly<Record<string, object>>;
+    readonly branches: Readonly<Record<string, Database.Declarable>>;
   },
 ): Database.Group => {
   const items: Array<object> = [

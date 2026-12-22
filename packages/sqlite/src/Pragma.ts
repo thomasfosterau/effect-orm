@@ -11,6 +11,7 @@
  * apply to the connection they run on.
  */
 import * as Option from "effect/Option";
+import type { MutableRow } from "@thomasfosterau/effect-orm/internal/row";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
@@ -27,7 +28,7 @@ const rows = <A extends object>(statement: string): Pragma<ReadonlyArray<A>> =>
 
 /** The first column of the first row. */
 const value = (statement: string): Pragma<unknown> =>
-  Effect.map(rows<Record<string, unknown>>(statement), (r) => {
+  Effect.map(rows<MutableRow>(statement), (r) => {
     const first = r[0];
     return first === undefined ? undefined : R.values(first)[0];
   });
@@ -105,7 +106,7 @@ export const tableInfo = (table: Table.AnyTable | string): Pragma<ReadonlyArray<
   );
 
 const problems = (statement: string): Pragma<ReadonlyArray<string>> =>
-  Effect.map(rows<Record<string, unknown>>(statement), (r) => {
+  Effect.map(rows<MutableRow>(statement), (r) => {
     const messages = r.map((row) => String(R.values(row)[0]));
     return messages.length === 1 && messages[0] === "ok" ? [] : messages;
   });

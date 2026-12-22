@@ -38,7 +38,7 @@ export const TypeId: unique symbol = Symbol.for("effect-orm/Database");
 export type TypeId = typeof TypeId;
 
 /** Tables, views and other schema objects, keyed however you like. */
-export type Objects = Record<string, object>;
+export type Objects = Record<string, Declarable>;
 
 // For `Members<X>` (variadic `make`), the one index signature holds the tables among `X`.
 type TablesOf<O> = {
@@ -187,8 +187,9 @@ export type CheckItems<I extends ReadonlyArray<Item>> = {
 
 const isGroup = (u: unknown): u is Group<any> => P.isObjectOrArray(u) && GroupTypeId in u;
 
-const flatten = (items: ReadonlyArray<unknown>): Array<object> =>
-  items.flatMap((i) => (isGroup(i) ? flatten(i.objects) : [i as object]));
+const flatten = (items: ReadonlyArray<unknown>): Array<Declarable> =>
+  // SAFETY: `make`'s types admit only tables, schema objects and groups of them.
+  items.flatMap((i) => (isGroup(i) ? flatten(i.objects) : [i as Declarable]));
 
 const keyOf = (object: unknown): string => {
   if (Table.isTable(object)) return Table.qualifiedName(object);
@@ -249,8 +250,8 @@ export const make: Make = (name: string, ...args: ReadonlyArray<unknown>): any =
     !Table.isTable(args[0]) &&
     !SchemaObject.isSchemaObject(args[0]) &&
     !isGroup(args[0]);
-  const objects: Record<string, object> = record
-    ? (args[0] as Record<string, object>)
+  const objects: Objects = record
+    ? (args[0] as Objects)
     : R.fromEntries(
         flatten(args).map((o) => {
           const key = keyOf(o);

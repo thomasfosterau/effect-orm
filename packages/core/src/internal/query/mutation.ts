@@ -2,6 +2,7 @@
  * State and rendering shared by UPDATE and DELETE.
  */
 import type { Connection, Keys } from "../../Connection.ts";
+import type { MutableRow } from "../row.ts";
 import * as Arr from "effect/Array";
 import type { Compiler } from "../../Dialect.ts";
 import type { Node } from "../../Expr.ts";
@@ -14,7 +15,7 @@ import { valueNodes, writeSources } from "./returning.ts";
 export interface MutationState {
   readonly conn: Connection;
   readonly table: Table.AnyTable;
-  readonly set: Record<string, unknown>;
+  readonly set: MutableRow;
   /** `undefined` means "every row", which must be asked for explicitly. */
   readonly where: ReadonlyArray<Node>;
   /** `UPDATE ... FROM` / `DELETE ... USING`: the other tables the statement reads. */

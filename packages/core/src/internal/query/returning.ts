@@ -3,6 +3,7 @@
  * statement embeds in a function or trigger body.
  */
 import * as P from "effect/Predicate";
+import type { MutableRow } from "../row.ts";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
 import * as Effect from "effect/Effect";
@@ -72,7 +73,7 @@ export const writeSources = (table: Table.AnyTable, nodes: ReadonlyArray<Node>) 
   return [...acc];
 };
 
-export const valueNodes = (values: Record<string, unknown>): Array<Node> =>
+export const valueNodes = (values: MutableRow): Array<Node> =>
   R.values(values).flatMap((v) => (isExpr(v) ? [v.node] : []));
 
 /**
@@ -225,6 +226,6 @@ export const returningKeys =
     if (!Array.isArray(keys) || selection !== undefined || !pk) return keys;
     return writeKeys(
       table,
-      rows.map((r) => (r as Record<string, unknown>)[pk.key]),
+      rows.map((r) => (r as MutableRow)[pk.key]),
     );
   };

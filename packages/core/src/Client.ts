@@ -256,7 +256,7 @@ export interface DatabaseClient<D extends Database.AnyDatabase> extends Builders
  */
 export type AnyDatabaseClient = DatabaseClient<
   // `object` admits indexes and other objects; `Table.AnyTable` routes every table.
-  Database.Database<string, Record<string, Table.AnyTable | object>, any, any>
+  Database.Database<string, Database.Objects, any, any>
 >;
 
 type IsUnion<U, A = U> = U extends unknown ? ([A] extends [U] ? false : true) : never;
