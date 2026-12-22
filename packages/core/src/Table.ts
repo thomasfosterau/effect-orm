@@ -1025,19 +1025,21 @@ export const primaryKeyColumns = (table: AnyTable): ReadonlyArray<AnyColumn> => 
 
 /** A unique constraint, declared on a column (`.unique()`) or the table. */
 export interface UniqueConfig {
-  readonly name: string | undefined;
+  /** The declared name; none for the dialect's default. */
+  readonly name: Option.Option<string>;
   readonly columns: ReadonlyArray<AnyColumn>;
   readonly nullsNotDistinct: boolean;
 }
 
 /** A foreign key, declared on a column (`.references(...)`) or the table. */
 export interface ForeignKeyConfig {
-  readonly name: string | undefined;
+  /** The declared name; none for the dialect's default. */
+  readonly name: Option.Option<string>;
   readonly columns: ReadonlyArray<AnyColumn>;
   /** The referenced columns, in key order. */
   readonly foreignColumns: ReadonlyArray<KeyColumn>;
-  readonly onDelete: ReferentialAction | undefined;
-  readonly onUpdate: ReferentialAction | undefined;
+  readonly onDelete: Option.Option<ReferentialAction>;
+  readonly onUpdate: Option.Option<ReferentialAction>;
 }
 
 /**
@@ -1072,7 +1074,7 @@ export const getConfig = <T extends AnyTable>(table: T): TableConfig<T> => {
     uniques: [
       ...all
         .filter((c) => c.config.unique)
-        .map((c) => ({ name: undefined, columns: [c], nullsNotDistinct: false })),
+        .map((c) => ({ name: Option.none(), columns: [c], nullsNotDistinct: false })),
       ...declared.flatMap((c) =>
         P.isTagged(c, "Unique")
           ? [
@@ -1091,11 +1093,11 @@ export const getConfig = <T extends AnyTable>(table: T): TableConfig<T> => {
         const options = c.config.referenceOptions;
         return [
           {
-            name: options?.name,
+            name: Option.fromUndefinedOr(options?.name),
             columns: [c],
             foreignColumns: [c.config.references()],
-            onDelete: options?.onDelete,
-            onUpdate: options?.onUpdate,
+            onDelete: Option.fromUndefinedOr(options?.onDelete),
+            onUpdate: Option.fromUndefinedOr(options?.onUpdate),
           },
         ];
       }),

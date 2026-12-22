@@ -4,6 +4,7 @@
  */
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { describe, expect, expectTypeOf } from "vite-plus/test";
 import { it } from "@effect/vitest";
@@ -110,10 +111,14 @@ describe("introspection", () => {
     const f = Table.getConfig(follows);
     expect(f.primaryKey.map((c) => c.key)).toEqual(["followerId", "followeeId"]);
     expect(f.uniques).toEqual([
-      { name: "follows_rank", columns: [follows.followerId, follows.rank], nullsNotDistinct: true },
+      {
+        name: Option.some("follows_rank"),
+        columns: [follows.followerId, follows.rank],
+        nullsNotDistinct: true,
+      },
     ]);
     expect(f.foreignKeys.map((fk) => [Arr.getUnsafe(fk.columns, 0).key, fk.onDelete])).toEqual([
-      ["followeeId", "cascade"],
+      ["followeeId", Option.some("cascade")],
     ]);
     expect(f.checks.map((c) => c.name)).toEqual(["no_self_follow"]);
   });
