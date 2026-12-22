@@ -25,7 +25,7 @@ export const pinnedIds = (
 ): Option.Option<ReadonlyArray<unknown>> => {
   if (!P.isTagged(node, "Raw")) return Option.none();
   const parts = node.parts;
-  const isPk = (p: string | Node | undefined) =>
+  const isPk = (p?: string | Node) =>
     P.isTagged(p, "Column") && p.table === pk.table && p.name === pk.name;
   if (parts.length === 3 && isPk(parts[0]) && parts[1] === " = ") {
     const v = parts[2];

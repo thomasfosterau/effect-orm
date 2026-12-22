@@ -481,9 +481,10 @@ const transaction = <A, E, R>(
     const tx = conn.primary.withTransaction(
       Effect.provideService(effect, SqlClient.BeginTransaction, undefined),
     );
-    return yield* begin === undefined
-      ? tx
-      : Effect.provideService(tx, SqlClient.BeginTransaction, begin);
+    return yield* Option.match(begin, {
+      onNone: () => tx,
+      onSome: (sql) => Effect.provideService(tx, SqlClient.BeginTransaction, sql),
+    });
   });
 };
 

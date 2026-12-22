@@ -360,7 +360,7 @@ describe("Extension", () => {
     const app = Database.make("app", b, a);
     expect(Extension.collect(app).map((e) => e.name)).toEqual(["a", "b"]);
     expect(Extension.collect(b).map((e) => e.name)).toEqual(["a", "b"]);
-    expect(b.with("other").library()).toEqual({ path: "other" });
+    expect(b.with("other").library()).toEqual(Option.some({ path: "other" }));
     expect(Extensions.fts4.loadable).toBe(false);
   });
 

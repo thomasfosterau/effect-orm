@@ -91,7 +91,7 @@ const postgresOptions = [
 
 /** Whether a table is `STRICT` (see `Table.strict`). */
 export const isStrict = (table: Snapshot.TableSnapshot): boolean =>
-  (table.definition.options as { readonly strict?: boolean } | undefined)?.strict === true;
+  ((table.definition.options ?? {}) as { readonly strict?: boolean }).strict === true;
 
 export const createTable = (table: Snapshot.TableSnapshot, name: string = table.name): string => {
   const options = (table.definition.options ?? {}) as {

@@ -189,15 +189,18 @@ const tableOf =
     const nameOf = VirtualTable.columnNameOf(columns);
     const partition = new Set<string>(options.partitionKeys ?? []);
     const auxiliary = new Set<string>(options.auxiliary ?? []);
-    const metric = (options.distanceMetric ?? {}) as Record<string, DistanceMetric | undefined>;
+    const metric = (options.distanceMetric ?? {}) as Record<string, DistanceMetric>;
     const entries = R.toEntries(columns);
     const pk = entries.find(([k, c]) => c.config.primaryKey && k !== "rowid")?.[0];
     const args = entries.map(([k, c]) => {
       const n = quote(nameOf(k));
       const vec = vecTypes.get(c.schema);
       if (vec !== undefined) {
-        const m = metric[k];
-        return `${n} ${vec}${m !== undefined ? ` distance_metric=${m}` : ""}`;
+        const m = Option.match(R.get(metric, k), {
+          onNone: () => "",
+          onSome: (d) => ` distance_metric=${d}`,
+        });
+        return `${n} ${vec}${m}`;
       }
       if (k === pk) return `${n} ${scalarType(c, k)} primary key`;
       if (partition.has(k)) return `${n} ${scalarType(c, k)} partition key`;

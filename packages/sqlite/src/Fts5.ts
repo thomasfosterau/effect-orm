@@ -240,7 +240,7 @@ export const bm25 = <T extends Table.AnyTable>(
   );
 
 /** A column's position among the table's FTS5 columns, as `highlight` and `snippet` take it. */
-const columnIndex = (table: Table.AnyTable, column: AnyExpr | undefined): Node => {
+const columnIndex = (table: Table.AnyTable, column?: AnyExpr): Node => {
   if (column === undefined) return raw("-1");
   const own = R.values(Table.getColumns(table)).filter((c) => c.key !== "rowid");
   const i = own.findIndex(

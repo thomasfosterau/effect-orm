@@ -168,7 +168,7 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
 ): Repository<T> => {
   const m = Table.meta(table);
   const pk = Table.requirePrimaryKey(table, "Repository.make");
-  const softDelete = options.softDelete as Table.AnyColumn | undefined;
+  const softDelete: Option.Option<Table.AnyColumn> = Option.fromUndefinedOr(options.softDelete);
   const prefix = options.spanPrefix ?? `${m.sqlName}Repository`;
   // The builders are typed by the table they were given; here the table is
   // generic, so go through `any` once and type the methods instead.
@@ -177,7 +177,10 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
 
   const byId = (id: unknown): Predicate<any> => {
     const match = eq(pk as any, id as any) as Predicate<any>;
-    return softDelete ? and(match, isNull(softDelete)) : match;
+    return Option.match(softDelete, {
+      onNone: () => match,
+      onSome: (column) => and(match, isNull(column)),
+    });
   };
 
   /** `.one()`'s error for the row with this id, without running the query. */
@@ -208,15 +211,14 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
     options.batchSize === undefined ? undefined : { batchSize: options.batchSize },
   );
   const lookup = (id: unknown): Effect.Effect<Option.Option<any>, QueryError> =>
-    byIdResolver
-      .executeOption(id as never)
-      .pipe(
-        Effect.map(
-          softDelete
-            ? Option.filter((row: any) => Option.isNone(row[softDelete.key]))
-            : (row: Option.Option<any>) => row,
-        ),
-      );
+    byIdResolver.executeOption(id as never).pipe(
+      Effect.map(
+        Option.match(softDelete, {
+          onNone: () => (row: Option.Option<any>) => row,
+          onSome: (column) => Option.filter((row: any) => Option.isNone(row[column.key])),
+        }),
+      ),
+    );
   const findByIdOption = (id: unknown) => lookup(id).pipe(span("findByIdOption", id));
   const findById = (id: unknown) =>
     lookup(id).pipe(
@@ -268,16 +270,17 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
     findById,
     findByIdOption,
     delete: (id) =>
-      (softDelete
-        ? Effect.flatMap(DateTime.now, (now) =>
+      Option.match(softDelete, {
+        onNone: () => b.deleteFrom(t).where(byId(id)).asEffect(),
+        onSome: (column) =>
+          Effect.flatMap(DateTime.now, (now) =>
             b
               .update(t)
-              .set({ [softDelete.key]: Option.some(now) })
+              .set({ [column.key]: Option.some(now) })
               .where(byId(id))
               .asEffect(),
-          )
-        : b.deleteFrom(t).where(byId(id)).asEffect()
-      ).pipe(span("delete", id)),
+          ),
+      }).pipe(span("delete", id)),
     reactiveById: (id) =>
       b
         .select()

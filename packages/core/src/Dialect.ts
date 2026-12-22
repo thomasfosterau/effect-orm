@@ -34,10 +34,10 @@ export interface Dialect {
   readonly defaultInValues: boolean;
   /**
    * The statement that starts a top-level transaction with these options,
-   * or `undefined` for the driver's own. Throws `TransactionOptionsError`
+   * or `Option.none()` for the driver's own. Throws `TransactionOptionsError`
    * for options the database does not support.
    */
-  readonly beginTransaction: (options: TransactionOptions) => string | undefined;
+  readonly beginTransaction: (options: TransactionOptions) => Option.Option<string>;
 }
 
 /**
@@ -54,8 +54,7 @@ export interface TransactionOptions {
     | "read uncommitted"
     | "read committed"
     | "repeatable read"
-    | "serializable"
-    | undefined;
+    | "serializable";
   /** Postgres: `READ WRITE` or `READ ONLY`. */
   readonly accessMode?: "read write" | "read only";
   /**
@@ -166,7 +165,7 @@ export const sqlite: Dialect = {
     if (options.accessMode !== undefined)
       throw unsupported("SQLite", `accessMode "${options.accessMode}"`);
     if (options.deferrable !== undefined) throw unsupported("SQLite", "deferrable");
-    return options.behavior === undefined ? undefined : `BEGIN ${options.behavior.toUpperCase()}`;
+    return Option.map(Option.fromUndefinedOr(options.behavior), (b) => `BEGIN ${b.toUpperCase()}`);
   },
 };
 
@@ -209,7 +208,9 @@ export const postgres: Dialect = {
     if (options.accessMode !== undefined) modes.push(options.accessMode.toUpperCase());
     if (options.deferrable !== undefined)
       modes.push(options.deferrable ? "DEFERRABLE" : "NOT DEFERRABLE");
-    return Arr.isReadonlyArrayEmpty(modes) ? undefined : `BEGIN ${modes.join(", ")}`;
+    return Arr.isReadonlyArrayEmpty(modes)
+      ? Option.none()
+      : Option.some(`BEGIN ${modes.join(", ")}`);
   },
 };
 
