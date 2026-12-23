@@ -61,8 +61,8 @@ import {
   GroupingSetId,
   type MergeAction,
 } from "@thomasfosterau/effect-orm/Query";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 
 /** A result: Postgres only. `NoInfer`, as in core's functions. */
 type Result<T, L extends string> = NoInfer<Expr<T, L | PostgresOnly>>;
@@ -82,7 +82,7 @@ const int = (...args: ReadonlyArray<unknown>): AnyCodec => resultOf(SqlInt, ...a
 const arg = (a: unknown, schema: AnyCodec): Node => (isExpr(a) ? a.node : param(a, schema));
 
 const call = (name: string, args: ReadonlyArray<Node>): Node => {
-  const parts: Array<string | Node> = [`${name}(`];
+  const parts: globalThis.Array<string | Node> = [`${name}(`];
   args.forEach((a, i) => parts.push(...(i === 0 ? [a] : [", ", a])));
   parts.push(")");
   return raw(...parts);
@@ -554,7 +554,7 @@ const srfCalls = new WeakMap<
   {
     readonly calls: ReadonlyArray<Node>;
     readonly columns: ReadonlyArray<string>;
-    readonly fields: Record<string, AnyCodec>;
+    readonly fields: globalThis.Record<string, AnyCodec>;
     readonly ordinality: boolean;
   }
 >();
@@ -622,7 +622,7 @@ type UnnestColumnValue<C> = C extends {
     : Option.Option<T>
   : never;
 
-type UnnestRow<C extends Record<string, UnnestColumn<any>>, O extends string> = {
+type UnnestRow<C extends globalThis.Record<string, UnnestColumn<any>>, O extends string> = {
   readonly [K in keyof C]: UnnestColumnValue<C[K]>;
 } & { readonly [K in O]: number };
 
@@ -638,7 +638,7 @@ type UnnestRow<C extends Record<string, UnnestColumn<any>>, O extends string> = 
  */
 export const unnest = <
   const A extends string,
-  const C extends Record<string, UnnestColumn<any>>,
+  const C extends globalThis.Record<string, UnnestColumn<any>>,
   const O extends string = never,
 >(
   alias: A,
@@ -648,21 +648,21 @@ export const unnest = <
   },
   options?: { readonly ordinality?: O },
 ): NoInfer<Derived<A, UnnestRow<C, O>, never, "postgres">> => {
-  const keys = R.keys(columns);
-  if (Arr.isReadonlyArrayEmpty(keys))
+  const keys = Record.keys(columns);
+  if (Array.isReadonlyArrayEmpty(keys))
     throw new DeclarationError({ message: `unnest("${alias}") needs a column` });
   const codec = (col: UnnestColumn<any>): AnyCodec =>
     col.config.notNull ? col.schema : nullable(col.schema);
-  const casts = R.toEntries(columns).map(([k, col]) => {
+  const casts = Record.toEntries(columns).map(([k, col]) => {
     // SAFETY: `arrays` holds an array for each declared column, by key.
-    const array = (arrays as Record<string, ReadonlyArray<unknown>>)[k] ?? [];
+    const array = (arrays as globalThis.Record<string, ReadonlyArray<unknown>>)[k] ?? [];
     return raw("CAST(", param(array, Schema.Array(codec(col))), ` AS ${col.config.sqlType}[])`);
   });
   const args = casts.flatMap((cast, i) => (i ? [", ", cast] : [cast]));
   const ordinality = options?.ordinality;
   const names = [...keys, ...(ordinality ? [ordinality] : [])].map(quoteId).join(", ");
-  const fields: Record<string, AnyCodec> = R.fromEntries(
-    R.toEntries(columns).map(([k, col]) => [k, codec(col)]),
+  const fields: globalThis.Record<string, AnyCodec> = Record.fromEntries(
+    Record.toEntries(columns).map(([k, col]) => [k, codec(col)]),
   );
   const columnFields = { ...fields };
   if (ordinality) fields[ordinality] = SqlInt;
@@ -728,9 +728,9 @@ export const rowsFrom = <
   sources: Ss,
   options?: { readonly ordinality?: O },
 ): Derived<A, RowsFromRow<Ss, O>, never, "postgres"> => {
-  const calls: Array<Node> = [];
-  const fields: Record<string, AnyCodec> = {};
-  Arr.forEach(sources, (source) => {
+  const calls: globalThis.Array<Node> = [];
+  const fields: globalThis.Record<string, AnyCodec> = {};
+  Array.forEach(sources, (source) => {
     const srf = srfCalls.get(source);
     if (!srf)
       throw new DeclarationError({
@@ -741,7 +741,7 @@ export const rowsFrom = <
         message: `rowsFrom("${alias}"): give ordinality to rowsFrom, not to its sources`,
       });
     calls.push(...srf.calls);
-    Arr.forEach(R.toEntries(srf.fields), ([k, codec]) => {
+    Array.forEach(Record.toEntries(srf.fields), ([k, codec]) => {
       if (k in fields)
         throw new DeclarationError({
           message: `rowsFrom("${alias}"): two sources have a column "${k}"`,
@@ -750,7 +750,9 @@ export const rowsFrom = <
     });
   });
   const ordinality = options?.ordinality;
-  const names = [...R.keys(fields), ...(ordinality ? [ordinality] : [])].map(quoteId).join(", ");
+  const names = [...Record.keys(fields), ...(ordinality ? [ordinality] : [])]
+    .map(quoteId)
+    .join(", ");
   if (ordinality) fields[ordinality] = SqlInt;
   // SAFETY: the table is built from the sources' columns, named by the alias, as the signature
   // states.
@@ -771,7 +773,7 @@ type Tables<Es extends ReadonlyArray<Expr<unknown, string>>> = Exclude<
   PostgresOnly
 >;
 
-const list = (es: ReadonlyArray<Expr<unknown, string>>): Array<Node | string> =>
+const list = (es: ReadonlyArray<Expr<unknown, string>>): globalThis.Array<Node | string> =>
   es.flatMap((e, i) => (i ? [", ", e.node] : [e.node]));
 
 const groupingSet = (node: Node): any => ({
@@ -912,7 +914,7 @@ const elementCodec = (codec: AnyCodec): AnyCodec => {
   const s = schema as { readonly value?: AnyCodec; readonly members?: ReadonlyArray<AnyCodec> };
   if (s.value && schema.ast._tag === "Arrays") return s.value;
   return Option.getOrElse(
-    Arr.findFirst(s.members ?? [], (m) => {
+    Array.findFirst(s.members ?? [], (m) => {
       const e = elementCodec(m);
       return e !== Schema.Unknown ? Option.some(e) : Option.none();
     }),
@@ -1114,7 +1116,7 @@ const rangeInfo = (e: Expr<unknown, string>, fn: string): Range.RangeInfo => {
 /** A range or multirange value, cast to its type; an expression as is. */
 const rangeOperand = (info: Range.RangeInfo, x: unknown): Node => {
   if (isExpr(x)) return x.node;
-  if (Array.isArray(x)) {
+  if (globalThis.Array.isArray(x)) {
     return raw("CAST(", param(x, info.multirangeCodec), ` AS ${info.multirangeType})`);
   }
   return raw("CAST(", param(x, info.rangeCodec), ` AS ${info.base})`);
@@ -1122,7 +1124,7 @@ const rangeOperand = (info: Range.RangeInfo, x: unknown): Node => {
 
 /** An element, a range or a multirange, cast to its type; an expression as is. */
 const elementOrRange = (info: Range.RangeInfo, x: unknown): Node => {
-  if (isExpr(x) || Array.isArray(x) || Range.isRange(x)) return rangeOperand(info, x);
+  if (isExpr(x) || globalThis.Array.isArray(x) || Range.isRange(x)) return rangeOperand(info, x);
   return raw("CAST(", param(x, info.elementCodec), ` AS ${info.element})`);
 };
 
@@ -1380,9 +1382,9 @@ export const setConfig = <L extends string = never>(
  */
 export const withSettings = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
-  settings: Readonly<Record<string, string>>,
+  settings: Readonly<globalThis.Record<string, string>>,
 ): Effect.Effect<A, E | SqlError, R | SqlClient.SqlClient> =>
-  withLocalSettings(effect, R.toEntries(settings));
+  withLocalSettings(effect, Record.toEntries(settings));
 
 /** `current_user`: the role the query runs as (after `SET ROLE`). */
 export const currentUser = (): Result<string, never> => make(raw("current_user"), Schema.String);

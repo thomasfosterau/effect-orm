@@ -27,7 +27,7 @@ import { Ddl } from "../src/index.ts";
 import { layer } from "../src/Client.ts";
 import { app, posts, users } from "./schema.ts";
 import { type Db, run, runExit } from "./setup.ts";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Order from "effect/Order";
 
 const seed = (db: Db) =>
@@ -46,6 +46,7 @@ const seed = (db: Db) =>
       { authorId: ada.id, title: "Drizzle", reviewerId: bob.id },
       { authorId: bob.id, title: "Hello", views: 10 },
     ]);
+
     return { ada: ada, bob: bob };
   });
 
@@ -183,8 +184,8 @@ describe("select", () => {
           .from(posts)
           .innerJoin(users, eq(posts.authorId, users.id))
           .orderBy(posts.id);
-        expect(Arr.getUnsafe(rows, 0).users.name).toBe("Ada");
-        expect(Arr.getUnsafe(rows, 0).posts.title).toBe("Effect");
+        expect(Array.getUnsafe(rows, 0).users.name).toBe("Ada");
+        expect(Array.getUnsafe(rows, 0).posts.title).toBe("Effect");
       }),
     ),
   );
@@ -291,7 +292,7 @@ describe("update / delete", () => {
           .where(isNull(posts.reviewerId))
           .returning({ id: posts.id });
         expect(
-          Arr.sort(
+          Array.sort(
             gone.map((r) => r.id),
             Order.Number,
           ),
@@ -399,7 +400,7 @@ describe("toSQL", () => {
   );
 
   it("renders DDL from the declaration", () => {
-    const table = Arr.getUnsafe(
+    const table = Array.getUnsafe(
       Snapshot.fromDatabase(app, Dialect.sqlite).objects.filter(
         (o): o is Snapshot.TableSnapshot => o.name === "posts",
       ),

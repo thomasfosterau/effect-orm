@@ -10,7 +10,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 import * as SchemaTransformation from "effect/SchemaTransformation";
@@ -67,7 +67,7 @@ export const fromDuration = (duration: Duration.Duration): Interval => ({
 });
 
 const units = HashMap.fromIterable<string, (n: number) => Partial<Interval>>(
-  R.toEntries({
+  Record.toEntries({
     year: (n) => ({ months: n * 12 }),
     mon: (n) => ({ months: n }),
     month: (n) => ({ months: n }),

@@ -24,9 +24,9 @@ import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
-import * as P from "effect/Predicate";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
+import * as Predicate from "effect/Predicate";
 import * as Option from "effect/Option";
 
 /** A PlanetScale API call failed. */
@@ -60,7 +60,7 @@ export interface ApiClient {
     path: string,
     options?: {
       readonly body?: unknown;
-      readonly query?: Readonly<Record<string, string>>;
+      readonly query?: Readonly<globalThis.Record<string, string>>;
     },
   ) => Effect.Effect<unknown, PlanetScaleError>;
 }
@@ -76,6 +76,7 @@ const ErrorBody = Schema.Struct({
 export const make = (options: ApiOptions): Effect.Effect<ApiClient, never, HttpClient.HttpClient> =>
   Effect.gen(function* () {
     const http = yield* HttpClient.HttpClient;
+
     const base = `${options.baseUrl ?? "https://api.planetscale.com/v1"}/organizations/${encodeURIComponent(options.organization)}`;
     const authorization = () =>
       options.tokenId === undefined
@@ -93,8 +94,8 @@ export const make = (options: ApiOptions): Effect.Effect<ApiClient, never, HttpC
         HttpClientRequest.setHeader("authorization", authorization()),
         HttpClientRequest.acceptJson,
       );
-      const query = R.toEntries(opts.query ?? {});
-      if (Arr.isReadonlyArrayNonEmpty(query)) req = HttpClientRequest.setUrlParams(req, query);
+      const query = Record.toEntries(opts.query ?? {});
+      if (Array.isReadonlyArrayNonEmpty(query)) req = HttpClientRequest.setUrlParams(req, query);
       if (opts.body !== undefined) req = HttpClientRequest.bodyJsonUnsafe(req, opts.body);
       return http.execute(req).pipe(
         Effect.mapError((cause) =>
@@ -290,7 +291,7 @@ export const waitForBranch = (database: string, branch: string, options: WaitOpt
       () => new BranchNotReadyError({ database, branch }),
     ),
     Effect.retry({
-      while: (e) => P.isTagged(e, "BranchNotReadyError"),
+      while: (e) => Predicate.isTagged(e, "BranchNotReadyError"),
       schedule: Schedule.spaced(options.interval ?? Duration.seconds(2)),
     }),
     Effect.timeoutOrElse({

@@ -1,4 +1,4 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 /**
  * Type mapping: every column type round-trips through the driver, as
  * written, as NULL, and at its edges.
@@ -171,7 +171,7 @@ export const types = (h: Harness) => {
 
     test("column defaults of every type", (db, s) =>
       Effect.gen(function* () {
-        const row = Arr.getUnsafe(
+        const row = Array.getUnsafe(
           yield* db.insert(s.defaults).values({ maybe: "set" }).returning(),
           0,
         );

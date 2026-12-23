@@ -21,7 +21,7 @@
  * The coordinate columns are the columns after the first one that aren't
  * auxiliary, in order: min, max, min, max...
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as HashSet from "effect/HashSet";
 import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import type { SqliteOnly } from "@thomasfosterau/effect-orm/Dialect";
@@ -32,7 +32,7 @@ import { Dialect } from "@thomasfosterau/effect-orm";
 import * as Extension from "./Extension.ts";
 import * as VirtualTable from "./VirtualTable.ts";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 
 const quote = Dialect.sqlite.quote;
 
@@ -43,7 +43,10 @@ export interface TableOptions<K extends string> {
   readonly int32?: boolean;
 }
 
-type TableFn = <const Name extends string, const B extends Record<string, AnyColumnBuilder>>(
+type TableFn = <
+  const Name extends string,
+  const B extends globalThis.Record<string, AnyColumnBuilder>,
+>(
   name: Name,
   columns: B,
   options?: TableOptions<Extract<keyof B, string>>,
@@ -53,7 +56,7 @@ const tableOf =
   (extension: Extension.AnyExtension): TableFn =>
   (name, columns, options = {}) => {
     const nameOf = VirtualTable.columnNameOf(columns);
-    const keys = R.keys(columns);
+    const keys = Record.keys(columns);
     const auxiliary = HashSet.fromIterable<string>(options.auxiliary ?? []);
     const [id, ...rest] = keys;
     const coordinates = rest.filter((k) => !HashSet.has(auxiliary, k));
@@ -89,19 +92,16 @@ export type Box<T extends Table.AnyTable> = { readonly [K in keyof ColumnsOf<T>]
 /** The box's coordinate columns, as min/max pairs in the table's column order. */
 const pairs = <T extends Table.AnyTable>(table: T, box: Box<T>) => {
   // SAFETY: `Box<T>` holds a number for each coordinate column, by key.
-  const bounds = box as Record<string, number>;
-  const columns = R.toEntries(Table.getColumns(table)).flatMap(([k, c]) =>
-    Option.match(R.get(bounds, k), {
-      onNone: () => [],
-      onSome: (value) => [[c, value] as const],
-    }),
+  const bounds = box as globalThis.Record<string, number>;
+  const columns = Record.toEntries(Table.getColumns(table)).flatMap(([k, c]) =>
+    Option.toArray(Option.map(Record.get(bounds, k), (value) => [c, value] as const)),
   );
   if (columns.length % 2 !== 0)
     throw new DeclarationError({ message: "R*Tree: a box needs both ends of each dimension" });
-  return Arr.chunksOf(columns, 2).map(
+  return Array.chunksOf(columns, 2).map(
     (pair): [min: Table.AnyColumn, max: Table.AnyColumn, lo: number, hi: number] => {
-      const [min, lo] = Arr.getUnsafe(pair, 0);
-      const [max, hi] = Arr.getUnsafe(pair, 1);
+      const [min, lo] = Array.getUnsafe(pair, 0);
+      const [max, hi] = Array.getUnsafe(pair, 1);
       return [min, max, lo, hi];
     },
   );

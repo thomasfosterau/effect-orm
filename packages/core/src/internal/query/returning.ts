@@ -2,13 +2,13 @@
  * `ReturningQuery`, shared by INSERT, UPDATE, DELETE and MERGE, and how a
  * statement embeds in a function or trigger body.
  */
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as MutableHashSet from "effect/MutableHashSet";
 import * as Option from "effect/Option";
 import { definedKeys } from "../defined.ts";
 import type { MutableRow } from "../row.ts";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 import * as Effect from "effect/Effect";
 import * as Effectable from "effect/Effectable";
 import * as Schema from "effect/Schema";
@@ -64,7 +64,7 @@ export interface Embeddable {
   readonly [EmbedId]: () => Embedded;
 }
 
-export const isEmbeddable = (u: unknown): u is Embeddable => P.hasProperty(u, EmbedId);
+export const isEmbeddable = (u: unknown): u is Embeddable => Predicate.hasProperty(u, EmbedId);
 
 export const embedFields = (plan: Plan): Embedded["fields"] =>
   plan.fields.map((f) => [f.alias, plan.fieldSchemas[f.alias] ?? Schema.Unknown] as const);
@@ -72,14 +72,14 @@ export const embedFields = (plan: Plan): Embedded["fields"] =>
 /** The table a write targets, and the tables its expressions' subqueries read. */
 export const writeSources = (table: Table.AnyTable, nodes: ReadonlyArray<Node>) => {
   const acc = MutableHashSet.make(Table.qualifiedName(table));
-  Arr.forEach(nodes, (n) => {
+  Array.forEach(nodes, (n) => {
     subquerySources(n, acc);
   });
   return [...acc];
 };
 
-export const valueNodes = (values: MutableRow): Array<Node> =>
-  R.values(values).flatMap((v) => (isExpr(v) ? [v.node] : []));
+export const valueNodes = (values: MutableRow): globalThis.Array<Node> =>
+  Record.values(values).flatMap((v) => (isExpr(v) ? [v.node] : []));
 
 /**
  * The rows a write returns. `D` is the dialects of the written table, which a
@@ -150,7 +150,7 @@ export class ReturningQuery<
       // Only valid in WITH: a query that reads it hoists it there.
       source: identifier(alias),
       cte: { body, recursive: false, writes: Table.qualifiedName(self.table) },
-      reads: Arr.dedupe([Table.qualifiedName(self.table), ...self.sources]),
+      reads: Array.dedupe([Table.qualifiedName(self.table), ...self.sources]),
     });
     // SAFETY: the table is built from this write's returning fields, named `A`, as the signature
     // states.
@@ -181,7 +181,8 @@ export class ReturningQuery<
           plan.schema,
           this.access,
         ).pipe(classify(this.conn.dialect, [this.table])),
-        (rows) => invalidate(this.conn, P.isFunction(this.keys) ? this.keys(rows) : this.keys),
+        (rows) =>
+          invalidate(this.conn, Predicate.isFunction(this.keys) ? this.keys(rows) : this.keys),
       ),
     );
   }
@@ -224,7 +225,7 @@ export class ReturningQuery<
 export const namedAliases = (path: ReadonlyArray<string>) => path.join(".");
 
 export const returningPlan =
-  (table: Table.AnyTable, selection?: Record<string, AnyExpr>) =>
+  (table: Table.AnyTable, selection?: globalThis.Record<string, AnyExpr>) =>
   (aliasFor?: (path: ReadonlyArray<string>) => string) =>
     planSelection(selection ?? Table.meta(table).columns, MutableHashSet.empty(), aliasFor);
 
@@ -235,10 +236,11 @@ export const returningPlan =
  * row-level listeners (`["users:1"]`) hear about it too.
  */
 export const returningKeys =
-  (table: Table.AnyTable, keys: Keys, selection?: Record<string, AnyExpr>) =>
+  (table: Table.AnyTable, keys: Keys, selection?: globalThis.Record<string, AnyExpr>) =>
   (rows: ReadonlyArray<unknown>): Keys => {
     const pk = Table.primaryKey(table);
-    if (!Array.isArray(keys) || selection !== undefined || Option.isNone(pk)) return keys;
+    if (!globalThis.Array.isArray(keys) || selection !== undefined || Option.isNone(pk))
+      return keys;
     // SAFETY: the returned rows are rows of `table`.
     return writeKeys(table, Option.some(rows.map((r) => (r as MutableRow)[pk.value.key])));
   };

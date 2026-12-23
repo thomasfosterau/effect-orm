@@ -26,7 +26,7 @@ import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
 import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import * as Option from "effect/Option";
 import * as HashSet from "effect/HashSet";
-import * as P from "effect/Predicate";
+import { hasProperty, isFunction } from "effect/Predicate";
 import * as Result from "effect/Result";
 import type * as Dialect from "@thomasfosterau/effect-orm/Dialect";
 import type { SqliteOnly } from "@thomasfosterau/effect-orm/Dialect";
@@ -60,7 +60,7 @@ import { integer } from "./Column.ts";
 import * as Extension from "./Extension.ts";
 import { call, type TablesOf } from "./internal/fn.ts";
 import * as VirtualTable from "./VirtualTable.ts";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import { Float } from "@thomasfosterau/effect-orm/internal/float";
 
 /** vec0 doesn't parse quoted names, so column names must be plain identifiers. */
@@ -183,7 +183,10 @@ type Columns<B> = (true extends {
 
 const rowid = () => integer().autoIncrement();
 
-type TableFn = <const Name extends string, const B extends Record<string, AnyColumnBuilder>>(
+type TableFn = <
+  const Name extends string,
+  const B extends globalThis.Record<string, AnyColumnBuilder>,
+>(
   name: Name,
   columns: B,
   options?: TableOptions<Extract<keyof B, string>>,
@@ -196,14 +199,14 @@ const tableOf =
     const partition = HashSet.fromIterable<string>(options.partitionKeys ?? []);
     const auxiliary = HashSet.fromIterable<string>(options.auxiliary ?? []);
     // SAFETY: `distanceMetric` maps column keys to metrics.
-    const metric = (options.distanceMetric ?? {}) as Record<string, DistanceMetric>;
-    const entries = R.toEntries(columns);
+    const metric = (options.distanceMetric ?? {}) as globalThis.Record<string, DistanceMetric>;
+    const entries = Record.toEntries(columns);
     const pk = entries.find(([k, c]) => c.config.primaryKey && k !== "rowid")?.[0];
     const args = entries.map(([k, c]) => {
       const n = quote(nameOf(k));
       const vec = vecTypes.get(c.schema);
       if (vec !== undefined) {
-        const m = Option.match(R.get(metric, k), {
+        const m = Option.match(Record.get(metric, k), {
           onNone: () => "",
           onSome: (d) => ` distance_metric=${d}`,
         });
@@ -218,8 +221,8 @@ const tableOf =
     // vec0 only takes integers bound as integers, and node:sqlite binds a
     // number as a float: bind integer columns as bigints.
     const all = pk === undefined ? { rowid: rowid(), ...columns } : columns;
-    const bound = R.fromEntries(
-      R.toEntries(all).map(([k, c]) => [
+    const bound = Record.fromEntries(
+      Record.toEntries(all).map(([k, c]) => [
         k,
         c.config.sqlType.toUpperCase() === "INTEGER" ? new ColumnBuilder(BoundInt, c.config) : c,
       ]),
@@ -230,7 +233,7 @@ const tableOf =
       module: "vec0",
       columns: bound,
       args,
-      copyColumns: R.keys(columns).map(nameOf),
+      copyColumns: Record.keys(columns).map(nameOf),
       rowid: pk === undefined,
     }) as never;
   };
@@ -387,7 +390,7 @@ export type BitColumn = (dimensions: number) => VecColumn<typeof Bit>;
 
 /** The `sqlite-vec` npm package's entry: just the part this module calls. */
 const isSqliteVec = (u: unknown): u is { readonly getLoadablePath: () => string } =>
-  P.hasProperty(u, "getLoadablePath") && P.isFunction(u.getLoadablePath);
+  hasProperty(u, "getLoadablePath") && isFunction(u.getLoadablePath);
 
 /** The library of the `sqlite-vec` npm package, for this platform. */
 export const loadablePath = (): string => {

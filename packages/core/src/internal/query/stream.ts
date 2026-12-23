@@ -2,9 +2,9 @@ import * as Effect from "effect/Effect";
 import * as MutableHashSet from "effect/MutableHashSet";
 import type { MutableRow } from "../row.ts";
 import { DeclarationError } from "../../DeclarationError.ts";
-import * as R from "effect/Record";
-import * as P from "effect/Predicate";
-import * as Arr from "effect/Array";
+import * as Record from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -99,11 +99,11 @@ export const keysetKeys = (s: SelectState): Option.Option<ReadonlyArray<KeysetKe
   const m = Table.meta(s.from);
   if (m.source) return Option.none();
   const pk = Table.primaryKeyColumns(s.from);
-  if (Arr.isReadonlyArrayEmpty(pk)) return Option.none();
-  const columns = R.values(m.columns);
+  if (Array.isReadonlyArrayEmpty(pk)) return Option.none();
+  const columns = Record.values(m.columns);
   const columnOf = (node: Node) =>
-    P.isTagged(node, "Column") && node.table === m.name
-      ? Arr.findFirst(columns, (c) => c.name === node.name)
+    Predicate.isTagged(node, "Column") && node.table === m.name
+      ? Array.findFirst(columns, (c) => c.name === node.name)
       : Option.none();
   // Every ordering term must be a non-null column of the table.
   const ordered = Option.all(
@@ -118,14 +118,14 @@ export const keysetKeys = (s: SelectState): Option.Option<ReadonlyArray<KeysetKe
     ),
   );
   if (Option.isNone(ordered)) return Option.none();
-  const keys: Array<KeysetKey> = [];
+  const keys: globalThis.Array<KeysetKey> = [];
   const seen = MutableHashSet.empty<string>();
-  Arr.forEach(ordered.value, ({ c, direction }) => {
+  Array.forEach(ordered.value, ({ c, direction }) => {
     if (MutableHashSet.has(seen, c.name)) return;
     MutableHashSet.add(seen, c.name);
     keys.push({ node: c.node, direction });
   });
-  Arr.forEach(pk, (c) => {
+  Array.forEach(pk, (c) => {
     if (!MutableHashSet.has(seen, c.name)) keys.push({ node: c.node, direction: "ASC" });
   });
   return Option.some(keys);
@@ -142,7 +142,7 @@ export const seekPredicate = (
   values: ReadonlyArray<unknown>,
 ): Node => {
   const terms = keys.map((key, i) => {
-    const parts: Array<string | Node> = [];
+    const parts: globalThis.Array<string | Node> = [];
     keys.slice(0, i).forEach((k, j) => parts.push(k.node, " = ", param(values[j], AsIs), " AND "));
     parts.push(key.node, key.direction === "ASC" ? " > " : " < ", param(values[i], AsIs));
     return raw("(", ...parts, ")");
@@ -192,7 +192,7 @@ export const streamPages = (
       ({ rows, sql }) =>
         Effect.map(plan.decode(rows, sql), (decoded) => {
           const remaining = Option.map(state.remaining, (n) => n - rows.length);
-          const next: Option.Option<PageState> = Option.flatMap(Arr.last(rows), (last) =>
+          const next: Option.Option<PageState> = Option.flatMap(Array.last(rows), (last) =>
             rows.length < limit || Option.contains(remaining, 0)
               ? Option.none()
               : Option.some({

@@ -1,4 +1,4 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Metric from "effect/Metric";
@@ -38,9 +38,9 @@ describe("observability", () => {
           ["SELECT", "read", Option.some("app"), Option.none()],
           ["INSERT", "write", Option.some("app"), Option.some("SqlError")],
         ]);
-        expect(Arr.getUnsafe(seen, 1).sql).toMatch(/^SELECT .* WHERE "users"."name" = \?$/);
-        expect(Arr.getUnsafe(seen, 1).system).toBe("sqlite");
-        expect(Arr.getUnsafe(seen, 1).collection).toEqual(Option.some("users"));
+        expect(Array.getUnsafe(seen, 1).sql).toMatch(/^SELECT .* WHERE "users"."name" = \?$/);
+        expect(Array.getUnsafe(seen, 1).system).toBe("sqlite");
+        expect(Array.getUnsafe(seen, 1).collection).toEqual(Option.some("users"));
       }),
     ),
   );

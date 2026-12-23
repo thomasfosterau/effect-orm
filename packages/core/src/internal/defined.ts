@@ -1,5 +1,5 @@
-import * as R from "effect/Record";
-import * as Arr from "effect/Array";
+import * as Record from "effect/Record";
+import * as Array from "effect/Array";
 import * as Result from "effect/Result";
 import * as Struct from "effect/Struct";
 /**
@@ -24,7 +24,9 @@ type Loose<T> = { readonly [K in Exclude<keyof T, OptionalKeys<T>>]: T[K] } & {
 export const definedKeys = <A extends object>(fields: A): DefinedKeys<A> =>
   // SAFETY: `DefinedKeys<A>` is `A` with the keys whose value is `undefined` left out, which this
   // filter does.
-  R.fromEntries(R.toEntries(fields).filter(([, value]) => value !== undefined)) as DefinedKeys<A>;
+  Record.fromEntries(
+    Record.toEntries(fields).filter(([, value]) => value !== undefined),
+  ) as DefinedKeys<A>;
 
 /** A `T` from fields whose optional keys may be `undefined`, those keys left out. */
 export const defined = <T extends object>(fields: Loose<T>): T =>
@@ -34,8 +36,8 @@ export const defined = <T extends object>(fields: Loose<T>): T =>
 /** The entries of `fields` whose value is not `undefined`, for objects with optional keys. */
 export const definedEntries = <A extends object>(
   fields: A,
-): Array<[keyof A & string, Exclude<A[keyof A], undefined>]> =>
-  Arr.filterMap(Struct.keys(fields), (key) => {
+): globalThis.Array<[keyof A & string, Exclude<A[keyof A], undefined>]> =>
+  Array.filterMap(Struct.keys(fields), (key) => {
     const value = fields[key];
     // SAFETY: `value` was just checked not to be `undefined`.
     return value === undefined

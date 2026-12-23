@@ -1,9 +1,9 @@
 import type * as Effect from "effect/Effect";
 import { definedKeys } from "../defined.ts";
 import { DeclarationError } from "../../DeclarationError.ts";
-import * as P from "effect/Predicate";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 import * as Order from "effect/Order";
 import * as Effectable from "effect/Effectable";
 import * as Schema from "effect/Schema";
@@ -91,15 +91,15 @@ export const planOrdered = (s: SelectState, keys: ReadonlyArray<string>): Plan =
       message: "A set operation needs flat selections: select({ a: t.a, ... })",
     });
   }
-  const own = R.keys(selection);
+  const own = Record.keys(selection);
   if (own.length !== keys.length || own.some((k) => !keys.includes(k))) {
     throw new DeclarationError({
       message: `A set operation's queries must select the same fields: ${keys.join(", ")} / ${own.join(", ")}`,
     });
   }
-  const ordered: Selection = R.fromEntries(
-    Arr.sort(
-      R.toEntries(selection),
+  const ordered: Selection = Record.fromEntries(
+    Array.sort(
+      Record.toEntries(selection),
       Order.mapInput(Order.Number, ([k]: readonly [string, unknown]) => keys.indexOf(k)),
     ),
   );
@@ -113,9 +113,9 @@ export const operandOf = (q: AnySetOperand): Operand =>
     : { _tag: "Select", state: (q as AnySelect)["state"] };
 
 export const operandKeys = (o: Operand): ReadonlyArray<string> =>
-  P.isTagged(o, "Compound")
+  Predicate.isTagged(o, "Compound")
     ? o.state.keys
-    : Option.match(o.state.selection, { onNone: () => [], onSome: R.keys });
+    : Option.match(o.state.selection, { onNone: () => [], onSome: Record.keys });
 
 export const renderOperand = (
   c: Compiler,
@@ -124,7 +124,7 @@ export const renderOperand = (
   i: number,
 ): string => {
   const columns = () => keys.map((k) => c.quote(k)).join(", ");
-  if (P.isTagged(o, "Compound"))
+  if (Predicate.isTagged(o, "Compound"))
     return `SELECT ${columns()} FROM (${renderCompound(c, o.state)}) AS ${c.quote(`_s${i}`)}`;
   const s = o.state;
   const sql = renderSelect(c, s, planOrdered(s, keys));
@@ -147,16 +147,16 @@ export const renderCompound = (c: Compiler, s: CompoundState): string => {
 };
 
 export const operandSources = (o: Operand): ReadonlyArray<string> =>
-  P.isTagged(o, "Select") ? sourcesOf(o.state) : compoundSources(o.state);
+  Predicate.isTagged(o, "Select") ? sourcesOf(o.state) : compoundSources(o.state);
 
 export const compoundSources = (s: CompoundState): ReadonlyArray<string> =>
-  Arr.dedupe([s.first, ...s.parts.map((p) => p.operand)].flatMap(operandSources));
+  Array.dedupe([s.first, ...s.parts.map((p) => p.operand)].flatMap(operandSources));
 
 /** The tables a compound query reads, views resolved, for read-your-writes. */
 export const compoundKeys = (s: CompoundState): ReadonlyArray<string> =>
-  Arr.dedupe(
+  Array.dedupe(
     [s.first, ...s.parts.map((p) => p.operand)].flatMap((o) =>
-      P.isTagged(o, "Select") ? keysOf(o.state) : compoundKeys(o.state),
+      Predicate.isTagged(o, "Select") ? keysOf(o.state) : compoundKeys(o.state),
     ),
   );
 
@@ -171,7 +171,7 @@ export const compoundStart = (first: Operand, conn: Connection): CompoundState =
   return {
     conn,
     keys,
-    plan: P.isTagged(first, "Compound") ? first.state.plan : planOrdered(first.state, keys),
+    plan: Predicate.isTagged(first, "Compound") ? first.state.plan : planOrdered(first.state, keys),
     first,
     parts: [],
     orderBy: [],
@@ -188,18 +188,18 @@ export const combine = (
 ): CompoundQuery<any, any, any, any> => {
   const conn = left.state.conn;
   let base: CompoundState;
-  if (P.isTagged(left, "Select")) base = compoundStart(left, conn);
+  if (Predicate.isTagged(left, "Select")) base = compoundStart(left, conn);
   else {
     const s = left.state;
     // INTERSECT binds tighter than UNION and EXCEPT, and ORDER BY / LIMIT apply to the whole.
     const wrap =
-      Arr.isReadonlyArrayNonEmpty(s.orderBy) ||
+      Array.isReadonlyArrayNonEmpty(s.orderBy) ||
       isLimited(s) ||
       (op.startsWith("INTERSECT") && s.parts.some((p) => !p.op.startsWith("INTERSECT")));
     base = wrap ? compoundStart(left, conn) : s;
   }
   const operand = operandOf(right);
-  if (P.isTagged(operand, "Select")) planOrdered(operand.state, base.keys);
+  if (Predicate.isTagged(operand, "Select")) planOrdered(operand.state, base.keys);
   return new CompoundQuery({ ...base, parts: [...base.parts, { op, operand }] });
 };
 
@@ -350,7 +350,7 @@ export class CompoundQuery<
 
   orderBy(...terms: ReadonlyArray<CompoundOrder<Row>>): CompoundQuery<Row, Outer, A, Bound> {
     const order = terms.map((t) =>
-      P.isString(t)
+      Predicate.isString(t)
         ? { key: t, direction: "ASC" as const }
         : { key: t[0], direction: t[1] === "desc" ? ("DESC" as const) : ("ASC" as const) },
     );
@@ -398,7 +398,7 @@ export class CompoundQuery<
     // SAFETY: the subquery's node and columns come from this query's plan, which decodes `Row`.
     return {
       node: compoundNode(this.state),
-      columns: R.values(this.state.plan.fieldSchemas),
+      columns: Record.values(this.state.plan.fieldSchemas),
     } as any;
   }
 
@@ -441,10 +441,10 @@ export const setFunction =
     AnyMarker,
     BothBound<OperandBound<Q>, Rest[number]>
   > => {
-    if (Arr.isReadonlyArrayEmpty(rest))
+    if (Array.isReadonlyArrayEmpty(rest))
       throw new DeclarationError({ message: `${op} needs at least two queries` });
     let acc: any = first;
-    Arr.forEach(rest, (q) => {
+    Array.forEach(rest, (q) => {
       acc = acc[op](q);
     });
     return acc;

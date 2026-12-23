@@ -8,10 +8,10 @@ import * as Locale from "@thomasfosterau/effect-domain/Locale";
 import type { Row } from "@thomasfosterau/effect-orm/internal/row";
 import type * as Type from "@thomasfosterau/effect-domain/Type";
 import * as Table from "@thomasfosterau/effect-orm/Table";
-import * as Arr from "effect/Array";
-import * as Fn from "effect/Function";
+import * as Array from "effect/Array";
+import { cast } from "effect/Function";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
@@ -21,7 +21,7 @@ import { type AnyTables, type Tree, VersionTreeError } from "../VersionTree.ts";
 export type { Row };
 
 /** A keyed level's rows, by key. */
-export type KeyedRows = Readonly<Record<string, Row>>;
+export type KeyedRows = Readonly<globalThis.Record<string, Row>>;
 
 /** The key of a localised leaf's keyed level: a row per locale of each version. */
 export const LOCALE_KEY = "locale";
@@ -70,7 +70,7 @@ export const fail = (message: string): never => {
   throw new VersionTreeError({ message });
 };
 
-const columnIn = (table: Table.AnyTable, key: string) => R.get(Table.getColumns(table), key);
+const columnIn = (table: Table.AnyTable, key: string) => Record.get(Table.getColumns(table), key);
 
 /** Bind `type` to `leaf`: every declared field must have a column on the leaf's path. */
 export const bind = <S>(
@@ -85,7 +85,7 @@ export const bind = <S>(
   }
   const path = [...level.ancestors, leaf];
   const find = (field: string, schema: Schema.Constraint): Option.Option<Bound> =>
-    Arr.findFirst(path, (name) => {
+    Array.findFirst(path, (name) => {
       const own = tables.levels[name];
       if (own === undefined) return Option.none<Bound>();
       return Option.firstSomeOf([
@@ -115,7 +115,7 @@ export const bind = <S>(
     recordsCarried: Option.exists(Option.fromUndefinedOr(tables.keyed[leaf]), (keyed) =>
       Option.isSome(columnIn(keyed, CARRIED_FIELD)),
     ),
-    fields: Arr.map(R.toEntries(type.fields), ([field, schema]) =>
+    fields: Array.map(Record.toEntries(type.fields), ([field, schema]) =>
       Option.getOrElse(find(field, schema), () =>
         fail(`field "${field}" of type "${type.name}" has no column on the path to leaf "${leaf}"`),
       ),
@@ -137,12 +137,12 @@ interface Columns {
 
 /** `values` as the columns take them. */
 export const toColumns = ({ fields }: Binding, values: Row): Columns => {
-  const [stable, state] = Arr.partition(fields, (bound) =>
+  const [stable, state] = Array.partition(fields, (bound) =>
     bound.stable ? Result.succeed(bound) : Result.fail(bound),
   );
   const row = (bounds: ReadonlyArray<Bound>): Row =>
-    R.fromEntries(
-      Arr.map(bounds, ({ field, schema, nullable }) => [
+    Record.fromEntries(
+      Array.map(bounds, ({ field, schema, nullable }) => [
         field,
         nullable ? nullableIn(values, field, schema) : values[field],
       ]),
@@ -152,7 +152,7 @@ export const toColumns = ({ fields }: Binding, values: Row): Columns => {
 
 const encoder = (schema: Schema.Constraint) =>
   // SAFETY: a stored type's fields are plain data schemas, which encode without services.
-  Schema.encodeUnknownOption(Fn.cast<Schema.Constraint, Schema.Codec<unknown>>(schema));
+  Schema.encodeUnknownOption(cast<Schema.Constraint, Schema.Codec<unknown>>(schema));
 
 /**
  * The declared fields `row` holds, encoded as an aggregate's `stored` schema
@@ -160,8 +160,8 @@ const encoder = (schema: Schema.Constraint) =>
  * longer accepts goes through as it is, for `stored` to upgrade or refuse.
  */
 export const toFields = ({ fields }: Binding, row: Row): Row =>
-  R.fromEntries(
-    Arr.flatMap(
+  Record.fromEntries(
+    Array.flatMap(
       fields,
       ({ field, schema, nullable }): ReadonlyArray<readonly [string, unknown]> => {
         const stored = row[field];
@@ -180,10 +180,10 @@ const localeRow = (
   facet: Pick<Locale.Facet, "fields" | "revision" | "lineage">,
   base: boolean,
 ) => ({
-  ...R.fromEntries(
-    Arr.map(Locale.translatable(type), (field) => [
+  ...Record.fromEntries(
+    Array.map(Locale.translatable(type), (field) => [
       translationField(field),
-      Option.flatMap(R.get(type.fields, field), (schema) =>
+      Option.flatMap(Record.get(type.fields, field), (schema) =>
         nullableIn(facet.fields, field, schema),
       ),
     ]),
@@ -192,7 +192,7 @@ const localeRow = (
     [CARRIED_FIELD]: base
       ? Option.none()
       : Option.some(
-          Arr.filter(Locale.translatable(type), (field) => facet.fields[field] !== undefined),
+          Array.filter(Locale.translatable(type), (field) => facet.fields[field] !== undefined),
         ),
   }),
   localeBase: base,
@@ -208,7 +208,7 @@ export const toLocales = (binding: Binding, instance: Type.Instance<Type.Any>): 
   Option.match(Option.fromNullishOr(instance.localisation), {
     onNone: () => ({}),
     onSome: ({ base, revision, facets }) => ({
-      ...R.map(facets, (facet) => localeRow(binding, facet, false)),
+      ...Record.map(facets, (facet) => localeRow(binding, facet, false)),
       [base]: localeRow(binding, { fields: {}, revision, lineage: Option.none() }, true),
     }),
   });
@@ -218,7 +218,7 @@ const carries = (row: Row, field: string): boolean => {
   const carried = row[CARRIED_FIELD];
   return (
     Option.isOption(carried) &&
-    Option.exists(carried, (fields) => Arr.isArray(fields) && Arr.contains(fields, field))
+    Option.exists(carried, (fields) => Array.isArray(fields) && Array.contains(fields, field))
   );
 };
 
@@ -227,24 +227,24 @@ const carries = (row: Row, field: string): boolean => {
  * empty level. A translation the base locale has to answer for is left out.
  */
 export const fromLocales = ({ type }: Binding, level: KeyedRows): Option.Option<Row> => {
-  const rows = R.toEntries(level);
+  const rows = Record.toEntries(level);
   return Option.map(
-    Arr.findFirst(rows, ([, row]) => row["localeBase"] === true),
+    Array.findFirst(rows, ([, row]) => row["localeBase"] === true),
     ([base, baseRow]) => ({
       base,
       revision: baseRow["localeRevision"],
-      facets: R.fromEntries(
-        Arr.map(
-          Arr.filter(rows, ([tag]) => tag !== base),
+      facets: Record.fromEntries(
+        Array.map(
+          Array.filter(rows, ([tag]) => tag !== base),
           ([tag, row]) => [
             tag,
             {
-              fields: R.fromEntries(
-                Arr.flatMap(Locale.translatable(type), (field) => {
+              fields: Record.fromEntries(
+                Array.flatMap(Locale.translatable(type), (field) => {
                   const value = row[translationField(field)];
                   if (!Option.isOption(value)) return [];
                   if (Option.isNone(value) && !carries(row, field)) return [];
-                  const wrapped = Option.exists(R.get(type.fields, field), holdsOption);
+                  const wrapped = Option.exists(Record.get(type.fields, field), holdsOption);
                   return [[field, wrapped ? value : Option.getOrNull(value)] as const];
                 }),
               ),

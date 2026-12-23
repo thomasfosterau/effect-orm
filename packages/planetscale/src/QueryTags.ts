@@ -26,12 +26,12 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Statement from "effect/sql/Statement";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Order from "effect/Order";
 
-export type Tags = Readonly<Record<string, string>>;
+export type Tags = Readonly<globalThis.Record<string, string>>;
 
 /** A tag PlanetScale would not accept. */
 export class InvalidTagError extends Data.TaggedError("InvalidTagError")<{
@@ -53,7 +53,7 @@ export const invalid = (key: string, value: string): Option.Option<string> => {
 };
 
 const firstInvalid = (tags: Tags): Option.Option<InvalidTagError> =>
-  Arr.findFirst(R.toEntries(tags), ([key, value]) =>
+  Array.findFirst(Record.toEntries(tags), ([key, value]) =>
     Option.map(invalid(key, value), (reason) => new InvalidTagError({ key, value, reason })),
   );
 
@@ -62,11 +62,11 @@ const firstInvalid = (tags: Tags): Option.Option<InvalidTagError> =>
  * URL-encoded, values in single quotes. Empty for no tags.
  */
 export const comment = (tags: Tags): string => {
-  const entries = Arr.sort(
-    R.toEntries(tags),
+  const entries = Array.sort(
+    Record.toEntries(tags),
     Order.mapInput(Order.String, ([k]: readonly [string, string]) => k),
   );
-  if (Arr.isReadonlyArrayEmpty(entries)) return "";
+  if (Array.isReadonlyArrayEmpty(entries)) return "";
   const pairs = entries.map(([k, v]) => `${encodeURIComponent(k)}='${encodeURIComponent(v)}'`);
   return `/*${pairs.join(",")}*/`;
 };
@@ -105,7 +105,7 @@ export const transformer =
       const traced = options.traceparent && hex(span.traceId, 32) && hex(span.spanId, 16);
       const text = comment({
         ...fiber.getRef(CurrentTags),
-        ...R.getSomes({
+        ...Record.getSomes({
           traceparent: traced
             ? Option.some(`00-${span.traceId}-${span.spanId}-${span.sampled ? "01" : "00"}`)
             : Option.none(),
@@ -129,6 +129,7 @@ export const layer = (tags: Tags = {}, options: Options = {}): Layer.Layer<never
   return Layer.effectContext(
     Effect.gen(function* () {
       const previous = yield* Statement.CurrentTransformer;
+
       return Context.make(Statement.CurrentTransformer, transformer(options, previous)).pipe(
         Context.add(CurrentTags, tags),
       );

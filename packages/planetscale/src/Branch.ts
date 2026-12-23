@@ -107,11 +107,13 @@ export const preview = <D extends Database.AnyDatabase>(
             ...definedKeys({ roles, inherit }),
             admin: connection,
           });
+
           return { plan: migration, credentials: creds };
         }),
       ),
       ({ credentials: creds }) =>
         Effect.ignore(Credentials.remove(ref, creds, { successor: "postgres" })),
     );
+
     return { branch: info, plan, credentials };
   });

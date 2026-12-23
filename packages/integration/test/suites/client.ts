@@ -4,7 +4,7 @@
  * dialect detection, and the `Client.Service` layers.
  */
 import * as Schema from "effect/Schema";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -46,6 +46,7 @@ export const client = (h: Harness) => {
     Effect.gen(function* () {
       const sql = yield* h.connect;
       yield* h.migrator.apply(database).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+
       return sql;
     });
 
@@ -65,7 +66,7 @@ export const client = (h: Harness) => {
         expect(yield* db.select({ n: count() }).from(events).one()).toEqual({ n: 2 });
         const inApp = yield* appSql.unsafe<{ n: unknown }>(`SELECT count(*) AS n FROM users`)
           .withoutTransform;
-        expect(Number(Arr.getUnsafe(inApp, 0).n)).toBe(1);
+        expect(Number(Array.getUnsafe(inApp, 0).n)).toBe(1);
         // The analytics database has no users table at all.
         const missing = yield* analyticsSql.unsafe(`SELECT count(*) FROM users`).pipe(Effect.flip);
         expect(missing._tag).toBe("SqlError");
@@ -391,6 +392,7 @@ export const client = (h: Harness) => {
         const names = Effect.fn("names")(function* () {
           const db = yield* Db;
           yield* db.insert(s.users).values({ name: "Ada", email: "a@x" });
+
           return {
             replica: yield* db.select({ name: s.users.name }).from(s.users),
             primary: yield* db.app.transaction(db.select({ name: s.users.name }).from(s.users)),
@@ -464,6 +466,7 @@ export const client = (h: Harness) => {
           replicas: [Effect.succeed(replica)],
         }),
       );
+
       return db;
     });
 
@@ -511,6 +514,7 @@ export const client = (h: Harness) => {
               .pipe(Effect.ignore);
             const afterRollback = yield* users;
             yield* db.transaction(db.insert(s.users).values({ name: "Ada", email: "a@x" }));
+
             return { afterRollback, afterCommit: yield* users };
           }),
         );
@@ -590,6 +594,7 @@ export const client = (h: Harness) => {
           Effect.gen(function* () {
             yield* db.insert(s.users).values({ name: "Ada", email: "a@x" });
             const names = yield* db.select({ name: s.users.name }).from(s.users);
+
             return HttpServerResponse.jsonUnsafe(names);
           }).pipe(Effect.orDie),
         );

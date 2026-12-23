@@ -1,4 +1,4 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { citext } from "@electric-sql/pglite/contrib/citext";
 import { cube } from "@electric-sql/pglite/contrib/cube";
 import { earthdistance } from "@electric-sql/pglite/contrib/earthdistance";
@@ -16,7 +16,7 @@ import { it } from "@effect/vitest";
 import { assert, describe, expect, expectTypeOf } from "vite-plus/test";
 import { Client, Database, eq, SchemaObject, Table } from "@thomasfosterau/effect-orm";
 import { Column, Extension, Extensions, Migrator, Pgvector, Postgis } from "../src/index.ts";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
   effect.pipe(
@@ -36,8 +36,8 @@ describe("Extensions", () => {
   });
 
   it("cover every extension once", () => {
-    const names = R.values(Extensions).map((extension) => extension.name);
-    expect(Arr.dedupe(names)).toEqual(names);
+    const names = Record.values(Extensions).map((extension) => extension.name);
+    expect(Array.dedupe(names)).toEqual(names);
     expect(names).toEqual(expect.arrayContaining(["pg_trgm", "plpgsql", "postgres_fdw"]));
     expectTypeOf(Extensions.hstorePlpython3u).toEqualTypeOf<
       Extension.Extension<"hstore_plpython3u", "hstore" | "plpython3u">

@@ -1,4 +1,4 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { PgliteClient } from "@effect/sql-pglite";
 import * as Effect from "effect/Effect";
 import * as MutableHashMap from "effect/MutableHashMap";
@@ -51,7 +51,7 @@ const isMember = (role: string, group: string) =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     sql
       .unsafe<{ ok: boolean }>(`SELECT pg_has_role('${role}', '${group}', 'MEMBER') AS ok`)
-      .withoutTransform.pipe(Effect.map((rows) => Arr.getUnsafe(rows, 0).ok)),
+      .withoutTransform.pipe(Effect.map((rows) => Array.getUnsafe(rows, 0).ok)),
   );
 
 describe("Credentials", () => {
@@ -98,7 +98,7 @@ describe("Credentials", () => {
         expect(yield* isMember("api", "app_writer")).toBe(false);
         // The login role itself has none of PlanetScale's built-in roles.
         expect(
-          Arr.fromIterable(MutableHashMap.values(fake.roles)).find((r) => r.name === "api")
+          Array.fromIterable(MutableHashMap.values(fake.roles)).find((r) => r.name === "api")
             ?.inherited,
         ).toEqual([]);
         // Each admin connection is short-lived and inherits `postgres`, and is deleted after.
@@ -120,7 +120,9 @@ describe("Credentials", () => {
           Credentials.create({ database: "app" }, { name: "api", roles: ["not_declared"] }),
         );
         expect(Exit.isFailure(exit)).toBe(true);
-        expect(Arr.fromIterable(MutableHashMap.values(fake.roles)).map((r) => r.name)).toEqual([]);
+        expect(Array.fromIterable(MutableHashMap.values(fake.roles)).map((r) => r.name)).toEqual(
+          [],
+        );
       }),
     ),
   );
@@ -169,7 +171,7 @@ describe("Branch.preview", () => {
 describe("Connection.config", () => {
   it.live("connects replicas directly and the primary through PgBouncer when pooled", () =>
     Effect.gen(function* () {
-      const seen: Array<unknown> = [];
+      const seen: globalThis.Array<unknown> = [];
       const client = yield* SqlClient.SqlClient;
       const creds = {
         host: "abc.horizon.psdb.cloud",

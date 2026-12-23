@@ -45,9 +45,9 @@ import {
 } from "@thomasfosterau/effect-orm/Expr";
 import * as Extension from "./Extension.ts";
 import * as Tinql from "./Tinql.ts";
-import * as P from "effect/Predicate";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 import { withAndWhere } from "./internal/indexOptions.ts";
 
 /** The `tin` extension. */
@@ -67,7 +67,7 @@ const textNode = (t: Expr<OrNullable<string>, string> | string): Node =>
   isExpr(t) ? t.node : param(t, Schema.String);
 
 const call = (name: string, args: ReadonlyArray<Node | Option.Option<Node>>): Node => {
-  const parts: Array<string | Node> = [`${name}(`];
+  const parts: globalThis.Array<string | Node> = [`${name}(`];
   args
     .flatMap((a) => (Option.isOption(a) ? Option.toArray(a) : [a]))
     .forEach((a, i) => parts.push(...(i ? [", ", a] : [a])));
@@ -82,7 +82,7 @@ const real = (n?: number): Option.Option<Node> =>
 
 const texts = (values?: ReadonlyArray<string>): Option.Option<Node> =>
   Option.map(Option.fromUndefinedOr(values), (vs) =>
-    Arr.isReadonlyArrayEmpty(vs)
+    Array.isReadonlyArrayEmpty(vs)
       ? raw("ARRAY[]::text[]")
       : raw("ARRAY[", ...vs.flatMap((v, i) => [i ? ", " : "", param(v, Schema.String)]), "]"),
   );
@@ -109,7 +109,7 @@ export const searchAny = <T extends OrNullable<string>, L extends string>(
   column: Expr<T, L>,
   queries: ReadonlyArray<Tinql.Query | string>,
 ): Expr<NullIf<T, boolean>, L | PostgresOnly> =>
-  Arr.isReadonlyArrayEmpty(queries)
+  Array.isReadonlyArrayEmpty(queries)
     ? make(raw("FALSE"), resultOf(SqlBoolean, column))
     : make(
         raw(
@@ -300,7 +300,7 @@ export interface IndexOptions {
   readonly where?: Expr<OrNullable<boolean>, string>;
 }
 
-const optionNames: Record<Exclude<keyof IndexOptions, "where">, string> = {
+const optionNames: globalThis.Record<Exclude<keyof IndexOptions, "where">, string> = {
   k1: "k1",
   b: "b",
   scoreStopWords: "score_stop_words",
@@ -330,11 +330,12 @@ export const index = <const N extends string, T extends Table.AnyTable>(
   column: Expr<OrNullable<string>, Table.Scope<T>>,
   options: IndexOptions = {},
 ): Index.Index<N, "tin"> => {
-  const withOptions: Record<string, string | number> = {};
-  Arr.forEach(R.toEntries(optionNames), ([key, sqlName]) => {
+  const withOptions: globalThis.Record<string, string | number> = {};
+  Array.forEach(Record.toEntries(optionNames), ([key, sqlName]) => {
     const value = options[key];
     if (value === undefined) return;
-    withOptions[sqlName] = P.isString(value) || P.isNumber(value) ? value : value.join(",");
+    withOptions[sqlName] =
+      Predicate.isString(value) || Predicate.isNumber(value) ? value : value.join(",");
   });
   return Index.make(name, table, [column], {
     using: "tin",
@@ -362,7 +363,7 @@ export const scoreInspect = (
   SqlClient.SqlClient
 > =>
   Effect.flatMap(SqlClient.SqlClient, (sql) => {
-    const name = P.isString(indexRef) ? indexRef : indexRef.name;
+    const name = Predicate.isString(indexRef) ? indexRef : indexRef.name;
     const text = Tinql.isQuery(query) ? query.text : query;
     const args = [
       sql`${name}::regclass`,

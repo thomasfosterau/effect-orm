@@ -2,7 +2,7 @@
  * Postgres range and multirange types: values round-trip as `Range`s, and
  * the range operators and functions are typed by the element type.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as BigDecimal from "effect/BigDecimal";
 import * as DateTime from "effect/DateTime";
@@ -55,9 +55,9 @@ export const postgresRanges = (h: Harness) => {
         const db = yield* setup(h, app);
         yield* db.insert(bookings).values(seed);
         const rows = yield* db.select().from(bookings).orderBy(asc(bookings.id));
-        expectTypeOf(Arr.getUnsafe(rows, 0).seats).toEqualTypeOf<Range.Range<number>>();
-        expectTypeOf(Arr.getUnsafe(rows, 0).during).toEqualTypeOf<Range.Range<DateTime.Utc>>();
-        expectTypeOf(Arr.getUnsafe(rows, 0).slots).toEqualTypeOf<
+        expectTypeOf(Array.getUnsafe(rows, 0).seats).toEqualTypeOf<Range.Range<number>>();
+        expectTypeOf(Array.getUnsafe(rows, 0).during).toEqualTypeOf<Range.Range<DateTime.Utc>>();
+        expectTypeOf(Array.getUnsafe(rows, 0).slots).toEqualTypeOf<
           Option.Option<Range.Multirange<number>>
         >();
         const [a, b] = rows;

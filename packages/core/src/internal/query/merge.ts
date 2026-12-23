@@ -1,8 +1,8 @@
 import * as Effect from "effect/Effect";
 import type { MutableRow } from "../row.ts";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Match from "effect/Match";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Effectable from "effect/Effectable";
 import type { SqlError } from "effect/sql/SqlError";
@@ -117,8 +117,8 @@ export const resolveMerge = (s: MergeState): Effect.Effect<MergeState> =>
 export const renderMergeInsert = (c: Compiler, table: Table.AnyTable, values: MutableRow) => {
   const m = Table.meta(table);
   const row = withSyncDefaults(table, values);
-  const columns = R.values(m.columns).filter((col) => row[col.key] !== undefined);
-  if (Arr.isReadonlyArrayEmpty(columns)) return "INSERT DEFAULT VALUES";
+  const columns = Record.values(m.columns).filter((col) => row[col.key] !== undefined);
+  if (Array.isReadonlyArrayEmpty(columns)) return "INSERT DEFAULT VALUES";
   const exprs = columns.map((col) => {
     const v = row[col.key];
     return c.node(isExpr(v) ? v.node : bindTo(col, v), true);
@@ -138,7 +138,7 @@ export const renderMergeAct = (c: Compiler, table: Table.AnyTable, act: MergeAct
 export const renderMerge = (c: Compiler, s: MergeState, returning?: Plan): string => {
   postgresOnly(c, "MERGE statements");
   let sql = `MERGE INTO ${renderTable(c, s.table)} USING ${renderTable(c, s.source)} ON ${c.node(s.on, true)}`;
-  Arr.forEach(s.clauses, (clause) => {
+  Array.forEach(s.clauses, (clause) => {
     sql += ` WHEN ${clause.when}`;
     if (Option.isSome(clause.and)) sql += ` AND ${c.node(clause.and.value, true)}`;
     sql += ` THEN ${renderMergeAct(c, s.table, clause.act)}`;
@@ -155,7 +155,7 @@ export const compileMerge =
   };
 
 export const mergeSources = (s: MergeState) =>
-  Arr.dedupe([
+  Array.dedupe([
     ...writeSources(s.table, [
       s.on,
       ...s.clauses.flatMap((cl) => [
@@ -260,7 +260,7 @@ export class MergeNotMatched<T extends Table.AnyTable, S extends string> {
 }
 
 /** A selection `returning` accepts: the target's columns, and `Postgres.mergeAction()`. */
-export type MergeReturning<T extends Table.AnyTable> = Record<
+export type MergeReturning<T extends Table.AnyTable> = globalThis.Record<
   string,
   Expr<any, Table.Scope<T> | MergeAction>
 >;
@@ -303,7 +303,7 @@ export class MergeQuery<T extends Table.AnyTable, S extends string> extends Effe
   returning<const R extends MergeReturning<T>>(
     selection: R,
   ): ReturningQuery<SelectionResult<R, never>, Table.Dialects<T>>;
-  returning(selection?: Record<string, AnyExpr>): ReturningQuery<any, any, any> {
+  returning(selection?: globalThis.Record<string, AnyExpr>): ReturningQuery<any, any, any> {
     return new ReturningQuery(
       this.state.conn,
       this.state.table,

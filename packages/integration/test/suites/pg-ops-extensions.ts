@@ -24,15 +24,16 @@ import {
   Wal2json,
 } from "@thomasfosterau/effect-orm-pg";
 import { type Harness, plain, rawQuery, setup, test } from "../harness.ts";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 
 /** Whether `name` can be installed here; logs a warning when it can't. */
 const available = (name: string) =>
   Effect.gen(function* () {
     const rows = yield* rawQuery(`SELECT 1 FROM pg_available_extensions WHERE name = $1`, [name]);
-    if (Arr.isReadonlyArrayEmpty(rows))
+    if (Array.isReadonlyArrayEmpty(rows))
       yield* Effect.logWarning(`${name} is not installed on this server; skipping`);
-    return Arr.isReadonlyArrayNonEmpty(rows);
+
+    return Array.isReadonlyArrayNonEmpty(rows);
   });
 
 /** A `current_setting` row: NULL when the setting isn't defined. */
@@ -41,7 +42,7 @@ const SettingRows = Schema.Array(Schema.Struct({ value: Schema.OptionFromNullOr(
 const setting = (name: string) =>
   rawQuery(`SELECT current_setting($1, true) AS value`, [name]).pipe(
     Effect.flatMap(Schema.decodeUnknownEffect(SettingRows)),
-    Effect.map((rows) => Option.flatMap(Arr.head(rows), (row) => row.value)),
+    Effect.map((rows) => Option.flatMap(Array.head(rows), (row) => row.value)),
   );
 
 export const postgresOpsExtensions = (h: Harness) => {
@@ -105,7 +106,7 @@ export const postgresOpsExtensions = (h: Harness) => {
         expect(withIndex.uses(byAuthor)).toBe(true);
         expect(withIndex.indexes).toContain("posts_author");
         expect(withIndex.cost).toBeLessThan(without.cost);
-        expect(Arr.getUnsafe(withIndex.hypothetical, 0).size).toBeGreaterThan(0);
+        expect(Array.getUnsafe(withIndex.hypothetical, 0).size).toBeGreaterThan(0);
         // Nothing was built, and nothing is left behind.
         const left = yield* rawQuery(`SELECT * FROM hypopg_list_indexes`);
         expect(left).toEqual([]);

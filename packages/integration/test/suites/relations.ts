@@ -3,7 +3,7 @@
  * rows (one query per relation and level), nesting, many-to-many over a
  * junction table, self-references, and join conditions.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -37,6 +37,7 @@ const countingSelects = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       context: base.context,
     });
     const result = yield* Effect.withTracer(effect, tracer);
+
     return { result, selects };
   });
 
@@ -169,6 +170,7 @@ export const relations = (h: Harness) => {
         { postId: drizzle.id, tagId: orm.id },
         { postId: drizzle.id, tagId: ts.id },
       ]);
+
       return { ada: ada, bob: bob, cy: cy, effect: effect, drizzle: drizzle, hello: hello };
     });
 
@@ -198,8 +200,8 @@ export const relations = (h: Harness) => {
               }),
             ),
         );
-        expectTypeOf(Arr.getUnsafe(result, 0).author).toEqualTypeOf<Table.Select<typeof users>>();
-        expectTypeOf(Arr.getUnsafe(result, 0).reviewer).toEqualTypeOf<
+        expectTypeOf(Array.getUnsafe(result, 0).author).toEqualTypeOf<Table.Select<typeof users>>();
+        expectTypeOf(Array.getUnsafe(result, 0).reviewer).toEqualTypeOf<
           Option.Option<Table.Select<typeof users>>
         >();
         expect(
@@ -231,7 +233,7 @@ export const relations = (h: Harness) => {
               }),
             ),
         );
-        expectTypeOf(Arr.getUnsafe(result, 0).posts).toEqualTypeOf<
+        expectTypeOf(Array.getUnsafe(result, 0).posts).toEqualTypeOf<
           ReadonlyArray<Table.Select<typeof posts>>
         >();
         expect(result.map((u) => [u.name, u.posts.map((p) => p.title)])).toEqual([
@@ -258,7 +260,7 @@ export const relations = (h: Harness) => {
               }),
             ),
         );
-        expectTypeOf(Arr.getUnsafe(result, 0).tags).toEqualTypeOf<
+        expectTypeOf(Array.getUnsafe(result, 0).tags).toEqualTypeOf<
           ReadonlyArray<Table.Select<typeof tags>>
         >();
         expect(result.map((p) => [p.title, p.tags.map((t) => t.label)])).toEqual([
@@ -307,9 +309,9 @@ export const relations = (h: Harness) => {
               }),
             ),
         );
-        const ada = Arr.getUnsafe(result, 0);
+        const ada = Array.getUnsafe(result, 0);
         expectTypeOf(
-          Arr.getUnsafe(Arr.getUnsafe(ada.posts, 0).comments, 0).author.name,
+          Array.getUnsafe(Array.getUnsafe(ada.posts, 0).comments, 0).author.name,
         ).toEqualTypeOf<string>();
         expect(
           ada.posts.map((p) => [
@@ -321,7 +323,7 @@ export const relations = (h: Harness) => {
           ["Drizzle", []],
         ]);
         expect(
-          Arr.getUnsafe(result, 1)
+          Array.getUnsafe(result, 1)
             .posts.at(0)
             ?.comments.map((comment) => comment.author.name),
         ).toEqual(["Ada"]);
@@ -353,13 +355,13 @@ export const relations = (h: Harness) => {
         const adasPosts = yield* Relation.fetch(db, postsOf, ada);
         expectTypeOf(adasPosts).toEqualTypeOf<ReadonlyArray<Table.Select<typeof posts>>>();
         expect(adasPosts.map((p) => p.title)).toEqual(["Effect", "Drizzle"]);
-        const author = yield* Relation.fetch(db, authorOf, Arr.getUnsafe(adasPosts, 0));
+        const author = yield* Relation.fetch(db, authorOf, Array.getUnsafe(adasPosts, 0));
         expectTypeOf(author).toEqualTypeOf<Table.Select<typeof users>>();
         expect(author.name).toBe("Ada");
         const reviewer = yield* Relation.fetch(
           db,
           Relation.one(posts.reviewerId),
-          Arr.getUnsafe(adasPosts, 0),
+          Array.getUnsafe(adasPosts, 0),
         );
         expect(reviewer).toEqual(Option.none());
         const both = yield* Relation.fetch(db, postsOf, [ada, bob]);
@@ -396,7 +398,7 @@ export const relations = (h: Harness) => {
               .pipe(Relation.load(db, { posts: Relation.many(posts.authorId) }));
           }),
         );
-        expect(Arr.getUnsafe(result, 0).posts.map((p) => p.title)).toEqual(["New"]);
+        expect(Array.getUnsafe(result, 0).posts.map((p) => p.title)).toEqual(["New"]);
       }),
     );
 
@@ -418,7 +420,7 @@ export const relations = (h: Harness) => {
               reports: Relation.many(emps.managerId, { from: emps, orderBy: [asc(emps.name)] }),
             }),
           );
-        expectTypeOf(Arr.getUnsafe(rows, 0).manager).toEqualTypeOf<
+        expectTypeOf(Array.getUnsafe(rows, 0).manager).toEqualTypeOf<
           Option.Option<Table.Select<typeof emps>>
         >();
         expect(
@@ -451,14 +453,14 @@ export const relations = (h: Harness) => {
             .orderBy(asc(users.id)),
         );
         expect(selects).toBe(1);
-        const ada = Arr.getUnsafe(result, 0);
+        const ada = Array.getUnsafe(result, 0);
         expectTypeOf(
-          Arr.getUnsafe(Arr.getUnsafe(ada.posts, 0).comments, 0).author.name,
+          Array.getUnsafe(Array.getUnsafe(ada.posts, 0).comments, 0).author.name,
         ).toEqualTypeOf<string>();
-        expectTypeOf(Arr.getUnsafe(ada.posts, 0).reviewer).toEqualTypeOf<
+        expectTypeOf(Array.getUnsafe(ada.posts, 0).reviewer).toEqualTypeOf<
           Option.Option<Table.Select<typeof users>>
         >();
-        expectTypeOf(Arr.getUnsafe(ada.posts, 0).publishedAt).toEqualTypeOf<
+        expectTypeOf(Array.getUnsafe(ada.posts, 0).publishedAt).toEqualTypeOf<
           Option.Option<DateTime.Utc>
         >();
         expect(
@@ -482,11 +484,11 @@ export const relations = (h: Harness) => {
           ["Drizzle", false, null, "Bob", ["orm", "sql", "ts"], []],
         ]);
         expect(
-          Arr.getUnsafe(result, 1).posts.map((p) =>
+          Array.getUnsafe(result, 1).posts.map((p) =>
             p.comments.map((comment) => comment.author.name),
           ),
         ).toEqual([["Ada"]]);
-        expect(Arr.getUnsafe(result, 2).posts).toEqual([]);
+        expect(Array.getUnsafe(result, 2).posts).toEqual([]);
       }),
     );
 
@@ -500,8 +502,8 @@ export const relations = (h: Harness) => {
           })
           .from(posts)
           .orderBy(asc(posts.id));
-        expectTypeOf(Arr.getUnsafe(rows, 0).author).toEqualTypeOf<Table.Select<typeof users>>();
-        expectTypeOf(Arr.getUnsafe(rows, 0).reviewer).toEqualTypeOf<
+        expectTypeOf(Array.getUnsafe(rows, 0).author).toEqualTypeOf<Table.Select<typeof users>>();
+        expectTypeOf(Array.getUnsafe(rows, 0).reviewer).toEqualTypeOf<
           Option.Option<Table.Select<typeof users>>
         >();
         expect(

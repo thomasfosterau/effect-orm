@@ -17,7 +17,7 @@
  */
 import { jsonText } from "./internal/json.ts";
 import { DeclarationError } from "./DeclarationError.ts";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import type * as DateTime from "effect/DateTime";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -31,7 +31,7 @@ import { Float, FloatOrText } from "./internal/float.ts";
 import type { JsonCodec, JsonInfo } from "./Json.ts";
 import type * as Requirement from "./Requirement.ts";
 import { defined, definedKeys } from "./internal/defined.ts";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 
 /** A codec with no service requirements. */
@@ -211,7 +211,9 @@ export class ColumnBuilder<
     return this.with({
       collation: collationSql(collation),
       ...definedKeys({
-        dependsOn: P.isString(collation) ? undefined : [...this.config.dependsOn, collation],
+        dependsOn: Predicate.isString(collation)
+          ? undefined
+          : [...this.config.dependsOn, collation],
       }),
     });
   }
@@ -243,15 +245,15 @@ export class ColumnBuilder<
     expression: string | SqlDefault,
     options?: { readonly dependsOn?: ReadonlyArray<object> },
   ): ColumnBuilder<S, NotNull, true, PrimaryKey, Generated, Ref> {
-    const sql = P.isString(expression) ? expression : expression.sql;
+    const sql = Predicate.isString(expression) ? expression : expression.sql;
     const deps = [
-      ...(P.isString(expression) ? [] : expression.dependsOn),
+      ...(Predicate.isString(expression) ? [] : expression.dependsOn),
       ...(options?.dependsOn ?? []),
     ];
     return this.with({
       defaultSql: sql,
       ...definedKeys({
-        dependsOn: Arr.isReadonlyArrayNonEmpty(deps)
+        dependsOn: Array.isReadonlyArrayNonEmpty(deps)
           ? [...this.config.dependsOn, ...deps]
           : undefined,
       }),
@@ -361,7 +363,7 @@ export interface CollationRef {
 
 /** A collation's name as SQL: a string is quoted, a declared one is already. */
 export const collationSql = (c: string | CollationRef): string =>
-  P.isString(c) ? `"${c.replaceAll('"', '""')}"` : c.collation;
+  Predicate.isString(c) ? `"${c.replaceAll('"', '""')}"` : c.collation;
 
 /** A SQL default with the schema objects it needs (see `defaultSql`). */
 export interface SqlDefault {
@@ -560,7 +562,7 @@ declare module "effect/Schema" {
  * checks' (an `.annotate(...)` after `.check(...)` lands on the last check).
  */
 export const annotation = <A>(ast: SchemaAST.AST, key: string): Option.Option<A> =>
-  Arr.findLast(
+  Array.findLast(
     [ast.annotations, ...(ast.checks ?? []).map((c) => c.annotations)],
     // SAFETY: the caller names the annotation's type along with its key.
     (annotations) => Option.map(Option.fromUndefinedOr(annotations?.[key]), (value) => value as A),
@@ -668,11 +670,11 @@ const representationOf = (
   );
 
 const checkIds = (ast: SchemaAST.AST): ReadonlyArray<Representation> =>
-  (ast.checks ?? []).flatMap((check) => Arr.fromOption(representationOf(check.annotations)));
+  (ast.checks ?? []).flatMap((check) => Array.fromOption(representationOf(check.annotations)));
 
 /** The id of a checked or declared schema (`effect/schema/isInt`, `effect/schema/Date`...). */
 export const schemaIds = (ast: SchemaAST.AST): ReadonlyArray<string> => [
-  ...Arr.fromOption(Option.map(representationOf(ast.annotations), (r) => r.id)),
+  ...Array.fromOption(Option.map(representationOf(ast.annotations), (r) => r.id)),
   ...checkIds(ast).map((r) => r.id),
 ];
 
@@ -683,15 +685,15 @@ export const composeStorage = (storage: AnyCodec, field: AnyCodec): AnyCodec =>
 
 const literalKind = (ast: SchemaAST.AST): Option.Option<"string" | "number" | "boolean"> => {
   const members = SchemaAST.isLiteral(ast) ? [ast] : SchemaAST.isUnion(ast) ? ast.types : [];
-  if (Arr.isReadonlyArrayEmpty(members) || !members.every((t) => SchemaAST.isLiteral(t)))
+  if (Array.isReadonlyArrayEmpty(members) || !members.every((t) => SchemaAST.isLiteral(t)))
     return Option.none();
-  const kinds = Arr.dedupe(
+  const kinds = Array.dedupe(
     members.map((t) =>
-      P.isString(t.literal)
+      Predicate.isString(t.literal)
         ? "string"
-        : P.isNumber(t.literal)
+        : Predicate.isNumber(t.literal)
           ? "number"
-          : P.isBoolean(t.literal)
+          : Predicate.isBoolean(t.literal)
             ? "boolean"
             : undefined,
     ),
@@ -792,9 +794,11 @@ export const fromSchemaWith = (
     const from = (field as { readonly from?: { readonly members?: unknown } }).from;
     const rest = Option.fromUndefinedOr(from?.members).pipe(
       // SAFETY: a union schema's `members` are its member codecs.
-      Option.filter((members): members is ReadonlyArray<AnyCodec> => Array.isArray(members)),
+      Option.filter((members): members is ReadonlyArray<AnyCodec> =>
+        globalThis.Array.isArray(members),
+      ),
       Option.map((members) => members.filter((m) => SchemaAST.toEncoded(m.ast)._tag !== "Null")),
-      Option.flatMap((rest) => (rest.length === 1 ? Arr.head(rest) : Option.none())),
+      Option.flatMap((rest) => (rest.length === 1 ? Array.head(rest) : Option.none())),
     );
     if (Option.isNone(rest))
       throw new DeclarationError({

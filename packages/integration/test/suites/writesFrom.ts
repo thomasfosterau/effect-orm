@@ -9,7 +9,7 @@ import { and, asc, count, eq } from "@thomasfosterau/effect-orm";
 import * as Pg from "@thomasfosterau/effect-orm-pg";
 import type { Harness } from "../harness.ts";
 import { fixture } from "../schema.ts";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Order from "effect/Order";
 
 export const writesFrom = (h: Harness) => {
@@ -28,7 +28,7 @@ export const writesFrom = (h: Harness) => {
           )
           .returning({ text: s.samples.text, int: s.samples.int });
         expect(
-          Arr.sort(
+          Array.sort(
             rows,
             Order.mapInput(Order.String, (r: (typeof rows)[number]) =>
               Option.getOrElse(r.text, () => ""),
@@ -97,7 +97,7 @@ export const writesFrom = (h: Harness) => {
           .where(and(eq(s.posts.authorId, s.users.id), eq(s.posts.status, "draft")))
           .returning();
         expect(
-          Arr.sort(
+          Array.sort(
             rows.map((r) => r.title),
             Order.String,
           ),
@@ -173,7 +173,7 @@ export const writesFrom = (h: Harness) => {
               .where(eq(comments.authorId, users.id))
               .returning();
             expect(
-              Arr.sort(
+              Array.sort(
                 rest.map((r) => r.body),
                 Order.String,
               ),

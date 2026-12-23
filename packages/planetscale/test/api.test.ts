@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { plain } from "./plain.ts";
 import * as Effect from "effect/Effect";
 import * as MutableHashMap from "effect/MutableHashMap";
@@ -91,7 +91,7 @@ describe("PlanetScale API", () => {
         expect(plain(role.password)).toBe("pscale_pw_r1");
         yield* Api.deleteRole("app", "main", role.id, { successor: "postgres" });
       }).pipe(Effect.provide(layer()));
-      expect(Arr.getUnsafe(fake.calls, 0).body).toEqual({
+      expect(Array.getUnsafe(fake.calls, 0).body).toEqual({
         name: "svc",
         ttl: 3600,
         inherited_roles: [],

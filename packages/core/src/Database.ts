@@ -23,7 +23,7 @@
  *     )
  */
 import type * as Effect from "effect/Effect";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as MutableHashSet from "effect/MutableHashSet";
 import { DeclarationError } from "./DeclarationError.ts";
 import type * as Client from "./Client.ts";
@@ -33,14 +33,14 @@ import type * as Requirement from "./Requirement.ts";
 import * as SchemaObject from "./SchemaObject.ts";
 import * as Table from "./Table.ts";
 import type { ViewTypeId } from "./View.ts";
-import * as R from "effect/Record";
-import * as P from "effect/Predicate";
+import * as Record from "effect/Record";
+import * as Predicate from "effect/Predicate";
 
 export const TypeId: unique symbol = Symbol.for("effect-orm/Database");
 export type TypeId = typeof TypeId;
 
 /** Tables, views and other schema objects, keyed however you like. */
-export type Objects = Record<string, Declarable>;
+export type Objects = globalThis.Record<string, Declarable>;
 
 // For `Members<X>` (variadic `make`), the one index signature holds the tables among `X`.
 type TablesOf<O> = {
@@ -187,9 +187,9 @@ export type CheckItems<I extends ReadonlyArray<Item>> = {
   readonly [K in keyof I]: I[K] & ItemCovered<I[K], Requirement.ProvidedBy<Flatten<I[number]>>>;
 };
 
-const isGroup = (u: unknown): u is Group<any> => P.isObjectOrArray(u) && GroupTypeId in u;
+const isGroup = (u: unknown): u is Group<any> => Predicate.isObjectOrArray(u) && GroupTypeId in u;
 
-const flatten = (items: ReadonlyArray<unknown>): Array<Declarable> =>
+const flatten = (items: ReadonlyArray<unknown>): globalThis.Array<Declarable> =>
   // SAFETY: `make`'s types admit only tables, schema objects and groups of them.
   items.flatMap((i) => (isGroup(i) ? flatten(i.objects) : [i as Declarable]));
 
@@ -216,7 +216,7 @@ export const group = <const I extends ReadonlyArray<Item>>(
 ): Group<Flatten<I[number]>> => ({
   [GroupTypeId]: GroupTypeId,
   // SAFETY: `flatten` keeps the items' objects, so their union type.
-  objects: flatten(items) as Array<Flatten<I[number]>>,
+  objects: flatten(items) as globalThis.Array<Flatten<I[number]>>,
   pipe() {
     return pipeArguments(this, arguments);
   },
@@ -256,7 +256,7 @@ export const make: Make = (name: string, ...args: ReadonlyArray<unknown>): any =
   // SAFETY: a single argument that is no table, schema object or group is the record of objects.
   const objects: Objects = record
     ? (args[0] as Objects)
-    : R.fromEntries(
+    : Record.fromEntries(
         flatten(args).map((o) => {
           const key = keyOf(o);
           return [Table.isTable(o) && !key.includes(".") ? Table.meta(o).sqlName : key, o];
@@ -271,8 +271,8 @@ const fromRecord = <Name extends string, O extends Objects>(
   count?: number,
 ): Database<Name, O> => {
   const seen = MutableHashSet.empty<string>();
-  const tables: Record<string, Table.AnyTable> = {};
-  Arr.forEach(R.toEntries(objects), ([key, object]) => {
+  const tables: globalThis.Record<string, Table.AnyTable> = {};
+  Array.forEach(Record.toEntries(objects), ([key, object]) => {
     let id: string;
     if (Table.isTable(object)) {
       const m = Table.meta(object);
@@ -369,7 +369,7 @@ export const add = <
 export type AnyTableOf<D extends AnyDatabase> = Table.AnyTable & {
   readonly [Table.TableTypeId]: Table.TableMeta<
     string,
-    Record<string, Table.AnyColumn>,
+    globalThis.Record<string, Table.AnyColumn>,
     TableNames<D>
   >;
 };
@@ -387,11 +387,12 @@ export const table = <D extends AnyDatabase>(
   name: string,
 ): Option.Option<AnyTableOf<D>> => {
   // SAFETY: a database's tables are tables, by key.
-  const tables = database.tables as Record<string, Table.AnyTable>;
+  const tables = database.tables as globalThis.Record<string, Table.AnyTable>;
   const byKey = Object.hasOwn(tables, name) ? tables[name] : undefined;
   return Option.fromUndefinedOr(
-    byKey ?? R.values(tables).find((t) => Table.meta(t).sqlName === name),
+    byKey ?? Record.values(tables).find((t) => Table.meta(t).sqlName === name),
   );
 };
 
-export const isDatabase = (u: unknown): u is AnyDatabase => P.isObjectOrArray(u) && TypeId in u;
+export const isDatabase = (u: unknown): u is AnyDatabase =>
+  Predicate.isObjectOrArray(u) && TypeId in u;

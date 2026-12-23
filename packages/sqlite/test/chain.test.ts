@@ -1,4 +1,4 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -71,8 +71,8 @@ describe("Database.add: version steps", () => {
 
           const plan = yield* Migrator.plan(app);
           expect(plan.steps).toHaveLength(1);
-          expect(Arr.getUnsafe(plan.steps, 0).step).toBe(1);
-          expect(Arr.getUnsafe(plan.steps, 0).expand).toEqual([
+          expect(Array.getUnsafe(plan.steps, 0).step).toBe(1);
+          expect(Array.getUnsafe(plan.steps, 0).expand).toEqual([
             `ALTER TABLE "users" ADD COLUMN "first_name" TEXT`,
             `ALTER TABLE "users" ADD COLUMN "last_name" TEXT`,
           ]);

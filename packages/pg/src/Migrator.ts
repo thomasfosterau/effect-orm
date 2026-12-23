@@ -49,11 +49,11 @@ import type { TriggerDefinition } from "./Trigger.ts";
 import type { DomainDefinition, EnumDefinition, RangeDefinition } from "./Type.ts";
 import * as Sequence from "./Sequence.ts";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 import * as Option from "effect/Option";
 import { numericLiteral } from "@thomasfosterau/effect-orm/internal/numeric";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Match from "effect/Match";
 import { constraintBody } from "@thomasfosterau/effect-orm/internal/constraintBody";
 
@@ -131,10 +131,10 @@ const alterIdentity = (
   if (Option.isNone(from)) return [`${t} ALTER COLUMN ${c} ADD ${identityClause(to.value)}`];
   const { always: a, ...next } = to.value;
   const { always: b, ...prior } = from.value;
-  const out: Array<string> = [];
+  const out: globalThis.Array<string> = [];
   if (a !== b) out.push(`${t} ALTER COLUMN ${c} SET GENERATED ${a ? "ALWAYS" : "BY DEFAULT"}`);
   const options = Sequence.optionClauses(next, prior);
-  if (Arr.isReadonlyArrayNonEmpty(options)) {
+  if (Array.isReadonlyArrayNonEmpty(options)) {
     out.push(`${t} ALTER COLUMN ${c} ${options.map((o) => `SET ${o}`).join(" ")}`);
   }
   return out;
@@ -198,7 +198,7 @@ const partitionClause = (table: Snapshot.TableSnapshot): string => {
 /** The table options the Postgres `Table` helpers store (`unlogged`, `storage`, ...). */
 interface TableOptions {
   readonly unlogged?: boolean;
-  readonly storage?: Readonly<Record<string, string>>;
+  readonly storage?: Readonly<globalThis.Record<string, string>>;
   readonly tablespace?: string;
   readonly inherits?: ReadonlyArray<ReadonlyArray<string>>;
   readonly partitionOf?: PartitionOf;
@@ -211,27 +211,27 @@ const tableOptions = (table: Snapshot.TableSnapshot): TableOptions =>
 
 const qualified = (name: ReadonlyArray<string>): string => name.map(q).join(".");
 
-const storageList = (storage: Readonly<Record<string, string>>): string =>
-  R.toEntries(storage)
+const storageList = (storage: Readonly<globalThis.Record<string, string>>): string =>
+  Record.toEntries(storage)
     .map(([k, v]) => `${k} = ${v}`)
     .join(", ");
 
 export const createTable = (table: Snapshot.TableSnapshot): string => {
   const o = tableOptions(table);
   Option.map(
-    Arr.findFirst(["strict", "withoutRowid"], (k) => k in o),
+    Array.findFirst(["strict", "withoutRowid"], (k) => k in o),
     (k) => Migration.unsupported(`Table ${table.name}: Postgres has no ${k} (a SQLite option)`),
   );
   const inherits = o.inherits?.length ? ` INHERITS (${o.inherits.map(qualified).join(", ")})` : "";
-  const storage = o.storage && Arr.isReadonlyArrayNonEmpty(R.keys(o.storage));
+  const storage = o.storage && Array.isReadonlyArrayNonEmpty(Record.keys(o.storage));
   const tail = `${partitionClause(table)}${storage ? ` WITH (${storageList(o.storage)})` : ""}${
     o.tablespace ? ` TABLESPACE ${q(o.tablespace)}` : ""
   }`;
   if (o.partitionOf) {
     const keyed = table.definition.columns.filter((c) => c.primaryKey || c.unique || c.references);
     if (
-      Arr.isReadonlyArrayNonEmpty(keyed) ||
-      Arr.isReadonlyArrayNonEmpty(table.definition.constraints ?? []) ||
+      Array.isReadonlyArrayNonEmpty(keyed) ||
+      Array.isReadonlyArrayNonEmpty(table.definition.constraints ?? []) ||
       o.inherits?.length
     ) {
       return Migration.unsupported(
@@ -258,16 +258,18 @@ const alterPartition = (
   Equal.equals(before, after)
     ? { detach: [], attach: [] }
     : {
-        detach: Option.match(before, {
-          onNone: () => [],
-          onSome: (p) => [`ALTER TABLE ${qualified(p.parent)} DETACH PARTITION ${qn(table)}`],
-        }),
-        attach: Option.match(after, {
-          onNone: () => [],
-          onSome: (p) => [
-            `ALTER TABLE ${qualified(p.parent)} ATTACH PARTITION ${qn(table)} ${p.bound}`,
-          ],
-        }),
+        detach: Option.toArray(
+          Option.map(
+            before,
+            (p) => `ALTER TABLE ${qualified(p.parent)} DETACH PARTITION ${qn(table)}`,
+          ),
+        ),
+        attach: Option.toArray(
+          Option.map(
+            after,
+            (p) => `ALTER TABLE ${qualified(p.parent)} ATTACH PARTITION ${qn(table)} ${p.bound}`,
+          ),
+        ),
       };
 
 /** `SET LOGGED`, storage parameters, `SET TABLESPACE` and `INHERIT` changes. */
@@ -276,25 +278,25 @@ const alterOptions = (
   before: TableOptions,
   after: TableOptions,
 ): ReadonlyArray<string> => {
-  const out: Array<string> = [];
+  const out: globalThis.Array<string> = [];
   if ((before.unlogged ?? false) !== (after.unlogged ?? false)) {
     out.push(`${t} SET ${after.unlogged ? "UNLOGGED" : "LOGGED"}`);
   }
   const sb = before.storage ?? {};
   const sa = after.storage ?? {};
-  const set = R.fromEntries(R.toEntries(sa).filter(([k, v]) => sb[k] !== v));
-  const reset = R.keys(sb).filter((k) => !(k in sa));
-  if (Arr.isReadonlyArrayNonEmpty(R.keys(set))) out.push(`${t} SET (${storageList(set)})`);
-  if (Arr.isReadonlyArrayNonEmpty(reset)) out.push(`${t} RESET (${reset.join(", ")})`);
+  const set = Record.fromEntries(Record.toEntries(sa).filter(([k, v]) => sb[k] !== v));
+  const reset = Record.keys(sb).filter((k) => !(k in sa));
+  if (Array.isReadonlyArrayNonEmpty(Record.keys(set))) out.push(`${t} SET (${storageList(set)})`);
+  if (Array.isReadonlyArrayNonEmpty(reset)) out.push(`${t} RESET (${reset.join(", ")})`);
   if (before.tablespace !== after.tablespace) {
     out.push(`${t} SET TABLESPACE ${q(after.tablespace ?? "pg_default")}`);
   }
   const pb = (before.inherits ?? []).map(qualified);
   const pa = (after.inherits ?? []).map(qualified);
-  Arr.forEach(pb, (p) => {
+  Array.forEach(pb, (p) => {
     if (!pa.includes(p)) out.push(`${t} NO INHERIT ${p}`);
   });
-  Arr.forEach(pa, (p) => {
+  Array.forEach(pa, (p) => {
     if (!pb.includes(p)) out.push(`${t} INHERIT ${p}`);
   });
   return out;
@@ -332,7 +334,7 @@ const alterColumnDefinition = (
   const table = snapshot.name;
   const t = `ALTER TABLE ${qn(snapshot)}`;
   const c = q(after.name);
-  const out: Array<string> = [];
+  const out: globalThis.Array<string> = [];
   if (recomputes(before, after)) {
     // `alterTable` adds the primary key back, with the table's other constraints.
     return [
@@ -451,7 +453,7 @@ const alterTable: Migration.TableRenderer["alter"] = (
   }
   // Dropping a column to recompute it also drops the constraints over it.
   const recomputed = columnChanges.flatMap((c) =>
-    P.isTagged(c, "AlterColumn") && recomputes(c.before, c.after) ? [c.after.name] : [],
+    Predicate.isTagged(c, "AlterColumn") && recomputes(c.before, c.after) ? [c.after.name] : [],
   );
   const usesRecomputed = (json: string) => recomputed.some((column) => mentions(json, column));
   const overRecomputed = (c: Snapshot.ConstraintSnapshot): boolean =>
@@ -469,12 +471,12 @@ const alterTable: Migration.TableRenderer["alter"] = (
   // A constraint that only stops being NOT VALID is validated, not recreated.
   const added = HashMap.fromIterable(
     others.flatMap((c) =>
-      P.isTagged(c, "AddConstraint") ? [[c.constraint.name, c.constraint] as const] : [],
+      Predicate.isTagged(c, "AddConstraint") ? [[c.constraint.name, c.constraint] as const] : [],
     ),
   );
   const validated = HashSet.fromIterable(
     others.flatMap((c) => {
-      if (!P.isTagged(c, "DropConstraint") || !c.constraint.notValid) return [];
+      if (!Predicate.isTagged(c, "DropConstraint") || !c.constraint.notValid) return [];
       if (overRecomputed(c.constraint)) return [];
       const { notValid: _b, ...rest } = c.constraint;
       return Option.exists(
@@ -497,7 +499,7 @@ const alterTable: Migration.TableRenderer["alter"] = (
       ? [`${t} DROP CONSTRAINT IF EXISTS ${q(pkBefore.value.name)}`]
       : []),
     ...others.flatMap((c) =>
-      P.isTagged(c, "DropConstraint") && !validates(c.constraint)
+      Predicate.isTagged(c, "DropConstraint") && !validates(c.constraint)
         ? [`${t} DROP CONSTRAINT IF EXISTS ${q(c.constraint.name)}`]
         : [],
     ),
@@ -526,7 +528,7 @@ const alterTable: Migration.TableRenderer["alter"] = (
         ]
       : []),
     ...others.flatMap((c) =>
-      !P.isTagged(c, "AddConstraint")
+      !Predicate.isTagged(c, "AddConstraint")
         ? []
         : HashSet.has(validated, c.constraint.name)
           ? [`${t} VALIDATE CONSTRAINT ${q(c.constraint.name)}`]
@@ -541,8 +543,8 @@ const alterTable: Migration.TableRenderer["alter"] = (
   // A partition's columns change with its parent's, under its own views.
   const breaksViews = columnChanges.some(
     (c) =>
-      P.isTagged(c, "DropColumn") ||
-      (P.isTagged(c, "AlterColumn") &&
+      Predicate.isTagged(c, "DropColumn") ||
+      (Predicate.isTagged(c, "AlterColumn") &&
         (c.before.type !== c.after.type || recomputes(c.before, c.after))),
   );
   return {
@@ -599,7 +601,7 @@ const domainKind = Migration.kind<DomainDefinition>({
       );
     }
     const t = `ALTER DOMAIN ${qn(after)}`;
-    const out: Array<string> = [];
+    const out: globalThis.Array<string> = [];
     if (a.check !== b.check) {
       if (b.check) out.push(`${t} DROP CONSTRAINT IF EXISTS ${q(`${after.name}_check`)}`);
       if (a.check) out.push(`${t} ADD CONSTRAINT ${q(`${after.name}_check`)} CHECK (${a.check})`);
@@ -638,7 +640,9 @@ const functionOptions = (d: FunctionDefinition): string =>
     d.parallel ? ` PARALLEL ${d.parallel}` : "",
     d.leakproof ? " LEAKPROOF" : "",
     d.cost !== undefined ? ` COST ${numericLiteral(d.cost)}` : "",
-    ...R.toEntries(d.set ?? {}).map(([name, value]) => ` SET ${q(name)} = ${pg.literal(value)}`),
+    ...Record.toEntries(d.set ?? {}).map(
+      ([name, value]) => ` SET ${q(name)} = ${pg.literal(value)}`,
+    ),
   ].join("");
 
 /** A dollar quote the body does not contain. */
@@ -659,7 +663,7 @@ const createProcedure = (o: Snapshot.ObjectSnapshot, d: ProcedureDefinition) => 
   const dq = dollarQuote(d.body);
   const options = [
     ...(d.security ? [` SECURITY ${d.security}`] : []),
-    ...R.toEntries(d.set ?? {}).map(([k, v]) => ` SET ${q(k)} = ${pg.literal(v)}`),
+    ...Record.toEntries(d.set ?? {}).map(([k, v]) => ` SET ${q(k)} = ${pg.literal(v)}`),
   ].join("");
   return `CREATE OR REPLACE PROCEDURE ${qn(o)}(${d.args}) LANGUAGE ${d.language}${options} AS ${dq}\n${d.body}\n${dq}`;
 };
@@ -725,7 +729,7 @@ const extensionKind = Migration.kind<ExtensionDefinition>({
     const b = before.definition;
     const a = after.definition;
     const t = `ALTER EXTENSION ${q(after.name)}`;
-    const out: Array<string> = [];
+    const out: globalThis.Array<string> = [];
     if (a.version !== b.version)
       out.push(a.version ? `${t} UPDATE TO ${lit(a.version)}` : `${t} UPDATE`);
     if (a.schema !== b.schema) {
@@ -750,14 +754,14 @@ const commentOn = (
 ): ReadonlyArray<string> => {
   const drop = Snapshot.isTable(o)
     ? renderer.table.drop(o)
-    : R.get({ ...Migration.defaultKinds(pg), ...renderer.kinds }, o.kind).pipe(
+    : Record.get({ ...Migration.defaultKinds(pg), ...renderer.kinds }, o.kind).pipe(
         Option.map((kind) => kind.drop(o)),
         Option.getOrUndefined,
       );
   const target =
     drop?.length === 1
       ? /^DROP ((?:MATERIALIZED )?[A-Z]+) (?:IF EXISTS )?(.+?)(?: CASCADE| RESTRICT)?$/.exec(
-          Arr.getUnsafe(drop, 0),
+          Array.getUnsafe(drop, 0),
         )
       : null;
   if (!target)

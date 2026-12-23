@@ -29,9 +29,9 @@ import type { Expr, Predicate } from "./Expr.ts";
 import type * as Requirement from "./Requirement.ts";
 import * as SchemaObject from "./SchemaObject.ts";
 import * as Table from "./Table.ts";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import { isObjectOrArray, isString } from "effect/Predicate";
 
 export const KeyTypeId: unique symbol = Symbol.for("effect-orm/IndexKey");
 
@@ -76,7 +76,7 @@ const makeKey = <N extends string>(s: KeyState<N>): Key<N> => ({
       ...s,
       collation: Option.some({
         sql: collationSql(collation),
-        ...definedKeys({ ref: P.isString(collation) ? undefined : collation }),
+        ...definedKeys({ ref: isString(collation) ? undefined : collation }),
       }),
     }),
 });
@@ -91,7 +91,7 @@ export const key = <N extends string>(expr: Expr<unknown, N>): Key<N> =>
     collation: Option.none(),
   });
 
-const isKey = <A>(u: A): u is A & Key<string> => P.isObjectOrArray(u) && KeyTypeId in u;
+const isKey = <A>(u: A): u is A & Key<string> => isObjectOrArray(u) && KeyTypeId in u;
 
 export interface IndexOptions<N extends string> {
   readonly unique?: boolean;
@@ -233,7 +233,7 @@ export const make = <
             ...definedKeys({ using: options?.using, with: options?.with }),
             ...definedKeys({
               include:
-                options?.include !== undefined && Arr.isReadonlyArrayNonEmpty(options.include)
+                options?.include !== undefined && Array.isReadonlyArrayNonEmpty(options.include)
                   ? options.include.map((e) => c.node(e.node, false))
                   : undefined,
             }),

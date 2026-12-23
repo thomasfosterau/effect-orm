@@ -1,4 +1,4 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 /**
  * Repositories (`Repository.make`): CRUD by primary key, soft deletes,
  * joining transactions, and routing to replicas and the right database.
@@ -19,7 +19,7 @@ import * as Tracer from "effect/Tracer";
 import { assert, describe, expect, expectTypeOf } from "vite-plus/test";
 import { Client, Database, eq, Repository, Table } from "@thomasfosterau/effect-orm";
 import { type Env, type Harness, register, setup, test as registerTest } from "../harness.ts";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 
 /** Run `effect`, counting the SELECT statements it sends. */
 const countingSelects = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -34,6 +34,7 @@ const countingSelects = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       context: base.context,
     });
     const result = yield* Effect.withTracer(effect, tracer);
+
     return { result, selects };
   });
 
@@ -41,7 +42,7 @@ const countingSelects = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 const listen = (...keys: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const reactivity = yield* Reactivity.Reactivity;
-    const counts: Record<string, number> = R.fromEntries(keys.map((k) => [k, 0]));
+    const counts: globalThis.Record<string, number> = Record.fromEntries(keys.map((k) => [k, 0]));
     yield* Effect.forEach(
       keys,
       (key) => {
@@ -52,6 +53,7 @@ const listen = (...keys: ReadonlyArray<string>) =>
       },
       { concurrency: 1, discard: true },
     );
+
     return counts;
   });
 
@@ -90,6 +92,7 @@ export const repository = (h: Harness) => {
     Effect.gen(function* () {
       const sql = yield* h.connect;
       yield* h.migrator.apply(database).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+
       return sql;
     });
 
@@ -188,7 +191,7 @@ export const repository = (h: Harness) => {
         );
         // Deleting again leaves the first timestamp alone.
         yield* Accounts.delete(ada.id);
-        expect(Arr.getUnsafe(yield* db.select().from(accounts), 0).deletedAt).toEqual(
+        expect(Array.getUnsafe(yield* db.select().from(accounts), 0).deletedAt).toEqual(
           row.deletedAt,
         );
       }));
@@ -345,6 +348,7 @@ export const repository = (h: Harness) => {
               const rows = yield* Effect.forEach([1, 2], (id) => Accounts.findById(id), {
                 concurrency: "unbounded",
               });
+
               return rows.map((r) => r.name);
             }),
           );

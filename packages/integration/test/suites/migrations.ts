@@ -6,7 +6,7 @@
  * Each test declares successive versions of a database and applies them in
  * turn, like a deploy would.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -136,11 +136,11 @@ export const migrations = (h: Harness) => {
         yield* m.apply(v2);
         const history = yield* m.history(v1);
         expect(history).toHaveLength(2);
-        expect(Arr.getUnsafe(history, 0).statements).toHaveLength(2);
-        expect(Arr.getUnsafe(history, 1).statements.join("\n")).toMatch(/isbn/);
-        expect(Arr.getUnsafe(history, 0).id).toBeLessThan(Arr.getUnsafe(history, 1).id);
-        expect(Arr.getUnsafe(history, 1).appliedAt.getTime()).toBeGreaterThanOrEqual(before);
-        expect(Arr.getUnsafe(history, 1).appliedAt.getTime()).toBeLessThanOrEqual(after);
+        expect(Array.getUnsafe(history, 0).statements).toHaveLength(2);
+        expect(Array.getUnsafe(history, 1).statements.join("\n")).toMatch(/isbn/);
+        expect(Array.getUnsafe(history, 0).id).toBeLessThan(Array.getUnsafe(history, 1).id);
+        expect(Array.getUnsafe(history, 1).appliedAt.getTime()).toBeGreaterThanOrEqual(before);
+        expect(Array.getUnsafe(history, 1).appliedAt.getTime()).toBeLessThanOrEqual(after);
       }));
 
     test("adds a nullable column, keeping existing rows", () =>
@@ -593,7 +593,7 @@ export const migrations = (h: Harness) => {
           yield* m.apply(Database.make("lib", { wide: t }));
           yield* rawQuery(`INSERT INTO wide (c${i}) VALUES ('v${i}')`);
         });
-        yield* Effect.forEach(Arr.range(0, 7), version, { concurrency: 1, discard: true });
+        yield* Effect.forEach(Array.range(0, 7), version, { concurrency: 1, discard: true });
         expect(yield* columnsOf("wide")).toHaveLength(9);
         expect(yield* m.history(Database.make("lib", {}))).toHaveLength(8);
         const rows = yield* rawQuery(`SELECT * FROM wide`);
@@ -608,12 +608,12 @@ export const migrations = (h: Harness) => {
         });
         yield* m.apply(Database.make("lib", { seq }));
         const rows = yield* rawQuery<{ n: unknown }>(`SELECT n FROM ten`);
-        expect(Number(Arr.getUnsafe(rows, 0).n)).toBe(10);
+        expect(Number(Array.getUnsafe(rows, 0).n)).toBe(10);
       }));
 
     test("an effect/sql Migrator loader as a version step, recorded in its table", () =>
       Effect.gen(function* () {
-        const ran: Array<string> = [];
+        const ran: globalThis.Array<string> = [];
         const migration = (name: string) =>
           Effect.gen(function* () {
             ran.push(name);

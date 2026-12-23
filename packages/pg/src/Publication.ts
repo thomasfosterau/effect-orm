@@ -26,8 +26,8 @@ import { Migration } from "@thomasfosterau/effect-orm";
 import { Compiler } from "@thomasfosterau/effect-orm/Dialect";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
 import { type OrNullable } from "@thomasfosterau/effect-orm/Expr";
-import * as P from "effect/Predicate";
-import * as Arr from "effect/Array";
+import * as Predicate from "effect/Predicate";
+import * as Array from "effect/Array";
 
 export type Action = "insert" | "update" | "delete" | "truncate";
 
@@ -50,10 +50,10 @@ export const table = <T extends Table.AnyTable>(
   table: t,
   sql: (c) => {
     const m = Table.meta(t);
-    const where = P.isFunction(options.where) ? options.where(t) : options.where;
+    const where = Predicate.isFunction(options.where) ? options.where(t) : options.where;
     const columns: ReadonlyArray<{ readonly name: string }> = options.columns ?? [];
     return `${Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(m.namespace), m.sqlName)}${
-      Arr.isReadonlyArrayNonEmpty(columns)
+      Array.isReadonlyArrayNonEmpty(columns)
         ? ` (${columns.map((col) => Dialect.postgres.quote(col.name)).join(", ")})`
         : ""
     }${where ? ` WHERE (${c.node(where.node)})` : ""}`;
@@ -117,13 +117,13 @@ const withClause = (d: PublicationDefinition, reset: boolean): string => {
       : []),
     ...(d.viaRoot || reset ? [`publish_via_partition_root = ${d.viaRoot === true}`] : []),
   ];
-  return Arr.isReadonlyArrayNonEmpty(params) ? ` WITH (${params.join(", ")})` : "";
+  return Array.isReadonlyArrayNonEmpty(params) ? ` WITH (${params.join(", ")})` : "";
 };
 
 const target = (d: PublicationDefinition) =>
   d.tables === "ALL TABLES"
     ? "FOR ALL TABLES"
-    : Arr.isReadonlyArrayNonEmpty(d.tables)
+    : Array.isReadonlyArrayNonEmpty(d.tables)
       ? `FOR TABLE ${d.tables.join(", ")}`
       : "";
 
@@ -142,9 +142,9 @@ export const kinds = {
       // FOR ALL TABLES can't be changed in place, nor every table removed.
       if (a.tables === "ALL TABLES" || b.tables === "ALL TABLES") {
         if (a.tables !== b.tables) return Option.none();
-      } else if (Arr.isReadonlyArrayEmpty(a.tables) && Arr.isReadonlyArrayNonEmpty(b.tables))
+      } else if (Array.isReadonlyArrayEmpty(a.tables) && Array.isReadonlyArrayNonEmpty(b.tables))
         return Option.none();
-      const out: Array<string> = [];
+      const out: globalThis.Array<string> = [];
       if (!Equal.equals(a.tables, b.tables)) {
         out.push(
           // SAFETY: a publication's `tables` are the qualified names of the tables it publishes.

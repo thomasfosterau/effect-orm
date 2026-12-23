@@ -27,8 +27,8 @@ import { DeclarationError } from "./DeclarationError.ts";
 import { definedKeys } from "./internal/defined.ts";
 import { Compiler, type Dialect, type PostgresOnly, type SqliteOnly } from "./Dialect.ts";
 import type { AnyExpr, Expr } from "./Expr.ts";
-import * as Arr from "effect/Array";
-import * as P from "effect/Predicate";
+import * as Array from "effect/Array";
+import * as Predicate from "effect/Predicate";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 
@@ -314,7 +314,8 @@ export type ExcludeWhere<L extends string> = Exclude<L | PostgresOnly> & {
   readonly where: <W extends string>(condition: Expr<unknown, W>) => Exclude<L | W | PostgresOnly>;
 };
 
-export const isConstraint = (u: unknown): u is AnyConstraint => P.isObjectOrArray(u) && TypeId in u;
+export const isConstraint = (u: unknown): u is AnyConstraint =>
+  Predicate.isObjectOrArray(u) && TypeId in u;
 
 // ---------------------------------------------------------------------------
 // Snapshots
@@ -384,7 +385,7 @@ export const defaultName = (
     : `${table}_${columns.join("_")}_${type === "unique" ? "key" : "fkey"}`;
 
 const columnNames = (table: string, label: string, columns: ReadonlyArray<KeyColumn>) => {
-  if (Arr.isReadonlyArrayEmpty(columns))
+  if (Array.isReadonlyArrayEmpty(columns))
     throw new DeclarationError({ message: `${label} on ${table} has no columns` });
   return columns.map((c) => {
     if (c.table !== table) {
@@ -421,7 +422,7 @@ const snapshotFields = (
   return Match.valueTags(constraint, {
     Exclude: (k): ConstraintSnapshot => {
       const columns = k.elements.map(([e]) =>
-        P.isTagged(e.node, "Column") ? e.node.name : undefined,
+        Predicate.isTagged(e.node, "Column") ? e.node.name : undefined,
       );
       if (Option.isNone(k.name) && columns.some((c) => c === undefined)) {
         throw new DeclarationError({
@@ -433,7 +434,7 @@ const snapshotFields = (
         name: Option.getOrElse(k.name, () => `${sqlName}_${columns.join("_")}_excl`),
         using: k.using,
         elements: k.elements.map(([e, operator]) => ({
-          expression: P.isTagged(e.node, "Column")
+          expression: Predicate.isTagged(e.node, "Column")
             ? sqlExpr(dialect, e)
             : `(${sqlExpr(dialect, e)})`,
           operator,
@@ -478,8 +479,8 @@ const snapshotFields = (
           message: `${label} on ${sqlName} (${columns.join(", ")}) references ${foreign.length} columns`,
         });
       }
-      const target = Arr.getUnsafe(foreign, 0).table;
-      const namespace = Arr.getUnsafe(foreign, 0).namespace;
+      const target = Array.getUnsafe(foreign, 0).table;
+      const namespace = Array.getUnsafe(foreign, 0).namespace;
       return {
         type: "foreignKey",
         name: Option.getOrElse(k.name, () => defaultName(sqlName, "foreignKey", columns)),

@@ -35,10 +35,10 @@ import { Compiler } from "@thomasfosterau/effect-orm/Dialect";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
 import type { Role } from "./Role.ts";
 import { type OrNullable } from "@thomasfosterau/effect-orm/Expr";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Option from "effect/Option";
 import * as HashSet from "effect/HashSet";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 
 /** The commands a policy applies to. */
 export type Command = "all" | "select" | "insert" | "update" | "delete";
@@ -92,7 +92,7 @@ export interface Policy<T extends Table.AnyTable = Table.AnyTable>
 const keywords = HashSet.fromIterable(["public", "current_user", "current_role", "session_user"]);
 
 const roleSql = (g: Grantee): string =>
-  !P.isString(g)
+  !Predicate.isString(g)
     ? Dialect.postgres.quote(g.name)
     : HashSet.has(keywords, g.toLowerCase())
       ? g.toUpperCase()
@@ -121,7 +121,9 @@ export const make = <T extends Table.AnyTable>(
   }
   const condition = (c?: Condition<T>): Option.Option<string> =>
     Option.map(Option.fromUndefinedOr(c), (given) =>
-      new Compiler(Dialect.postgres, true).node((P.isFunction(given) ? given(table) : given).node),
+      new Compiler(Dialect.postgres, true).node(
+        (Predicate.isFunction(given) ? given(table) : given).node,
+      ),
     );
   const m = Table.meta(table);
   return SchemaObject.make(
@@ -135,7 +137,7 @@ export const make = <T extends Table.AnyTable>(
         return {
           dependsOn: [
             ctx.keyOf(table),
-            ...(options.to ?? []).flatMap((g) => (P.isString(g) ? [] : [ctx.keyOf(g)])),
+            ...(options.to ?? []).flatMap((g) => (Predicate.isString(g) ? [] : [ctx.keyOf(g)])),
           ],
           definition: {
             policy: name,
@@ -196,7 +198,7 @@ export const kinds = {
         ...(a.withCheck !== b.withCheck ? [`WITH CHECK (${a.withCheck})`] : []),
       ];
       return Option.some(
-        Arr.isReadonlyArrayEmpty(parts) ? [] : [`ALTER POLICY ${on(a)} ${parts.join(" ")}`],
+        Array.isReadonlyArrayEmpty(parts) ? [] : [`ALTER POLICY ${on(a)} ${parts.join(" ")}`],
       );
     },
   }),

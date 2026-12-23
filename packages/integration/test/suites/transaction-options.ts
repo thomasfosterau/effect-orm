@@ -1,4 +1,4 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 /**
  * Transaction options (isolation level, access mode, deferrable on
@@ -15,7 +15,7 @@ import { describe, expect } from "vite-plus/test";
 import { Client, count, eq } from "@thomasfosterau/effect-orm";
 import { ExpectationError, type Harness, rawQuery } from "../harness.ts";
 import { fixture } from "../schema.ts";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 
 /** The defect an effect died with. */
 const defect = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -192,9 +192,9 @@ export const transactionOptions = (h: Harness) => {
               .pipe(
                 Effect.retry({
                   while: (e) =>
-                    P.isTagged(e, "SqlError") &&
-                    (P.isTagged(e.reason, "SerializationError") ||
-                      P.isTagged(e.reason, "DeadlockError")),
+                    Predicate.isTagged(e, "SqlError") &&
+                    (Predicate.isTagged(e.reason, "SerializationError") ||
+                      Predicate.isTagged(e.reason, "DeadlockError")),
                   times: 5,
                   schedule: Schedule.exponential("10 millis").pipe(Schedule.jittered),
                 }),
@@ -222,7 +222,7 @@ export const transactionOptions = (h: Harness) => {
         expect(rows).toEqual([{ name: "Ada" }, { name: "Bob" }]);
         expect(none).toEqual([]);
         // The result types follow the queries.
-        const name: string = Arr.getUnsafe(rows, 0).name;
+        const name: string = Array.getUnsafe(rows, 0).name;
         expect(name).toBe("Ada");
       }));
 

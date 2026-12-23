@@ -9,7 +9,7 @@ import { describe, expect } from "vite-plus/test";
 import { comment, Database, sql, Table, View } from "@thomasfosterau/effect-orm";
 import { Column, Function, Sequence } from "@thomasfosterau/effect-orm-pg";
 import { type Harness, rawQuery, setup, test } from "../harness.ts";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 
 const schema = (v: 1 | 2) => {
   const books = comment(
@@ -42,7 +42,7 @@ const comments = () =>
      UNION ALL SELECT 'titles', obj_description(to_regclass('book_titles'), 'pg_class')
      UNION ALL SELECT 'isbn', obj_description(to_regclass('isbn_seq'), 'pg_class')
      UNION ALL SELECT 'double', obj_description(to_regprocedure('double_it(integer)'), 'pg_proc')`,
-  ).pipe(Effect.map((rows) => R.fromEntries(rows.map((r) => [r.name, r.comment]))));
+  ).pipe(Effect.map((rows) => Record.fromEntries(rows.map((r) => [r.name, r.comment]))));
 
 export const postgresComments = (h: Harness) => {
   describe("postgres comments", () => {

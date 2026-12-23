@@ -25,15 +25,15 @@
  *     const vec = SqliteVec.extension.with({ path: "/opt/sqlite/vec0" })
  */
 import * as Effect from "effect/Effect";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as MutableHashSet from "effect/MutableHashSet";
 import * as Option from "effect/Option";
 import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import type { SqlError } from "effect/sql/SqlError";
 import { Requirement } from "@thomasfosterau/effect-orm";
 import { Database, SchemaObject } from "@thomasfosterau/effect-orm";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 
 /** Where a loadable extension's shared library is, for `sqlite3_load_extension`. */
 export interface Load {
@@ -85,12 +85,13 @@ export type AnyExtension = Extension<string, any>;
 export const TypeId: unique symbol = Symbol.for("effect-orm/sqlite/Extension");
 
 /** Whether `u` is a SQLite extension. */
-export const isExtension = (u: unknown): u is AnyExtension => P.isObjectOrArray(u) && TypeId in u;
+export const isExtension = (u: unknown): u is AnyExtension =>
+  Predicate.isObjectOrArray(u) && TypeId in u;
 
 const resolve = (load: ExtensionOptions["load"]): Option.Option<Load> =>
   Option.map(Option.fromUndefinedOr(load), (given) => {
-    const l = P.isFunction(given) ? given() : given;
-    return P.isString(l) ? { path: l } : l;
+    const l = Predicate.isFunction(given) ? given() : given;
+    return Predicate.isString(l) ? { path: l } : l;
   });
 
 /**
@@ -133,7 +134,7 @@ export const make = <const Name extends string, Requires extends Extension<strin
 export const collect = (
   ...items: ReadonlyArray<AnyExtension | Database.AnyDatabase>
 ): ReadonlyArray<AnyExtension> => {
-  const out: Array<AnyExtension> = [];
+  const out: globalThis.Array<AnyExtension> = [];
   const seen = MutableHashSet.empty<string>();
   const visit = (e: AnyExtension) => {
     if (MutableHashSet.has(seen, e.name)) return;
@@ -141,9 +142,9 @@ export const collect = (
     e.requires.forEach(visit);
     out.push(e);
   };
-  Arr.forEach(items, (item) => {
+  Array.forEach(items, (item) => {
     if (Database.isDatabase(item)) {
-      Arr.forEach(R.values(item.objects), (o) => {
+      Array.forEach(Record.values(item.objects), (o) => {
         if (isExtension(o)) visit(o);
       });
     } else visit(item);

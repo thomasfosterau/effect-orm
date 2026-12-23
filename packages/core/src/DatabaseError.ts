@@ -36,9 +36,9 @@ import { isSqlError, SqlError } from "effect/sql/SqlError";
 import * as Constraint from "./Constraint.ts";
 import type { Dialect } from "./Dialect.ts";
 import * as Table from "./Table.ts";
-import * as Arr from "effect/Array";
-import * as Str from "effect/String";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as String from "effect/String";
+import * as Record from "effect/Record";
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -71,7 +71,7 @@ const describe = (self: {
   readonly cause: SqlError;
 }) => {
   const original = self.cause.reason.cause;
-  if (Predicate.hasProperty(original, "message")) return String(original.message);
+  if (Predicate.hasProperty(original, "message")) return globalThis.String(original.message);
   const table = Option.match(self.table, { onNone: () => "", onSome: (t) => ` on ${t}` });
   const constraint = Option.match(self.constraint, { onNone: () => "", onSome: (c) => ` (${c})` });
   return `${self._tag}${table}${constraint}`;
@@ -183,7 +183,7 @@ export const isRetryable = (cause: unknown): boolean => isSqlError(cause) && cau
 // Mapping to domain errors
 // ---------------------------------------------------------------------------
 
-type Handlers = Readonly<Record<string, (violation: ConstraintViolation) => unknown>>;
+type Handlers = Readonly<globalThis.Record<string, (violation: ConstraintViolation) => unknown>>;
 
 /**
  * Turn violations of named constraints into your own errors. Other
@@ -257,8 +257,8 @@ const knownConstraints = (table: Table.AnyTable, dialect: Dialect): ReadonlyArra
   let list = known.get(table);
   if (list) return list;
   const m = Table.meta(table);
-  const out: Array<Known> = [];
-  Arr.forEach(R.values(m.columns), (col) => {
+  const out: globalThis.Array<Known> = [];
+  Array.forEach(Record.values(m.columns), (col) => {
     const cfg = col.config;
     if (cfg.primaryKey)
       out.push({
@@ -280,7 +280,7 @@ const knownConstraints = (table: Table.AnyTable, dialect: Dialect): ReadonlyArra
         columns: [col.name],
       });
   });
-  Arr.forEach(Table.constraints(table), (c) => {
+  Array.forEach(Table.constraints(table), (c) => {
     const s = Constraint.snapshot(c, m.name, m.sqlName, dialect);
     out.push({ type: s.type, name: s.name, columns: "columns" in s ? s.columns : [] });
   });
@@ -293,7 +293,7 @@ const str = (u: unknown, key: string): Option.Option<string> =>
   Predicate.hasProperty(u, key)
     ? Option.filter(
         Option.some(u[key]),
-        (v): v is string => Predicate.isString(v) && Str.isNonEmpty(v),
+        (v): v is string => Predicate.isString(v) && String.isNonEmpty(v),
       )
     : Option.none();
 
@@ -346,7 +346,7 @@ const SQLITE_CONSTRAINT_PRIMARYKEY = 1555;
 const SQLITE_CONSTRAINT_UNIQUE = 2067;
 
 const sqliteCodes = HashMap.fromIterable<string, number>(
-  R.toEntries({
+  Record.toEntries({
     SQLITE_CONSTRAINT_CHECK,
     SQLITE_CONSTRAINT_FOREIGNKEY,
     SQLITE_CONSTRAINT_NOTNULL,
@@ -357,7 +357,7 @@ const sqliteCodes = HashMap.fromIterable<string, number>(
 
 /** The first of the driver's code fields that holds a SQLite result code. */
 const sqliteCode = (cause: unknown): Option.Option<number> =>
-  Arr.findFirst(["errcode", "errno", "code", "extendedCode"], (key) => {
+  Array.findFirst(["errcode", "errno", "code", "extendedCode"], (key) => {
     if (!Predicate.hasProperty(cause, key)) return Option.none();
     const v = cause[key];
     if (Predicate.isNumber(v)) return Option.some(v);
@@ -371,7 +371,7 @@ const sqliteColumns = (list: string) => {
     return dot === -1 ? { column: p } : { table: p.slice(0, dot), column: p.slice(dot + 1) };
   });
   return {
-    table: Option.flatMap(Arr.head(parts), (p) => Option.fromUndefinedOr(p.table)),
+    table: Option.flatMap(Array.head(parts), (p) => Option.fromUndefinedOr(p.table)),
     columns: parts.map((p) => p.column),
   };
 };
@@ -432,12 +432,12 @@ const resolve = (
   );
   const constraints = candidates.flatMap((t) => knownConstraints(t, dialect));
   if (Option.isSome(parsed.constraint)) {
-    if (Arr.isReadonlyArrayNonEmpty(parsed.columns)) return parsed;
+    if (Array.isReadonlyArrayNonEmpty(parsed.columns)) return parsed;
     const name = parsed.constraint.value;
     const match = constraints.find((c) => c.name === name);
     return match ? { ...parsed, columns: match.columns } : parsed;
   }
-  if (parsed.kind !== "unique" || Arr.isReadonlyArrayEmpty(parsed.columns)) return parsed;
+  if (parsed.kind !== "unique" || Array.isReadonlyArrayEmpty(parsed.columns)) return parsed;
   const match = constraints.find(
     (c) =>
       (parsed.primaryKey

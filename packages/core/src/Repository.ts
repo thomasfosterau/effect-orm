@@ -34,7 +34,7 @@
  */
 import * as DateTime from "effect/DateTime";
 import type { MutableRow } from "./internal/row.ts";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -55,7 +55,7 @@ import {
 } from "./Expr.ts";
 import * as Resolver from "./Resolver.ts";
 import * as Table from "./Table.ts";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -246,14 +246,14 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
         .values(row)
         .returning()
         .pipe(
-          Effect.map((rows) => Arr.getUnsafe(rows, 0)),
+          Effect.map((rows) => Array.getUnsafe(rows, 0)),
           span("insert"),
         ),
     insertVoid: (row) => b.insert(t).values(row).asEffect().pipe(span("insertVoid")),
     update: (row) => {
       const { id, set } = split(row);
       // Nothing to change: just read the row, so a missing one still fails.
-      if (Arr.isReadonlyArrayEmpty(R.keys(set)))
+      if (Array.isReadonlyArrayEmpty(Record.keys(set)))
         return b.select().from(t).where(byId(id)).one().pipe(span("update", id));
       // SAFETY: `set` holds columns of `table`, so the update returns its rows.
       return b
@@ -263,14 +263,16 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
         .returning()
         .pipe(
           Effect.flatMap((rows) =>
-            Arr.isReadonlyArrayNonEmpty(rows) ? Effect.succeed(rows[0]) : Effect.fail(missing(id)),
+            Array.isReadonlyArrayNonEmpty(rows)
+              ? Effect.succeed(rows[0])
+              : Effect.fail(missing(id)),
           ),
           span("update", id),
         ) as any;
     },
     updateVoid: (row) => {
       const { id, set } = split(row);
-      if (Arr.isReadonlyArrayEmpty(R.keys(set))) return Effect.void;
+      if (Array.isReadonlyArrayEmpty(Record.keys(set))) return Effect.void;
       return b.update(t).set(set).where(byId(id)).asEffect().pipe(span("updateVoid", id));
     },
     findById,
@@ -294,7 +296,7 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
         .where(byId(id))
         .limit(1)
         .reactive({ keys: [rowKey(id)] })
-        .pipe(Stream.map(Arr.head)),
+        .pipe(Stream.map(Array.head)),
   };
   // SAFETY: every method is built over `table`'s rows, as `Repository<T>` types them.
   return repository as Repository<T>;

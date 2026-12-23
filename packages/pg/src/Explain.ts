@@ -20,9 +20,9 @@
  * ones named (`nodeType`, `relationName`, `indexName`, costs, row counts
  * and, after `analyze`, actual times).
  */
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import type { UnknownFields } from "@thomasfosterau/effect-orm/internal/row";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -186,9 +186,9 @@ const node = (raw: RawNode): PlanNode => {
   };
 };
 
-const flatten = (n: PlanNode, acc: Array<PlanNode> = []): Array<PlanNode> => {
+const flatten = (n: PlanNode, acc: globalThis.Array<PlanNode> = []): globalThis.Array<PlanNode> => {
   acc.push(n);
-  Arr.forEach(n.plans, (c) => {
+  Array.forEach(n.plans, (c) => {
     flatten(c, acc);
   });
   return acc;
@@ -203,7 +203,7 @@ export const fromJson = (json: unknown): Effect.Effect<Plan, Schema.SchemaError>
     const [top] = output;
     const root = node(top.Plan);
     const nodes = flatten(root);
-    const indexes = Arr.dedupe(nodes.flatMap((n) => Option.toArray(n.indexName)));
+    const indexes = Array.dedupe(nodes.flatMap((n) => Option.toArray(n.indexName)));
     return {
       root,
       planningTime: Option.fromUndefinedOr(top["Planning Time"]),
@@ -212,7 +212,7 @@ export const fromJson = (json: unknown): Effect.Effect<Plan, Schema.SchemaError>
       settings: top.Settings ?? {},
       nodes,
       indexes,
-      uses: (index) => indexes.includes(P.isString(index) ? index : index.name),
+      uses: (index) => indexes.includes(Predicate.isString(index) ? index : index.name),
       json: output,
     };
   });
@@ -254,13 +254,13 @@ export const explain = <E = never>(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const head = `EXPLAIN (${optionsSql(options)}) `;
-    const fragment: Statement.Fragment | string = P.isString(query)
+    const fragment: Statement.Fragment | string = Predicate.isString(query)
       ? query
       : "toFragment" in query
         ? yield* query.toFragment()
         : query;
     const run = Effect.flatMap(
-      P.isString(fragment)
+      Predicate.isString(fragment)
         ? sql.unsafe<{ "QUERY PLAN": unknown }>(head + fragment).withoutTransform
         : sql<{ "QUERY PLAN": unknown }>`${sql.literal(head)}${fragment}`.withoutTransform,
       (rows) => fromJson(rows[0]?.["QUERY PLAN"]),

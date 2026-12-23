@@ -13,12 +13,12 @@
  * `operation` are read from it on a best-effort basis.
  */
 import * as Effect from "effect/Effect";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import type * as Statement from "effect/sql/Statement";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 
 /** A statement `queryPlan` accepts. */
 export type Explainable<E = never> =
@@ -86,21 +86,21 @@ const parseStep = (row: Row, children: ReadonlyArray<Step>): Step => {
 
 /** A plan from `EXPLAIN QUERY PLAN`'s rows (`id`, `parent`, `detail`). */
 export const fromRows = (rows: ReadonlyArray<Row>): QueryPlan => {
-  const build = (parent: number): Array<Step> =>
+  const build = (parent: number): globalThis.Array<Step> =>
     rows.filter((r) => r.parent === parent).map((r) => parseStep(r, build(r.id)));
   const steps = build(0);
-  const all: Array<Step> = [];
+  const all: globalThis.Array<Step> = [];
   const walk = (s: Step) => {
     all.push(s);
     s.children.forEach(walk);
   };
   steps.forEach(walk);
-  const indexes = Arr.dedupe(all.flatMap((s) => (s.index === undefined ? [] : [s.index])));
+  const indexes = Array.dedupe(all.flatMap((s) => (s.index === undefined ? [] : [s.index])));
   return {
     steps,
     all,
     indexes,
-    uses: (index) => indexes.includes(P.isString(index) ? index : index.name),
+    uses: (index) => indexes.includes(Predicate.isString(index) ? index : index.name),
     fullScans: all.flatMap((s) =>
       s.operation === "SCAN" && s.index === undefined && s.table !== undefined ? [s.table] : [],
     ),
@@ -113,15 +113,16 @@ export const queryPlan = <E = never>(
 ): Effect.Effect<QueryPlan, SqlError | E, SqlClient.SqlClient> =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const fragment: Statement.Fragment | string = P.isString(query)
+    const fragment: Statement.Fragment | string = Predicate.isString(query)
       ? query
       : "toFragment" in query
         ? yield* query.toFragment()
         : query;
     const head = "EXPLAIN QUERY PLAN ";
-    const rows = P.isString(fragment)
+    const rows = Predicate.isString(fragment)
       ? yield* sql.unsafe<DriverRow>(head + fragment).withoutTransform
       : yield* sql<DriverRow>`${sql.literal(head)}${fragment}`.withoutTransform;
+
     return fromRows(
       rows.map((r) => ({ id: Number(r.id), parent: Number(r.parent), detail: r.detail })),
     );

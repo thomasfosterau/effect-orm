@@ -73,9 +73,9 @@ export default defineConfig({
       // Fires on every `as`. Casts are held by `no-unsafe-type-assertion` and
       // `require-safety-comment-for-type-assertion`.
       "effect/casting-awareness": "off",
-      // Wants `effect/Array` imported as `Array`, `effect/Record` as `Record`,
-      // shadowing the globals of the same names; the house aliases (`Arr`,
-      // `P`, `R`, `Str`, `Eq`, `Bool`) stay.
+      // Superseded by `effect/keep-effect-import-names`, which wants each
+      // module under its own name (`Array`, `Record`, …); the globals are
+      // reached through `globalThis`.
       "effect/prefer-namespace-imports": "off",
       // Exempts only a callee named `Array`, so it flags `Arr.sort`, the form
       // the house alias requires.
@@ -124,6 +124,15 @@ export default defineConfig({
       typeCheck: true,
     },
     overrides: [
+      // Alchemy's convention is a `providers()` function per package
+      // (`Layer.mergeAll(EffectOrm.providers(), Neon.providers())`); making these
+      // values would break every stack that calls them.
+      {
+        files: ["packages/alchemy/src/Providers.ts", "packages/alchemy/src/Schema.ts"],
+        rules: {
+          "effecttsgo/lazy-effect": "off",
+        },
+      },
       // The one place untyped dictionaries are named: a driver's row and an
       // object from outside are keyed by strings whose values no schema has
       // read yet, and `AnyFields` constrains type parameters that take any

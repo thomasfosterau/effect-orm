@@ -21,7 +21,7 @@ import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import { Dialect, SchemaObject } from "@thomasfosterau/effect-orm";
 import { Migration } from "@thomasfosterau/effect-orm";
 import type { PgFunction } from "./Function.ts";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 
 /** The DDL events an event trigger fires on. */
 export type Event =
@@ -68,7 +68,7 @@ export const make = (name: string, options: Options): EventTrigger =>
           ),
           ...definedKeys({
             tags:
-              options.tags !== undefined && Arr.isReadonlyArrayNonEmpty(options.tags)
+              options.tags !== undefined && Array.isReadonlyArrayNonEmpty(options.tags)
                 ? [...options.tags]
                 : undefined,
           }),

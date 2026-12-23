@@ -5,7 +5,7 @@
  * conflict clauses (`INSERT OR ...`, `ON CONFLICT ON CONSTRAINT`); and
  * Postgres `MERGE`.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { describe, expectTypeOf, it } from "vite-plus/test";
@@ -158,8 +158,8 @@ export const writeTypeTests = () => {
       .doNothing();
     q.returning({ item: stock.item, action: Pg.Postgres.mergeAction() }).pipe(
       Effect.map((rows) => {
-        const action: "INSERT" | "UPDATE" | "DELETE" = Arr.getUnsafe(rows, 0).action;
-        const item: string = Arr.getUnsafe(rows, 0).item;
+        const action: "INSERT" | "UPDATE" | "DELETE" = Array.getUnsafe(rows, 0).action;
+        const item: string = Array.getUnsafe(rows, 0).item;
         return [action, item];
       }),
     );

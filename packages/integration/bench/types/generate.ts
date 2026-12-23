@@ -2,7 +2,7 @@
  * Writes a schema the size of the largest app (about 200 tables and 150
  * views in one database) and queries over it, for `run.ts` to type-check.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -59,11 +59,11 @@ const schema = () => {
   for (let i = 0; i < TABLES; i++) out.push(table(i));
   for (let v = 0; v < VIEWS; v++) out.push(view(v));
   const objects = [
-    ...Array.from({ length: TABLES }, (_, i) => `t${i}`),
-    ...Array.from({ length: VIEWS }, (_, v) => `v${v}`),
+    ...globalThis.Array.from({ length: TABLES }, (_, i) => `t${i}`),
+    ...globalThis.Array.from({ length: VIEWS }, (_, v) => `v${v}`),
   ];
   // Declared the way a large schema would be: one group per domain of 25 objects.
-  const groups: Array<string> = [];
+  const groups: globalThis.Array<string> = [];
   for (let g = 0; g * 25 < objects.length; g++) {
     out.push(`const g${g} = Database.group(${objects.slice(g * 25, g * 25 + 25).join(", ")});`);
     groups.push(`g${g}`);
@@ -84,12 +84,12 @@ const query = (q: number) => {
     `  yield* db.select({ id: v${v}.id, label: v${v}.label, n: count() }).from(v${v}).groupBy(v${v}.id, v${v}.label);`,
     `  yield* db.select({ id: t${a}.id }).from(t${a}).union(db.select({ id: t${b}.id }).from(t${b})).orderBy("id");`,
   ];
-  return Arr.getUnsafe(templates, q % templates.length);
+  return Array.getUnsafe(templates, q % templates.length);
 };
 
 const queries = () => {
   const used = new Set<number>();
-  const body: Array<string> = [];
+  const body: globalThis.Array<string> = [];
   for (let q = 0; q < QUERIES; q++) {
     body.push(query(q));
     if (q % 6 === 2 || q % 6 === 3) used.add((q * 11) % TABLES);

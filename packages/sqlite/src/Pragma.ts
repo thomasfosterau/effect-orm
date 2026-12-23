@@ -17,8 +17,8 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { Dialect, Table } from "@thomasfosterau/effect-orm";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 
 type Pragma<A> = Effect.Effect<A, SqlError, SqlClient.SqlClient>;
 
@@ -31,10 +31,11 @@ const rows = <A extends object>(statement: string): Pragma<ReadonlyArray<A>> =>
 const value = (statement: string): Pragma<unknown> =>
   Effect.map(rows<MutableRow>(statement), (r) => {
     const first = r[0];
-    return first === undefined ? undefined : R.values(first)[0];
+    return first === undefined ? undefined : Record.values(first)[0];
   });
 
-const tableName = (t: Table.AnyTable | string) => (P.isString(t) ? q(t) : q(Table.meta(t).sqlName));
+const tableName = (t: Table.AnyTable | string) =>
+  Predicate.isString(t) ? q(t) : q(Table.meta(t).sqlName);
 
 /** `PRAGMA foreign_keys`: whether foreign keys are enforced on this connection. */
 export const foreignKeys: Pragma<boolean> = Effect.map(
@@ -110,7 +111,7 @@ export const tableInfo = (table: Table.AnyTable | string): Pragma<ReadonlyArray<
 
 const problems = (statement: string): Pragma<ReadonlyArray<string>> =>
   Effect.map(rows<MutableRow>(statement), (r) => {
-    const messages = r.map((row) => String(R.values(row)[0]));
+    const messages = r.map((row) => String(Record.values(row)[0]));
     return messages.length === 1 && messages[0] === "ok" ? [] : messages;
   });
 

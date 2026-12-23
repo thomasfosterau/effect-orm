@@ -1,6 +1,6 @@
 import * as Option from "effect/Option";
 import * as MutableHashMap from "effect/MutableHashMap";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { it } from "@effect/vitest";
@@ -24,7 +24,7 @@ import {
 } from "@thomasfosterau/effect-orm-pg";
 import * as ClusterExtensions from "../src/ClusterExtensions.ts";
 import * as Fake from "./fake.ts";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 
 const ref = { database: "app", branch: "main" };
 
@@ -33,7 +33,10 @@ const cluster = (enabled: ReadonlyArray<string>, polls = 1) => {
   const { fake, layer, log } = Fake.make();
   const state = {
     enabled: [...enabled],
-    changes: MutableHashMap.empty<string, { polls: number; extensions: Array<string> }>(),
+    changes: MutableHashMap.empty<
+      string,
+      { polls: number; extensions: globalThis.Array<string> }
+    >(),
   };
   const enableable = [
     "pg_cron",
@@ -71,7 +74,7 @@ const cluster = (enabled: ReadonlyArray<string>, polls = 1) => {
     }
     const m = call.path.match(/\/changes\/([^/]+)$/);
     if (call.method === "GET" && m) {
-      const found = MutableHashMap.get(state.changes, Arr.getUnsafe(m, 1));
+      const found = MutableHashMap.get(state.changes, Array.getUnsafe(m, 1));
       if (Option.isNone(found))
         return Option.some([404, { code: "not_found", message: "No such change" }] as const);
       const change = found.value;
@@ -93,7 +96,7 @@ const ExtensionsBody = Schema.Struct({ extensions: Schema.Array(Schema.String) }
 describe("ClusterExtensions", () => {
   it("has a typed extension value for every extension PlanetScale offers", () => {
     const typed: ReadonlyArray<string> = [
-      ...R.values(Extensions).map((e) => e.name),
+      ...Record.values(Extensions).map((e) => e.name),
       ...[
         Postgis,
         Pgvector,
@@ -109,8 +112,8 @@ describe("ClusterExtensions", () => {
         Tin,
       ].map((m) => m.extension.name),
     ];
-    const missing = R.toEntries(ClusterExtensions.catalog)
-      .filter(([name, entry]) => !("clusterOnly" in entry) && !Arr.contains(typed, name))
+    const missing = Record.toEntries(ClusterExtensions.catalog)
+      .filter(([name, entry]) => !("clusterOnly" in entry) && !Array.contains(typed, name))
       .map(([name]) => name);
     expect(missing).toEqual([]);
   });
@@ -145,7 +148,7 @@ describe("ClusterExtensions", () => {
         "GET /databases/app/branches/main/changes/c1",
         "GET /databases/app/branches/main/changes/c1",
       ]);
-      expect(Arr.getUnsafe(fake.calls, 1).body).toEqual({
+      expect(Array.getUnsafe(fake.calls, 1).body).toEqual({
         extensions: ["pg_cron", "pg_squeeze", "pg_stat_statements"],
         parameters: { pgconf: { "cron.database_name": "postgres" } },
       });

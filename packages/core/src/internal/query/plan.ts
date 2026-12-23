@@ -3,13 +3,13 @@
  * build) and the rendering helpers every statement shares.
  */
 import type * as Effect from "effect/Effect";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as MutableHashSet from "effect/MutableHashSet";
 import * as Option from "effect/Option";
 import type { MutableRow } from "../row.ts";
 import { DeclarationError } from "../../DeclarationError.ts";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { type DecodeError, decodeRows } from "../../Connection.ts";
 import { type Compiled, type Compiler, quoteQualified } from "../../Dialect.ts";
@@ -25,7 +25,7 @@ import type { NestedSelection, Selection, SelectionField } from "./selection.ts"
 
 export interface Plan {
   readonly fields: ReadonlyArray<{ readonly alias: string; readonly node: Node }>;
-  readonly fieldSchemas: Record<string, AnyCodec>;
+  readonly fieldSchemas: globalThis.Record<string, AnyCodec>;
   readonly prepare: (rows: ReadonlyArray<MutableRow>) => ReadonlyArray<unknown>;
   readonly schema: AnyCodec;
   /** `prepare`, then decode with `schema`. */
@@ -41,7 +41,7 @@ export const isNested = (field: SelectionField): field is NestedSelection =>
 
 /** Only expressions: no whole tables and no nested objects. */
 export const isFlatSelection = (selection: Selection): boolean =>
-  R.values(selection).every((f) => !Table.isTable(f) && !isNested(f));
+  Record.values(selection).every((f) => !Table.isTable(f) && !isNested(f));
 
 /**
  * Plans with the default aliases, by selection build: a trie walked by each
@@ -71,7 +71,7 @@ export const planNode = (selection: Selection): PlanNode => {
     node = next;
   };
   const walk = (sel: Selection) => {
-    Arr.forEach(R.toEntries(sel), ([key, field]) => {
+    Array.forEach(Record.toEntries(sel), ([key, field]) => {
       if (isNested(field)) {
         step(key, nestedStart);
         walk(field);
@@ -105,7 +105,7 @@ export const planSelection = (
 /** One planned level of a selection: its row builder and schema fields. */
 interface Level {
   readonly build: (raw: MutableRow) => MutableRow;
-  readonly schema: Record<string, AnyCodec>;
+  readonly schema: globalThis.Record<string, AnyCodec>;
 }
 
 export const buildPlan = (
@@ -113,17 +113,17 @@ export const buildPlan = (
   nullable: MutableHashSet.MutableHashSet<string>,
   aliasFor?: (path: ReadonlyArray<string>) => string,
 ): Plan => {
-  const fields: Array<{ alias: string; node: Node }> = [];
+  const fields: globalThis.Array<{ alias: string; node: Node }> = [];
   const nextAlias = () => `c${fields.length}`;
 
   /** Plans one level: its row builder, schema fields, and the aliases it reads. */
   const level = (sel: Selection, path: ReadonlyArray<string>): Level => {
-    const builders: Array<(raw: MutableRow, out: MutableRow) => void> = [];
-    const schemaFields: Record<string, AnyCodec> = {};
-    Arr.forEach(R.toEntries(sel), ([key, field]) => {
+    const builders: globalThis.Array<(raw: MutableRow, out: MutableRow) => void> = [];
+    const schemaFields: globalThis.Record<string, AnyCodec> = {};
+    Array.forEach(Record.toEntries(sel), ([key, field]) => {
       if (Table.isTable(field)) {
         const m = Table.meta(field);
-        const cols = R.values(m.columns).map((c) => {
+        const cols = Record.values(m.columns).map((c) => {
           const alias = aliasFor ? aliasFor([...path, key, c.key]) : nextAlias();
           fields.push({ alias, node: c.selectNode ?? c.node });
           return { key: c.key, alias };
@@ -135,7 +135,7 @@ export const buildPlan = (
             return;
           }
           const obj: MutableRow = {};
-          Arr.forEach(cols, (c) => {
+          Array.forEach(cols, (c) => {
             obj[c.key] = raw[c.alias];
           });
           out[key] = obj;
@@ -164,7 +164,7 @@ export const buildPlan = (
     return {
       build: (raw) => {
         const out: MutableRow = {};
-        Arr.forEach(builders, (build) => {
+        Array.forEach(builders, (build) => {
           build(raw, out);
         });
         return out;

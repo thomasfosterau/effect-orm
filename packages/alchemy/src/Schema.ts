@@ -5,16 +5,16 @@ import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Data from "effect/Data";
 import * as Generate from "./Generate.ts";
 import type { Providers } from "./Providers.ts";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 
 export type Dialect = Generate.Dialect;
 
@@ -45,7 +45,7 @@ export class DatabaseSourceError extends Data.TaggedError("DatabaseSourceError")
 }> {}
 
 const describeSource = (source: DatabaseSource) =>
-  P.isFunction(source)
+  Predicate.isFunction(source)
     ? "database thunk"
     : `${source.module}${source.export !== undefined ? `#${source.export}` : ""}`;
 
@@ -62,14 +62,14 @@ const pickExport = (
       ? value
       : fail(`export "${source.export}" of ${source.module} is not a Database`);
   }
-  const databases = R.toEntries(module).flatMap(([name, value]) =>
+  const databases = Record.toEntries(module).flatMap(([name, value]) =>
     name !== "default" && Database.isDatabase(value) ? [[name, value] as const] : [],
   );
   const [only, ...others] = databases;
-  if (only !== undefined && Arr.isReadonlyArrayEmpty(others)) return only[1];
+  if (only !== undefined && Array.isReadonlyArrayEmpty(others)) return only[1];
   if (Database.isDatabase(module.default)) return module.default;
   return fail(
-    Arr.isReadonlyArrayEmpty(databases)
+    Array.isReadonlyArrayEmpty(databases)
       ? `${source.module} exports no Database`
       : `${source.module} exports ${databases.length} databases (${databases.map(([n]) => n).join(", ")}): name one with \`export\``,
   );
@@ -84,7 +84,7 @@ export const loadDatabase = (
 ): Effect.Effect<Database.AnyDatabase, DatabaseSourceError> =>
   Effect.tryPromise({
     try: async () => {
-      if (P.isFunction(source)) {
+      if (Predicate.isFunction(source)) {
         const database = await source();
         if (!Database.isDatabase(database)) {
           throw new DatabaseSourceError({
@@ -100,7 +100,7 @@ export const loadDatabase = (
       const [nodePath, nodeUrl] = await Promise.all([import("node:path"), import("node:url")]);
       const url = nodeUrl.pathToFileURL(nodePath.resolve(process.cwd(), source.module)).href;
       const module: unknown = await import(url);
-      if (!P.isObject(module)) {
+      if (!Predicate.isObject(module)) {
         throw new DatabaseSourceError({
           source: describeSource(source),
           message: `${source.module} is not a module`,
@@ -258,7 +258,7 @@ export const Schema = (id: string, options: SchemaOptions) =>
 export const schemaProps = (options: SchemaOptions) => {
   const dialect = options.dialect ?? "postgres";
   const declare = (database: Database.AnyDatabase) => {
-    if (Arr.isReadonlyArrayNonEmpty(database.steps)) {
+    if (Array.isReadonlyArrayNonEmpty(database.steps)) {
       throw new Generate.VersionStepsError({
         database: database.name,
         steps: database.steps.length,
@@ -349,7 +349,8 @@ export const SchemaProvider = () =>
           // resources reading `schema.out` don't see an unresolved output
           // during plan and update for nothing.
           const next = yield* provide(Generate.pending(options(news)));
-          return Arr.isReadonlyArrayNonEmpty(next.changes) ||
+
+          return Array.isReadonlyArrayNonEmpty(next.changes) ||
             output.out !== relativeOut(resolveOut(news))
             ? { action: "update" }
             : undefined;
@@ -359,6 +360,7 @@ export const SchemaProvider = () =>
           const out = resolveOut(olds);
           if (!(yield* fs.exists(out))) return undefined;
           const latest = yield* provide(Generate.readLatestSnapshot(out));
+
           return {
             out: relativeOut(out),
             snapshotHash: latest.hash,
@@ -379,10 +381,10 @@ export const SchemaProvider = () =>
               const c = baselined.comparison.value;
               yield* session.note(
                 `Wrote baseline ${baselined.written.value} for ${news.database}, taking over from drizzle-kit` +
-                  (Arr.isReadonlyArrayNonEmpty(c.differences)
+                  (Array.isReadonlyArrayNonEmpty(c.differences)
                     ? ` despite ${c.differences.length} differences`
                     : "") +
-                  (Arr.isReadonlyArrayNonEmpty(c.unchecked)
+                  (Array.isReadonlyArrayNonEmpty(c.unchecked)
                     ? ` (${c.unchecked.length} things left unchecked)`
                     : ""),
               );
@@ -392,6 +394,7 @@ export const SchemaProvider = () =>
           if (Option.isSome(generated.written)) {
             yield* session.note(`Wrote migration ${generated.written.value} for ${news.database}`);
           }
+
           return {
             out: relativeOut(resolveOut(news)),
             snapshotHash: generated.snapshotHash,

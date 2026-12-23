@@ -4,7 +4,7 @@
  * the commit and drop it on rollback, and `.reactive()` selects re-run on
  * invalidation.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -16,13 +16,13 @@ import { assert, describe, expect } from "vite-plus/test";
 import { Client, count, Database, eq, exists, inArray, View } from "@thomasfosterau/effect-orm";
 import { type Harness, setup, test as registerTest } from "../harness.ts";
 import { fixture, makeSchema } from "../schema.ts";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 
 /** Count the invalidations of each key, synchronously as they happen. */
 const listen = (...keys: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const reactivity = yield* Reactivity.Reactivity;
-    const counts: Record<string, number> = R.fromEntries(keys.map((k) => [k, 0]));
+    const counts: globalThis.Record<string, number> = Record.fromEntries(keys.map((k) => [k, 0]));
     yield* Effect.forEach(
       keys,
       (key) => {
@@ -33,6 +33,7 @@ const listen = (...keys: ReadonlyArray<string>) =>
       },
       { concurrency: 1, discard: true },
     );
+
     return counts;
   });
 
@@ -72,7 +73,7 @@ export const reactivity = (h: Harness) => {
           .from(s.users)
           .reactive()
           .pipe(
-            Stream.map((rows) => Arr.getUnsafe(rows, 0).n),
+            Stream.map((rows) => Array.getUnsafe(rows, 0).n),
             Stream.tap((n) => Queue.offer(seen, n)),
             Stream.take(3),
             Stream.runCollect,

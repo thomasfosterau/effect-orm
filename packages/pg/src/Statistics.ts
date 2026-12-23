@@ -19,7 +19,7 @@ import { Migration, type Snapshot } from "@thomasfosterau/effect-orm";
 import { Compiler } from "@thomasfosterau/effect-orm/Dialect";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
 import { defined, definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Order from "effect/Order";
 
 /** What to collect: distinct counts, functional dependencies, most common values. */
@@ -53,7 +53,7 @@ export const make = <T extends Table.AnyTable>(
   on: ReadonlyArray<Expr<unknown, Table.Scope<T>>>,
   options: Options = {},
 ): Statistics<T> => {
-  if (Arr.isReadonlyArrayEmpty(on))
+  if (Array.isReadonlyArrayEmpty(on))
     throw new DeclarationError({ message: `Statistics ${name}: no keys` });
   const m = Table.meta(table);
   return SchemaObject.make(
@@ -75,7 +75,7 @@ export const make = <T extends Table.AnyTable>(
             }),
             ...definedKeys({
               kinds:
-                options.kinds !== undefined ? Arr.sort(options.kinds, Order.String) : undefined,
+                options.kinds !== undefined ? Array.sort(options.kinds, Order.String) : undefined,
             }),
             ...definedKeys({ target: options.target }),
           } satisfies StatisticsDefinition,

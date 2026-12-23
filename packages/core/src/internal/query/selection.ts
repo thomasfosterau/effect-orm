@@ -2,9 +2,9 @@
  * Selections and the type-level scope rules: which tables a query has, what its
  * clauses accept, and the requirement a field from a missing table adds.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { DeclarationError } from "../../DeclarationError.ts";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Option from "effect/Option";
 import type * as DialectTypes from "../../Dialect.ts";
 import type {
@@ -153,13 +153,13 @@ export const joinCondition = (
 ): { on: Option.Option<Node>; using?: ReadonlyArray<string>; natural?: boolean } =>
   !("_tag" in condition)
     ? { on: Option.some(condition.node) }
-    : P.isTagged(condition, "JoinUsing")
+    : Predicate.isTagged(condition, "JoinUsing")
       ? { on: Option.none(), using: condition.keys }
       : { on: Option.none(), natural: true };
 
 /** The SQL names of join `i`'s USING columns, checked against the tables before it. */
 export const usingNames = (s: SelectState, i: number): ReadonlyArray<string> => {
-  const join = Arr.getUnsafe(s.joins, i);
+  const join = Array.getUnsafe(s.joins, i);
   const joined = Table.meta(join.table);
   const before = [s.from, ...s.joins.slice(0, i).map((j) => j.table)].map(Table.meta);
   return (join.using ?? []).map((key) => {

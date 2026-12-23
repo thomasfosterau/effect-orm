@@ -28,8 +28,8 @@ import * as Effect from "effect/Effect";
 import * as Statement from "effect/sql/Statement";
 import { Table } from "@thomasfosterau/effect-orm";
 import * as Extension from "./Extension.ts";
-import * as P from "effect/Predicate";
-import * as Arr from "effect/Array";
+import * as Predicate from "effect/Predicate";
+import * as Array from "effect/Array";
 import { numericLiteral } from "@thomasfosterau/effect-orm/internal/numeric";
 
 /** The `pg_hint_plan` extension, for its hint table (`hint_plan.hints`). */
@@ -68,8 +68,8 @@ const hint = (text: string): Hint => ({ [TypeId]: TypeId, text: checked(text) })
 const ident = (name: string) =>
   /^[A-Za-z_][\w$]*$/.test(name) ? name : `"${name.replace(/"/g, '""')}"`;
 
-const tableName = (t: TableRef) => ident(P.isString(t) ? t : Table.meta(t).name);
-const indexName = (i: IndexRef) => ident(P.isString(i) ? i : i.name);
+const tableName = (t: TableRef) => ident(Predicate.isString(t) ? t : Table.meta(t).name);
+const indexName = (i: IndexRef) => ident(Predicate.isString(i) ? i : i.name);
 
 const scan =
   (name: string, takesIndexes: boolean) =>
@@ -129,7 +129,7 @@ export type Order = TableRef | readonly [Order, Order];
 
 const order = (o: Order): string =>
   // SAFETY: what is left of `Order` after a pair is a table reference.
-  Array.isArray(o) ? `(${order(o[0])} ${order(o[1])})` : tableName(o as TableRef);
+  globalThis.Array.isArray(o) ? `(${order(o[0])} ${order(o[1])})` : tableName(o as TableRef);
 
 interface Leading {
   (...tables: ReadonlyArray<TableRef>): Hint;
@@ -142,7 +142,7 @@ interface Leading {
  */
 export const leading: Leading = (...args: ReadonlyArray<Order>) =>
   // SAFETY: one array argument is a join order pair; otherwise each argument is a table reference.
-  args.length === 1 && Array.isArray(args[0])
+  args.length === 1 && globalThis.Array.isArray(args[0])
     ? hint(`Leading(${order(args[0] as readonly [Order, Order])})`)
     : hint(`Leading(${args.map((t) => tableName(t as TableRef)).join(" ")})`);
 
@@ -183,7 +183,7 @@ const settingValue = /^[A-Za-z0-9_.-]+$/;
  * string value is a plain word (`64MB`, `off`, `0.5`); anything else throws.
  */
 export const set = (name: string, value: string | number | boolean): Hint => {
-  const v = P.isBoolean(value) ? (value ? "on" : "off") : String(value);
+  const v = Predicate.isBoolean(value) ? (value ? "on" : "off") : String(value);
   if (!settingValue.test(v)) {
     throw new DeclarationError({
       message: `PgHintPlan.set: ${jsonText(v)} is not a plain setting value`,
@@ -194,7 +194,7 @@ export const set = (name: string, value: string | number | boolean): Hint => {
 
 /** The hint comment for `hints`: `/*+ SeqScan(a) NestLoop(a b) *\/`. Empty for none. */
 export const comment = (hints: ReadonlyArray<Hint>): string =>
-  Arr.isReadonlyArrayEmpty(hints) ? "" : `/*+ ${hints.map((h) => checked(h.text)).join(" ")} */`;
+  Array.isReadonlyArrayEmpty(hints) ? "" : `/*+ ${hints.map((h) => checked(h.text)).join(" ")} */`;
 
 /** Put `hints` in front of every statement `effect` runs. */
 export const hinted =

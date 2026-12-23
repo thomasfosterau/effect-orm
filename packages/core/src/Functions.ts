@@ -11,7 +11,7 @@
  *     db.select({ initial: upper(substr(users.name, 1, 1)) }).from(users)
  */
 import type * as DateTime from "effect/DateTime";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Schema from "effect/Schema";
 import {
   type AnyCodec,
@@ -58,7 +58,7 @@ const number = (...args: ReadonlyArray<unknown>): AnyCodec => resultOf(SqlNumber
 const arg = (a: unknown, schema: AnyCodec): Node => (isExpr(a) ? a.node : param(a, schema));
 
 const call = (name: string, args: ReadonlyArray<Node>): Node => {
-  const parts: Array<string | Node> = [`${name}(`];
+  const parts: globalThis.Array<string | Node> = [`${name}(`];
   args.forEach((a, i) => parts.push(...(i === 0 ? [a] : [", ", a])));
   parts.push(")");
   return raw(...parts);
@@ -211,8 +211,8 @@ export const concat = <
   first: Expr<T, L>,
   ...rest: Rest
 ): Result<Nullable<T | ArgType<Rest[number]>, string>, L | ArgTables<Rest[number]>> => {
-  const parts: Array<string | Node> = ["(", first.node];
-  Arr.forEach(rest, (r) => {
+  const parts: globalThis.Array<string | Node> = ["(", first.node];
+  Array.forEach(rest, (r) => {
     parts.push(" || ", arg(r, Schema.String));
   });
   parts.push(")");

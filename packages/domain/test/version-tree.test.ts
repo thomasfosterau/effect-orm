@@ -1,7 +1,7 @@
 import { plain } from "./plain.ts";
 import { PgliteClient } from "@effect/sql-pglite";
 import type { SqlClient } from "effect/sql";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -59,7 +59,7 @@ describe("VersionTree", () => {
     expect(Table.getName(tables.levels.book.version)).toBe("book_version");
     expect(Table.getName(tables.keyed.book)).toBe("book_locale");
     expect(Table.getName(tables.pointers.live)).toBe("live_pointer");
-    expect(R.keys(Table.getColumns(views.leaves.book))).toEqual([
+    expect(Record.keys(Table.getColumns(views.leaves.book))).toEqual([
       "id",
       "version",
       "action",
@@ -69,7 +69,7 @@ describe("VersionTree", () => {
       "timestamp",
       "createdAt",
     ]);
-    expect(R.keys(Table.getColumns(views.branches.work))).toEqual([
+    expect(Record.keys(Table.getColumns(views.branches.work))).toEqual([
       "id",
       "version",
       "action",

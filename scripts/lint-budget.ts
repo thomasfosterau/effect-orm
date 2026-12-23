@@ -6,12 +6,15 @@
  *     node scripts/lint-budget.ts            # check against the budget
  *     node scripts/lint-budget.ts --update   # write the current counts
  */
-import * as P from "effect/Predicate";
+import * as Array from "effect/Array";
+import * as Order from "effect/Order";
+import { isNumber, isObjectOrArray, isString } from "effect/Predicate";
+import * as Record from "effect/Record";
 import type { UnknownFields } from "../packages/core/src/internal/row.ts";
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 
-const isRecord = (u: unknown): u is UnknownFields => P.isObjectOrArray(u);
+const isRecord = (u: unknown): u is UnknownFields => isObjectOrArray(u);
 
 const parse = (text: string): unknown => JSON.parse(text);
 
@@ -26,31 +29,37 @@ const lint = (): string => {
   } catch (error) {
     // Errors fail `vp check` on their own; their warnings still count here.
     const stdout = isRecord(error) ? error["stdout"] : undefined;
-    if (P.isString(stdout) && stdout !== "") return stdout;
+    if (isString(stdout) && stdout !== "") return stdout;
     throw error;
   }
 };
 
 const report = parse(lint());
 const diagnostics = isRecord(report) ? report["diagnostics"] : undefined;
-if (!Array.isArray(diagnostics)) throw new Error("vp lint --format json printed no diagnostics");
-const counts: Record<string, number> = {};
+if (!globalThis.Array.isArray(diagnostics))
+  throw new Error("vp lint --format json printed no diagnostics");
+const counts: globalThis.Record<string, number> = {};
 // SAFETY: `diagnostics` is the array oxlint's JSON report holds.
 for (const d of diagnostics as ReadonlyArray<unknown>) {
-  if (isRecord(d) && d["severity"] === "warning" && P.isString(d["code"])) {
+  if (isRecord(d) && d["severity"] === "warning" && isString(d["code"])) {
     counts[d["code"]] = (counts[d["code"]] ?? 0) + 1;
   }
 }
-const current = Object.fromEntries(Object.entries(counts).sort(([a], [b]) => a.localeCompare(b)));
+const current = Record.fromEntries(
+  Array.sort(
+    Record.toEntries(counts),
+    Order.mapInput(Order.String, ([code]: readonly [string, number]) => code),
+  ),
+);
 
 if (process.argv.includes("--update")) {
   writeFileSync(budgetPath, JSON.stringify(current, null, 2) + "\n");
   console.log("Lint budget updated:", current);
 } else {
   const parsed = parse(readFileSync(budgetPath, "utf8"));
-  const budget: Record<string, number> = {};
+  const budget: globalThis.Record<string, number> = {};
   if (isRecord(parsed)) {
-    for (const [rule, n] of Object.entries(parsed)) if (P.isNumber(n)) budget[rule] = n;
+    for (const [rule, n] of Object.entries(parsed)) if (isNumber(n)) budget[rule] = n;
   }
   const rules = [...new Set([...Object.keys(budget), ...Object.keys(current)])].sort();
   const over = rules.filter((r) => (current[r] ?? 0) > (budget[r] ?? 0));

@@ -11,8 +11,8 @@ import * as MutableHashMap from "effect/MutableHashMap";
 import { PgliteClient } from "@effect/sql-pglite";
 import { PGlite, type Extensions } from "@electric-sql/pglite";
 import * as Effect from "effect/Effect";
-import * as R from "effect/Record";
-import * as Arr from "effect/Array";
+import * as Record from "effect/Record";
+import * as Array from "effect/Array";
 import * as Order from "effect/Order";
 import * as Schema from "effect/Schema";
 
@@ -24,7 +24,7 @@ class PgliteError extends Schema.TaggedError<PgliteError>("pg/test/PgliteError")
 const templates = MutableHashMap.empty<string, Promise<PGlite>>();
 
 const template = (extensions: Extensions) => {
-  const key = Arr.sort(R.keys(extensions), Order.String).join(",");
+  const key = Array.sort(Record.keys(extensions), Order.String).join(",");
   return Option.getOrElse(MutableHashMap.get(templates, key), () => {
     const instance = PGlite.create({ extensions });
     MutableHashMap.set(templates, key, instance);

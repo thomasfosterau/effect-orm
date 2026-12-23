@@ -25,7 +25,7 @@ import {
 } from "@thomasfosterau/effect-orm";
 import { failure, type Harness, setup, test as registerTest, failureTagged } from "../harness.ts";
 import { fixture } from "../schema.ts";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Order from "effect/Order";
 
 class EmailTaken extends Schema.TaggedError<EmailTaken>()("EmailTaken", {
@@ -206,7 +206,7 @@ export const errors = (h: Harness) => {
           "UniqueViolation",
         );
         expect(pk.constraint).toEqual(Option.some("memberships_pkey"));
-        expect(Arr.sort(pk.columns, Order.String)).toEqual(["team_id", "user_id"]);
+        expect(Array.sort(pk.columns, Order.String)).toEqual(["team_id", "user_id"]);
         const unique = yield* failureTagged(
           db.insert(memberships).values({ teamId: 1, userId: 2, handle: "ada", seats: 1 }),
           "UniqueViolation",

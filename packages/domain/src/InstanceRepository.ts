@@ -22,14 +22,14 @@ import type * as Type from "@thomasfosterau/effect-domain/Type";
 import type * as Client from "@thomasfosterau/effect-orm/Client";
 import { eq } from "@thomasfosterau/effect-orm/Expr";
 import * as Table from "@thomasfosterau/effect-orm/Table";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Fn from "effect/Function";
+import { cast } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import {
   bind,
@@ -72,7 +72,7 @@ export interface Options<S, T extends AnyTables, I> {
   readonly tables: T;
   readonly client: Context.Key<I, RepositoryClient>;
   /** Each type's leaf, where it isn't the type's own name: `OntologyTree.make`'s, for its tree. */
-  readonly leaves?: Readonly<Record<string, string>>;
+  readonly leaves?: Readonly<globalThis.Record<string, string>>;
   /**
    * The root version table's keys for a change's details, where they aren't
    * `note`, `minor` and `proposedBy`.
@@ -85,7 +85,7 @@ type Leaf<I> = VersionChain.LeafChain<Row, Row, Row, Row, Row, KeyedRows, never,
 /** The value of `row`'s nullable text column `key`. */
 const textIn = (row: Row, key: string): Option.Option<string> => {
   const value = row[key];
-  return Option.isOption(value) ? Option.filter(value, P.isString) : Option.none();
+  return Option.isOption(value) ? Option.filter(value, Predicate.isString) : Option.none();
 };
 
 /** The action of the version `entry`, which `previous` came before. */
@@ -137,18 +137,18 @@ export const layer = <
   const { tree, tables, client } = options;
   const port = `InstanceRepository(${aggregate.name})`;
   const detail = { note: "note", minor: "minor", proposedBy: "proposedBy", ...options.details };
-  Arr.forEach(R.values(detail), (key) => columnOf(tables.root.version, key));
+  Array.forEach(Record.values(detail), (key) => columnOf(tables.root.version, key));
   // SAFETY: every leaf of the chain has these operations over rows keyed by field.
-  const chain = Fn.cast<object, Readonly<Record<string, Leaf<I>>>>(
+  const chain = cast<object, Readonly<globalThis.Record<string, Leaf<I>>>>(
     VersionChain.make({ tree, tables, client }),
   );
-  const bindings: ReadonlyArray<Binding> = Arr.map(aggregate.members, (type) =>
+  const bindings: ReadonlyArray<Binding> = Array.map(aggregate.members, (type) =>
     bind(tree, tables, type, options.leaves?.[type.name] ?? type.name),
   );
   const keepsStatements = (leaf: string): boolean =>
-    Arr.some([...tree.level(leaf).ancestors, leaf], (name) =>
+    Array.some([...tree.level(leaf).ancestors, leaf], (name) =>
       Option.exists(Option.fromUndefinedOr(tables.levels[name]), ({ version }) =>
-        R.has(Table.getColumns(version), STATEMENTS_FIELD),
+        Record.has(Table.getColumns(version), STATEMENTS_FIELD),
       ),
     );
   const encodeId = Schema.encodeSync(aggregate.id);
@@ -158,7 +158,7 @@ export const layer = <
   const identityType = columnOf(tables.root.identity, "type");
 
   const chainOf = (leaf: string): Leaf<I> =>
-    Option.getOrElse(R.get(chain, leaf), () => fail(`${port}: no leaf "${leaf}"`));
+    Option.getOrElse(Record.get(chain, leaf), () => fail(`${port}: no leaf "${leaf}"`));
 
   /** What the instance `key` is now: its type's binding, or none for an id no instance has. */
   const located = Effect.fnUntraced(function* (key: string) {
@@ -168,8 +168,9 @@ export const layer = <
       .select({ type: identityType })
       .from(tables.root.identity)
       .where(eq(identityId, key));
-    return Option.flatMap(Arr.head(rows), ({ type }) =>
-      Arr.findFirst(bindings, ({ leaf }) => leaf === type),
+
+    return Option.flatMap(Array.head(rows), ({ type }) =>
+      Array.findFirst(bindings, ({ leaf }) => leaf === type),
     );
   });
 
@@ -216,6 +217,7 @@ export const layer = <
       const stable = yield* leaf.stable(key);
       if (Option.isNone(snapshot) || Option.isNone(stable)) return yield* current(key, found);
       const state = yield* instanceOf(binding, key, stable.value, snapshot.value);
+
       return Option.some({ binding, loaded: { state, version: snapshot.value.version } });
     });
 
@@ -235,16 +237,16 @@ export const layer = <
 
   /** The versions of a log a page asked for, and one more to tell what the last did. */
   const changes = (log: ReadonlyArray<VersionChain.LogEntry<Row>>): ReadonlyArray<History.Entry> =>
-    Arr.map(log, (entry, i) => ({
+    Array.map(log, (entry, i) => ({
       version: entry.version,
-      change: changeOf(entry, Arr.get(log, i + 1)),
+      change: changeOf(entry, Array.get(log, i + 1)),
     }));
 
   const write = Effect.fnUntraced(function* (
     key: string,
     { expected, state, change }: Repository.Save<Id, State>,
   ) {
-    const found = Arr.findFirst(bindings, ({ type }) => type.name === state.type);
+    const found = Array.findFirst(bindings, ({ type }) => type.name === state.type);
     if (Option.isNone(found)) {
       return yield* Effect.die(
         new VersionTreeError({ message: `${port}: "${state.type}" is not one of its types` }),
@@ -252,7 +254,7 @@ export const layer = <
     }
     const binding = found.value;
     const { leaf } = binding;
-    const hasStatements = Arr.isReadonlyArrayNonEmpty(state.statements);
+    const hasStatements = Array.isReadonlyArrayNonEmpty(state.statements);
     if (hasStatements && !keepsStatements(leaf)) {
       return yield* Effect.die(
         new VersionTreeError({
@@ -321,6 +323,7 @@ export const layer = <
           open(write(key, saved)),
           Failures.fromWrite(aggregate.name, key),
         );
+
         return version;
       });
 
@@ -344,7 +347,8 @@ export const layer = <
             limit: limit + 1,
           }),
         );
-        return Arr.take(changes(log), limit);
+
+        return Array.take(changes(log), limit);
       });
 
       /** Version `version` as the type the instance was then. */
@@ -355,13 +359,14 @@ export const layer = <
         const snapshot = yield* leaf.versionAt(key, version);
         const stable = yield* leaf.stable(key);
         const log = yield* leaf.log(key, { before: version + 1n, limit: 2 });
-        const entry = Arr.head(changes(log));
+        const entry = Array.head(changes(log));
         if (Option.isNone(snapshot) || Option.isNone(stable) || Option.isNone(entry)) {
           return Option.none();
         }
-        const then = Arr.findFirst(bindings, (binding) => binding.leaf === snapshot.value.type);
+        const then = Array.findFirst(bindings, (binding) => binding.leaf === snapshot.value.type);
         if (Option.isNone(then)) return Option.none();
         const state = yield* instanceOf(then.value, key, stable.value, snapshot.value);
+
         return Option.some<History.Past<State>>({ ...entry.value, state });
       });
 
@@ -372,6 +377,7 @@ export const layer = <
         const key = encodeId(id);
         const found = yield* read(key, past(key, version));
         yield* Aggregate.scopeLoaded(aggregate, id, found);
+
         return found;
       });
 

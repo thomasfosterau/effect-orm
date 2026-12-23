@@ -40,6 +40,7 @@ export const postgresSession = (h: Harness) => {
               .select({ t: Postgres.currentSetting("app.tenant") })
               .from(Postgres.generateSeries("one", 1, 1));
             yield* Session.reset("statement_timeout");
+
             return {
               tenant,
               timeout,
@@ -63,6 +64,7 @@ export const postgresSession = (h: Harness) => {
               .select({ u: Postgres.currentUser(), s: Postgres.sessionUser() })
               .from(Postgres.generateSeries("one", 1, 1));
             yield* Session.resetRole;
+
             return { as, user };
           }),
         );
@@ -78,6 +80,7 @@ export const postgresSession = (h: Harness) => {
         const modes = yield* db.transaction(
           Effect.gen(function* () {
             yield* Session.lockTable([ledger], "share row exclusive", { nowait: true });
+
             return (yield* tableLocks).map((r) => r.mode);
           }),
         );
@@ -101,6 +104,7 @@ export const postgresSession = (h: Harness) => {
             const notHeld = yield* Session.advisoryUnlock(7);
             yield* Session.advisoryLock(8, { shared: true });
             yield* Session.advisoryUnlockAll;
+
             return { again, shared, held, released, notHeld, left: yield* advisoryLocks };
           }),
         );

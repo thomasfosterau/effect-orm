@@ -3,9 +3,9 @@ import * as MutableHashSet from "effect/MutableHashSet";
 import * as Option from "effect/Option";
 import type { MutableRow } from "../row.ts";
 import { DeclarationError } from "../../DeclarationError.ts";
-import * as P from "effect/Predicate";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
+import { isString, isTagged } from "effect/Predicate";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Effectable from "effect/Effectable";
 import type { SqlError } from "effect/sql/SqlError";
@@ -70,7 +70,7 @@ import {
 } from "./state.ts";
 
 export type ColumnsOf<T extends Table.AnyTable> = Table.Columns<T>;
-export type ReturningSelection<T extends Table.AnyTable> = Record<
+export type ReturningSelection<T extends Table.AnyTable> = globalThis.Record<
   string,
   Expr<any, Table.Scope<T>>
 >;
@@ -149,10 +149,10 @@ export const hasAppDefault = (col: Table.AnyColumn): boolean =>
  * caller's fiber when the statement runs: `defaultFn`s and `defaultEffect`s.
  */
 export const withDefaults = (table: Table.AnyTable, row: MutableRow): Effect.Effect<MutableRow> => {
-  const missing = R.values(Table.meta(table).columns).filter(
+  const missing = Record.values(Table.meta(table).columns).filter(
     (col) => row[col.key] === undefined && hasAppDefault(col),
   );
-  if (Arr.isReadonlyArrayEmpty(missing)) return Effect.succeed(row);
+  if (Array.isReadonlyArrayEmpty(missing)) return Effect.succeed(row);
   return Effect.map(
     Effect.forEach(
       missing,
@@ -161,7 +161,7 @@ export const withDefaults = (table: Table.AnyTable, row: MutableRow): Effect.Eff
     ),
     (values) => ({
       ...row,
-      ...R.fromEntries(missing.map((col, i) => [col.key, values[i]] as const)),
+      ...Record.fromEntries(missing.map((col, i) => [col.key, values[i]] as const)),
     }),
   );
 };
@@ -172,8 +172,8 @@ export const withDefaults = (table: Table.AnyTable, row: MutableRow): Effect.Eff
  */
 export const withSyncDefaults = (table: Table.AnyTable, row: MutableRow) => ({
   ...row,
-  ...R.fromEntries(
-    Arr.filterMap(R.values(Table.meta(table).columns), (col) =>
+  ...Record.fromEntries(
+    Array.filterMap(Record.values(Table.meta(table).columns), (col) =>
       row[col.key] === undefined && col.config.defaultFn
         ? Result.succeed([col.key, col.config.defaultFn()] as const)
         : Result.failVoid,
@@ -183,7 +183,7 @@ export const withSyncDefaults = (table: Table.AnyTable, row: MutableRow) => ({
 
 /** The insert with every row's application-side defaults run. */
 export const resolveInsert = (s: InsertState): Effect.Effect<InsertState> =>
-  s.select || Arr.isReadonlyArrayEmpty(s.rows)
+  s.select || Array.isReadonlyArrayEmpty(s.rows)
     ? Effect.succeed(s)
     : Effect.map(
         Effect.forEach(s.rows, (row) => withDefaults(s.table, row), { concurrency: 1 }),
@@ -196,16 +196,16 @@ export const resolveInsert = (s: InsertState): Effect.Effect<InsertState> =>
  * Fields are rendered with `node`, not `selectNode` (a `jsonb` value goes
  * into a `jsonb` column as is, not as text).
  */
-export const insertSelection = (s: SelectState): Record<string, AnyExpr> => {
+export const insertSelection = (s: SelectState): globalThis.Record<string, AnyExpr> => {
   const selection: Selection = Option.getOrElse(s.selection, () =>
-    Arr.isReadonlyArrayEmpty(s.joins) ? Table.meta(s.from).columns : {},
+    Array.isReadonlyArrayEmpty(s.joins) ? Table.meta(s.from).columns : {},
   );
-  if (Arr.isReadonlyArrayEmpty(R.keys(selection)) || !isFlatSelection(selection))
+  if (Array.isReadonlyArrayEmpty(Record.keys(selection)) || !isFlatSelection(selection))
     throw new DeclarationError({
       message: "insert(...).select(query) needs a flat selection: select({ a: t.a, ... })",
     });
-  return R.fromEntries(
-    R.toEntries(selection).map(([k, e]) => {
+  return Record.fromEntries(
+    Record.toEntries(selection).map(([k, e]) => {
       // SAFETY: `insertSelection` is only called with selections of expressions.
       const { selectNode: _, ...expr } = e as AnyExpr;
       return [k, expr];
@@ -216,12 +216,12 @@ export const insertSelection = (s: SelectState): Record<string, AnyExpr> => {
 export const renderInsertSelect = (c: Compiler, s: InsertState, select: SelectState): string => {
   const m = Table.meta(s.table);
   const selection = insertSelection(select);
-  const columns = R.keys(selection).map((key) => {
+  const columns = Record.keys(selection).map((key) => {
     const col = m.columns[key];
     if (!col) throw new DeclarationError({ message: `${key} is not a column of ${m.sqlName}` });
     return col;
   });
-  Arr.forEach(R.values(m.columns), (col) => {
+  Array.forEach(Record.values(m.columns), (col) => {
     if (hasAppDefault(col) && !(col.key in selection))
       throw new DeclarationError({
         message: `insert(${m.sqlName}).select(...) can't run ${col.key}'s ${col.config.defaultEffect ? "defaultEffect" : "defaultFn"} in the database: select a value for it`,
@@ -230,7 +230,7 @@ export const renderInsertSelect = (c: Compiler, s: InsertState, select: SelectSt
   // SQLite parses `SELECT ... FROM t ON CONFLICT` as a join unless the
   // SELECT has a WHERE: add `WHERE true`, as its docs advise.
   const where =
-    s.onConflict && c.dialect.name === "sqlite" && Arr.isReadonlyArrayEmpty(select.where)
+    s.onConflict && c.dialect.name === "sqlite" && Array.isReadonlyArrayEmpty(select.where)
       ? [raw("true")]
       : select.where;
   const state: SelectState = { ...select, selection: Option.some(selection), where };
@@ -252,14 +252,14 @@ export const renderSet = (
   qualify = false,
 ) => {
   const cols = Table.meta(table).columns;
-  const parts: Array<string> = [];
-  Arr.forEach(R.toEntries(values), ([key, value]) => {
+  const parts: globalThis.Array<string> = [];
+  Array.forEach(Record.toEntries(values), ([key, value]) => {
     const col = cols[key];
     if (!col || value === undefined) return;
     const rhs = isExpr(value) ? value.node : bindTo(col, value);
     parts.push(`${c.quote(col.name)} = ${c.node(rhs, qualify)}`);
   });
-  if (Arr.isReadonlyArrayEmpty(parts))
+  if (Array.isReadonlyArrayEmpty(parts))
     throw new DeclarationError({ message: `Empty SET for table ${Table.meta(table).sqlName}` });
   return parts.join(", ");
 };
@@ -275,7 +275,7 @@ export const renderInsert = (c: Compiler, s: InsertState, returning?: Plan): str
       target = ` ON CONSTRAINT ${c.quote(oc.constraint)}`;
     }
     if (Option.isSome(oc.targetWhere)) target += ` WHERE ${c.node(oc.targetWhere.value, false)}`;
-    sql += P.isTagged(oc, "Nothing")
+    sql += isTagged(oc, "Nothing")
       ? ` ON CONFLICT${target} DO NOTHING`
       : ` ON CONFLICT${target} DO UPDATE SET ${renderSet(c, s.table, oc.set, true)}${Option.match(oc.setWhere, { onNone: () => "", onSome: (w) => ` WHERE ${c.node(w)}` })}`;
   }
@@ -297,7 +297,9 @@ export const insertValues = (c: Compiler, s: InsertState): string => {
   // Apply application-side defaults first (when the statement runs, the
   // rows already hold them), then pick every column some row provides.
   const rows = s.rows.map((row) => withSyncDefaults(s.table, row));
-  const columns = R.values(m.columns).filter((col) => rows.some((r) => r[col.key] !== undefined));
+  const columns = Record.values(m.columns).filter((col) =>
+    rows.some((r) => r[col.key] !== undefined),
+  );
   // A row that omits a column another row provides gets that column's default.
   // SQLite has no `DEFAULT` keyword inside VALUES, so defaults are inlined there
   // (an omitted INTEGER PRIMARY KEY given NULL is still assigned a rowid).
@@ -316,7 +318,7 @@ export const insertValues = (c: Compiler, s: InsertState): string => {
         })
         .join(", ")})`,
   );
-  return Arr.isReadonlyArrayEmpty(columns)
+  return Array.isReadonlyArrayEmpty(columns)
     ? `${insertInto(c, s)} DEFAULT VALUES`
     : `${insertInto(c, s)} (${columns.map((col) => c.quote(col.name)).join(", ")}) VALUES ${values.join(", ")}`;
 };
@@ -336,7 +338,7 @@ export const insertSources = (s: InsertState) =>
 export const insertKeys = (s: InsertState): Keys => {
   // Rows from a query: which keys they have is unknown, so the whole table
   // changes, and so do the tables its data-modifying CTEs write.
-  if (s.select) return Arr.dedupe([Table.qualifiedName(s.table), ...cteWrites(s.select)]);
+  if (s.select) return Array.dedupe([Table.qualifiedName(s.table), ...cteWrites(s.select)]);
   const ids = Option.filter(
     Option.map(Table.primaryKey(s.table), (pk) => s.rows.map((r) => r[pk.key])),
     (pinned) => pinned.every((id) => id !== undefined && id !== null),
@@ -415,7 +417,7 @@ export class InsertQuery<
   returning<const S extends ReturningSelection<T>>(
     selection: S,
   ): ReturningQuery<SelectionResult<S, never>, Table.Dialects<T>, B>;
-  returning(selection?: Record<string, AnyExpr>): ReturningQuery<any, any, any> {
+  returning(selection?: globalThis.Record<string, AnyExpr>): ReturningQuery<any, any, any> {
     return new ReturningQuery(
       this.state.conn,
       this.state.table,
@@ -487,9 +489,9 @@ export const conflictTarget = (
   // SAFETY: what is left of the union is one column.
   target === undefined
     ? { target: [] }
-    : Array.isArray(target)
+    : globalThis.Array.isArray(target)
       ? { target: target.map((t) => t.name) }
-      : "constraint" in target && P.isString(target.constraint)
+      : "constraint" in target && isString(target.constraint)
         ? { target: [], constraint: target.constraint }
         : { target: [(target as Table.AnyColumn).name] };
 
@@ -500,7 +502,7 @@ export class InsertBuilder<T extends Table.AnyTable> {
   ) {}
   values(rows: Table.Insert<T> | ReadonlyArray<Table.Insert<T>>): InsertQuery<T> {
     // SAFETY: rows to insert are records of column keys.
-    const list = (Array.isArray(rows) ? rows : [rows]) as ReadonlyArray<MutableRow>;
+    const list = (globalThis.Array.isArray(rows) ? rows : [rows]) as ReadonlyArray<MutableRow>;
     return new InsertQuery({
       conn: this.conn,
       table: this.table,

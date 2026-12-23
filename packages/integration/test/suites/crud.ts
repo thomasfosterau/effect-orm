@@ -19,7 +19,7 @@ import {
 import * as Schema from "effect/Schema";
 import { type Harness, rawQuery } from "../harness.ts";
 import { fixture } from "../schema.ts";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Order from "effect/Order";
 
 export const crud = (h: Harness) => {
@@ -139,8 +139,8 @@ export const crud = (h: Harness) => {
           ])
           .returning({ id: s.users.id, name: s.users.name });
         expect(rows[0]).toEqual({ id: 100, name: "A" });
-        expect(Arr.getUnsafe(rows, 1).name).toBe("B");
-        expect(Arr.getUnsafe(rows, 1).id).toBeTypeOf("number");
+        expect(Array.getUnsafe(rows, 1).name).toBe("B");
+        expect(Array.getUnsafe(rows, 1).id).toBeTypeOf("number");
       }));
 
     test("stores quotes, unicode and empty strings verbatim", (db, s) =>
@@ -155,7 +155,9 @@ export const crud = (h: Harness) => {
       Effect.gen(function* () {
         yield* db
           .insert(s.users)
-          .values(Array.from({ length: 500 }, (_, i) => ({ name: `u${i}`, email: `u${i}@x` })));
+          .values(
+            globalThis.Array.from({ length: 500 }, (_, i) => ({ name: `u${i}`, email: `u${i}@x` })),
+          );
         expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 500 });
       }));
   });
@@ -207,7 +209,7 @@ export const crud = (h: Harness) => {
         // The conflicting row may use up a sequence value, so the id of Eve is only "new".
         expect(rows[0]).toEqual({ id: 1, name: "Ada Lovelace", age: Option.some(37) });
         expect(rows[1]).toMatchObject({ name: "Eve", age: Option.none() });
-        expect(Arr.getUnsafe(rows, 1).id).toBeGreaterThan(4);
+        expect(Array.getUnsafe(rows, 1).id).toBeGreaterThan(4);
       }),
     );
 
@@ -280,7 +282,7 @@ export const crud = (h: Harness) => {
         const at = DateTime.makeUnsafe("2020-01-02T03:04:05.678Z");
         yield* db.update(s.users).set({ isAdmin: true, createdAt: at }).all();
         const users = yield* db.select({ a: s.users.isAdmin, c: s.users.createdAt }).from(s.users);
-        expect(Arr.dedupe(users.map((u) => u.a))).toEqual([true]);
+        expect(Array.dedupe(users.map((u) => u.a))).toEqual([true]);
         expect(users.every((u) => DateTime.toEpochMillis(u.c) === DateTime.toEpochMillis(at))).toBe(
           true,
         );
@@ -304,7 +306,7 @@ export const crud = (h: Harness) => {
           .where(gt(s.posts.views, 20))
           .returning({ title: s.posts.title });
         expect(
-          Arr.sort(
+          Array.sort(
             rows.map((r) => r.title),
             Order.String,
           ),
@@ -350,7 +352,7 @@ export const crud = (h: Harness) => {
           .where(eq(s.comments.postId, 1))
           .returning({ body: s.comments.body });
         expect(
-          Arr.sort(
+          Array.sort(
             rows.map((r) => r.body),
             Order.String,
           ),

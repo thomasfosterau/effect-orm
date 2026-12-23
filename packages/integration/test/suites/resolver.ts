@@ -3,7 +3,7 @@
  * lookups share one query binding their keys as one parameter, missing keys, one-to-many groups,
  * batch size, transactions and replica routing.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Reactivity from "effect/reactivity/Reactivity";
@@ -13,8 +13,8 @@ import { assert, describe, expect } from "vite-plus/test";
 import { Client, desc, Resolver, Table } from "@thomasfosterau/effect-orm";
 import { type Harness, register } from "../harness.ts";
 import { fixture } from "../schema.ts";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 
 /** Run `effect`, counting the SELECT statements it sends. */
 const countingSelects = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -29,6 +29,7 @@ const countingSelects = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       context: base.context,
     });
     const result = yield* Effect.withTracer(effect, tracer);
+
     return { result, selects };
   });
 
@@ -39,7 +40,7 @@ const countingSelects = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 export const parametersPerStatement = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
     const base = yield* Effect.tracer;
-    const spans: Array<Tracer.Span> = [];
+    const spans: globalThis.Array<Tracer.Span> = [];
     const tracer = Tracer.make({
       span(options) {
         const span = base.span(options);
@@ -49,9 +50,10 @@ export const parametersPerStatement = <A, E, R>(effect: Effect.Effect<A, E, R>) 
       context: base.context,
     });
     const result = yield* Effect.withTracer(effect, tracer);
+
     const statements = spans.flatMap((span) => {
       const text = span.attributes.get("db.query.text");
-      return P.isString(text) ? [text] : [];
+      return Predicate.isString(text) ? [text] : [];
     });
     return {
       result,
@@ -125,7 +127,7 @@ export const resolver = (h: Harness) => {
     seeded("batchSize splits a large batch over several queries", (db, defs, people) =>
       Effect.gen(function* () {
         const userById = Resolver.findById(db, defs.users, { batchSize: 2 });
-        const ids = R.values(people).map((p) => p.id);
+        const ids = Record.values(people).map((p) => p.id);
         const { result, selects } = yield* countingSelects(
           Effect.forEach(ids, userById.execute, { concurrency: "unbounded" }),
         );
@@ -137,7 +139,7 @@ export const resolver = (h: Harness) => {
     seeded("findById: a batch of any size binds its keys as one parameter", (db, defs, { ada }) =>
       Effect.gen(function* () {
         const userById = Resolver.findById(db, defs.users);
-        const ids = Arr.range(1, 150);
+        const ids = Array.range(1, 150);
         const many = yield* parametersPerStatement(
           Effect.forEach(ids, userById.executeOption, { concurrency: "unbounded" }),
         );
@@ -156,13 +158,13 @@ export const resolver = (h: Harness) => {
       Effect.gen(function* () {
         // Fractional numbers are listed in IN (...), not bound as one parameter.
         const byRating = Resolver.grouped(db, defs.posts, defs.posts.rating);
-        const ratings = [4.5, ...Arr.range(1, 149).map((i) => i + 0.25)];
+        const ratings = [4.5, ...Array.range(1, 149).map((i) => i + 0.25)];
         const { result, parameters } = yield* parametersPerStatement(
           Effect.forEach(ratings, byRating.execute, { concurrency: "unbounded" }),
         );
         expect(parameters).toEqual([100, 50]);
-        expect(Arr.getUnsafe(result, 0).map((p) => p.title)).toEqual(["Effect"]);
-        expect(result.slice(1).every((posts) => Arr.isReadonlyArrayEmpty(posts))).toBe(true);
+        expect(Array.getUnsafe(result, 0).map((p) => p.title)).toEqual(["Effect"]);
+        expect(result.slice(1).every((posts) => Array.isReadonlyArrayEmpty(posts))).toBe(true);
       }),
     );
 
@@ -264,6 +266,7 @@ export const resolver = (h: Harness) => {
   const open = Effect.fn("open")(function* () {
     const sql = yield* h.connect;
     yield* h.migrator.apply(s.app).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+
     return sql;
   });
 

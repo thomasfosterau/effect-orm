@@ -37,7 +37,7 @@
  * `Relation.one(emps.managerId, { to: emps })` /
  * `Relation.many(emps.managerId, { from: emps })`.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as MutableHashMap from "effect/MutableHashMap";
 import type { MutableRow } from "./internal/row.ts";
 import { DeclarationError } from "./DeclarationError.ts";
@@ -66,8 +66,8 @@ import * as Query from "./Query.ts";
 import * as Resolver from "./Resolver.ts";
 import * as Table from "./Table.ts";
 import { defined } from "./internal/defined.ts";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import { isObjectOrArray, isString, isTagged } from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Order from "effect/Order";
 
 export const TypeId: unique symbol = Symbol.for("effect-orm/Relation");
@@ -370,7 +370,7 @@ export const on: On = (arg: Table.AnyColumn | AnyRelation): any => {
   return eq(arg as Expr<any, string>, referencedBy(arg) as Expr<any, string>);
 };
 
-export const isRelation = <A>(u: A): u is A & AnyRelation => P.isObjectOrArray(u) && TypeId in u;
+export const isRelation = <A>(u: A): u is A & AnyRelation => isObjectOrArray(u) && TypeId in u;
 
 // ---------------------------------------------------------------------------
 // Loading
@@ -473,19 +473,21 @@ const loadOne = (
       { concurrency: "unbounded" },
     );
   }
-  if (Arr.isReadonlyArrayEmpty(R.keys(relation.nested))) return values;
+  if (Array.isReadonlyArrayEmpty(Record.keys(relation.nested))) return values;
   // One more round per nested relation, over every related row at once.
   return Effect.flatMap(values, (vs) => {
-    const flat: Array<Row> = [];
-    Arr.forEach(vs, (v) => {
+    const flat: globalThis.Array<Row> = [];
+    Array.forEach(vs, (v) => {
       // SAFETY: a `many` relation's value is an array of target rows, an `optional` one's an
       // `Option` of one, and a `one` relation's the row itself.
-      flat.push(...(Array.isArray(v) ? v : Option.isOption(v) ? Option.toArray(v) : [v as Row]));
+      flat.push(
+        ...(globalThis.Array.isArray(v) ? v : Option.isOption(v) ? Option.toArray(v) : [v as Row]),
+      );
     });
     return Effect.map(loadRows(db, flat, relation.nested), (loaded) => {
       let i = 0;
       return vs.map((v) =>
-        Array.isArray(v)
+        globalThis.Array.isArray(v)
           ? v.map(() => loaded[i++])
           : Option.isOption(v)
             ? Option.map(v, () => loaded[i++])
@@ -524,13 +526,13 @@ const loadThrough = (
       },
       { concurrency: "unbounded" },
     );
-    const keys = Arr.dedupe(
+    const keys = Array.dedupe(
       perParent
         .flat()
         .map((l) => keyValue(l[j.targetKey.key]))
         .filter((k) => k !== undefined),
     );
-    if (Arr.isReadonlyArrayEmpty(keys)) return parents.map(() => []);
+    if (Array.isReadonlyArrayEmpty(keys)) return parents.map(() => []);
     const where = (predicate: Predicate<string>) =>
       // SAFETY: the target table comes from a foreign key the client accepted.
       db
@@ -540,7 +542,7 @@ const loadThrough = (
         .orderBy(...relation.orderBy);
     // Keys that need more than one statement (see `keyPredicates`) keep the
     // relation's order within each statement only.
-    const rows = Arr.flatten(
+    const rows = Array.flatten(
       yield* Effect.forEach(
         keyPredicates(
           // SAFETY: a table column is an expression.
@@ -554,10 +556,11 @@ const loadThrough = (
         { concurrency: 1 },
       ),
     );
+
     const rank = MutableHashMap.empty<unknown, number>();
     rows.forEach((r, i) => MutableHashMap.set(rank, r[relation.targetKey.key], i));
     return perParent.map((ls) =>
-      Arr.sort(
+      Array.sort(
         ls.flatMap((l) => Option.toArray(MutableHashMap.get(rank, l[j.targetKey.key]))),
         Order.Number,
       ).map((i) => rows[i]),
@@ -570,17 +573,19 @@ const loadRows = (
   rows: ReadonlyArray<Row>,
   spec: Spec,
 ): Effect.Effect<ReadonlyArray<Row>, QueryError> => {
-  const names = R.keys(spec);
-  if (Arr.isReadonlyArrayEmpty(rows) || Arr.isReadonlyArrayEmpty(names))
+  const names = Record.keys(spec);
+  if (Array.isReadonlyArrayEmpty(rows) || Array.isReadonlyArrayEmpty(names))
     return Effect.succeed(rows);
   return Effect.map(
-    Effect.forEach(R.values(spec), (relation) => loadOne(db, rows, relation), {
+    Effect.forEach(Record.values(spec), (relation) => loadOne(db, rows, relation), {
       concurrency: "unbounded",
     }),
     (columns) =>
       rows.map((row, i) => ({
         ...row,
-        ...R.fromEntries(names.map((name, n) => [name, Arr.getUnsafe(columns, n)[i]] as const)),
+        ...Record.fromEntries(
+          names.map((name, n) => [name, Array.getUnsafe(columns, n)[i]] as const),
+        ),
       })),
   );
 };
@@ -615,7 +620,7 @@ export const load =
           ? Effect.succeed(a)
           : Effect.map(loadRows(db, [a.value as Row], spec), (rows) => Option.some(rows[0]));
       }
-      if (Array.isArray(a)) {
+      if (globalThis.Array.isArray(a)) {
         // SAFETY: `Parents` checked that the effect yields rows of the relations' source tables.
         return loadRows(db, a as ReadonlyArray<Row>, spec);
       }
@@ -656,7 +661,7 @@ export const fetch: Fetch = (
   parent: Row | ReadonlyArray<Row>,
 ): any =>
   // SAFETY: the `Fetch` signature checks the parent is a row of the relation's source table.
-  Array.isArray(parent)
+  globalThis.Array.isArray(parent)
     ? loadOne(db, parent, relation)
     : Effect.map(loadOne(db, [parent as Row], relation), (values) => values[0]);
 
@@ -670,10 +675,12 @@ const retarget = (node: Node, from: string, to: string): Node => {
     case "Column":
       return node.table === from ? { ...node, table: to } : node;
     case "Raw":
-      return raw(...node.parts.map((p) => (P.isString(p) ? p : retarget(p, from, to))));
+      return raw(...node.parts.map((p) => (isString(p) ? p : retarget(p, from, to))));
     case "Variant":
       return variant(
-        R.fromEntries(R.toEntries(node.variants).map(([k, v]) => [k, retarget(v, from, to)])),
+        Record.fromEntries(
+          Record.toEntries(node.variants).map(([k, v]) => [k, retarget(v, from, to)]),
+        ),
       );
     default:
       return node;
@@ -686,7 +693,7 @@ const retargetExpr = <E extends AnyExpr>(expr: E, from: string, to: string): E =
   selectNode: expr.selectNode && retarget(expr.selectNode, from, to),
 });
 
-const isOrderTerm = (u: unknown): u is OrderTerm<any> => P.isTagged(u, "OrderTerm");
+const isOrderTerm = (u: unknown): u is OrderTerm<any> => isTagged(u, "OrderTerm");
 
 /** The column of `aliased` declared under `column`'s key. */
 const aliasedColumn = (aliased: Table.AnyTable, column: Table.AnyColumn): AnyExpr =>
@@ -704,8 +711,8 @@ const jsonOf = (relation: AnyRelation, outer: string, depth: number): AnyExpr =>
   const targetName = Table.meta(relation.target).name;
   const object = Json.object({
     // SAFETY: a table's columns are expressions.
-    ...(Table.getColumns(target) as Record<string, AnyExpr>),
-    ...R.map(relation.nested, (nested): AnyExpr => jsonOf(nested, name, depth + 1)),
+    ...(Table.getColumns(target) as globalThis.Record<string, AnyExpr>),
+    ...Record.map(relation.nested, (nested): AnyExpr => jsonOf(nested, name, depth + 1)),
   });
   const sourceName = Table.meta(relation.source).name;
   // SAFETY: a table column is an expression.

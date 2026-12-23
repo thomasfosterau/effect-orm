@@ -19,7 +19,7 @@ import {
 } from "@thomasfosterau/effect-orm";
 import type { Harness } from "../harness.ts";
 import { fixture } from "../schema.ts";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Order from "effect/Order";
 
 // NULLs sort differently on each database: sort here.
@@ -55,8 +55,8 @@ export const joins = (h: Harness) => {
           .innerJoin(s.users, eq(s.comments.authorId, s.users.id))
           .orderBy(s.comments.id);
         expect(rows).toHaveLength(3);
-        expect(Arr.getUnsafe(rows, 0).comments).toMatchObject({ body: "Nice", postId: 1 });
-        expect(Arr.getUnsafe(rows, 0).users).toMatchObject({
+        expect(Array.getUnsafe(rows, 0).comments).toMatchObject({ body: "Nice", postId: 1 });
+        expect(Array.getUnsafe(rows, 0).users).toMatchObject({
           name: "Bob",
           email: "bob@example.com",
         });
@@ -122,8 +122,8 @@ export const joins = (h: Harness) => {
           .leftJoin(s.posts, eq(s.posts.authorId, s.users.id))
           .where(eq(s.users.name, "Dee"));
         expect(rows).toHaveLength(1);
-        expect(Arr.getUnsafe(rows, 0).user.name).toBe("Dee");
-        expect(Arr.getUnsafe(rows, 0).post).toEqual(Option.none());
+        expect(Array.getUnsafe(rows, 0).user.name).toBe("Dee");
+        expect(Array.getUnsafe(rows, 0).post).toEqual(Option.none());
       }),
     );
 
@@ -134,7 +134,7 @@ export const joins = (h: Harness) => {
           .from(s.users)
           .leftJoin(s.posts, eq(s.posts.authorId, s.users.id))
           .where(eq(s.posts.title, "Drizzle"));
-        expect(yield* Effect.fromOption(Arr.getUnsafe(rows, 0).post)).toMatchObject({
+        expect(yield* Effect.fromOption(Array.getUnsafe(rows, 0).post)).toMatchObject({
           title: "Drizzle",
           rating: Option.none(),
         });
@@ -175,7 +175,7 @@ export const joins = (h: Harness) => {
           .select({ title: s.posts.title, reviewer: s.users.name })
           .from(s.posts)
           .fullJoin(s.users, eq(s.posts.reviewerId, s.users.id));
-        expect(Arr.sort(rows, Order.mapInput(Order.String, key))).toEqual([
+        expect(Array.sort(rows, Order.mapInput(Order.String, key))).toEqual([
           { title: Option.some("Drizzle"), reviewer: Option.some("Bob") },
           { title: Option.some("Effect"), reviewer: Option.none() },
           { title: Option.some("Hello world"), reviewer: Option.none() },

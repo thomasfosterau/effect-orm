@@ -1,4 +1,4 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { plain as plainValues } from "./plain.ts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -263,7 +263,7 @@ describe("sqlite-vec", () => {
           .where(SqliteVec.knn(items.embedding, [1, 0, 0], 2))
           .orderBy(SqliteVec.distance(items));
         expect(near.map((r) => r.id)).toEqual([1, 3]);
-        expect(Arr.getUnsafe(near, 0).embedding).toEqual([1, 0, 0]);
+        expect(Array.getUnsafe(near, 0).embedding).toEqual([1, 0, 0]);
         const filtered = yield* db
           .select({ id: items.id })
           .from(items)
@@ -337,7 +337,7 @@ describe("sqlite-vec", () => {
         const client = yield* SqlClient.SqlClient;
         const rows = yield* client.unsafe<{ v: string }>("select vec_version() as v")
           .withoutTransform;
-        expect(Arr.getUnsafe(rows, 0).v).toMatch(/^v0\./);
+        expect(Array.getUnsafe(rows, 0).v).toMatch(/^v0\./);
       }),
     ),
   );

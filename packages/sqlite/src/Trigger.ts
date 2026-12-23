@@ -27,11 +27,11 @@
  * definition changes, and recreates it when the table is rebuilt.
  */
 import { Dialect, Expr, Query, SchemaObject, Table } from "@thomasfosterau/effect-orm";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as MutableHashSet from "effect/MutableHashSet";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 
 type Event = "INSERT" | "DELETE" | "UPDATE" | { readonly update: ReadonlyArray<Table.AnyColumn> };
 
@@ -95,9 +95,9 @@ export const raise = (
 const render = (dialect: Dialect.Dialect, node: Expr.Node): string =>
   new Dialect.Compiler(dialect, true).node(node);
 
-const row = (table: Table.AnyTable, name: "new" | "old"): Record<string, Expr.AnyExpr> =>
-  R.fromEntries(
-    R.values(Table.meta(table).columns).map((col) => [
+const row = (table: Table.AnyTable, name: "new" | "old"): globalThis.Record<string, Expr.AnyExpr> =>
+  Record.fromEntries(
+    Record.values(Table.meta(table).columns).map((col) => [
       col.key,
       Expr.make(Expr.raw(Expr.identifier(name), ".", Expr.identifier(col.name)), col.schema),
     ]),
@@ -135,13 +135,13 @@ export function make(
   // SAFETY: `NEW` and `OLD` are rows of the trigger's table, as the body's parameter types them.
   const ctx = { NEW: row(options.table, "new"), OLD: row(options.table, "old") } as any;
   const statements = body?.(ctx);
-  const when = P.isFunction(options.when) ? options.when(ctx) : options.when;
+  const when = Predicate.isFunction(options.when) ? options.when(ctx) : options.when;
   return SchemaObject.make({
     kind: "trigger",
     name,
     snapshot: (snap) => {
       const m = Table.meta(options.table);
-      const event = P.isString(options.event)
+      const event = Predicate.isString(options.event)
         ? options.event
         : `UPDATE OF ${options.event.update.map((c) => snap.dialect.quote(c.name)).join(", ")}`;
       const sources = MutableHashSet.empty<string>();
@@ -149,7 +149,7 @@ export function make(
         ? statements.map((s) => {
             if (StatementTypeId in s) return s[StatementTypeId](snap.dialect);
             const e = s[Query.EmbedId]();
-            Arr.forEach(e.sources, (source) => {
+            Array.forEach(e.sources, (source) => {
               MutableHashSet.add(sources, source);
             });
             return e.sql(snap.dialect);
@@ -157,10 +157,14 @@ export function make(
         : (() => {
             // SAFETY: without statements, the options are the untyped ones that carry a `body`.
             const b = (options as TriggerOptions<Table.AnyTable>).body;
-            return P.isString(b) ? [b] : b;
+            return Predicate.isString(b) ? [b] : b;
           })();
       const whenSql =
-        when === undefined ? undefined : P.isString(when) ? when : render(snap.dialect, when.node);
+        when === undefined
+          ? undefined
+          : Predicate.isString(when)
+            ? when
+            : render(snap.dialect, when.node);
       const definition: TriggerDefinition = {
         table: m.sqlName,
         timing: options.timing,

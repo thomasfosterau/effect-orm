@@ -4,7 +4,7 @@
  * (Ada, 10, draft), Hello world (Bob, 0, published), Prisma (Cy, 50, draft),
  * SQL (Ada, 30, published).
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { describe, expect } from "vite-plus/test";
@@ -110,7 +110,7 @@ export const windows = (h: Harness) => {
         expect(rows.map((r) => r.total)).toEqual([5, 5, 5, 5, 5]);
         const moving = [55, 110 / 3, 20, 80 / 3, 40];
         const actual = yield* Effect.fromOption(Option.all(rows.map((r) => r.moving)));
-        actual.forEach((value, i) => expect(value).toBeCloseTo(Arr.getUnsafe(moving, i), 6));
+        actual.forEach((value, i) => expect(value).toBeCloseTo(Array.getUnsafe(moving, i), 6));
         expect(rows.map((r) => Option.getOrNull(r.peers))).toEqual([130, 60, 130, 60, 130]);
         expect(rows.map((r) => Option.getOrNull(r.top))).toEqual([100, 50, 100, 50, 100]);
       }),
@@ -143,9 +143,9 @@ export const windows = (h: Harness) => {
         ]);
         expect(rows.map((r) => Option.getOrNull(r.twoBack))).toEqual([null, null, 100, 10, 0]);
         expect(rows.map((r) => r.next)).toEqual([10, 0, 50, 30, -1]);
-        expect(Arr.dedupe(rows.map((r) => r.first))).toEqual(["Effect"]);
-        expect(Arr.dedupe(rows.map((r) => r.last))).toEqual([Option.some("SQL")]);
-        expect(Arr.dedupe(rows.map((r) => r.second))).toEqual([Option.some("Drizzle")]);
+        expect(Array.dedupe(rows.map((r) => r.first))).toEqual(["Effect"]);
+        expect(Array.dedupe(rows.map((r) => r.last))).toEqual([Option.some("SQL")]);
+        expect(Array.dedupe(rows.map((r) => r.second))).toEqual([Option.some("Drizzle")]);
       }),
     );
 

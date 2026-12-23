@@ -31,19 +31,18 @@ catalog:
   "@types/node": ^26.6.12
   effect: ^4.2.1
   sqlite-vec: 0.1.9
-  typescript: ^7.0.2
+  typescript: ^7.1.2
   "@changesets/cli": ^3.0.3
   # `effect-tsgo patch` supports only the TypeScript, oxlint and tsrs versions
   # in its `components` table; move it together with vite-plus and typescript.
-  "@effect/tsgo": 0.78.0
+  "@effect/tsgo": 0.79.0
   # Moves with `effect`.
   "@effect/vitest": ^4.2.1
-  "@enfect/oxlint": ^0.11.0
+  "@enfect/oxlint": ^0.14.0
   fallow: 3.59.1
-  # Exact: `effect-tsgo patch` hard-errors on the oxlint and tsrs that
-  # vite-plus 1.11.0 bundles (oxlint 1.98.0, tsrs 7.1.0-rc.5); 1.10.0 bundles
-  # oxlint 1.97.0 and tsrs 7.1.0-rc.1, which @effect/tsgo 0.78.0 supports.
-  vite-plus: 1.10.0
+  # Exact: `effect-tsgo patch` supports only the oxlint and tsrs this
+  # vite-plus bundles, so it moves with @effect/tsgo.
+  vite-plus: 1.11.1
   # Must match the Vitest that vite-plus bundles exactly.
   "@vitest/coverage-v8": 5.1.2
   "@alchemy.run/cloudflare": 2.0.0-beta.88

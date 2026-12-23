@@ -64,6 +64,7 @@ export const postgresCursors = (h: Harness) => {
               yield* cursor.move({ absolute: 4 });
               const next = yield* cursor.fetch({ forward: 2 });
               const at = yield* cursor.fetch({ absolute: 1 });
+
               return { first, last, back, next, at };
             }),
           ),

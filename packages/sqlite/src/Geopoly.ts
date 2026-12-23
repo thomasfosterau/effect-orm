@@ -43,7 +43,7 @@ import { integer } from "./Column.ts";
 import * as Extension from "./Extension.ts";
 import { call, list, type Num, type TablesOf } from "./internal/fn.ts";
 import * as VirtualTable from "./VirtualTable.ts";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 
 const quote = Dialect.sqlite.quote;
 
@@ -103,7 +103,10 @@ type Columns<B> = Omit<
 
 const rowid = () => integer().autoIncrement();
 
-type TableFn = <const Name extends string, const B extends Record<string, AnyColumnBuilder>>(
+type TableFn = <
+  const Name extends string,
+  const B extends globalThis.Record<string, AnyColumnBuilder>,
+>(
   name: Name,
   auxiliary?: B,
 ) => VirtualTable.VirtualTable<Name, Table.BindColumns<Name, Columns<B>>, "geopoly">;
@@ -118,8 +121,8 @@ const tableOf =
       extension,
       module: "geopoly",
       columns: { rowid: rowid(), shape: shapeColumn(), ...auxiliary },
-      args: R.values(names).map(quote),
-      copyColumns: ["_shape", ...R.values(names)],
+      args: Record.values(names).map(quote),
+      copyColumns: ["_shape", ...Record.values(names)],
       rowid: true,
     }) as { shape: { node: ReturnType<typeof call>; selectNode?: unknown } };
     // `_shape` reads as a blob: select it as JSON.

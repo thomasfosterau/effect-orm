@@ -30,7 +30,7 @@ import type { AnyCodec } from "@thomasfosterau/effect-orm/Column";
 import type { AnyBuilder, Args, CallArgs, PgFunction, TypeOf } from "./Function.ts";
 import { nullable } from "@thomasfosterau/effect-orm/Expr";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 
 export interface Options<A extends Args, S extends AnyBuilder, R extends AnyBuilder = never> {
   readonly args: A;
@@ -88,7 +88,7 @@ export const make = <const A extends Args, S extends AnyBuilder, R extends AnyBu
     const parts: Array<string | Expr.Node> = [];
     if (options.namespace !== undefined) parts.push(Expr.identifier(options.namespace), ".");
     parts.push(Expr.identifier(name), "(");
-    R.toEntries(options.args).forEach(([k, arg], i) => {
+    Record.toEntries(options.args).forEach(([k, arg], i) => {
       if (i) parts.push(", ");
       const v = given[k];
       parts.push(Expr.isExpr(v) ? v.node : Expr.param(v, codecOf(arg)));
@@ -112,7 +112,7 @@ export const make = <const A extends Args, S extends AnyBuilder, R extends AnyBu
             f ? [ctx.keyOf(f)] : [],
           ),
           ...[
-            ...R.values(options.args),
+            ...Record.values(options.args),
             options.state,
             ...(options.returns ? [options.returns] : []),
           ]
@@ -120,7 +120,7 @@ export const make = <const A extends Args, S extends AnyBuilder, R extends AnyBu
             .map(ctx.keyOf),
         ],
         definition: {
-          args: R.values(options.args)
+          args: Record.values(options.args)
             .map((arg) => arg.config.sqlType)
             .join(", "),
           stype: options.state.config.sqlType,
@@ -164,4 +164,4 @@ export const kinds = {
     },
     drop: (o) => [`DROP AGGREGATE IF EXISTS ${qn(o)}(${o.definition.args || "*"})`],
   }),
-} satisfies Record<string, Migration.KindRenderer>;
+} satisfies globalThis.Record<string, Migration.KindRenderer>;
