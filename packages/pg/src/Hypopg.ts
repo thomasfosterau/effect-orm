@@ -16,7 +16,7 @@
  * Hypothetical indexes belong to one connection: `explain` creates them,
  * plans the query and removes them inside one transaction.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as HashMap from "effect/HashMap";
 import * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
@@ -28,7 +28,7 @@ import * as Explain from "./Explain.ts";
 import * as Extension from "./Extension.ts";
 import { renderer } from "./Migrator.ts";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 
 /** The `hypopg` extension. */
 export const extension: Extension.Extension<"hypopg"> = Extension.make("hypopg");
@@ -49,7 +49,7 @@ export const createIndexSql = (index: AnyIndex): string => {
   const { statements } = Migration.render(renderer, Snapshot.empty, to, [
     { _tag: "Create", object },
   ]);
-  return Arr.getUnsafe(statements, 0);
+  return Array.getUnsafe(statements, 0);
 };
 
 export interface Hypothetical {
@@ -94,6 +94,7 @@ export const explain = (
           const oid = Number(row.indexrelid);
           const size = yield* sql<{ size: number | string | bigint }>`
             SELECT hypopg_relation_size(${oid}::oid) AS size`;
+
           return Option.some({
             oid,
             hypoName: row.indexname,
@@ -101,19 +102,20 @@ export const explain = (
             size: Number(size[0]?.size ?? 0),
           });
         });
-        const hypothetical = Arr.getSomes(
+        const hypothetical = Array.getSomes(
           yield* Effect.forEach(indexes, create, { concurrency: 1 }),
         );
         yield* Effect.forEach(
           options.hide ?? [],
           (hidden) =>
-            sql`SELECT hypopg_hide_index(${P.isString(hidden) ? hidden : hidden.name}::regclass::oid)`,
+            sql`SELECT hypopg_hide_index(${Predicate.isString(hidden) ? hidden : hidden.name}::regclass::oid)`,
           { concurrency: 1, discard: true },
         );
-        const rows = P.isString(query)
+        const rows = Predicate.isString(query)
           ? yield* sql.unsafe<{ "QUERY PLAN": unknown }>(`EXPLAIN (FORMAT JSON) ${query}`)
           : yield* sql<{ "QUERY PLAN": unknown }>`EXPLAIN (FORMAT JSON) ${query}`;
         const plan = yield* Explain.fromJson(rows[0]?.["QUERY PLAN"]);
+
         const byHypoName = HashMap.fromIterable(
           hypothetical.map((h) => [h.hypoName, h.index.name] as const),
         );
@@ -121,8 +123,9 @@ export const explain = (
         return {
           plan: plan.json,
           cost: Option.getOrElse(plan.root.totalCost, () => Number.NaN),
-          indexes: Arr.dedupe(used),
-          uses: (index: AnyIndex | string) => used.includes(P.isString(index) ? index : index.name),
+          indexes: Array.dedupe(used),
+          uses: (index: AnyIndex | string) =>
+            used.includes(Predicate.isString(index) ? index : index.name),
           hypothetical,
         } satisfies ExplainResult;
       }).pipe(

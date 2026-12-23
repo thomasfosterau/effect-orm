@@ -33,7 +33,7 @@ import type { JsonScalar, Nullish } from "./internal/wire.ts";
 import { jsonText as toJsonText } from "./internal/json.ts";
 import type { MutableRow } from "./internal/row.ts";
 import { DeclarationError } from "./DeclarationError.ts";
-import * as P from "effect/Predicate";
+import { isBoolean, isNumber, isString } from "effect/Predicate";
 import * as MutableHashSet from "effect/MutableHashSet";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -64,8 +64,8 @@ import {
 } from "./Expr.ts";
 import { type ColumnBuilder, custom } from "./Column.ts";
 import { type Column as TableColumn, TableTypeId, type Table } from "./Table.ts";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 import * as Match from "effect/Match";
 
 export const JsonTypeId: unique symbol = Symbol.for("effect-orm/Json");
@@ -256,7 +256,7 @@ const structural = (a: AST.AST, depth = 0): AST.AST =>
     : AST.isSuspend(a)
       ? structural(a.thunk(), depth + 1)
       : a.encoding && !AST.isObjects(a) && !AST.isArrays(a)
-        ? structural(Arr.lastNonEmpty(a.encoding).to, depth + 1)
+        ? structural(Array.lastNonEmpty(a.encoding).to, depth + 1)
         : a;
 
 interface Located {
@@ -273,27 +273,27 @@ const stepAst = (ast: AST.AST, key: Key, path: ReadonlyArray<Key>): Located => {
   };
   return Match.value(a).pipe(
     Match.tag("Objects", (x) => {
-      if (!P.isString(key)) return fail();
+      if (!isString(key)) return fail();
       const ps = x.propertySignatures.find((p) => p.name === key);
       if (ps) return { ast: ps.type, nullable: AST.isOptional(ps.type) };
-      if (Arr.isReadonlyArrayNonEmpty(x.indexSignatures))
+      if (Array.isReadonlyArrayNonEmpty(x.indexSignatures))
         return { ast: x.indexSignatures[0].type, nullable: true };
       return fail();
     }),
     Match.tag("Arrays", (x) => {
-      if (!P.isNumber(key)) return fail();
+      if (!isNumber(key)) return fail();
       if (key < x.elements.length)
         return {
-          ast: Arr.getUnsafe(x.elements, key),
-          nullable: AST.isOptional(Arr.getUnsafe(x.elements, key)),
+          ast: Array.getUnsafe(x.elements, key),
+          nullable: AST.isOptional(Array.getUnsafe(x.elements, key)),
         };
-      if (Arr.isReadonlyArrayNonEmpty(x.rest)) return { ast: x.rest[0], nullable: true };
+      if (Array.isReadonlyArrayNonEmpty(x.rest)) return { ast: x.rest[0], nullable: true };
       return fail();
     }),
     Match.tag("Union", (x) => {
-      const found: Array<AST.AST> = [];
+      const found: globalThis.Array<AST.AST> = [];
       let canBeNull = false;
-      Arr.forEach(x.types, (member) => {
+      Array.forEach(x.types, (member) => {
         const m = structural(member);
         if (AST.isNull(m) || AST.isUndefined(m)) {
           canBeNull = true;
@@ -309,9 +309,9 @@ const stepAst = (ast: AST.AST, key: Key, path: ReadonlyArray<Key>): Located => {
           throw step.failure;
         }
       });
-      if (Arr.isReadonlyArrayEmpty(found)) return fail();
+      if (Array.isReadonlyArrayEmpty(found)) return fail();
       return {
-        ast: found.length === 1 ? Arr.getUnsafe(found, 0) : new AST.Union(found),
+        ast: found.length === 1 ? Array.getUnsafe(found, 0) : new AST.Union(found),
         nullable: canBeNull,
       };
     }),
@@ -327,7 +327,7 @@ const stepAst = (ast: AST.AST, key: Key, path: ReadonlyArray<Key>): Located => {
 const locate = (info: JsonInfo, path: ReadonlyArray<Key>): Located => {
   let ast: AST.AST = info.schema.ast;
   let canBeNull = info.nullable;
-  Arr.forEach(path, (key) => {
+  Array.forEach(path, (key) => {
     const r = stepAst(ast, key, path);
     ast = r.ast;
     canBeNull ||= r.nullable;
@@ -364,7 +364,7 @@ const pgSteps = (base: Node, path: ReadonlyArray<Key>, last: "->" | "->>"): Node
     path
       .map(
         (k, i) =>
-          ` ${i === path.length - 1 ? last : "->"} ${P.isNumber(k) ? String(k) : quoteString(k)}`,
+          ` ${i === path.length - 1 ? last : "->"} ${isNumber(k) ? String(k) : quoteString(k)}`,
       )
       .join(""),
     ")",
@@ -380,7 +380,7 @@ const pgPathArray = (path: ReadonlyArray<Key>): string =>
  * SQLite, leaving the same expression usable on Postgres.
  */
 const sqlitePath = (path: ReadonlyArray<Key>, append = false): Node => {
-  const unquotable = Arr.findFirst(path, (k): k is string => P.isString(k) && k.includes('"'));
+  const unquotable = Array.findFirst(path, (k): k is string => isString(k) && k.includes('"'));
   if (Option.isSome(unquotable))
     return {
       _tag: "Subquery",
@@ -392,7 +392,7 @@ const sqlitePath = (path: ReadonlyArray<Key>, append = false): Node => {
       },
     };
   const segment = (k: Key) =>
-    P.isNumber(k)
+    isNumber(k)
       ? `[${k}]`
       : /^[A-Za-z_][A-Za-z0-9_]*$/.test(k)
         ? `.${k}`
@@ -520,15 +520,15 @@ const scalarOf = (ast: AST.AST): Option.Option<Scalar> => {
         return true;
       }),
       Match.tag("Literal", (x) => {
-        if (P.isString(x.literal)) MutableHashSet.add(kinds, "string");
-        else if (P.isNumber(x.literal)) MutableHashSet.add(kinds, "number");
-        else if (P.isBoolean(x.literal)) MutableHashSet.add(kinds, "boolean");
+        if (isString(x.literal)) MutableHashSet.add(kinds, "string");
+        else if (isNumber(x.literal)) MutableHashSet.add(kinds, "number");
+        else if (isBoolean(x.literal)) MutableHashSet.add(kinds, "boolean");
         else return false;
         return true;
       }),
       Match.tag("Enum", (x) => {
-        Arr.forEach(x.enums, ([, v]) => {
-          MutableHashSet.add(kinds, P.isNumber(v) ? "number" : "string");
+        Array.forEach(x.enums, ([, v]) => {
+          MutableHashSet.add(kinds, isNumber(v) ? "number" : "string");
         });
         return true;
       }),
@@ -546,7 +546,7 @@ const scalarOf = (ast: AST.AST): Option.Option<Scalar> => {
       }),
     );
   };
-  return visit(e) && MutableHashSet.size(kinds) === 1 ? Arr.head([...kinds]) : Option.none();
+  return visit(e) && MutableHashSet.size(kinds) === 1 ? Array.head([...kinds]) : Option.none();
 };
 
 /** Scalar types `value` can extract. */
@@ -751,7 +751,7 @@ export const remove = <J extends JsonInput, const P extends RemovablePath<ExprTy
 // Building
 // ---------------------------------------------------------------------------
 
-type FieldsType<F extends Record<string, AnyExpr>> = {
+type FieldsType<F extends globalThis.Record<string, AnyExpr>> = {
   readonly [K in keyof F]: ExprType<F[K]>;
 };
 
@@ -766,12 +766,12 @@ type FieldsType<F extends Record<string, AnyExpr>> = {
  * timestamps (which also decode from the ISO text Postgres puts in JSON).
  * Columns JSON cannot hold (a SQLite blob) need an explicit conversion.
  */
-export const object = <const F extends Record<string, AnyExpr>>(
+export const object = <const F extends globalThis.Record<string, AnyExpr>>(
   fields: F,
 ): JsonExpr<FieldsType<F>, ExprTables<F[keyof F]>, "jsonb"> => {
-  const parts: Array<string | Node> = [];
-  const schemas: Record<string, AnyCodec> = {};
-  R.toEntries(fields).forEach(([k, e], idx) => {
+  const parts: globalThis.Array<string | Node> = [];
+  const schemas: globalThis.Record<string, AnyCodec> = {};
+  Record.toEntries(fields).forEach(([k, e], idx) => {
     if (idx > 0) parts.push(", ");
     parts.push(`${quoteString(k)}, `, jsonArg(e));
     schemas[k] = elementSchema(e);
@@ -789,7 +789,7 @@ export const object = <const F extends Record<string, AnyExpr>>(
 export const array = <const E extends ReadonlyArray<AnyExpr>>(
   ...elements: E
 ): JsonExpr<{ readonly [I in keyof E]: ExprType<E[I]> }, ExprTables<E[number]>, "jsonb"> => {
-  const parts: Array<string | Node> = [];
+  const parts: globalThis.Array<string | Node> = [];
   elements.forEach((e, idx) => {
     if (idx > 0) parts.push(", ");
     parts.push(jsonArg(e));
@@ -828,11 +828,11 @@ interface AggTail {
 const aggTail = (options?: AggOptions<string>): AggTail => {
   // SAFETY: `orderBy` is one term or an array of them, and the array was handled first.
   const terms = options?.orderBy
-    ? Array.isArray(options.orderBy)
+    ? globalThis.Array.isArray(options.orderBy)
       ? options.orderBy
       : [options.orderBy as OrderTerm<string>]
     : [];
-  const order: Array<string | Node> = [];
+  const order: globalThis.Array<string | Node> = [];
   terms.forEach((t, i) => order.push(i === 0 ? " ORDER BY " : ", ", t.expr.node, orderSuffix(t)));
   return {
     order: raw(...order),
@@ -916,9 +916,13 @@ export type Source<A extends string, Cols, Deps extends string> = Table<A, Cols,
   readonly [SourceDepsTypeId]: (_: never) => Deps;
 };
 
-const sourceTable = (alias: string, columns: Record<string, AnyExpr>, source: Node): any => {
+const sourceTable = (
+  alias: string,
+  columns: globalThis.Record<string, AnyExpr>,
+  source: Node,
+): any => {
   const cols: MutableRow = {};
-  Arr.forEach(R.toEntries(columns), ([key, c]) => {
+  Array.forEach(Record.toEntries(columns), ([key, c]) => {
     cols[key] = {
       ...c,
       _tag: "Column",
@@ -1022,7 +1026,7 @@ export const entries = <J extends JsonInput, const A extends string>(
       ...s.propertySignatures.map((p) => p.type),
       ...s.indexSignatures.map((x) => x.type),
     ];
-    valueAst = types.length === 1 ? Arr.getUnsafe(types, 0) : new AST.Union(types);
+    valueAst = types.length === 1 ? Array.getUnsafe(types, 0) : new AST.Union(types);
   } else valueAst = AST.unknown;
   const val = make(
     variant({ postgres: columnOf(alias, "value"), sqlite: sqliteEachValue(json.node, alias) }),

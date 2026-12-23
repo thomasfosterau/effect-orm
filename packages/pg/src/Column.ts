@@ -33,8 +33,8 @@ import * as Interval from "./Interval.ts";
 import * as Postgis from "./Postgis.ts";
 import * as Range from "./Range.ts";
 import * as Roaringbitmap from "./Roaringbitmap.ts";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import { Float, FloatOrText } from "@thomasfosterau/effect-orm/internal/float";
 
 export * from "@thomasfosterau/effect-orm/Column";
@@ -92,7 +92,7 @@ export const text = () => custom("text", Schema.String);
  * fail to encode, before the database would reject them.
  */
 export const varchar = (length?: number | { readonly length?: number }) => {
-  const n = P.isNumber(length) ? length : length?.length;
+  const n = Predicate.isNumber(length) ? length : length?.length;
   return n === undefined
     ? custom("varchar", Schema.String)
     : custom(`varchar(${n})`, Schema.String.check(isMaxChars(n)));
@@ -444,7 +444,7 @@ const BytesFromBytea: Schema.Codec<Uint8Array, Uint8Array | string> = Schema.Uni
     Schema.Uint8Array,
     SchemaTransformation.transformEffect({
       decode: (value) =>
-        P.isString(value)
+        Predicate.isString(value)
           ? Effect.fromOption(
               hexBytes(value),
               () => new SchemaIssue.InvalidValue({ message: "Expected bytea hex" }, value),
@@ -536,21 +536,21 @@ const hstorePair = /"((?:[^"\\]|\\.)*)"\s*=>\s*(?:NULL|"((?:[^"\\]|\\.)*)")/g;
 
 /** `hstore`'s text form, `"a"=>"1", "b"=>NULL`. */
 const HstoreFromText: Schema.Codec<
-  Readonly<Record<string, Option.Option<string>>>,
+  Readonly<globalThis.Record<string, Option.Option<string>>>,
   string
 > = Schema.String.pipe(
   Schema.decodeTo(
     Schema.Record(Schema.String, Schema.Option(Schema.String)),
     SchemaTransformation.transform({
       decode: (str) =>
-        R.fromEntries(
+        Record.fromEntries(
           [...str.matchAll(hstorePair)].map((m) => [
             unquote(m[1] ?? ""),
             Option.map(Option.fromUndefinedOr(m[2]), unquote),
           ]),
         ),
       encode: (map) =>
-        R.toEntries(map)
+        Record.toEntries(map)
           .map(
             ([k, v]) => `${quote(k)}=>${Option.match(v, { onNone: () => "NULL", onSome: quote })}`,
           )

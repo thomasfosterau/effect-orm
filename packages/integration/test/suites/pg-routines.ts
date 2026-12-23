@@ -16,7 +16,7 @@ import {
   Type,
 } from "@thomasfosterau/effect-orm-pg";
 import { type Harness, rawQuery, setup, test, plain } from "../harness.ts";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Order from "effect/Order";
 
 const q = Query.unbound;
@@ -132,7 +132,7 @@ export const postgresRoutines = (h: Harness) => {
         const hot = popular("hot");
         const hotRows = yield* db.select({ title: hot.title, views: hot.views }).from(hot);
         expect(
-          Arr.sort(
+          Array.sort(
             hotRows.map((r) => r.title),
             Order.String,
           ),

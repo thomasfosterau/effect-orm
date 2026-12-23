@@ -22,9 +22,9 @@
 import { Table, type Requirement, SchemaObject } from "@thomasfosterau/effect-orm";
 import type { AnyColumnBuilder } from "@thomasfosterau/effect-orm/Column";
 import type { AnyExtension } from "./Extension.ts";
-import * as P from "effect/Predicate";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 
 export const TypeId: unique symbol = Symbol.for("effect-orm/sqlite/VirtualTable");
 export type TypeId = typeof TypeId;
@@ -64,7 +64,7 @@ export type VirtualTable<
 export const isVirtualTable = (
   u: unknown,
 ): u is Table.AnyTable & { readonly [TypeId]: VirtualTableConfig } =>
-  P.isObjectOrArray(u) && TypeId in u;
+  Predicate.isObjectOrArray(u) && TypeId in u;
 
 export interface Options<B, Ext extends AnyExtension> {
   /** The extension that provides the module. */
@@ -88,34 +88,36 @@ export interface Options<B, Ext extends AnyExtension> {
 }
 
 /** The SQL name of each column of `columns`, by key. */
-export const columnNames = (columns: Record<string, AnyColumnBuilder>): Record<string, string> =>
-  R.fromEntries(R.toEntries(columns).map(([k, c]) => [k, c.config.name ?? k]));
+export const columnNames = (
+  columns: globalThis.Record<string, AnyColumnBuilder>,
+): globalThis.Record<string, string> =>
+  Record.fromEntries(Record.toEntries(columns).map(([k, c]) => [k, c.config.name ?? k]));
 
 /** The SQL name of each column key, as a lookup. @internal */
 export const columnNameOf =
-  (columns: Record<string, AnyColumnBuilder>) =>
+  (columns: globalThis.Record<string, AnyColumnBuilder>) =>
   (key: string): string =>
     columns[key]?.config.name ?? key;
 
 /** A virtual table of any module. */
 export const make = <
   const Name extends string,
-  const B extends Record<string, AnyColumnBuilder>,
+  const B extends globalThis.Record<string, AnyColumnBuilder>,
   Ext extends AnyExtension,
 >(
   name: Name,
   options: Options<B, Ext>,
 ): VirtualTable<Name, Table.BindColumns<Name, B>, Ext["name"]> => {
   const table = Table.make(name, options.columns);
-  const names = R.values(columnNames(options.columns));
+  const names = Record.values(columnNames(options.columns));
   const definition = SchemaObject.make({
     kind: "virtual_table",
     name,
     snapshot: (ctx) => ({
-      dependsOn: Arr.dedupe([options.extension, ...(options.dependsOn ?? [])].map(ctx.keyOf)),
+      dependsOn: Array.dedupe([options.extension, ...(options.dependsOn ?? [])].map(ctx.keyOf)),
       definition: {
         module: options.module,
-        args: P.isFunction(options.args) ? options.args(ctx) : options.args,
+        args: Predicate.isFunction(options.args) ? options.args(ctx) : options.args,
         columns: options.copyColumns ?? names,
         rowid: options.rowid ?? false,
         copy: options.copy ?? "rows",

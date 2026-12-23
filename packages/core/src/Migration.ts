@@ -34,10 +34,10 @@ import type * as Database from "./Database.ts";
 import { type Dialect, quoteQualified } from "./Dialect.ts";
 import * as Snapshot from "./Snapshot.ts";
 import type { IndexDefinition } from "./TableIndex.ts";
-import * as P from "effect/Predicate";
-import * as Arr from "effect/Array";
+import * as Predicate from "effect/Predicate";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Match from "effect/Match";
 import * as HashSet from "effect/HashSet";
 import * as MutableHashMap from "effect/MutableHashMap";
@@ -102,7 +102,7 @@ export interface Renderer {
   readonly dialect: Dialect;
   readonly table: TableRenderer;
   /** Renderers for other kinds. `view`, `index` and `raw` have defaults. */
-  readonly kinds: Record<string, KindRenderer>;
+  readonly kinds: globalThis.Record<string, KindRenderer>;
   /**
    * `COMMENT ON` an object, or clearing it for `undefined`. Left out by a
    * dialect that keeps no comments: they are then left out too.
@@ -128,7 +128,7 @@ export const quoteName = (dialect: Dialect, object: ObjectSnapshot): string =>
   quoteQualified(dialect, Option.fromUndefinedOr(object.namespace), object.name);
 
 /** The renderers of the kinds every dialect renders the same way. */
-export interface DefaultKinds extends Readonly<Record<string, KindRenderer>> {
+export interface DefaultKinds extends Readonly<globalThis.Record<string, KindRenderer>> {
   readonly view: KindRenderer;
   readonly index: KindRenderer;
   readonly raw: KindRenderer;
@@ -149,8 +149,8 @@ export const defaultKinds = (dialect: Dialect): DefaultKinds => {
         // SAFETY: an index's definition is an `IndexDefinition`.
         const d = o.definition as IndexDefinition;
         const params = d.with
-          ? ` WITH (${R.toEntries(d.with)
-              .map(([k, v]) => `${k} = ${P.isString(v) ? dialect.literal(v) : String(v)}`)
+          ? ` WITH (${Record.toEntries(d.with)
+              .map(([k, v]) => `${k} = ${Predicate.isString(v) ? dialect.literal(v) : String(v)}`)
               .join(", ")})`
           : "";
         // An index lives in its table's namespace: the name is not qualified here.
@@ -175,9 +175,9 @@ export const defaultKinds = (dialect: Dialect): DefaultKinds => {
     },
     raw: {
       // SAFETY: a raw object's definition holds its create and drop statements.
-      create: (o) => (o.definition as { create: Array<string> }).create,
+      create: (o) => (o.definition as { create: globalThis.Array<string> }).create,
       // SAFETY: a raw object's definition holds its create and drop statements.
-      drop: (o) => (o.definition as { drop: Array<string> }).drop,
+      drop: (o) => (o.definition as { drop: globalThis.Array<string> }).drop,
     },
   };
 };
@@ -243,9 +243,9 @@ export const render = (
     Snapshot.isTable(o) ? renderer.table.drop(o) : renderKind(o).drop(o);
 
   const key = Snapshot.keyOf;
-  const dependents = MutableHashMap.empty<string, Array<ObjectSnapshot>>();
-  Arr.forEach(to.objects, (o) => {
-    Arr.forEach(o.dependsOn, (d) => {
+  const dependents = MutableHashMap.empty<string, globalThis.Array<ObjectSnapshot>>();
+  Array.forEach(to.objects, (o) => {
+    Array.forEach(o.dependsOn, (d) => {
       MutableHashMap.set(dependents, d, [
         ...Option.getOrElse(MutableHashMap.get(dependents, d), () => []),
         o,
@@ -254,7 +254,9 @@ export const render = (
   });
   const oldByKey = HashSet.fromIterable(from.objects.map(key));
   const changed = HashSet.fromIterable(
-    changes.map((c) => key(P.isTagged(c, "Create") || P.isTagged(c, "Drop") ? c.object : c.after)),
+    changes.map((c) =>
+      key(Predicate.isTagged(c, "Create") || Predicate.isTagged(c, "Drop") ? c.object : c.after),
+    ),
   );
 
   const dropFirst = MutableHashSet.empty<string>(); // keys of old objects to drop in phase 1
@@ -266,7 +268,7 @@ export const render = (
   // table only depends on other tables by name (foreign keys), and on types
   // that must then be changed in place.
   const invalidate = (k: string, which: (d: ObjectSnapshot) => boolean = () => true) => {
-    Arr.forEach(
+    Array.forEach(
       Option.getOrElse(MutableHashMap.get(dependents, k), () => []),
       (d) => {
         const dk = key(d);
@@ -284,7 +286,7 @@ export const render = (
     );
   };
 
-  Arr.forEach(changes, (c) => {
+  Array.forEach(changes, (c) => {
     Match.valueTags(c, {
       Create: () => {},
       Drop: (ch) => {
@@ -324,21 +326,21 @@ export const render = (
     });
   });
   // A changed object that also has to be recreated is simply dropped and created.
-  Arr.forEach(recreate, (k) => {
+  Array.forEach(recreate, (k) => {
     if (HashSet.has(changed, k)) MutableHashSet.remove(recreate, k);
   });
-  Arr.forEach(MutableHashMap.keys(inPlace), (k) => {
+  Array.forEach(MutableHashMap.keys(inPlace), (k) => {
     if (MutableHashSet.has(dropFirst, k)) MutableHashMap.remove(inPlace, k);
   });
 
-  const statements: Array<string> = [];
-  Arr.forEach(Arr.reverse(from.objects), (o) => {
+  const statements: globalThis.Array<string> = [];
+  Array.forEach(Array.reverse(from.objects), (o) => {
     if (MutableHashSet.has(dropFirst, key(o))) statements.push(...drop(o));
   });
   const created = HashSet.fromIterable(
-    changes.flatMap((c) => (P.isTagged(c, "Create") ? [key(c.object)] : [])),
+    changes.flatMap((c) => (Predicate.isTagged(c, "Create") ? [key(c.object)] : [])),
   );
-  Arr.forEach(to.objects, (o) => {
+  Array.forEach(to.objects, (o) => {
     const k = key(o);
     if (
       HashSet.has(created, k) ||
@@ -530,9 +532,9 @@ export const make = (options: MigratorOptions): Migrator => {
         `SELECT ${q("snapshot")} FROM ${q(stateTable)} WHERE ${q("database")} = ${d.placeholder(0)} ORDER BY ${q("id")} DESC LIMIT 1`,
         [database],
       ).withoutTransform;
-      if (Arr.isReadonlyArrayEmpty(rows)) return Snapshot.empty;
+      if (Array.isReadonlyArrayEmpty(rows)) return Snapshot.empty;
       return yield* Schema.decodeEffect(Snapshot.SnapshotFromJson)(
-        Arr.getUnsafe(rows, 0).snapshot,
+        Array.getUnsafe(rows, 0).snapshot,
       ).pipe(Effect.mapError((cause) => new StateError({ database, cause })));
     });
 
@@ -588,10 +590,10 @@ export const make = (options: MigratorOptions): Migrator => {
         }
         return recorded;
       }
-      if (Arr.isReadonlyArrayEmpty(from.objects)) return 0;
+      if (Array.isReadonlyArrayEmpty(from.objects)) return 0;
       // Migrated before it had a chain: find the version it is at.
-      const at = Arr.findLast(Arr.range(0, steps), (i) =>
-        Arr.isReadonlyArrayEmpty(Snapshot.diff(from, Arr.getUnsafe(versions, i))),
+      const at = Array.findLast(Array.range(0, steps), (i) =>
+        Array.isReadonlyArrayEmpty(Snapshot.diff(from, Array.getUnsafe(versions, i))),
       );
       if (Option.isSome(at)) return at.value;
       return yield* new ChainStateError({
@@ -608,22 +610,23 @@ export const make = (options: MigratorOptions): Migrator => {
       const to = Snapshot.fromDatabase(database, d);
       const chain = database.steps;
       let at = 0;
-      if (Arr.isReadonlyArrayNonEmpty(chain)) {
+      if (Array.isReadonlyArrayNonEmpty(chain)) {
         yield* ensureStepsTable(sql);
         const versions = [...chain.map((s) => Snapshot.fromDatabase(s.before, d)), to];
         at = yield* position(sql, database, from, versions);
         if (at < chain.length) {
-          const catchUp = yield* renderEffect(from, Arr.getUnsafe(versions, at));
+          const catchUp = yield* renderEffect(from, Array.getUnsafe(versions, at));
           const changes = [...catchUp.changes];
           const recreated = [...catchUp.recreated];
           const statements = [...catchUp.statements];
           // Each step's expand (to the next version, additively) and contract.
           const renderStep = Effect.fnUntraced(function* (i: number) {
-            const before = Arr.getUnsafe(versions, i);
-            const after = Arr.getUnsafe(versions, i + 1);
+            const before = Array.getUnsafe(versions, i);
+            const after = Array.getUnsafe(versions, i + 1);
             const middle = Snapshot.expand(before, after);
             const expand = yield* renderEffect(before, middle);
             const contract = yield* renderEffect(middle, after);
+
             changes.push(...expand.changes, ...contract.changes);
             recreated.push(...expand.recreated, ...contract.recreated);
             statements.push(...expand.statements, ...contract.statements);
@@ -634,7 +637,7 @@ export const make = (options: MigratorOptions): Migrator => {
             };
             return step;
           });
-          const steps = yield* Effect.forEach(Arr.range(at, chain.length - 1), renderStep, {
+          const steps = yield* Effect.forEach(Array.range(at, chain.length - 1), renderStep, {
             concurrency: 1,
           });
           const plan: Plan = {
@@ -651,6 +654,7 @@ export const make = (options: MigratorOptions): Migrator => {
         }
       }
       const rendered = yield* renderEffect(from, to);
+
       const plan: Plan = {
         database: database.name,
         from,
@@ -680,7 +684,8 @@ export const make = (options: MigratorOptions): Migrator => {
             }
           } else if (options.begin) yield* options.begin(sql);
           const p = yield* makePlan(sql, database);
-          if (Arr.isReadonlyArrayEmpty(p.changes) && Arr.isReadonlyArrayEmpty(p.steps)) return p;
+          if (Array.isReadonlyArrayEmpty(p.changes) && Array.isReadonlyArrayEmpty(p.steps))
+            return p;
           if (p.destructive && !applyOptions?.allowDestructive) {
             return yield* new DestructiveMigrationError({
               database: database.name,
@@ -695,7 +700,7 @@ export const make = (options: MigratorOptions): Migrator => {
             });
           yield* run(p.statements.slice(0, p.statements.length - inSteps));
           const runStep = Effect.fnUntraced(function* (planned: PlanStep) {
-            const step = Arr.getUnsafe(database.steps, planned.step - 1);
+            const step = Array.getUnsafe(database.steps, planned.step - 1);
             yield* run(planned.expand);
             const from = yield* Client.make(step.before);
             const to = yield* Client.make(step.after);
@@ -713,6 +718,7 @@ export const make = (options: MigratorOptions): Migrator => {
             `INSERT INTO ${q(stateTable)} (${q("database")}, ${q("snapshot")}, ${q("statements")}, ${q("applied_at")}) VALUES (${[0, 1, 2, 3].map(d.placeholder).join(", ")})`,
             [database.name, jsonText(p.to), jsonText(p.statements), yield* Clock.currentTimeMillis],
           );
+
           return p;
         }),
       );
@@ -730,9 +736,9 @@ export const make = (options: MigratorOptions): Migrator => {
           yield* ensureStateTable(sql);
           const snapshot = Snapshot.fromDatabase(database, d);
           const from = yield* currentSnapshot(sql, database.name);
-          if (Arr.isReadonlyArrayNonEmpty(from.objects)) {
+          if (Array.isReadonlyArrayNonEmpty(from.objects)) {
             const changes = Snapshot.diff(from, snapshot);
-            if (Arr.isReadonlyArrayNonEmpty(changes)) {
+            if (Array.isReadonlyArrayNonEmpty(changes)) {
               return yield* new BaselineError({ database: database.name, changes });
             }
             return { recorded: false, snapshot };
@@ -741,10 +747,11 @@ export const make = (options: MigratorOptions): Migrator => {
             `INSERT INTO ${q(stateTable)} (${q("database")}, ${q("snapshot")}, ${q("statements")}, ${q("applied_at")}) VALUES (${[0, 1, 2, 3].map(d.placeholder).join(", ")})`,
             [database.name, jsonText(snapshot), "[]", yield* Clock.currentTimeMillis],
           );
-          if (Arr.isReadonlyArrayNonEmpty(database.steps)) {
+          if (Array.isReadonlyArrayNonEmpty(database.steps)) {
             yield* ensureStepsTable(sql);
             yield* recordStep(sql, database.name, database.steps.length);
           }
+
           return { recorded: true, snapshot };
         }),
       );

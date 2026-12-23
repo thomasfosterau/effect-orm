@@ -33,8 +33,8 @@ import {
   Table,
 } from "@thomasfosterau/effect-orm";
 import * as Extension from "./Extension.ts";
-import * as P from "effect/Predicate";
-import * as Arr from "effect/Array";
+import * as Predicate from "effect/Predicate";
+import * as Array from "effect/Array";
 import { numericLiteral } from "@thomasfosterau/effect-orm/internal/numeric";
 
 const pg = Dialect.postgres;
@@ -88,7 +88,7 @@ export interface Scheduled extends Requirement.Requires<"pg_squeeze">, SchemaObj
 }
 
 const range = (name: string, min: number, max: number, values?: ReadonlyArray<number>) => {
-  Arr.forEach(values ?? [], (v) => {
+  Array.forEach(values ?? [], (v) => {
     if (!Number.isInteger(v) || v < min || v > max) {
       throw new DeclarationError({
         message: `PgSqueeze schedule: ${name} must be whole numbers from ${min} to ${max}`,
@@ -120,7 +120,7 @@ export const schedule = (
         dependsOn: [
           ctx.keyOf(table),
           ctx.keyOf(extension),
-          ...(index !== undefined && !P.isString(index) ? [ctx.keyOf(index)] : []),
+          ...(index !== undefined && !Predicate.isString(index) ? [ctx.keyOf(index)] : []),
         ],
         definition: {
           ...definedKeys({ tabschema: m.namespace }),
@@ -135,7 +135,7 @@ export const schedule = (
           }),
           ...definedKeys({
             clusteringIndex:
-              index !== undefined ? (P.isString(index) ? index : index.name) : undefined,
+              index !== undefined ? (Predicate.isString(index) ? index : index.name) : undefined,
           }),
         } satisfies ScheduledDefinition,
       }),
@@ -148,7 +148,7 @@ const schemaSql = (d: ScheduledDefinition) =>
   d.tabschema === undefined ? "current_schema()" : lit(d.tabschema);
 
 const ints = (values?: ReadonlyArray<number>) =>
-  values === undefined || Arr.isReadonlyArrayEmpty(values)
+  values === undefined || Array.isReadonlyArrayEmpty(values)
     ? "NULL"
     : `'{${values.map(Number).join(",")}}'`;
 
@@ -156,7 +156,7 @@ const scheduleValue = (s: Schedule) =>
   `ROW(${ints(s.minutes)}, ${ints(s.hours)}, ${ints(s.daysOfMonth)}, ${ints(s.months)}, ${ints(s.daysOfWeek)})::squeeze.schedule`;
 
 const insert = (d: ScheduledDefinition): string => {
-  const columns: Array<[string, string]> = [
+  const columns: globalThis.Array<[string, string]> = [
     ["tabschema", schemaSql(d)],
     ["tabname", lit(d.tabname)],
     ["schedule", scheduleValue(d.schedule)],
@@ -211,7 +211,7 @@ export const squeezeTable = (
     const index = options.clusteringIndex;
     return Effect.asVoid(
       sql`SELECT squeeze.squeeze_table(${m.namespace === undefined ? sql`current_schema()` : sql`${m.namespace}`}, ${m.sqlName}${
-        index === undefined ? sql`` : sql`, ${P.isString(index) ? index : index.name}`
+        index === undefined ? sql`` : sql`, ${Predicate.isString(index) ? index : index.name}`
       })`,
     );
   });

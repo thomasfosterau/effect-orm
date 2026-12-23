@@ -53,9 +53,9 @@ import {
 } from "./Expr.ts";
 import type * as Dialect from "./Dialect.ts";
 import type * as Requirement from "./Requirement.ts";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
-import * as P from "effect/Predicate";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
+import * as Predicate from "effect/Predicate";
 
 export const TableTypeId: unique symbol = Symbol.for("effect-orm/Table");
 export type TableTypeId = typeof TableTypeId;
@@ -160,7 +160,7 @@ export type Table<TName extends string, Cols, TSqlName extends string = TName> =
 };
 
 export interface AnyTable {
-  readonly [TableTypeId]: TableMeta<string, Record<string, AnyColumn>, string>;
+  readonly [TableTypeId]: TableMeta<string, globalThis.Record<string, AnyColumn>, string>;
 }
 
 /** The real table name, which an alias shares with its table. */
@@ -204,7 +204,8 @@ export const getColumns = <T extends AnyTable>(table: T): Columns<T> => meta(tab
 
 /** The table's real name in the database, the same for an alias (Drizzle's `getTableName`). */
 export const getName = <T extends AnyTable>(table: T): SqlName<T> => meta(table).sqlName;
-export const isTable = (u: unknown): u is AnyTable => P.isObjectOrArray(u) && TableTypeId in u;
+export const isTable = (u: unknown): u is AnyTable =>
+  Predicate.isObjectOrArray(u) && TableTypeId in u;
 
 export type BindColumns<TName extends string, B> = {
   readonly [K in keyof B]: B[K] extends ColumnBuilder<
@@ -284,12 +285,12 @@ const bindColumn = (
 const build = (
   name: string,
   sqlName: string,
-  defs: Record<string, { schema: AnyCodec; config: ColumnConfig }>,
+  defs: globalThis.Record<string, { schema: AnyCodec; config: ColumnConfig }>,
   constraintsOf?: (table: any) => ReadonlyArray<AnyConstraint>,
   namespace?: string,
 ) => {
-  const columns: Record<string, AnyColumn> = {};
-  Arr.forEach(R.toEntries(defs), ([key, def]) => {
+  const columns: globalThis.Record<string, AnyColumn> = {};
+  Array.forEach(Record.toEntries(defs), ([key, def]) => {
     columns[key] = bindColumn(name, Option.fromUndefinedOr(namespace), key, def.schema, def.config);
   });
   let built = Option.none<ReadonlyArray<AnyConstraint>>();
@@ -312,7 +313,7 @@ const build = (
       }),
     },
   };
-  Arr.forEach(R.values(columns), (c) => {
+  Array.forEach(Record.values(columns), (c) => {
     tables.set(c, table);
   });
   return table;
@@ -329,13 +330,16 @@ const build = (
  *     }, (t) => [Constraint.primaryKey({ columns: [t.followerId, t.followeeId] })])
  */
 /** The dialect-only markers a table of these column builders accepts in its constraints. */
-type BuildersAllowed<B extends Record<string, AnyColumnBuilder>> = Dialect.Allowed<
+type BuildersAllowed<B extends globalThis.Record<string, AnyColumnBuilder>> = Dialect.Allowed<
   Dialect.DialectsOf<B[keyof B]["schema"]>
 >;
 
 // SAFETY: `build` makes the table from `columns` at run time; its precise type is `make`'s declared
 // result.
-export const make = <const TName extends string, const B extends Record<string, AnyColumnBuilder>>(
+export const make = <
+  const TName extends string,
+  const B extends globalThis.Record<string, AnyColumnBuilder>,
+>(
   name: TName,
   columns: B,
   constraints?: (
@@ -349,7 +353,7 @@ export const make = <const TName extends string, const B extends Record<string, 
  */
 export const makeIn =
   (namespace: string) =>
-  <const TName extends string, const B extends Record<string, AnyColumnBuilder>>(
+  <const TName extends string, const B extends globalThis.Record<string, AnyColumnBuilder>>(
     name: TName,
     columns: B,
     constraints?: (
@@ -568,10 +572,10 @@ const fromFields = (
   target: Target,
   adjust?: (key: string, column: AnyColumnBuilder, overridden: boolean) => AnyColumnBuilder,
 ) => {
-  const overrides: MutableFields = P.isObject(args[0]) ? args[0] : {};
+  const overrides: MutableFields = Predicate.isObject(args[0]) ? args[0] : {};
   const constraints = Option.getOrUndefined(
     Option.liftPredicate(args[1], (f): f is (table: any) => ReadonlyArray<AnyConstraint> =>
-      P.isFunction(f),
+      Predicate.isFunction(f),
     ),
   );
   const naming = Option.getOrUndefined(
@@ -587,10 +591,10 @@ const fromFields = (
     nameOf === undefined || builder.config.name !== undefined
       ? builder
       : builder.named(nameOf(key));
-  const builders: Record<string, AnyColumnBuilder> = {};
-  Arr.forEach(R.toEntries(schema.fields), ([key, field]) => {
+  const builders: globalThis.Record<string, AnyColumnBuilder> = {};
+  Array.forEach(Record.toEntries(schema.fields), ([key, field]) => {
     const override = overrides[key];
-    if (override !== undefined && !P.isFunction(override)) {
+    if (override !== undefined && !Predicate.isFunction(override)) {
       // a replacement keeps the field's name annotation, unless it names itself
       // SAFETY: an override that is not a function is a column builder, as `Overrides` types it.
       const replacement = override as AnyColumnBuilder;
@@ -615,7 +619,7 @@ const fromFields = (
       key,
       // SAFETY: a function override maps the inferred builder to a builder, as `Overrides` types
       // it.
-      P.isFunction(override)
+      Predicate.isFunction(override)
         ? (override as (c: AnyColumnBuilder) => AnyColumnBuilder)(column)
         : column,
     );
@@ -632,7 +636,7 @@ export const fromSchemaWith = <D extends Target>(target: D, rule?: SchemaRule): 
   ((
     name: string,
     schema: { readonly fields: Schema.Struct.Fields; readonly ast?: SchemaAST.AST },
-    ...args: Array<unknown>
+    ...args: globalThis.Array<unknown>
   ) => fromFields(name, schema, args, Option.fromUndefinedOr(rule), target)) as FromSchemaFn<D>;
 
 /**
@@ -723,7 +727,7 @@ export interface FromModelFn<D extends Target> {
 export const fromModelWith = <D extends Target>(target: D, rule?: SchemaRule): FromModelFn<D> =>
   // SAFETY: the implementation takes the arguments `FromModelFn`'s overloads accept, and returns
   // what they state.
-  ((name: string, model: AnyModel, ...args: Array<unknown>) => {
+  ((name: string, model: AnyModel, ...args: globalThis.Array<unknown>) => {
     // SAFETY: a `Model.Class` keeps its variant fields under `VariantSchema.TypeId`.
     const variants = model[VariantSchema.TypeId] as MutableFields;
     return fromFields(
@@ -736,7 +740,10 @@ export const fromModelWith = <D extends Target>(target: D, rule?: SchemaRule): F
         const variant = variants[key];
         if (!VariantSchema.isField(variant)) return column;
         // SAFETY: a variant field's schemas are keyed by variant name.
-        const insert = R.get(variant.schemas as Readonly<Record<string, Schema.Top>>, "insert");
+        const insert = Record.get(
+          variant.schemas as Readonly<globalThis.Record<string, Schema.Top>>,
+          "insert",
+        );
         if (Option.isNone(insert)) {
           if (!overridden)
             throw new DeclarationError({
@@ -830,8 +837,8 @@ export const alias = <T extends AnyTable, const A extends string>(
   aliasName: A,
 ): Table<A, RebindColumns<A, Columns<T>>, SqlName<T>> & DialectOf<T> => {
   const m = meta(table);
-  const defs: Record<string, { schema: AnyCodec; config: ColumnConfig }> = {};
-  Arr.forEach(R.toEntries(m.columns), ([key, col]) => {
+  const defs: globalThis.Record<string, { schema: AnyCodec; config: ColumnConfig }> = {};
+  Array.forEach(Record.toEntries(m.columns), ([key, col]) => {
     defs[key] = { schema: col.codec, config: col.config };
   });
   // SAFETY: `build` copies the table's columns under the alias; the declared result is their
@@ -909,8 +916,8 @@ type UpdateFields<Cols> = {
 };
 
 const mapColumns = (table: AnyTable, f: (c: AnyColumn) => Schema.Top, writableOnly = false) =>
-  R.map(
-    R.filter(meta(table).columns, (c) => !(writableOnly && writtenByDatabase(c))),
+  Record.map(
+    Record.filter(meta(table).columns, (c) => !(writableOnly && writtenByDatabase(c))),
     f,
   );
 
@@ -1032,7 +1039,7 @@ export type ModelFields<T extends AnyTable> = {
  */
 export const modelFields = <T extends AnyTable>(table: T): ModelFields<T> => {
   const out: MutableFields = {};
-  Arr.forEach(R.toEntries(meta(table).columns), ([k, c]) => {
+  Array.forEach(Record.toEntries(meta(table).columns), ([k, c]) => {
     const json = jsonOf(c.schema);
     out[k] = writtenByDatabase(c)
       ? Model.Field({ select: c.schema, json })
@@ -1063,8 +1070,8 @@ export const constraints = (table: AnyTable): ReadonlyArray<AnyConstraint> =>
  */
 export const primaryKeyColumns = (table: AnyTable): ReadonlyArray<AnyColumn> => {
   const m = meta(table);
-  const all = R.values(m.columns);
-  const pk = constraints(table).find((c) => P.isTagged(c, "PrimaryKey"));
+  const all = Record.values(m.columns);
+  const pk = constraints(table).find((c) => Predicate.isTagged(c, "PrimaryKey"));
   if (pk) return pk.columns.flatMap((k) => all.filter((c) => c.name === k.name));
   return all.filter((c) => c.config.primaryKey);
 };
@@ -1108,7 +1115,7 @@ export interface TableConfig<T extends AnyTable> {
 
 export const getConfig = <T extends AnyTable>(table: T): TableConfig<T> => {
   const m = meta(table);
-  const all = R.values(m.columns);
+  const all = Record.values(m.columns);
   const own = (keys: ReadonlyArray<KeyColumn>) =>
     keys.flatMap((k) => all.filter((c) => c.name === k.name));
   const declared = constraints(table);
@@ -1123,7 +1130,7 @@ export const getConfig = <T extends AnyTable>(table: T): TableConfig<T> => {
         .filter((c) => c.config.unique)
         .map((c) => ({ name: Option.none(), columns: [c], nullsNotDistinct: false })),
       ...declared.flatMap((c) =>
-        P.isTagged(c, "Unique")
+        Predicate.isTagged(c, "Unique")
           ? [
               {
                 name: c.name,
@@ -1149,7 +1156,7 @@ export const getConfig = <T extends AnyTable>(table: T): TableConfig<T> => {
         ];
       }),
       ...declared.flatMap((c) =>
-        P.isTagged(c, "ForeignKey")
+        Predicate.isTagged(c, "ForeignKey")
           ? [
               {
                 name: c.name,
@@ -1162,7 +1169,7 @@ export const getConfig = <T extends AnyTable>(table: T): TableConfig<T> => {
           : [],
       ),
     ],
-    checks: declared.filter((c): c is Check => P.isTagged(c, "Check")),
+    checks: declared.filter((c): c is Check => Predicate.isTagged(c, "Check")),
   };
 };
 
@@ -1173,13 +1180,13 @@ export const getConfig = <T extends AnyTable>(table: T): TableConfig<T> => {
 export const column = (table: AnyTable, name: string): Option.Option<AnyColumn> => {
   const columns = meta(table).columns;
   const byKey = Object.hasOwn(columns, name) ? columns[name] : undefined;
-  return Option.fromUndefinedOr(byKey ?? R.values(columns).find((c) => c.name === name));
+  return Option.fromUndefinedOr(byKey ?? Record.values(columns).find((c) => c.name === name));
 };
 
 /** The primary key column, if the key is a single column. */
 export const primaryKey = (table: AnyTable): Option.Option<AnyColumn> => {
   const pks = primaryKeyColumns(table);
-  return pks.length === 1 ? Arr.head(pks) : Option.none();
+  return pks.length === 1 ? Array.head(pks) : Option.none();
 };
 
 /** @internal The primary key column; throws, naming `what` needs it, when there isn't exactly one. */
@@ -1211,7 +1218,7 @@ const derivedConfig = (name: string): ColumnConfig => ({
  */
 export const unsafeMakeDerived = (
   name: string,
-  columns: Record<string, AnyCodec>,
+  columns: globalThis.Record<string, AnyCodec>,
   options: {
     readonly sqlName: string;
     readonly source?: Node;
@@ -1226,8 +1233,8 @@ export const unsafeMakeDerived = (
     readonly reads?: ReadonlyArray<string>;
   } = { sqlName: name },
 ): AnyTable => {
-  const defs: Record<string, { schema: AnyCodec; config: ColumnConfig }> = {};
-  Arr.forEach(R.toEntries(columns), ([key, schema]) => {
+  const defs: globalThis.Record<string, { schema: AnyCodec; config: ColumnConfig }> = {};
+  Array.forEach(Record.toEntries(columns), ([key, schema]) => {
     defs[key] = { schema, config: derivedConfig(key) };
   });
   const table = build(name, options.sqlName, defs, undefined, options.namespace);

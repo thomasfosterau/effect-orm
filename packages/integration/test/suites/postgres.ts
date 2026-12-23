@@ -44,7 +44,7 @@ import {
   TIMEOUT,
   plain,
 } from "../harness.ts";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 
 /** Everything that can be declared over a generated column whose expression is `expression`. */
 const recomputedItems = (expression: string) => {
@@ -166,12 +166,12 @@ END`,
             { code: "A-2", reporter: "b@x.io" },
           ])
           .returning({ id: tickets.id });
-        expect(Arr.getUnsafe(rows, 0).id).toMatch(/^[0-9a-f-]{36}$/);
-        expect(Arr.getUnsafe(rows, 0).id).not.toBe(Arr.getUnsafe(rows, 1).id);
+        expect(Array.getUnsafe(rows, 0).id).toMatch(/^[0-9a-f-]{36}$/);
+        expect(Array.getUnsafe(rows, 0).id).not.toBe(Array.getUnsafe(rows, 1).id);
         const found = yield* db
           .select({ code: tickets.code })
           .from(tickets)
-          .where(eq(tickets.id, Arr.getUnsafe(rows, 1).id))
+          .where(eq(tickets.id, Array.getUnsafe(rows, 1).id))
           .one();
         expect(found.code).toBe("A-2");
       }));
@@ -380,7 +380,7 @@ END`,
             const zone = yield* client.unsafe<{ tz: string }>(
               `SELECT current_setting('TimeZone') AS tz`,
             );
-            expect(Arr.getUnsafe(zone, 0).tz).toBe("Australia/Sydney");
+            expect(Array.getUnsafe(zone, 0).tz).toBe("Australia/Sydney");
             return yield* db.select({ at: tickets.createdAt }).from(tickets).one();
           }),
         );
@@ -399,7 +399,7 @@ END`,
               const plans = yield* Effect.all([Migrator.apply(app), Migrator.apply(app)], {
                 concurrency: 2,
               });
-              const applied = plans.filter((p) => Arr.isReadonlyArrayNonEmpty(p.statements));
+              const applied = plans.filter((p) => Array.isReadonlyArrayNonEmpty(p.statements));
               expect(applied).toHaveLength(1);
               expect(yield* Migrator.history(app)).toHaveLength(1);
             }),

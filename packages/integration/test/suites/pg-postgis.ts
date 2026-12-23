@@ -8,7 +8,7 @@ import { describe, expect } from "vite-plus/test";
 import { asc, Database, Table } from "@thomasfosterau/effect-orm";
 import { Column, Postgis } from "@thomasfosterau/effect-orm-pg";
 import { type Harness, rawQuery, setup, test } from "../harness.ts";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 
 export const postgresPostgis = (h: Harness) => {
   // Installed once in `public`, which every test schema has on its search_path.
@@ -27,7 +27,7 @@ export const postgresPostgis = (h: Harness) => {
           `SELECT 1 FROM pg_available_extensions WHERE name = 'postgis'`,
         );
         // The PostGIS CI job sets REQUIRE_POSTGIS, so it can't skip silently.
-        if (Arr.isReadonlyArrayEmpty(available) && !process.env.REQUIRE_POSTGIS) {
+        if (Array.isReadonlyArrayEmpty(available) && !process.env.REQUIRE_POSTGIS) {
           yield* Effect.logWarning("PostGIS is not installed on this server; skipping");
           return;
         }

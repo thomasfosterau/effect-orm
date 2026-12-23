@@ -13,7 +13,7 @@ import { describe, expect } from "vite-plus/test";
 import { asc, desc, eq, gt, sql } from "@thomasfosterau/effect-orm";
 import { failure, type Harness } from "../harness.ts";
 import { fixture } from "../schema.ts";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Order from "effect/Order";
 
 /** Run `effect`, counting the select statements it sends. */
@@ -29,11 +29,12 @@ const countingSelects = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       inner.context ? { span, context: inner.context.bind(inner) } : { span },
     );
     const result = yield* Effect.withTracer(effect, tracer);
+
     return { result, selects };
   });
 
 const collect = <A, E, R>(stream: Stream.Stream<A, E, R>) =>
-  Effect.map(Stream.runCollect(stream), (rows) => Array.from(rows));
+  Effect.map(Stream.runCollect(stream), (rows) => globalThis.Array.from(rows));
 
 export const streaming = (h: Harness) => {
   const { test, seeded } = fixture(h);
@@ -46,7 +47,7 @@ export const streaming = (h: Harness) => {
         const all = yield* query;
         const { result, selects } = yield* countingSelects(collect(query.stream({ pageSize: 3 })));
         expect(result).toEqual(all);
-        expect(Arr.getUnsafe(result, 0).createdAt).toBeDefined();
+        expect(Array.getUnsafe(result, 0).createdAt).toBeDefined();
         // SQLite: a full page of 3, then a short page of 1 ends the stream.
         expect(selects).toBe(native ? 1 : 2);
       }),
@@ -58,7 +59,7 @@ export const streaming = (h: Harness) => {
           db.select({ id: s.posts.id, title: s.posts.title }).from(s.posts).stream({ pageSize: 2 }),
         );
         expect(
-          Arr.sort(
+          Array.sort(
             rows.map((r) => r.id),
             Order.Number,
           ),
@@ -120,11 +121,11 @@ export const streaming = (h: Harness) => {
       Effect.gen(function* () {
         const n = 2500;
         yield* Effect.forEach(
-          Arr.range(0, n / 500 - 1),
+          Array.range(0, n / 500 - 1),
           (k) =>
             db
               .insert(s.samples)
-              .values(Arr.makeBy(500, (j) => ({ int: k * 500 + j, text: `row ${k * 500 + j}` }))),
+              .values(Array.makeBy(500, (j) => ({ int: k * 500 + j, text: `row ${k * 500 + j}` }))),
           { concurrency: 1, discard: true },
         );
         const query = db.select({ int: s.samples.int }).from(s.samples).orderBy(asc(s.samples.id));
@@ -134,7 +135,7 @@ export const streaming = (h: Harness) => {
           collect(query.stream({ pageSize: 100 }).pipe(Stream.take(150))),
         );
         expect(yield* Effect.fromOption(Option.all(result.map((r) => r.int)))).toEqual(
-          Array.from({ length: 150 }, (_, i) => i),
+          globalThis.Array.from({ length: 150 }, (_, i) => i),
         );
         expect(selects).toBe(native ? 1 : 2);
       }));

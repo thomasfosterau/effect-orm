@@ -4,7 +4,7 @@
  *
  *     Column.point() // { x: 1, y: 2 }
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -46,11 +46,11 @@ export interface Circle {
   readonly radius: number;
 }
 
-const numbers = (text: string): Array<number> =>
+const numbers = (text: string): globalThis.Array<number> =>
   (text.match(/[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?Infinity|NaN/g) ?? []).map(Number);
 
-const points = (ns: ReadonlyArray<number>): Array<Point> =>
-  Arr.chunksOf(ns, 2).flatMap(([x, y]) => (y === undefined ? [] : [{ x, y }]));
+const points = (ns: ReadonlyArray<number>): globalThis.Array<Point> =>
+  Array.chunksOf(ns, 2).flatMap(([x, y]) => (y === undefined ? [] : [{ x, y }]));
 
 const pt = (p: Point) => `(${p.x},${p.y})`;
 
@@ -80,7 +80,7 @@ const textCodec = <T>(
 export const PointFromText = textCodec<Point>(
   "point",
   PointStruct,
-  (t) => Arr.head(points(numbers(t))),
+  (t) => Array.head(points(numbers(t))),
   pt,
 );
 

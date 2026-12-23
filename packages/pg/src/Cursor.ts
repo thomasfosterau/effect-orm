@@ -40,7 +40,7 @@ import {
   type EncodeError,
   toFragment,
 } from "@thomasfosterau/effect-orm/Connection";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 
 type Row<Q> = Q extends Batchable<ReadonlyArray<infer A>> ? A : never;
 
@@ -57,7 +57,7 @@ export type Direction =
   | { readonly backward: number };
 
 const directionSql = (d: Direction): string => {
-  if (P.isString(d)) return d.toUpperCase();
+  if (Predicate.isString(d)) return d.toUpperCase();
   if ("absolute" in d) return `ABSOLUTE ${Math.trunc(d.absolute)}`;
   if ("relative" in d) return `RELATIVE ${Math.trunc(d.relative)}`;
   if ("forward" in d) return `FORWARD ${Math.trunc(d.forward)}`;
@@ -101,6 +101,7 @@ export const open = <Q extends Batchable<ReadonlyArray<unknown>>>(
       )}${fragment}`,
       () => Effect.ignore(sql.unsafe(`CLOSE ${quoted}`)),
     );
+
     const decode = (rows: ReadonlyArray<MutableRow>, statement: string) =>
       // SAFETY: the step decodes the query's rows.
       step.decode(rows, statement) as Effect.Effect<ReadonlyArray<Row<Q>>, DecodeError>;

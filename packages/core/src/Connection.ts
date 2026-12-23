@@ -40,9 +40,9 @@ import { type Compiled, type Dialect, splitSlots } from "./Dialect.ts";
 import * as Observability from "./Observability.ts";
 import type * as Table from "./Table.ts";
 import { definedKeys } from "./internal/defined.ts";
-import * as P from "effect/Predicate";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 
 export interface Connection {
   readonly primary: SqlClient.SqlClient;
@@ -62,12 +62,12 @@ export interface Connection {
  */
 export interface ReplicaState {
   cursor: number;
-  readonly downUntil: Array<number>;
+  readonly downUntil: globalThis.Array<number>;
 }
 
 export const makeReplicaState = (replicas: number): ReplicaState => ({
   cursor: 0,
-  downUntil: Array.from({ length: replicas }, () => 0),
+  downUntil: globalThis.Array.from({ length: replicas }, () => 0),
 });
 
 /**
@@ -81,7 +81,9 @@ export const ReplicaRetryAfter = Context.Reference<Duration.Duration>(
 );
 
 /** `Reactivity` keys: table names, or table names with row ids (`{ users: [1] }`). */
-export type Keys = ReadonlyArray<unknown> | Readonly<Record<string, ReadonlyArray<unknown>>>;
+export type Keys =
+  | ReadonlyArray<unknown>
+  | Readonly<globalThis.Record<string, ReadonlyArray<unknown>>>;
 
 /**
  * Announce a write to `keys`. Inside a transaction on this connection's
@@ -187,16 +189,16 @@ type Target_ = { readonly _tag: "primary" } | { readonly _tag: "replica"; readon
 const primaryTarget: Target_ = { _tag: "primary" };
 
 const isPrimary = (target: Target_): target is Extract<Target_, { readonly _tag: "primary" }> =>
-  P.isTagged(target, "primary");
+  Predicate.isTagged(target, "primary");
 
 /** Should this read go to the primary? Writes always do, and count towards read-your-writes. */
 const routesToPrimary = (conn: Connection, access: Access): Effect.Effect<boolean> =>
   Effect.gen(function* () {
-    if (P.isTagged(access, "write")) {
+    if (Predicate.isTagged(access, "write")) {
       yield* recordWrite(conn, access.table);
       return true;
     }
-    if (Arr.isReadonlyArrayEmpty(conn.replicas) || access.primary || (yield* ReadFromPrimary))
+    if (Array.isReadonlyArrayEmpty(conn.replicas) || access.primary || (yield* ReadFromPrimary))
       return true;
     // Inside a transaction, read what the transaction wrote.
     const tx = yield* Effect.serviceOption(conn.primary.transactionService);
@@ -205,6 +207,7 @@ const routesToPrimary = (conn: Connection, access: Access): Effect.Effect<boolea
     const written = Option.flatMap(yield* RequestWrites, (byPrimary) =>
       MutableHashMap.get(byPrimary, conn.primary),
     );
+
     return (
       Option.isSome(written) && access.tables.some((t) => MutableHashSet.has(written.value, t))
     );
@@ -218,9 +221,9 @@ const nextReplica = (
 ): Target_ => {
   const state = replicaStateOf(conn);
   const n = conn.replicas.length;
-  const next = Arr.findFirst(
-    Arr.makeBy(n, (step) => (state.cursor + step) % n),
-    (index) => !MutableHashSet.has(tried, index) && Arr.getUnsafe(state.downUntil, index) <= now,
+  const next = Array.findFirst(
+    Array.makeBy(n, (step) => (state.cursor + step) % n),
+    (index) => !MutableHashSet.has(tried, index) && Array.getUnsafe(state.downUntil, index) <= now,
   );
   if (Option.isNone(next)) return primaryTarget;
   state.cursor = next.value + 1;
@@ -228,12 +231,15 @@ const nextReplica = (
 };
 
 const clientOf = (conn: Connection, target: Target_): SqlClient.SqlClient =>
-  P.isTagged(target, "replica") ? Arr.getUnsafe(conn.replicas, target.index) : conn.primary;
+  Predicate.isTagged(target, "replica")
+    ? Array.getUnsafe(conn.replicas, target.index)
+    : conn.primary;
 
 /** The client a statement should run on. */
 export const clientFor = (conn: Connection, access: Access): Effect.Effect<SqlClient.SqlClient> =>
   Effect.gen(function* () {
     if (yield* routesToPrimary(conn, access)) return conn.primary;
+
     return clientOf(
       conn,
       nextReplica(conn, yield* Clock.currentTimeMillis, MutableHashSet.empty()),
@@ -241,7 +247,7 @@ export const clientFor = (conn: Connection, access: Access): Effect.Effect<SqlCl
   });
 
 const isConnectionError = (cause: unknown): boolean =>
-  P.isObjectOrArray(cause) &&
+  Predicate.isObjectOrArray(cause) &&
   // SAFETY: `cause` is an object; reading an absent property is `undefined`.
   (cause as { readonly _tag?: unknown })._tag === "SqlError" &&
   // SAFETY: `cause` is an object; reading an absent property is `undefined`.
@@ -324,7 +330,7 @@ export class DecodeError extends Schema.TaggedError<DecodeError>("effect-orm/Dec
 }
 
 const causeMessage = (cause: unknown): string =>
-  P.isError(cause)
+  Predicate.isError(cause)
     ? cause.message
     : // An object without a usable toString (e.g. a null-prototype one) throws.
       Result.getOrElse(
@@ -358,7 +364,7 @@ export const toFragment = (compiled: Compiled): Effect.Effect<Statement.Fragment
         compiled,
         (text) => Effect.succeed([Statement.literal(text)]),
         (slot) =>
-          P.isTagged(slot, "Param")
+          Predicate.isTagged(slot, "Param")
             ? Effect.map(Schema.encodeUnknownEffect(slot.encoder)(slot.value), (v) => [
                 Statement.parameter(compiled.bind ? compiled.bind(v) : v),
               ])
@@ -417,7 +423,7 @@ export const SpanNameGenerator = Context.Reference<(span: QuerySpan) => string>(
  * the server address with their OpenTelemetry values.
  */
 const spanAttributes = (span: QuerySpan) =>
-  R.getSomes({
+  Record.getSomes({
     "db.operation.name": Option.some(span.operation),
     "db.collection.name": Option.fromUndefinedOr(span.collection),
     "effect_orm.database": Option.fromUndefinedOr(span.database),
@@ -432,7 +438,7 @@ const failureOf = (exit: Exit.Exit<unknown, unknown>): Option.Option<string> => 
     Option.match(Cause.findErrorOption(exit.cause), {
       onNone: () => (Cause.hasInterrupts(exit.cause) ? "Interrupted" : "Defect"),
       onSome: (error) =>
-        P.isObjectOrArray(error) && "_tag" in error && P.isString(error._tag)
+        Predicate.isObjectOrArray(error) && "_tag" in error && Predicate.isString(error._tag)
           ? error._tag
           : "Error",
     }),
@@ -488,6 +494,7 @@ export const executeRaw: (
           access,
           (sql) => sql<MutableRow>`${fragment}`.withoutTransform,
         );
+
         return { rows, sql: compiled.sql };
       }).pipe(Effect.onExit((exit) => report(conn, target, compiled.sql, access, start, exit)));
     },
@@ -572,7 +579,8 @@ export interface Batchable<A = any, E = any, R = any> extends Effect.Effect<A, E
   readonly [BatchStepId]: () => Effect.Effect<BatchStep<A>>;
 }
 
-export const isBatchable = (u: unknown): u is Batchable => P.isObjectOrArray(u) && BatchStepId in u;
+export const isBatchable = (u: unknown): u is Batchable =>
+  Predicate.isObjectOrArray(u) && BatchStepId in u;
 
 /**
  * Drivers whose `sql.batch` is one round trip and one implicit transaction.
@@ -590,7 +598,7 @@ export const executeBatch = (
   steps: ReadonlyArray<BatchStep<unknown>>,
 ): Effect.Effect<ReadonlyArray<unknown>, WriteError> =>
   Effect.gen(function* () {
-    if (Arr.isReadonlyArrayEmpty(steps)) return [];
+    if (Array.isReadonlyArrayEmpty(steps)) return [];
     if (steps.some((step) => step.conn.primary !== conn.primary))
       return yield* Effect.die(
         new DeclarationError({
@@ -636,10 +644,11 @@ export const executeBatch = (
           step.writes === undefined ? Effect.void : recordWrite(conn, step.writes),
           step.keys === undefined
             ? Effect.void
-            : invalidate(conn, P.isFunction(step.keys) ? step.keys(decoded[i]) : step.keys),
+            : invalidate(conn, Predicate.isFunction(step.keys) ? step.keys(decoded[i]) : step.keys),
         ),
       { concurrency: 1, discard: true },
     );
+
     return decoded;
   }).pipe(
     // OpenTelemetry names batches `BATCH`; the driver's child span records the SQL.
@@ -676,6 +685,7 @@ export const streamRaw = (
             const start = yield* Clock.currentTimeNanos;
             const fragment = yield* toFragment(compiled);
             const sql = (yield* clientFor(conn, access)).withoutTransforms();
+
             // Reported once the stream ends: its duration spans every row read.
             return sql<MutableRow>`${fragment}`.stream.pipe(
               Stream.onExit((exit) => report(conn, target, compiled.sql, access, start, exit)),

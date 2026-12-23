@@ -41,9 +41,9 @@ import * as Pg from "@thomasfosterau/effect-orm-pg";
 import { it } from "@effect/vitest";
 import { affecting, type BugId } from "./bugs.ts";
 import * as Sqlite from "@thomasfosterau/effect-orm-sqlite";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
-import * as P from "effect/Predicate";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
+import * as Predicate from "effect/Predicate";
 
 type Codec<T> = Schema.Codec<T, any, never, never>;
 
@@ -153,7 +153,7 @@ export class SetupError extends Schema.TaggedError<SetupError>("integration/Setu
   { message: Schema.String },
 ) {}
 
-const idlePglite: Array<PGlite> = [];
+const idlePglite: globalThis.Array<PGlite> = [];
 
 const borrowPglite = Effect.acquireRelease(
   Effect.tryPromise({
@@ -285,7 +285,7 @@ export const failureTagged = <A, E extends { readonly _tag: string }, R, K exten
 const isTag = <E extends { readonly _tag: string }, K extends E["_tag"]>(
   e: E,
   tag: K,
-): e is Extract<E, { readonly _tag: K }> => P.isTagged(e, tag);
+): e is Extract<E, { readonly _tag: K }> => Predicate.isTagged(e, tag);
 
 /** Raw rows from the current connection. */
 export const rawQuery = <A extends object = MutableRow>(
@@ -300,9 +300,9 @@ export const rawQuery = <A extends object = MutableRow>(
  */
 export const plain = (value: unknown): any => {
   if (Option.isOption(value)) return Option.isSome(value) ? plain(value.value) : null;
-  if (Array.isArray(value)) return value.map(plain);
-  if (P.isObject(value) && Object.getPrototypeOf(value) === Object.prototype)
-    return R.fromEntries(R.toEntries(value).map(([k, v]) => [k, plain(v)]));
+  if (globalThis.Array.isArray(value)) return value.map(plain);
+  if (Predicate.isObject(value) && Object.getPrototypeOf(value) === Object.prototype)
+    return Record.fromEntries(Record.toEntries(value).map(([k, v]) => [k, plain(v)]));
   return value;
 };
 
@@ -319,7 +319,7 @@ export const register = <A, E>(
   bugs?: ReadonlyArray<BugId>,
 ) => {
   const open = affecting(h, bugs);
-  if (Arr.isReadonlyArrayEmpty(open)) return it.live(name, body, TIMEOUT);
+  if (Array.isReadonlyArrayEmpty(open)) return it.live(name, body, TIMEOUT);
   // KNOWN_BUGS=show runs them as ordinary tests, to see how they fail.
   if (process.env.KNOWN_BUGS === "show")
     return it.live(`${name} [known bug ${open.join(", ")}]`, body, TIMEOUT);
@@ -338,11 +338,11 @@ export const test = <A, E>(
 export const rootCause = (
   cause: unknown,
 ): { readonly message: string; readonly code: Option.Option<string> } =>
-  P.hasProperty(cause, "cause") && P.isObject(cause.cause)
+  Predicate.hasProperty(cause, "cause") && Predicate.isObject(cause.cause)
     ? rootCause(cause.cause)
     : {
-        message: P.hasProperty(cause, "message") ? String(cause.message) : String(cause),
-        code: P.hasProperty(cause, "code")
-          ? Option.liftPredicate(cause.code, P.isString)
+        message: Predicate.hasProperty(cause, "message") ? String(cause.message) : String(cause),
+        code: Predicate.hasProperty(cause, "code")
+          ? Option.liftPredicate(cause.code, Predicate.isString)
           : Option.none(),
       };

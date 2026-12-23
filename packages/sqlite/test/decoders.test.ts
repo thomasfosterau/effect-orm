@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import { describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import { eq, Table } from "@thomasfosterau/effect-orm";
@@ -54,7 +54,7 @@ describe("row decoders", () => {
     run((db) =>
       Effect.gen(function* () {
         yield* db.insert(users).values({ name: "Ada", email: "ada@example.com" });
-        const selection = R.singleton<string, typeof users.id>("id", users.id);
+        const selection = Record.singleton<string, typeof users.id>("id", users.id);
         expect(yield* db.select(selection).from(users)).toEqual([{ id: 1 }]);
         selection["first"] = users.id;
         expect(yield* db.select(selection).from(users)).toEqual([{ id: 1, first: 1 }]);

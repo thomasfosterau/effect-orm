@@ -1,7 +1,7 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { DeclarationError } from "../../DeclarationError.ts";
 import { definedKeys } from "../defined.ts";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Effectable from "effect/Effectable";
@@ -501,7 +501,11 @@ export class SelectQuery<
     if (options.noWait && options.skipLocked)
       throw new DeclarationError({ message: "A row lock takes noWait or skipLocked, not both" });
     const of: ReadonlyArray<Table.AnyTable> =
-      options.of === undefined ? [] : Array.isArray(options.of) ? options.of : [options.of];
+      options.of === undefined
+        ? []
+        : globalThis.Array.isArray(options.of)
+          ? options.of
+          : [options.of];
     return this.with({
       lock: Option.some({
         strength,
@@ -571,7 +575,7 @@ export class SelectQuery<
     return {
       node: subqueryNode(this.state, plan),
       // A whole table is several columns, whatever its key count.
-      columns: flat ? R.values(plan.fieldSchemas) : [],
+      columns: flat ? Record.values(plan.fieldSchemas) : [],
     } as any;
   }
 
@@ -583,7 +587,7 @@ export class SelectQuery<
   > {
     // SAFETY: the rows decode to the row type, so their head is an `Option` of it; the requirements
     // are type-level.
-    return Effect.map(this.limit(1).asEffect(), Arr.head) as any;
+    return Effect.map(this.limit(1).asEffect(), Array.head) as any;
   }
 
   /**
@@ -600,7 +604,7 @@ export class SelectQuery<
     const q = this.limit(1);
     // SAFETY: the rows decode to the row type; the requirements are type-level.
     return Effect.flatMap(q.asEffect(), (rows) =>
-      Arr.isReadonlyArrayNonEmpty(rows)
+      Array.isReadonlyArrayNonEmpty(rows)
         ? Effect.succeed(rows[0])
         : Effect.fail(new Cause.NoSuchElementError(`No row returned by: ${q.toSQL().sql}`)),
     ) as any;
@@ -768,7 +772,7 @@ export type Scope<Q> =
 
 export interface ViewDefinition {
   readonly sql: (dialect: Dialect) => string;
-  readonly columns: Record<string, AnyCodec>;
+  readonly columns: globalThis.Record<string, AnyCodec>;
   /** SQL names of the tables (and views) the query reads. */
   readonly sources: ReadonlyArray<string>;
   /** The tables whose writes change the view's rows (through views it reads, too). */

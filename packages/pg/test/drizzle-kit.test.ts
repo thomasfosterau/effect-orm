@@ -1,6 +1,6 @@
 import * as Order from "effect/Order";
-import * as P from "effect/Predicate";
-import * as Arr from "effect/Array";
+import * as Predicate from "effect/Predicate";
+import * as Array from "effect/Array";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import {
@@ -49,7 +49,7 @@ const column = (
   identity: null,
   ...extra,
 });
-const pk = (tableName: string, columns: Array<string>) => ({
+const pk = (tableName: string, columns: globalThis.Array<string>) => ({
   entityType: "pks",
   schema: "public",
   table: tableName,
@@ -57,7 +57,7 @@ const pk = (tableName: string, columns: Array<string>) => ({
   columns,
   nameExplicit: false,
 });
-const index = (tableName: string, name: string, columns: Array<string>, extra = {}) => ({
+const index = (tableName: string, name: string, columns: globalThis.Array<string>, extra = {}) => ({
   entityType: "indexes",
   schema: "public",
   table: tableName,
@@ -76,7 +76,7 @@ const index = (tableName: string, name: string, columns: Array<string>, extra = 
   method: "btree",
   ...extra,
 });
-const key = (entityType: string, ...identity: Array<string>) =>
+const key = (entityType: string, ...identity: globalThis.Array<string>) =>
   `${entityType}\0${Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))(["public", ...identity])}`;
 
 const identity = { name: "users_id_seq", type: "byDefault" };
@@ -96,7 +96,11 @@ const base = {
     pk("users", ["id"]),
   ],
 };
-const diff = (id: string, prevIds: Array<string>, deltas: Array<unknown>) => ({
+const diff = (
+  id: string,
+  prevIds: globalThis.Array<string>,
+  deltas: globalThis.Array<unknown>,
+) => ({
   version: "10",
   dialect: "postgres",
   type: "diff",
@@ -107,7 +111,7 @@ const diff = (id: string, prevIds: Array<string>, deltas: Array<unknown>) => ({
 });
 
 // Two branches off `a`, merged by `d`.
-const files: Array<DrizzleKit.SnapshotFile> = [
+const files: globalThis.Array<DrizzleKit.SnapshotFile> = [
   { folder: "20260101000000_init", snapshot: base },
   {
     folder: "20260102000000_active",
@@ -155,16 +159,16 @@ describe("DrizzleKit.reconstruct", () => {
     const state = DrizzleKit.reconstruct(files);
     expect(state.id).toBe("d");
     const columns = state.rows.flatMap((r) =>
-      r.entityType === "columns" && P.isString(r.name) ? [r.name] : [],
+      r.entityType === "columns" && Predicate.isString(r.name) ? [r.name] : [],
     );
-    expect(Arr.sort(columns, Order.String)).toEqual(["active", "handle", "id", "name"]);
+    expect(Array.sort(columns, Order.String)).toEqual(["active", "handle", "id", "name"]);
     expect(state.rows.some((r) => r.name === "users_name_idx")).toBe(true);
   });
 
   it("refuses unmerged heads, missing parents and pre-1.0 folders", () => {
     expect(() => DrizzleKit.reconstruct(files.slice(0, 3))).toThrow(/2 heads/);
     expect(() =>
-      DrizzleKit.reconstruct([Arr.getUnsafe(files, 0), Arr.getUnsafe(files, 3)]),
+      DrizzleKit.reconstruct([Array.getUnsafe(files, 0), Array.getUnsafe(files, 3)]),
     ).toThrow(/parent b .* missing/);
     expect(() =>
       DrizzleKit.reconstruct([
@@ -180,7 +184,7 @@ describe("DrizzleKit.reconstruct", () => {
     const clash = diff("b", ["a"], [{ op: "create", row: column("users", "name", "integer") }]);
     expect(() =>
       DrizzleKit.reconstruct([
-        Arr.getUnsafe(files, 0),
+        Array.getUnsafe(files, 0),
         { folder: "20260102000000_x", snapshot: clash },
       ]),
     ).toThrow(/creates columns .* already exists/);

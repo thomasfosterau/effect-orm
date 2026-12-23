@@ -24,6 +24,7 @@ export const transactions = (h: Harness) => {
               .returning({ id: s.users.id });
             assert.isDefined(u);
             yield* db.insert(s.posts).values({ authorId: u.id, title: "t" });
+
             return u.id;
           }),
         );

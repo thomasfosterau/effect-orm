@@ -24,8 +24,8 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { Table } from "@thomasfosterau/effect-orm";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 
 /** The output plugin's name, as `pg_create_logical_replication_slot` takes it. */
 export const plugin = "wal2json";
@@ -139,7 +139,7 @@ export interface Options {
 const escapeName = (name: string) => name.replace(/[\s',.*\\]/g, (c) => `\\${c}`);
 
 const tableName = (table: Table.AnyTable | string): string => {
-  if (P.isString(table)) return table;
+  if (Predicate.isString(table)) return table;
   const m = Table.meta(table);
   // A table declared without a schema: that table in any schema.
   return `${m.namespace === undefined ? "*" : escapeName(m.namespace)}.${escapeName(m.sqlName)}`;
@@ -240,14 +240,14 @@ export const isFor = (
   table: Table.AnyTable | string,
 ): change is Insert | Update | Delete | Truncate => {
   if (!("schema" in change)) return false;
-  if (P.isString(table))
+  if (Predicate.isString(table))
     return `${change.schema}.${change.table}` === table || change.table === table;
   const m = Table.meta(table);
   return (m.namespace === undefined || change.schema === m.namespace) && change.table === m.sqlName;
 };
 
 const record = (columns?: ReadonlyArray<Column>): MutableRow =>
-  R.fromEntries((columns ?? []).map((c) => [c.name, c.value]));
+  Record.fromEntries((columns ?? []).map((c) => [c.name, c.value]));
 
 /** The new row of an insert or update, as column name to value. */
 export const row = (change: Insert | Update): MutableRow => record(change.columns);

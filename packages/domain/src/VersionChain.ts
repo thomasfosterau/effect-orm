@@ -41,7 +41,7 @@ import * as Table from "@thomasfosterau/effect-orm/Table";
 import type * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Fn from "effect/Function";
+import { cast } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
@@ -55,8 +55,8 @@ import {
   type VersionAction,
   VersionTreeError,
 } from "./VersionTree.ts";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -460,25 +460,25 @@ const UUID = /^(?:\{[0-9a-f]{4}(?:-?[0-9a-f]{4}){7}\}|[0-9a-f]{4}(?:-?[0-9a-f]{4
 export const isNodeId = (id: string): boolean => UUID.test(id);
 
 const present = (patch: Row): Row =>
-  R.fromEntries(R.toEntries(patch).filter(([, value]) => value !== undefined));
+  Record.fromEntries(Record.toEntries(patch).filter(([, value]) => value !== undefined));
 
 const keysOf = (table: Table.AnyTable, drop: ReadonlyArray<string>) =>
-  R.keys(Table.getColumns(table)).filter((key) => !drop.includes(key));
+  Record.keys(Table.getColumns(table)).filter((key) => !drop.includes(key));
 
 // Generated columns are read back but never written: Postgres refuses a
 // non-DEFAULT value for one.
 const writableKeysOf = (table: Table.AnyTable, drop: ReadonlyArray<string>) =>
-  R.toEntries(Table.getColumns(table))
+  Record.toEntries(Table.getColumns(table))
     .filter(([key, column]) => !drop.includes(key) && column.config.generated === undefined)
     .map(([key]) => key);
 
 const applyKeyed = (
   level: KeyedRows,
-  changes: Readonly<Record<string, Option.Option<Row>>> = {},
+  changes: Readonly<globalThis.Record<string, Option.Option<Row>>> = {},
 ) => ({
-  ...R.filter(level, (_, key) => !R.has(changes, key)),
-  ...R.getSomes(
-    R.map(changes, (change, key) =>
+  ...Record.filter(level, (_, key) => !Record.has(changes, key)),
+  ...Record.getSomes(
+    Record.map(changes, (change, key) =>
       Option.map(change, (row) => ({ ...level[key], ...present(row) })),
     ),
   ),
@@ -515,7 +515,7 @@ export const make = <S, T extends AnyTables, I>(config: {
     timestamp: columnOf(rootVersion, "timestamp"),
   };
   const rootActor = columnOf(rootVersion, "actor");
-  const rootExtras = R.fromEntries(
+  const rootExtras = Record.fromEntries(
     keysOf(rootVersion, ["id", "version", "action", "timestamp", "actor"]).map((key) => [
       key,
       columnOf(rootVersion, key),
@@ -553,7 +553,8 @@ export const make = <S, T extends AnyTables, I>(config: {
       .select({ type: identityType })
       .from(identity)
       .where(eq(identityId, id));
-    return Option.map(Arr.head(rows), ({ type }) => type);
+
+    return Option.map(Array.head(rows), ({ type }) => type);
   });
 
   /** What one leaf's chain needs of another's, to refine a node or read it before it was refined. */
@@ -578,7 +579,7 @@ export const make = <S, T extends AnyTables, I>(config: {
       keys: keysOf(levelTables(name).version, ["id", "version"]),
       writableKeys: writableKeysOf(levelTables(name).version, ["id", "version"]),
       stableKeys: writableKeysOf(levelTables(name).stable, ["id", "type"]),
-      facts: R.toEntries(tables.facts[name] ?? {}),
+      facts: Record.toEntries(tables.facts[name] ?? {}),
     }));
     const keyedSpec = Option.getOrUndefined(tree.level(leaf).keyed);
     const keyed = keyedSpec
@@ -599,7 +600,7 @@ export const make = <S, T extends AnyTables, I>(config: {
           };
         })()
       : undefined;
-    const state = R.fromEntries(
+    const state = Record.fromEntries(
       levels.flatMap((level) => [
         ...level.keys.map((key) => [key, columnOf(level.version, key)] as const),
         ...level.facts.map(([key, fact]) => [key, columnOf(fact, key)] as const),
@@ -615,12 +616,14 @@ export const make = <S, T extends AnyTables, I>(config: {
         .where(and(eq(root.id, id), eq(identityType, leaf)))
         .orderBy(newestFirst ? desc(root.version) : asc(root.version))
         .limit(limit);
+
       return rows;
     });
 
     const head = Effect.fn(`${leaf}.head`)(function* (id: string) {
       if (!isNodeId(id)) return Option.none<Entry>();
       const [found] = yield* entries(id, true, 1);
+
       return Option.fromUndefinedOr(found);
     });
 
@@ -630,15 +633,16 @@ export const make = <S, T extends AnyTables, I>(config: {
       const rows: ReadonlyArray<Row & { readonly __key: string }> = yield* db
         .select({
           __key: keyed.key,
-          ...R.fromEntries(keyed.columns.map((key) => [key, columnOf(keyed.table, key)])),
+          ...Record.fromEntries(keyed.columns.map((key) => [key, columnOf(keyed.table, key)])),
         })
         .from(keyed.table)
         .where(
           and(eq(columnOf(keyed.table, "id"), id), eq(columnOf(keyed.table, "version"), version)),
         )
         .orderBy(asc(keyed.key));
+
       // SAFETY: each row is a keyed row of the level, with its key under `__key`.
-      return R.fromEntries(rows.map(({ __key, ...values }) => [__key, values])) as KeyedRows;
+      return Record.fromEntries(rows.map(({ __key, ...values }) => [__key, values])) as KeyedRows;
     });
 
     /**
@@ -663,7 +667,7 @@ export const make = <S, T extends AnyTables, I>(config: {
         })
         .from(rootVersion)
         .innerJoin(identity, eq(identityId, root.id));
-      Arr.forEach(levels, (level) => {
+      Array.forEach(levels, (level) => {
         query = query.innerJoin(
           level.version,
           and(
@@ -671,7 +675,7 @@ export const make = <S, T extends AnyTables, I>(config: {
             eq(columnOf(level.version, "version"), root.version),
           ),
         );
-        Arr.forEach(level.facts, ([, fact]) => {
+        Array.forEach(level.facts, ([, fact]) => {
           query = query.leftJoin(
             fact,
             and(eq(columnOf(fact, "id"), root.id), eq(columnOf(fact, "version"), root.version)),
@@ -692,6 +696,7 @@ export const make = <S, T extends AnyTables, I>(config: {
       const [row] = (yield* query
         .where(and(eq(root.id, id), eq(root.version, at), eq(identityType, type)))
         .limit(1)) as ReadonlyArray<Row>;
+
       if (row === undefined) return Option.none<Snapshot<Row, KeyedRows>>();
       const { __version, __action, __timestamp, ...values } = row;
       // SAFETY: `__version` is the root version's `version` column, a bigint.
@@ -715,6 +720,7 @@ export const make = <S, T extends AnyTables, I>(config: {
       if (Option.isSome(entry)) {
         return yield* Effect.die(new BrokenChain({ type: leaf, id, version: entry.value.version }));
       }
+
       return Option.none<Snapshot<Row, KeyedRows>>();
     });
 
@@ -747,8 +753,8 @@ export const make = <S, T extends AnyTables, I>(config: {
       });
       const writeLevel = Effect.fnUntraced(function* (level: (typeof levels)[number]) {
         yield* db.insert(level.version).values({
-          ...R.fromEntries(
-            R.toEntries(content.state).filter(([key]) => level.writableKeys.includes(key)),
+          ...Record.fromEntries(
+            Record.toEntries(content.state).filter(([key]) => level.writableKeys.includes(key)),
           ),
           id,
           version,
@@ -759,15 +765,15 @@ export const make = <S, T extends AnyTables, I>(config: {
       if (keyed !== undefined) {
         const writeKeyed = Effect.fnUntraced(function* ([key, values]: [string, Row]) {
           yield* db.insert(keyed.table).values({
-            ...R.fromEntries(
-              R.toEntries(values).filter(([column]) => keyed.writableColumns.includes(column)),
+            ...Record.fromEntries(
+              Record.toEntries(values).filter(([column]) => keyed.writableColumns.includes(column)),
             ),
             id,
             version,
             [keyed.name]: key,
           });
         });
-        yield* Effect.forEach(R.toEntries(content.keyed), writeKeyed, {
+        yield* Effect.forEach(Record.toEntries(content.keyed), writeKeyed, {
           concurrency: 1,
           discard: true,
         });
@@ -781,7 +787,9 @@ export const make = <S, T extends AnyTables, I>(config: {
         Effect.fnUntraced(function* (level: (typeof levels)[number]) {
           const db = yield* client;
           yield* db.insert(level.stable).values({
-            ...R.fromEntries(R.toEntries(values).filter(([key]) => level.stableKeys.includes(key))),
+            ...Record.fromEntries(
+              Record.toEntries(values).filter(([key]) => level.stableKeys.includes(key)),
+            ),
             id,
             type: leaf,
           });
@@ -833,7 +841,7 @@ export const make = <S, T extends AnyTables, I>(config: {
             type: leaf,
           })
           .returning({ id: identityId })) as ReadonlyArray<{ readonly id: string }>;
-        const { id } = Arr.getUnsafe(inserted, 0);
+        const { id } = Array.getUnsafe(inserted, 0);
         yield* writeStable(id, levels, present(input.stable ?? {}));
         yield* writeVersion(
           id,
@@ -841,12 +849,13 @@ export const make = <S, T extends AnyTables, I>(config: {
           "create",
           {
             state: present(input.state),
-            keyed: R.fromEntries(
-              R.toEntries(input.keyed ?? {}).map(([key, values]) => [key, present(values)]),
+            keyed: Record.fromEntries(
+              Record.toEntries(input.keyed ?? {}).map(([key, values]) => [key, present(values)]),
             ),
           },
           input,
         );
+
         return { id, version: 0n };
       });
       const id = input.id ?? "";
@@ -858,7 +867,7 @@ export const make = <S, T extends AnyTables, I>(config: {
     });
 
     const merge = (
-      input: UpdateInput<Row, Row, Readonly<Record<string, Option.Option<Row>>>>,
+      input: UpdateInput<Row, Row, Readonly<globalThis.Record<string, Option.Option<Row>>>>,
       allowDeleted: boolean,
     ) =>
       Effect.gen(function* () {
@@ -879,13 +888,13 @@ export const make = <S, T extends AnyTables, I>(config: {
       });
 
     const update = Effect.fn(`${leaf}.update`)(function* (
-      input: UpdateInput<Row, Row, Readonly<Record<string, Option.Option<Row>>>>,
+      input: UpdateInput<Row, Row, Readonly<globalThis.Record<string, Option.Option<Row>>>>,
     ) {
       return yield* merge(input, false);
     });
 
     const restore = Effect.fn(`${leaf}.restore`)(function* (
-      input: UpdateInput<Row, Row, Readonly<Record<string, Option.Option<Row>>>>,
+      input: UpdateInput<Row, Row, Readonly<globalThis.Record<string, Option.Option<Row>>>>,
     ) {
       return yield* merge(input, true);
     });
@@ -904,7 +913,7 @@ export const make = <S, T extends AnyTables, I>(config: {
         .where(and(eq(identityId, id), eq(identityType, from)))
         .returning({ id: identityId });
       // Another writer refined it since the head was read.
-      if (Arr.isReadonlyArrayEmpty(moved)) return yield* new VersionConflict({ id, version });
+      if (Array.isReadonlyArrayEmpty(moved)) return yield* new VersionConflict({ id, version });
       return yield* writeStable(id, levels.slice(path.indexOf(from) + 1), stable);
     });
 
@@ -912,7 +921,7 @@ export const make = <S, T extends AnyTables, I>(config: {
       const { id } = input;
       const from = yield* typeOf(id);
       const source = Option.flatMap(from, (type) =>
-        path.includes(type) ? R.get(chains, type) : Option.none(),
+        path.includes(type) ? Record.get(chains, type) : Option.none(),
       );
       const found = Option.isSome(source)
         ? yield* source.value.load(id)
@@ -928,13 +937,14 @@ export const make = <S, T extends AnyTables, I>(config: {
         keyed:
           input.keyed === undefined
             ? latest.keyed
-            : R.map(input.keyed, (row, key) => ({ ...latest.keyed[key], ...present(row) })),
+            : Record.map(input.keyed, (row, key) => ({ ...latest.keyed[key], ...present(row) })),
       };
       const write = Effect.fnUntraced(function* () {
         if (from.value !== leaf) {
           yield* moveDown(id, from.value, version, present(input.stable ?? {}));
         }
         yield* writeVersion(id, version, input.action ?? "update", content, input);
+
         return { id, version };
       });
       return yield* atomically(id, version, write());
@@ -946,19 +956,20 @@ export const make = <S, T extends AnyTables, I>(config: {
       let query = db
         .select({
           __id: identityId,
-          ...R.fromEntries(
+          ...Record.fromEntries(
             levels.flatMap((level) =>
               keysOf(level.stable, ["id", "type"]).map((key) => [key, columnOf(level.stable, key)]),
             ),
           ),
         })
         .from(identity);
-      Arr.forEach(levels, (level) => {
+      Array.forEach(levels, (level) => {
         query = query.innerJoin(level.stable, eq(columnOf(level.stable, "id"), identityId));
       });
       const [row]: ReadonlyArray<Row> = yield* query
         .where(and(eq(identityId, id), eq(identityType, leaf)))
         .limit(1);
+
       if (row === undefined) return Option.none<Row>();
       const { __id: _, ...values } = row;
       return Option.some<Row>(values);
@@ -980,6 +991,7 @@ export const make = <S, T extends AnyTables, I>(config: {
         )
         .orderBy(desc(root.version))
         .limit(Math.trunc(limit));
+
       return rows;
     });
 
@@ -992,17 +1004,19 @@ export const make = <S, T extends AnyTables, I>(config: {
         .from(own)
         .where(and(eq(columnOf(own, "id"), id), lte(columnOf(own, "version"), version)))
         .limit(1);
-      return Arr.isReadonlyArrayNonEmpty(rows);
+
+      return Array.isReadonlyArrayNonEmpty(rows);
     });
 
     const versionAt = Effect.fn(`${leaf}.versionAt`)(function* (id: string, version: bigint) {
       if (!isNodeId(id)) return Option.none();
       const then = yield* Effect.findFirst(
-        Arr.reverse(path).filter((name) => tree.level(name).isLeaf),
+        Array.reverse(path).filter((name) => tree.level(name).isLeaf),
         (name) => chainOf(name).reachedBy(id, version),
       );
       if (Option.isNone(then)) return Option.none();
       const found = yield* chainOf(then.value).snapshot(id, version, leaf);
+
       return Option.map(found, (at) => ({ ...at, type: then.value }));
     });
 
@@ -1016,12 +1030,14 @@ export const make = <S, T extends AnyTables, I>(config: {
         return { id, version: found.value.version, alreadyDeleted: true };
       }
       const written = yield* append(id, found.value, "delete", found.value, options);
+
       return { ...written, alreadyDeleted: false };
     });
 
     const getVersion = Effect.fn(`${leaf}.getVersion`)(function* (id: string, version: bigint) {
       const found = yield* snapshot(id, version);
       if (Option.isNone(found)) return yield* new VersionNotFound({ type: leaf, id, version });
+
       return found.value;
     });
 
@@ -1048,7 +1064,8 @@ export const make = <S, T extends AnyTables, I>(config: {
       if (!isNodeId(id)) return yield* new NodeNotFound({ type: leaf, id });
       const bounded = Math.max(1, Math.min(Math.trunc(limit), MAX_HISTORY_LIMIT));
       const found = yield* entries(id, false, bounded);
-      if (Arr.isReadonlyArrayEmpty(found)) return yield* new NodeNotFound({ type: leaf, id });
+      if (Array.isReadonlyArrayEmpty(found)) return yield* new NodeNotFound({ type: leaf, id });
+
       return found;
     });
 
@@ -1083,12 +1100,13 @@ export const make = <S, T extends AnyTables, I>(config: {
           ...definedKeys({ at: input.at === undefined ? undefined : input.at }),
         })
         .returning({ seq: columnOf(pointer, "seq") })) as ReadonlyArray<{ readonly seq: bigint }>;
-      return { id, seq: Arr.getUnsafe(rows, 0).seq };
+
+      return { id, seq: Array.getUnsafe(rows, 0).seq };
     });
 
     // SAFETY: the client's builders are erased, so an operation's failures and
     // requirements infer as `unknown`; they are the client's own.
-    return Fn.cast<object, ErasedLeaf>({
+    return cast<object, ErasedLeaf>({
       operations: {
         create,
         update,
@@ -1111,16 +1129,16 @@ export const make = <S, T extends AnyTables, I>(config: {
     });
   };
 
-  const chains: Readonly<Record<string, ErasedLeaf>> = R.fromEntries(
+  const chains: Readonly<globalThis.Record<string, ErasedLeaf>> = Record.fromEntries(
     tree.leaves.map((leaf) => [leaf, leafChain(leaf)]),
   );
   const chainOf = (leaf: string): ErasedLeaf =>
-    Option.getOrElse(R.get(chains, leaf), () => {
+    Option.getOrElse(Record.get(chains, leaf), () => {
       throw new VersionTreeError({ message: `VersionChain: no leaf "${leaf}"` });
     });
 
   // SAFETY: one chain per leaf of `tree`, keyed by the leaf, which is the shape `VersionChain` maps.
-  return Fn.cast<object, VersionChain<S, T, I>>(R.map(chains, (chain) => chain.operations));
+  return cast<object, VersionChain<S, T, I>>(Record.map(chains, (chain) => chain.operations));
 };
 
 export type { VersionAction };

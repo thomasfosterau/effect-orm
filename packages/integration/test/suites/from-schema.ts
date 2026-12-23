@@ -21,7 +21,7 @@ import {
   rawQuery,
   test as registerTest,
 } from "../harness.ts";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 
 class Member extends Schema.Class<Member>("Member")({
   id: Schema.Int,
@@ -92,8 +92,8 @@ export const fromSchema = (h: Harness) => {
   describe("tables from schemas", () => {
     test("infers SQL types from the schema", () =>
       Effect.sync(() => {
-        const types = R.fromEntries(
-          R.toEntries(Table.getColumns(members)).map(([k, c]) => [k, c.config.sqlType]),
+        const types = Record.fromEntries(
+          Record.toEntries(Table.getColumns(members)).map(([k, c]) => [k, c.config.sqlType]),
         );
         expect(types).toEqual({
           id: "integer",
@@ -260,7 +260,10 @@ export const fromSchema = (h: Harness) => {
 
     registerTest(h, "names and types columns from annotations", () =>
       Effect.gen(function* () {
-        const columns = R.values(Table.getColumns(profiles)).map((c) => [c.name, c.config.sqlType]);
+        const columns = Record.values(Table.getColumns(profiles)).map((c) => [
+          c.name,
+          c.config.sqlType,
+        ]);
         expect(columns).toEqual([
           ["profile_id", "integer"],
           ["shown_as", "text"],
@@ -315,7 +318,7 @@ export const fromSchema = (h: Harness) => {
 
     registerTest(h, "stores UUIDs, Dates and bytes", () =>
       Effect.gen(function* () {
-        expect(R.values(Table.getColumns(uploads)).map((c) => c.config.sqlType)).toEqual([
+        expect(Record.values(Table.getColumns(uploads)).map((c) => c.config.sqlType)).toEqual([
           "uuid",
           "timestamptz",
           "bytea",

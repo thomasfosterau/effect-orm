@@ -3,7 +3,7 @@
  * of Postgres: their queries accept Postgres's own syntax (see `Dialect`), whatever
  * their column types. Everything else is re-exported as it is.
  */
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import * as Option from "effect/Option";
 import type { AnyColumnBuilder } from "@thomasfosterau/effect-orm/Column";
@@ -11,8 +11,8 @@ import { Compiler, postgres } from "@thomasfosterau/effect-orm/Dialect";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
 import * as Table from "@thomasfosterau/effect-orm/Table";
 import { schemaRule } from "./Column.ts";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 import { definedEntries } from "@thomasfosterau/effect-orm/internal/defined";
 import * as Order from "effect/Order";
 
@@ -22,7 +22,10 @@ export * from "@thomasfosterau/effect-orm/Table";
 export type Of<T> = Table.OfDialect<T, "postgres">;
 
 /** `Table.make`, for a table of Postgres. */
-export const make = <const TName extends string, const B extends Record<string, AnyColumnBuilder>>(
+export const make = <
+  const TName extends string,
+  const B extends globalThis.Record<string, AnyColumnBuilder>,
+>(
   name: TName,
   columns: B,
   constraints?: Parameters<typeof Table.make<TName, B>>[2],
@@ -33,7 +36,7 @@ export const make = <const TName extends string, const B extends Record<string, 
 /** `Table.makeIn`, for a table of Postgres in a namespace. */
 export const makeIn =
   (namespace: string) =>
-  <const TName extends string, const B extends Record<string, AnyColumnBuilder>>(
+  <const TName extends string, const B extends globalThis.Record<string, AnyColumnBuilder>>(
     name: TName,
     columns: B,
     constraints?: Parameters<typeof Table.make<TName, B>>[2],
@@ -94,7 +97,7 @@ export const partitionBy = <T extends Table.AnyTable>(
     Expr<unknown, Table.Scope<T>> | ((table: T) => Expr<unknown, Table.Scope<T>>)
   >,
 ): T => {
-  if (Arr.isReadonlyArrayEmpty(keys))
+  if (Array.isReadonlyArrayEmpty(keys))
     throw new DeclarationError({
       message: `Table ${Table.meta(table).sqlName}: no partition keys`,
     });
@@ -104,7 +107,7 @@ export const partitionBy = <T extends Table.AnyTable>(
     // `PartitionBy["method"]` lists.
     method: method.toUpperCase() as PartitionBy["method"],
     keys: keys.map((k) => {
-      const e = P.isFunction(k) ? k(table) : k;
+      const e = Predicate.isFunction(k) ? k(table) : k;
       const sql = c.node(e.node, false);
       return e.node._tag === "Column" ? sql : `(${sql})`;
     }),
@@ -236,18 +239,22 @@ export const storage = <T extends Table.AnyTable>(
   table: T & Postgresable<T>,
   parameters: StorageParameters,
 ): Of<T> => {
-  const set = R.fromEntries(
-    Arr.sort(
+  const set = Record.fromEntries(
+    Array.sort(
       definedEntries(parameters),
       Order.mapInput(Order.String, ([k]: readonly [string, unknown]) => k),
     ).map(([k, v]) => [k, String(v)]),
   );
-  return withOption(table, "storage", Arr.isReadonlyArrayNonEmpty(R.keys(set)) ? set : undefined);
+  return withOption(
+    table,
+    "storage",
+    Array.isReadonlyArrayNonEmpty(Record.keys(set)) ? set : undefined,
+  );
 };
 
 /** A table's storage parameters as SQL values, by name (see `storage`). */
-export const storageOf = (table: Table.AnyTable): Readonly<Record<string, string>> =>
-  Option.getOrElse(option<Record<string, string>>(table, "storage"), () => ({}));
+export const storageOf = (table: Table.AnyTable): Readonly<globalThis.Record<string, string>> =>
+  Option.getOrElse(option<globalThis.Record<string, string>>(table, "storage"), () => ({}));
 
 /**
  * Put a table in a tablespace (`CREATE TABLE ... TABLESPACE name`). The
@@ -284,7 +291,7 @@ export const inherits = <T extends Table.AnyTable, const P extends ReadonlyArray
     const m = Table.meta(p);
     return m.namespace === undefined ? [m.sqlName] : [m.namespace, m.sqlName];
   });
-  const t = withOption(table, "inherits", Arr.isReadonlyArrayNonEmpty(names) ? names : undefined);
+  const t = withOption(table, "inherits", Array.isReadonlyArrayNonEmpty(names) ? names : undefined);
   return Table.requires(t, ...parents);
 };
 

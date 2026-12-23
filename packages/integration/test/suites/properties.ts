@@ -5,10 +5,10 @@
  */
 import * as Match from "effect/Match";
 import type { UnknownFields } from "@thomasfosterau/effect-orm/internal/row";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
-import * as P from "effect/Predicate";
-import * as Arr from "effect/Array";
+import * as Predicate from "effect/Predicate";
+import * as Array from "effect/Array";
 import * as Arbitrary from "effect/Arbitrary";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -37,7 +37,7 @@ const check = <A, E, R>(
 const pick = <A>(values: ReadonlyArray<A>): Arbitrary.Arbitrary<A> =>
   Arbitrary.schema(
     Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: values.length - 1 })),
-  ).pipe(Arbitrary.map((i) => Arr.getUnsafe(values, i)));
+  ).pipe(Arbitrary.map((i) => Array.getUnsafe(values, i)));
 
 /** Characters that quoting, escaping and the drivers' encoders treat specially. */
 const tricky = [
@@ -101,14 +101,14 @@ const bytes = Arbitrary.array(
 const distinct = (v: unknown): unknown =>
   Match.value(v).pipe(
     Match.when(Match.bigint, (n) => `${n}n`),
-    Match.when(Match.instanceOf(Uint8Array), (raw) => Array.from(raw)),
+    Match.when(Match.instanceOf(Uint8Array), (raw) => globalThis.Array.from(raw)),
     Match.when(
-      (n: unknown) => P.isNumber(n) && (!Number.isFinite(n) || Object.is(n, -0)),
+      (n: unknown) => Predicate.isNumber(n) && (!Number.isFinite(n) || Object.is(n, -0)),
       (n) => (Object.is(n, -0) ? "-0" : String(n)),
     ),
     Match.when(Match.instanceOf(Date), (d) => d.toISOString()),
-    Match.when(Arr.isArray, (xs: ReadonlyArray<unknown>) => xs.map(distinct)),
-    Match.when(P.isReadonlyObject, (o: UnknownFields) => R.map(o, distinct)),
+    Match.when(Array.isArray, (xs: ReadonlyArray<unknown>) => xs.map(distinct)),
+    Match.when(Predicate.isReadonlyObject, (o: UnknownFields) => Record.map(o, distinct)),
     Match.orElse((x) => x),
   );
 const canonical = (value: unknown): string => jsonText(distinct(value));
@@ -133,11 +133,12 @@ export const properties = (h: Harness) => {
               : `SELECT CAST(${expr} AS ${sqliteCast}) AS v`,
           params,
         );
-      const lit = Arr.getUnsafe(yield* read(d.literal(value), []), 0);
-      const bound = Arr.getUnsafe(
+      const lit = Array.getUnsafe(yield* read(d.literal(value), []), 0);
+      const bound = Array.getUnsafe(
         yield* read(isPostgres ? "$1" : "?", [d.bind ? d.bind(value) : value]),
         0,
       );
+
       return canonical(lit.v) === canonical(bound.v);
     });
 
@@ -205,11 +206,12 @@ export const properties = (h: Harness) => {
         yield* check(Arbitrary.all([key, key, Arbitrary.schema(Schema.Int)]), ([outer, inner, n]) =>
           Effect.gen(function* () {
             const doc = { [outer]: { [inner]: n, [`${inner}x`]: n + 1 }, [`${outer}x`]: {} };
-            const row = Arr.getUnsafe(
+            const row = Array.getUnsafe(
               yield* db.insert(docs).values({ doc }).returning({ id: docs.id }),
               0,
             );
             const exit = yield* readPath(db, row.id, outer, inner);
+
             if (Exit.isSuccess(exit)) return Option.contains(exit.value.v, n);
             // SQLite's path syntax has no escape for a double quote.
             return !isPostgres && (outer.includes('"') || inner.includes('"'));
@@ -238,8 +240,9 @@ export const properties = (h: Harness) => {
                 Effect.suspend(() => db.insert(docs).values({ doc }).returning({ id: docs.id })),
               );
               if (Exit.isFailure(insertExit)) return true;
-              const row = Arr.getUnsafe(insertExit.value, 0);
+              const row = Array.getUnsafe(insertExit.value, 0);
               const exit = yield* readPath(db, row.id, outer, inner);
+
               if (Exit.isSuccess(exit)) return Option.contains(exit.value.v, n);
               // NUL in the key means the SQL text refuses it at compile time.
               return outer.includes("\u0000") || inner.includes("\u0000");
@@ -275,6 +278,7 @@ export const properties = (h: Harness) => {
           yield* Effect.ignore(
             Effect.flatMap(SqlClient.SqlClient, (sql) => sql.unsafe(`DROP TABLE ${quoted}`)),
           );
+
           return tables.length === 1 && tables[0]?.name === name;
         }),
       ),
@@ -311,6 +315,7 @@ export const properties = (h: Harness) => {
               d.literal(d.bind ? d.bind(preview.params[i++]) : preview.params[i++]),
             );
             const inlineRows = yield* rawQuery(inlined, []);
+
             return canonical(paramRows) === canonical(inlineRows);
           }),
         );
@@ -324,6 +329,7 @@ export const properties = (h: Harness) => {
         const snap = Snapshot.fromDatabase(app, d);
         const encoded = yield* Schema.encodeEffect(Snapshot.SnapshotFromJson)(snap);
         const decoded = yield* Schema.decodeEffect(Snapshot.SnapshotFromJson)(encoded);
+
         return canonical(decoded) === canonical(snap);
       }),
     );
@@ -331,7 +337,7 @@ export const properties = (h: Harness) => {
     test(h, "diff(s, s) is empty", () =>
       Effect.sync(() => {
         const snap = Snapshot.fromDatabase(app, d);
-        return Arr.isReadonlyArrayEmpty(Snapshot.diff(snap, snap));
+        return Array.isReadonlyArrayEmpty(Snapshot.diff(snap, snap));
       }),
     );
   });

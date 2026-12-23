@@ -32,8 +32,8 @@ import { columnDefinition, createTable, isStrict, quote } from "./Ddl.ts";
 import * as Extension from "./Extension.ts";
 import type { TriggerDefinition } from "./Trigger.ts";
 import type { VirtualTableDefinition } from "./VirtualTable.ts";
-import * as Arr from "effect/Array";
-import * as P from "effect/Predicate";
+import * as Array from "effect/Array";
+import * as Predicate from "effect/Predicate";
 
 /**
  * `SqliteClient` of `@effect/sql-sqlite-node`, found by its key rather than
@@ -61,17 +61,18 @@ const alterTable = (
 ) => {
   const changes = columnChanges.filter(
     (c) =>
-      !P.isTagged(c, "AlterColumn") || !Equal.equals(uncommented(c.before), uncommented(c.after)),
+      !Predicate.isTagged(c, "AlterColumn") ||
+      !Equal.equals(uncommented(c.before), uncommented(c.after)),
   );
   // SQLite cannot add or drop a constraint in place.
   const rebuild =
-    Arr.isReadonlyArrayNonEmpty(constraints) ||
+    Array.isReadonlyArrayNonEmpty(constraints) ||
     jsonText(before.definition.options ?? {}) !== jsonText(table.definition.options ?? {}) ||
-    changes.some((c) => !P.isTagged(c, "AddColumn") || !canAddInPlace(c.column));
+    changes.some((c) => !Predicate.isTagged(c, "AddColumn") || !canAddInPlace(c.column));
   if (!rebuild) {
     return {
       statements: changes.map((c) =>
-        P.isTagged(c, "AddColumn")
+        Predicate.isTagged(c, "AddColumn")
           ? `ALTER TABLE ${quote(table.name)} ADD COLUMN ${columnDefinition(c.column, isStrict(table))}`
           : "",
       ),
@@ -80,7 +81,9 @@ const alterTable = (
   }
   const skip = HashSet.fromIterable(
     changes.flatMap((c) =>
-      P.isTagged(c, "AddColumn") || P.isTagged(c, "DropColumn") ? [c.column.name] : [],
+      Predicate.isTagged(c, "AddColumn") || Predicate.isTagged(c, "DropColumn")
+        ? [c.column.name]
+        : [],
     ),
   );
   // Columns on both sides are copied; added columns take their default, and
@@ -91,7 +94,7 @@ const alterTable = (
   return {
     statements: [
       createTable(table, temp),
-      ...(Arr.isReadonlyArrayNonEmpty(copied)
+      ...(Array.isReadonlyArrayNonEmpty(copied)
         ? [`INSERT INTO ${quote(temp)} (${cols}) SELECT ${cols} FROM ${quote(table.name)}`]
         : []),
       `DROP TABLE ${quote(table.name)}`,
@@ -115,7 +118,7 @@ const trigger = Migration.kind<TriggerDefinition>({
 // Extensions are loaded per connection, not created: nothing to render.
 const extension: Migration.KindRenderer = { create: () => [], drop: () => [] };
 
-const createVirtual = (o: Snapshot.ObjectSnapshot): Array<string> => {
+const createVirtual = (o: Snapshot.ObjectSnapshot): globalThis.Array<string> => {
   // SAFETY: a virtual table's definition is a `VirtualTableDefinition`.
   const d = o.definition as VirtualTableDefinition;
   return [
@@ -124,7 +127,7 @@ const createVirtual = (o: Snapshot.ObjectSnapshot): Array<string> => {
   ];
 };
 
-const dropVirtual = (o: Snapshot.ObjectSnapshot): Array<string> => [
+const dropVirtual = (o: Snapshot.ObjectSnapshot): globalThis.Array<string> => [
   // SAFETY: a virtual table's definition is a `VirtualTableDefinition`.
   ...(o.definition as VirtualTableDefinition).drop,
   `DROP TABLE IF EXISTS ${quote(o.name)}`,
@@ -192,7 +195,7 @@ const migrator = Migration.make({
   check: (sql, database) =>
     Effect.gen(function* () {
       const violations = yield* sql.unsafe("PRAGMA foreign_key_check").withoutTransform;
-      if (Arr.isReadonlyArrayNonEmpty(violations)) {
+      if (Array.isReadonlyArrayNonEmpty(violations)) {
         return yield* new Migration.ForeignKeyError({ database, violations });
       }
     }),

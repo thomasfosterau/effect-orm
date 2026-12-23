@@ -45,10 +45,10 @@ import {
 import { integer } from "./Column.ts";
 import * as Extension from "./Extension.ts";
 import * as VirtualTable from "./VirtualTable.ts";
-import * as P from "effect/Predicate";
-import * as Arr from "effect/Array";
-import * as Str from "effect/String";
-import * as R from "effect/Record";
+import { isNumber } from "effect/Predicate";
+import * as Array from "effect/Array";
+import * as String from "effect/String";
+import * as Record from "effect/Record";
 
 const quote = Dialect.sqlite.quote;
 const literal = (s: string) => `'${s.replaceAll("'", "''")}'`;
@@ -106,7 +106,10 @@ const columnName = (e: AnyExpr): string => {
   return e.node.name;
 };
 
-type TableFn = <const Name extends string, const B extends Record<string, AnyColumnBuilder>>(
+type TableFn = <
+  const Name extends string,
+  const B extends globalThis.Record<string, AnyColumnBuilder>,
+>(
   name: Name,
   columns: B,
   options?: TableOptions<Extract<keyof B, string>>,
@@ -116,7 +119,7 @@ const tableOf =
   (extension: Extension.AnyExtension): TableFn =>
   (name, columns, options = {}) => {
     const nameOf = VirtualTable.columnNameOf(columns);
-    const own = R.keys(columns).filter((k) => k !== "rowid");
+    const own = Record.keys(columns).filter((k) => k !== "rowid");
     const ftsColumns = own.map((k) => quote(nameOf(k)));
     const unindexed = HashSet.fromIterable<string>(options.unindexed ?? []);
     const content = options.content;
@@ -125,9 +128,9 @@ const tableOf =
     const rowid = external ? columnName(options.contentRowid ?? contentKey(content)) : undefined;
     if (external) {
       const available = HashSet.fromIterable(
-        R.values(Table.getColumns(content)).map((c) => c.name),
+        Record.values(Table.getColumns(content)).map((c) => c.name),
       );
-      Arr.forEach(own, (k) => {
+      Array.forEach(own, (k) => {
         if (!HashSet.has(available, nameOf(k))) {
           throw new DeclarationError({
             message: `FTS5 table ${name}: content table ${contentTable} has no column ${nameOf(k)}`,
@@ -138,7 +141,7 @@ const tableOf =
     const prefix =
       options.prefix === undefined
         ? undefined
-        : P.isNumber(options.prefix)
+        : isNumber(options.prefix)
           ? [options.prefix]
           : options.prefix;
     const args = [
@@ -243,14 +246,14 @@ export const bm25 = <T extends Table.AnyTable>(
 /** A column's position among the table's FTS5 columns, as `highlight` and `snippet` take it. */
 const columnIndex = (table: Table.AnyTable, column?: AnyExpr): Node => {
   if (column === undefined) return raw("-1");
-  const own = R.values(Table.getColumns(table)).filter((c) => c.key !== "rowid");
+  const own = Record.values(Table.getColumns(table)).filter((c) => c.key !== "rowid");
   const i = own.findIndex(
     // SAFETY: a column's node names it; reading an absent `name` is `undefined`.
     (c) => c.node === column.node || c.name === (column.node as { name?: string }).name,
   );
   if (i < 0)
     throw new DeclarationError({ message: `FTS5: not a column of ${Table.getName(table)}` });
-  return raw(String(i));
+  return raw(globalThis.String(i));
 };
 
 /** `highlight(table, column, open, close)`: the column's text with every match wrapped. */
@@ -319,8 +322,8 @@ export const phrase = (text: string): string => `"${text.replaceAll('"', '""')}"
  * `prefix` is set, for search as you type. An empty input matches nothing.
  */
 export const terms = (text: string, options?: { readonly prefix?: boolean }): string => {
-  const words = text.split(/\s+/).filter((w) => Str.isNonEmpty(w));
-  if (Arr.isReadonlyArrayEmpty(words)) return '""';
+  const words = text.split(/\s+/).filter((w) => String.isNonEmpty(w));
+  if (Array.isReadonlyArrayEmpty(words)) return '""';
   return words
     .map((w, i) => `${phrase(w)}${options?.prefix && i === words.length - 1 ? " *" : ""}`)
     .join(" ");

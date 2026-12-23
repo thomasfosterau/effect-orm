@@ -18,8 +18,8 @@ import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
 import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import * as Option from "effect/Option";
 import * as HashSet from "effect/HashSet";
-import * as P from "effect/Predicate";
-import * as Arr from "effect/Array";
+import * as Predicate from "effect/Predicate";
+import * as Array from "effect/Array";
 
 export const TypeId: unique symbol = Symbol.for("effect-orm-pg/Tinql");
 
@@ -35,7 +35,7 @@ export type Input = Query | string;
 
 const make = (text: string): Query => ({ [TypeId]: TypeId, text });
 
-export const isQuery = <A>(u: A): u is A & Query => P.isObjectOrArray(u) && TypeId in u;
+export const isQuery = <A>(u: A): u is A & Query => Predicate.isObjectOrArray(u) && TypeId in u;
 
 /** TINQL's keywords, which a term must quote to mean the word. */
 const keywords = HashSet.fromIterable([
@@ -84,7 +84,7 @@ export const term = (word: string): Query => {
 
 const of = (input: Input): Query => (isQuery(input) ? input : term(input));
 
-const operands = (inputs: ReadonlyArray<Input>): Array<string> =>
+const operands = (inputs: ReadonlyArray<Input>): globalThis.Array<string> =>
   inputs
     .map(of)
     .filter((q) => q.text !== "")
@@ -108,10 +108,10 @@ export const phrase = (
   words: string | ReadonlyArray<string | Option.Option<string> | ReadonlyArray<string>>,
   options?: { readonly slop?: number },
 ): Query => {
-  const parts = (P.isString(words) ? words.trim().split(/\s+/) : words).map((w) =>
+  const parts = (Predicate.isString(words) ? words.trim().split(/\s+/) : words).map((w) =>
     Option.isOption(w)
       ? Option.match(w, { onNone: () => "_", onSome: phraseWord })
-      : P.isString(w)
+      : Predicate.isString(w)
         ? phraseWord(w)
         : `[${w.map(phraseWord).join(" ")}]`,
   );
@@ -176,10 +176,10 @@ export const boost = (query: Input, factor: number): Query =>
 
 const join = (op: string, inputs: ReadonlyArray<Input>): Query => {
   const parts = operands(inputs);
-  return Arr.isReadonlyArrayEmpty(parts)
+  return Array.isReadonlyArrayEmpty(parts)
     ? make("")
     : parts.length === 1
-      ? make(Arr.getUnsafe(parts, 0))
+      ? make(Array.getUnsafe(parts, 0))
       : make(`(${parts.join(` ${op} `)})`);
 };
 
@@ -188,7 +188,7 @@ export const and = (...queries: ReadonlyArray<Input | Not>): Query => {
   const positive = queries.filter((q): q is Input => !isNot(q));
   const negative = queries.filter(isNot);
   const base = join("AND", positive).text;
-  if (Arr.isReadonlyArrayEmpty(negative)) return make(base);
+  if (Array.isReadonlyArrayEmpty(negative)) return make(base);
   if (base === "")
     throw new DeclarationError({ message: "TINQL: NOT needs something to exclude from" });
   return make(`(${base}${negative.map((n) => ` AND NOT ${of(n.query).text}`).join("")})`);
@@ -205,7 +205,7 @@ export interface Not {
   readonly query: Input;
 }
 
-const isNot = (u: unknown): u is Not => P.isObjectOrArray(u) && NotTypeId in u;
+const isNot = (u: unknown): u is Not => Predicate.isObjectOrArray(u) && NotTypeId in u;
 
 /** Exclude documents matching `query`, inside `and(...)`: `and("apple", not("peel"))`. */
 export const not = (query: Input): Not => ({ [NotTypeId]: NotTypeId, query });
@@ -224,7 +224,7 @@ export const atLeast = (
   ...queries: ReadonlyArray<Input>
 ): Query =>
   make(
-    `AT LEAST ${P.isNumber(count) ? int(count) : `${num(count.percent, 0, 100)}%`} OF [${operands(queries).join(" ")}]`,
+    `AT LEAST ${Predicate.isNumber(count) ? int(count) : `${num(count.percent, 0, 100)}%`} OF [${operands(queries).join(" ")}]`,
   );
 
 /** Every word of free text (typically a search box), as terms: `allWords("fuji apple")` is `fuji AND apple`. */

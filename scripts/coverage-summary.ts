@@ -4,11 +4,11 @@
  *
  *     node scripts/coverage-summary.ts >> "$GITHUB_STEP_SUMMARY"
  */
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import type { UnknownFields } from "../packages/core/src/internal/row.ts";
 import { readFileSync } from "node:fs";
 import { relative } from "node:path";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Order from "effect/Order";
 
 interface Metric {
@@ -18,9 +18,9 @@ interface Metric {
 type Metrics = Record<"lines" | "statements" | "functions" | "branches", Metric>;
 
 const keys = ["lines", "statements", "functions", "branches"] as const;
-const isRecord = (u: unknown): u is UnknownFields => P.isObjectOrArray(u);
+const isRecord = (u: unknown): u is UnknownFields => Predicate.isObjectOrArray(u);
 const isMetric = (u: unknown): u is Metric =>
-  isRecord(u) && P.isNumber(u.total) && P.isNumber(u.covered);
+  isRecord(u) && Predicate.isNumber(u.total) && Predicate.isNumber(u.covered);
 const isMetrics = (u: unknown): u is Metrics => isRecord(u) && keys.every((k) => isMetric(u[k]));
 
 const parsed: unknown = JSON.parse(readFileSync("coverage/coverage-summary.json", "utf8"));
@@ -61,7 +61,7 @@ console.log(
     "",
     "| Package | Lines | Statements | Functions | Branches |",
     "| --- | --: | --: | --: | --: |",
-    ...Arr.sort(
+    ...Array.sort(
       packages.entries(),
       Order.mapInput(Order.String, ([name]: readonly [string, unknown]) => name),
     ).map(([name, metrics]) => row(name, metrics)),

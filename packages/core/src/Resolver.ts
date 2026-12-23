@@ -23,7 +23,7 @@
  * Make a resolver once (e.g. when you build a service) and share it: each
  * resolver batches only its own lookups.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import type { MutableRow } from "./internal/row.ts";
 import { DeclarationError } from "./DeclarationError.ts";
 import * as Cause from "effect/Cause";
@@ -103,7 +103,7 @@ export interface Grouped<K, A> {
   readonly execute: (key: K) => Effect.Effect<ReadonlyArray<A>, QueryError>;
   /** The underlying `SqlResolver`. It fails with `NoSuchElementError` for a key with no rows. */
   readonly resolver: RequestResolver.RequestResolver<
-    SqlResolver.SqlRequest<K, Arr.NonEmptyArray<A>, QueryError | Cause.NoSuchElementError, never>
+    SqlResolver.SqlRequest<K, Array.NonEmptyArray<A>, QueryError | Cause.NoSuchElementError, never>
   >;
 }
 
@@ -188,7 +188,7 @@ const selectWhereIn = (
           where(predicate).asEffect() as Effect.Effect<ReadonlyArray<MutableRow>, QueryError>,
         { concurrency: 1 },
       ),
-      Arr.flatten,
+      Array.flatten,
     );
 };
 

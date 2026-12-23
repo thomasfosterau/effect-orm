@@ -1,4 +1,4 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as TestPglite from "./pglite.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -106,7 +106,7 @@ describe("Postgres materialized views", () => {
         const app = Database.make("app", { tagged, taggedById, docs });
         const plan = yield* Migrator.apply(app);
         expect(
-          plan.statements.map((s) => Arr.getUnsafe(s.split(" AS "), 0).split(" (")[0]),
+          plan.statements.map((s) => Array.getUnsafe(s.split(" AS "), 0).split(" (")[0]),
         ).toEqual([
           `CREATE TABLE "docs"`,
           `CREATE MATERIALIZED VIEW "tagged_docs"`,
@@ -163,7 +163,7 @@ describe("Postgres materialized views", () => {
           Database.make("app", { sales: sales2, totals: totals2, totalsById: totals2ById }),
         );
         expect(
-          plan.statements.map((s) => Arr.getUnsafe(s.split(" AS "), 0).split(" (")[0]),
+          plan.statements.map((s) => Array.getUnsafe(s.split(" AS "), 0).split(" (")[0]),
         ).toEqual([
           `DROP INDEX IF EXISTS "sales_totals_idx"`,
           `DROP MATERIALIZED VIEW IF EXISTS "sales_totals"`,

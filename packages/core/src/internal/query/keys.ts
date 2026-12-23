@@ -1,8 +1,8 @@
 /**
  * Reactivity keys: what invalidates a source, and what a write invalidates.
  */
-import * as Arr from "effect/Array";
-import * as P from "effect/Predicate";
+import * as Array from "effect/Array";
+import * as Predicate from "effect/Predicate";
 import * as Option from "effect/Option";
 import type { Keys } from "../../Connection.ts";
 import type { Node } from "../../Expr.ts";
@@ -26,13 +26,13 @@ export const pinnedIds = (
   pk: Table.AnyColumn,
   node: Node,
 ): Option.Option<ReadonlyArray<unknown>> => {
-  if (!P.isTagged(node, "Raw")) return Option.none();
+  if (!Predicate.isTagged(node, "Raw")) return Option.none();
   const parts = node.parts;
   const isPk = (p?: string | Node) =>
-    P.isTagged(p, "Column") && p.table === pk.table && p.name === pk.name;
+    Predicate.isTagged(p, "Column") && p.table === pk.table && p.name === pk.name;
   if (parts.length === 3 && isPk(parts[0]) && parts[1] === " = ") {
     const v = parts[2];
-    return P.isTagged(v, "Param") ? Option.some([v.value]) : Option.none();
+    return Predicate.isTagged(v, "Param") ? Option.some([v.value]) : Option.none();
   }
   if (isPk(parts[0]) && parts[1] === " IN (" && parts[parts.length - 1] === ")") {
     // `v0, ", ", v1, ...` between the parentheses.
@@ -41,7 +41,7 @@ export const pinnedIds = (
     return Option.all(
       list
         .filter((_, i) => i % 2 === 0)
-        .map((v) => (P.isTagged(v, "Param") ? Option.some(v.value) : Option.none())),
+        .map((v) => (Predicate.isTagged(v, "Param") ? Option.some(v.value) : Option.none())),
     );
   }
   // `and(...)` renders as "(", p1, " AND ", p2, ..., ")".
@@ -49,8 +49,8 @@ export const pinnedIds = (
     // The first term that pins the ids; none once a term is not a predicate.
     const terms = parts.slice(1, -1).filter((_, i) => i % 2 === 0);
     return Option.flatten(
-      Arr.findFirst(terms, (p) => {
-        if (P.isString(p)) return Option.some(Option.none());
+      Array.findFirst(terms, (p) => {
+        if (Predicate.isString(p)) return Option.some(Option.none());
         const ids = pinnedIds(pk, p);
         return Option.isSome(ids) ? Option.some(ids) : Option.none();
       }),

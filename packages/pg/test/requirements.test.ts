@@ -8,8 +8,8 @@ import { it } from "@effect/vitest";
 import { describe, expect, expectTypeOf } from "vite-plus/test";
 import { Client, Database, Index, Table } from "@thomasfosterau/effect-orm";
 import { Column, Extensions, Migrator, Pgvector, Postgis } from "../src/index.ts";
-import * as R from "effect/Record";
-import * as Arr from "effect/Array";
+import * as Record from "effect/Record";
+import * as Array from "effect/Array";
 import * as Order from "effect/Order";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
@@ -155,8 +155,8 @@ describe("variadic Database.make and groups", () => {
     expectTypeOf<NonNullable<(typeof app.tables)["notes"]>>().toEqualTypeOf<
       typeof notes | typeof places
     >();
-    expect(Arr.sort(R.keys(app.tables), Order.String)).toEqual(["notes", "places"]);
-    expect(Arr.sort(R.keys(app.objects), Order.String)).toEqual([
+    expect(Array.sort(Record.keys(app.tables), Order.String)).toEqual(["notes", "places"]);
+    expect(Array.sort(Record.keys(app.objects), Order.String)).toEqual([
       "extension:citext",
       "extension:pg_trgm",
       "extension:postgis",

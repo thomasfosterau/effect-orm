@@ -4,7 +4,7 @@
 import type { Connection, Keys } from "../../Connection.ts";
 import * as Option from "effect/Option";
 import type { MutableRow } from "../row.ts";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import type { Compiler } from "../../Dialect.ts";
 import type { Node } from "../../Expr.ts";
 import * as Table from "../../Table.ts";
@@ -27,13 +27,13 @@ export interface MutationState {
 
 export const mutationKeys = (s: MutationState): Keys => {
   const ids = Option.flatMap(Table.primaryKey(s.table), (pk) =>
-    Arr.findFirst(s.where, (node) => pinnedIds(pk, node)),
+    Array.findFirst(s.where, (node) => pinnedIds(pk, node)),
   );
   return writeKeys(s.table, ids);
 };
 
 export const mutationSources = (s: MutationState) =>
-  Arr.dedupe([
+  Array.dedupe([
     ...writeSources(s.table, [...s.where, ...valueNodes(s.set)]),
     ...(s.from ?? []).map(Table.qualifiedName),
   ]);

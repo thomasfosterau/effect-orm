@@ -26,12 +26,12 @@ import * as Column from "@thomasfosterau/effect-orm-pg/Column";
 import type { PgSchema } from "@thomasfosterau/effect-orm-pg/PgSchema";
 import type * as Table from "@thomasfosterau/effect-orm/Table";
 import type { View } from "@thomasfosterau/effect-orm/View";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
-import * as Fn from "effect/Function";
+import { cast } from "effect/Function";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import {
   CARRIED_FIELD,
@@ -57,13 +57,15 @@ export interface Rooted<Members extends Type.Any = Type.Any> {
 /** What `make` takes beyond the aggregate. */
 export interface Options {
   /** Columns that replace the inferred ones, by type then field. */
-  readonly columns?: Readonly<Record<string, Readonly<Record<string, AnyColumnBuilder>>>>;
+  readonly columns?: Readonly<
+    globalThis.Record<string, Readonly<globalThis.Record<string, AnyColumnBuilder>>>
+  >;
   /**
    * The supertype a type's level sits under, by type, for a type with several
    * in the aggregate; its first when absent. An instance is refined only down
    * its own path, so choose the supertype instances are refined from.
    */
-  readonly parents?: Readonly<Record<string, string>>;
+  readonly parents?: Readonly<globalThis.Record<string, string>>;
   /** `VersionTree.tables`' configuration: names, extra columns and constraints, `levels` by type. */
   readonly tables?: {
     readonly schema?: PgSchema;
@@ -75,19 +77,19 @@ export interface Options {
       string,
       AnyColumnBuilder
     >;
-    readonly levels?: Readonly<Record<string, VersionTree.LevelHooks>>;
+    readonly levels?: Readonly<globalThis.Record<string, VersionTree.LevelHooks>>;
   };
 }
 
 /** A derived tree's declaration: level names are run-time values. */
-export type OntologySpec = Readonly<Record<string, VersionTree.LevelSpec>>;
+export type OntologySpec = Readonly<globalThis.Record<string, VersionTree.LevelSpec>>;
 
 /** A tree and the tables derived from it. */
 export interface Derived<Members extends Type.Any = Type.Any> {
   readonly tree: VersionTree.Tree<OntologySpec>;
   readonly tables: VersionTree.AnyTables;
   /** Each type's leaf, by the type's name. */
-  readonly leaves: Readonly<Record<string, string>>;
+  readonly leaves: Readonly<globalThis.Record<string, string>>;
   /** The types the tree was derived from. */
   readonly members: ReadonlyArray<Members>;
 }
@@ -107,15 +109,15 @@ const probe = DateTime.makeUnsafe(0);
 /** The column of a field's present values: its key's optionality is the caller's. */
 const present = (field: Schema.Constraint): AnyColumnBuilder => {
   // `optionalKey` keeps the schema it wraps.
-  const schema = P.hasProperty(field, "schema") && isOptional(field) ? field.schema : field;
+  const schema = Predicate.hasProperty(field, "schema") && isOptional(field) ? field.schema : field;
   // SAFETY: a field's schema, or the one its optional key wraps, is a schema.
-  const codec = Fn.cast<unknown, AnyCodec>(schema);
+  const codec = cast<unknown, AnyCodec>(schema);
   const accepts = Schema.is(codec);
   const nullable = accepts(null);
   if (accepts(probe) && !nullable) return Column.timestamp();
   if (accepts(Option.some(probe))) return Column.timestamp().nullable();
   // SAFETY: `fromSchema` makes a column or throws; only its type can't tell, for an erased codec.
-  return Fn.cast<object, AnyColumnBuilder>(Column.fromSchema(codec));
+  return cast<object, AnyColumnBuilder>(Column.fromSchema(codec));
 };
 
 const columnOf = (field: Schema.Constraint): AnyColumnBuilder => {
@@ -124,13 +126,13 @@ const columnOf = (field: Schema.Constraint): AnyColumnBuilder => {
 };
 
 const actorOf = (column: string | AnyColumnBuilder = "actor"): AnyColumnBuilder =>
-  P.isString(column) ? Column.text().named(column).nullable() : column;
+  Predicate.isString(column) ? Column.text().named(column).nullable() : column;
 
 /** The keyed columns of `type`'s translatable fields. */
 const translations = (type: Type.Any): VersionTree.Columns =>
-  R.fromEntries(
-    Arr.map(Locale.translatable(type), (key) => {
-      const column = Option.match(R.get(type.fields, key), {
+  Record.fromEntries(
+    Array.map(Locale.translatable(type), (key) => {
+      const column = Option.match(Record.get(type.fields, key), {
         onNone: () => Column.text(),
         onSome: columnOf,
       });
@@ -151,19 +153,19 @@ export const make = <Members extends Type.Any>(
   aggregate: Rooted<Members>,
   options: Options = {},
 ): Derived<Members> => {
-  const leaves = R.fromEntries(Arr.map(aggregate.members, leafEntry));
-  if (Arr.dedupe(R.values(leaves)).length < aggregate.members.length) {
+  const leaves = Record.fromEntries(Array.map(aggregate.members, leafEntry));
+  if (Array.dedupe(Record.values(leaves)).length < aggregate.members.length) {
     throw new VersionTree.VersionTreeError({
-      message: `two of the types ${R.keys(leaves).join(", ")} have one name in snake_case`,
+      message: `two of the types ${Record.keys(leaves).join(", ")} have one name in snake_case`,
     });
   }
   const parentOf = (type: Type.Any): Option.Option<Type.Any> => {
-    const within = Arr.filter(type.supertypes, ({ name }) =>
-      Arr.some(aggregate.members, (member) => member.name === name),
+    const within = Array.filter(type.supertypes, ({ name }) =>
+      Array.some(aggregate.members, (member) => member.name === name),
     );
     const chosen = options.parents?.[type.name];
-    if (chosen === undefined) return Arr.head(within);
-    const found = Arr.findFirst(within, ({ name }) => name === chosen);
+    if (chosen === undefined) return Array.head(within);
+    const found = Array.findFirst(within, ({ name }) => name === chosen);
     if (Option.isNone(found)) {
       throw new VersionTree.VersionTreeError({
         message: `"${chosen}" is not a supertype of "${type.name}" in the aggregate`,
@@ -175,19 +177,19 @@ export const make = <Members extends Type.Any>(
   const added = (type: Type.Any, stable: boolean): VersionTree.Columns => {
     const inherited = Option.match(parentOf(type), {
       onNone: () => [],
-      onSome: ({ fields }) => R.keys(fields),
+      onSome: ({ fields }) => Record.keys(fields),
     });
-    return R.map(
-      R.filter(
+    return Record.map(
+      Record.filter(
         type.fields,
         (field, key) =>
-          !Arr.contains(inherited, key) && FieldRole.has(field, "writeOnce") === stable,
+          !Array.contains(inherited, key) && FieldRole.has(field, "writeOnce") === stable,
       ),
       (field, key) => named(key, options.columns?.[type.name]?.[key] ?? columnOf(field)),
     );
   };
-  const spec: OntologySpec = R.fromEntries(
-    Arr.map(aggregate.members, (type) => {
+  const spec: OntologySpec = Record.fromEntries(
+    Array.map(aggregate.members, (type) => {
       const parent = parentOf(type);
       const level: VersionTree.LevelSpec = {
         ...(Option.isSome(parent) && { parent: leafOf(parent.value) }),
@@ -199,7 +201,7 @@ export const make = <Members extends Type.Any>(
               .nullable(),
           }),
         },
-        ...(Arr.isReadonlyArrayNonEmpty(Locale.translatable(type)) && {
+        ...(Array.isReadonlyArrayNonEmpty(Locale.translatable(type)) && {
           keyed: {
             name: LOCALE_KEY,
             columns: {
@@ -224,8 +226,8 @@ export const make = <Members extends Type.Any>(
       actorColumn: actorOf(root?.actorColumn),
       versionColumns: { ...detailColumns(), ...root?.versionColumns },
     },
-    levels: R.fromEntries(
-      Arr.map(aggregate.members, (type) => {
+    levels: Record.fromEntries(
+      Array.map(aggregate.members, (type) => {
         const hooks = levels?.[type.name];
         return [
           leafOf(type),
@@ -385,29 +387,34 @@ type PointerRow<P extends string> = { readonly [Q in `${P}At`]: DateTime.Utc };
  */
 export const views = <
   Members extends Type.Any,
-  const PV extends Readonly<Record<string, ReadonlyArray<Members["name"]>>> = {},
+  const PV extends Readonly<globalThis.Record<string, ReadonlyArray<Members["name"]>>> = {},
 >(
   ontology: Derived<Members>,
   config: ViewsConfig<PV> = {},
 ): Views<Members, PV> => {
   const { tree, tables, leaves } = ontology;
   const leafNamed = (name: string): string =>
-    Option.getOrElse(R.get(leaves, name), () => fail(`"${name}" is not a type of the ontology`));
-  const pointers: Readonly<Record<string, ReadonlyArray<string>>> = config.pointers ?? {};
-  const byLeaf = R.map(pointers, (names) => Arr.map(names, leafNamed));
+    Option.getOrElse(Record.get(leaves, name), () =>
+      fail(`"${name}" is not a type of the ontology`),
+    );
+  const pointers: Readonly<globalThis.Record<string, ReadonlyArray<string>>> =
+    config.pointers ?? {};
+  const byLeaf = Record.map(pointers, (names) => Array.map(names, leafNamed));
   const derived = VersionTree.views(tree, tables, {
     ...(config.schema !== undefined && { schema: config.schema }),
     // SAFETY: `leafNamed` gives leaves of the tree, whose names its run-time declaration can't type.
-    pointers: Fn.cast<typeof byLeaf, Readonly<Record<string, ReadonlyArray<never>>>>(byLeaf),
+    pointers: cast<typeof byLeaf, Readonly<globalThis.Record<string, ReadonlyArray<never>>>>(
+      byLeaf,
+    ),
   });
-  const byType = (found: Readonly<Record<string, Table.AnyTable>>) =>
-    R.getSomes(R.map(leaves, (leaf) => R.get(found, leaf)));
+  const byType = (found: Readonly<globalThis.Record<string, Table.AnyTable>>) =>
+    Record.getSomes(Record.map(leaves, (leaf) => Record.get(found, leaf)));
   // SAFETY: each view was derived from its type's leaf, whose columns `InstanceRow` and
   // `LocaleRow` read.
-  return Fn.cast<object, Views<Members, PV>>({
+  return cast<object, Views<Members, PV>>({
     leaves: byType(derived.leaves),
     keyed: byType(derived.keyed),
-    pointers: R.map(derived.pointers, (each) => ({
+    pointers: Record.map(derived.pointers, (each) => ({
       leaves: byType(each.leaves),
       keyed: byType(each.keyed),
     })),

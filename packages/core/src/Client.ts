@@ -45,7 +45,7 @@ import * as MutableHashMap from "effect/MutableHashMap";
 import * as HashSet from "effect/HashSet";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Fn from "effect/Function";
+import { cast } from "effect/Function";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -96,9 +96,9 @@ import {
   UpdateBuilder,
 } from "./Query.ts";
 import * as Table from "./Table.ts";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { definedEntries } from "./internal/defined.ts";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -378,7 +378,7 @@ const builders = (
     select: (selection?: Selection) => new SelectBuilder(route, selection, false, ctes),
     selectDistinct: (selection?: Selection) => new SelectBuilder(route, selection, true, ctes),
     selectDistinctOn: (on: ReadonlyArray<AnyExpr>, selection?: Selection) => {
-      if (Arr.isReadonlyArrayEmpty(on))
+      if (Array.isReadonlyArrayEmpty(on))
         throw new DeclarationError({ message: "selectDistinctOn needs at least one expression" });
       return new SelectBuilder(
         route,
@@ -419,10 +419,12 @@ const reactivityFor = (primary: SqlClient.SqlClient): Effect.Effect<Reactivity.R
 const databaseClient = (database: Database.AnyDatabase, conn: Connection): DatabaseClient<any> => {
   const names = HashSet.fromIterable(
     // SAFETY: a database's tables are tables.
-    (R.values(database.tables) as ReadonlyArray<Table.AnyTable>).map((t) => Table.qualifiedName(t)),
+    (Record.values(database.tables) as ReadonlyArray<Table.AnyTable>).map((t) =>
+      Table.qualifiedName(t),
+    ),
   );
   // SAFETY: the object implements every member of `DatabaseClient`; its builders are typed per table at the call site.
-  return Fn.cast<object, DatabaseClient<any>>({
+  return cast<object, DatabaseClient<any>>({
     ...builders((table) => {
       const reads = Table.meta(table).reads;
       if (reads !== undefined) {
@@ -466,7 +468,7 @@ const databaseClient = (database: Database.AnyDatabase, conn: Connection): Datab
 };
 
 const hasOptions = (options?: TransactionOptions): options is TransactionOptions =>
-  options !== undefined && Arr.isArrayNonEmpty(definedEntries(options));
+  options !== undefined && Array.isArrayNonEmpty(definedEntries(options));
 
 const transaction = <A, E, R>(
   conn: Connection,
@@ -501,46 +503,46 @@ const transaction = <A, E, R>(
  * defect in the caller, thrown when the query is built.
  */
 const ownersOf = (
-  owners: MutableHashMap.MutableHashMap<string, Array<Connection>>,
+  owners: MutableHashMap.MutableHashMap<string, globalThis.Array<Connection>>,
   name: string,
 ): ReadonlyArray<Connection> => Option.getOrElse(MutableHashMap.get(owners, name), () => []);
 
 const routeTo =
   (
-    owners: MutableHashMap.MutableHashMap<string, Array<Connection>>,
+    owners: MutableHashMap.MutableHashMap<string, globalThis.Array<Connection>>,
     connections: ReadonlyArray<Connection>,
   ) =>
   (table: Table.AnyTable): Connection => {
     // A subquery runs on the database that has the tables it reads.
     const reads = Table.meta(table).reads;
-    if (reads !== undefined && Arr.isReadonlyArrayNonEmpty(reads)) {
+    if (reads !== undefined && Array.isReadonlyArrayNonEmpty(reads)) {
       const shared = reads
         .map((read) => ownersOf(owners, read))
         .reduce((acc, conns) => acc.filter((conn) => conns.includes(conn)));
       if (shared.length !== 1) {
         throw new DeclarationError({
-          message: Arr.isReadonlyArrayEmpty(shared)
+          message: Array.isReadonlyArrayEmpty(shared)
             ? `Subquery "${Table.meta(table).name}" reads tables that no one database of this client has`
             : `Subquery "${Table.meta(table).name}" reads tables declared in more than one database; use client.<database name>`,
         });
       }
-      return Arr.getUnsafe(shared, 0);
+      return Array.getUnsafe(shared, 0);
     }
     const name = Table.qualifiedName(table);
     // A table-valued function (`json_each`, `generate_series`...) belongs
     // to no database: with only one, it runs there.
     if (Table.meta(table).source !== undefined && connections.length === 1) {
-      return Arr.getUnsafe(connections, 0);
+      return Array.getUnsafe(connections, 0);
     }
     const found = ownersOf(owners, name);
     if (found.length !== 1) {
       throw new DeclarationError({
-        message: Arr.isReadonlyArrayEmpty(found)
+        message: Array.isReadonlyArrayEmpty(found)
           ? `Table "${name}" is not part of any database of this client`
           : `Table "${name}" is declared in more than one database; use client.<database name>`,
       });
     }
-    return Arr.getUnsafe(found, 0);
+    return Array.getUnsafe(found, 0);
   };
 
 /** A client built from a declaration it can't connect: a defect in the caller. */
@@ -555,8 +557,8 @@ export const make = <const I extends ReadonlyArray<Input>>(
   // SAFETY: the client is built from the inputs' databases and connections; the error and
   // requirement types are the connections' own.
   Effect.gen(function* () {
-    const clients: Record<string, DatabaseClient<any>> = {};
-    const owners = MutableHashMap.empty<string, Array<Connection>>();
+    const clients: globalThis.Record<string, DatabaseClient<any>> = {};
+    const owners = MutableHashMap.empty<string, globalThis.Array<Connection>>();
     yield* Effect.forEach(
       inputs,
       Effect.fnUntraced(function* (input) {
@@ -588,16 +590,17 @@ export const make = <const I extends ReadonlyArray<Input>>(
         const client = databaseClient(database, conn);
         clients[database.name] = client;
         // SAFETY: a database's tables are tables.
-        Arr.forEach(R.values(database.tables) as ReadonlyArray<Table.AnyTable>, (t) => {
+        Array.forEach(Record.values(database.tables) as ReadonlyArray<Table.AnyTable>, (t) => {
           const name = Table.qualifiedName(t);
           MutableHashMap.set(owners, name, [...ownersOf(owners, name), conn]);
         });
       }),
       { concurrency: 1, discard: true },
     );
-    const connections = Arr.dedupe([...MutableHashMap.values(owners)].flat());
+
+    const connections = Array.dedupe([...MutableHashMap.values(owners)].flat());
     const routed = builders(routeTo(owners, connections));
-    const single = inputs.length === 1 ? R.values(clients)[0] : undefined;
+    const single = inputs.length === 1 ? Record.values(clients)[0] : undefined;
     // SAFETY: the client has the routed builders, every database's client by name, and the only
     // database's own members when there is one, as `Client` states.
     return { ...single, ...routed, ...clients, databases: clients } as any;
@@ -742,10 +745,10 @@ export const Service =
     id: Id,
     databases: Dbs,
   ): ServiceClass<Self, Id, Dbs[number]> => {
-    if (Arr.isReadonlyArrayEmpty(databases))
+    if (Array.isReadonlyArrayEmpty(databases))
       throw new DeclarationError({ message: `Client.Service "${id}" declares no databases` });
     const Tag = Context.Service<Self, Client<Dbs[number]>>()(id);
-    const layer = (config: Record<string, Layer.Any | DatabaseConfig<any, any>>) =>
+    const layer = (config: globalThis.Record<string, Layer.Any | DatabaseConfig<any, any>>) =>
       Layer.effectContext(
         Effect.gen(function* () {
           const inputs = yield* Effect.forEach(
@@ -774,8 +777,9 @@ export const Service =
             { concurrency: 1 },
           );
           const client: any = yield* make(...inputs);
+
           return Context.make(Tag, client).pipe(
-            Context.add(SqlClient.SqlClient, client[Arr.getUnsafe(databases, 0).name].sql),
+            Context.add(SqlClient.SqlClient, client[Array.getUnsafe(databases, 0).name].sql),
           );
         }),
       );

@@ -25,9 +25,9 @@ import * as SchemaObject from "./SchemaObject.ts";
 import * as Table from "./Table.ts";
 import { isView } from "./View.ts";
 import { encoderFor } from "./Expr.ts";
-import * as P from "effect/Predicate";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 import * as Match from "effect/Match";
 
 export type ObjectSnapshot = SchemaObject.ObjectSnapshot;
@@ -39,7 +39,7 @@ export type ConstraintSnapshot = Constraint.ConstraintSnapshot;
  * string otherwise; both render as the same SQL default.
  */
 const jsonSafe = (value: unknown): unknown =>
-  !P.isBigInt(value)
+  !Predicate.isBigInt(value)
     ? value
     : Number.isSafeInteger(Number(value))
       ? Number(value)
@@ -94,8 +94,8 @@ export interface IdentitySnapshot extends SequenceOptionsSnapshot {
 
 /** Sequence options as plain JSON: numbers as strings, unset ones left out. */
 export const sequenceOptions = (o: SequenceOptions): SequenceOptionsSnapshot => {
-  const out: Record<string, string | boolean> = {};
-  Arr.forEach(["increment", "minValue", "maxValue", "start", "cache"] as const, (k) => {
+  const out: globalThis.Record<string, string | boolean> = {};
+  Array.forEach(["increment", "minValue", "maxValue", "start", "cache"] as const, (k) => {
     const v = o[k];
     if (v !== undefined) out[k] = String(v);
   });
@@ -139,8 +139,10 @@ const generatedSql = (
   generated: NonNullable<Table.AnyColumn["config"]["generated"]>,
   dialect: Dialect,
 ): string => {
-  const e = P.isFunction(generated.expression) ? generated.expression() : generated.expression;
-  return P.isString(e) ? e : new Compiler(dialect, true).node(e.node, false);
+  const e = Predicate.isFunction(generated.expression)
+    ? generated.expression()
+    : generated.expression;
+  return Predicate.isString(e) ? e : new Compiler(dialect, true).node(e.node, false);
 };
 
 const columnSnapshot = (col: Table.AnyColumn, dialect: Dialect): ColumnSnapshot => {
@@ -209,16 +211,16 @@ export const primaryKeyOf = (
   const pk = table.definition.constraints?.find((c) => c.type === "primaryKey");
   if (pk) return Option.some({ name: Option.some(pk.name), columns: pk.columns });
   const columns = table.definition.columns.filter((c) => c.primaryKey).map((c) => c.name);
-  return Arr.isReadonlyArrayNonEmpty(columns)
+  return Array.isReadonlyArrayNonEmpty(columns)
     ? Option.some({ name: Option.none(), columns })
     : Option.none();
 };
 
 /** Snapshot a declaration, rendering SQL (views, index expressions) for `dialect`. */
 export const fromDatabase = (database: Database.AnyDatabase, dialect: Dialect): Snapshot => {
-  const objects = R.values(database.objects);
+  const objects = Record.values(database.objects);
   const relations = MutableHashMap.empty<string, string>();
-  Arr.forEach(objects, (o) => {
+  Array.forEach(objects, (o) => {
     if (Table.isTable(o)) {
       const m = Table.meta(o);
       MutableHashMap.set(
@@ -254,12 +256,12 @@ export const fromDatabase = (database: Database.AnyDatabase, dialect: Dialect): 
     if (isView(o) || SchemaObject.isSchemaObject(o)) return SchemaObject.snapshot(o, ctx);
     if (Table.isTable(o)) {
       const m = Table.meta(o);
-      const cols = R.values(m.columns);
+      const cols = Record.values(m.columns);
       const constraints = Table.constraints(o).map((c) =>
         Constraint.snapshot(c, m.name, m.sqlName, dialect),
       );
       const names = MutableHashSet.empty<string>();
-      Arr.forEach(constraints, (c) => {
+      Array.forEach(constraints, (c) => {
         if (MutableHashSet.has(names, c.name))
           throw new DeclarationError({
             message: `Table ${m.sqlName}: two constraints named ${c.name}`,
@@ -280,17 +282,17 @@ export const fromDatabase = (database: Database.AnyDatabase, dialect: Dialect): 
         const name = qualifiedName(Option.fromUndefinedOr(namespace), table);
         if (name !== self) MutableHashSet.add(deps, relationKey(name));
       };
-      Arr.forEach(cols, (c) => {
+      Array.forEach(cols, (c) => {
         const ref = c.config.references?.();
         if (ref) dependOn(ref.table, ref.namespace);
-        Arr.forEach(c.config.dependsOn, (d) => {
+        Array.forEach(c.config.dependsOn, (d) => {
           MutableHashSet.add(deps, objectKey(d));
         });
       });
-      Arr.forEach(m.dependsOn ?? [], (d) => {
+      Array.forEach(m.dependsOn ?? [], (d) => {
         MutableHashSet.add(deps, objectKey(d));
       });
-      Arr.forEach(constraints, (c) => {
+      Array.forEach(constraints, (c) => {
         if (c.type === "foreignKey") dependOn(c.references.table, c.references.namespace);
       });
       return {
@@ -301,11 +303,11 @@ export const fromDatabase = (database: Database.AnyDatabase, dialect: Dialect): 
         definition: {
           columns: cols.map((c) => columnSnapshot(c, dialect)),
           ...definedKeys({
-            constraints: Arr.isReadonlyArrayNonEmpty(constraints) ? constraints : undefined,
+            constraints: Array.isReadonlyArrayNonEmpty(constraints) ? constraints : undefined,
           }),
           ...definedKeys({
             options:
-              m.options !== undefined && Arr.isReadonlyArrayNonEmpty(R.keys(m.options))
+              m.options !== undefined && Array.isReadonlyArrayNonEmpty(Record.keys(m.options))
                 ? m.options
                 : undefined,
           }),
@@ -319,7 +321,7 @@ export const fromDatabase = (database: Database.AnyDatabase, dialect: Dialect): 
   // Include referenced objects that are not declared on their own, and
   // whatever those reference in turn.
   const known = MutableHashSet.fromIterable(snapshots.map(keyOf));
-  Arr.forEach(referenced, ([key, o]) => {
+  Array.forEach(referenced, ([key, o]) => {
     if (MutableHashSet.has(known, key)) return;
     MutableHashSet.add(known, key);
     snapshots.push(SchemaObject.snapshot(o, ctx));
@@ -335,8 +337,8 @@ const withNamespaces = (
   snapshots: ReadonlyArray<ObjectSnapshot>,
 ): ReadonlyArray<ObjectSnapshot> => {
   const known = MutableHashSet.fromIterable(snapshots.map(keyOf));
-  const out: Array<ObjectSnapshot> = [];
-  Arr.forEach(snapshots, (o) => {
+  const out: globalThis.Array<ObjectSnapshot> = [];
+  Array.forEach(snapshots, (o) => {
     if (o.namespace === undefined) {
       out.push(o);
       return;
@@ -356,13 +358,13 @@ export const sortByDependency = (
   objects: ReadonlyArray<ObjectSnapshot>,
 ): ReadonlyArray<ObjectSnapshot> => {
   const byKey = HashMap.fromIterable(objects.map((o) => [keyOf(o), o] as const));
-  const out: Array<ObjectSnapshot> = [];
+  const out: globalThis.Array<ObjectSnapshot> = [];
   const seen = MutableHashSet.empty<string>();
   const visit = (o: ObjectSnapshot) => {
     const k = keyOf(o);
     if (MutableHashSet.has(seen, k)) return;
     MutableHashSet.add(seen, k);
-    Arr.forEach(o.dependsOn, (d) => {
+    Array.forEach(o.dependsOn, (d) => {
       Option.map(HashMap.get(byKey, d), visit);
     });
     out.push(o);
@@ -461,23 +463,24 @@ export const dataKinds: HashSet.HashSet<string> = HashSet.make("table", "virtual
 
 /** Changes that can lose data. Migrators refuse them unless asked. */
 export const isDestructive = (change: Change): boolean =>
-  (P.isTagged(change, "Drop") && HashSet.has(dataKinds, change.object.kind)) ||
-  (P.isTagged(change, "AlterTable") && change.columns.some((c) => P.isTagged(c, "DropColumn")));
+  (Predicate.isTagged(change, "Drop") && HashSet.has(dataKinds, change.object.kind)) ||
+  (Predicate.isTagged(change, "AlterTable") &&
+    change.columns.some((c) => Predicate.isTagged(c, "DropColumn")));
 
 const same = (a: unknown, b: unknown) => Equal.equals(a, b);
 
 const diffColumns = (before: TableSnapshot, after: TableSnapshot): ReadonlyArray<ColumnChange> => {
   const oldCols = HashMap.fromIterable(before.definition.columns.map((c) => [c.name, c] as const));
   const newNames = HashSet.fromIterable(after.definition.columns.map((c) => c.name));
-  const changes: Array<ColumnChange> = [];
-  Arr.forEach(after.definition.columns, (column) => {
+  const changes: globalThis.Array<ColumnChange> = [];
+  Array.forEach(after.definition.columns, (column) => {
     Option.match(HashMap.get(oldCols, column.name), {
       onNone: () => changes.push({ _tag: "AddColumn", column }),
       onSome: (prev) =>
         !same(prev, column) && changes.push({ _tag: "AlterColumn", before: prev, after: column }),
     });
   });
-  Arr.forEach(before.definition.columns, (column) => {
+  Array.forEach(before.definition.columns, (column) => {
     if (!HashSet.has(newNames, column.name)) changes.push({ _tag: "DropColumn", column });
   });
   return changes;
@@ -495,12 +498,12 @@ const diffConstraints = (
   const next = after.definition.constraints ?? [];
   const oldByName = byName(old);
   const nextByName = byName(next);
-  const changes: Array<ConstraintChange> = [];
-  Arr.forEach(old, (constraint) => {
+  const changes: globalThis.Array<ConstraintChange> = [];
+  Array.forEach(old, (constraint) => {
     if (!Option.exists(HashMap.get(nextByName, constraint.name), (n) => same(n, constraint)))
       changes.push({ _tag: "DropConstraint", constraint });
   });
-  Arr.forEach(next, (constraint) => {
+  Array.forEach(next, (constraint) => {
     if (!Option.exists(HashMap.get(oldByName, constraint.name), (o) => same(o, constraint)))
       changes.push({ _tag: "AddConstraint", constraint });
   });
@@ -515,8 +518,8 @@ const diffConstraints = (
 export const diff = (from: Snapshot, to: Snapshot): ReadonlyArray<Change> => {
   const before = HashMap.fromIterable(from.objects.map((o) => [keyOf(o), o] as const));
   const after = HashSet.fromIterable(to.objects.map(keyOf));
-  const changes: Array<Change> = [];
-  Arr.forEach(to.objects, (object) => {
+  const changes: globalThis.Array<Change> = [];
+  Array.forEach(to.objects, (object) => {
     const found = HashMap.get(before, keyOf(object));
     if (Option.isNone(found)) {
       changes.push({ _tag: "Create", object });
@@ -527,8 +530,8 @@ export const diff = (from: Snapshot, to: Snapshot): ReadonlyArray<Change> => {
       const columns = diffColumns(old, object);
       const constraints = diffConstraints(old, object);
       if (
-        Arr.isReadonlyArrayNonEmpty(columns) ||
-        Arr.isReadonlyArrayNonEmpty(constraints) ||
+        Array.isReadonlyArrayNonEmpty(columns) ||
+        Array.isReadonlyArrayNonEmpty(constraints) ||
         !same(old.definition.options, object.definition.options) ||
         old.comment !== object.comment
       )
@@ -541,7 +544,7 @@ export const diff = (from: Snapshot, to: Snapshot): ReadonlyArray<Change> => {
       changes.push({ _tag: "Replace", before: old, after: object });
     }
   });
-  Arr.forEach(Arr.reverse(from.objects), (object) => {
+  Array.forEach(Array.reverse(from.objects), (object) => {
     if (!HashSet.has(after, keyOf(object))) changes.push({ _tag: "Drop", object });
   });
   return changes;
@@ -563,15 +566,15 @@ export const describe = (change: Change): string => {
       const t = ch.after.name;
       return [
         ...ch.columns.map((c) =>
-          P.isTagged(c, "AddColumn")
+          Predicate.isTagged(c, "AddColumn")
             ? `add column ${t}.${c.column.name}`
-            : P.isTagged(c, "DropColumn")
+            : Predicate.isTagged(c, "DropColumn")
               ? `drop column ${t}.${c.column.name}`
               : `alter column ${t}.${c.after.name}`,
         ),
         ...ch.constraints.map(
           (c) =>
-            `${P.isTagged(c, "AddConstraint") ? "add" : "drop"} constraint ${t}.${c.constraint.name}`,
+            `${Predicate.isTagged(c, "AddConstraint") ? "add" : "drop"} constraint ${t}.${c.constraint.name}`,
         ),
       ].join(", ");
     },

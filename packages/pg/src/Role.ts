@@ -38,8 +38,8 @@ import * as Option from "effect/Option";
 import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import type { PgSchema } from "./PgSchema.ts";
-import * as P from "effect/Predicate";
-import * as Arr from "effect/Array";
+import * as Predicate from "effect/Predicate";
+import * as Array from "effect/Array";
 
 /** Table privileges a grant can give. */
 export type Privilege =
@@ -89,7 +89,8 @@ export interface Grant extends SchemaObject.SchemaObject {
   readonly privileges: ReadonlyArray<Privilege>;
 }
 
-const isRelations = (on: GrantTarget): on is ReadonlyArray<Table.AnyTable> => Array.isArray(on);
+const isRelations = (on: GrantTarget): on is ReadonlyArray<Table.AnyTable> =>
+  globalThis.Array.isArray(on);
 
 /**
  * Grant `privileges` on tables and views, or on a whole schema, to `role`.
@@ -97,11 +98,11 @@ const isRelations = (on: GrantTarget): on is ReadonlyArray<Table.AnyTable> => Ar
  * role and target; changing its privileges changes it in place.
  */
 export const grant = (role: Role, privileges: ReadonlyArray<Privilege>, on: GrantTarget): Grant => {
-  if (Arr.isReadonlyArrayEmpty(privileges))
+  if (Array.isReadonlyArrayEmpty(privileges))
     throw new DeclarationError({ message: `Grant to ${role.name}: no privileges` });
   const sorted = privilegeOrder.filter((p) => privileges.includes(p));
   const relations = isRelations(on) ? on : undefined;
-  if (relations !== undefined && Arr.isReadonlyArrayEmpty(relations)) {
+  if (relations !== undefined && Array.isReadonlyArrayEmpty(relations)) {
     throw new DeclarationError({ message: `Grant to ${role.name}: no tables` });
   }
   const schemaName =
@@ -118,7 +119,7 @@ export const grant = (role: Role, privileges: ReadonlyArray<Privilege>, on: Gran
       snapshot: (ctx) => {
         const dependsOn = [ctx.keyOf(role)];
         if (relations !== undefined) {
-          Arr.forEach(relations, (t) => {
+          Array.forEach(relations, (t) => {
             dependsOn.push(ctx.keyOf(t));
           });
         } else if (SchemaObject.isSchemaObject(on)) {
@@ -167,7 +168,7 @@ const grantStatements = (d: GrantDefinition): ReadonlyArray<string> => {
     ];
   }
   const relations = d.relations ?? [];
-  const namespaces = Arr.dedupe(
+  const namespaces = Array.dedupe(
     relations.flatMap((r) => (r.namespace === undefined ? [] : [r.namespace])),
   );
   return [
@@ -213,4 +214,4 @@ export const kinds = {
 
 /** `GRANT <roles> TO <member>`: make a login role a member of declared roles. */
 export const grantTo = (roles: ReadonlyArray<Role | string>, member: string): string =>
-  `GRANT ${roles.map((r) => q(P.isString(r) ? r : r.name)).join(", ")} TO ${q(member)}`;
+  `GRANT ${roles.map((r) => q(Predicate.isString(r) ? r : r.name)).join(", ")} TO ${q(member)}`;

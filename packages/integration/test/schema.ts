@@ -163,6 +163,7 @@ export const seed = (s: AppSchema, db: Db) =>
       { postId: effect.id, authorId: cy.id, body: "+1" },
       { postId: hello.id, authorId: ada.id, body: "Welcome" },
     ]);
+
     return { ada: ada, bob: bob, cy: cy, dee: dee };
   });
 

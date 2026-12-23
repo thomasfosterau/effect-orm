@@ -47,16 +47,16 @@ import * as MutableHashMap from "effect/MutableHashMap";
 import * as MutableHashSet from "effect/MutableHashSet";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import type * as Effect from "effect/Effect";
-import * as Fn from "effect/Function";
+import { cast } from "effect/Function";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 import { Dialect, Expr, Query, type Table } from "@thomasfosterau/effect-orm";
 import type { AnyCodec } from "@thomasfosterau/effect-orm/Column";
 import * as Function from "./Function.ts";
 import { nullable, type OrNullable } from "@thomasfosterau/effect-orm/Expr";
-import * as P from "effect/Predicate";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 import { definedEntries } from "@thomasfosterau/effect-orm/internal/defined";
 
 // ---------------------------------------------------------------------------
@@ -95,13 +95,14 @@ const statement = <R = never>(
 ): Statement<R> => ({ [StatementTypeId]: { R: undefined as never, render } });
 
 export const isStatement = <A>(u: A): u is A & Statement<unknown> =>
-  P.isObjectOrArray(u) && StatementTypeId in u;
+  Predicate.isObjectOrArray(u) && StatementTypeId in u;
 
-const indent = (lines: ReadonlyArray<string>): Array<string> => lines.map((l) => `  ${l}`);
+const indent = (lines: ReadonlyArray<string>): globalThis.Array<string> =>
+  lines.map((l) => `  ${l}`);
 
 const embed = (ctx: RenderContext, q: Query.Embeddable): Query.Embedded => {
   const e = q[Query.EmbedId]();
-  Arr.forEach(e.sources, (s) => {
+  Array.forEach(e.sources, (s) => {
     MutableHashSet.add(ctx.sources, s);
   });
   return e;
@@ -119,8 +120,8 @@ const renderStmt = (ctx: RenderContext, s: Stmt): ReadonlyArray<string> => {
   return [`${e.kind === "select" ? performSql(sql) : sql};`];
 };
 
-const renderList = (ctx: RenderContext, list: ReadonlyArray<Stmt>): Array<string> =>
-  Arr.isReadonlyArrayEmpty(list) ? ["NULL;"] : list.flatMap((s) => renderStmt(ctx, s));
+const renderList = (ctx: RenderContext, list: ReadonlyArray<Stmt>): globalThis.Array<string> =>
+  Array.isReadonlyArrayEmpty(list) ? ["NULL;"] : list.flatMap((s) => renderStmt(ctx, s));
 
 /** Bare values become literals encoded with `schema`; expressions are inlined. */
 const operand = (value: unknown, schema: AnyCodec): Expr.Node =>
@@ -220,11 +221,11 @@ const makeBlock = <R>(
   handlers?: Handlers,
 ): Block<R> => {
   const render = (ctx: RenderContext, top: boolean): ReadonlyArray<string> => {
-    const lines: Array<string> = [];
+    const lines: globalThis.Array<string> = [];
     if (Option.isSome(label)) lines.push(`<<${label.value}>>`);
     if (declarations.length) {
       lines.push("DECLARE");
-      Arr.forEach(declarations, ([name, b]) => {
+      Array.forEach(declarations, ([name, b]) => {
         const d = b.config.defaultValue
           ? ctx.dialect.literal(Schema.encodeUnknownSync(b.schema)(b.config.defaultValue.value))
           : b.config.defaultSql;
@@ -235,9 +236,9 @@ const makeBlock = <R>(
       });
     }
     lines.push("BEGIN", ...indent(renderList(ctx, body)));
-    if (handlers && R.keys(handlers).length) {
+    if (handlers && Record.keys(handlers).length) {
       lines.push("EXCEPTION");
-      Arr.forEach(R.toEntries(handlers), ([condition, list]) => {
+      Array.forEach(Record.toEntries(handlers), ([condition, list]) => {
         lines.push(
           `  WHEN ${renderCondition(ctx.dialect, condition)} THEN`,
           ...indent(indent(renderList(ctx, list))),
@@ -299,21 +300,21 @@ export function block(
   first: ReadonlyArray<Stmt> | BlockOptions<Declarations, Handlers>,
   body?: (variables: Variables<Declarations>) => ReadonlyArray<Stmt>,
 ): Block<unknown> {
-  if (Array.isArray(first)) {
+  if (globalThis.Array.isArray(first)) {
     // SAFETY: an array first argument is the block's statements (`Array.isArray` does not narrow
     // a readonly array).
     return makeBlock(Option.none(), [], first as ReadonlyArray<Stmt>);
   }
   // SAFETY: what is left of the union is the block's options.
   const options = first as BlockOptions<Declarations, Handlers>;
-  const declarations = R.toEntries<string, Function.AnyBuilder>(options.declare ?? {});
+  const declarations = Record.toEntries<string, Function.AnyBuilder>(options.declare ?? {});
   const label = Option.orElse(checkLabel(options.label), () =>
     declarations.length ? Option.some(token()) : Option.none(),
   );
   const vars = Option.match(label, {
     onNone: () => ({}),
     onSome: (name) =>
-      R.fromEntries(
+      Record.fromEntries(
         declarations.map(([key, b]) => [
           key,
           Function.makeVar(
@@ -385,7 +386,7 @@ export const perform = (value: Expr.AnyExpr | Query.Embeddable): Statement =>
 /** A statement written as SQL: text, or `sql\`...\`` with typed interpolations. */
 export const raw = (value: string | Expr.AnyExpr): Statement =>
   statement((ctx) => {
-    const text = P.isString(value) ? value : ctx.expr(value.node);
+    const text = Predicate.isString(value) ? value : ctx.expr(value.node);
     return [text.trimEnd().endsWith(";") ? text.trim() : `${text.trim()};`];
   });
 
@@ -422,7 +423,7 @@ export const into = <Q extends Query.Embeddable>(
 ): Statement =>
   statement((ctx) => {
     const e = embed(ctx, query);
-    const t = R.filter(targets, Expr.isExpr);
+    const t = Record.filter(targets, Expr.isExpr);
     const missing = e.fields.filter(([k]) => !t[k]).map(([k]) => k);
     if (missing.length)
       throw new DeclarationError({ message: `Plpgsql.into: no target for ${missing.join(", ")}` });
@@ -451,7 +452,7 @@ const renderLoop = (
   head: string,
   body: ReadonlyArray<Stmt>,
 ): ReadonlyArray<string> => [
-  ...Option.match(label, { onNone: () => [], onSome: (l) => [`<<${l}>>`] }),
+  ...Option.toArray(Option.map(label, (l) => `<<${l}>>`)),
   `${head}LOOP`,
   ...indent(renderList(ctx, body)),
   endLabelled("END LOOP", label),
@@ -468,7 +469,7 @@ export const forEach = <Q extends Query.Embeddable, const S extends ReadonlyArra
 ): Statement<Results<S>> => {
   const e = query[Query.EmbedId]();
   const record = token("r");
-  const row = R.fromEntries(
+  const row = Record.fromEntries(
     e.fields.map(([key, codec]) => [
       key,
       Expr.make(Expr.raw(Expr.identifier(record), ".", Expr.identifier(key)), codec),
@@ -577,7 +578,7 @@ const makeIf = (
   otherwise?: ReadonlyArray<Stmt>,
 ): If<any> => {
   const s = statement((ctx) => {
-    const lines: Array<string> = [];
+    const lines: globalThis.Array<string> = [];
     branches.forEach(([cond, list], i) => {
       lines.push(
         `${i === 0 ? "IF" : "ELSIF"} ${ctx.expr(cond)} THEN`,
@@ -628,7 +629,11 @@ const makeCase = (
   return {
     ...s,
     when: (value, then) =>
-      makeCase(subject, [...whens, [Array.isArray(value) ? value : [value], then]], otherwise),
+      makeCase(
+        subject,
+        [...whens, [globalThis.Array.isArray(value) ? value : [value], then]],
+        otherwise,
+      ),
     else: (list) => makeCase(subject, whens, list),
   };
 };
@@ -742,7 +747,7 @@ export interface RaiseAt {
 const raiseAt =
   (level: Level): RaiseAt =>
   (message: string | TemplateStringsArray, ...values: ReadonlyArray<unknown>) => {
-    if (P.isString(message)) return makeRaise(level, message.replace(/%/g, "%%"), [], {});
+    if (Predicate.isString(message)) return makeRaise(level, message.replace(/%/g, "%%"), [], {});
     const format = message.map((s) => s.replace(/%/g, "%%")).join("%");
     return makeRaise(level, format, values, {});
   };
@@ -785,7 +790,7 @@ export const sqlerrm: Expr.Expr<string> = Expr.make(Expr.raw("SQLERRM"), Schema.
 export const rowCount = (target: Function.Writable<number>): Statement =>
   statement((ctx) => [
     // SAFETY: every `Writable` this module hands out is a variable or a field of NEW, both expressions.
-    `GET DIAGNOSTICS ${ctx.expr(Fn.cast<Function.Writable<number>, Expr.AnyExpr>(target).node)} = ROW_COUNT;`,
+    `GET DIAGNOSTICS ${ctx.expr(cast<Function.Writable<number>, Expr.AnyExpr>(target).node)} = ROW_COUNT;`,
   ]);
 
 export {

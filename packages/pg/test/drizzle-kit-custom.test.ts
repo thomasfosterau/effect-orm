@@ -1,7 +1,7 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { MutableRow } from "@thomasfosterau/effect-orm/internal/row";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import type * as HashSet from "effect/HashSet";
 import * as Order from "effect/Order";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -80,7 +80,7 @@ const customSql = `CREATE UNIQUE INDEX "node_version_single_create" ON "core"."n
 ALTER TABLE "core"."node_version" ADD CONSTRAINT "valid_version" CHECK ("version" >= 0);
 `;
 
-const files: Array<DrizzleKit.SnapshotFile> = [
+const files: globalThis.Array<DrizzleKit.SnapshotFile> = [
   { folder: "20261201000000_init", snapshot: base, sql: 'CREATE SCHEMA "core";' },
   { folder: "20261202040350_node-version-invariants", snapshot: customSnapshot, sql: customSql },
 ];
@@ -103,7 +103,7 @@ const website = Database.make("website", {
 });
 const declared = Snapshot.fromDatabase(website, Dialect.postgres);
 
-const names = (set: HashSet.HashSet<string>) => Arr.sort([...set], Order.String);
+const names = (set: HashSet.HashSet<string>) => Array.sort([...set], Order.String);
 
 describe("DrizzleKit custom migrations", () => {
   it("reads what a custom migration's SQL sets up", () => {
@@ -162,7 +162,7 @@ describe("DrizzleKit custom migrations", () => {
       snapshot: base,
       sql: customSql,
     };
-    const state = DrizzleKit.reconstruct([Arr.getUnsafe(files, 0), copy]);
+    const state = DrizzleKit.reconstruct([Array.getUnsafe(files, 0), copy]);
     expect(state.id).toBe("a");
     expect(DrizzleKit.compare(declared, state).differences).toEqual([]);
   });

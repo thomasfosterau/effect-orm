@@ -19,14 +19,13 @@ import * as Option from "effect/Option";
 import * as MutableHashSet from "effect/MutableHashSet";
 import { definedKeys } from "./internal/defined.ts";
 import { DeclarationError } from "./DeclarationError.ts";
-import { hasProperty } from "effect/Predicate";
+import { hasProperty, isObjectOrArray, isString, isTagged } from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Statement from "effect/sql/Statement";
 import type { Compiler, PostgresOnly } from "./Dialect.ts";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
-import * as P from "effect/Predicate";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 import { FloatOrText } from "./internal/float.ts";
 
 export const ExprTypeId: unique symbol = Symbol.for("effect-orm/Expr");
@@ -64,7 +63,7 @@ export interface RawNode {
  */
 export interface VariantNode {
   readonly _tag: "Variant";
-  readonly variants: Readonly<Record<string, Node>>;
+  readonly variants: Readonly<globalThis.Record<string, Node>>;
 }
 
 /** An identifier, quoted by the dialect. */
@@ -106,7 +105,7 @@ export type Node =
   | FragmentNode;
 
 /** One node per dialect name. Compiling for a dialect with no variant throws. */
-export const variant = (variants: Readonly<Record<string, Node>>): VariantNode => ({
+export const variant = (variants: Readonly<globalThis.Record<string, Node>>): VariantNode => ({
   _tag: "Variant",
   variants,
 });
@@ -149,12 +148,12 @@ export const tablesOf = (
       MutableHashSet.add(acc, node.table);
       break;
     case "Raw":
-      Arr.forEach(node.parts, (p) => {
-        if (!P.isString(p)) tablesOf(p, acc);
+      Array.forEach(node.parts, (p) => {
+        if (!isString(p)) tablesOf(p, acc);
       });
       break;
     case "Variant":
-      Arr.forEach(R.values(node.variants), (v) => {
+      Array.forEach(Record.values(node.variants), (v) => {
         tablesOf(v, acc);
       });
       break;
@@ -169,17 +168,17 @@ export const subquerySources = (
 ): MutableHashSet.MutableHashSet<string> => {
   switch (node._tag) {
     case "Subquery":
-      Arr.forEach(node.sources, (s) => {
+      Array.forEach(node.sources, (s) => {
         MutableHashSet.add(acc, s);
       });
       break;
     case "Raw":
-      Arr.forEach(node.parts, (p) => {
-        if (!P.isString(p)) subquerySources(p, acc);
+      Array.forEach(node.parts, (p) => {
+        if (!isString(p)) subquerySources(p, acc);
       });
       break;
     case "Variant":
-      Arr.forEach(R.values(node.variants), (v) => {
+      Array.forEach(Record.values(node.variants), (v) => {
         subquerySources(v, acc);
       });
       break;
@@ -237,7 +236,7 @@ export const make = <T, Tables extends string = never>(
   propagatesNull = true,
 ): Expr<T, Tables> => ({ [ExprTypeId]: phantom, node, schema, propagatesNull });
 
-export const isExpr = (u: unknown): u is AnyExpr => P.isObjectOrArray(u) && ExprTypeId in u;
+export const isExpr = (u: unknown): u is AnyExpr => isObjectOrArray(u) && ExprTypeId in u;
 
 // ---------------------------------------------------------------------------
 // NULL
@@ -517,7 +516,7 @@ export interface Subquery<out Row, out Outer extends string = never> {
 export type AnySubquery = Subquery<any, string>;
 
 export const isSubquery = <A>(u: A): u is A & AnySubquery =>
-  P.isObjectOrArray(u) && SubqueryTypeId in u;
+  isObjectOrArray(u) && SubqueryTypeId in u;
 
 export type SubqueryOuter<Q> = Q extends Subquery<any, infer O> ? O : never;
 
@@ -539,7 +538,7 @@ export const singleColumn = (q: AnySubquery): AnyCodec => {
   const { columns } = subqueryInfo(q);
   if (columns.length !== 1)
     throw new DeclarationError({ message: "This subquery must select exactly one field" });
-  return Arr.getUnsafe(columns, 0);
+  return Array.getUnsafe(columns, 0);
 };
 
 /** @internal A subquery's SQL in parentheses. */
@@ -583,16 +582,16 @@ export type RowValue<Es extends ReadonlyArray<AnyExpr>> = NullableIf<
 export const row = <const Es extends readonly [AnyExpr, AnyExpr, ...Array<AnyExpr>]>(
   ...es: Es
 ): Expr<RowValue<Es>, ExprTables<Es[number]>> => {
-  const parts: Array<Node | string> = ["("];
+  const parts: globalThis.Array<Node | string> = ["("];
   es.forEach((e, i) => parts.push(...(i ? [", "] : []), e.node));
   parts.push(")");
   return {
     ...make(raw(...parts), nullableIf(Schema.Unknown, ...es.map((e) => e.schema))),
     bind: (value: unknown) => {
-      if (!Array.isArray(value) || value.length !== es.length)
+      if (!globalThis.Array.isArray(value) || value.length !== es.length)
         throw new DeclarationError({ message: `A row of ${es.length} values was expected` });
       const values: ReadonlyArray<unknown> = value;
-      const bound: Array<Node | string> = ["("];
+      const bound: globalThis.Array<Node | string> = ["("];
       es.forEach((e, i) => bound.push(...(i ? [", "] : []), bindTo(e, values[i])));
       bound.push(")");
       return raw(...bound);
@@ -624,8 +623,8 @@ const membership = (op: "IN" | "NOT IN", empty: string): Membership =>
       singleColumn(values);
       return make(raw(left.node, ` ${op} `, parenthesized(values)), nullable(SqlBoolean));
     }
-    if (Arr.isReadonlyArrayEmpty(values)) return make(raw(empty), truthOf(left));
-    const parts: Array<string | Node> = [left.node, ` ${op} (`];
+    if (Array.isReadonlyArrayEmpty(values)) return make(raw(empty), truthOf(left));
+    const parts: globalThis.Array<string | Node> = [left.node, ` ${op} (`];
     values.forEach((v, i) => {
       if (i > 0) parts.push(", ");
       parts.push(bindTo(left, v));
@@ -661,9 +660,9 @@ const junction =
   <Ps extends ReadonlyArray<Predicate<string>>>(
     ...predicates: Ps
   ): Expr<Truth<ExprType<Ps[number]>>, ExprTables<Ps[number]>> => {
-    if (Arr.isReadonlyArrayEmpty(predicates))
+    if (Array.isReadonlyArrayEmpty(predicates))
       return make(raw(op === "AND" ? "1 = 1" : "1 = 0"), SqlBoolean);
-    const parts: Array<string | Node> = ["("];
+    const parts: globalThis.Array<string | Node> = ["("];
     predicates.forEach((p, i) => {
       if (i > 0) parts.push(` ${op} `);
       parts.push(p.node);
@@ -743,8 +742,8 @@ export const coalesce = <T, L extends string, const Rest extends SameTypeArgs<T>
   first: Expr<T, L>,
   ...rest: Rest
 ): Expr<AnyNonNull<Rest> extends true ? NonNull<T> : T, L | ArgTables<Rest>> => {
-  const parts: Array<string | Node> = ["COALESCE(", first.node];
-  Arr.forEach(rest, (a) => {
+  const parts: globalThis.Array<string | Node> = ["COALESCE(", first.node];
+  Array.forEach(rest, (a) => {
     parts.push(", ", operand(first, a));
   });
   parts.push(")");
@@ -797,7 +796,7 @@ export const least = <T, L extends string, const Rest extends SameTypeArgs<T>>(
   // signature states.
   extreme("LEAST", "min", first, rest) as any;
 
-const list = (nodes: ReadonlyArray<Node>): Array<string | Node> =>
+const list = (nodes: ReadonlyArray<Node>): globalThis.Array<string | Node> =>
   nodes.flatMap((n, i) => (i === 0 ? [n] : [", ", n]));
 
 const extreme = (
@@ -908,9 +907,9 @@ interface CaseState {
  * Postgres sees one result type.
  */
 const caseTyping = (values: ReadonlyArray<unknown>): Option.Option<AnyExpr> =>
-  Option.orElse(Arr.findFirst(values, isExpr), () =>
+  Option.orElse(Array.findFirst(values, isExpr), () =>
     Option.map(
-      Arr.findFirst(values, (v) => !(Option.isOption(v) && Option.isNone(v))),
+      Array.findFirst(values, (v) => !(Option.isOption(v) && Option.isNone(v))),
       literalValue,
     ),
   );
@@ -933,9 +932,9 @@ const renderCase = (s: CaseState, otherwise: Option.Option<unknown>) => {
   const typing = caseTyping(values);
   // A typing taken from a plain value carries its own cast, so bind the others the same way.
   const typed = values.some(isExpr) ? typing : Option.none();
-  const parts: Array<string | Node> = ["(CASE"];
+  const parts: globalThis.Array<string | Node> = ["(CASE"];
   if (Option.isSome(s.subject)) parts.push(" ", s.subject.value.node);
-  Arr.forEach(s.branches, (b) => {
+  Array.forEach(s.branches, (b) => {
     parts.push(
       " WHEN ",
       Option.match(s.subject, {
@@ -1155,7 +1154,7 @@ export interface FilterableAggregate<out T, out Tables extends string = never> e
 }
 
 const frameBound = (b: FrameBound): string => {
-  if (P.isString(b))
+  if (isString(b))
     return b === "unboundedPreceding"
       ? "UNBOUNDED PRECEDING"
       : b === "unboundedFollowing"
@@ -1184,14 +1183,14 @@ const frameSql = (frame: Frame): string => {
 };
 
 const orderNode = (o: OrderTerm<string> | AnyExpr): Node =>
-  P.isTagged(o, "OrderTerm") ? raw(o.expr.node, orderSuffix(o)) : raw(o.node);
+  isTagged(o, "OrderTerm") ? raw(o.expr.node, orderSuffix(o)) : raw(o.node);
 
-const joinNodes = (nodes: ReadonlyArray<Node>): Array<string | Node> =>
+const joinNodes = (nodes: ReadonlyArray<Node>): globalThis.Array<string | Node> =>
   nodes.flatMap((n, i) => (i === 0 ? [n] : [", ", n]));
 
 /** `fn OVER (...)`. */
 export const overNode = (fn: Node, spec: WindowSpec<string> = {}): Node => {
-  const parts: Array<string | Node> = [];
+  const parts: globalThis.Array<string | Node> = [];
   const gap = () => (parts.length ? [" "] : []);
   if (spec.partitionBy?.length)
     parts.push("PARTITION BY ", ...joinNodes(spec.partitionBy.map((e) => e.node)));
@@ -1245,7 +1244,7 @@ export const windowFunction = <T, Tables extends string>(
 
 /** `call FILTER (WHERE a AND b ...)`, or `call` when there are no filters. */
 const filtered = (call: Node, filters: ReadonlyArray<Node>): Node =>
-  Arr.isReadonlyArrayEmpty(filters)
+  Array.isReadonlyArrayEmpty(filters)
     ? call
     : raw(
         call,
@@ -1337,7 +1336,7 @@ export interface AggregateOrder<L extends string> {
 }
 
 /** @internal ` ORDER BY ...` inside an aggregate call. */
-export const aggregateOrder = (options?: AggregateOrder<string>): Array<string | Node> =>
+export const aggregateOrder = (options?: AggregateOrder<string>): globalThis.Array<string | Node> =>
   options?.orderBy.length
     ? [
         " ORDER BY ",
@@ -1509,7 +1508,7 @@ export const sql: {
       strings: TemplateStringsArray,
       ...args: Args
     ): SqlExpr<unknown, InterpolatedTables<Args>> => {
-      const parts: Array<string | Node> = [];
+      const parts: globalThis.Array<string | Node> = [];
       strings.forEach((s, i) => {
         parts.push(s);
         if (i < args.length) parts.push(chunk(args[i]));
@@ -1520,8 +1519,8 @@ export const sql: {
       raw: (text: string) => sqlExpr<never>(raw(text)),
       identifier: (name: string) => sqlExpr<never>(identifier(name)),
       join: (chunks: ReadonlyArray<unknown>, separator: AnyExpr | string = "") => {
-        const sep: string | Node = P.isString(separator) ? separator : separator.node;
-        const parts: Array<string | Node> = [];
+        const sep: string | Node = isString(separator) ? separator : separator.node;
+        const parts: globalThis.Array<string | Node> = [];
         chunks.forEach((c, i) => {
           if (i > 0) parts.push(sep);
           parts.push(chunk(c));

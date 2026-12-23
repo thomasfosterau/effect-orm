@@ -13,7 +13,7 @@
  * Trigram functions need `Extensions.pgTrgm` and distances
  * `Pgvector.extension`: declare them in the database.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import * as Schema from "effect/Schema";
@@ -60,7 +60,7 @@ const configNode = (value: Config<string>): Node =>
   isExpr(value) ? value.node : raw(param(value, Schema.String), "::regconfig");
 
 const call = (name: string, args: ReadonlyArray<Node>): Node => {
-  const parts: Array<string | Node> = [`${name}(`];
+  const parts: globalThis.Array<string | Node> = [`${name}(`];
   args.forEach((a, i) => parts.push(...(i ? [", ", a] : [a])));
   return raw(...parts, ")");
 };
@@ -89,8 +89,8 @@ const queryBuilder =
     // and text.
     make(
       args.length === 1
-        ? call(name, [textNode(Arr.getUnsafe(args, 0))])
-        : call(name, [configNode(Arr.getUnsafe(args, 0)), textNode(Arr.getUnsafe(args, 1))]),
+        ? call(name, [textNode(Array.getUnsafe(args, 0))])
+        : call(name, [configNode(Array.getUnsafe(args, 0)), textNode(Array.getUnsafe(args, 1))]),
       resultOf(Schema.String, ...args),
     ) as any;
 
@@ -120,10 +120,10 @@ export const toTsvector: ToTsvector =
   ((...args: ReadonlyArray<Config<string>>) =>
     make(
       args.length === 1
-        ? call("to_tsvector", [textNode(Arr.getUnsafe(args, 0))])
+        ? call("to_tsvector", [textNode(Array.getUnsafe(args, 0))])
         : call("to_tsvector", [
-            configNode(Arr.getUnsafe(args, 0)),
-            textNode(Arr.getUnsafe(args, 1)),
+            configNode(Array.getUnsafe(args, 0)),
+            textNode(Array.getUnsafe(args, 1)),
           ]),
       resultOf(Schema.String, ...args),
     )) as any;
@@ -166,7 +166,7 @@ const rank =
     query: Expr<Q, R>,
     options: RankOptions = {},
   ): Expr<NullIf<T | Q, number>, L | R | PostgresOnly> => {
-    const args: Array<Node> = [];
+    const args: globalThis.Array<Node> = [];
     if (options.weights) {
       if (options.weights.some((w) => !Number.isFinite(w)))
         throw new DeclarationError({ message: `${name}: weights must be finite numbers` });

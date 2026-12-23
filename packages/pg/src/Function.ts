@@ -35,7 +35,7 @@
 import * as Option from "effect/Option";
 import type { MutableFields, UnknownFields } from "@thomasfosterau/effect-orm/internal/row";
 import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import type { PostgresOnly } from "@thomasfosterau/effect-orm/Dialect";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -45,8 +45,8 @@ import { Dialect, Expr, Query, SchemaObject, Table } from "@thomasfosterau/effec
 import type { AnyCodec, ColumnBuilder } from "@thomasfosterau/effect-orm/Column";
 import { nullable, encoderFor } from "@thomasfosterau/effect-orm/Expr";
 import { defined, definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 
 // ---------------------------------------------------------------------------
 // Definitions (what the migrator stores and renders)
@@ -85,7 +85,7 @@ export interface FunctionDefinition {
   readonly leakproof?: true;
   readonly cost?: number;
   /** `SET name = value` configuration, e.g. `{ search_path: "pg_catalog, public" }`. */
-  readonly set?: Readonly<Record<string, string>>;
+  readonly set?: Readonly<globalThis.Record<string, string>>;
   /** Set-returning: `ROWS n`, the planner's estimate of how many rows it returns. */
   readonly rows?: number;
 }
@@ -148,7 +148,8 @@ export const makeBody = <R>(options: {
   sources: options.sources ?? (() => []),
 });
 
-export const isBody = (u: unknown): u is Body<unknown> => P.isObjectOrArray(u) && BodyTypeId in u;
+export const isBody = (u: unknown): u is Body<unknown> =>
+  Predicate.isObjectOrArray(u) && BodyTypeId in u;
 
 const renderExpr = (dialect: Dialect.Dialect, node: Expr.Node): string =>
   new Dialect.Compiler(dialect, true).node(node);
@@ -237,7 +238,7 @@ export interface Declaration<A extends Args, Ret extends AnyBuilder = never> {
   readonly leakproof?: boolean;
   readonly cost?: number;
   /** Configuration set while the function runs, e.g. `{ search_path: "pg_catalog, public" }`. */
-  readonly set?: Readonly<Record<string, string>>;
+  readonly set?: Readonly<globalThis.Record<string, string>>;
   /** Objects the function uses beyond the tables its body reads and writes. */
   readonly dependsOn?: ReadonlyArray<object>;
   /** The Postgres schema the function lives in, if not the default one. */
@@ -262,7 +263,7 @@ const defaultOf = (dialect: Dialect.Dialect, b: AnyBuilder): Option.Option<strin
 };
 
 const renderArgs = (dialect: Dialect.Dialect, args: Args, defaults = true): string =>
-  R.toEntries(args)
+  Record.toEntries(args)
     .map(([name, b]) => {
       const d = defaults ? defaultOf(dialect, b) : Option.none();
       return `${dialect.quote(name)} ${b.config.sqlType}${Option.match(d, { onNone: () => "", onSome: (v) => ` DEFAULT ${v}` })}`;
@@ -287,7 +288,7 @@ const optionsDefinition = (
   ...definedKeys({
     leakproof: d.leakproof ? (true as const) : undefined,
     cost: d.cost,
-    set: d.set && R.keys(d.set).length ? d.set : undefined,
+    set: d.set && Record.keys(d.set).length ? d.set : undefined,
   }),
 });
 
@@ -304,7 +305,7 @@ const declare = (
     name,
     namespace: d.namespace,
     snapshot: (ctx) => {
-      const builders = [...R.values(d.args ?? {}), ...(d.returns ? [d.returns] : [])];
+      const builders = [...Record.values(d.args ?? {}), ...(d.returns ? [d.returns] : [])];
       const objects = [
         ...(d.dependsOn ?? []),
         ...extraDependsOn,
@@ -314,7 +315,7 @@ const declare = (
       const args = renderArgs(ctx.dialect, d.args ?? {});
       const signature = renderArgs(ctx.dialect, d.args ?? {}, false);
       return {
-        dependsOn: Arr.dedupe(keys),
+        dependsOn: Array.dedupe(keys),
         definition: {
           args,
           ...definedKeys({ signature: signature !== args ? signature : undefined }),
@@ -334,11 +335,11 @@ const callNode = (
   args: Args,
   given: UnknownFields,
 ): Expr.Node => {
-  const parts: Array<string | Expr.Node> = [];
+  const parts: globalThis.Array<string | Expr.Node> = [];
   if (Option.isSome(namespace)) parts.push(Expr.identifier(namespace.value), ".");
   parts.push(Expr.identifier(name), "(");
   let first = true;
-  Arr.forEach(R.toEntries(given), ([key, value]) => {
+  Array.forEach(Record.toEntries(given), ([key, value]) => {
     if (value === undefined) return;
     const b = args[key];
     if (!b) throw new DeclarationError({ message: `Function ${name} has no argument ${key}` });
@@ -398,8 +399,8 @@ export function make(
   // SAFETY: the overloads take a body only with a declaration.
   const d = options as Declaration<Args, AnyBuilder>;
   const args = d.args ?? {};
-  const exprs = R.fromEntries(
-    R.toEntries(args).map(([key, b]) => [key, Expr.make(argRef(name, key), codecOf(b))]),
+  const exprs = Record.fromEntries(
+    Record.toEntries(args).map(([key, b]) => [key, Expr.make(argRef(name, key), codecOf(b))]),
   );
   const built = body(exprs);
   // SAFETY: `callable` builds the function from its declaration; the overloads state its precise
@@ -491,17 +492,17 @@ export const table = <const A extends Args = {}, const R extends TableReturns = 
   const args = declaration.args ?? ({} as A);
   // SAFETY: each argument expression is built from its declared builder, keyed as `ArgExprs<A>`
   // keys them.
-  const exprs = R.fromEntries(
-    R.toEntries(args).map(([key, b]) => [key, Expr.make(argRef(name, key), codecOf(b))]),
+  const exprs = Record.fromEntries(
+    Record.toEntries(args).map(([key, b]) => [key, Expr.make(argRef(name, key), codecOf(b))]),
   ) as ArgExprs<A>;
   const built = body(exprs);
   const returns = declaration.returns;
-  const fields: Record<string, AnyCodec> = {};
+  const fields: globalThis.Record<string, AnyCodec> = {};
   let returnsSql: (dialect: Dialect.Dialect) => string;
-  const extra: Array<object> = [];
+  const extra: globalThis.Array<object> = [];
   if (Table.isTable(returns)) {
     const m = Table.meta(returns);
-    Arr.forEach(R.toEntries(m.columns), ([k, c]) => {
+    Array.forEach(Record.toEntries(m.columns), ([k, c]) => {
       fields[k] = c.schema;
     });
     returnsSql = (dialect) =>
@@ -510,13 +511,13 @@ export const table = <const A extends Args = {}, const R extends TableReturns = 
   } else {
     // SAFETY: a set-returning function's `returns` is a table or a record of column builders, and
     // the table was handled above.
-    const columns = returns as Readonly<Record<string, AnyBuilder>>;
-    Arr.forEach(R.toEntries(columns), ([k, b]) => {
+    const columns = returns as Readonly<globalThis.Record<string, AnyBuilder>>;
+    Array.forEach(Record.toEntries(columns), ([k, b]) => {
       fields[k] = codecOf(b);
       extra.push(...b.config.dependsOn);
     });
     returnsSql = (dialect) =>
-      `TABLE(${R.toEntries(columns)
+      `TABLE(${Record.toEntries(columns)
         .map(([k, b]) => `${dialect.quote(k)} ${b.config.sqlType}`)
         .join(", ")})`;
   }
@@ -537,10 +538,10 @@ export const table = <const A extends Args = {}, const R extends TableReturns = 
       };
     },
   };
-  const columnNames = R.keys(fields).map((k) => Expr.identifier(k));
+  const columnNames = Record.keys(fields).map((k) => Expr.identifier(k));
   const fn = (alias: string, given: UnknownFields = {}) => {
     const call = callNode(name, Option.fromUndefinedOr(declaration.namespace), args, given);
-    const names: Array<string | Expr.Node> = [];
+    const names: globalThis.Array<string | Expr.Node> = [];
     columnNames.forEach((n, i) => names.push(...(i ? [", ", n] : [n])));
     return Table.unsafeMakeDerived(alias, fields, {
       sqlName: "",
@@ -574,7 +575,7 @@ export interface Procedure<A extends Args> extends PgFunction {
 export interface ProcedureDeclaration<A extends Args> {
   readonly args?: A;
   readonly security?: "invoker" | "definer";
-  readonly set?: Readonly<Record<string, string>>;
+  readonly set?: Readonly<globalThis.Record<string, string>>;
   readonly dependsOn?: ReadonlyArray<object>;
   readonly namespace?: string;
 }
@@ -597,8 +598,8 @@ export const procedure = <const A extends Args = {}>(
   const args = declaration.args ?? ({} as A);
   // SAFETY: each argument expression is built from its declared builder, keyed as `ArgExprs<A>`
   // keys them.
-  const exprs = R.fromEntries(
-    R.toEntries(args).map(([key, b]) => [key, Expr.make(argRef(name, key), codecOf(b))]),
+  const exprs = Record.fromEntries(
+    Record.toEntries(args).map(([key, b]) => [key, Expr.make(argRef(name, key), codecOf(b))]),
   ) as ArgExprs<A>;
   const definition = declare(name, declaration, "", body(exprs));
   // SAFETY: the procedure's schema object is the declaration with its arguments, as `Procedure<A>`
@@ -681,7 +682,7 @@ export interface RowRef<out T extends Table.AnyTable> {
 }
 
 export const isRowRef = (u: unknown): u is RowRef<Table.AnyTable> =>
-  P.isObjectOrArray(u) && RowRefTypeId in u;
+  Predicate.isObjectOrArray(u) && RowRefTypeId in u;
 
 type ColumnTypes<T extends Table.AnyTable> = {
   readonly [K in keyof Table.Columns<T>]: Table.ColumnType<Table.Columns<T>[K]>;
@@ -727,8 +728,8 @@ export type TriggerResult<T extends Table.AnyTable> = RowRef<T> | Option.Option<
 
 const rowRef = (target: Table.AnyTable, name: "new" | "old", assignable: boolean) => ({
   [RowRefTypeId]: { table: target, node: Expr.identifier(name) },
-  ...R.fromEntries(
-    R.values(Table.meta(target).columns).map((col) => {
+  ...Record.fromEntries(
+    Record.values(Table.meta(target).columns).map((col) => {
       const node = Expr.raw(Expr.identifier(name), ".", Expr.identifier(col.name));
       return [
         col.key,
@@ -837,7 +838,7 @@ export function trigger(
     | ((ctx: AnyTriggerContext) => Body<unknown>)
     | { readonly dependsOn?: ReadonlyArray<object>; readonly namespace?: string },
 ): PgFunction {
-  if (P.isString(declaration))
+  if (Predicate.isString(declaration))
     return makeUntyped(name, {
       returns: "trigger",
       language: "plpgsql",

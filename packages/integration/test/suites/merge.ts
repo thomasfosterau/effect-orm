@@ -11,14 +11,14 @@ import { and, asc, count, Dialect, eq, gt, isNotNull } from "@thomasfosterau/eff
 import * as Pg from "@thomasfosterau/effect-orm-pg";
 import { type Harness, plain } from "../harness.ts";
 import { fixture } from "../schema.ts";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Order from "effect/Order";
 
 /** The server's `server_version_num` (150000 for 15.0). */
 const serverVersion = (sql: SqlClient.SqlClient) =>
   sql
     .unsafe<{ v: number | string }>(`SELECT current_setting('server_version_num')::int AS v`)
-    .pipe(Effect.map((rows) => Number(Arr.getUnsafe(rows, 0).v)));
+    .pipe(Effect.map((rows) => Number(Array.getUnsafe(rows, 0).v)));
 
 export const merge = (h: Harness) => {
   const { seeded } = fixture(h);
@@ -144,7 +144,7 @@ export const merge = (h: Harness) => {
                 action: Pg.Postgres.mergeAction(),
               });
             expect(
-              Arr.sort(
+              Array.sort(
                 rows,
                 Order.mapInput(Order.Number, (r: (typeof rows)[number]) =>
                   Option.getOrElse(r.int, () => 0),

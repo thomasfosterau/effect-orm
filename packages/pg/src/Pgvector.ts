@@ -23,7 +23,7 @@
  * per transaction: `Pgvector.withSearch({ efSearch: 100 }, effect)` runs the
  * effect in a transaction with them set.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
@@ -55,7 +55,7 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import * as Extension from "./Extension.ts";
 import { withLocalSettings } from "./internal/settings.ts";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import { definedEntries } from "@thomasfosterau/effect-orm/internal/defined";
 
 export { cosineDistance, l1Distance, l2Distance, negativeInnerProduct } from "./Search.ts";
@@ -130,7 +130,7 @@ export const halfvec = (dimensions: number): VectorColumn<ReadonlyArray<number>>
  */
 export interface SparseVector {
   readonly dimensions: number;
-  readonly values: Readonly<Record<number, number>>;
+  readonly values: Readonly<globalThis.Record<number, number>>;
 }
 
 const sparseText = /^\{([^}]*)\}\/(\d+)$/;
@@ -164,9 +164,9 @@ export const sparseCodec = (dimensions?: number): Schema.Codec<SparseVector, str
               new SchemaIssue.InvalidValue({ message: "Expected a sparse vector" }, text),
             );
           }
-          const values: Record<number, number> = {};
-          Arr.forEach(
-            Arr.getUnsafe(m, 1)
+          const values: globalThis.Record<number, number> = {};
+          Array.forEach(
+            Array.getUnsafe(m, 1)
               .split(",")
               .filter((p) => p.trim() !== ""),
             (pair) => {
@@ -178,7 +178,7 @@ export const sparseCodec = (dimensions?: number): Schema.Codec<SparseVector, str
         },
         encode: (v) =>
           Effect.succeed(
-            `{${R.toEntries(v.values)
+            `{${Record.toEntries(v.values)
               .map(([i, x]) => `${i}:${x}`)
               .join(",")}}/${v.dimensions}`,
           ),
@@ -214,7 +214,7 @@ export const bindVector = (left: AnyExpr, value: unknown): Node =>
   raw(bindTo(left, value), `::${typeOf(left)}`);
 
 const call = (name: string, args: ReadonlyArray<Node>): Node => {
-  const parts: Array<string | Node> = [`${name}(`];
+  const parts: globalThis.Array<string | Node> = [`${name}(`];
   args.forEach((a, i) => parts.push(...(i ? [", ", a] : [a])));
   return raw(...parts, ")");
 };
@@ -353,7 +353,7 @@ export const sum = <L extends string>(
 /** What an index orders by, which must match the distance queries use. */
 export type Distance = "l2" | "cosine" | "innerProduct" | "l1" | "hamming" | "jaccard";
 
-const opsSuffix: Record<Distance, string> = {
+const opsSuffix: globalThis.Record<Distance, string> = {
   l2: "l2_ops",
   cosine: "cosine_ops",
   innerProduct: "ip_ops",
@@ -446,7 +446,7 @@ export interface SearchSettings {
   readonly maxProbes?: number;
 }
 
-const settingNames: Record<keyof SearchSettings, string> = {
+const settingNames: globalThis.Record<keyof SearchSettings, string> = {
   efSearch: "hnsw.ef_search",
   iterativeScan: "hnsw.iterative_scan",
   maxScanTuples: "hnsw.max_scan_tuples",
@@ -476,7 +476,7 @@ interface WithSearch {
 export const withSearch: WithSearch =
   // SAFETY: the implementation takes the arguments `WithSearch`'s overloads accept: an effect
   // and settings, or settings alone for a pipeable form.
-  ((...args: Array<any>) =>
+  ((...args: globalThis.Array<any>) =>
     args.length === 1
       ? (effect: Effect.Effect<any, any, any>) => withSearch(effect, args[0])
       : withLocalSettings(

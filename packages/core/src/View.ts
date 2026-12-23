@@ -17,7 +17,7 @@ import type * as DialectTypes from "./Dialect.ts";
 import type { AnyFields, UnknownFields } from "./internal/row.ts";
 import { DeclarationError } from "./DeclarationError.ts";
 import type * as Effect from "effect/Effect";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import type { Connection } from "./Connection.ts";
 import type { Dialect } from "./Dialect.ts";
@@ -32,7 +32,7 @@ import {
 import * as SchemaObject from "./SchemaObject.ts";
 import * as Table from "./Table.ts";
 import { defined } from "./internal/defined.ts";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 
 export const ViewTypeId: unique symbol = Symbol.for("effect-orm/View");
 export type ViewTypeId = typeof ViewTypeId;
@@ -53,7 +53,7 @@ export type View<Name extends string, Row> = Table.Table<Name, Table.DerivedColu
 export const isView = (
   u: unknown,
 ): u is Table.AnyTable & SchemaObject.SchemaObject & { readonly [ViewTypeId]: ViewConfig } =>
-  P.isObjectOrArray(u) && ViewTypeId in u;
+  Predicate.isObjectOrArray(u) && ViewTypeId in u;
 
 /** The view's name, query and sources (Drizzle's `getViewConfig`). Its columns: `Table.getColumns`. */
 export const getConfig = (view: { readonly [ViewTypeId]: ViewConfig }): ViewConfig =>
@@ -134,7 +134,7 @@ const makeView = (
         name,
         namespace: Option.getOrUndefined(namespace),
         snapshot: (ctx) => ({
-          dependsOn: Arr.dedupe(definition.sources.map(ctx.relationKey)),
+          dependsOn: Array.dedupe(definition.sources.map(ctx.relationKey)),
           definition: { sql: definition.sql(ctx.dialect), ...extra },
         }),
       }),

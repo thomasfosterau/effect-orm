@@ -9,7 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import type * as Scope from "effect/Scope";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
@@ -460,7 +460,7 @@ describe("InstanceRepository.layer", () => {
 });
 
 const versionColumn = ({ tables: { levels } }: OntologyTree.Derived, type: string, field: string) =>
-  Option.map(R.get(levels, type), ({ version }) => VersionTree.columnOf(version, field));
+  Option.map(Record.get(levels, type), ({ version }) => VersionTree.columnOf(version, field));
 
 describe("OntologyTree.make", () => {
   const Thing = Type.make("Thing", { fields: { name: Schema.String } });

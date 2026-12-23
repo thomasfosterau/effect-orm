@@ -2,8 +2,8 @@ import * as Option from "effect/Option";
 import { definedKeys } from "../defined.ts";
 import type { MutableRow, OpaqueColumns } from "../row.ts";
 import { DeclarationError } from "../../DeclarationError.ts";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import type * as DialectTypes from "../../Dialect.ts";
 import {
@@ -50,7 +50,7 @@ export type ValuesColumnValue<C> = C extends {
     : Option.Option<T>
   : never;
 
-export type ValuesRow<C extends Record<string, ValuesColumn<any>>> = {
+export type ValuesRow<C extends globalThis.Record<string, ValuesColumn<any>>> = {
   readonly [K in keyof C]: ValuesColumnValue<C[K]>;
 };
 
@@ -66,21 +66,24 @@ export type ValuesRow<C extends Record<string, ValuesColumn<any>>> = {
  *     db.select({ title: posts.title, label: wanted.label })
  *       .from(posts).innerJoin(wanted, eq(wanted.id, posts.id))
  */
-export const values = <const A extends string, const C extends Record<string, ValuesColumn<any>>>(
+export const values = <
+  const A extends string,
+  const C extends globalThis.Record<string, ValuesColumn<any>>,
+>(
   alias: A,
   columns: C,
   rows: ReadonlyArray<ValuesRow<C>>,
 ): Derived<A, ValuesRow<C>, never, DialectTypes.DialectsOf<C[keyof C]["schema"]>> => {
-  const entries: ReadonlyArray<readonly [string, ValuesColumn<any>]> = R.toEntries(columns);
+  const entries: ReadonlyArray<readonly [string, ValuesColumn<any>]> = Record.toEntries(columns);
   const keys = entries.map(([k]) => k);
-  if (Arr.isReadonlyArrayEmpty(keys))
+  if (Array.isReadonlyArrayEmpty(keys))
     throw new DeclarationError({ message: `Query.values("${alias}") needs a column` });
   const codec = (col: ValuesColumn<any>): AnyCodec =>
     col.config.notNull ? col.schema : nullableCodec(col.schema);
-  if (Arr.isReadonlyArrayEmpty(rows))
+  if (Array.isReadonlyArrayEmpty(rows))
     throw new DeclarationError({ message: `Query.values("${alias}") needs a row` });
   const list = (cast: boolean): Node => {
-    const parts: Array<Node | string> = ["VALUES "];
+    const parts: globalThis.Array<Node | string> = ["VALUES "];
     rows.forEach((row, r) => {
       parts.push(r ? ", (" : "(");
       entries.forEach(([k, col], i) => {
@@ -112,7 +115,7 @@ export const values = <const A extends string, const C extends Record<string, Va
   });
   const table = Table.unsafeMakeDerived(
     alias,
-    R.fromEntries(entries.map(([k, col]) => [k, codec(col)])),
+    Record.fromEntries(entries.map(([k, col]) => [k, codec(col)])),
     {
       sqlName: "",
       source,
@@ -203,7 +206,10 @@ export const recursive = <
 ): Derived<
   A,
   Simplify<
-    OperandRow<Q> & OpaqueColumns<Seq> & Readonly<Record<Mark, boolean>> & OpaqueColumns<Path>
+    OperandRow<Q> &
+      OpaqueColumns<Seq> &
+      Readonly<globalThis.Record<Mark, boolean>> &
+      OpaqueColumns<Path>
   >,
   OperandOuter<Q> | Exclude<OperandOuter<S>, A>,
   OperandDialects<Q> | OperandDialects<S>
@@ -226,7 +232,7 @@ export const recursive = <
   };
   const fields = { ...start.plan.fieldSchemas };
   const columns = (keys: ReadonlyArray<string>) => {
-    if (Arr.isReadonlyArrayEmpty(keys))
+    if (Array.isReadonlyArrayEmpty(keys))
       throw new DeclarationError({
         message: `Query.recursive("${name}"): SEARCH and CYCLE need columns`,
       });
@@ -245,7 +251,7 @@ export const recursive = <
       });
     return identifier(k);
   };
-  const parts: Array<Node | string> = [];
+  const parts: globalThis.Array<Node | string> = [];
   if (search) {
     parts.push(`SEARCH ${search.first === "depth" ? "DEPTH" : "BREADTH"} FIRST BY `);
     parts.push(...columns(search.by), " SET ", fresh(search.set));

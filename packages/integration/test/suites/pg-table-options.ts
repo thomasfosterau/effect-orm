@@ -7,7 +7,7 @@ import { describe, expect } from "vite-plus/test";
 import { Constraint, Database } from "@thomasfosterau/effect-orm";
 import { Column, Table } from "@thomasfosterau/effect-orm-pg";
 import { type Harness, rawQuery, setup, test } from "../harness.ts";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Order from "effect/Order";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -34,9 +34,9 @@ const state = () =>
     Effect.flatMap(Schema.decodeUnknownEffect(ClassRows)),
     Effect.map((rows) => ({
       relpersistence: rows[0]?.relpersistence,
-      reloptions: Arr.sort(
+      reloptions: Array.sort(
         Option.getOrElse(
-          Option.flatMap(Arr.head(rows), (row) => row.reloptions),
+          Option.flatMap(Array.head(rows), (row) => row.reloptions),
           (): ReadonlyArray<string> => [],
         ),
         Order.String,

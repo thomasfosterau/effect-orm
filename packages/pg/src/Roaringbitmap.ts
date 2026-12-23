@@ -18,7 +18,7 @@
  * negative numbers sort after positive ones), whichever output format the
  * server is set to (`roaringbitmap.output_format`).
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -45,7 +45,7 @@ import {
   resultOf,
 } from "@thomasfosterau/effect-orm/Expr";
 import * as Extension from "./Extension.ts";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 
 /** The `roaringbitmap` extension. */
 export const extension: Extension.Extension<"roaringbitmap"> = Extension.make("roaringbitmap");
@@ -58,7 +58,7 @@ const SERIAL_COOKIE_NO_RUN = 12346;
 const SERIAL_COOKIE = 12347;
 
 /** Decode Roaring's portable serialization (what `bytea` output holds). */
-export const deserialize = (bytes: Uint8Array): Option.Option<Array<number>> => {
+export const deserialize = (bytes: Uint8Array): Option.Option<globalThis.Array<number>> => {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (bytes.length < 4) return bytes.byteLength === 0 ? Option.some([]) : Option.none();
   let pos = 0;
@@ -83,17 +83,17 @@ export const deserialize = (bytes: Uint8Array): Option.Option<Array<number>> => 
   } else if (cookie === SERIAL_COOKIE_NO_RUN) {
     size = u32();
   } else return Option.none();
-  const keys: Array<number> = [];
-  const cards: Array<number> = [];
+  const keys: globalThis.Array<number> = [];
+  const cards: globalThis.Array<number> = [];
   for (let i = 0; i < size; i++) {
     keys.push(u16());
     cards.push(u16() + 1);
   }
   if (Option.isNone(runs) || size >= 4) pos += 4 * size; // offsets
-  const out: Array<number> = [];
+  const out: globalThis.Array<number> = [];
   const push = (key: number, low: number) => out.push(((key << 16) | low) >> 0);
   for (let i = 0; i < size; i++) {
-    const key = Arr.getUnsafe(keys, i);
+    const key = Array.getUnsafe(keys, i);
     const isRun = Option.isSome(runs) && (((runs.value[i >> 3] ?? 0) >> (i & 7)) & 1) === 1;
     if (isRun) {
       const n = u16();
@@ -102,8 +102,8 @@ export const deserialize = (bytes: Uint8Array): Option.Option<Array<number>> => 
         const length = u16();
         for (let v = start; v <= start + length; v++) push(key, v);
       }
-    } else if (Arr.getUnsafe(cards, i) <= 4096) {
-      for (let j = 0; j < Arr.getUnsafe(cards, i); j++) push(key, u16());
+    } else if (Array.getUnsafe(cards, i) <= 4096) {
+      for (let j = 0; j < Array.getUnsafe(cards, i); j++) push(key, u16());
     } else {
       for (let w = 0; w < 1024; w++) {
         const word = view.getBigUint64(pos, true);
@@ -123,7 +123,7 @@ const fromHex = (hex: string): Uint8Array => {
   return bytes;
 };
 
-const parse = (text: string): Option.Option<Array<number>> => {
+const parse = (text: string): Option.Option<globalThis.Array<number>> => {
   const t = text.trim();
   if (t.startsWith("\\x")) {
     const hex = t.slice(2);
@@ -184,7 +184,7 @@ const intNode = (n: IntArg<string>): Node =>
   isExpr(n) ? n.node : raw(param(n, Schema.Int), "::integer");
 
 const call = (name: string, args: ReadonlyArray<Node>): Node => {
-  const parts: Array<string | Node> = [`${name}(`];
+  const parts: globalThis.Array<string | Node> = [`${name}(`];
   args.forEach((a, i) => parts.push(...(i ? [", ", a] : [a])));
   return raw(...parts, ")");
 };
@@ -251,9 +251,9 @@ type Test<X> = <B extends BitmapArg<string>, O extends X>(
 const otherNode = (o: IntArg<string> | BitmapArg<string>): Node =>
   // SAFETY: what is left of the union after numbers: an array is a bitmap's members, anything else
   // an expression.
-  P.isNumber(o)
+  Predicate.isNumber(o)
     ? intNode(o)
-    : Array.isArray(o)
+    : globalThis.Array.isArray(o)
       ? bitmapNode(o as Bitmap)
       : (o as Expr<unknown, string>).node;
 

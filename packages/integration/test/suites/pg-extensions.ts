@@ -4,7 +4,7 @@
  * `Pgvector.extension`). The CI
  * images (pgvector, PostGIS) ship contrib plus their own extensions.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import { describe, expect } from "vite-plus/test";
 import {
@@ -23,10 +23,10 @@ import {
   Tin,
 } from "@thomasfosterau/effect-orm-pg";
 import { type Harness, rawQuery, test } from "../harness.ts";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 
 const typed: ReadonlyArray<string> = [
-  ...R.values(Extensions).map((extension) => extension.name),
+  ...Record.values(Extensions).map((extension) => extension.name),
   ...[
     Postgis,
     Pgvector,
@@ -51,7 +51,7 @@ export const postgresExtensions = (h: Harness) => {
         const missing = rows
           .map((row) => String(row.name))
           // Packagers' versioned aliases, such as postgis-3.
-          .filter((name) => !/-\d+$/.test(name) && !Arr.contains(typed, name));
+          .filter((name) => !/-\d+$/.test(name) && !Array.contains(typed, name));
         expect(missing).toEqual([]);
       }),
     );

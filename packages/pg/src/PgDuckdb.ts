@@ -21,9 +21,9 @@
  * for the role in `duckdb.postgres_role`.
  */
 import * as Effect from "effect/Effect";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import type { MutableRow } from "@thomasfosterau/effect-orm/internal/row";
-import * as Fn from "effect/Function";
+import { cast } from "effect/Function";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { Dialect, Table } from "@thomasfosterau/effect-orm";
@@ -32,8 +32,8 @@ import { type Node, raw } from "@thomasfosterau/effect-orm/Expr";
 import * as Extension from "./Extension.ts";
 import { withLocalSettings } from "./internal/settings.ts";
 import * as PgTable from "./Table.ts";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 
 const pg = Dialect.postgres;
 
@@ -41,12 +41,12 @@ const pg = Dialect.postgres;
 export const extension: Extension.Extension<"pg_duckdb"> = Extension.make("pg_duckdb");
 
 /** Options passed to DuckDB's reader as `name := value`: strings, numbers, booleans. */
-export type ReaderOptions = Readonly<Record<string, string | number | boolean>>;
+export type ReaderOptions = Readonly<globalThis.Record<string, string | number | boolean>>;
 
 const literal = (v: string | number | boolean | ReadonlyArray<string>) =>
-  Array.isArray(v)
+  globalThis.Array.isArray(v)
     ? `ARRAY[${v.map((x) => pg.literal(x)).join(", ")}]`
-    : P.isString(v)
+    : Predicate.isString(v)
       ? pg.literal(v)
       : String(v);
 
@@ -54,11 +54,15 @@ const literal = (v: string | number | boolean | ReadonlyArray<string>) =>
  * A DuckDB reader's rows, as a table to select from. Its SQL name is
  * `never`: it belongs to no database, so any client can read it.
  */
-export type Source<A extends string, B extends Record<string, AnyColumnBuilder>> = PgTable.Of<
-  Table.Table<A, Table.BindColumns<A, B>, never>
->;
+export type Source<
+  A extends string,
+  B extends globalThis.Record<string, AnyColumnBuilder>,
+> = PgTable.Of<Table.Table<A, Table.BindColumns<A, B>, never>>;
 
-const source = <const A extends string, const B extends Record<string, AnyColumnBuilder>>(
+const source = <
+  const A extends string,
+  const B extends globalThis.Record<string, AnyColumnBuilder>,
+>(
   fn: string,
   path: string | ReadonlyArray<string>,
   alias: A,
@@ -70,10 +74,10 @@ const source = <const A extends string, const B extends Record<string, AnyColumn
   const q = pg.quote(alias);
   const args = [
     literal(path),
-    ...R.toEntries(options).map(([k, v]) => `${k} := ${literal(v)}`),
+    ...Record.toEntries(options).map(([k, v]) => `${k} := ${literal(v)}`),
   ].join(", ");
   const rebound: MutableRow = {};
-  Arr.forEach(R.toEntries(m.columns), ([key, column]) => {
+  Array.forEach(Record.toEntries(m.columns), ([key, column]) => {
     // SAFETY: every column of a table has a name and a config with its SQL type.
     const c = column as {
       readonly name: string;
@@ -88,9 +92,9 @@ const source = <const A extends string, const B extends Record<string, AnyColumn
     };
   });
   // SAFETY: `rebound` holds every column of `table`, under the same keys, with only its nodes replaced.
-  const columnsOut = Fn.cast<typeof rebound, Table.BindColumns<A, B>>(rebound);
+  const columnsOut = cast<typeof rebound, Table.BindColumns<A, B>>(rebound);
   // SAFETY: `table` with its columns rebound and its source replaced, which is what `Source` describes.
-  return Fn.cast<object, Source<A, B>>({
+  return cast<object, Source<A, B>>({
     ...table,
     ...columnsOut,
     [Table.TableTypeId]: {
@@ -105,7 +109,7 @@ const source = <const A extends string, const B extends Record<string, AnyColumn
 /** Parquet files (a path, a glob, or several paths), as a table to select from. */
 export const readParquet = <
   const A extends string,
-  const B extends Record<string, AnyColumnBuilder>,
+  const B extends globalThis.Record<string, AnyColumnBuilder>,
 >(
   path: string | ReadonlyArray<string>,
   alias: A,
@@ -114,7 +118,10 @@ export const readParquet = <
 ) => source("read_parquet", path, alias, columns, options);
 
 /** CSV files, as a table to select from. */
-export const readCsv = <const A extends string, const B extends Record<string, AnyColumnBuilder>>(
+export const readCsv = <
+  const A extends string,
+  const B extends globalThis.Record<string, AnyColumnBuilder>,
+>(
   path: string | ReadonlyArray<string>,
   alias: A,
   columns: B,
@@ -122,7 +129,10 @@ export const readCsv = <const A extends string, const B extends Record<string, A
 ) => source("read_csv", path, alias, columns, options);
 
 /** JSON files (newline-delimited or arrays), as a table to select from. */
-export const readJson = <const A extends string, const B extends Record<string, AnyColumnBuilder>>(
+export const readJson = <
+  const A extends string,
+  const B extends globalThis.Record<string, AnyColumnBuilder>,
+>(
   path: string | ReadonlyArray<string>,
   alias: A,
   columns: B,
@@ -132,7 +142,7 @@ export const readJson = <const A extends string, const B extends Record<string, 
 /** An Iceberg table, as a table to select from. */
 export const icebergScan = <
   const A extends string,
-  const B extends Record<string, AnyColumnBuilder>,
+  const B extends globalThis.Record<string, AnyColumnBuilder>,
 >(
   path: string,
   alias: A,
@@ -141,7 +151,10 @@ export const icebergScan = <
 ) => source("iceberg_scan", path, alias, columns, options);
 
 /** A Delta table, as a table to select from. */
-export const deltaScan = <const A extends string, const B extends Record<string, AnyColumnBuilder>>(
+export const deltaScan = <
+  const A extends string,
+  const B extends globalThis.Record<string, AnyColumnBuilder>,
+>(
   path: string,
   alias: A,
   columns: B,

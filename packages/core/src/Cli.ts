@@ -20,7 +20,7 @@ import type * as Database from "./Database.ts";
 import * as MigrationFiles from "./MigrationFiles.ts";
 import * as Snapshot from "./Snapshot.ts";
 import { definedKeys } from "./internal/defined.ts";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 
 // ---------------------------------------------------------------------------
 // Config
@@ -107,13 +107,14 @@ export const loadConfig = Effect.fn("effect-orm.cli.loadConfig")(function* (
       out: path.resolve(dir, d.out ?? "./migrations"),
       snapshot: Snapshot.fromDatabase(d.database, d.dialect.renderer.dialect),
     }));
-  if (Arr.isReadonlyArrayEmpty(targets)) {
+  if (Array.isReadonlyArrayEmpty(targets)) {
     return yield* fail(
       Option.isSome(only)
         ? `${file} declares no database named "${only.value}"`
         : `${file} declares no databases`,
     );
   }
+
   return targets;
 });
 
@@ -133,7 +134,7 @@ const asUserError = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   );
 
 const list = (title: string, lines: ReadonlyArray<string>) =>
-  Arr.isReadonlyArrayEmpty(lines)
+  Array.isReadonlyArrayEmpty(lines)
     ? Effect.void
     : Console.log([title, ...lines.map((l) => `  - ${l}`)].join("\n"));
 
@@ -261,7 +262,7 @@ const verify = Command.make("verify", {}, () =>
         ? Effect.gen(function* () {
             const result = yield* verifyLive(t.snapshot);
             yield* list("Not compared:", result.unchecked);
-            if (Arr.isReadonlyArrayNonEmpty(result.differences)) {
+            if (Array.isReadonlyArrayNonEmpty(result.differences)) {
               return yield* fail(
                 `${t.database.name} differs from its declaration:\n${result.differences.map((d) => `  - ${d}`).join("\n")}`,
               );
@@ -284,7 +285,7 @@ const plan = Command.make("plan", {}, () =>
       Effect.gen(function* () {
         const p = yield* (yield* migrator(t)).plan(t.database);
         yield* Console.log(
-          Arr.isReadonlyArrayEmpty(p.statements)
+          Array.isReadonlyArrayEmpty(p.statements)
             ? `${t.database.name}: up to date`
             : `${t.database.name}:\n${p.statements.map((s) => `${s};`).join("\n")}`,
         );
@@ -309,7 +310,7 @@ const apply = Command.make(
             allowDestructive: allowDestructive || t.allowDestructive === true,
           });
           yield* Console.log(
-            `${t.database.name}: ${Arr.isReadonlyArrayEmpty(p.statements) ? "up to date" : `ran ${p.statements.length} statements`}`,
+            `${t.database.name}: ${Array.isReadonlyArrayEmpty(p.statements) ? "up to date" : `ran ${p.statements.length} statements`}`,
           );
         }),
       ),

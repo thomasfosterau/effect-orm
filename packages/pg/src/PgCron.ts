@@ -22,7 +22,7 @@
  * To run a job in another database, set `database`.
  */
 import type { SqlNullable } from "@thomasfosterau/effect-orm/internal/wire";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as Option from "effect/Option";
@@ -36,7 +36,7 @@ import { type Expr, isExpr } from "@thomasfosterau/effect-orm/Expr";
 import * as Column from "./Column.ts";
 import * as Extension from "./Extension.ts";
 import * as PgTable from "./Table.ts";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 
 const pg = Dialect.postgres;
 const lit = (v: string) => pg.literal(v);
@@ -129,7 +129,7 @@ export const job = <const Name extends string>(
 
 const jobId = (name: string) => `(SELECT jobid FROM cron.job WHERE jobname = ${lit(name)})`;
 
-const scheduleSql = (name: string, d: JobDefinition): Array<string> => {
+const scheduleSql = (name: string, d: JobDefinition): globalThis.Array<string> => {
   const schedule =
     d.database !== undefined
       ? `SELECT cron.schedule_in_database(${lit(name)}, ${lit(d.schedule)}, ${lit(d.command)}, ${lit(d.database)}${d.username !== undefined ? `, ${lit(d.username)}` : ""})`
@@ -258,7 +258,7 @@ export const runs = (
       end_time: SqlNullable<Date | string>;
     }>`SELECT d.runid, d.status, d.return_message, d.start_time, d.end_time
       FROM cron.job_run_details d JOIN cron.job j ON j.jobid = d.jobid
-      WHERE j.jobname = ${P.isString(jobRef) ? jobRef : jobRef.name}
+      WHERE j.jobname = ${Predicate.isString(jobRef) ? jobRef : jobRef.name}
       ORDER BY d.runid DESC LIMIT ${options.limit ?? 20}`.pipe(
       Effect.map((rows) =>
         rows.map((r) => ({
@@ -282,7 +282,7 @@ export const schedule = (
     sql<{
       id: number | string | bigint;
     }>`SELECT cron.schedule(${name}, ${cron}, ${commandSql(command)}) AS id`.pipe(
-      Effect.map((rows) => Number(Arr.getUnsafe(rows, 0).id)),
+      Effect.map((rows) => Number(Array.getUnsafe(rows, 0).id)),
     ),
   );
 

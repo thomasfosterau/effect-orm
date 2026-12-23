@@ -2,7 +2,7 @@
  * Postgres arrays as values: `ARRAY[...]`, subscripts and slices, and the
  * array functions (`array_length`, `cardinality`, `array_position`...).
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import { describe, expect, expectTypeOf } from "vite-plus/test";
@@ -40,7 +40,7 @@ export const postgresArrays = (h: Harness) => {
           })
           .from(lists)
           .orderBy(asc(lists.id));
-        expectTypeOf(Arr.getUnsafe(rows, 0)).toEqualTypeOf<{
+        expectTypeOf(Array.getUnsafe(rows, 0)).toEqualTypeOf<{
           readonly first: Option.Option<string>;
           readonly past: Option.Option<string>;
           readonly middle: ReadonlyArray<string>;

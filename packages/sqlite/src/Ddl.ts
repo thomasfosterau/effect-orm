@@ -2,7 +2,7 @@
  * SQLite DDL rendering from schema snapshots.
  */
 import * as Option from "effect/Option";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { constraintBody } from "@thomasfosterau/effect-orm/internal/constraintBody";
 import { Dialect, Migration, type Snapshot } from "@thomasfosterau/effect-orm";
 
@@ -103,7 +103,7 @@ export const createTable = (table: Snapshot.TableSnapshot, name: string = table.
     readonly withoutRowid?: boolean;
   };
   Option.map(
-    Arr.findFirst(postgresOptions, (k) => k in options),
+    Array.findFirst(postgresOptions, (k) => k in options),
     (k) => Migration.unsupported(`Table ${table.name}: SQLite has no ${k} (a Postgres option)`),
   );
   const strict = options.strict === true;

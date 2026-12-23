@@ -17,12 +17,12 @@
  * columns and indexes that use it would have to be rebuilt.
  */
 import { Dialect, Migration, SchemaObject } from "@thomasfosterau/effect-orm";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import type { MutableFields } from "@thomasfosterau/effect-orm/internal/row";
 import type { CollationRef } from "@thomasfosterau/effect-orm/Column";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { definedEntries } from "@thomasfosterau/effect-orm/internal/defined";
 
 export interface Options {
@@ -78,7 +78,7 @@ const declare = (name: string, definition: CollationDefinition, namespace?: stri
 export const make = (name: string, options: Options): Collation => {
   const { namespace, ...rest } = options;
   const definition: MutableFields = {};
-  Arr.forEach(definedEntries(rest), ([k, v]) => {
+  Array.forEach(definedEntries(rest), ([k, v]) => {
     definition[k] = v;
   });
   return declare(name, definition, namespace);
@@ -92,7 +92,7 @@ export const copy = (
 ): Collation =>
   declare(
     name,
-    { from: P.isString(from) ? Dialect.postgres.quote(from) : from.collation },
+    { from: Predicate.isString(from) ? Dialect.postgres.quote(from) : from.collation },
     options?.namespace,
   );
 

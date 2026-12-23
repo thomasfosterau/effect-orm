@@ -32,9 +32,9 @@ import { Migration, type Snapshot } from "@thomasfosterau/effect-orm";
 import type { AnyCodec, ColumnBuilder } from "@thomasfosterau/effect-orm/Column";
 import { nullable } from "@thomasfosterau/effect-orm/Expr";
 import { defined } from "@thomasfosterau/effect-orm/internal/defined";
-import * as P from "effect/Predicate";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Array from "effect/Array";
+import * as Record from "effect/Record";
 
 type AnyBuilder = ColumnBuilder<AnyCodec, boolean, boolean, boolean, boolean>;
 
@@ -70,7 +70,7 @@ const invalid = (message: string, actual: unknown) =>
 /** Split a row's text form into its fields' texts (`none` for NULL). */
 export const parseRow = (text: string): Option.Option<ReadonlyArray<Option.Option<string>>> => {
   if (text[0] !== "(" || text[text.length - 1] !== ")") return Option.none();
-  const out: Array<Option.Option<string>> = [];
+  const out: globalThis.Array<Option.Option<string>> = [];
   const end = text.length - 1;
   let i = 1;
   for (;;) {
@@ -123,7 +123,7 @@ export const formatRow = (fields: ReadonlyArray<Option.Option<string>>): string 
     .join(",")})`;
 
 const hex = (bytes: Uint8Array) =>
-  `\\x${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
+  `\\x${globalThis.Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
 
 const isJson = (sqlType: string) => /^jsonb?$/i.test(sqlType);
 const decodeJsonText = SchemaParser.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
@@ -148,21 +148,21 @@ const toText = (value: unknown): string =>
     ? value.toISOString()
     : value instanceof Uint8Array
       ? hex(value)
-      : P.isBoolean(value)
+      : Predicate.isBoolean(value)
         ? value
           ? "t"
           : "f"
-        : P.isObjectOrArray(value)
+        : Predicate.isObjectOrArray(value)
           ? jsonText(value)
           : String(value);
 
 const fieldCodec = (b: AnyBuilder): AnyCodec => (b.config.notNull ? b.schema : nullable(b.schema));
 
 const codecFor = <F extends Fields>(name: string, fields: F) => {
-  const entries = R.toEntries(fields);
+  const entries = Record.toEntries(fields);
   // SAFETY: the struct of the fields' decoded types decodes and encodes `Value<F>`.
   const typeSchema = Schema.Struct(
-    R.fromEntries(entries.map(([k, b]) => [k, Schema.toType(fieldCodec(b))])),
+    Record.fromEntries(entries.map(([k, b]) => [k, Schema.toType(fieldCodec(b))])),
   ) as Schema.Codec<Value<F>, Value<F>, never, never>;
   // SAFETY: the text form decodes to `Value<F>` through the struct above.
   return Schema.String.pipe(
@@ -180,7 +180,7 @@ const codecFor = <F extends Fields>(name: string, fields: F) => {
               entries,
               ([, b], i) => {
                 const decode = SchemaParser.decodeUnknownEffect(fieldCodec(b));
-                return Option.match(Option.flatten(Arr.get(parts, i)), {
+                return Option.match(Option.flatten(Array.get(parts, i)), {
                   onNone: () => decode(null),
                   onSome: (part) =>
                     isJson(b.config.sqlType)
@@ -191,7 +191,7 @@ const codecFor = <F extends Fields>(name: string, fields: F) => {
               { concurrency: 1 },
             ),
             // SAFETY: the values are the fields' values, in the fields' order.
-            (values) => R.fromEntries(entries.map(([k], i) => [k, values[i]])) as Value<F>,
+            (values) => Record.fromEntries(entries.map(([k], i) => [k, values[i]])) as Value<F>,
           );
         },
         encode: (value: Value<F>) =>
@@ -222,9 +222,9 @@ export const make = <const F extends Fields>(
       name,
       namespace: options?.namespace,
       snapshot: (ctx) => ({
-        dependsOn: R.values(fields).flatMap((b) => b.config.dependsOn.map(ctx.keyOf)),
+        dependsOn: Record.values(fields).flatMap((b) => b.config.dependsOn.map(ctx.keyOf)),
         definition: {
-          fields: R.toEntries(fields).map(([k, b]) => [k, b.config.sqlType] as const),
+          fields: Record.toEntries(fields).map(([k, b]) => [k, b.config.sqlType] as const),
         } satisfies CompositeDefinition,
       }),
     }),
@@ -280,10 +280,10 @@ export const kinds = {
         ),
       ];
       return Option.some(
-        Arr.isReadonlyArrayNonEmpty(actions)
+        Array.isReadonlyArrayNonEmpty(actions)
           ? [`ALTER TYPE ${qn(after)} ${actions.join(", ")} CASCADE`]
           : [],
       );
     },
   }),
-} satisfies Record<string, Migration.KindRenderer>;
+} satisfies globalThis.Record<string, Migration.KindRenderer>;

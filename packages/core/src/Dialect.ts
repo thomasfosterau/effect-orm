@@ -12,8 +12,8 @@ import { DeclarationError } from "./DeclarationError.ts";
 import * as Schema from "effect/Schema";
 import type * as Statement from "effect/sql/Statement";
 import type { FragmentNode, Node, ParamNode } from "./Expr.ts";
-import * as P from "effect/Predicate";
-import * as Arr from "effect/Array";
+import * as Predicate from "effect/Predicate";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 
 export interface Dialect {
@@ -83,13 +83,13 @@ const allowed = {
 
 /** The options are rendered into raw SQL, so reject anything outside the declared values. */
 const checkValues = (options: TransactionOptions): void => {
-  Arr.forEach(["isolationLevel", "accessMode", "behavior"] as const, (key) => {
+  Array.forEach(["isolationLevel", "accessMode", "behavior"] as const, (key) => {
     const value = options[key];
     // SAFETY: `allowed` lists the accepted values of each option.
     if (value !== undefined && !(allowed[key] as ReadonlyArray<string>).includes(value))
       throw new TransactionOptionsError(`Invalid transaction option ${key}: ${value}`);
   });
-  if (options.deferrable !== undefined && !P.isBoolean(options.deferrable))
+  if (options.deferrable !== undefined && !Predicate.isBoolean(options.deferrable))
     throw new TransactionOptionsError(
       `Invalid transaction option deferrable: ${String(options.deferrable)}`,
     );
@@ -113,7 +113,7 @@ const doubleQuote = (id: string) => `"${noNul(id).replace(/"/g, '""')}"`;
 const quoteString = (text: string) => `'${noNul(text).replace(/'/g, "''")}'`;
 
 const hex = (bytes: Uint8Array) =>
-  Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  globalThis.Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 
 const literalWith =
   (
@@ -123,18 +123,18 @@ const literalWith =
   ) =>
   (value: unknown): string => {
     if (value === null || value === undefined) return "NULL";
-    if (P.isNumber(value))
+    if (Predicate.isNumber(value))
       // String(-0) is "0", which loses the sign a REAL keeps.
       return Number.isFinite(value)
         ? Object.is(value, -0)
           ? "-0.0"
           : String(value)
         : nonFinite(value);
-    if (P.isBigInt(value)) return String(value);
-    if (P.isBoolean(value)) return bool(value);
+    if (Predicate.isBigInt(value)) return String(value);
+    if (Predicate.isBoolean(value)) return bool(value);
     if (value instanceof Date) return quoteString(value.toISOString());
     if (value instanceof Uint8Array) return bytes(value);
-    return quoteString(P.isString(value) ? value : jsonText(value));
+    return quoteString(Predicate.isString(value) ? value : jsonText(value));
   };
 
 /** SQLite reads an overflowing REAL literal as ±Inf, and has no NaN (it stores NULL). */
@@ -148,7 +148,7 @@ export const sqlite: Dialect = {
   quote: doubleQuote,
   placeholder: () => "?",
   bind: (value) =>
-    P.isBoolean(value) ? (value ? 1 : 0) : value instanceof Date ? value.getTime() : value,
+    Predicate.isBoolean(value) ? (value ? 1 : 0) : value instanceof Date ? value.getTime() : value,
   literal: (value) =>
     value instanceof Date
       ? String(value.getTime())
@@ -172,7 +172,7 @@ export const sqlite: Dialect = {
 
 const pgElementText = (v: unknown): string =>
   // oxlint-disable-next-line typescript/no-base-to-string -- the Date and object cases are handled above, so only primitives reach String, and those never use Object's default toString.
-  v instanceof Date ? v.toISOString() : P.isObjectOrArray(v) ? jsonText(v) : String(v);
+  v instanceof Date ? v.toISOString() : Predicate.isObjectOrArray(v) ? jsonText(v) : String(v);
 
 /** A Postgres array value in its text form: `{"a","b"}`, nested for more dimensions. */
 const pgArrayText = (values: ReadonlyArray<unknown>): string =>
@@ -180,7 +180,7 @@ const pgArrayText = (values: ReadonlyArray<unknown>): string =>
     .map((v) =>
       v === null || v === undefined
         ? "NULL"
-        : Array.isArray(v)
+        : globalThis.Array.isArray(v)
           ? pgArrayText(v)
           : `"${pgElementText(v).replace(/["\\]/g, "\\$&")}"`,
     )
@@ -196,20 +196,21 @@ export const postgres: Dialect = {
   name: "postgres",
   quote: doubleQuote,
   placeholder: (i) => `$${i + 1}`,
-  literal: (value) => (Array.isArray(value) ? quoteString(pgArrayText(value)) : pgLiteral(value)),
+  literal: (value) =>
+    globalThis.Array.isArray(value) ? quoteString(pgArrayText(value)) : pgLiteral(value),
   noLimit: "ALL",
   defaultInValues: true,
   beginTransaction: (options) => {
     checkValues(options);
     if (options.behavior !== undefined)
       throw unsupported("Postgres", `behavior "${options.behavior}"`);
-    const modes: Array<string> = [];
+    const modes: globalThis.Array<string> = [];
     if (options.isolationLevel !== undefined)
       modes.push(`ISOLATION LEVEL ${options.isolationLevel.toUpperCase()}`);
     if (options.accessMode !== undefined) modes.push(options.accessMode.toUpperCase());
     if (options.deferrable !== undefined)
       modes.push(options.deferrable ? "DEFERRABLE" : "NOT DEFERRABLE");
-    return Arr.isReadonlyArrayEmpty(modes)
+    return Array.isReadonlyArrayEmpty(modes)
       ? Option.none()
       : Option.some(`BEGIN ${modes.join(", ")}`);
   },
@@ -257,10 +258,10 @@ export const splitSlots = <A>(
   compiled: Compiled,
   onText: (text: string) => A,
   onSlot: (slot: Slot, index: number) => A,
-): Array<A> => {
-  const out: Array<A> = [];
+): globalThis.Array<A> => {
+  const out: globalThis.Array<A> = [];
   let last = 0;
-  Arr.forEach(compiled.text.matchAll(MARKER), (m) => {
+  Array.forEach(compiled.text.matchAll(MARKER), (m) => {
     if (m.index > last) out.push(onText(compiled.text.slice(last, m.index)));
     const i = Number(m[1]);
     const slot = compiled.slots[i];
@@ -289,7 +290,7 @@ const renderFragment = (
               message: "An Effect fragment with literal parameters cannot be inlined",
             });
           // A literal's own placeholders are already in its text.
-          Arr.forEach(segment.params ?? [], (p) => {
+          Array.forEach(segment.params ?? [], (p) => {
             bind(p);
           });
           return segment.value;
@@ -321,13 +322,13 @@ export const inlineSql = (compiled: Compiled, dialect: Dialect): string =>
     compiled,
     (t) => t,
     (slot) =>
-      P.isTagged(slot, "Param")
+      Predicate.isTagged(slot, "Param")
         ? dialect.literal(Schema.encodeUnknownSync(slot.encoder)(slot.value))
         : renderFragment(dialect, slot.fragment, (v) => dialect.literal(v), true),
   ).join("");
 
 export class Compiler {
-  readonly slots: Array<Slot> = [];
+  readonly slots: globalThis.Array<Slot> = [];
   /** The common table expressions in scope (`WITH`): rendered by name in FROM / JOIN. */
   readonly ctes = new WeakSet<object>();
   /** With `inline`, parameters are encoded and rendered as literals (for views). */
@@ -358,7 +359,9 @@ export class Compiler {
         this.slots.push(node);
         return marker(this.slots.length - 1);
       case "Raw":
-        return node.parts.map((p) => (P.isString(p) ? noNul(p) : this.node(p, qualify))).join("");
+        return node.parts
+          .map((p) => (Predicate.isString(p) ? noNul(p) : this.node(p, qualify)))
+          .join("");
       case "Identifier":
         return this.quote(node.name);
       case "Subquery":
@@ -375,7 +378,7 @@ export class Compiler {
   }
 
   done(text: string): Compiled {
-    const params: Array<unknown> = [];
+    const params: globalThis.Array<unknown> = [];
     const bind = (value: unknown) => {
       params.push(value);
       return this.dialect.placeholder(params.length - 1);
@@ -385,7 +388,7 @@ export class Compiler {
       partial,
       (t) => t,
       (slot) =>
-        P.isTagged(slot, "Param")
+        Predicate.isTagged(slot, "Param")
           ? bind(slot.value)
           : renderFragment(this.dialect, slot.fragment, bind, false),
     ).join("");

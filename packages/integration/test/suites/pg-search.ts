@@ -8,8 +8,8 @@ import { describe, expect } from "vite-plus/test";
 import { Database, desc, eq, Table } from "@thomasfosterau/effect-orm";
 import { Column, Extensions, Pgvector, Search } from "@thomasfosterau/effect-orm-pg";
 import { type Harness, setup, test, plain } from "../harness.ts";
-import * as P from "effect/Predicate";
-import * as Arr from "effect/Array";
+import * as Predicate from "effect/Predicate";
+import * as Array from "effect/Array";
 import * as Order from "effect/Order";
 
 const byTitle = (rows: ReadonlyArray<{ readonly title: string }>) => rows.map((r) => r.title);
@@ -49,12 +49,14 @@ export const postgresSearch = (h: Harness) => {
           .where(Search.matches(docs.search, q))
           .orderBy(desc(rank), docs.id);
         expect(
-          Arr.sort(
+          Array.sort(
             rows.map((r) => r.title),
             Order.String,
           ),
         ).toEqual(["Cats and rats", "The fat cat sat on the mat"]);
-        expect(rows.every((r) => P.isNumber(plain(r.rank)) && plain(r.rank) > 0)).toBe(true);
+        expect(rows.every((r) => Predicate.isNumber(plain(r.rank)) && plain(r.rank) > 0)).toBe(
+          true,
+        );
         const config = yield* db
           .select({ config: docs.config })
           .from(docs)
@@ -146,7 +148,7 @@ export const postgresSearch = (h: Harness) => {
             .where(Search.similar(items.name, "postgre"))
             .orderBy(desc(score));
           expect(rows.map((r) => r.name)).toEqual(["postgres", "postgis"]);
-          expect(Arr.getUnsafe(rows, 0).score).toBeGreaterThan(Arr.getUnsafe(rows, 1).score);
+          expect(Array.getUnsafe(rows, 0).score).toBeGreaterThan(Array.getUnsafe(rows, 1).score);
           const words = yield* db
             .select({ name: items.name, score: Search.wordSimilarity("lite", items.name) })
             .from(items)

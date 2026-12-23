@@ -4,7 +4,7 @@
  * any size is one statement text with one parameter; others are listed in
  * `IN (...)` chunks small enough for D1's 100 bound parameters.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { jsonText } from "./json.ts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -19,7 +19,7 @@ import {
   SqlBoolean,
   variant,
 } from "../Expr.ts";
-import * as P from "effect/Predicate";
+import { isBigInt, isNumber, isString } from "effect/Predicate";
 
 /** D1 (and Durable Object SQLite) bind at most 100 parameters per statement. */
 const maxParameters = 100;
@@ -29,9 +29,9 @@ const safe = (n: number | bigint) =>
 
 /** An encoded key as JSON and every driver represent it exactly: a string or a safe integer. */
 const portableValue = (v: unknown): Option.Option<string | number> =>
-  P.isString(v)
+  isString(v)
     ? Option.some(v)
-    : (P.isNumber(v) || P.isBigInt(v)) && safe(v)
+    : (isNumber(v) || isBigInt(v)) && safe(v)
       ? Option.some(Number(v))
       : Option.none();
 
@@ -74,7 +74,7 @@ export const keyPredicates = (
   const encoded = Option.all(keys.map((k) => portable(column, k)));
   if (Option.isSome(encoded)) return [oneParameter(column, encoded.value)];
   const size = Math.max(1, maxParameters - otherParameters());
-  return Arr.chunksOf(keys, size).map((chunk) =>
+  return Array.chunksOf(keys, size).map((chunk) =>
     // SAFETY: the keys are values of `column`.
     inArray(column, chunk as ReadonlyArray<any>),
   );

@@ -1,4 +1,4 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 /**
  * The named Postgres column types: what each driver returns for them, and
  * that every value round-trips through insert, select, defaults and filters.
@@ -230,8 +230,8 @@ export const postgresColumns = (h: Harness) => {
         });
         yield* db.insert(kinds).values({ id: 2, span: Interval.make({}), at: "00:00:00" });
         const rows = yield* db.select().from(kinds).orderBy(kinds.id);
-        const row = Arr.getUnsafe(rows, 0);
-        const empty = Arr.getUnsafe(rows, 1);
+        const row = Array.getUnsafe(rows, 0);
+        const empty = Array.getUnsafe(rows, 1);
         expect(plain(row.span)).toEqual(span);
         expect(Option.map(row.wait, Duration.toMinutes)).toEqual(Option.some(90));
         expect(plain(row.at)).toBe("10:30:00");

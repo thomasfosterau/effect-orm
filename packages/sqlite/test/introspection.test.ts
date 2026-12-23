@@ -2,7 +2,7 @@
  * Table and view metadata, and helpers written against any select query:
  * what an app's generic sort, filter and paging layer is built from.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -23,7 +23,7 @@ import {
 import { Column } from "../src/index.ts";
 import { posts, users } from "./schema.ts";
 import { run } from "./setup.ts";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 
 const published = View.make("published", (q) =>
   q
@@ -44,7 +44,7 @@ const sortBy = <Q extends Query.AnySelect>(
   table: Table.AnyTable,
   sort: ReadonlyArray<string>,
 ): Q => {
-  const columns: Record<string, Expr.AnyExpr> = Table.getColumns(table);
+  const columns: globalThis.Record<string, Expr.AnyExpr> = Table.getColumns(table);
   return sort.reduce((q, key) => {
     const column = columns[key.replace(/^-/, "")];
     if (column === undefined) throw new UnknownSortKey({ key });
@@ -58,7 +58,7 @@ const page = <Q extends Query.AnySelect>(query: Q, number: number, size: number)
 describe("introspection", () => {
   it("getColumns and getName read tables, aliases and views", () => {
     const author = Table.alias(users, "author");
-    expect(R.keys(Table.getColumns(users))).toEqual([
+    expect(Record.keys(Table.getColumns(users))).toEqual([
       "id",
       "name",
       "email",
@@ -69,7 +69,7 @@ describe("introspection", () => {
     expect(Table.getColumns(users).createdAt.name).toBe("created_at");
     expect(Table.getName(author)).toBe("users");
     expect(Table.getColumns(author).id.table).toBe("author");
-    expect(R.keys(Table.getColumns(published))).toEqual(["id", "title", "author"]);
+    expect(Record.keys(Table.getColumns(published))).toEqual(["id", "title", "author"]);
     expectTypeOf(Table.getColumns(published).author).toExtend<Expr.Expr<string, "published">>();
   });
 
@@ -117,7 +117,7 @@ describe("introspection", () => {
         nullsNotDistinct: true,
       },
     ]);
-    expect(f.foreignKeys.map((fk) => [Arr.getUnsafe(fk.columns, 0).key, fk.onDelete])).toEqual([
+    expect(f.foreignKeys.map((fk) => [Array.getUnsafe(fk.columns, 0).key, fk.onDelete])).toEqual([
       ["followeeId", Option.some("cascade")],
     ]);
     expect(f.checks.map((c) => c.name)).toEqual(["no_self_follow"]);

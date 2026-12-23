@@ -12,13 +12,13 @@ import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Api from "../src/Api.ts";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 
 export interface Call {
   readonly method: string;
   readonly path: string;
   readonly body: unknown;
-  readonly query: Record<string, string>;
+  readonly query: globalThis.Record<string, string>;
   readonly authorization: Option.Option<string>;
 }
 
@@ -119,6 +119,7 @@ export const make = (options: FakeOptions = {}) => {
         },
       ];
     }
+
     if (isRoles && call.method === "DELETE" && roleId !== undefined) {
       if (!MutableHashMap.has(fake.roles, roleId))
         return [404, { code: "not_found", message: "Not Found" }];
@@ -140,11 +141,12 @@ export const make = (options: FakeOptions = {}) => {
         method: request.method,
         path: url.pathname,
         body,
-        query: R.fromEntries(url.searchParams),
+        query: Record.fromEntries(url.searchParams),
         authorization: Option.fromNullishOr(request.headers["authorization"]),
       };
       fake.calls.push(call);
       const [status, json] = yield* handle(call);
+
       return HttpClientResponse.fromWeb(
         request,
         new Response(

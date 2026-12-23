@@ -1,4 +1,4 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 /**
  * pnpm --filter @thomasfosterau/effect-orm-sqlite example   (or: vpx packages/sqlite/examples/basic.ts)
  */
@@ -75,8 +75,8 @@ const program = Effect.fn("example.program")(function* () {
       { name: "Bob", email: "bob@example.com" },
     ])
     .returning();
-  const ada = Arr.getUnsafe(inserted, 0);
-  const bob = Arr.getUnsafe(inserted, 1);
+  const ada = Array.getUnsafe(inserted, 0);
+  const bob = Array.getUnsafe(inserted, 1);
 
   yield* db.insert(posts).values([
     { authorId: ada.id, title: "Notes on the Analytical Engine", tags: ["math"], views: 120 },

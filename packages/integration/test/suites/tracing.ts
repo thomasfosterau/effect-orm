@@ -4,14 +4,14 @@
  * (operation, collection, declared database). The driver's statement span is
  * its child and carries `db.system.name` and `db.query.text`.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Tracer from "effect/Tracer";
 import { describe, expect } from "vite-plus/test";
 import { Client, eq } from "@thomasfosterau/effect-orm";
 import type { Harness } from "../harness.ts";
 import { fixture } from "../schema.ts";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 
 interface Recorded {
   readonly name: string;
@@ -22,7 +22,7 @@ interface Recorded {
 const recording = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
     const base = yield* Effect.tracer;
-    const spans: Array<Recorded> = [];
+    const spans: globalThis.Array<Recorded> = [];
     const tracer = Tracer.make({
       span(options) {
         const span = base.span(options);
@@ -32,21 +32,22 @@ const recording = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       context: base.context,
     });
     const result = yield* Effect.withTracer(effect, tracer);
+
     return { result, spans };
   });
 
-const attributes = (span: Tracer.Span) => R.fromEntries(span.attributes);
+const attributes = (span: Tracer.Span) => Record.fromEntries(span.attributes);
 
 /** The query span named `name`, and the driver span below it. */
 const querySpan = (spans: ReadonlyArray<Recorded>, name: string) => {
   const found = spans.filter((s) => s.name === name);
   expect(found.map((s) => s.name)).toEqual([name]);
-  const span = Arr.getUnsafe(found, 0).span;
+  const span = Array.getUnsafe(found, 0).span;
   const children = spans.filter(
     (s) => s.span.parent._tag === "Some" && s.span.parent.value === span,
   );
   expect(children).toHaveLength(1);
-  return { span: attributes(span), driver: attributes(Arr.getUnsafe(children, 0).span) };
+  return { span: attributes(span), driver: attributes(Array.getUnsafe(children, 0).span) };
 };
 
 export const tracing = (h: Harness) => {
