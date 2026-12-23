@@ -107,7 +107,7 @@ const isRecord = (u: unknown): u is UnknownFields => P.isObjectOrArray(u) && !Ar
  * Whether a parsed `snapshot.json` was written by drizzle-kit, of any
  * version or dialect.
  */
-export const isSnapshot = (u: unknown): boolean =>
+export const isSnapshot = (u: unknown): u is { readonly id: string; readonly dialect: string } =>
   isRecord(u) && P.isString(u.id) && P.isString(u.dialect);
 
 const parse = ({ folder, snapshot: s }: SnapshotFile): Parsed => {

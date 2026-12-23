@@ -336,13 +336,13 @@ export const test = <A, E>(
 
 /** The innermost error a driver wrapped, read for its `message` and SQLSTATE `code`. */
 export const rootCause = (
-  err: unknown,
+  cause: unknown,
 ): { readonly message: string; readonly code: Option.Option<string> } =>
-  P.hasProperty(err, "cause") && P.isObject(err.cause)
-    ? rootCause(err.cause)
+  P.hasProperty(cause, "cause") && P.isObject(cause.cause)
+    ? rootCause(cause.cause)
     : {
-        message: P.hasProperty(err, "message") ? String(err.message) : String(err),
-        code: P.hasProperty(err, "code")
-          ? Option.liftPredicate(err.code, P.isString)
+        message: P.hasProperty(cause, "message") ? String(cause.message) : String(cause),
+        code: P.hasProperty(cause, "code")
+          ? Option.liftPredicate(cause.code, P.isString)
           : Option.none(),
       };

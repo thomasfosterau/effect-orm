@@ -96,10 +96,9 @@ export default defineConfig({
       // (`& unknown`), or change what the conditional types infer.
       "effect/avoid-object-type": "off",
       // ---- Effect presets: ratcheted ----------------------------------------
-      // These still have findings, held at `warn` and capped by
-      // lint-budget.json so the counts only go down. Move a rule back to
-      // `error` (drop its line) once its count reaches zero.
-      "effect/no-unknown-parameters": "warn",
+      // A rule adopted with findings is held here at `warn`, capped by
+      // lint-budget.json so its count only goes down, and moves back to
+      // `error` (drop its line) once the count reaches zero. None is now.
       // `@effect/vitest`'s test functions are test blocks too.
       "vitest/no-standalone-expect": [
         "error",
@@ -321,6 +320,51 @@ export default defineConfig({
           "packages/integration/test/suites/properties.ts",
         ],
         rules: { "effect/no-unknown-returns": "off" },
+      },
+      // Functions over values of any type, whose honest parameter type is
+      // `unknown`: the query builders' bound values and operands (typed at
+      // the public builders, encoded by the column's codec), literals and JSON
+      // rendered for a dialect, `Equal` comparisons and key normalisers,
+      // repository ids typed by the table at the public interface, parsers
+      // of driver and catalog output, and test helpers that strip classes.
+      {
+        files: [
+          "packages/*/test/plain.ts",
+          "packages/alchemy/test/schema.test.ts",
+          "packages/core/src/Connection.ts",
+          "packages/core/src/Database.ts",
+          "packages/core/src/DatabaseError.ts",
+          "packages/core/src/Dialect.ts",
+          "packages/core/src/Expr.ts",
+          "packages/core/src/Functions.ts",
+          "packages/core/src/Json.ts",
+          "packages/core/src/Migration.ts",
+          "packages/core/src/Relation.ts",
+          "packages/core/src/Repository.ts",
+          "packages/core/src/Resolver.ts",
+          "packages/core/src/Snapshot.ts",
+          "packages/core/src/internal/json.ts",
+          "packages/core/src/internal/keys.ts",
+          "packages/integration/test/harness.ts",
+          "packages/integration/test/suites/properties.ts",
+          "packages/pg/src/Catalog.ts",
+          "packages/pg/src/Column.ts",
+          "packages/pg/src/Composite.ts",
+          "packages/pg/src/DrizzleKit.ts",
+          "packages/pg/src/Explain.ts",
+          "packages/pg/src/Json.ts",
+          "packages/pg/src/Operator.ts",
+          "packages/pg/src/Pgvector.ts",
+          "packages/pg/src/Plpgsql.ts",
+          "packages/pg/src/Postgres.ts",
+          "packages/pg/src/Range.ts",
+          "packages/pg/src/Table.ts",
+          "packages/pg/test/explain.test.ts",
+          "packages/planetscale/test/fake.ts",
+          "packages/sqlite/src/Sqlite.ts",
+          "packages/sqlite/test/portable-columns.test.ts",
+        ],
+        rules: { "effect/no-unknown-parameters": "off" },
       },
       // Effects over erased types, whose error and requirement channels hold
       // `any` or `unknown` by design: a version chain over any declared

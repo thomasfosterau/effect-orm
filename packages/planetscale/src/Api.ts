@@ -10,6 +10,7 @@
  * PlanetScale's error code, so `catchTag` can tell a missing branch (404)
  * from a conflict (409) or a rate limit (429).
  */
+import { flow } from "effect/Function";
 import { parseJson } from "@thomasfosterau/effect-orm/internal/json";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -166,14 +167,13 @@ export const layerConfig: Layer.Layer<Api, Config.ConfigError, HttpClient.HttpCl
 // Responses
 // ---------------------------------------------------------------------------
 
-const decode =
-  <S extends Schema.Constraint & { readonly DecodingServices: never }>(
-    schema: S,
-    request: string,
-  ) =>
-  (json: unknown) =>
+const decode = <S extends Schema.Constraint & { readonly DecodingServices: never }>(
+  schema: S,
+  request: string,
+) =>
+  flow(
+    Schema.decodeUnknownEffect(schema),
     Effect.mapError(
-      Schema.decodeUnknownEffect(schema)(json),
       (cause) =>
         new PlanetScaleError({
           request,
@@ -182,7 +182,8 @@ const decode =
           message: `Unexpected response: ${String(cause)}`,
           cause,
         }),
-    );
+    ),
+  );
 
 export const BranchInfo = Schema.Struct({
   id: Schema.String,

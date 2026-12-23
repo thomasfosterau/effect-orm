@@ -240,12 +240,12 @@ export const clientFor = (conn: Connection, access: Access): Effect.Effect<SqlCl
     );
   });
 
-const isConnectionError = (error: unknown): boolean =>
-  P.isObjectOrArray(error) &&
-  // SAFETY: `error` is an object; reading an absent property is `undefined`.
-  (error as { readonly _tag?: unknown })._tag === "SqlError" &&
-  // SAFETY: `error` is an object; reading an absent property is `undefined`.
-  (error as { readonly reason?: { readonly _tag?: unknown } }).reason?._tag === "ConnectionError";
+const isConnectionError = (cause: unknown): boolean =>
+  P.isObjectOrArray(cause) &&
+  // SAFETY: `cause` is an object; reading an absent property is `undefined`.
+  (cause as { readonly _tag?: unknown })._tag === "SqlError" &&
+  // SAFETY: `cause` is an object; reading an absent property is `undefined`.
+  (cause as { readonly reason?: { readonly _tag?: unknown } }).reason?._tag === "ConnectionError";
 
 /**
  * Run `use` on the client a statement should run on. A read on a replica

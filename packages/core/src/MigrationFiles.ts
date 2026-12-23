@@ -246,7 +246,7 @@ export interface StoredSnapshot {
 }
 
 /** drizzle-kit's snapshots carry an `id` and a `dialect`; ours have neither. */
-const isDrizzleKitSnapshot = (u: unknown): boolean =>
+const isDrizzleKitSnapshot = (u: unknown): u is { readonly id: string; readonly dialect: string } =>
   P.isObjectOrArray(u) &&
   // SAFETY: `u` is an object; reading an absent property is `undefined`, and the predicate checks
   // the type.
