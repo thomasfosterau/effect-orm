@@ -14,7 +14,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import * as TestClock from "effect/testing/TestClock";
-import { describe, expect } from "vite-plus/test";
+import { describe, expect, expectTypeOf } from "vite-plus/test";
 import {
   Aggregate,
   Archive,
@@ -29,7 +29,7 @@ import {
   Transaction,
   Type,
 } from "@thomasfosterau/effect-domain";
-import { Client, Constraint, Database, sql as expr } from "@thomasfosterau/effect-orm";
+import { Client, Constraint, Database, eq, sql as expr, Table } from "@thomasfosterau/effect-orm";
 import { Column, Migrator } from "@thomasfosterau/effect-orm-pg";
 import { InstanceRepository, OntologyTree, VersionTree } from "../src/index.ts";
 import {
@@ -54,7 +54,8 @@ const pages = OntologyTree.make(Pages, {
   },
 });
 const { tree, leaves } = pages;
-const app = Database.make("app", VersionTree.group(pages.tables));
+const views = OntologyTree.views(pages);
+const app = Database.make("app", VersionTree.group(pages.tables, views));
 class Db extends Client.Service<Db>()("test/Db", [app]) {}
 
 const ports = Layer.mergeAll(
@@ -356,6 +357,70 @@ describe.each(drivers)("InstanceRepository on $name", ({ client, fresh, skip }) 
     ),
   );
 
+  it.effect.skipIf(skip)("tells a field a locale holds empty from one it lacks", () =>
+    run(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* execute(write);
+        yield* execute(new Translate({ locale: tag("en"), title: "Tea" }));
+        yield* execute(new Translate({ locale: tag("fr"), title: "Thé", summary: Option.none() }));
+        yield* execute(new Translate({ locale: tag("de"), title: "Tee" }));
+        const summaries = Effect.map(loaded(), ({ state }) =>
+          ["fr", "de"].map((locale) => Locale.resolve(state, [locale]).fields.summary),
+        );
+        expect(yield* summaries).toEqual([Option.none(), Option.some("In short")]);
+        // Rows written before the column existed read as they did.
+        yield* sql`UPDATE page_locale SET locale_fields = NULL`;
+        expect(yield* summaries).toEqual([Option.some("In short"), Option.some("In short")]);
+      }),
+    ),
+  );
+
+  it.effect.skipIf(skip)("reads each type's current instances from its typed view", () =>
+    run(
+      Effect.gen(function* () {
+        const db = yield* Db;
+        yield* execute(write);
+        yield* TestClock.adjust("1 day");
+        yield* execute(expand);
+        yield* execute(new Translate({ locale: tag("en"), title: "Tea" }));
+        yield* execute(new Translate({ locale: tag("fr"), title: "Thé" }));
+        yield* execute(new Write({ title: "Milk", slug: "milk" }), OTHER);
+        const rows = yield* db.select().from(views.leaves.Page).orderBy(views.leaves.Page.title);
+        expect(rows).toMatchObject([
+          { id: OTHER, title: "Milk", standfirst: Option.none(), version: 0n },
+          {
+            id: ID,
+            title: "Tea",
+            standfirst: Option.some("On leaves"),
+            summary: Option.some("In short"),
+            tags: ["new"],
+            version: 3n,
+            openStatements: Option.none(),
+            createdAt: DateTime.makeUnsafe(0),
+          },
+        ]);
+        expectTypeOf<(typeof rows)[number]["title"]>().toEqualTypeOf<string>();
+        expectTypeOf<(typeof rows)[number]["standfirst"]>().toEqualTypeOf<Option.Option<string>>();
+        expectTypeOf<(typeof rows)[number]["summary"]>().toEqualTypeOf<Option.Option<string>>();
+        expectTypeOf<(typeof rows)[number]["createdAt"]>().toEqualTypeOf<DateTime.Utc>();
+        // @ts-expect-error a page has no words
+        expect(rows[0]?.words).toBeUndefined();
+
+        const { Article } = views.leaves;
+        expect(yield* db.select({ id: Article.id, words: Article.words }).from(Article)).toEqual([
+          { id: ID, words: 900 },
+        ]);
+        const { Article: Localised } = views.keyed;
+        const french = yield* db
+          .select({ title: Localised.titleInLocale, words: Localised.words })
+          .from(Localised)
+          .where(eq(Localised.locale, "fr"));
+        expect(french).toEqual([{ title: Option.some("Thé"), words: 900 }]);
+      }),
+    ),
+  );
+
   it.effect.skipIf(skip)("reads a row its type no longer accepts as StoredStateInvalid", () =>
     run(
       Effect.gen(function* () {
@@ -423,6 +488,24 @@ describe("OntologyTree.make", () => {
     expect(() => OntologyTree.make({ root: camel, members: [camel, snake] })).toThrow(
       /one name in snake_case/u,
     );
+  });
+
+  it("types a view's name as its type's leaf", () => {
+    const post = Type.make("HTMLPage2Go", { fields: { title: Schema.String } });
+    const named = OntologyTree.views(
+      OntologyTree.make(
+        { root: post, members: [post] },
+        { tables: { root: { pointers: ["live"] } } },
+      ),
+      { pointers: { live: ["HTMLPage2Go"] } },
+    );
+    const view = named.leaves.HTMLPage2Go;
+    expect(Table.getName(view)).toBe("html_page2_go_view");
+    expectTypeOf<Table.Name<typeof view>>().toEqualTypeOf<"html_page2_go_view">();
+    const live = named.pointers.live.leaves.HTMLPage2Go;
+    expect(Table.getName(live)).toBe("html_page2_go_live_view");
+    expectTypeOf<Table.Select<typeof live>["liveAt"]>().toEqualTypeOf<DateTime.Utc>();
+    expectTypeOf(named.keyed).toEqualTypeOf<{}>();
   });
 
   it("takes a column in place of an inferred one", () => {

@@ -767,15 +767,18 @@ export interface HeadRow {
 export interface TimestampsRow {
   /** When the version shown was written. */
   readonly timestamp: DateTime.Utc;
-  /** When version 0 was written. */
+  /** When version 0 was written; a level's own `createdAt` column takes its place. */
   readonly createdAt: DateTime.Utc;
 }
+
+/** The timestamps of a view over levels whose row is `Path`. */
+export type TimestampsBeside<Path> = Omit<TimestampsRow, "createdAt" & keyof Path>;
 
 type IdentityRow<T extends AnyTables> = Row<T["root"]["identity"], "id" | "type">;
 
 /** A leaf view's row: the head, the identity extras, every level on the path, the timestamps. */
 export type LeafRow<S, T extends AnyTables, K> = Simplify<
-  HeadRow & IdentityRow<T> & PathRow<T, PathOf<S, K>> & TimestampsRow
+  HeadRow & IdentityRow<T> & PathRow<T, PathOf<S, K>> & TimestampsBeside<PathRow<T, PathOf<S, K>>>
 >;
 
 type KeyedRow<T extends AnyTables, K> = K extends keyof T["keyed"]
@@ -795,7 +798,7 @@ type ProjectedRow<P> =
 export type BranchRow<S, T extends AnyTables, K, P> = Simplify<
   HeadRow & { readonly type: string } & IdentityRow<T> &
     PathRow<T, PathOf<S, K>> &
-    TimestampsRow &
+    TimestampsBeside<PathRow<T, PathOf<S, K>>> &
     ProjectedRow<P>
 >;
 
@@ -884,7 +887,8 @@ const onId = (id: AnyExpr) => (table: Table.AnyTable) => eq(id, columnOf(table, 
  * before any aggregate); it joins the root version row, the identity row, the
  * birth row (for `createdAt`) and every other level on the path at the same
  * `(id, version)`, so a head missing a level's row yields no row. A tombstone
- * yields its row with `action = 'delete'`.
+ * yields its row with `action = 'delete'`. A level's own `createdAt` column is
+ * the view's, in place of the birth row's.
  *
  * A branch view drives from the marker's version table, LEFT JOINs only the
  * tables below the marker that `project` reads, and keeps a row only when
@@ -972,9 +976,12 @@ export const views = <
     );
   };
 
-  const timestampsOf = (versionZero: Table.AnyTable) => ({
+  /** Whether one of `levels` declares the `createdAt` a view of them shows. */
+  const declaresCreatedAt = (levels: ReadonlyArray<string>): boolean =>
+    levelParts(levels).some(({ selection }) => R.has(selection, "createdAt"));
+  const timestampsOf = (levels: ReadonlyArray<string>, versionZero: Table.AnyTable) => ({
     timestamp: columnOf(rootVersion, "timestamp"),
-    createdAt: columnOf(versionZero, "timestamp"),
+    ...(!declaresCreatedAt(levels) && { createdAt: columnOf(versionZero, "timestamp") }),
   });
 
   /**
@@ -1033,7 +1040,7 @@ export const views = <
       { source: "root.identityColumns", selection: identityExtras },
       ...levelParts(path),
       { source: "the keyed table", selection: keyedColumns },
-      { source: "the chain's timestamps", selection: timestampsOf(versionZero) },
+      { source: "the chain's timestamps", selection: timestampsOf(path, versionZero) },
       {
         source: "the pointer",
         selection: Option.getOrElse(
@@ -1229,7 +1236,7 @@ export const views = <
         },
         { source: "root.identityColumns", selection: identityExtras },
         ...levelParts(spine),
-        { source: "the chain's timestamps", selection: timestampsOf(versionZero) },
+        { source: "the chain's timestamps", selection: timestampsOf(spine, versionZero) },
         { source: "project", selection: projection },
       ]);
       // SAFETY: the views are built from the runtime tree, so their queries are untyped (`Query`).

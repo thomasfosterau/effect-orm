@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import {
   Aggregate,
@@ -17,6 +18,7 @@ export const Page = Type.make("Page", {
   fields: {
     title: FieldRole.translatable(Schema.String),
     standfirst: Schema.optionalKey(FieldRole.translatable(Schema.String)),
+    summary: FieldRole.translatable(Schema.OptionFromNullOr(Schema.String)),
     slug: FieldRole.writeOnce(Schema.String),
     publishAt: Schema.optionalKey(Schema.DateTimeUtcFromString),
     tags: Schema.Array(Schema.String),
@@ -55,7 +57,12 @@ export class State extends Schema.TaggedClass<State, { readonly brand: unique sy
 }) {}
 export class Translate extends Schema.TaggedClass<Translate, { readonly brand: unique symbol }>()(
   "Translate",
-  { locale: Locale.Tag, title: Schema.String, from: Schema.optionalKey(Locale.Tag) },
+  {
+    locale: Locale.Tag,
+    title: Schema.String,
+    summary: Schema.optionalKey(Schema.Option(Schema.String)),
+    from: Schema.optionalKey(Locale.Tag),
+  },
 ) {}
 export class TooShort extends Schema.TaggedError<TooShort, { readonly brand: unique symbol }>()(
   "TooShort",
@@ -75,6 +82,7 @@ export const Pages = Aggregate.forRoot(Page, {
           title: input.title,
           slug: input.slug,
           tags: ["new"],
+          summary: Option.some("In short"),
           ...(input.standfirst !== undefined && { standfirst: input.standfirst }),
         },
         {},
@@ -93,13 +101,13 @@ export const Pages = Aggregate.forRoot(Page, {
   .handles(State, (page, { statements }) =>
     Effect.succeed(Decision.accept({ ...page, statements })),
   )
-  .handles(Translate, (page, { locale, title, from }) =>
+  .handles(Translate, (page, { locale, title, summary, from }) =>
     Effect.map(
       Locale.patch(
         Page,
         page,
         locale,
-        { title },
+        { title, ...(summary !== undefined && { summary }) },
         from === undefined ? undefined : { from, method: "human" },
       ),
       (translated) => Decision.accept(translated),
