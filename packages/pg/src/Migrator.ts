@@ -71,8 +71,19 @@ const lit = pg.literal;
 const defaultOf = (col: Snapshot.ColumnSnapshot): Option.Option<string> =>
   col.default ? Option.some(lit(col.default.value)) : Option.fromUndefinedOr(col.defaultSql);
 
-const sameGenerated = (a: Snapshot.ColumnSnapshot, b: Snapshot.ColumnSnapshot) =>
-  Equal.equals(a.generated, b.generated);
+/**
+ * Whether a column is dropped and added back computed: its values are derived,
+ * and Postgres can't change a generated column's expression in place.
+ */
+const recomputes = (before: Snapshot.ColumnSnapshot, after: Snapshot.ColumnSnapshot): boolean =>
+  after.generated !== undefined && !Equal.equals(before.generated, after.generated);
+
+/**
+ * Whether `json`, a definition as JSON text, may use column `column`. Matches text, so it can say
+ * yes for another name that contains the column's, never no for a real use.
+ */
+const mentions = (json: string, column: string): boolean =>
+  json.toLowerCase().includes(jsonText(q(column).slice(1, -1)).slice(1, -1).toLowerCase());
 
 const columnList = (columns: ReadonlyArray<string>) => columns.map(q).join(", ");
 
@@ -303,7 +314,8 @@ const alterColumn = (
   after: Snapshot.ColumnSnapshot,
 ): ReadonlyArray<string> => {
   const comment =
-    before.comment === after.comment
+    // The dropped column took its comment with it.
+    before.comment === after.comment && !(recomputes(before, after) && after.comment !== undefined)
       ? []
       : [columnComment(snapshot, after.name, Option.fromUndefinedOr(after.comment))];
   const { comment: _b, ...b } = before;
@@ -321,9 +333,12 @@ const alterColumnDefinition = (
   const t = `ALTER TABLE ${qn(snapshot)}`;
   const c = q(after.name);
   const out: Array<string> = [];
-  if (after.generated && !Equal.equals(before.generated, after.generated)) {
-    // A generated column's values are derived: drop it and add it back computed.
-    return [`${t} DROP COLUMN ${c}`, `${t} ADD COLUMN ${columnDefinition(after)}`];
+  if (recomputes(before, after)) {
+    // `alterTable` adds the primary key back, with the table's other constraints.
+    return [
+      `${t} DROP COLUMN ${c}`,
+      `${t} ADD COLUMN ${columnDefinition({ ...after, primaryKey: false })}`,
+    ];
   }
   if (before.generated && !after.generated) {
     // Keeps the computed values as ordinary data.
@@ -406,6 +421,15 @@ const alterRls = (
   ];
 };
 
+/** Objects over a table's columns that dropping one removes, or that stop it being dropped. */
+const columnUsers = HashSet.fromIterable([
+  "index",
+  "statistics",
+  "trigger",
+  "policy",
+  "publication",
+]);
+
 const alterTable: Migration.TableRenderer["alter"] = (
   before,
   table,
@@ -425,11 +449,22 @@ const alterTable: Migration.TableRenderer["alter"] = (
       `Table ${table.name}: partitioning a table, or changing how, needs a hand-written migration (create the new table and copy the rows)`,
     );
   }
+  // Dropping a column to recompute it also drops the constraints over it.
+  const recomputed = columnChanges.flatMap((c) =>
+    P.isTagged(c, "AlterColumn") && recomputes(c.before, c.after) ? [c.after.name] : [],
+  );
+  const usesRecomputed = (json: string) => recomputed.some((column) => mentions(json, column));
+  const overRecomputed = (c: Snapshot.ConstraintSnapshot): boolean =>
+    c.type === "check" || c.type === "exclude"
+      ? usesRecomputed(jsonText(c))
+      : c.columns.some((column) => recomputed.includes(column));
   // The primary key is compared as a whole, whether it is declared on a
   // column or as a constraint: dropped first, added back last.
   const pkBefore = primaryKey(before);
   const pkAfter = primaryKey(table);
-  const pkChanged = !Equal.equals(pkBefore, pkAfter);
+  const pkChanged =
+    !Equal.equals(pkBefore, pkAfter) ||
+    Option.exists(pkAfter, (pk) => pk.columns.some((column) => recomputed.includes(column)));
   const others = constraints.filter((c) => c.constraint.type !== "primaryKey");
   // A constraint that only stops being NOT VALID is validated, not recreated.
   const added = HashMap.fromIterable(
@@ -440,6 +475,7 @@ const alterTable: Migration.TableRenderer["alter"] = (
   const validated = HashSet.fromIterable(
     others.flatMap((c) => {
       if (!P.isTagged(c, "DropConstraint") || !c.constraint.notValid) return [];
+      if (overRecomputed(c.constraint)) return [];
       const { notValid: _b, ...rest } = c.constraint;
       return Option.exists(
         HashMap.get(added, c.constraint.name),
@@ -450,6 +486,11 @@ const alterTable: Migration.TableRenderer["alter"] = (
     }),
   );
   const validates = (c: Snapshot.ConstraintSnapshot) => HashSet.has(validated, c.name);
+  const restored = stays
+    ? []
+    : (table.definition.constraints ?? []).filter(
+        (c) => c.type !== "primaryKey" && !HashMap.has(added, c.name) && overRecomputed(c),
+      );
   const statements = [
     ...partition.detach,
     ...(pkChanged && Option.isSome(pkBefore)
@@ -460,6 +501,7 @@ const alterTable: Migration.TableRenderer["alter"] = (
         ? [`${t} DROP CONSTRAINT IF EXISTS ${q(c.constraint.name)}`]
         : [],
     ),
+    ...restored.map((c) => `${t} DROP CONSTRAINT IF EXISTS ${q(c.name)}`),
     ...changes.flatMap((change): ReadonlyArray<string> => {
       return Match.valueTags(change, {
         AddColumn: (ch) => {
@@ -490,21 +532,25 @@ const alterTable: Migration.TableRenderer["alter"] = (
           ? [`${t} VALIDATE CONSTRAINT ${q(c.constraint.name)}`]
           : [addConstraint(t, c.constraint)],
     ),
+    ...restored.map((c) => addConstraint(t, c)),
     ...alterRls(t, rlsOf(before), rlsOf(table)),
     ...alterOptions(t, tableOptions(before), tableOptions(table)),
     ...partition.attach,
   ];
   // Postgres refuses to change the type of, or drop, a column a view reads.
-  const breaksViews = changes.some(
+  // A partition's columns change with its parent's, under its own views.
+  const breaksViews = columnChanges.some(
     (c) =>
       P.isTagged(c, "DropColumn") ||
       (P.isTagged(c, "AlterColumn") &&
-        (c.before.type !== c.after.type ||
-          (c.after.generated !== undefined && !sameGenerated(c.before, c.after)))),
+        (c.before.type !== c.after.type || recomputes(c.before, c.after))),
   );
   return {
     statements,
-    invalidates: (d) => breaksViews && (d.kind === "view" || d.kind === "materializedView"),
+    invalidates: (d) =>
+      d.kind === "view" || d.kind === "materializedView"
+        ? breaksViews
+        : HashSet.has(columnUsers, d.kind) && usesRecomputed(jsonText(d.definition)),
   };
 };
 

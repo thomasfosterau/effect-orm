@@ -955,7 +955,8 @@ Each level is a stable identity table plus a version table, joined up an `(id, v
 import { InstanceRepository, OntologyTree, VersionTree } from "@thomasfosterau/effect-orm-domain";
 
 const pages = OntologyTree.make(Pages, { tables: { schema: catalogue } }); // Pages: Aggregate.forRoot(Page, ...)
-const app = Database.make("app", catalogue, VersionTree.group(pages.tables));
+const views = OntologyTree.views(pages, { schema: catalogue });
+const app = Database.make("app", catalogue, VersionTree.group(pages.tables, views));
 class Db extends Client.Service<Db>()("app/Db", [app]) {}
 const PagesLive = InstanceRepository.layer(Pages, { ...pages, client: Db });
 
@@ -963,6 +964,15 @@ yield * Transaction.atomically(Aggregate.execute(Pages, id, new Retitle({ title:
 ```
 
 Run it with effect-domain's `SqlTransaction.layer` over the same `SqlClient`. An aggregate's ids must encode to UUIDs.
+
+`OntologyTree.views` derives the current-version views of the aggregate's types, keyed by type name and typed from its fields, with a `keyed` view per translated type (a row per locale) and `pointers` as in `VersionTree.views`:
+
+```ts
+const { Page } = views.leaves; // page_view: every page, its subtypes' included
+yield * db.select({ id: Page.id, title: Page.title }).from(Page);
+```
+
+A type's own `createdAt` (effect-domain's `Audit`) is the view's, in place of version 0's timestamp.
 
 ## Portable tables
 

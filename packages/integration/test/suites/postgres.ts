@@ -9,8 +9,30 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { it } from "@effect/vitest";
 import { assert, describe, expect } from "vite-plus/test";
-import { Client, Database, eq, inArray, like, min, sql, Table } from "@thomasfosterau/effect-orm";
-import { Catalog, Column, Function, Migrator, Trigger, Type } from "@thomasfosterau/effect-orm-pg";
+import {
+  Client,
+  Constraint,
+  Database,
+  eq,
+  inArray,
+  Index,
+  like,
+  min,
+  ne,
+  sql,
+} from "@thomasfosterau/effect-orm";
+import {
+  Catalog,
+  Column,
+  Function,
+  Migrator,
+  Plpgsql,
+  Policy,
+  Statistics,
+  Table,
+  Trigger,
+  Type,
+} from "@thomasfosterau/effect-orm-pg";
 import type { BugId } from "../bugs.ts";
 import {
   type Env,
@@ -23,6 +45,54 @@ import {
   plain,
 } from "../harness.ts";
 import * as Arr from "effect/Array";
+
+/** Everything that can be declared over a generated column whose expression is `expression`. */
+const recomputedItems = (expression: string) => {
+  const items = Table.rowLevelSecurity(
+    Table.make(
+      "recomputed_items",
+      {
+        id: Column.integer().primaryKey(),
+        owner: Column.text(),
+        title: Column.text(),
+        slug: Column.text().unique().comment("From the title").generatedAlwaysAs(expression),
+      },
+      (t) => [
+        Constraint.unique("recomputed_items_owner_slug").on(t.owner, t.slug),
+        Constraint.check("recomputed_items_slug_check", ne(t.slug, "")),
+        Constraint.check("recomputed_items_title_check", ne(t.title, "")),
+      ],
+    ),
+  );
+  return Database.make("recomputed", {
+    items,
+    bySlug: Index.make("recomputed_items_slug_idx", items, [items.slug]),
+    lower: Index.make("recomputed_items_lower_idx", items, [sql`lower(${items.slug})`]),
+    byTitle: Index.make("recomputed_items_title_idx", items, [items.title]),
+    stats: Statistics.make("recomputed_items_stats", items, [items.owner, items.slug]),
+    policy: Policy.make("recomputed_items_policy", items, {
+      using: (t) => ne(t.slug, "hidden"),
+    }),
+    trigger: Trigger.make(
+      "recomputed_items_touch",
+      {
+        table: items,
+        timing: "AFTER",
+        events: ["UPDATE"],
+        when: ({ NEW, OLD }) => ne(NEW.slug, OLD.slug),
+      },
+      ({ NEW }) => Plpgsql.block([Plpgsql.return(NEW)]),
+    ),
+  });
+};
+
+const recomputedKey = (expression: string) =>
+  Database.make("recomputed_key", {
+    codes: Table.make("recomputed_codes", {
+      title: Column.text(),
+      code: Column.text().primaryKey().generatedAlwaysAs(expression),
+    }),
+  });
 
 export const postgresOnly = (h: Harness) => {
   const status = Type.enum("ticket_status", ["open", "in_progress", "closed"]);
@@ -203,6 +273,50 @@ END`,
             ),
           ).toEqual([]);
         }),
+    );
+
+    registerTest(
+      h,
+      "changing a generated column's expression keeps what is declared over the column",
+      () =>
+        Effect.gen(function* () {
+          const client = yield* SqlClient.SqlClient;
+          const defined = client<{ kind: string; name: string }>`
+            SELECT 'index' AS kind, indexname::text AS name FROM pg_indexes
+              WHERE tablename = 'recomputed_items' AND schemaname = current_schema()
+            UNION ALL SELECT 'constraint', conname::text FROM pg_constraint
+              WHERE conrelid = 'recomputed_items'::regclass
+            UNION ALL SELECT 'statistics', stxname::text FROM pg_statistic_ext
+              WHERE stxrelid = 'recomputed_items'::regclass
+            UNION ALL SELECT 'policy', polname::text FROM pg_policy
+              WHERE polrelid = 'recomputed_items'::regclass
+            UNION ALL SELECT 'trigger', tgname::text FROM pg_trigger
+              WHERE tgrelid = 'recomputed_items'::regclass
+            UNION ALL SELECT 'comment', description FROM pg_description
+              WHERE objoid = 'recomputed_items'::regclass AND objsubid > 0
+            ORDER BY 1, 2`;
+          yield* Migrator.apply(recomputedItems("lower(title)"));
+          const before = yield* defined;
+          expect(before.length).toBeGreaterThan(10);
+          const plan = yield* Migrator.apply(recomputedItems("upper(title)"));
+          expect(yield* defined).toEqual(before);
+          expect(plan.recreated).not.toContain("index:recomputed_items_title_idx");
+          expect(plan.statements.join("\n")).not.toContain("recomputed_items_title_check");
+        }),
+    );
+
+    registerTest(h, "a generated column in the primary key can be recomputed", () =>
+      Effect.gen(function* () {
+        const client = yield* SqlClient.SqlClient;
+        yield* Migrator.apply(recomputedKey("lower(title)"));
+        yield* client`INSERT INTO recomputed_codes (title) VALUES ('Ab')`;
+        yield* Migrator.apply(recomputedKey("upper(title)"));
+        expect(yield* client`SELECT code FROM recomputed_codes`).toEqual([{ code: "AB" }]);
+        expect(
+          yield* client`SELECT conname::text AS name FROM pg_constraint
+            WHERE conrelid = 'recomputed_codes'::regclass AND contype = 'p'`,
+        ).toEqual([{ name: "recomputed_codes_pkey" }]);
+      }),
     );
 
     test("SQL functions are callable from raw expressions", (db) =>

@@ -26,6 +26,13 @@ export type KeyedRows = Readonly<Record<string, Row>>;
 /** The key of a localised leaf's keyed level: a row per locale of each version. */
 export const LOCALE_KEY = "locale";
 
+/**
+ * The keyed column naming the translatable fields a locale carries: it tells
+ * one carried empty, which is `NULL` too, from one the locale lacks. `NULL`
+ * in a row written before the column existed.
+ */
+export const CARRIED_FIELD = "localeFields";
+
 /** The keyed column holding translatable field `field` in one locale. */
 export const translationField = (field: string): string => `${field}InLocale`;
 
@@ -54,6 +61,8 @@ export interface Binding {
   readonly leaf: string;
   readonly type: Type.Any;
   readonly fields: ReadonlyArray<Bound>;
+  /** Whether the leaf's keyed level has `CARRIED_FIELD`; a tree of your own may not. */
+  readonly recordsCarried: boolean;
 }
 
 /** Refuse a declaration. */
@@ -103,6 +112,9 @@ export const bind = <S>(
   return {
     leaf,
     type,
+    recordsCarried: Option.exists(Option.fromUndefinedOr(tables.keyed[leaf]), (keyed) =>
+      Option.isSome(columnIn(keyed, CARRIED_FIELD)),
+    ),
     fields: Arr.map(R.toEntries(type.fields), ([field, schema]) =>
       Option.getOrElse(find(field, schema), () =>
         fail(`field "${field}" of type "${type.name}" has no column on the path to leaf "${leaf}"`),
@@ -164,7 +176,7 @@ export const toFields = ({ fields }: Binding, row: Row): Row =>
 
 /** One locale's row of the keyed level. */
 const localeRow = (
-  { type }: Binding,
+  { type, recordsCarried }: Binding,
   facet: Pick<Locale.Facet, "fields" | "revision" | "lineage">,
   base: boolean,
 ) => ({
@@ -176,6 +188,13 @@ const localeRow = (
       ),
     ]),
   ),
+  ...(recordsCarried && {
+    [CARRIED_FIELD]: base
+      ? Option.none()
+      : Option.some(
+          Arr.filter(Locale.translatable(type), (field) => facet.fields[field] !== undefined),
+        ),
+  }),
   localeBase: base,
   localeRevision: facet.revision,
   localeLineage: facet.lineage,
@@ -193,6 +212,15 @@ export const toLocales = (binding: Binding, instance: Type.Instance<Type.Any>): 
       [base]: localeRow(binding, { fields: {}, revision, lineage: Option.none() }, true),
     }),
   });
+
+/** Whether a locale's row names `field` among the fields it carries. */
+const carries = (row: Row, field: string): boolean => {
+  const carried = row[CARRIED_FIELD];
+  return (
+    Option.isOption(carried) &&
+    Option.exists(carried, (fields) => Arr.isArray(fields) && Arr.contains(fields, field))
+  );
+};
 
 /**
  * The `localisation` a keyed level holds, as `stored` decodes it; none for an
@@ -214,9 +242,10 @@ export const fromLocales = ({ type }: Binding, level: KeyedRows): Option.Option<
               fields: R.fromEntries(
                 Arr.flatMap(Locale.translatable(type), (field) => {
                   const value = row[translationField(field)];
-                  if (!Option.isOption(value) || Option.isNone(value)) return [];
+                  if (!Option.isOption(value)) return [];
+                  if (Option.isNone(value) && !carries(row, field)) return [];
                   const wrapped = Option.exists(R.get(type.fields, field), holdsOption);
-                  return [[field, wrapped ? value : value.value] as const];
+                  return [[field, wrapped ? value : Option.getOrNull(value)] as const];
                 }),
               ),
               revision: row["localeRevision"],
