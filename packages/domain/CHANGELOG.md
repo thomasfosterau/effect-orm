@@ -1,5 +1,38 @@
 # @thomasfosterau/effect-orm-domain
 
+## 0.8.0
+
+### Minor Changes
+
+- 6c580a9: `InstanceRepository` keeps a locale's field set to `Option.none()` apart from one the locale lacks, which reads as the base locale's.
+
+  `OntologyTree.make` adds a nullable `locale_fields` column to each `locale` table for this, so stored trees need a migration (one `ADD COLUMN`). Rows written before it read as they did. A tree of your own opts in with a nullable `localeFields` text array on its `locale` level.
+
+- 6c580a9: `OntologyTree.views` derives an aggregate's current-version views keyed by type name, with each row typed from the type's fields: `views.leaves.Page`, `views.keyed.Page` (a row per locale) and `views.pointers`.
+
+  `VersionTree.views` accepts a level with its own `createdAt` column, such as a type with effect-domain's `Audit` fields. The view shows that column in place of version 0's timestamp.
+
+### Patch Changes
+
+- Updated dependencies [ec763df]
+- Updated dependencies [7d85eae]
+- Updated dependencies [afd85f7]
+- Updated dependencies [f4605fb]
+- Updated dependencies [3bd0cf0]
+- Updated dependencies [08387c2]
+- Updated dependencies [e762b9e]
+- Updated dependencies [05bd798]
+- Updated dependencies [18b0966]
+- Updated dependencies [e770735]
+- Updated dependencies [1d689c1]
+- Updated dependencies [8d194b7]
+- Updated dependencies [fc43179]
+- Updated dependencies [7d516d8]
+- Updated dependencies [6c580a9]
+- Updated dependencies [54f16f2]
+  - @thomasfosterau/effect-orm@0.8.0
+  - @thomasfosterau/effect-orm-pg@0.8.0
+
 ## 0.7.0
 
 ### Minor Changes

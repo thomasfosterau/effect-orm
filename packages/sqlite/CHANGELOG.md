@@ -1,5 +1,41 @@
 # @thomasfosterau/effect-orm-sqlite
 
+## 0.8.0
+
+### Minor Changes
+
+- ec763df: Absent values are `Option`s in two more public signatures.
+
+  - `Dialect.beginTransaction` returns an `Option.Option<string>`: `Option.none()` where the driver's own `BEGIN` should run. `TransactionOptions.isolationLevel` no longer accepts `undefined`; leave the key out instead.
+  - A SQLite `Extension`'s `library()` returns an `Option.Option<Load>`, `Option.none()` for a built-in extension. Read the path with `Option.getOrUndefined(extension.library())?.path`.
+
+- fc43179: `Migration.KindRenderer.replace` and `TypedKindRenderer.replace` now return `Option.Option<ReadonlyArray<string>>` instead of `ReadonlyArray<string> | undefined`.
+
+  To migrate a custom kind renderer, return `Option.some(statements)` to change the object in place, or `Option.none()` where you returned `undefined`, which drops and recreates the object and its dependents. The built-in Postgres and SQLite renderers behave the same as before.
+
+### Patch Changes
+
+- 05bd798: Name untyped dictionaries once, in `internal/row` (`Row` for a driver's row, `UnknownFields` for an object from outside), instead of writing `Record<string, unknown>` at each site. `Database.Objects` is now a record of tables and schema objects (`Declarable`) rather than of any object, which is what `Database.make` already accepted.
+- 18b0966: Optional members of options objects (`OrderOptions.nulls`, a window's `partitionBy`, `orderBy` and `frame`, and the like) are `readonly x?: T`, without `| undefined`. With `exactOptionalPropertyTypes` on, leave a key out rather than passing `undefined`.
+- 1d689c1: `Column.ColumnConfig`'s `name`, `defaultValue`, `defaultSql`, `defaultFn`, `references` and `generated` are optional members: a column without one leaves the key out rather than holding `undefined`.
+
+  sqlite-vec's `SqliteVec.type` is now typed `Expr<Option<"float32" | "int8" | "bit">>`, matching what it already decoded to. `countOf`'s condition takes any predicate, including nullable ones.
+
+- Updated dependencies [ec763df]
+- Updated dependencies [7d85eae]
+- Updated dependencies [afd85f7]
+- Updated dependencies [3bd0cf0]
+- Updated dependencies [08387c2]
+- Updated dependencies [e762b9e]
+- Updated dependencies [05bd798]
+- Updated dependencies [18b0966]
+- Updated dependencies [e770735]
+- Updated dependencies [1d689c1]
+- Updated dependencies [8d194b7]
+- Updated dependencies [fc43179]
+- Updated dependencies [54f16f2]
+  - @thomasfosterau/effect-orm@0.8.0
+
 ## 0.7.0
 
 ### Patch Changes
