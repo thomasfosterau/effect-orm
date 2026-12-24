@@ -1,5 +1,48 @@
 # @thomasfosterau/effect-orm-planetscale
 
+## 0.8.0
+
+### Minor Changes
+
+- b7809ce: `PlanetScaleError.status` and `PlanetScaleError.code` are now `Option`s: `none` when the failure happened before a response (a transport or decode error) or the body carried no code. `Option.getOrUndefined(error.status)` gives the old value. `ApiClient.request`'s `query` takes only strings; leave a key out rather than passing `undefined`.
+- e770735: `DatabaseError.fromSqlError` returns an `Option` of the violation instead of the violation or `undefined`. Replace `fromSqlError(e, dialect) ?? e` with `Option.getOrElse(fromSqlError(e, dialect), () => e)`.
+
+  `Table.primaryKey` and `Table.ofColumn` return an `Option` too.
+
+  `commentOf` returns an `Option` of the comment.
+
+  `Observability.QueryEvent`'s `collection`, `database` and `failure` are `Option`s, and `Column.SchemaRule` returns an `Option` of the column.
+
+  In `@thomasfosterau/effect-orm-pg`, `Interval.parse` and `Interval.toDuration`, `Roaringbitmap.deserialize` and `Composite.parseRow` return `Option`s, and `Composite.parseRow` / `formatRow` give and take each field as an `Option` (`none` for NULL).
+
+  In `@thomasfosterau/effect-orm-planetscale`, `QueryTags.invalid` returns an `Option` of the reason.
+
+  `Table.partitioning` and `Table.partitionOfTable` (Postgres) return `Option`s.
+
+  `Migration.Renderer`'s `comment` takes the comment as an `Option` (`none` clears it).
+
+### Patch Changes
+
+- 18b0966: Optional members of options objects (`OrderOptions.nulls`, a window's `partitionBy`, `orderBy` and `frame`, and the like) are `readonly x?: T`, without `| undefined`. With `exactOptionalPropertyTypes` on, leave a key out rather than passing `undefined`.
+- Updated dependencies [ec763df]
+- Updated dependencies [7d85eae]
+- Updated dependencies [afd85f7]
+- Updated dependencies [f4605fb]
+- Updated dependencies [3bd0cf0]
+- Updated dependencies [08387c2]
+- Updated dependencies [e762b9e]
+- Updated dependencies [05bd798]
+- Updated dependencies [18b0966]
+- Updated dependencies [e770735]
+- Updated dependencies [1d689c1]
+- Updated dependencies [8d194b7]
+- Updated dependencies [fc43179]
+- Updated dependencies [7d516d8]
+- Updated dependencies [6c580a9]
+- Updated dependencies [54f16f2]
+  - @thomasfosterau/effect-orm@0.8.0
+  - @thomasfosterau/effect-orm-pg@0.8.0
+
 ## 0.7.0
 
 ### Patch Changes

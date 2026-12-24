@@ -1,5 +1,35 @@
 # @thomasfosterau/effect-orm-alchemy
 
+## 0.8.0
+
+### Minor Changes
+
+- 3bd0cf0: Migration folder results use `Option` for what may be absent. `MigrationFiles.generate`'s `written` and `MigrationFiles.baseline`'s `written` and `comparison` are now `Option`s (`none` when nothing was written), and `InvalidSnapshotError.cause` is an `Option` of the `SchemaError` (`none` when the file isn't JSON). To migrate, replace `if (result.written)` with `Option.isSome(result.written)` and read `result.written.value`, or use `Option.getOrElse`.
+
+### Patch Changes
+
+- 05bd798: Name untyped dictionaries once, in `internal/row` (`Row` for a driver's row, `UnknownFields` for an object from outside), instead of writing `Record<string, unknown>` at each site. `Database.Objects` is now a record of tables and schema objects (`Declarable`) rather than of any object, which is what `Database.make` already accepted.
+- 18b0966: Optional members of options objects (`OrderOptions.nulls`, a window's `partitionBy`, `orderBy` and `frame`, and the like) are `readonly x?: T`, without `| undefined`. With `exactOptionalPropertyTypes` on, leave a key out rather than passing `undefined`.
+- Updated dependencies [ec763df]
+- Updated dependencies [7d85eae]
+- Updated dependencies [afd85f7]
+- Updated dependencies [f4605fb]
+- Updated dependencies [3bd0cf0]
+- Updated dependencies [08387c2]
+- Updated dependencies [e762b9e]
+- Updated dependencies [05bd798]
+- Updated dependencies [18b0966]
+- Updated dependencies [e770735]
+- Updated dependencies [1d689c1]
+- Updated dependencies [8d194b7]
+- Updated dependencies [fc43179]
+- Updated dependencies [7d516d8]
+- Updated dependencies [6c580a9]
+- Updated dependencies [54f16f2]
+  - @thomasfosterau/effect-orm@0.8.0
+  - @thomasfosterau/effect-orm-sqlite@0.8.0
+  - @thomasfosterau/effect-orm-pg@0.8.0
+
 ## 0.7.0
 
 ### Patch Changes

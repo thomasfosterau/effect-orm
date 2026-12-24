@@ -1,5 +1,63 @@
 # @thomasfosterau/effect-orm-pg
 
+## 0.8.0
+
+### Minor Changes
+
+- 7d85eae: Effect's collections replace native `Map` and `Set`, public types included.
+
+  - `DrizzleKit.Touches` (and `touchedBy`'s result): each field is a `HashSet<string>`. Use `HashSet.has(touches.tables, name)` where you called `.has`.
+  - `Snapshot.dataKinds` is a `HashSet<string>`.
+  - `Expr.tablesOf` and `Expr.subquerySources` take and return a `MutableHashSet<string>`.
+  - `Connection.RequestWrites` holds a `MutableHashMap` of `MutableHashSet`s.
+
+- f4605fb: `Function.Declaration`, `Function.make`, `Aggregate.make`, `Aggregate.Options`, `Operator.make`, `Operator.Options` and `Operator.Operator` mark a missing return, result or left operand type with `never` instead of `undefined`. Leaving the type out works as before. If you named the parameter yourself, write `never` where you wrote `undefined` (for example `Function.Declaration<Args, never>` for a function that returns nothing, or `Operator.Operator<never, R, T>` for a prefix operator).
+- e770735: `DatabaseError.fromSqlError` returns an `Option` of the violation instead of the violation or `undefined`. Replace `fromSqlError(e, dialect) ?? e` with `Option.getOrElse(fromSqlError(e, dialect), () => e)`.
+
+  `Table.primaryKey` and `Table.ofColumn` return an `Option` too.
+
+  `commentOf` returns an `Option` of the comment.
+
+  `Observability.QueryEvent`'s `collection`, `database` and `failure` are `Option`s, and `Column.SchemaRule` returns an `Option` of the column.
+
+  In `@thomasfosterau/effect-orm-pg`, `Interval.parse` and `Interval.toDuration`, `Roaringbitmap.deserialize` and `Composite.parseRow` return `Option`s, and `Composite.parseRow` / `formatRow` give and take each field as an `Option` (`none` for NULL).
+
+  In `@thomasfosterau/effect-orm-planetscale`, `QueryTags.invalid` returns an `Option` of the reason.
+
+  `Table.partitioning` and `Table.partitionOfTable` (Postgres) return `Option`s.
+
+  `Migration.Renderer`'s `comment` takes the comment as an `Option` (`none` clears it).
+
+- fc43179: `Migration.KindRenderer.replace` and `TypedKindRenderer.replace` now return `Option.Option<ReadonlyArray<string>>` instead of `ReadonlyArray<string> | undefined`.
+
+  To migrate a custom kind renderer, return `Option.some(statements)` to change the object in place, or `Option.none()` where you returned `undefined`, which drops and recreates the object and its dependents. The built-in Postgres and SQLite renderers behave the same as before.
+
+- 7d516d8: `Range.infoOf` returns an `Option` of the range's info instead of `undefined` when the schema isn't a range. `Table.tablespace`'s name is an optional parameter rather than `string | undefined`. Migration: wrap callers of `infoOf` in `Option.match` (or `Option.getOrUndefined`); `tablespace` callers need no change.
+
+### Patch Changes
+
+- 05bd798: Name untyped dictionaries once, in `internal/row` (`Row` for a driver's row, `UnknownFields` for an object from outside), instead of writing `Record<string, unknown>` at each site. `Database.Objects` is now a record of tables and schema objects (`Declarable`) rather than of any object, which is what `Database.make` already accepted.
+- 18b0966: Optional members of options objects (`OrderOptions.nulls`, a window's `partitionBy`, `orderBy` and `frame`, and the like) are `readonly x?: T`, without `| undefined`. With `exactOptionalPropertyTypes` on, leave a key out rather than passing `undefined`.
+- 6c580a9: Changing a generated column's expression no longer loses what is declared over the column. Postgres drops a column's indexes, statistics, constraints and comment with it, and the migrator now puts them back in the same migration. It also recreates the triggers, policies and publications that stopped the column being dropped.
+
+  A database that already lost some this way still records them as present: `effect-orm verify` lists what is missing.
+
+- 54f16f2: `DrizzleKit.isSnapshot` is a type guard (`u is { id: string; dialect: string }`), and `DatabaseError.isRetryable` names its parameter `cause`.
+- Updated dependencies [ec763df]
+- Updated dependencies [7d85eae]
+- Updated dependencies [afd85f7]
+- Updated dependencies [3bd0cf0]
+- Updated dependencies [08387c2]
+- Updated dependencies [e762b9e]
+- Updated dependencies [05bd798]
+- Updated dependencies [18b0966]
+- Updated dependencies [e770735]
+- Updated dependencies [1d689c1]
+- Updated dependencies [8d194b7]
+- Updated dependencies [fc43179]
+- Updated dependencies [54f16f2]
+  - @thomasfosterau/effect-orm@0.8.0
+
 ## 0.7.0
 
 ### Patch Changes

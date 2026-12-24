@@ -1,5 +1,63 @@
 # @thomasfosterau/effect-orm
 
+## 0.8.0
+
+### Minor Changes
+
+- ec763df: Absent values are `Option`s in two more public signatures.
+
+  - `Dialect.beginTransaction` returns an `Option.Option<string>`: `Option.none()` where the driver's own `BEGIN` should run. `TransactionOptions.isolationLevel` no longer accepts `undefined`; leave the key out instead.
+  - A SQLite `Extension`'s `library()` returns an `Option.Option<Load>`, `Option.none()` for a built-in extension. Read the path with `Option.getOrUndefined(extension.library())?.path`.
+
+- 7d85eae: Effect's collections replace native `Map` and `Set`, public types included.
+
+  - `DrizzleKit.Touches` (and `touchedBy`'s result): each field is a `HashSet<string>`. Use `HashSet.has(touches.tables, name)` where you called `.has`.
+  - `Snapshot.dataKinds` is a `HashSet<string>`.
+  - `Expr.tablesOf` and `Expr.subquerySources` take and return a `MutableHashSet<string>`.
+  - `Connection.RequestWrites` holds a `MutableHashMap` of `MutableHashSet`s.
+
+- afd85f7: Constraint names and actions are `Option`s. In `Table.getConfig`, `UniqueConfig.name` and `ForeignKeyConfig.name`, `onDelete` and `onUpdate` are now `Option`s, as are the `name` of primary key, unique, foreign key and exclusion constraints, a foreign key's `onDelete` / `onUpdate` and an exclusion constraint's `where`. A check constraint's `name` stays a string. To migrate, read them with `Option.getOrUndefined(config.name)` or match on them; the builders (`Constraint.unique("name")`, `.references(..., { onDelete })`) take the same arguments as before.
+- 3bd0cf0: Migration folder results use `Option` for what may be absent. `MigrationFiles.generate`'s `written` and `MigrationFiles.baseline`'s `written` and `comparison` are now `Option`s (`none` when nothing was written), and `InvalidSnapshotError.cause` is an `Option` of the `SchemaError` (`none` when the file isn't JSON). To migrate, replace `if (result.written)` with `Option.isSome(result.written)` and read `result.written.value`, or use `Option.getOrElse`.
+- 08387c2: `Column.fromSchemaWith`'s dialect rule is now an `Option<SchemaRule>`: pass `Option.some(rule)`, or `Option.none()` for the portable mapping alone (what `Column.fromSchema` does).
+- e762b9e: `Dialect.qualifiedName` and `Dialect.quoteQualified` take the namespace as an `Option<string>`: pass `Option.some("core")`, or `Option.none()` for an unqualified name (`Option.fromUndefinedOr(table.namespace)` from an optional field).
+- e770735: `DatabaseError.fromSqlError` returns an `Option` of the violation instead of the violation or `undefined`. Replace `fromSqlError(e, dialect) ?? e` with `Option.getOrElse(fromSqlError(e, dialect), () => e)`.
+
+  `Table.primaryKey` and `Table.ofColumn` return an `Option` too.
+
+  `commentOf` returns an `Option` of the comment.
+
+  `Observability.QueryEvent`'s `collection`, `database` and `failure` are `Option`s, and `Column.SchemaRule` returns an `Option` of the column.
+
+  In `@thomasfosterau/effect-orm-pg`, `Interval.parse` and `Interval.toDuration`, `Roaringbitmap.deserialize` and `Composite.parseRow` return `Option`s, and `Composite.parseRow` / `formatRow` give and take each field as an `Option` (`none` for NULL).
+
+  In `@thomasfosterau/effect-orm-planetscale`, `QueryTags.invalid` returns an `Option` of the reason.
+
+  `Table.partitioning` and `Table.partitionOfTable` (Postgres) return `Option`s.
+
+  `Migration.Renderer`'s `comment` takes the comment as an `Option` (`none` clears it).
+
+- 1d689c1: `Column.ColumnConfig`'s `name`, `defaultValue`, `defaultSql`, `defaultFn`, `references` and `generated` are optional members: a column without one leaves the key out rather than holding `undefined`.
+
+  sqlite-vec's `SqliteVec.type` is now typed `Expr<Option<"float32" | "int8" | "bit">>`, matching what it already decoded to. `countOf`'s condition takes any predicate, including nullable ones.
+
+- 8d194b7: More of the metadata API gives absent values as `Option`s instead of `undefined`:
+
+  - `Snapshot.primaryKeyOf(table)` returns `Option<{ name: Option<string>; columns }>`: `Option.none()` for a table without a primary key, and `name` is `Option.none()` when the key has no declared name.
+  - `Relation`'s `AnyRelation.junction` is an `Option`: `Option.some({ table, sourceKey, targetKey })` for a relation made with `Relation.through`, `Option.none()` otherwise.
+  - An `Index.Key`'s `opclass`, `order`, `nulls` and `collation` are `Option`s. The `Index.key(expr)` builder methods are unchanged.
+
+  To migrate, read these with `Option.match` or `Option.getOrUndefined`, or test them with `Option.isSome`.
+
+- fc43179: `Migration.KindRenderer.replace` and `TypedKindRenderer.replace` now return `Option.Option<ReadonlyArray<string>>` instead of `ReadonlyArray<string> | undefined`.
+
+  To migrate a custom kind renderer, return `Option.some(statements)` to change the object in place, or `Option.none()` where you returned `undefined`, which drops and recreates the object and its dependents. The built-in Postgres and SQLite renderers behave the same as before.
+
+### Patch Changes
+
+- 05bd798: Name untyped dictionaries once, in `internal/row` (`Row` for a driver's row, `UnknownFields` for an object from outside), instead of writing `Record<string, unknown>` at each site. `Database.Objects` is now a record of tables and schema objects (`Declarable`) rather than of any object, which is what `Database.make` already accepted.
+- 18b0966: Optional members of options objects (`OrderOptions.nulls`, a window's `partitionBy`, `orderBy` and `frame`, and the like) are `readonly x?: T`, without `| undefined`. With `exactOptionalPropertyTypes` on, leave a key out rather than passing `undefined`.
+- 54f16f2: `DrizzleKit.isSnapshot` is a type guard (`u is { id: string; dialect: string }`), and `DatabaseError.isRetryable` names its parameter `cause`.
+
 ## 0.7.0
 
 ### Patch Changes
