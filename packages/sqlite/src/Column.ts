@@ -6,13 +6,10 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Core from "@thomasfosterau/effect-orm/Column";
-import {
-  type AnyCodec,
-  type ColumnBuilder,
-  custom as neutral,
-} from "@thomasfosterau/effect-orm/Column";
+import type { AnyCodec, ColumnBuilder } from "@thomasfosterau/effect-orm/Column";
+import { custom, integer } from "./internal/custom.ts";
 import type * as Dialect from "@thomasfosterau/effect-orm/Dialect";
-import { BigIntFromInt, orBigInt, SqlInt } from "@thomasfosterau/effect-orm/Expr";
+import { BigIntFromInt, orBigInt } from "@thomasfosterau/effect-orm/Expr";
 import * as Json from "@thomasfosterau/effect-orm/Json";
 import * as Geopoly from "./Geopoly.ts";
 import * as SqliteVec from "./SqliteVec.ts";
@@ -34,23 +31,8 @@ export const date = () => ofSqlite(Core.date());
 export const numeric = (precision?: number, scale?: number) =>
   ofSqlite(Core.numeric(precision, scale));
 
-/**
- * Any codec, stored with the given SQL type: `Column.custom`, as a column of
- * SQLite (see `Dialect.Of`), so its table only accepts the syntax SQLite has.
- */
-export const custom = <S extends AnyCodec>(
-  sqlType: string,
-  schema: S,
-  options?: Parameters<typeof neutral>[2],
-): ColumnBuilder<Dialect.With<S, "sqlite">> =>
-  // SAFETY: `Dialect.With` only marks the codec as SQLite's at the type level.
-  neutral(sqlType, schema as Dialect.With<S, "sqlite">, options);
+export { custom, integer };
 
-/**
- * Decoded as a `number`. Under `SqlClient.SafeIntegers` the driver returns
- * a `bigint`; that decodes too (exact up to `Number.MAX_SAFE_INTEGER`).
- */
-export const integer = () => custom("INTEGER", SqlInt);
 /**
  * An `INTEGER` decoded as a `bigint`, like Postgres `bigint()`. Values are
  * bound as a `bigint`. Reads past `Number.MAX_SAFE_INTEGER` need

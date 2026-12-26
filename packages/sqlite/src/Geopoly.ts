@@ -39,7 +39,7 @@ import {
   type OrNullable,
   nullable,
 } from "@thomasfosterau/effect-orm/Expr";
-import { integer } from "./Column.ts";
+import { integer } from "./internal/custom.ts";
 import * as Extension from "./Extension.ts";
 import { call, list, type Num, type TablesOf } from "./internal/fn.ts";
 import * as VirtualTable from "./VirtualTable.ts";

@@ -669,13 +669,35 @@ export type LayerConfig<Dbs extends Database.AnyDatabase> = {
     | DatabaseConfig<any, any>;
 };
 
-type LayersIn<V> =
-  V extends DatabaseConfig<any, any>
-    ? | V["primary"]
-      | (V extends { readonly replicas: ReadonlyArray<infer L extends Layer.Any> } ? L : never)
-    : V extends Layer.Any
-      ? V
-      : never;
+type SqlClientVariance = Layer.Variance<SqlClient.SqlClient, never, never>;
+/**
+ * A layer that provides a `SqlClient`. `Layer<SqlClient, any, any>` would be
+ * the contextual type of a generic `PgClient.layer({ url })` written in place,
+ * and infer its requirements as `any`; plain `any` members give it nothing to infer.
+ */
+type SqlClientLayer = {
+  readonly [Id in keyof SqlClientVariance]: {
+    readonly _ROut: SqlClientVariance[Id]["_ROut"];
+    readonly _E: any;
+    readonly _RIn: any;
+  };
+};
+interface ReplicatedEntry {
+  readonly primary: SqlClientLayer;
+  readonly replicas?: ReadonlyArray<SqlClientLayer>;
+  readonly dialect?: Dialect;
+}
+/** `LayerConfig`, as `Db.layer` infers its argument from it. */
+type ConfigInput<Dbs extends Database.AnyDatabase> = {
+  readonly [D in Dbs as D["name"]]: SqlClientLayer | ReplicatedEntry;
+};
+
+type LayersIn<V> = V extends ReplicatedEntry
+  ? | V["primary"]
+    | (V extends { readonly replicas: ReadonlyArray<infer L extends Layer.Any> } ? L : never)
+  : V extends Layer.Any
+    ? V
+    : never;
 type ConfigLayers<C> = { [K in keyof C]: LayersIn<C[K]> }[keyof C];
 
 /** The static side of a class made with `Client.Service`. */
@@ -695,7 +717,7 @@ export interface ServiceClass<
    * on that database. A transaction on any other `SqlClient` (another
    * database's, or one you built yourself) does not; use `db.<name>.transaction`.
    */
-  layer<const C extends LayerConfig<Dbs>>(
+  layer<const C extends ConfigInput<Dbs>>(
     config: C & { readonly [K in Exclude<keyof C, Dbs["name"]>]: never },
   ): Layer.Layer<
     Self | SqlClient.SqlClient,

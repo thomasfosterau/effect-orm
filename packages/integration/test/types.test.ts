@@ -12,6 +12,7 @@ import type * as Cause from "effect/Cause";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
+import type * as Scope from "effect/Scope";
 import type * as SqlClient from "effect/sql/SqlClient";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -558,6 +559,13 @@ declare const serviceSchema: ReturnType<typeof makeSchema>;
 declare const appPrimary: Layer.Layer<SqlClient.SqlClient, SqlError>;
 declare const replicaLayer: Layer.Layer<SqlClient.SqlClient, "ReplicaError", "ReplicaConfig">;
 
+declare const driverLayer: <R = never>(config: {
+  readonly url: string;
+  readonly onAcquire?: Effect.Effect<void, never, R>;
+}) => Layer.Layer<SqlClient.SqlClient, SqlError, Exclude<R, Scope.Scope>>;
+declare const otherLayer: Layer.Layer<"Other">;
+declare const keepAlive: Effect.Effect<void, never, "KeepAlive">;
+
 // Type checks only: the declared values do not exist at run time.
 export const serviceTypes = () => {
   const serviceEvents = Table.make("events", { id: Sqlite.Column.integer().autoIncrement() });
@@ -578,8 +586,29 @@ export const serviceTypes = () => {
     Layer.Layer<ServiceDb, never, SqlClient.SqlClient>
   >();
 
+  // A driver's `layer(config)`, generic in the requirements its config adds: written in place
+  // it types the same as bound to a `const` first.
+  const inline = ServiceDb.layer({
+    app: driverLayer({ url: "app" }),
+    analytics: { primary: driverLayer({ url: "a" }), replicas: [driverLayer({ url: "b" })] },
+  });
+  expectTypeOf(inline).toEqualTypeOf<
+    Layer.Layer<ServiceDb | SqlClient.SqlClient, SqlError, never>
+  >();
+  const needsKeepAlive = ServiceDb.layer({
+    app: driverLayer({ url: "app", onAcquire: keepAlive }),
+    analytics: driverLayer({ url: "a" }),
+  });
+  expectTypeOf(needsKeepAlive).toEqualTypeOf<
+    Layer.Layer<ServiceDb | SqlClient.SqlClient, SqlError, "KeepAlive">
+  >();
+
   // @ts-expect-error every declared database needs a connection
   ServiceDb.layer({ app: appPrimary });
+  // @ts-expect-error a layer that provides no SqlClient
+  ServiceDb.layer({ app: otherLayer, analytics: appPrimary });
+  // @ts-expect-error a replica that provides no SqlClient
+  ServiceDb.layer({ app: { primary: appPrimary, replicas: [otherLayer] }, analytics: appPrimary });
   // @ts-expect-error a database the service does not declare
   ServiceDb.layer({ app: appPrimary, analytics: appPrimary, billing: appPrimary });
 

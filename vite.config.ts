@@ -1152,6 +1152,11 @@ export default defineConfig({
         },
       },
       {
+        // The dialect mark on a codec exists only in its type, so nothing can check it.
+        files: ["packages/pg/src/internal/custom.ts", "packages/sqlite/src/internal/custom.ts"],
+        rules: { "typescript/no-unsafe-type-assertion": "off" },
+      },
+      {
         // Type-level variance hole that must stay `any` (erased `AnyTable` /
         // `AnyDatabase` builders, `as any` seams, `Effect<infer A, any, any>`
         // type-test helpers): the findings here are deliberate, so these rules
@@ -1745,6 +1750,8 @@ export default defineConfig({
           "vp check",
           // Lint warnings may only go down (lint-budget.json).
           "node scripts/lint-budget.ts",
+          // A module in an import cycle can load or fail depending on what is imported first.
+          "vp exec fallow architecture --cycles",
           "vp run build",
           // A 200-table, 150-view schema must stay within budget.json.
           "node packages/integration/bench/types/run.ts",
