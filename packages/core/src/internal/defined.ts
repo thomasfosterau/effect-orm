@@ -20,6 +20,9 @@ type Loose<T> = { readonly [K in Exclude<keyof T, OptionalKeys<T>>]: T[K] } & {
   readonly [K in OptionalKeys<T>]?: T[K] | undefined;
 };
 
+/** An argument a caller may leave out of a list by passing `undefined`: an optional condition. */
+export type Omittable<T> = T | undefined;
+
 /** `fields` without the keys whose value is `undefined`. */
 export const definedKeys = <A extends object>(fields: A): DefinedKeys<A> =>
   // SAFETY: `DefinedKeys<A>` is `A` with the keys whose value is `undefined` left out, which this

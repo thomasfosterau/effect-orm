@@ -36,8 +36,17 @@ export interface Plan {
 }
 
 /** A nested object of fields (not an expression, and not a table). */
-export const isNested = (field: SelectionField): field is NestedSelection =>
-  !Table.isTable(field) && !isExpr(field);
+export const isNested = (field: SelectionField): field is NestedSelection => {
+  if (Table.isTable(field) || isExpr(field)) return false;
+  const prototype: unknown = Object.getPrototypeOf(field);
+  // A class's instance is not a selection; a literal or a module namespace is.
+  if (prototype !== null && prototype !== Object.prototype)
+    throw new DeclarationError({
+      message:
+        "A selection's fields are effect-orm expressions, tables and plain objects of them; one is something else",
+    });
+  return true;
+};
 
 /** Only expressions: no whole tables and no nested objects. */
 export const isFlatSelection = (selection: Selection): boolean =>

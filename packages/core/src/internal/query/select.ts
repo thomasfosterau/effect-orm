@@ -27,6 +27,7 @@ import type * as DialectTypes from "../../Dialect.ts";
 import { type Dialect, inlineSql } from "../../Dialect.ts";
 import {
   type AnyCodec,
+  clauseNode,
   type Expr,
   identifier,
   isExpr,
@@ -275,10 +276,12 @@ export class SelectQuery<
     return this;
   }
 
+  /** Rows the condition is true for. `undefined` leaves the query as it is, for an optional filter. */
   where(
-    predicate: Predicate<InScope<TM> | Outer>,
+    predicate?: Predicate<InScope<TM> | Outer>,
   ): SelectQuery<Sel, TM, Nullable, Joined, DB, Outer, Bound> {
-    return this.with({ where: [...this.state.where, predicate.node] });
+    if (predicate === undefined) return this;
+    return this.with({ where: [...this.state.where, clauseNode("where", predicate)] });
   }
 
   innerJoin<T extends Table.AnyTable>(
@@ -390,7 +393,7 @@ export class SelectQuery<
     return this.with({
       joins: [
         ...this.state.joins,
-        { kind: "INNER", lateral: true, table, on: Option.some(on.node) },
+        { kind: "INNER", lateral: true, table, on: Option.some(clauseNode("on", on)) },
       ],
     });
   }
@@ -411,7 +414,7 @@ export class SelectQuery<
     return this.with({
       joins: [
         ...this.state.joins,
-        { kind: "LEFT", lateral: true, table, on: Option.some(on.node) },
+        { kind: "LEFT", lateral: true, table, on: Option.some(clauseNode("on", on)) },
       ],
     });
   }
@@ -434,7 +437,11 @@ export class SelectQuery<
     const order = terms.map((t) =>
       isExpr(t)
         ? { node: t.node, direction: "ASC" as const }
-        : { node: t.expr.node, direction: t.direction, ...definedKeys({ nulls: t.nulls }) },
+        : {
+            node: clauseNode("orderBy", t.expr),
+            direction: t.direction,
+            ...definedKeys({ nulls: t.nulls }),
+          },
     );
     return this.with({ orderBy: [...this.state.orderBy, ...order] });
   }
@@ -449,7 +456,7 @@ export class SelectQuery<
   ): SelectQuery<Sel, TM, Nullable | GroupingSetTables<Es[number]>, Joined, DB, Outer, Bound> {
     const sets = exprs.filter((e) => GroupingSetId in e);
     return this.with({
-      groupBy: [...this.state.groupBy, ...exprs.map((e) => e.node)],
+      groupBy: [...this.state.groupBy, ...exprs.map((e) => clauseNode("groupBy", e))],
       ...definedKeys({
         groupingNullable: sets.length
           ? [...(this.state.groupingNullable ?? []), ...sets.flatMap((e) => [...tablesOf(e.node)])]
@@ -459,7 +466,7 @@ export class SelectQuery<
   }
 
   having(predicate: Predicate<InScope<TM> | Outer>): this {
-    return this.with({ having: [...this.state.having, predicate.node] });
+    return this.with({ having: [...this.state.having, clauseNode("having", predicate)] });
   }
 
   limit(n: number): this {

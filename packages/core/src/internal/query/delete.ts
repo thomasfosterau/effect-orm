@@ -13,7 +13,7 @@ import {
 } from "../../Connection.ts";
 import { classify, type ConstraintViolation } from "../../DatabaseError.ts";
 import { type Compiled, Compiler, type Dialect, inlineSql } from "../../Dialect.ts";
-import type { AnyExpr, Predicate } from "../../Expr.ts";
+import { type AnyExpr, type Predicate, writeCondition } from "../../Expr.ts";
 import * as Table from "../../Table.ts";
 import type { ReturningSelection } from "./insert.ts";
 import {
@@ -71,7 +71,10 @@ export class DeleteQuery<
     super();
   }
   where(predicate: Predicate<Table.Scope<T> | S>): DeleteQuery<T, S, B> {
-    return new DeleteQuery({ ...this.state, where: [...this.state.where, predicate.node] });
+    return new DeleteQuery({
+      ...this.state,
+      where: [...this.state.where, writeCondition("deleteFrom(...).where", predicate)],
+    });
   }
   returning(): ReturningQuery<Table.Select<T>, Table.Dialects<T>, B>;
   returning<const S extends ReturningSelection<T>>(
@@ -170,7 +173,7 @@ export class DeleteBuilder<
       conn: this.conn,
       table: this.table,
       set: {},
-      where: [predicate.node],
+      where: [writeCondition("deleteFrom(...).where", predicate)],
       from: this.using_,
     });
   }

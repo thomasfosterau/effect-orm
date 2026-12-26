@@ -51,14 +51,14 @@ import {
   nullable,
   raw,
 } from "./Expr.ts";
+import { TableTypeId } from "./internal/table-ref.ts";
 import type * as Dialect from "./Dialect.ts";
 import type * as Requirement from "./Requirement.ts";
 import * as Array from "effect/Array";
 import * as Record from "effect/Record";
 import * as Predicate from "effect/Predicate";
 
-export const TableTypeId: unique symbol = Symbol.for("effect-orm/Table");
-export type TableTypeId = typeof TableTypeId;
+export { TableTypeId } from "./internal/table-ref.ts";
 
 type Simplify<A> = { [K in keyof A]: A[K] } & {};
 
@@ -204,8 +204,7 @@ export const getColumns = <T extends AnyTable>(table: T): Columns<T> => meta(tab
 
 /** The table's real name in the database, the same for an alias (Drizzle's `getTableName`). */
 export const getName = <T extends AnyTable>(table: T): SqlName<T> => meta(table).sqlName;
-export const isTable = (u: unknown): u is AnyTable =>
-  Predicate.isObjectOrArray(u) && TableTypeId in u;
+export { isTable } from "./internal/table-ref.ts";
 
 export type BindColumns<TName extends string, B> = {
   readonly [K in keyof B]: B[K] extends ColumnBuilder<

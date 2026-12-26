@@ -19,8 +19,10 @@ import {
   gt,
   inArray,
   Index,
+  isNotNull,
   isNull,
   lt,
+  scalar,
   sql,
   union,
   unionAll,
@@ -159,6 +161,28 @@ export const combining = (h: Harness) => {
           ]),
       ),
     );
+
+    seeded("a limited subquery is the same expression wherever it is used", (db, s) => {
+      const firstComment = scalar(
+        db
+          .select({ body: s.comments.body })
+          .from(Pg.Table.of(s.comments))
+          .correlate(s.posts)
+          .where(eq(s.comments.postId, s.posts.id))
+          .orderBy(s.comments.id)
+          .limit(1)
+          .offset(0),
+      );
+      return postgresOnly(
+        db
+          .selectDistinctOn([firstComment], { body: firstComment })
+          .from(Pg.Table.of(s.posts))
+          .where(isNotNull(firstComment))
+          .orderBy(firstComment)
+          .limit(5),
+        (rows) => expect(plain(rows)).toEqual([{ body: "Nice" }, { body: "Welcome" }]),
+      );
+    });
   });
 
   describe("lateral joins", () => {

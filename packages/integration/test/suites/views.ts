@@ -4,6 +4,7 @@ import * as Option from "effect/Option";
  * selectable like tables, and enforced (unique and partial indexes).
  */
 import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
 import { describe, expect } from "vite-plus/test";
 import {
   Client,
@@ -14,10 +15,12 @@ import {
   gt,
   Index,
   isNull,
+  sql as expression,
   sum,
   Table,
   View,
 } from "@thomasfosterau/effect-orm";
+import { SqlNumber } from "@thomasfosterau/effect-orm/Expr";
 import type { BugId } from "../bugs.ts";
 import { type Env, failure, type Harness, rawQuery, test as registerTest } from "../harness.ts";
 import { makeSchema, seed } from "../schema.ts";
@@ -129,6 +132,31 @@ export const views = (h: Harness) => {
           "ada@example.com",
         ]);
       }));
+
+    registerTest(h, "a view is created after the tables its sql names, and reads them", () =>
+      Effect.gen(function* () {
+        const authors = Table.make("authors", { id: h.columns.integer().primaryKey() });
+        const books = Table.make("books", { id: h.columns.integer().primaryKey() });
+        const totals = View.make("totals", (q) =>
+          q
+            .select({
+              id: authors.id,
+              books: expression`(SELECT count(*) FROM ${books})`.as(SqlNumber),
+            })
+            .from(authors),
+        );
+        // The view is declared first; only its fragment names `books`.
+        const library = Database.make("library", { totals, authors, books });
+        yield* h.migrator.apply(library);
+        const db = yield* Client.make(library);
+        const results = yield* db.select().from(totals).reactiveMailbox();
+        expect(yield* Queue.take(results)).toEqual([]);
+        yield* db.insert(authors).values({ id: 1 });
+        expect(yield* Queue.take(results)).toEqual([{ id: 1, books: 0 }]);
+        yield* db.insert(books).values({ id: 1 });
+        expect(yield* Queue.take(results)).toEqual([{ id: 1, books: 1 }]);
+      }),
+    );
 
     test("a view sees writes to its tables", (db) =>
       Effect.gen(function* () {
