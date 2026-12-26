@@ -240,6 +240,52 @@ export const migrations = (h: Harness) => {
         expect(yield* relations).toEqual(["authors"]);
       }));
 
+    test("drops a table after the columns and constraints that referenced it", () =>
+      Effect.gen(function* () {
+        const countries = Table.make("countries", { id: c.integer().primaryKey() });
+        // Dropped too, and referencing another dropped table: it goes before `countries`.
+        const publishers = Table.make("publishers", {
+          id: c.integer().primaryKey(),
+          countryId: c
+            .integer()
+            .named("country_id")
+            .references(() => countries.id),
+        });
+        const before = Table.make(
+          "editions",
+          {
+            id: c.integer().primaryKey(),
+            publisherId: c.integer().named("publisher_id"),
+            authorId: c
+              .integer()
+              .named("author_id")
+              .nullable()
+              .references(() => authors1.id),
+          },
+          (t) => [
+            Constraint.foreignKey({ columns: [t.publisherId], foreignColumns: [publishers.id] }),
+          ],
+        );
+        const referencing = Database.make("lib", authors1, countries, publishers, before);
+        yield* m.apply(referencing);
+        const db = yield* Client.make(referencing);
+        yield* db.insert(countries).values({ id: 1 });
+        yield* db.insert(publishers).values({ id: 2, countryId: 1 });
+        yield* db.insert(before).values({ id: 3, publisherId: 2 });
+
+        const after = Table.make("editions", {
+          id: c.integer().primaryKey(),
+          publisherId: c.integer().named("publisher_id"),
+        });
+        const v2 = Database.make("lib", after);
+        yield* m.apply(v2, { allowDestructive: true });
+        expect(yield* relations).toEqual(["editions"]);
+        expect(yield* columnsOf("editions")).toEqual(["id", "publisher_id"]);
+        const client = yield* Client.make(v2);
+        expect(yield* client.select().from(after)).toEqual([{ id: 3, publisherId: 2 }]);
+        expect((yield* m.plan(v2)).statements).toEqual([]);
+      }));
+
     test("a renamed column is a drop plus an add (destructive)", () =>
       Effect.gen(function* () {
         yield* m.apply(v1);
