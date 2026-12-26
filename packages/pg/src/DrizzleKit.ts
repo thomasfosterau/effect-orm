@@ -9,7 +9,7 @@
  * `reconstruct` does, and {@link compare} checks a declaration against it.
  */
 import type { SqlNullable } from "@thomasfosterau/effect-orm/internal/wire";
-import { jsonText } from "@thomasfosterau/effect-orm/internal/json";
+import { jsonText, parseJson } from "@thomasfosterau/effect-orm/internal/json";
 import type { UnknownFields } from "@thomasfosterau/effect-orm/internal/row";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as Equal from "effect/Equal";
@@ -176,13 +176,106 @@ class Entities {
     MutableHashMap.remove(this.rows, delta.key);
     this.create(next, where);
   }
+  get = (key: string): Option.Option<Row> => MutableHashMap.get(this.rows, key);
   list = (): ReadonlyArray<Row> => [...MutableHashMap.values(this.rows)];
 }
 
+/** The deltas that turn `from` into `to`, for a migration whose snapshot holds every entity. */
+const diffRows = (from: ReadonlyArray<Row>, to: ReadonlyArray<Row>): ReadonlyArray<Delta> => {
+  const byKey = (rows: ReadonlyArray<Row>) =>
+    HashMap.fromIterable(rows.map((row) => [keyOf(row), row] as const));
+  const before = byKey(from);
+  const after = byKey(to);
+  return [
+    ...[...HashMap.keys(before)]
+      .filter((key) => !HashMap.has(after, key))
+      .map((key): Delta => ({ op: "drop", key })),
+    ...[...after].flatMap(([key, row]): ReadonlyArray<Delta> =>
+      Option.match(HashMap.get(before, key), {
+        onNone: () => [{ op: "create", row }],
+        onSome: (old) => (Equal.equals(old, row) ? [] : [{ op: "alter", key, set: row }]),
+      }),
+    ),
+  ];
+};
+
+/** `columns public.users.email`, from an entity's key. */
+const describeKey = (key: string) => {
+  const [type, id] = key.split("\0");
+  // SAFETY: `keyOf` and drizzle-kit write the identity as a JSON array of names.
+  const names = parseJson(id ?? "[]") as ReadonlyArray<unknown>;
+  return `${type} ${names.filter(Predicate.isString).join(".")}`;
+};
+
+/** One change to an entity: its keys before and after, and the tables it belongs to. */
+interface Change {
+  /** How a message names it: `columns public.users.email`. */
+  readonly name: string;
+  readonly keys: ReadonlyArray<string>;
+  readonly tables: ReadonlyArray<string>;
+  /** Whether it drops or renames something, which can take what depends on it along. */
+  readonly removes: boolean;
+}
+
+/** The tables a row is, is on, or (a foreign key) points to. */
+const tablesOf = (row: Row): ReadonlyArray<string> =>
+  row.entityType === "tables"
+    ? [jsonText([row.schema, row.name])]
+    : [
+        ...(Predicate.isString(row.table) ? [jsonText([row.schema, row.table])] : []),
+        ...(Predicate.isString(row.tableTo)
+          ? [jsonText([row.schemaTo ?? row.schema, row.tableTo])]
+          : []),
+      ];
+
+/** What each delta changes, given the entities before the migration. */
+const changesOf = (before: Entities, deltas: ReadonlyArray<Delta>): ReadonlyArray<Change> =>
+  deltas.map((delta) => {
+    if (delta.op === "create")
+      return {
+        name: describeKey(keyOf(delta.row)),
+        keys: [keyOf(delta.row)],
+        tables: tablesOf(delta.row),
+        removes: false,
+      };
+    const old = Option.toArray(before.get(delta.key));
+    // SAFETY: a delta's `set` holds columns of the row's own entity type.
+    const next = delta.op === "drop" ? [] : old.map((row) => ({ ...row, ...delta.set }));
+    return {
+      name: describeKey(delta.key),
+      keys: Array.dedupe([delta.key, ...next.map(keyOf)]),
+      tables: Array.dedupe([...old, ...next].flatMap(tablesOf)),
+      removes: delta.op !== "alter",
+    };
+  });
+
+/**
+ * What two unmerged branches can't both have changed: one entity, or entities
+ * of one table when either branch drops or renames one of them.
+ */
+const conflicts = (
+  left: ReadonlyArray<Change>,
+  right: ReadonlyArray<Change>,
+): ReadonlyArray<string> =>
+  left.flatMap((a) =>
+    right.flatMap((b) => {
+      const same = Array.intersection(a.keys, b.keys);
+      if (Array.isReadonlyArrayNonEmpty(same)) return same.map(describeKey);
+      return (a.removes || b.removes) &&
+        Array.isReadonlyArrayNonEmpty(Array.intersection(a.tables, b.tables))
+        ? [`${a.name} and ${b.name}`]
+        : [];
+    }),
+  );
+
 /**
  * The state after the newest migration in a drizzle-kit migrations folder.
- * Fails with {@link DrizzleKitError} when the history is broken: a missing
- * parent, two unmerged heads, or two migrations that collide.
+ *
+ * Two branches that each added a migration leave two heads. drizzle-kit
+ * applies such a folder in name order, and so does this, when the branches
+ * changed different things. Fails with {@link DrizzleKitError} when they
+ * changed the same thing, or the history is broken: a missing parent, or two
+ * migrations that collide.
  */
 export const reconstruct = (files: ReadonlyArray<SnapshotFile>): State => {
   const sorted = Array.sort(
@@ -217,13 +310,6 @@ export const reconstruct = (files: ReadonlyArray<SnapshotFile>): State => {
   );
   const parents = HashSet.fromIterable(snapshots.flatMap((s) => s.prevIds));
   const heads = snapshots.filter((s) => !HashSet.has(parents, s.id));
-  if (heads.length !== 1) {
-    return fail(
-      `The drizzle-kit history has ${heads.length} heads (${heads.map((h) => h.folder).join(", ")}); generate a migration with drizzle-kit to merge them first`,
-    );
-  }
-  const head = Array.getUnsafe(heads, 0);
-
   // Every snapshot reachable from `ids`, except those in `known`.
   const historyOf = (
     ids: ReadonlyArray<string>,
@@ -240,33 +326,81 @@ export const reconstruct = (files: ReadonlyArray<SnapshotFile>): State => {
     return found;
   };
 
-  // The diff snapshots from the head back to the base snapshot they descend from.
-  const chain: globalThis.Array<readonly [Parsed, ReadonlyArray<Delta>]> = [];
-  const baseOf = (s: Parsed): Parsed => {
-    if (!s.deltas) return s;
-    chain.push([s, s.deltas]);
-    const first = s.prevIds[0];
-    if (first === undefined || first === originId)
-      return fail(`Migration ${s.folder} does not descend from a base snapshot`);
-    return baseOf(lookup(first, s.folder));
+  /** The entities after `target`, or, with `without`, after everything it builds on. */
+  const entitiesAt = (target: Parsed, without = false): Entities => {
+    // The diff snapshots from the target back to the base snapshot they descend from.
+    const chain: globalThis.Array<readonly [Parsed, ReadonlyArray<Delta>]> = [];
+    const baseOf = (s: Parsed): Parsed => {
+      if (!s.deltas) return s;
+      chain.push([s, s.deltas]);
+      const first = s.prevIds[0];
+      if (first === undefined || first === originId)
+        return fail(`Migration ${s.folder} does not descend from a base snapshot`);
+      return baseOf(lookup(first, s.folder));
+    };
+    const state = new Entities(baseOf(target).ddl);
+    Array.forEach(Array.reverse(chain), ([step, deltas]) => {
+      if (step.prevIds.length > 1) {
+        // A merge: replay the other parents' own migrations, oldest folder first.
+        const rest = historyOf(
+          step.prevIds.slice(1),
+          step.folder,
+          historyOf(step.prevIds.slice(0, 1), step.folder),
+        );
+        Array.forEach(snapshots, (other) => {
+          if (MutableHashSet.has(rest, other.id) && other.deltas)
+            replay(state, other, other.deltas);
+        });
+      }
+      if (!(without && step === target)) replay(state, step, deltas);
+    });
+    return state;
   };
-  const base = baseOf(head);
-  const state = new Entities(base.ddl);
-  const replay = (snapshot: Parsed, deltas: ReadonlyArray<Delta>) =>
+  const replay = (state: Entities, snapshot: Parsed, deltas: ReadonlyArray<Delta>) =>
     Array.forEach(deltas, (d) => state.apply(d, `Migration ${snapshot.folder}`));
-  Array.forEach(Array.reverse(chain), ([step, deltas]) => {
-    if (step.prevIds.length > 1) {
-      // A merge: replay the other parents' own migrations, oldest folder first.
-      const rest = historyOf(
-        step.prevIds.slice(1),
-        step.folder,
-        historyOf(step.prevIds.slice(0, 1), step.folder),
-      );
-      Array.forEach(snapshots, (other) => {
-        if (MutableHashSet.has(rest, other.id) && other.deltas) replay(other, other.deltas);
-      });
-    }
-    replay(step, deltas);
+  /** A migration's own changes, whether its snapshot is a diff or holds every entity. */
+  const own = (s: Parsed) => {
+    if (s.deltas) return { before: entitiesAt(s, true), deltas: s.deltas };
+    const [parent] = s.prevIds;
+    const before =
+      parent === undefined || parent === originId
+        ? new Entities()
+        : entitiesAt(lookup(parent, s.folder));
+    return { before, deltas: diffRows(before.list(), s.ddl ?? []) };
+  };
+  /** The migrations of `head` that `others` don't have, oldest folder first. */
+  const only = (head: Parsed, ...others: ReadonlyArray<Parsed>) => {
+    const theirs = historyOf(
+      others.map((o) => o.id),
+      head.folder,
+    );
+    const mine = historyOf([head.id], head.folder, theirs);
+    return snapshots.filter((s) => MutableHashSet.has(mine, s.id));
+  };
+  const branchChanges = (head: Parsed, other: Parsed) =>
+    only(head, other).flatMap((s) => {
+      const { before, deltas } = own(s);
+      return changesOf(before, deltas);
+    });
+  const clashes = Array.dedupe(
+    heads.flatMap((head, i) =>
+      heads
+        .slice(i + 1)
+        .flatMap((other) => conflicts(branchChanges(head, other), branchChanges(other, head))),
+    ),
+  );
+  if (Array.isReadonlyArrayNonEmpty(clashes)) {
+    return fail(
+      `The drizzle-kit history has ${heads.length} heads (${heads.map((h) => h.folder).join(", ")}) that change the same things: ${clashes.join("; ")}. Generate a migration with drizzle-kit to merge them first`,
+    );
+  }
+  // Snapshots are in folder order, so the last head is the newest migration.
+  const head = Array.getUnsafe(heads, heads.length - 1);
+  const state = entitiesAt(head);
+  const merged: globalThis.Array<Parsed> = [head];
+  Array.forEach(heads.slice(0, -1), (other) => {
+    Array.forEach(only(other, ...merged), (s) => replay(state, s, own(s).deltas));
+    merged.push(other);
   });
   return {
     id: head.id,

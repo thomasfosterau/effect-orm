@@ -27,8 +27,10 @@ describe("effect-orm command", () => {
         const unknown = yield* Effect.flip(cli("check", "--database", "other"));
         expect(unknown.message).toContain(`declares no database named "other"`);
 
-        yield* cli("generate");
-        expect(yield* fs.readDirectory(`${dir}/migrations`)).toHaveLength(1);
+        yield* cli("generate", "--name", "first tables");
+        expect(yield* fs.readDirectory(`${dir}/migrations`)).toEqual([
+          expect.stringMatching(/^\d{14}_\w+_first_tables$/),
+        ]);
         yield* cli("check");
         yield* cli("generate", "--custom", "seed");
         expect(yield* fs.readDirectory(`${dir}/migrations`)).toHaveLength(2);

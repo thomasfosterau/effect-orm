@@ -263,13 +263,14 @@ END`,
           const verified = Database.make("verified", { owners, pets });
           yield* Migrator.apply(verified);
           // The harness puts each test in its own schema, which the declaration
-          // doesn't name, and other tests leave extensions in the shared database;
-          // this test is about how columns are read.
+          // doesn't name, and test files running at the same time have objects of
+          // their own in the shared database; this test is about how columns are read.
           const { differences } = yield* Catalog.verify(verified);
           expect(
             differences.filter(
               (d) =>
-                !d.startsWith("table ") && !d.startsWith("schema ") && !d.startsWith("extension "),
+                !d.startsWith("table ") &&
+                (d.includes("verify_") || !d.endsWith("in the database, but not declared")),
             ),
           ).toEqual([]);
         }),

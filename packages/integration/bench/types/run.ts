@@ -20,9 +20,13 @@ generate(join(here, "generated"));
 const tsc = join(here, "../../../../node_modules/.bin/tsc");
 let output: string;
 try {
-  output = execFileSync(tsc, ["-p", join(here, "tsconfig.bench.json"), "--extendedDiagnostics"], {
-    encoding: "utf8",
-  });
+  // One checker: parallel ones each count the types they share, so the totals
+  // would move with how the files happen to be split between them.
+  output = execFileSync(
+    tsc,
+    ["-p", join(here, "tsconfig.bench.json"), "--extendedDiagnostics", "--checkers", "1"],
+    { encoding: "utf8" },
+  );
 } catch (error) {
   console.error(P.hasProperty(error, "stdout") ? error.stdout : error);
   console.error("The benchmark does not type-check.");
