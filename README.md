@@ -1074,6 +1074,21 @@ db.select({
   .orderBy(asc(users.age, { nulls: "last" }));
 ```
 
+`and`, `or` and a select's `where` leave out `undefined`, so an optional filter needs no array to build:
+
+```ts
+db.select()
+  .from(posts)
+  .where(
+    and(
+      author === undefined ? undefined : eq(posts.authorId, author),
+      minViews === undefined ? undefined : gte(posts.views, minViews),
+    ),
+  );
+```
+
+With nothing left, `and` holds for every row and `or` for none. An `update` or `deleteFrom` whose conditions were all `undefined` throws rather than touch every row; use `.all()` for that.
+
 `row(a, b, ...)` is a row value, compared left to right with another row or a tuple of values, on both dialects. On Postgres, `Postgres.any(...)` and `Postgres.all(...)` put `ANY (...)` / `ALL (...)` over a one-field subquery or an array on the right of a comparison:
 
 ```ts
@@ -1308,7 +1323,7 @@ db.selectDistinctOn([versions.docId], { id: versions.docId, v: versions.version 
   .orderBy(versions.docId, desc(versions.version));
 ```
 
-The `sql` tag takes trusted fragments: `sql.raw(text)`, `sql.identifier(name)`, `sql.join(fragments, separator)` and `sql.empty()`; `.mapWith(schema)` is Drizzle's name for `.as(schema)`. On Postgres, `.for("update" | "no key update" | "share" | "key share", { noWait, skipLocked, of })` locks the rows a select reads, and always runs on the primary.
+The `sql` tag takes trusted fragments: `sql.raw(text)`, `sql.identifier(name)`, `sql.join(fragments, separator)` and `sql.empty()`; `.mapWith(schema)` is Drizzle's name for `.as(schema)`. A table in the tag is written as its quoted, schema-qualified name and counts as read, so migrations create it first and reactive queries listen to it: ``sql`(SELECT count(*) FROM ${posts})`.as(Schema.Int)`` (alias and derived sources: just their name). On Postgres, `.for("update" | "no key update" | "share" | "key share", { noWait, skipLocked, of })` locks the rows a select reads, and always runs on the primary.
 
 For code that only knows names at run time, such as an auth library's adapter, `Database.table(app, "users")` and `Table.column(users, "email")` look tables and columns up by key or SQL name (as `Option`s). Every builder accepts them; rows and values are untyped.
 

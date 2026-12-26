@@ -7,15 +7,16 @@ import { DeclarationError } from "../../DeclarationError.ts";
 import * as Predicate from "effect/Predicate";
 import * as Option from "effect/Option";
 import type * as DialectTypes from "../../Dialect.ts";
-import type {
-  Aggregate,
-  AnyExpr,
-  Expr,
-  ExprTables,
-  ExprTypeId,
-  Nullable as NullableValue,
-  Node,
-  WindowMarker,
+import {
+  type Aggregate,
+  type AnyExpr,
+  clauseNode,
+  type Expr,
+  type ExprTables,
+  type ExprTypeId,
+  type Nullable as NullableValue,
+  type Node,
+  type WindowMarker,
 } from "../../Expr.ts";
 import * as Table from "../../Table.ts";
 import type { SelectState } from "./state.ts";
@@ -151,11 +152,11 @@ export const natural = (): NaturalJoin => ({ _tag: "NaturalJoin" });
 export const joinCondition = (
   condition: AnyExpr | JoinUsing<string> | NaturalJoin,
 ): { on: Option.Option<Node>; using?: ReadonlyArray<string>; natural?: boolean } =>
-  !("_tag" in condition)
-    ? { on: Option.some(condition.node) }
-    : Predicate.isTagged(condition, "JoinUsing")
-      ? { on: Option.none(), using: condition.keys }
-      : { on: Option.none(), natural: true };
+  Predicate.isTagged(condition, "JoinUsing")
+    ? { on: Option.none(), using: condition.keys }
+    : Predicate.isTagged(condition, "NaturalJoin")
+      ? { on: Option.none(), natural: true }
+      : { on: Option.some(clauseNode("on", condition)) };
 
 /** The SQL names of join `i`'s USING columns, checked against the tables before it. */
 export const usingNames = (s: SelectState, i: number): ReadonlyArray<string> => {

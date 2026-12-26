@@ -545,5 +545,5 @@ export type ExactInsert<R, T extends Table.AnyTable> = [
 
 /** In `onConflictDoUpdate`, the value that was proposed for insertion. */
 export const excluded = <T, N extends string>(
-  column: Table.Column<N, any, any, any> & Expr<T, N>,
+  column: Table.Column<N, any, any, any, any, any, any, any> & Expr<T, N>,
 ): Expr<T, N> => makeExpr(raw(`excluded."${column.name.replace(/"/g, '""')}"`), column.schema);

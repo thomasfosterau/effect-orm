@@ -220,7 +220,16 @@ export const renderLimit = (
 ): string =>
   Option.isNone(limit) && Option.isNone(offset)
     ? ""
-    : ` LIMIT ${Option.match(limit, { onNone: () => c.dialect.noLimit, onSome: (n) => c.node(param(n, Schema.Finite)) })}${Option.match(offset, { onNone: () => "", onSome: (n) => ` OFFSET ${c.node(param(n, Schema.Finite))}` })}`;
+    : ` LIMIT ${Option.match(limit, { onNone: () => c.dialect.noLimit, onSome: (n) => rowCount(c, n) })}${Option.match(offset, { onNone: () => "", onSome: (n) => ` OFFSET ${rowCount(c, n)}` })}`;
+
+/**
+ * A LIMIT or OFFSET. A subquery's is a literal: Postgres matches `DISTINCT ON`
+ * and `GROUP BY` expressions by their text, and a parameter would give a
+ * subquery used twice two different numbers. The statement's own is a
+ * parameter, so that every page is the same prepared statement.
+ */
+const rowCount = (c: Compiler, n: number): string =>
+  c.nested && Number.isFinite(n) ? c.dialect.literal(n) : c.node(param(n, Schema.Finite));
 
 /** Whether a LIMIT or OFFSET is set. */
 export const isLimited = (s: {
