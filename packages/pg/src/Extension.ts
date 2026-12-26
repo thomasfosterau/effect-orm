@@ -23,7 +23,7 @@
  */
 import type { AnyCodec, ColumnBuilder } from "@thomasfosterau/effect-orm/Column";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
-import { custom } from "./Column.ts";
+import { custom } from "./internal/custom.ts";
 import type * as Dialect from "@thomasfosterau/effect-orm/Dialect";
 import { Requirement } from "@thomasfosterau/effect-orm";
 import { SchemaObject } from "@thomasfosterau/effect-orm";
