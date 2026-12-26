@@ -381,7 +381,14 @@ export const toFragment = (compiled: Compiled): Effect.Effect<Statement.Fragment
 // ---------------------------------------------------------------------------
 
 /** The kind of statement a builder runs, as OpenTelemetry's `db.operation.name`. */
-export type Operation = "SELECT" | "INSERT" | "UPDATE" | "DELETE" | "MERGE";
+export type Operation =
+  | "SELECT"
+  | "INSERT"
+  | "UPDATE"
+  | "DELETE"
+  | "MERGE"
+  /** `db.execute`, whose statement effect-orm does not parse. */
+  | "EXECUTE";
 
 /** What effect-orm knows about a query, beyond what the driver's span records. */
 export interface QuerySpan {

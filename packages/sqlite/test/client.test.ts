@@ -1,12 +1,13 @@
 import * as Effect from "effect/Effect";
 import * as Array from "effect/Array";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as Reactivity from "effect/reactivity/Reactivity";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
-import { Client, Dialect, eq } from "@thomasfosterau/effect-orm";
+import { Client, Dialect, eq, sql as expression } from "@thomasfosterau/effect-orm";
 import { Migrator } from "../src/index.ts";
 import { SqliteClient } from "../src/Client.ts";
 import { analytics, app, events, users } from "./schema.ts";
@@ -82,6 +83,13 @@ describe("Client", () => {
         const names = db.select({ name: users.name }).from(users);
 
         expect(yield* names).toEqual([]); // the replica has not caught up
+        // A raw statement may write, so it never goes to a replica.
+        expect(
+          yield* db.execute(
+            expression`SELECT "name" FROM "users"`,
+            Schema.Struct({ name: Schema.String }),
+          ),
+        ).toHaveLength(1);
         expect(yield* Client.primary(names)).toEqual([{ name: "Ada" }]);
         expect(yield* db.transaction(names)).toEqual([{ name: "Ada" }]);
         // Writes with RETURNING go to the primary too.

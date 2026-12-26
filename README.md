@@ -1312,6 +1312,12 @@ The `sql` tag takes trusted fragments: `sql.raw(text)`, `sql.identifier(name)`, 
 
 For code that only knows names at run time, such as an auth library's adapter, `Database.table(app, "users")` and `Table.column(users, "email")` look tables and columns up by key or SQL name (as `Option`s). Every builder accepts them; rows and values are untyped.
 
+`returning()` gives an array. `.first()` on it is an `Option` of the first row, and `.one()` the row itself, failing with `Cause.NoSuchElementError` when the write touched none, as on a select:
+
+```ts
+const ada = yield * db.insert(users).values({ name: "Ada", email }).returning().one();
+```
+
 ## Writes that read other tables
 
 `insert(table).select(query)` inserts a query's rows. Its fields must be the table's columns, with assignable types, and include the required ones. `update(table).from(other)` lets `set` and `where` read another table or subquery. `deleteFrom(table).using(other)` does the same for a delete, on Postgres only; on SQLite, use `.where(exists(...))`.
@@ -1482,6 +1488,22 @@ db.select({ label: Expr.sql`${sql`upper(${"x"})`} || ${users.name}`.as(Schema.St
 ```
 
 `.toFragment()` is effectful because parameters are encoded with their columns' schemas. Its columns are named by selection key (`key.column` for a selected table). `toSQL()` stays as a preview.
+
+### Raw statements: `db.execute`
+
+`db.execute(statement, schema)` runs an effect-orm `` sql`…` `` fragment as a statement of its own, for what the builders don't cover, and decodes each row with `schema`. Without a schema it discards the rows.
+
+```ts
+const rows =
+  yield *
+  db.execute(
+    sql`SELECT ${posts.id} AS "id" FROM "posts" WHERE ${gt(posts.views, 10)}`,
+    Schema.Struct({ id: Schema.Int }),
+  );
+yield * db.analytics.execute(sql`REFRESH MATERIALIZED VIEW "daily"`); // with several databases
+```
+
+What a raw statement reads or writes isn't known, so it always runs on the primary, in the current transaction if there is one. It invalidates no `Reactivity` keys, doesn't count towards read-your-writes, and reports a broken constraint as a `SqlError`. A row's values are the driver's own, before any column codec.
 
 ### `Model` and `SqlModel`
 

@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect } from "vite-plus/test";
 import { asc, eq, gt, sql as ormSql } from "@thomasfosterau/effect-orm";
+import { SqlNumber } from "@thomasfosterau/effect-orm/Expr";
 import type { Harness } from "../harness.ts";
 import { fixture } from "../schema.ts";
 
@@ -63,6 +64,34 @@ export const fragments = (h: Harness) => {
           .innerJoin(s.users, eq(s.users.id, s.posts.authorId))
           .where(eq(s.users.name, "Dee"));
         expect(titles).toEqual([{ title: "Dee" }]);
+      }),
+    );
+
+    seeded("db.execute runs a raw statement and decodes its rows", (db, s) =>
+      Effect.gen(function* () {
+        const statement = ormSql`
+          SELECT ${s.users.name} AS "name", count(*) AS "total"
+          FROM "users" INNER JOIN "posts" ON ${eq(s.posts.authorId, s.users.id)}
+          WHERE ${gt(s.posts.views, 10)} AND ${eq(s.users.name, "Ada")} GROUP BY ${s.users.name}`;
+        const Row = Schema.Struct({ name: Schema.String, total: SqlNumber });
+        expect(yield* db.execute(statement, Row)).toEqual([{ name: "Ada", total: 2 }]);
+        const undecodable = yield* Effect.flip(
+          db.execute(statement, Schema.Struct({ other: Schema.String })),
+        );
+        expect(undecodable._tag).toBe("DecodeError");
+      }),
+    );
+
+    seeded("db.execute writes inside the current transaction", (db, s) =>
+      Effect.gen(function* () {
+        const rename = db.execute(
+          ormSql`UPDATE "users" SET "name" = ${"Ada L."} WHERE ${eq(s.users.id, 1)}`,
+        );
+        const name = db.select({ name: s.users.name }).from(s.users).where(eq(s.users.id, 1)).one();
+        yield* Effect.flip(db.transaction(Effect.andThen(rename, Effect.fail("undo"))));
+        expect(yield* name).toEqual({ name: "Ada" });
+        expect(yield* rename).toBeUndefined();
+        expect(yield* name).toEqual({ name: "Ada L." });
       }),
     );
 
