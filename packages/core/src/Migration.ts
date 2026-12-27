@@ -791,8 +791,12 @@ export interface MigratorOptions {
   ) => Effect.Effect<void, MigrationError>;
 }
 
-/** The step's version for messages: its name, or its position. */
-const versionLabel = (step: Database.Step, i: number) =>
+/**
+ * The step's version for messages: its name, or its position.
+ *
+ * @internal
+ */
+export const versionLabel = (step: Database.Step, i: number) =>
   Option.match(step.name, { onNone: () => `step ${i + 1}`, onSome: (name) => `"${name}"` });
 
 /**
@@ -837,6 +841,79 @@ const checkOrder = (
       ),
   });
 };
+
+/**
+ * `render`, from the diff of two states.
+ *
+ * @internal
+ */
+export const renderEffect = (renderer: Renderer, from: Snapshot.Snapshot, to: Snapshot.Snapshot) =>
+  Effect.try({
+    try: () => {
+      const changes = Snapshot.diff(from, to);
+      return { changes, ...render(renderer, from, to, changes) };
+    },
+    catch: (e) =>
+      e instanceof UnsupportedChangeError ? e : new UnsupportedChangeError({ reason: String(e) }),
+  });
+
+/**
+ * Renders one step of the chain, from the state before it to the one after.
+ *
+ * @internal
+ */
+export const renderStep = Effect.fnUntraced(function* (
+  renderer: Renderer,
+  step: Database.Step,
+  i: number,
+  before: Snapshot.Snapshot,
+  after: Snapshot.Snapshot,
+) {
+  const kept = HashSet.fromIterable(after.objects.map(Snapshot.keyOf));
+  const gone = HashSet.fromIterable(
+    before.objects.map(Snapshot.keyOf).filter((key) => !HashSet.has(kept, key)),
+  );
+  const dangling = Option.isNone(step.name)
+    ? Option.none()
+    : Array.findFirst(after.objects, (o) => o.dependsOn.some((k) => HashSet.has(gone, k)));
+  if (Option.isSome(dangling)) {
+    const o = dangling.value;
+    return yield* new UnsupportedChangeError({
+      reason: `Version ${versionLabel(step, i)} drops or renames ${o.dependsOn.filter((k) => HashSet.has(gone, k)).join(", ")}, which ${Snapshot.keyOf(o)} uses: list ${Snapshot.keyOf(o)} in the version too, changed or in drops`,
+    });
+  }
+  const renames = planRenames(
+    renderer.dialect,
+    Option.fromUndefinedOr(renderer.table.namedConstraints),
+    before,
+    after,
+    step.renames,
+  );
+  const recreate = yield* renderEffect(renderer, before, renames.without);
+  const middle = Option.isSome(step.run)
+    ? Snapshot.expand(renames.renamed, after)
+    : renames.renamed;
+  const expand = yield* renderEffect(renderer, renames.renamed, middle);
+  const contract = yield* renderEffect(renderer, middle, after);
+
+  const first = [...recreate.statements, ...renames.statements, ...expand.statements];
+  const planned: PlanStep = {
+    step: i + 1,
+    name: step.name,
+    expand: Option.isSome(step.run) ? first : [],
+    contract: Option.isSome(step.run) ? contract.statements : [...first, ...contract.statements],
+  };
+  const parts = [recreate, expand, contract];
+  return {
+    step: planned,
+    changes: parts.flatMap((p) => p.changes),
+    recreated: parts.flatMap((p) => p.recreated),
+    losses: parts.flatMap((p) => p.losses),
+    accepts: step.accepts,
+    /** The state its renames leave, which the changes start from. */
+    renamed: renames.renamed,
+  };
+});
 
 export const make = (options: MigratorOptions): Migrator => {
   const { renderer } = options;
@@ -920,16 +997,6 @@ export const make = (options: MigratorOptions): Migrator => {
       ),
     );
 
-  const renderEffect = (from: Snapshot.Snapshot, to: Snapshot.Snapshot) =>
-    Effect.try({
-      try: () => {
-        const changes = Snapshot.diff(from, to);
-        return { changes, ...render(renderer, from, to, changes) };
-      },
-      catch: (e) =>
-        e instanceof UnsupportedChangeError ? e : new UnsupportedChangeError({ reason: String(e) }),
-    });
-
   /** Which steps of its version chain the database has run. */
   const stepsRun = (
     sql: SqlClient.SqlClient,
@@ -970,57 +1037,6 @@ export const make = (options: MigratorOptions): Migrator => {
       });
     });
 
-  /** Renders one step of the chain, from the state before it to the one after. */
-  const renderStep = Effect.fnUntraced(function* (
-    step: Database.Step,
-    i: number,
-    before: Snapshot.Snapshot,
-    after: Snapshot.Snapshot,
-  ) {
-    const kept = HashSet.fromIterable(after.objects.map(Snapshot.keyOf));
-    const gone = HashSet.fromIterable(
-      before.objects.map(Snapshot.keyOf).filter((key) => !HashSet.has(kept, key)),
-    );
-    const dangling = Option.isNone(step.name)
-      ? Option.none()
-      : Array.findFirst(after.objects, (o) => o.dependsOn.some((k) => HashSet.has(gone, k)));
-    if (Option.isSome(dangling)) {
-      const o = dangling.value;
-      return yield* new UnsupportedChangeError({
-        reason: `Version ${versionLabel(step, i)} drops or renames ${o.dependsOn.filter((k) => HashSet.has(gone, k)).join(", ")}, which ${Snapshot.keyOf(o)} uses: list ${Snapshot.keyOf(o)} in the version too, changed or in drops`,
-      });
-    }
-    const renames = planRenames(
-      d,
-      Option.fromUndefinedOr(renderer.table.namedConstraints),
-      before,
-      after,
-      step.renames,
-    );
-    const recreate = yield* renderEffect(before, renames.without);
-    const middle = Option.isSome(step.run)
-      ? Snapshot.expand(renames.renamed, after)
-      : renames.renamed;
-    const expand = yield* renderEffect(renames.renamed, middle);
-    const contract = yield* renderEffect(middle, after);
-
-    const first = [...recreate.statements, ...renames.statements, ...expand.statements];
-    const planned: PlanStep = {
-      step: i + 1,
-      name: step.name,
-      expand: Option.isSome(step.run) ? first : [],
-      contract: Option.isSome(step.run) ? contract.statements : [...first, ...contract.statements],
-    };
-    const parts = [recreate, expand, contract];
-    return {
-      step: planned,
-      changes: parts.flatMap((p) => p.changes),
-      recreated: parts.flatMap((p) => p.recreated),
-      losses: parts.flatMap((p) => p.losses),
-      accepts: step.accepts,
-    };
-  });
-
   const makePlan = (sql: SqlClient.SqlClient, database: Database.AnyDatabase) =>
     Effect.gen(function* () {
       yield* ensureStateTable(sql);
@@ -1046,7 +1062,7 @@ export const make = (options: MigratorOptions): Migrator => {
           if (!inOrder) yield* checkOrder(database, from, versions, ran, pending);
           // Changes made to the version it is at since, before the versions after it.
           let state = inOrder ? Array.getUnsafe(versions, at) : from;
-          const catchUp = yield* renderEffect(from, state);
+          const catchUp = yield* renderEffect(renderer, from, state);
           const steps = yield* Effect.forEach(
             pending,
             Effect.fnUntraced(function* (i) {
@@ -1059,7 +1075,7 @@ export const make = (options: MigratorOptions): Migrator => {
                       Array.getUnsafe(versions, i),
                       Array.getUnsafe(versions, i + 1),
                     );
-              return yield* renderStep(Array.getUnsafe(chain, i), i, before, state);
+              return yield* renderStep(renderer, Array.getUnsafe(chain, i), i, before, state);
             }),
             { concurrency: 1 },
           );
@@ -1088,7 +1104,7 @@ export const make = (options: MigratorOptions): Migrator => {
           return plan;
         }
       }
-      const rendered = yield* renderEffect(from, to);
+      const rendered = yield* renderEffect(renderer, from, to);
 
       const plan: Plan = {
         ...common,

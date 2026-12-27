@@ -379,7 +379,12 @@ export const sortByDependency = (
 
 const relaxed = (c: ColumnSnapshot): ColumnSnapshot =>
   c.notNull && !c.primaryKey ? { ...c, notNull: false } : c;
-const fillable = (c: ColumnSnapshot) =>
+/**
+ * Whether the database fills the column when an insert leaves it out.
+ *
+ * @internal
+ */
+export const fillable = (c: ColumnSnapshot) =>
   c.default !== undefined ||
   c.defaultSql !== undefined ||
   c.generated !== undefined ||
