@@ -331,6 +331,8 @@ export class Compiler {
   readonly slots: globalThis.Array<Slot> = [];
   /** The common table expressions in scope (`WITH`): rendered by name in FROM / JOIN. */
   readonly ctes = new WeakSet<object>();
+  /** How many subqueries enclose what is being rendered. */
+  private depth = 0;
   /** With `inline`, parameters are encoded and rendered as literals (for views). */
   constructor(
     readonly dialect: Dialect,
@@ -339,6 +341,11 @@ export class Compiler {
 
   quote(id: string): string {
     return this.dialect.quote(id);
+  }
+
+  /** Whether a subquery is being rendered, rather than the statement itself. */
+  get nested(): boolean {
+    return this.depth > 0;
   }
 
   /** Render a node. `qualify: false` drops the table prefix from column refs. */
@@ -364,8 +371,12 @@ export class Compiler {
           .join("");
       case "Identifier":
         return this.quote(node.name);
-      case "Subquery":
-        return node.render(this);
+      case "Subquery": {
+        this.depth += 1;
+        const sql = node.render(this);
+        this.depth -= 1;
+        return sql;
+      }
       case "Variant": {
         const v = node.variants[this.dialect.name];
         if (!v)

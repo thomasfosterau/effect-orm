@@ -11,6 +11,7 @@ import {
   eq,
   Index,
   Snapshot,
+  sql as expression,
   Table,
 } from "@thomasfosterau/effect-orm";
 import { Column, Migrator, PgSchema, Trigger } from "../src/index.ts";
@@ -115,6 +116,27 @@ const app = Database.make("app", {
 });
 
 describe("Postgres schemas", () => {
+  it.effect("a table in an sql fragment is written with its schema, an alias as its name", () =>
+    run(
+      Effect.gen(function* () {
+        yield* Migrator.apply(app);
+        const db = yield* Client.make(app);
+        const n = Table.alias(nodes, "n");
+        const total = (source: typeof nodes | typeof n) =>
+          expression`(SELECT count(*)::int FROM ${source})`.as(Schema.Int);
+        yield* db.insert(users).values({ name: "Ada" });
+        yield* db.insert(nodes).values({ id: 1, kind: "block", ownerId: 1, title: "a" });
+        expect(yield* db.select({ total: total(nodes) }).from(users)).toEqual([{ total: 1 }]);
+        expect(
+          db
+            .select({ whole: expression`to_jsonb(${n})`.as(Schema.Unknown) })
+            .from(n)
+            .toSQL().sql,
+        ).toBe(`SELECT to_jsonb("n") AS "c0" FROM "core"."nodes" AS "n"`);
+      }),
+    ),
+  );
+
   it.effect("creates each schema before what is in it, and qualifies every name", () =>
     run(
       Effect.gen(function* () {

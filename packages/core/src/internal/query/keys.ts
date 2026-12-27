@@ -7,16 +7,13 @@ import * as Option from "effect/Option";
 import type { Keys } from "../../Connection.ts";
 import type { Node } from "../../Expr.ts";
 import * as Table from "../../Table.ts";
+import { hasSourceKeys, SourceKeys } from "../table-ref.ts";
 
-/** @internal On a view: the tables it reads, which are what invalidate it. */
-export const SourceKeys: unique symbol = Symbol.for("effect-orm/SourceKeys");
+export { SourceKeys } from "../table-ref.ts";
 
 /** The table keys a source is invalidated by: its SQL name, or a view's sources. */
 export const sourceKeys = (table: Table.AnyTable): ReadonlyArray<string> => {
-  // SAFETY: a view carries its source tables' keys under `SourceKeys`; reading an absent one is
-  // `undefined`.
-  const keys = (table as { readonly [SourceKeys]?: ReadonlyArray<string> })[SourceKeys];
-  if (keys) return keys;
+  if (hasSourceKeys(table)) return table[SourceKeys];
   // Table-valued functions (e.g. `Json.elements`) have no SQL name.
   return Table.meta(table).sqlName === "" ? [] : [Table.qualifiedName(table)];
 };
@@ -44,8 +41,12 @@ export const pinnedIds = (
         .map((v) => (Predicate.isTagged(v, "Param") ? Option.some(v.value) : Option.none())),
     );
   }
-  // `and(...)` renders as "(", p1, " AND ", p2, ..., ")".
-  if (parts[0] === "(" && parts[parts.length - 1] === ")" && parts[2] === " AND ") {
+  // `and(...)` renders as "(", p1, " AND ", p2, ..., ")", and one predicate as "(", p1, ")".
+  if (
+    parts[0] === "(" &&
+    parts[parts.length - 1] === ")" &&
+    (parts.length === 3 || parts[2] === " AND ")
+  ) {
     // The first term that pins the ids; none once a term is not a predicate.
     const terms = parts.slice(1, -1).filter((_, i) => i % 2 === 0);
     return Option.flatten(

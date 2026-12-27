@@ -17,7 +17,7 @@
 import type { SqlNullable } from "./internal/wire.ts";
 import * as Option from "effect/Option";
 import * as MutableHashSet from "effect/MutableHashSet";
-import { definedKeys } from "./internal/defined.ts";
+import { definedKeys, type Omittable } from "./internal/defined.ts";
 import { DeclarationError } from "./DeclarationError.ts";
 import { hasProperty, isObjectOrArray, isString, isTagged } from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -27,6 +27,7 @@ import type { Compiler, PostgresOnly } from "./Dialect.ts";
 import * as Array from "effect/Array";
 import * as Record from "effect/Record";
 import { FloatOrText } from "./internal/float.ts";
+import { isTable, tableRef } from "./internal/table-ref.ts";
 
 export const ExprTypeId: unique symbol = Symbol.for("effect-orm/Expr");
 export type ExprTypeId = typeof ExprTypeId;
@@ -237,6 +238,17 @@ export const make = <T, Tables extends string = never>(
 ): Expr<T, Tables> => ({ [ExprTypeId]: phantom, node, schema, propagatesNull });
 
 export const isExpr = (u: unknown): u is AnyExpr => isObjectOrArray(u) && ExprTypeId in u;
+
+/**
+ * @internal A clause's expression. Anything else is a declaration error that
+ * names the clause, e.g. another library's `sql` object left over in a port.
+ */
+export const clauseNode = (clause: string, e: unknown): Node => {
+  if (isExpr(e)) return e.node;
+  throw new DeclarationError({
+    message: `${clause} takes effect-orm expressions, not ${e === null ? "null" : isObjectOrArray(e) ? `a ${e.constructor?.name ?? "plain object"}` : typeof e}`,
+  });
+};
 
 // ---------------------------------------------------------------------------
 // NULL
@@ -655,13 +667,27 @@ export const notBetween = <T, L extends string>(
 ): Expr<Truth<T>, L> =>
   make(raw(e.node, " NOT BETWEEN ", bindTo(e, low), " AND ", bindTo(e, high)), truthOf(e));
 
+/**
+ * `and(...)` of conditions that were all `undefined`: true of every row, which
+ * an update or delete takes as a mistake.
+ */
+const unfiltered = raw("1 = 1");
+
 const junction =
   (op: "AND" | "OR") =>
-  <Ps extends ReadonlyArray<Predicate<string>>>(
-    ...predicates: Ps
+  <Ps extends ReadonlyArray<Omittable<Predicate<string>>>>(
+    ...all: Ps
   ): Expr<Truth<ExprType<Ps[number]>>, ExprTables<Ps[number]>> => {
-    if (Array.isReadonlyArrayEmpty(predicates))
-      return make(raw(op === "AND" ? "1 = 1" : "1 = 0"), SqlBoolean);
+    const name = op === "AND" ? "and" : "or";
+    const predicates = all.flatMap((p) => {
+      if (p === undefined) return [];
+      const node = clauseNode(name, p);
+      return op === "AND" && node === unfiltered ? [] : [p];
+    });
+    if (Array.isReadonlyArrayEmpty(predicates)) {
+      const none = op === "OR" ? raw("1 = 0") : raw("1 = 1");
+      return make(op === "OR" || Array.isReadonlyArrayEmpty(all) ? none : unfiltered, SqlBoolean);
+    }
     const parts: globalThis.Array<string | Node> = ["("];
     predicates.forEach((p, i) => {
       if (i > 0) parts.push(` ${op} `);
@@ -671,8 +697,26 @@ const junction =
     return make(raw(...parts), truthOf(...predicates));
   };
 
+/**
+ * Every condition. `undefined` ones are left out, so an optional filter is
+ * `and(eq(a, x), q ? like(b, q) : undefined)`; with none left, it is true.
+ */
 export const and = junction("AND");
+/** Any condition. `undefined` ones are left out; with none left, it is false. */
 export const or = junction("OR");
+
+/**
+ * @internal An update's or delete's condition. One whose parts were all
+ * `undefined` would reach every row, so it has to be asked for with `.all()`.
+ */
+export const writeCondition = (clause: string, e: unknown): Node => {
+  const node = clauseNode(clause, e);
+  if (node === unfiltered)
+    throw new DeclarationError({
+      message: `${clause}: every condition was undefined, which would reach the whole table; use .all() for that`,
+    });
+  return node;
+};
 
 export const not = <T extends OrNullable<boolean>, L extends string>(p: Expr<T, L>): Expr<T, L> =>
   make(raw("NOT (", p.node, ")"), truthOf(p));
@@ -1445,24 +1489,27 @@ const sqlExpr = <Tables extends string>(node: Node): SqlExpr<unknown, Tables> =>
   mapWith: (schema) => make(node, schema),
 });
 
-/** An expression is inlined, a subquery parenthesized, anything else bound as a parameter. */
+/** An expression is inlined, a subquery parenthesized, a table named, anything else bound as a parameter. */
 const chunk = (a: unknown): Node =>
   // SAFETY: a value carrying `Statement.SegmentTypeId` is an `effect/sql` segment.
   isExpr(a)
     ? a.node
     : isSubquery(a)
       ? parenthesized(a)
-      : Statement.isFragment(a)
-        ? fragment(a)
-        : hasProperty(a, Statement.SegmentTypeId)
-          ? fragment(Statement.fragment([a as Statement.Segment]))
-          : param(a, Schema.Unknown);
+      : isTable(a)
+        ? tableRef(a)
+        : Statement.isFragment(a)
+          ? fragment(a)
+          : hasProperty(a, Statement.SegmentTypeId)
+            ? fragment(Statement.fragment([a as Statement.Segment]))
+            : param(a, Schema.Unknown);
 
 /**
  * Raw SQL with typed interpolation, in the spirit of Drizzle's `sql` tag.
  *
  * Interpolated expressions are inlined, subqueries are inlined in
- * parentheses, `effect/sql` fragments (such as `` sql`…` `` from an
+ * parentheses, a table or view becomes its quoted, schema-qualified name (an
+ * alias, its own name: `FROM ${posts} AS ${p}`), `effect/sql` fragments (such as `` sql`…` `` from an
  * `SqlClient`, or its `sql("name")`) are spliced in for the driver to
  * compile, and any other value becomes a bound parameter. The tables
  * referenced by interpolated expressions are tracked, so a raw fragment

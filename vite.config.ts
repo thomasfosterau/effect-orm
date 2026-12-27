@@ -166,7 +166,8 @@ export default defineConfig({
       },
       // `definedKeys` is the exactOptionalPropertyTypes edge: its input type takes
       // `undefined` for an optional key, so that callers holding one can pass it,
-      // and drops those keys at run time.
+      // and drops those keys at run time. `Omittable` is the same edge for a list of
+      // arguments: `and(a, q ? b : undefined)`.
       {
         files: ["packages/core/src/internal/defined.ts"],
         rules: {

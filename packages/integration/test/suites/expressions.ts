@@ -4,9 +4,11 @@
  * DISTINCT aggregates.
  */
 import * as Effect from "effect/Effect";
+import { cast as unsafeCoerce } from "effect/Function";
 import * as Option from "effect/Option";
 import { describe, expect, expectTypeOf } from "vite-plus/test";
 import {
+  and,
   asc,
   avgDistinct,
   caseOf,
@@ -23,6 +25,7 @@ import {
   isNotDistinctFrom,
   least,
   nullif,
+  or,
   row,
   sumDistinct,
 } from "@thomasfosterau/effect-orm";
@@ -31,6 +34,69 @@ import { fixture } from "../schema.ts";
 
 export const expressions = (h: Harness) => {
   const { seeded } = fixture(h);
+
+  describe("optional conditions", () => {
+    seeded("and, or and where leave out undefined", (db, s) =>
+      Effect.gen(function* () {
+        const find = (filter: { readonly status?: "published"; readonly minViews?: number }) =>
+          db
+            .select({ id: s.posts.id })
+            .from(s.posts)
+            .where(
+              and(
+                filter.status === undefined ? undefined : eq(s.posts.status, filter.status),
+                filter.minViews === undefined ? undefined : gte(s.posts.views, filter.minViews),
+              ),
+            )
+            .where(undefined);
+        expect(yield* find({})).toHaveLength(5);
+        const published = yield* find({ status: "published" });
+        const both = yield* find({ status: "published", minViews: 50 });
+        expect(published.length).toBeGreaterThan(both.length);
+        expect(both).toEqual([{ id: 1 }]);
+        expect(
+          yield* db
+            .select()
+            .from(s.posts)
+            .where(or(undefined, eq(s.posts.id, 2))),
+        ).toEqual([expect.objectContaining({ id: 2 })]);
+        // Any of no conditions: none holds.
+        expect(yield* db.select().from(s.posts).where(or(undefined))).toEqual([]);
+      }),
+    );
+
+    seeded("a write whose conditions were all undefined is refused", (db, s) =>
+      Effect.gen(function* () {
+        const everything = and(undefined, and(undefined));
+        const refusal = /every condition was undefined.*use \.all\(\)/;
+        expect(() => db.deleteFrom(s.comments).where(everything)).toThrow(refusal);
+        expect(() => db.update(s.posts).set({ views: 0 }).where(everything)).toThrow(refusal);
+        // One condition left still narrows the write.
+        yield* db.deleteFrom(s.comments).where(and(eq(s.comments.id, 1), undefined));
+        expect(yield* db.count(s.comments)).toBe(2);
+      }),
+    );
+
+    seeded("something that is not an expression names the clause it was given to", (db, s) =>
+      Effect.sync(() => {
+        // What an untyped caller, or another library's `sql` object, passes.
+        class Foreign {
+          readonly queryChunks = [this];
+        }
+        const foreign = unsafeCoerce<Foreign, never>(new Foreign());
+        const query = db.select({ id: s.posts.id }).from(s.posts);
+        expect(() => query.where(foreign)).toThrow(/^where takes effect-orm expressions.*Foreign/);
+        expect(() => and(eq(s.posts.id, 1), foreign)).toThrow(/^and takes/);
+        expect(() => query.innerJoin(s.users, foreign)).toThrow(/^on takes/);
+        expect(() => query.orderBy(foreign)).toThrow(/^orderBy takes/);
+        expect(() => query.having(foreign)).toThrow(/^having takes/);
+        expect(() => db.deleteFrom(s.posts).where(foreign)).toThrow(/^deleteFrom\(\.\.\.\)\.where/);
+        expect(() => db.select({ id: foreign }).from(s.posts).toSQL()).toThrow(
+          /selection's fields/,
+        );
+      }),
+    );
+  });
 
   describe("expressions", () => {
     seeded("coalesce with a value and with a column", (db, s) =>

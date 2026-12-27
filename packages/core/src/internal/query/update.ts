@@ -13,7 +13,7 @@ import {
 } from "../../Connection.ts";
 import { classify, type ConstraintViolation } from "../../DatabaseError.ts";
 import { type Compiled, Compiler, type Dialect, inlineSql } from "../../Dialect.ts";
-import type { AnyExpr, Expr, Predicate } from "../../Expr.ts";
+import { type AnyExpr, type Expr, type Predicate, writeCondition } from "../../Expr.ts";
 import * as Table from "../../Table.ts";
 import {
   renderSet,
@@ -68,7 +68,10 @@ export class UpdateQuery<
     super();
   }
   where(predicate: Predicate<Table.Scope<T> | S>): UpdateQuery<T, S, B> {
-    return new UpdateQuery({ ...this.state, where: [...this.state.where, predicate.node] });
+    return new UpdateQuery({
+      ...this.state,
+      where: [...this.state.where, writeCondition("update(...).where", predicate)],
+    });
   }
   /** `UPDATE OR IGNORE`, `UPDATE OR REPLACE`... (SQLite): how a row that breaks a constraint is handled. */
   or(
@@ -172,7 +175,7 @@ export class UpdateSet<
       conn: this.conn,
       table: this.table,
       set: this.values,
-      where: [predicate.node],
+      where: [writeCondition("update(...).where", predicate)],
       from: this.from,
     });
   }

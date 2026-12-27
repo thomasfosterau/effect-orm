@@ -238,6 +238,22 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
   // @ts-expect-error posts is not in this query
   db.select().from(s.users).where(foreign);
 
+  // --- optional conditions -------------------------------------------------------
+
+  const maybe = [eq(s.users.id, 1)][1];
+  db.select()
+    .from(s.users)
+    .where(and(maybe, or(maybe, undefined)))
+    .where(maybe);
+  db.select()
+    .from(s.users)
+    // @ts-expect-error posts is not in this query, whatever else is optional
+    .where(and(maybe, eq(s.posts.id, 1)));
+  // @ts-expect-error a delete needs a condition, or .all()
+  db.deleteFrom(s.users).where(maybe);
+  // @ts-expect-error an update needs a condition, or .all()
+  db.update(s.users).set({ name: "a" }).where(maybe);
+
   // --- upserts -------------------------------------------------------------------
 
   db.insert(s.users)
@@ -247,6 +263,13 @@ export const typeTests = (db: Client.Client<typeof s.app>) => {
     .values({ name: "a", email: "b" })
     // @ts-expect-error the conflict target must be a column of the inserted table
     .onConflictDoNothing({ target: s.posts.id });
+  db.insert(s.users)
+    .values({ name: "a", email: "b" })
+    // A primary key and a foreign key are columns like any other.
+    .onConflictDoUpdate({ target: s.users.email, set: { id: excluded(s.users.id) } });
+  db.insert(s.posts)
+    .values({ authorId: 1, title: "a" })
+    .onConflictDoUpdate({ target: s.posts.id, set: { authorId: excluded(s.posts.authorId) } });
   db.insert(s.users)
     .values({ name: "a", email: "b" })
     // @ts-expect-error excluded() of another table's column
