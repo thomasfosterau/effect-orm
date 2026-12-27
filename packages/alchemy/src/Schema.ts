@@ -146,8 +146,9 @@ export interface SchemaOptions {
    */
   readonly out?: string;
   /**
-   * Generate migrations that drop tables or columns. Renames are not
-   * detected, so a renamed table or column is a drop plus a create.
+   * Generate migrations that can lose data: dropping a table or column, or
+   * narrowing a column's type. Renames are not detected, so a renamed table
+   * or column is a drop plus a create.
    *
    * @default false
    */
@@ -243,7 +244,7 @@ export const SchemaResource = Resource<Schema>("EffectOrm.Schema");
  *
  * The stored props are still the snapshot, so plans and diffs are the same.
  *
- * Drops of tables or columns are refused unless `allowDestructive` is set,
+ * Changes that can lose data are refused unless `allowDestructive` is set,
  * and changes the dialect cannot express fail before anything is written.
  * Removing the resource leaves the migrations folder alone: migration files
  * are meant to be checked in.

@@ -92,7 +92,8 @@ export const preview = <D extends Database.AnyDatabase>(
   options: PreviewOptions = {},
 ) =>
   Effect.gen(function* () {
-    const { roles, inherit, allowDestructive, admin, ...createOptions } = options;
+    const { roles, inherit, allowDestructive, allowRevert, lock, admin, ...createOptions } =
+      options;
     const info = yield* scoped(branch.database, { ...createOptions, name: branch.name });
     const ref = { database: branch.database, branch: branch.name };
     const { plan, credentials } = yield* Effect.acquireRelease(
@@ -100,7 +101,7 @@ export const preview = <D extends Database.AnyDatabase>(
         Effect.gen(function* () {
           const connection = Effect.succeed(yield* admin ?? Credentials.admin(ref));
           const migration = yield* migrate(ref, declared, {
-            ...definedKeys({ allowDestructive }),
+            ...definedKeys({ allowDestructive, allowRevert, lock }),
             admin: connection,
           });
           const creds = yield* Credentials.create(ref, {

@@ -7,7 +7,7 @@ import * as Option from "effect/Option";
 import { describe, expect } from "vite-plus/test";
 import { asc, Database, eq, Table } from "@thomasfosterau/effect-orm";
 import { Column, Composite, Postgres, Range, Type } from "@thomasfosterau/effect-orm-pg";
-import { type Harness, setup, test } from "../harness.ts";
+import { failure, type Harness, setup, test } from "../harness.ts";
 
 const address = (v: 1 | 2) =>
   Composite.make(
@@ -106,6 +106,19 @@ export const postgresComposites = (h: Harness) => {
           verified: false,
           note: Option.none(),
         });
+
+        // Dropping a field drops it from every row.
+        const a3 = Composite.make("address", { street: Column.text(), city: Column.text() });
+        const people3 = Table.make("people", {
+          id: Column.integer().primaryKey(),
+          home: Column.compositeOf(a3),
+          work: Column.compositeOf(a3).nullable(),
+        });
+        const err = yield* failure(
+          h.migrator.apply(Database.make("pgcomposites", { people: people3 })),
+        );
+        expect(err._tag).toBe("DestructiveMigrationError");
+        expect(err.message).toMatch(/drop field postcode of composite address/);
       }),
     );
 

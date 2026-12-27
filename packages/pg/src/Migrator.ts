@@ -30,6 +30,7 @@ import * as DrizzleKit from "./DrizzleKit.ts";
 import type { ExtensionDefinition } from "./Extension.ts";
 import type { FunctionDefinition } from "./Function.ts";
 import type { MaterializedViewDefinition } from "./MaterializedView.ts";
+import { keepsValues } from "./internal/keeps-values.ts";
 import * as PgCron from "./PgCron.ts";
 import * as PgPartman from "./PgPartman.ts";
 import * as PgSqueeze from "./PgSqueeze.ts";
@@ -798,6 +799,7 @@ export const renderer: Migration.Renderer = {
     ],
     drop: (t) => [`DROP TABLE ${qn(t)}`],
     alter: alterTable,
+    keepsValues,
     // Renamed rather than dropped early, which needs `CASCADE` while a foreign key points to one.
     namedConstraints: {
       names: indexedConstraints,
@@ -826,6 +828,8 @@ export const renderer: Migration.Renderer = {
         return [`CREATE SEQUENCE ${qn(o)}${options ? ` ${options}` : ""}`];
       },
       drop: (o) => [`DROP SEQUENCE IF EXISTS ${qn(o)}`],
+      // How far it has counted.
+      holdsData: () => true,
       // In place, so the defaults that use it stay.
       replace: (before, after) => {
         const options = Sequence.optionsSql(after.definition, before.definition);
@@ -893,5 +897,10 @@ export const dialect: MigrationFiles.Dialect = {
   verify: (declared) => Catalog.verify(declared),
 };
 export type Plan = Migration.Plan;
-export const { BaselineError, DestructiveMigrationError, StateError, UnsupportedChangeError } =
-  Migration;
+export const {
+  BaselineError,
+  DatabaseAheadError,
+  DestructiveMigrationError,
+  StateError,
+  UnsupportedChangeError,
+} = Migration;

@@ -105,7 +105,7 @@ export interface GenerateOptions {
   readonly dialect: Dialect;
   /** Absolute path of the migrations folder. */
   readonly out: string;
-  /** Allow migrations that drop tables or columns. */
+  /** Allow migrations that can lose data, such as dropping a table or narrowing a column's type. */
   readonly allowDestructive?: boolean;
   /**
    * What the migration does, added to its folder's name:
@@ -114,13 +114,14 @@ export interface GenerateOptions {
   readonly name?: string;
 }
 
-/** A pending migration that would drop tables or columns. Nothing was written. */
+/** A pending migration that can lose data. Nothing was written. */
 export class DestructiveMigrationError extends Data.TaggedError("DestructiveMigrationError")<{
   readonly database: string;
-  readonly changes: ReadonlyArray<Snapshot.Change>;
+  /** What it can lose, as in `Migration.Plan.losses`. */
+  readonly losses: ReadonlyArray<string>;
 }> {
   override get message() {
-    return `The next migration of "${this.database}" would ${this.changes.map(Snapshot.describe).join(", ")}. Set allowDestructive: true to generate it.`;
+    return `The next migration of "${this.database}" would ${this.losses.join("; ")}. Set allowDestructive: true to generate it.`;
   }
 }
 
@@ -327,8 +328,9 @@ export const readLatestSnapshot = Effect.fn("effect-orm.readLatestSnapshot")(fun
 export const pending = Effect.fn("effect-orm.pending")(function* (options: GenerateOptions) {
   const { snapshot: from } = yield* readLatestSnapshot(options.out);
   const changes = Snapshot.diff(from, options.snapshot);
-  if (Array.isReadonlyArrayEmpty(changes)) return { changes, statements: [], destructive: false };
-  const { statements } = yield* Effect.try({
+  if (Array.isReadonlyArrayEmpty(changes))
+    return { changes, statements: [], losses: [], destructive: false };
+  const { statements, losses } = yield* Effect.try({
     try: () => Migration.render(options.dialect.renderer, from, options.snapshot, changes),
     catch: (e) =>
       e instanceof Migration.UnsupportedChangeError
@@ -339,7 +341,8 @@ export const pending = Effect.fn("effect-orm.pending")(function* (options: Gener
   return {
     changes,
     statements,
-    destructive: changes.some(Snapshot.isDestructive),
+    losses,
+    destructive: Array.isReadonlyArrayNonEmpty(losses),
   };
 });
 
@@ -402,7 +405,7 @@ export const generate = Effect.fn("effect-orm.generate")(function* (options: Gen
     if (next.destructive && !options.allowDestructive) {
       return yield* new DestructiveMigrationError({
         database: options.database,
-        changes: next.changes.filter(Snapshot.isDestructive),
+        losses: next.losses,
       });
     }
     written = yield* Effect.asSome(
