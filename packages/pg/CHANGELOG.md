@@ -1,5 +1,52 @@
 # @thomasfosterau/effect-orm-pg
 
+## 0.9.0
+
+### Minor Changes
+
+- 3aa8e40: - `MigrationFiles.generate({ name })` and `effect-orm generate --name <name>` put what a migration does in its folder's name: `{timestamp}_{database}_{name}`.
+  - `MigrationFiles.applyFolder(out, { ledger: true })` records applied migrations in `__alchemy_migrations`, the table Alchemy keeps, and runs only the new ones. It fails with `LedgerMismatchError`, before running anything, when an applied migration was edited or removed, or a new one sorts before it.
+  - Taking over a drizzle-kit folder no longer needs a merge migration when unmerged branches changed different things. When they conflict, the error names what both changed.
+- 471769f: The migrator refuses more changes it used to make without asking.
+
+  - `Migrator.apply` fails with a new `DatabaseAheadError` when the declaration is one the database has already moved on from, for example when an old deploy restarts after a newer one has migrated. It used to undo the newer migrations. To go back on purpose, pass `{ allowRevert: true }` or `effect-orm apply --allow-revert`. `plan.revertsTo` says when the older declaration was applied.
+  - `allowDestructive` is now needed for every change that can lose data, in `apply`, migration folders and `EffectOrm.Schema`: also a column type that may not hold every old value (`double precision` to `integer`, `varchar(20)` to `varchar(10)`, `text` to `integer`), a dropped sequence or composite field, a stored column that becomes generated, and a SQLite virtual table that loses rows or columns. Dropping an FTS5 index of another table no longer needs it, because the index holds nothing of its own.
+  - `plan.losses` lists what a plan can lose, and `effect-orm plan` prints it. `DestructiveMigrationError` has `losses` in place of `changes`, and `Snapshot.isDestructive` and `Snapshot.dataKinds` are gone: use `plan.losses`, or the `losses` of `Migration.render`.
+  - Changing what a SQLite extension requires no longer recreates its virtual tables without their rows.
+  - `Branch.preview` (PlanetScale) passes `lock` on to the migration.
+
+- ec7e227: `Database.add` takes named versions, which list only what changed: `db.pipe(Database.add("split-name", { users }, { drops, lossy, renames, run }))`. The rest of the database carries over.
+
+  - `drops` and `lossy` declare what the version may lose, so it needs no `allowDestructive`, and anything else it would lose is still refused. `renames` renames tables and columns in place. `run` moves data between the version's expand and contract DDL.
+  - A database records the names of the versions it has run. Versions that two branches add no longer clash, unless they change the same object. A declaration that lacks a version the database has run fails with `DatabaseAheadError`, even if its schema was never applied there.
+  - `Database.add(previous, objects, step)` works as before, and named versions can follow it.
+  - The plan has `versions`, `undeclared` and `accepted`, and each of its steps a `name`. `DatabaseAheadError` has `versions`, and its `appliedAt` is an `Option`. The `losses` of `Migration.render` are `{ description }` objects.
+  - View definitions and set operations (`union`, `intersect`...) type check much faster: a schema of 200 tables and 150 views creates a quarter fewer types.
+
+- b10ec96: - `View.make(name, define, { naming })` derives the SQL names of a view's columns from the selection's keys (`"snake_case"` or a function), and `named(expr, name)` names one column. Materialized views and `PgSchema` views take `naming` too. Views without either keep their column names.
+  - `View.inline(view, alias)` reads a view's query as a subquery source or CTE, with the view's columns, instead of reading the view.
+
+### Patch Changes
+
+- 57af631: - `Db.layer({ app: PgClient.layer({ url }) })` infers the layer's requirements when the inner layer is written in place, as it does for one bound to a `const` first. They were `any`, which hid missing services.
+  - The Postgres, SQLite and PlanetScale packages have no import cycles, so importing `Extensions` or `Pgvector` before `Column` no longer throws "Cannot access 'make' before initialization".
+- 409a9a7: - The Postgres migrator can give a primary key, unique or exclusion constraint a name that another table gives up in the same migration, whether that table is dropped or stays. It could fail with `relation "..." already exists`. The old constraint is renamed first.
+  - A `Migration.TableRenderer` may have `namedConstraints`, for a dialect where such names are shared across tables.
+- 0712bc8: The packages declare `sideEffects: false`, so bundlers drop the modules an app doesn't use. A Worker that imports its Alchemy stack for the bindings no longer loads the migrators at startup, about 90 kB less minified code.
+- Updated dependencies [b478c7b]
+- Updated dependencies [c13d13d]
+- Updated dependencies [40904ef]
+- Updated dependencies [f3b0089]
+- Updated dependencies [57af631]
+- Updated dependencies [3aa8e40]
+- Updated dependencies [471769f]
+- Updated dependencies [ec7e227]
+- Updated dependencies [05f4d54]
+- Updated dependencies [409a9a7]
+- Updated dependencies [0712bc8]
+- Updated dependencies [b10ec96]
+  - @thomasfosterau/effect-orm@0.9.0
+
 ## 0.8.0
 
 ### Minor Changes

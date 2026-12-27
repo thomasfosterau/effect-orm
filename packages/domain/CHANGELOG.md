@@ -1,5 +1,30 @@
 # @thomasfosterau/effect-orm-domain
 
+## 0.9.0
+
+### Minor Changes
+
+- aa526d4: - `VersionTree.views` and `OntologyTree.views` take `names`, which renames derived views by the name each would have: `names: { book_view: "current_book" }`. The new name is in the view's type. A key that names no view, and two views left with one name, throw a `VersionTreeError`.
+  - `VersionTree.tables` takes `root.versionConstraints`, constraints on the root version table, like `root.identityConstraints`.
+
+### Patch Changes
+
+- 0712bc8: The packages declare `sideEffects: false`, so bundlers drop the modules an app doesn't use. A Worker that imports its Alchemy stack for the bindings no longer loads the migrators at startup, about 90 kB less minified code.
+- Updated dependencies [b478c7b]
+- Updated dependencies [c13d13d]
+- Updated dependencies [40904ef]
+- Updated dependencies [f3b0089]
+- Updated dependencies [57af631]
+- Updated dependencies [3aa8e40]
+- Updated dependencies [471769f]
+- Updated dependencies [ec7e227]
+- Updated dependencies [05f4d54]
+- Updated dependencies [409a9a7]
+- Updated dependencies [0712bc8]
+- Updated dependencies [b10ec96]
+  - @thomasfosterau/effect-orm@0.9.0
+  - @thomasfosterau/effect-orm-pg@0.9.0
+
 ## 0.8.0
 
 ### Minor Changes
