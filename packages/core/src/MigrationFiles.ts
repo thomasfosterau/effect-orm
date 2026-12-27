@@ -21,6 +21,7 @@ import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -190,10 +191,7 @@ export const sha256 = (text: string): Effect.Effect<string> =>
       // SHA-256 over bytes can't fail: a rejection is a broken runtime.
       catch: (cause) => new DigestError({ cause }),
     }).pipe(Effect.orDie),
-    (digest) =>
-      globalThis.Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join(
-        "",
-      ),
+    (digest) => Hex.encode(new Uint8Array(digest)),
   );
 
 const encodeSnapshot = Schema.encodeSync(Snapshot.SnapshotFromJson);
@@ -405,7 +403,7 @@ export const generate = Effect.fn("effect-orm.generate")(function* (options: Gen
     if (next.destructive && !options.allowDestructive) {
       return yield* new DestructiveMigrationError({
         database: options.database,
-        losses: next.losses,
+        losses: next.losses.map((l) => l.description),
       });
     }
     written = yield* Effect.asSome(

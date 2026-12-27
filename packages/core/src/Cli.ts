@@ -297,7 +297,13 @@ const plan = Command.make("plan", {}, () =>
           "Older than the database, which would go back to its version of:",
           Option.toArray(Option.map(p.revertsTo, (at) => at.toISOString())),
         );
+        yield* list("Has run versions the declaration doesn't have:", p.undeclared);
+        yield* list(
+          "Versions to run:",
+          p.steps.flatMap((s) => Option.toArray(s.name)),
+        );
         yield* list("Can lose data:", p.losses);
+        yield* list("Can lose data, as its version says:", p.accepted);
         yield* Console.log(
           Array.isReadonlyArrayEmpty(p.statements)
             ? `${t.database.name}: up to date`

@@ -643,7 +643,7 @@ How it works:
    - Postgres columns are changed with `ALTER COLUMN` (`TYPE … USING`, `NOT NULL`, defaults, unique and foreign key constraints).
    - Postgres table constraints are dropped and added by name when they change, including foreign key actions and the primary key. A foreign key's referenced table is created first.
    - SQLite uses `ADD COLUMN` where it can, and a table rebuild (copy, drop, rename) where it can't, which includes any constraint change.
-6. **Refusals.** A change the dialect can't express fails with `UnsupportedChangeError` before anything runs, for example removing an enum value or changing a domain's base type. A change that can lose data fails with `DestructiveMigrationError` unless you pass `{ allowDestructive: true }`, and lists what it would lose (`plan.losses`):
+6. **Refusals.** A change the dialect can't express fails with `UnsupportedChangeError` before anything runs, for example removing an enum value or changing a domain's base type. A change that can lose data fails with `DestructiveMigrationError` and lists what it would lose (`plan.losses`), unless the version that makes it says so ([below](#versions-drops-renames-and-data)) or you pass `{ allowDestructive: true }`:
    - Dropping a table, a column, a sequence (it forgets its count) or a field of a composite type.
    - Changing a column's type to one that may not hold every value: `double precision` to `integer` rounds, `varchar(20)` to `varchar(10)` truncates, and text `'007'` becomes the integer 7. A widening one, like `integer` to `bigint` or anything to `text`, needs nothing. A cast the migrator doesn't know counts as losing.
    - Making a stored column a generated one, or recreating a SQLite virtual table without its rows.
@@ -654,49 +654,80 @@ How it works:
    - On SQLite, foreign keys are switched off for the migration and checked with `PRAGMA foreign_key_check` before commit.
    - On Postgres, DDL is transactional, and concurrent migrators queue on an advisory lock.
 
-**Old versions of the app.** When the declaration is one the database has already moved on from, `apply` fails with `DatabaseAheadError` instead of undoing the newer migrations. This is what an old deploy that restarts after a newer one has migrated would otherwise do. Going back also happens on purpose, after a code revert or while trying a change locally: pass `{ allowRevert: true }` (`effect-orm apply --allow-revert`), with `allowDestructive` too when it drops something. The database only knows the declarations that were applied to it, so an old one it never had still looks new.
+**Old versions of the app.** When the declaration is one the database has already moved on from, `apply` fails with `DatabaseAheadError` instead of undoing the newer migrations. This is what an old deploy that restarts after a newer one has migrated would otherwise do. Going back also happens on purpose, after a code revert or while trying a change locally: pass `{ allowRevert: true }` (`effect-orm apply --allow-revert`), with `allowDestructive` too when it drops something. A database only knows the declarations that were applied to it, so an old one it never had still looks new, unless you name your versions: then `apply` refuses any declaration that lacks a version the database has run.
 
-`Migrator.plan(database)` is the dry run: it returns the changes, the objects it would recreate and the SQL. `Migrator.history(database)` lists past migrations. Renames are not detected: a renamed column shows up as a drop plus an add, which is the safe reading.
+`Migrator.plan(database)` is the dry run: it returns the changes, the objects it would recreate and the SQL. `Migrator.history(database)` lists past migrations. Renames are not detected: a renamed column shows up as a drop plus an add, which is the safe reading, until a version declares it.
 
-### Data migrations: version steps
+### Versions: drops, renames and data
 
-When a change needs data moved, not just DDL, declare the next version with `Database.add` and a step that moves it:
+Most changes need only the edited declaration. For what a diff can't infer or won't do unasked (a drop, a rename, moving data), add a named version. It lists only the objects that are new or changed, and the rest carry over:
 
 ```ts
-const v1 = Database.make("app", { users }); // users.name
-const app = Database.add(v1, { users: usersV2 }, (from, to) =>
-  // users.name split into first_name and last_name
-  to
-    .update(usersV2)
-    .set({
-      firstName: sql`split_part(${users.name}, ' ', 1)`.as(Schema.String),
-      lastName: sql`split_part(${users.name}, ' ', 2)`.as(Schema.String),
-    })
-    .all(),
+const usersV1 = Table.make("users", { id, name: Column.text(), legacyCode: Column.text() });
+const usersV2 = Table.make("users", { id, firstName: Column.text(), lastName: Column.text() });
+const accounts = Table.make("accounts", { id, firstName: Column.text(), lastName: Column.text() });
+
+const app = Database.make("app", { users: usersV1, posts }).pipe(
+  Database.add(
+    "split-name",
+    { users: usersV2 },
+    {
+      drops: ["users.name", "users.legacyCode"],
+      run: (from, to) =>
+        to
+          .update(usersV2)
+          .set({
+            firstName: sql`split_part(${usersV1.name}, ' ', 1)`.as(Schema.String),
+            lastName: sql`split_part(${usersV1.name}, ' ', 2)`.as(Schema.String),
+          })
+          .all(),
+    },
+  ),
+  Database.add("users-to-accounts", { accounts }, { renames: { users: "accounts" } }),
 );
 ```
 
-`Migrator.apply(app)` runs each step the database has not run yet, once, in the migration's transaction:
+- **`drops`** names what the version removes: tables (`"users"`), columns by key (`"users.name"`) and other objects by kind and name (`"index:users_by_email"`, or `"table:core.users"` in a Postgres schema). A column that goes away without being named here is refused, as is an entry that isn't gone.
+- **`lossy`** names the columns whose new type may not keep every value.
+- **`renames`** keeps the rows: `{ "users.name": "fullName" }` for a column, `{ users: "accounts" }` for a table. Constraint names that Postgres derives from the old name are renamed too. List what uses the renamed thing as well (its views and indexes, and tables with a foreign key to it), declared over the new table.
+- **`run`** moves data. `from` and `to` are clients typed against the two versions, on the migration's connection.
+
+Targets are checked against the version before, by the types and again when the declaration is built. `Database.add(previous, "split-name", objects, options)` is the same without `pipe`.
+
+`Migrator.apply(app)` runs each version the database has not run yet, once, in the migration's transaction. Renames come first, and a version with a `run` is split around it:
 
 1. **Expand.** The DDL that adds the next version's tables, columns and objects. A new `NOT NULL` column without a default is added nullable, and nothing is dropped or changed yet.
-2. **Step.** `from` and `to` are clients typed against the two versions, on the migration's connection.
+2. **Run.** A failure rolls the whole migration back, with the step's own typed error: `apply`'s error and requirement types include every version's.
 3. **Contract.** The DDL that finishes the next version: `SET NOT NULL`, dropped columns and tables, changed columns, constraints, and changed views and indexes.
 
-A step's failure rolls the whole migration back, with the step's own typed error: `apply`'s error and requirement types include every step's. Steps run are recorded in `_effect_orm_steps`, so a step never runs twice. A new database replays the chain from its first version, and a database migrated before it had a chain starts at the first version its recorded schema matches, so a step that only moves data runs there too. `plan.steps` shows each step's expand and contract statements. Chain as many versions as you need, `Database.add(Database.add(v1, v2Objects, step1), v3Objects, step2)`, and keep editing the latest declaration as usual: only a change that moves data needs a step.
+The database records the names of the versions it has run, with its schema state. So:
 
-Migration folders (`effect-orm generate`, `EffectOrm.Schema`) hold SQL, so they can't run a step and refuse a database that has one. Write the data change as a custom migration there instead.
+- **Don't change, rename or remove a version** a database you keep has run: add another. You can still edit the latest declaration as usual.
+- **Two branches can each add a version.** Whichever order they merge in, a database that ran only one runs the other. If both changed the same object, a database that ran the later one first fails with `ChainStateError` instead of guessing.
+- **An old deploy can't undo a newer one.** A declaration that lacks a version the database has run fails with `DatabaseAheadError`, which names it. `allowRevert` goes back and forgets that version, so it runs again when it returns.
+- **A new database** replays the chain from its first version. One migrated before it had a chain starts at the first version its recorded schema matches, so a version that only moves data runs there too.
 
-Coming from `effect/sql`'s `Migrator`? `Migration.fromEffectMigrator({ loader })` is a step that runs its migrations (`Migrator.fromRecord`, `fromGlob`, ...) through `effect/sql`'s own migrator, inside the migration's transaction. They are recorded in its table (`effect_sql_migrations`), so the ones it already ran are skipped:
+`plan.versions` lists the names, `plan.accepted` the losses they declare, and `plan.steps` each pending version's expand and contract statements.
+
+The unnamed form, `Database.add(v1, allObjects, (from, to) => ...)`, lists every object and is recorded by its position (in `_effect_orm_steps`), so steps from two branches clash. It still works, and named versions can follow it. Naming a step that has already run doesn't run it again.
+
+Migration folders (`effect-orm generate`, `EffectOrm.Schema`) hold SQL, so they can't run a version's step and refuse a database that has any. Declare only the latest version there, and write the data change as a custom migration.
+
+Coming from `effect/sql`'s `Migrator`? `Migration.fromEffectMigrator({ loader })` is a `run` that runs its migrations (`Migrator.fromRecord`, `fromGlob`, ...) through `effect/sql`'s own migrator, inside the migration's transaction. They are recorded in its table (`effect_sql_migrations`), so the ones it already ran are skipped:
 
 ```ts
 import { Migrator } from "effect/sql";
 
-const v2 = Database.add(
-  v1,
-  Database.make("app", users, posts),
-  Migration.fromEffectMigrator({
-    loader: Migrator.fromGlob(import.meta.glob("./migrations/*.ts")),
-  }),
+const v2 = v1.pipe(
+  Database.add(
+    "effect-migrations",
+    {},
+    {
+      run: Migration.fromEffectMigrator({
+        loader: Migrator.fromGlob(import.meta.glob("./migrations/*.ts")),
+      }),
+    },
+  ),
 );
 ```
 

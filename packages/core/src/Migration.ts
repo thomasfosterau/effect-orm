@@ -21,6 +21,8 @@
  */
 import type { SqlNullable } from "./internal/wire.ts";
 import { jsonText } from "./internal/json.ts";
+import { planRenames } from "./internal/renames.ts";
+import { lossKey } from "./internal/version.ts";
 import * as Equal from "effect/Equal";
 import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
@@ -33,6 +35,7 @@ import type { SqlError } from "effect/sql/SqlError";
 import * as Client from "./Client.ts";
 import type * as Database from "./Database.ts";
 import { type Dialect, qualifiedName, quoteQualified } from "./Dialect.ts";
+import { definedKeys } from "./internal/defined.ts";
 import * as Snapshot from "./Snapshot.ts";
 import type { IndexDefinition } from "./TableIndex.ts";
 import * as Predicate from "effect/Predicate";
@@ -128,6 +131,11 @@ export interface TableRenderer {
   readonly namedConstraints?: {
     readonly names: (table: Snapshot.TableSnapshot) => ReadonlyArray<string>;
     readonly rename: (table: Snapshot.TableSnapshot, from: string, to: string) => string;
+    /**
+     * The names of every constraint declared on a column, which may come from
+     * the table's and column's, in a fixed order: renamed when those are.
+     */
+    readonly onColumns: (table: Snapshot.TableSnapshot) => ReadonlyArray<string>;
   };
 }
 
@@ -230,13 +238,23 @@ export interface Plan {
   readonly statements: ReadonlyArray<string>;
   /** The version steps (`Database.add`) the database has yet to run, in order. */
   readonly steps: ReadonlyArray<PlanStep>;
-  /** True when the plan can lose data: when it has `losses`. */
+  /** True when the plan can lose data nobody accepted: when it has `losses`. */
   readonly destructive: boolean;
   /**
    * What can lose data, one phrase each: dropped tables, columns and
-   * sequences, column types that can't hold every old value, and so on.
+   * sequences, column types that can't hold every old value, and so on. What
+   * a named version declares is in `accepted` instead.
    */
   readonly losses: ReadonlyArray<string>;
+  /** What can lose data as its named version says it may (`drops` and `lossy`). */
+  readonly accepted: ReadonlyArray<string>;
+  /** The named versions the database will have run, in the chain's order. */
+  readonly versions: ReadonlyArray<string>;
+  /**
+   * Named versions the database has run that the declaration doesn't have: a
+   * newer version of the app migrated it, or one from another branch.
+   */
+  readonly undeclared: ReadonlyArray<string>;
   /**
    * When the declaration is one the database has already moved on from: when
    * that older version was applied. The plan would undo everything since.
@@ -247,7 +265,12 @@ export interface Plan {
 export interface PlanStep {
   /** The step's position in the version chain, from 1. */
   readonly step: number;
-  /** The statements that run before the step: what the next version adds. */
+  /** The version's name, if it has one. */
+  readonly name: Option.Option<string>;
+  /**
+   * The statements that run before the step: renames, and what the next
+   * version adds. Empty for a version without a step to run.
+   */
   readonly expand: ReadonlyArray<string>;
   /** The statements that run after it: what the next version drops or changes. */
   readonly contract: ReadonlyArray<string>;
@@ -255,12 +278,20 @@ export interface PlanStep {
 
 const same = (a: unknown, b: unknown) => Equal.equals(a, b);
 
+/** One way a rendered diff can lose data. */
+export interface Loss {
+  /** What it would do, as a phrase: `drop column users.name`. */
+  readonly description: string;
+  /** @internal The change, as a named version accepts it. */
+  readonly key: string;
+}
+
 /** A rendered diff: the statements to run and the objects it recreates. */
 export interface Rendered {
   readonly statements: ReadonlyArray<string>;
   readonly recreated: ReadonlyArray<string>;
-  /** What the statements can lose, as in `Plan.losses`. */
-  readonly losses: ReadonlyArray<string>;
+  /** What the statements can lose. */
+  readonly losses: ReadonlyArray<Loss>;
 }
 
 const nameIn = (o: ObjectSnapshot, name: string) =>
@@ -307,25 +338,36 @@ const deferredDrops = (
 const columnLosses = (
   renderer: TableRenderer,
   change: Snapshot.Change & { readonly _tag: "AlterTable" },
-): ReadonlyArray<string> =>
-  change.columns.flatMap((c) =>
+): ReadonlyArray<Loss> => {
+  const table = Snapshot.keyOf(change.after);
+  return change.columns.flatMap((c) =>
     Match.valueTags(c, {
       AddColumn: () => [],
-      DropColumn: ({ column }) => [`drop column ${change.after.name}.${column.name}`],
+      DropColumn: ({ column }) => [
+        {
+          description: `drop column ${change.after.name}.${column.name}`,
+          key: lossKey("drop", table, Option.some(column.name)),
+        },
+      ],
       AlterColumn: ({ before, after }) => {
         const column = `column ${change.after.name}.${after.name}`;
+        const key = lossKey("change", table, Option.some(after.name));
         // A generated column's values are derived from the others.
         if (before.generated !== undefined) return [];
         if (after.generated !== undefined)
-          return [`replace the values of ${column} with generated ones`];
+          return [{ description: `replace the values of ${column} with generated ones`, key }];
         return before.type === after.type || renderer.keepsValues?.(before.type, after.type)
           ? []
           : [
-              `change ${column} from ${before.type} to ${after.type}, which may not keep every value`,
+              {
+                description: `change ${column} from ${before.type} to ${after.type}, which may not keep every value`,
+                key,
+              },
             ];
       },
     }),
   );
+};
 
 /** Render a diff. Throws `UnsupportedChangeError`. */
 export const render = (
@@ -513,14 +555,17 @@ export const render = (
   statements.push(...drops(true));
 
   const kept = HashSet.fromIterable(to.objects.map(key));
-  const losses = [
-    ...changes.flatMap((c) =>
+  const losses: ReadonlyArray<Loss> = [
+    ...changes.flatMap((c): ReadonlyArray<Loss> =>
       Match.valueTags(c, {
         Create: () => [],
         Drop: () => [],
         Replace: ({ before, after }) =>
           MutableHashMap.has(inPlace, key(after))
-            ? (renderKind(after).losses?.(before, after) ?? [])
+            ? (renderKind(after).losses?.(before, after) ?? []).map((description) => ({
+                description,
+                key: lossKey("change", key(after)),
+              }))
             : [],
         AlterTable: (ch) => columnLosses(renderer.table, ch),
       }),
@@ -529,8 +574,13 @@ export const render = (
       if (!MutableHashSet.has(dropFirst, key(o))) return [];
       if (!Snapshot.isTable(o) && !renderKind(o).holdsData?.(o)) return [];
       return HashSet.has(kept, key(o))
-        ? [`recreate ${o.kind} ${o.name} without its data`]
-        : [`drop ${o.kind} ${o.name}`];
+        ? [
+            {
+              description: `recreate ${o.kind} ${o.name} without its data`,
+              key: lossKey("change", key(o)),
+            },
+          ]
+        : [{ description: `drop ${o.kind} ${o.name}`, key: lossKey("drop", key(o)) }];
     }),
   ];
   return { statements, recreated: [...recreate], losses };
@@ -547,25 +597,38 @@ export class DestructiveMigrationError extends Data.TaggedError("DestructiveMigr
   readonly losses: ReadonlyArray<string>;
 }> {
   override get message() {
-    return `Migrating "${this.database}" would ${this.losses.join("; ")}. Pass { allowDestructive: true } to allow it.`;
+    return `Migrating "${this.database}" would ${this.losses.join("; ")}. Declare it in the version that does (Database.add's drops and lossy), or pass { allowDestructive: true }.`;
   }
 }
 
 /**
- * The declaration is one the database has already moved on from, so applying
- * it would undo the migrations since: an old version of the app is running,
- * or the code was reverted. Nothing was applied. The database only knows the
- * versions applied to it, so an old declaration it never had looks new.
+ * The database has been migrated past the declaration, so applying it would
+ * undo the migrations since: an old version of the app is running, or the
+ * code was reverted. Nothing was applied. A database knows it is ahead when
+ * it has run named versions the declaration doesn't have, or when it has had
+ * the very same schema before. An old declaration without named versions
+ * that it never had looks new.
  */
 export class DatabaseAheadError extends Data.TaggedError("DatabaseAheadError")<{
   readonly database: string;
-  /** When the declaration was last applied. */
-  readonly appliedAt: Date;
+  /** The named versions it has run that the declaration doesn't have. */
+  readonly versions: ReadonlyArray<string>;
+  /** When the declaration's schema was last applied, if it was. */
+  readonly appliedAt: Option.Option<Date>;
   /** What going back to it would change. */
   readonly changes: ReadonlyArray<Snapshot.Change>;
 }> {
   override get message() {
-    return `"${this.database}" has been migrated past this declaration, last applied at ${this.appliedAt.toISOString()}. Going back would ${this.changes.map(Snapshot.describe).join(", ")}. Deploy the newer declaration, or pass { allowRevert: true } to go back.`;
+    const ahead = Array.isReadonlyArrayNonEmpty(this.versions)
+      ? `has run versions this declaration doesn't have: ${this.versions.join(", ")}`
+      : `has been migrated past this declaration${Option.match(this.appliedAt, {
+          onNone: () => "",
+          onSome: (at) => `, last applied at ${at.toISOString()}`,
+        })}`;
+    const changes = Array.isReadonlyArrayNonEmpty(this.changes)
+      ? ` Going back would ${this.changes.map(Snapshot.describe).join(", ")}.`
+      : "";
+    return `"${this.database}" ${ahead}.${changes} Deploy the newer declaration, or pass { allowRevert: true } to go back.`;
   }
 }
 
@@ -629,13 +692,14 @@ export type MigrationError =
 // ---------------------------------------------------------------------------
 
 export interface ApplyOptions {
-  /** Allow plans that can lose data (`Plan.losses`). */
+  /** Allow plans that can lose data no version declares (`Plan.losses`). */
   readonly allowDestructive?: boolean;
   /**
    * Allow going back to a declaration the database has already moved on from
-   * (`Plan.revertsTo`), instead of failing with `DatabaseAheadError`. Going
-   * back over an added table or column drops it, which needs
-   * `allowDestructive` too.
+   * (`Plan.revertsTo`, `Plan.undeclared`), instead of failing with
+   * `DatabaseAheadError`. Going back over an added table or column drops it,
+   * which needs `allowDestructive` too. The versions left behind count as not
+   * run, so they run again if they come back.
    */
   readonly allowRevert?: boolean;
   /**
@@ -727,23 +791,91 @@ export interface MigratorOptions {
   ) => Effect.Effect<void, MigrationError>;
 }
 
+/** The step's version for messages: its name, or its position. */
+const versionLabel = (step: Database.Step, i: number) =>
+  Option.match(step.name, { onNone: () => `step ${i + 1}`, onSome: (name) => `"${name}"` });
+
+/**
+ * A version that comes before one the database has run (two branches each
+ * added one, and it had only the other) can still run, unless both change
+ * the same object: the later one's definition of it has both changes.
+ */
+const checkOrder = (
+  database: Database.AnyDatabase,
+  from: Snapshot.Snapshot,
+  versions: ReadonlyArray<Snapshot.Snapshot>,
+  ran: ReadonlyArray<boolean>,
+  pending: ReadonlyArray<number>,
+) => {
+  const states = versions.map(Snapshot.byKey);
+  const held = Snapshot.byKey(from);
+  const changes = (i: number, key: string) =>
+    !Equal.equals(
+      HashMap.get(Array.getUnsafe(states, i), key),
+      HashMap.get(Array.getUnsafe(states, i + 1), key),
+    );
+  const keys = [...HashSet.fromIterable(states.flatMap((s) => [...HashMap.keys(s)]))];
+  const clash = Array.findFirst(
+    pending.flatMap((i) =>
+      Array.range(i, ran.length - 1)
+        .filter((j) => Array.getUnsafe(ran, j))
+        .flatMap((j) => keys.map((key) => ({ i, j, key }))),
+    ),
+    ({ i, j, key }) =>
+      changes(i, key) &&
+      changes(j, key) &&
+      !Equal.equals(HashMap.get(held, key), HashMap.get(Array.getUnsafe(states, i + 1), key)),
+  );
+  return Option.match(clash, {
+    onNone: () => Effect.void,
+    onSome: ({ i, j, key }) =>
+      Effect.fail(
+        new ChainStateError({
+          database: database.name,
+          reason: `the database has run version ${versionLabel(Array.getUnsafe(database.steps, j), j)} without ${versionLabel(Array.getUnsafe(database.steps, i), i)}, which now comes before it, and both change ${key}. Rebuild the database, or migrate this one by hand and baseline it.`,
+        }),
+      ),
+  });
+};
+
 export const make = (options: MigratorOptions): Migrator => {
   const { renderer } = options;
   const d = renderer.dialect;
   const q = d.quote;
   const ensureStateTable = (sql: SqlClient.SqlClient) => sql.unsafe(options.stateTableDdl);
 
-  const currentSnapshot = (sql: SqlClient.SqlClient, database: string) =>
+  /** The recorded schema, and the named versions the database has run. */
+  const currentState = (sql: SqlClient.SqlClient, database: string) =>
     Effect.gen(function* () {
       const rows = yield* sql.unsafe<{ snapshot: string }>(
         `SELECT ${q("snapshot")} FROM ${q(stateTable)} WHERE ${q("database")} = ${d.placeholder(0)} ORDER BY ${q("id")} DESC LIMIT 1`,
         [database],
       ).withoutTransform;
-      if (Array.isReadonlyArrayEmpty(rows)) return Snapshot.empty;
-      return yield* Schema.decodeEffect(Snapshot.SnapshotFromJson)(
+      if (Array.isReadonlyArrayEmpty(rows)) return { snapshot: Snapshot.empty, versions: [] };
+      const { versions = [], ...snapshot } = yield* Schema.decodeEffect(Snapshot.SnapshotFromJson)(
         Array.getUnsafe(rows, 0).snapshot,
       ).pipe(Effect.mapError((cause) => new StateError({ database, cause })));
+
+      return { snapshot, versions };
     });
+
+  const recordState = (
+    sql: SqlClient.SqlClient,
+    database: string,
+    snapshot: Snapshot.Snapshot,
+    versions: ReadonlyArray<string>,
+    statements: ReadonlyArray<string>,
+  ) => {
+    const state: Snapshot.State = Array.isReadonlyArrayEmpty(versions)
+      ? snapshot
+      : { ...snapshot, versions };
+    return Effect.flatMap(Clock.currentTimeMillis, (now) =>
+      sql.unsafe(
+        `INSERT INTO ${q(stateTable)} (${q("database")}, ${q("snapshot")}, ${q("statements")}, ${q("applied_at")}) VALUES (${[0, 1, 2, 3].map(d.placeholder).join(", ")})`,
+        [database, jsonText(state), jsonText(statements), now],
+      ),
+    );
+  };
 
   /** When `to` was last applied, if the database has other state recorded since. */
   const appliedBefore = (sql: SqlClient.SqlClient, database: string, to: Snapshot.Snapshot) =>
@@ -798,33 +930,39 @@ export const make = (options: MigratorOptions): Migrator => {
         e instanceof UnsupportedChangeError ? e : new UnsupportedChangeError({ reason: String(e) }),
     });
 
-  /** Where in its version chain the database is: how many steps it has run. */
-  const position = (
+  /** Which steps of its version chain the database has run. */
+  const stepsRun = (
     sql: SqlClient.SqlClient,
     database: Database.AnyDatabase,
     from: Snapshot.Snapshot,
+    recorded: ReadonlyArray<string>,
     versions: ReadonlyArray<Snapshot.Snapshot>,
   ) =>
     Effect.gen(function* () {
-      const steps = versions.length - 1;
-      const recorded = yield* recordedStep(sql, database.name);
-      if (recorded !== undefined) {
-        if (recorded > steps) {
+      const chain = database.steps;
+      const positional = yield* recordedStep(sql, database.name);
+      if (positional !== undefined || Array.isReadonlyArrayNonEmpty(recorded)) {
+        const count = positional ?? 0;
+        if (count > chain.length) {
           return yield* new ChainStateError({
             database: database.name,
-            reason: `the database has run ${recorded} version steps, but the declaration has ${steps}`,
+            reason: `the database has run ${count} version steps, but the declaration has ${chain.length}`,
           });
         }
-        return recorded;
+        const names = HashSet.fromIterable(recorded);
+        // Steps recorded by position are the chain's first ones, named since or not.
+        return chain.map(
+          (s, i) => i < count || Option.exists(s.name, (name) => HashSet.has(names, name)),
+        );
       }
-      if (Array.isReadonlyArrayEmpty(from.objects)) return 0;
+      if (Array.isReadonlyArrayEmpty(from.objects)) return chain.map(() => false);
       // Migrated before it had a chain: find the version it is at. A step that
       // only moves data leaves the schema as it was, so several can match. No
       // step has run, so it is at the first.
-      const at = Array.findFirst(Array.range(0, steps), (i) =>
+      const at = Array.findFirst(Array.range(0, chain.length), (i) =>
         Array.isReadonlyArrayEmpty(Snapshot.diff(from, Array.getUnsafe(versions, i))),
       );
-      if (Option.isSome(at)) return at.value;
+      if (Option.isSome(at)) return chain.map((_, i) => i < at.value);
       return yield* new ChainStateError({
         database: database.name,
         reason:
@@ -832,55 +970,118 @@ export const make = (options: MigratorOptions): Migrator => {
       });
     });
 
+  /** Renders one step of the chain, from the state before it to the one after. */
+  const renderStep = Effect.fnUntraced(function* (
+    step: Database.Step,
+    i: number,
+    before: Snapshot.Snapshot,
+    after: Snapshot.Snapshot,
+  ) {
+    const kept = HashSet.fromIterable(after.objects.map(Snapshot.keyOf));
+    const gone = HashSet.fromIterable(
+      before.objects.map(Snapshot.keyOf).filter((key) => !HashSet.has(kept, key)),
+    );
+    const dangling = Option.isNone(step.name)
+      ? Option.none()
+      : Array.findFirst(after.objects, (o) => o.dependsOn.some((k) => HashSet.has(gone, k)));
+    if (Option.isSome(dangling)) {
+      const o = dangling.value;
+      return yield* new UnsupportedChangeError({
+        reason: `Version ${versionLabel(step, i)} drops or renames ${o.dependsOn.filter((k) => HashSet.has(gone, k)).join(", ")}, which ${Snapshot.keyOf(o)} uses: list ${Snapshot.keyOf(o)} in the version too, changed or in drops`,
+      });
+    }
+    const renames = planRenames(
+      d,
+      Option.fromUndefinedOr(renderer.table.namedConstraints),
+      before,
+      after,
+      step.renames,
+    );
+    const recreate = yield* renderEffect(before, renames.without);
+    const middle = Option.isSome(step.run)
+      ? Snapshot.expand(renames.renamed, after)
+      : renames.renamed;
+    const expand = yield* renderEffect(renames.renamed, middle);
+    const contract = yield* renderEffect(middle, after);
+
+    const first = [...recreate.statements, ...renames.statements, ...expand.statements];
+    const planned: PlanStep = {
+      step: i + 1,
+      name: step.name,
+      expand: Option.isSome(step.run) ? first : [],
+      contract: Option.isSome(step.run) ? contract.statements : [...first, ...contract.statements],
+    };
+    const parts = [recreate, expand, contract];
+    return {
+      step: planned,
+      changes: parts.flatMap((p) => p.changes),
+      recreated: parts.flatMap((p) => p.recreated),
+      losses: parts.flatMap((p) => p.losses),
+      accepts: step.accepts,
+    };
+  });
+
   const makePlan = (sql: SqlClient.SqlClient, database: Database.AnyDatabase) =>
     Effect.gen(function* () {
       yield* ensureStateTable(sql);
-      const from = yield* currentSnapshot(sql, database.name);
+      const { snapshot: from, versions: recorded } = yield* currentState(sql, database.name);
       const to = Snapshot.fromDatabase(database, d);
       const chain = database.steps;
-      let at = 0;
+      const names = chain.flatMap((s) => Option.toArray(s.name));
+      const common = {
+        database: database.name,
+        from,
+        to,
+        versions: names,
+        undeclared: recorded.filter((name) => !names.includes(name)),
+      };
       if (Array.isReadonlyArrayNonEmpty(chain)) {
         yield* ensureStepsTable(sql);
         const versions = [...chain.map((s) => Snapshot.fromDatabase(s.before, d)), to];
-        at = yield* position(sql, database, from, versions);
-        if (at < chain.length) {
-          const catchUp = yield* renderEffect(from, Array.getUnsafe(versions, at));
-          const changes = [...catchUp.changes];
-          const recreated = [...catchUp.recreated];
-          const statements = [...catchUp.statements];
-          const losses = [...catchUp.losses];
-          // Each step's expand (to the next version, additively) and contract.
-          const renderStep = Effect.fnUntraced(function* (i: number) {
-            const before = Array.getUnsafe(versions, i);
-            const after = Array.getUnsafe(versions, i + 1);
-            const middle = Snapshot.expand(before, after);
-            const expand = yield* renderEffect(before, middle);
-            const contract = yield* renderEffect(middle, after);
-
-            changes.push(...expand.changes, ...contract.changes);
-            recreated.push(...expand.recreated, ...contract.recreated);
-            statements.push(...expand.statements, ...contract.statements);
-            losses.push(...expand.losses, ...contract.losses);
-            const step: PlanStep = {
-              step: i + 1,
-              expand: expand.statements,
-              contract: contract.statements,
-            };
-            return step;
-          });
-          const steps = yield* Effect.forEach(Array.range(at, chain.length - 1), renderStep, {
-            concurrency: 1,
-          });
+        const ran = yield* stepsRun(sql, database, from, recorded, versions);
+        const pending = ran.flatMap((done, i) => (done ? [] : [i]));
+        if (Array.isReadonlyArrayNonEmpty(pending)) {
+          const at = Array.headNonEmpty(pending);
+          const inOrder = !ran.slice(at).includes(true);
+          if (!inOrder) yield* checkOrder(database, from, versions, ran, pending);
+          // Changes made to the version it is at since, before the versions after it.
+          let state = inOrder ? Array.getUnsafe(versions, at) : from;
+          const catchUp = yield* renderEffect(from, state);
+          const steps = yield* Effect.forEach(
+            pending,
+            Effect.fnUntraced(function* (i) {
+              const before = state;
+              state =
+                i === Array.lastNonEmpty(pending)
+                  ? to
+                  : Snapshot.patch(
+                      before,
+                      Array.getUnsafe(versions, i),
+                      Array.getUnsafe(versions, i + 1),
+                    );
+              return yield* renderStep(Array.getUnsafe(chain, i), i, before, state);
+            }),
+            { concurrency: 1 },
+          );
+          const describe = (accepted: boolean) =>
+            steps.flatMap((s) =>
+              s.losses
+                .filter((l) => HashSet.has(s.accepts, l.key) === accepted)
+                .map((l) => l.description),
+            );
+          const losses = [...catchUp.losses.map((l) => l.description), ...describe(false)];
           const plan: Plan = {
-            database: database.name,
-            from,
-            to,
-            changes,
-            recreated,
-            statements,
-            steps,
+            ...common,
+            changes: [...catchUp.changes, ...steps.flatMap((s) => s.changes)],
+            recreated: [...catchUp.recreated, ...steps.flatMap((s) => s.recreated)],
+            statements: [
+              ...catchUp.statements,
+              ...steps.flatMap(({ step }) => [...step.expand, ...step.contract]),
+            ],
+            steps: steps.map((s) => s.step),
             destructive: Array.isReadonlyArrayNonEmpty(losses),
             losses,
+            accepted: describe(true),
             // It has steps the database has yet to run, so it is newer.
             revertsTo: Option.none(),
           };
@@ -890,15 +1091,14 @@ export const make = (options: MigratorOptions): Migrator => {
       const rendered = yield* renderEffect(from, to);
 
       const plan: Plan = {
-        database: database.name,
-        from,
-        to,
+        ...common,
         changes: rendered.changes,
         recreated: rendered.recreated,
         statements: rendered.statements,
         steps: [],
         destructive: Array.isReadonlyArrayNonEmpty(rendered.losses),
-        losses: rendered.losses,
+        losses: rendered.losses.map((l) => l.description),
+        accepted: [],
         revertsTo: Array.isReadonlyArrayEmpty(rendered.changes)
           ? Option.none()
           : yield* appliedBefore(sql, database.name, to),
@@ -923,12 +1123,18 @@ export const make = (options: MigratorOptions): Migrator => {
             }
           } else if (options.begin) yield* options.begin(sql);
           const p = yield* makePlan(sql, database);
-          if (Array.isReadonlyArrayEmpty(p.changes) && Array.isReadonlyArrayEmpty(p.steps))
+          const behind = Array.isReadonlyArrayNonEmpty(p.undeclared);
+          if (
+            Array.isReadonlyArrayEmpty(p.changes) &&
+            Array.isReadonlyArrayEmpty(p.steps) &&
+            !behind
+          )
             return p;
-          if (Option.isSome(p.revertsTo) && !applyOptions?.allowRevert) {
+          if ((behind || Option.isSome(p.revertsTo)) && !applyOptions?.allowRevert) {
             return yield* new DatabaseAheadError({
               database: database.name,
-              appliedAt: p.revertsTo.value,
+              versions: p.undeclared,
+              appliedAt: p.revertsTo,
               changes: p.changes,
             });
           }
@@ -948,22 +1154,26 @@ export const make = (options: MigratorOptions): Migrator => {
           const runStep = Effect.fnUntraced(function* (planned: PlanStep) {
             const step = Array.getUnsafe(database.steps, planned.step - 1);
             yield* run(planned.expand);
-            const from = yield* Client.make(step.before);
-            const to = yield* Client.make(step.after);
-            yield* step.run(from, to).pipe(
-              Effect.withSpan("effect-orm.migrate.step", {
-                attributes: { "db.namespace": database.name, "effect_orm.step": planned.step },
-              }),
-            );
+            if (Option.isSome(step.run)) {
+              const from = yield* Client.make(step.before);
+              const to = yield* Client.make(step.after);
+              yield* step.run.value(from, to).pipe(
+                Effect.withSpan("effect-orm.migrate.step", {
+                  attributes: {
+                    "db.namespace": database.name,
+                    "effect_orm.step": planned.step,
+                    ...definedKeys({ "effect_orm.version": Option.getOrUndefined(step.name) }),
+                  },
+                }),
+              );
+            }
             yield* run(planned.contract);
-            yield* recordStep(sql, database.name, planned.step);
+            // A named version is recorded with the state below.
+            if (Option.isNone(step.name)) yield* recordStep(sql, database.name, planned.step);
           });
           yield* Effect.forEach(p.steps, runStep, { concurrency: 1, discard: true });
           if (options.check) yield* options.check(sql, database.name);
-          yield* sql.unsafe(
-            `INSERT INTO ${q(stateTable)} (${q("database")}, ${q("snapshot")}, ${q("statements")}, ${q("applied_at")}) VALUES (${[0, 1, 2, 3].map(d.placeholder).join(", ")})`,
-            [database.name, jsonText(p.to), jsonText(p.statements), yield* Clock.currentTimeMillis],
-          );
+          yield* recordState(sql, database.name, p.to, p.versions, p.statements);
 
           return p;
         }),
@@ -973,17 +1183,17 @@ export const make = (options: MigratorOptions): Migrator => {
       Effect.withSpan("effect-orm.migrate", { attributes: { "db.namespace": database.name } }),
     );
 
-  /** Records every step of the chain as run, if the database has run none. Whether it did. */
-  const recordChain = Effect.fnUntraced(function* (
+  /** Whether the database has a chain and has run none of it. */
+  const chainNotRun = Effect.fnUntraced(function* (
     sql: SqlClient.SqlClient,
     database: Database.AnyDatabase,
+    recorded: ReadonlyArray<string>,
   ) {
     if (Array.isReadonlyArrayEmpty(database.steps)) return false;
     yield* ensureStepsTable(sql);
-    if ((yield* recordedStep(sql, database.name)) !== undefined) return false;
-    yield* recordStep(sql, database.name, database.steps.length);
+    const positional = yield* recordedStep(sql, database.name);
 
-    return true;
+    return Array.isReadonlyArrayEmpty(recorded) && positional === undefined;
   });
 
   const baseline: Migrator["baseline"] = (database) =>
@@ -994,21 +1204,20 @@ export const make = (options: MigratorOptions): Migrator => {
           if (options.begin) yield* options.begin(sql);
           yield* ensureStateTable(sql);
           const snapshot = Snapshot.fromDatabase(database, d);
-          const from = yield* currentSnapshot(sql, database.name);
-          if (Array.isReadonlyArrayNonEmpty(from.objects)) {
-            const changes = Snapshot.diff(from, snapshot);
-            if (Array.isReadonlyArrayNonEmpty(changes)) {
-              return yield* new BaselineError({ database: database.name, changes });
-            }
-            return { recorded: yield* recordChain(sql, database), snapshot };
+          const { snapshot: from, versions } = yield* currentState(sql, database.name);
+          const known = Array.isReadonlyArrayNonEmpty(from.objects);
+          const changes = known ? Snapshot.diff(from, snapshot) : [];
+          if (Array.isReadonlyArrayNonEmpty(changes)) {
+            return yield* new BaselineError({ database: database.name, changes });
           }
-          yield* sql.unsafe(
-            `INSERT INTO ${q(stateTable)} (${q("database")}, ${q("snapshot")}, ${q("statements")}, ${q("applied_at")}) VALUES (${[0, 1, 2, 3].map(d.placeholder).join(", ")})`,
-            [database.name, jsonText(snapshot), "[]", yield* Clock.currentTimeMillis],
-          );
-          yield* recordChain(sql, database);
+          const chain = yield* chainNotRun(sql, database, versions);
+          const names = database.steps.flatMap((s) => Option.toArray(s.name));
+          const unnamed = database.steps.length - names.length;
+          if (chain && unnamed > 0) yield* recordStep(sql, database.name, unnamed);
+          if (!known || (chain && Array.isReadonlyArrayNonEmpty(names)))
+            yield* recordState(sql, database.name, snapshot, names, []);
 
-          return { recorded: true, snapshot };
+          return { recorded: !known || chain, snapshot };
         }),
       );
     }).pipe(
@@ -1063,8 +1272,11 @@ export const make = (options: MigratorOptions): Migrator => {
  * For a project moving from `effect/sql`'s migrator: its migrations keep
  * running, in the same transaction as the rest of the migration.
  *
- *     const v2 = Database.add(v1, Database.make("app", users, posts),
- *       Migration.fromEffectMigrator({ loader: Migrator.fromRecord({ "1_backfill": backfill }) }))
+ *     const v2 = Database.add(v1, "effect-migrations", {}, {
+ *       run: Migration.fromEffectMigrator({
+ *         loader: Migrator.fromRecord({ "1_backfill": backfill }),
+ *       }),
+ *     })
  */
 export const fromEffectMigrator =
   <R = never>(options: EffectMigrator.MigratorOptions<R>) =>

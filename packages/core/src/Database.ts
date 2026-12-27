@@ -17,15 +17,20 @@
  * with a step that runs once per database, between the DDL that makes room
  * for the new shape and the DDL that finishes it:
  *
- *     const v1 = Database.make("app", { users })
- *     const app = Database.add(v1, { users: usersV2 }, (from, to) =>
- *       to.update(usersV2).set({ firstName: sql`split_part(${users.name}, ' ', 1)` }).all(),
+ *     const app = Database.make("app", { users: usersV1, posts }).pipe(
+ *       Database.add("split-name", { users }, {
+ *         drops: ["users.name"],
+ *         run: (from, to) =>
+ *           to.update(users).set({ firstName: sql`split_part(${usersV1.name}, ' ', 1)` }).all(),
+ *       }),
  *     )
  */
 import type * as Effect from "effect/Effect";
+import type * as HashSet from "effect/HashSet";
 import * as Array from "effect/Array";
 import * as MutableHashSet from "effect/MutableHashSet";
 import { DeclarationError } from "./DeclarationError.ts";
+import * as Version from "./internal/version.ts";
 import type * as Client from "./Client.ts";
 import * as Option from "effect/Option";
 import { type Pipeable, pipeArguments } from "effect/Pipeable";
@@ -71,14 +76,22 @@ export interface Database<
 export const StepsTypeId: unique symbol = Symbol.for("effect-orm/Database/Steps");
 export type StepsTypeId = typeof StepsTypeId;
 
+type Run = (from: unknown, to: unknown) => Effect.Effect<unknown, unknown, unknown>;
+
 /** One step of a database's version chain. */
 export interface Step {
+  /** The version's name, which databases record. None for a step added without one. */
+  readonly name: Option.Option<string>;
   /** The version before the step. */
   readonly before: AnyDatabase;
   /** The version after it. */
   readonly after: AnyDatabase;
   /** Called with a `Client` for `before` and one for `after`. */
-  readonly run: (from: unknown, to: unknown) => Effect.Effect<unknown, unknown, unknown>;
+  readonly run: Option.Option<Run>;
+  /** The tables and columns the version renames. */
+  readonly renames: ReadonlyArray<Version.Rename>;
+  /** @internal The losses the version declares. */
+  readonly accepts: HashSet.HashSet<string>;
 }
 
 export type AnyDatabase = Database<string, Objects, any, any>;
@@ -320,46 +333,234 @@ const withSteps = <Name extends string, O extends Objects, E, R>(
   },
 });
 
+type TableTarget<X> = X extends Table.AnyTable
+  ? Table.SqlName<X> | `${Table.SqlName<X>}.${keyof Table.Columns<X> & string}`
+  : never;
+
 /**
- * Declare the next version of a database (its objects, or a database built
- * with `pipe`), with a step that moves the data
- * from the previous version's shape to the next. A migrator runs it once per
- * database, in the migration's transaction: after the DDL that adds the next
- * version's tables and columns (new `NOT NULL` columns still nullable),
- * before the DDL that drops, tightens and changes them. `from` and `to` are
- * clients typed against the two versions, over the migration's connection.
+ * A table (`"users"`), one of its columns (`"users.email"`, by its key), or
+ * any other object by its kind and name (`"index:users_by_email"`). Tables go
+ * by their SQL name; `"table:core.users"` names one in a Postgres schema.
  */
-export const add = <
+export type Target<O extends Objects> = TableTarget<O[keyof O]> | `${string}:${string}`;
+
+/** What `renames` takes: every target, for completion, and nothing else among `N`'s keys. */
+type Renames<O extends Objects, N> = { readonly [K in Target<O>]?: string } & {
+  readonly [K in Exclude<keyof N, Target<O>>]: never;
+};
+
+type KeepOthers<X, Gone> = X extends Table.AnyTable
+  ? Table.SqlName<X> extends Gone
+    ? never
+    : X
+  : X;
+
+type TableNamesOf<O> = Table.SqlName<Extract<O[keyof O], Table.AnyTable>>;
+
+type Merge<O, O2, Gone> = string extends keyof O | keyof O2
+  ? { readonly [key: string]: Extract<KeepOthers<O[keyof O], Gone> | O2[keyof O2], Declarable> }
+  : {
+      readonly [
+        K in keyof O | keyof O2 as K extends keyof O2
+          ? K
+          : [KeepOthers<O[K & keyof O], Gone>] extends [never]
+            ? never
+            : K
+      ]: K extends keyof O2 ? O2[K] : K extends keyof O ? O[K] : never;
+    };
+
+/**
+ * The objects after a version: those before it, without the ones it drops
+ * (`D`) or renames (`N`), and with the ones it lists (`O2`) in place of any
+ * of the same name.
+ */
+export type Next<O extends Objects, O2 extends Objects, D extends ReadonlyArray<string>, N> =
+  Merge<O, O2, TableNamesOf<O2> | D[number] | keyof N> extends infer M extends Objects ? M : never;
+
+/** Fails to type check when a listed object needs an extension no version declares. */
+type VersionCovered<O extends Objects, O2 extends Objects> = [
+  Exclude<Needs<O2[keyof O2]>, Provided<O> | Provided<O2>>,
+] extends [never]
+  ? unknown
+  : Uncovered<O2>;
+
+/** What a named version changes besides the objects it lists. */
+export interface VersionOptions<
   Name extends string,
   O extends Objects,
+  O2 extends Objects,
+  D extends ReadonlyArray<string>,
+  N,
   E,
   R,
-  const O2 extends Objects,
-  E2 = never,
-  R2 = never,
->(
-  previous: Database<Name, O, E, R>,
-  objects: (O2 & Covered<O2>) | Database<Name, O2>,
-  step: (
+> {
+  /**
+   * What the version removes: whole objects, and columns their table no
+   * longer has. Only what is named here is dropped without
+   * `allowDestructive`.
+   */
+  readonly drops?: D & ReadonlyArray<Target<O>>;
+  /**
+   * Columns (or objects) whose change may not keep every value, such as
+   * `double precision` to `integer`, that are fine to change all the same.
+   */
+  readonly lossy?: ReadonlyArray<Target<O>>;
+  /**
+   * Tables and columns that keep their rows under another name, from the old
+   * one: `{ "users.name": "fullName" }` (a column's key) or
+   * `{ users: "accounts" }`. They are renamed before `run`, so `run` reads
+   * them by their new names, through `to`.
+   */
+  readonly renames?: N & Renames<O, N>;
+  /** Moves the data, between the DDL that adds to the schema and the DDL that takes from it. */
+  readonly run?: (
     from: Client.Client<Database<Name, O>>,
-    to: Client.Client<Database<Name, O2>>,
-  ) => Effect.Effect<unknown, E2, R2>,
-): Database<Name, O2, E | E2, R | R2> => {
-  if (TypeId in objects) {
-    if (objects.name !== previous.name) {
-      throw new DeclarationError({
-        message: `Database.add: "${objects.name}" is not a version of "${previous.name}"`,
-      });
-    }
-    objects = objects.objects;
-  }
-  const after = fromRecord<Name, O2>(previous.name, objects);
+    to: Client.Client<Database<Name, Next<O, O2, D, N>>>,
+  ) => Effect.Effect<unknown, E, R>;
+}
+
+interface Add {
+  /**
+   * Declare the next version of a database: its name, the objects that are
+   * new or changed (the rest carry over), and what it drops, renames and
+   * moves. A database records the names of the versions it has run, and a
+   * migrator runs the ones it hasn't, each once, in the migration's
+   * transaction. So don't rename, reorder or change a version once a database
+   * you keep has run it: add another.
+   *
+   *     const app = Database.make("app", { users: usersV1, posts }).pipe(
+   *       Database.add("split-name", { users: usersV2 }, {
+   *         drops: ["users.name"],
+   *         run: (from, to) => splitNames(from, to), // typed against both versions
+   *       }),
+   *       Database.add("full-handle", { users }, { renames: { "users.handle": "username" } }),
+   *     )
+   */
+  <
+    Name extends string,
+    O extends Objects,
+    E,
+    R,
+    const O2 extends Objects,
+    const D extends ReadonlyArray<string> = [],
+    const N = {},
+    E2 = never,
+    R2 = never,
+  >(
+    name: string,
+    objects: O2 & VersionCovered<O, O2>,
+    options?: VersionOptions<Name, O, O2, D, N, E2, R2>,
+  ): (previous: Database<Name, O, E, R>) => Database<Name, Next<O, O2, D, N>, E | E2, R | R2>;
+  <
+    Name extends string,
+    O extends Objects,
+    E,
+    R,
+    const O2 extends Objects,
+    const D extends ReadonlyArray<string> = [],
+    const N = {},
+    E2 = never,
+    R2 = never,
+  >(
+    previous: Database<Name, O, E, R>,
+    name: string,
+    objects: O2 & VersionCovered<O, O2>,
+    options?: VersionOptions<Name, O, O2, D, N, E2, R2>,
+  ): Database<Name, Next<O, O2, D, N>, E | E2, R | R2>;
+  /**
+   * Declare the next version without a name: all of its objects (or a
+   * database built with `pipe`), and a step that moves the data. Databases
+   * record such a step by its position in the chain, so two branches that
+   * each add one clash. Prefer a named version, which can follow these.
+   */
+  <Name extends string, O extends Objects, E, R, const O2 extends Objects, E2 = never, R2 = never>(
+    previous: Database<Name, O, E, R>,
+    objects: (O2 & Covered<O2>) | Database<Name, O2>,
+    step: (
+      from: Client.Client<Database<Name, O>>,
+      to: Client.Client<Database<Name, O2>>,
+    ) => Effect.Effect<unknown, E2, R2>,
+  ): Database<Name, O2, E | E2, R | R2>;
+}
+
+/** `previous`, one version on. */
+const append = (
+  previous: AnyDatabase,
+  objects: Objects,
+  step: Pick<Step, "name" | "run" | "renames" | "accepts">,
+): AnyDatabase => {
+  const after = fromRecord(previous.name, objects);
   const before = withSteps(previous.name, previous.objects, previous.tables, []);
-  return withSteps<Name, O2, E | E2, R | R2>(previous.name, objects, after.tables, [
+  return withSteps(previous.name, objects, after.tables, [
     ...previous.steps,
-    // SAFETY: a step is only called with clients for its `before` and `after`.
-    { before, after, run: step as Step["run"] },
+    { ...step, before, after },
   ]);
+};
+
+const addUnnamed = (
+  previous: AnyDatabase,
+  next: Objects | AnyDatabase,
+  run: Step["run"],
+): AnyDatabase => {
+  if (TypeId in next && next.name !== previous.name)
+    throw new DeclarationError({
+      message: `Database.add: "${next.name}" is not a version of "${previous.name}"`,
+    });
+  if (previous.steps.some((s) => Option.isSome(s.name)))
+    throw new DeclarationError({
+      message: `Database.add: "${previous.name}" has named versions, so name this one too`,
+    });
+  return append(previous, TypeId in next ? next.objects : next, {
+    name: Option.none(),
+    run,
+    renames: [],
+    accepts: Version.noLosses,
+  });
+};
+
+interface NamedOptions extends Version.Changes {
+  readonly run?: Run;
+}
+
+const addNamed = (
+  previous: AnyDatabase,
+  name: string,
+  objects: Objects,
+  options: NamedOptions = {},
+): AnyDatabase => {
+  const label = `Database "${previous.name}", version "${name}"`;
+  if (name === "") throw new DeclarationError({ message: `${label}: a version needs a name` });
+  if (previous.steps.some((s) => Option.contains(s.name, name)))
+    throw new DeclarationError({ message: `${label}: an earlier version has the same name` });
+  const next = Version.resolve(
+    label,
+    previous.objects,
+    fromRecord(previous.name, objects).objects,
+    options,
+  );
+  return append(previous, next.objects, {
+    name: Option.some(name),
+    run: Option.fromUndefinedOr(options.run),
+    renames: next.renames,
+    accepts: next.accepts,
+  });
+};
+
+type AddNamed = readonly [name: string, objects: Objects, options?: NamedOptions];
+
+type AddAfter =
+  | readonly [previous: AnyDatabase, ...AddNamed]
+  | readonly [previous: AnyDatabase, next: Objects | AnyDatabase, run: Run];
+
+const isNamed = (args: ReadonlyArray<unknown>): args is AddNamed => Predicate.isString(args[0]);
+
+export const add: Add = (...args: ReadonlyArray<unknown>): any => {
+  if (isNamed(args)) return (previous: AnyDatabase) => addNamed(previous, ...args);
+  // SAFETY: the overloads that don't start with a name start with a database.
+  const [previous, ...rest] = args as AddAfter;
+  return isNamed(rest)
+    ? addNamed(previous, ...rest)
+    : addUnnamed(previous, rest[0], Option.some(rest[1]));
 };
 
 /**

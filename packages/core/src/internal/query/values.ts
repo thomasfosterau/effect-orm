@@ -24,7 +24,7 @@ import {
   compoundSources,
   compoundStart,
   type OperandDialects,
-  operandOf,
+  OperandId,
   type OperandOuter,
   type OperandRow,
   operandSources,
@@ -214,7 +214,7 @@ export const recursive = <
   OperandOuter<Q> | Exclude<OperandOuter<S>, A>,
   OperandDialects<Q> | OperandDialects<S>
 > => {
-  const first = operandOf(base);
+  const first = base[OperandId]();
   const start = compoundStart(first, first.state.conn);
   // `self` is the CTE by name: its rows so far.
   const self = Table.unsafeMakeDerived(name, start.plan.fieldSchemas, {

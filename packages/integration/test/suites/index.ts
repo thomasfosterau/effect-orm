@@ -26,6 +26,7 @@ import { transactionOptions } from "./transaction-options.ts";
 import { transactions } from "./transactions.ts";
 import { tracing } from "./tracing.ts";
 import { types } from "./types.ts";
+import { versions } from "./versions.ts";
 import { views } from "./views.ts";
 import { windows } from "./windows.ts";
 import { writesFrom } from "./writesFrom.ts";
@@ -60,6 +61,7 @@ export const suites: ReadonlyArray<(h: Harness) => void> = [
   transactionOptions,
   errors,
   fragments,
+  versions,
   views,
   fromSchema,
   tracing,
