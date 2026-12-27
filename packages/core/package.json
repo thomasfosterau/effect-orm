@@ -16,6 +16,10 @@
     "src"
   ],
   "type": "module",
+  "sideEffects": [
+    "./lib/bin.js",
+    "./src/bin.ts"
+  ],
   "exports": {
     ".": "./src/index.ts",
     "./*": "./src/*.ts",
