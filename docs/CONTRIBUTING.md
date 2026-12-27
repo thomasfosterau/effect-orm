@@ -18,7 +18,7 @@ The main branch is `trunk`. Branch off `trunk`, open a pull request into `trunk`
 | Command                                        | What it does                                                                                                                  |
 | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
 | `vp run ci`                                    | Everything CI runs that needs no database server: `ci:check`, then `ci:test`                                                  |
-| `vp run ci:check`                              | `vp check`, the lint budget, the build, the type budget and the audit, as CI's check job runs them                            |
+| `vp run ci:check`                              | `vp check`, the lint budget, the import cycle check, the build, the type budget and the audit, as CI's check job runs them    |
 | `vp run ci:test`                               | `vp test run --coverage`, as CI's SQLite and PGlite job runs it                                                               |
 | `vp run ci:postgres`                           | The real-server files, as CI's Postgres jobs run them; needs `POSTGRES_URL`                                                   |
 | `vp check`                                     | Format and type-aware lint, with the type check (`lint.options.typeCheck`)                                                    |

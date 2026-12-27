@@ -30,6 +30,7 @@ import type { SqlError } from "effect/sql/SqlError";
 import { Role } from "@thomasfosterau/effect-orm-pg";
 import * as Api from "./Api.ts";
 import * as Connector from "./Connector.ts";
+import { port, type UrlOptions, username } from "./internal/address.ts";
 import { definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
 import * as Array from "effect/Array";
 
@@ -57,44 +58,15 @@ export interface Credentials {
   readonly expiresAt?: Date;
 }
 
-/** Where a connection goes: the primary, any replica, or one replica by its stable token. */
-export type Target = "primary" | "replica" | { readonly replica: string };
-
-/** Direct connections to Postgres. Replicas are only reachable here. */
-export const directPort = 5432;
-/** PlanetScale's PgBouncer. Always the primary. */
-export const pooledPort = 6432;
-
-/**
- * The username for a target: `|replica` (any replica) or `|r-<token>`
- * (one replica) after the routing suffix.
- */
-export const username = (credentials: Credentials, target: Target = "primary"): string =>
-  target === "primary"
-    ? credentials.username
-    : `${credentials.username}|${target === "replica" ? "replica" : target.replica}`;
-
-export interface UrlOptions {
-  readonly target?: Target;
-  /** Through PgBouncer (port 6432). Only for the primary. */
-  readonly pooled?: boolean;
-}
-
-/** Thrown when asking for a pooled replica connection, which PlanetScale does not route. */
-export class PooledReplicaError extends Error {
-  constructor() {
-    super(
-      "PlanetScale's PgBouncer (port 6432) only reaches the primary; connect replicas directly",
-    );
-  }
-}
-
-/** The port for a target. */
-export const port = (options: UrlOptions = {}): number => {
-  const target = options.target ?? "primary";
-  if (options.pooled && target !== "primary") throw new PooledReplicaError();
-  return options.pooled ? pooledPort : directPort;
-};
+export {
+  directPort,
+  PooledReplicaError,
+  pooledPort,
+  port,
+  type Target,
+  type UrlOptions,
+  username,
+} from "./internal/address.ts";
 
 /** A `postgresql://` URL, verifying TLS (`sslmode=verify-full`). */
 export const url = (

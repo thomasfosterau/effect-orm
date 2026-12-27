@@ -14,7 +14,8 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { PgClient } from "@effect/sql-pg";
 import type { PgClientConfig } from "@effect/sql-pg/PgClient";
-import * as Credentials from "./Credentials.ts";
+import type * as Credentials from "./Credentials.ts";
+import { port, username } from "./internal/address.ts";
 
 /** Driver settings besides where to connect and as whom. */
 export type ClientOptions = Omit<
@@ -41,8 +42,8 @@ export const pgConfig = (credentials: Credentials.Credentials, options: ConnectO
   ...definedKeys({ prepare: options.pooled ? false : undefined }),
   ...options.client,
   host: credentials.host,
-  port: Credentials.port(options),
-  username: Credentials.username(credentials, options.target),
+  port: port(options),
+  username: username(credentials, options.target),
   password: credentials.password,
   database: credentials.database,
 });
