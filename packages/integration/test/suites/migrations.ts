@@ -704,6 +704,34 @@ export const migrations = (h: Harness) => {
         expect(pages.map((r) => Number(r.pages))).toEqual([387, 0]);
       }));
 
+    test("a step that only moves data runs on a database older than its chain, once", () =>
+      Effect.gen(function* () {
+        let runs = 0;
+        const app = Database.add(v1, { ...v1.objects }, () =>
+          Effect.gen(function* () {
+            runs++;
+            yield* rawQuery(`UPDATE books SET pages = 1 WHERE pages IS NULL`);
+          }),
+        );
+        yield* m.apply(v1);
+        yield* seedV1();
+        yield* m.apply(app);
+        yield* m.apply(app);
+        expect(runs).toBe(1);
+        expect(yield* rawQuery(`SELECT id FROM books WHERE pages IS NULL`)).toEqual([]);
+      }));
+
+    test("baseline records the steps of a chain the database is already past", () =>
+      Effect.gen(function* () {
+        const app = Database.add(v1, { ...v1.objects }, () => rawQuery(`DELETE FROM books`));
+        yield* m.apply(v1);
+        yield* seedV1();
+        expect((yield* m.baseline(app)).recorded).toBe(true);
+        expect((yield* m.baseline(app)).recorded).toBe(false);
+        yield* m.apply(app);
+        expect(yield* rawQuery(`SELECT id FROM books`)).not.toEqual([]);
+      }));
+
     describe.runIf(h.name === "postgres")("on Postgres", () => {
       test('lock: "fail" gives a LockedError while another migration holds the lock', () =>
         Effect.gen(function* () {

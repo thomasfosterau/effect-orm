@@ -513,7 +513,8 @@ export interface Migrator {
    * Record the declaration as the database's current state without running
    * anything, to take over a database that another tool (drizzle-kit, hand
    * written SQL) already brought up to date. The next `plan` is then empty.
-   * Does nothing when the recorded state already matches; fails with
+   * When the recorded state already matches, it only records a version
+   * chain's steps as run, if the database has run none. It fails with
    * `BaselineError` when the database has other recorded state. It cannot
    * tell whether the database really matches: check that first.
    */
@@ -633,8 +634,10 @@ export const make = (options: MigratorOptions): Migrator => {
         return recorded;
       }
       if (Array.isReadonlyArrayEmpty(from.objects)) return 0;
-      // Migrated before it had a chain: find the version it is at.
-      const at = Array.findLast(Array.range(0, steps), (i) =>
+      // Migrated before it had a chain: find the version it is at. A step that
+      // only moves data leaves the schema as it was, so several can match. No
+      // step has run, so it is at the first.
+      const at = Array.findFirst(Array.range(0, steps), (i) =>
         Array.isReadonlyArrayEmpty(Snapshot.diff(from, Array.getUnsafe(versions, i))),
       );
       if (Option.isSome(at)) return at.value;
@@ -769,6 +772,19 @@ export const make = (options: MigratorOptions): Migrator => {
       Effect.withSpan("effect-orm.migrate", { attributes: { "db.namespace": database.name } }),
     );
 
+  /** Records every step of the chain as run, if the database has run none. Whether it did. */
+  const recordChain = Effect.fnUntraced(function* (
+    sql: SqlClient.SqlClient,
+    database: Database.AnyDatabase,
+  ) {
+    if (Array.isReadonlyArrayEmpty(database.steps)) return false;
+    yield* ensureStepsTable(sql);
+    if ((yield* recordedStep(sql, database.name)) !== undefined) return false;
+    yield* recordStep(sql, database.name, database.steps.length);
+
+    return true;
+  });
+
   const baseline: Migrator["baseline"] = (database) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -783,16 +799,13 @@ export const make = (options: MigratorOptions): Migrator => {
             if (Array.isReadonlyArrayNonEmpty(changes)) {
               return yield* new BaselineError({ database: database.name, changes });
             }
-            return { recorded: false, snapshot };
+            return { recorded: yield* recordChain(sql, database), snapshot };
           }
           yield* sql.unsafe(
             `INSERT INTO ${q(stateTable)} (${q("database")}, ${q("snapshot")}, ${q("statements")}, ${q("applied_at")}) VALUES (${[0, 1, 2, 3].map(d.placeholder).join(", ")})`,
             [database.name, jsonText(snapshot), "[]", yield* Clock.currentTimeMillis],
           );
-          if (Array.isReadonlyArrayNonEmpty(database.steps)) {
-            yield* ensureStepsTable(sql);
-            yield* recordStep(sql, database.name, database.steps.length);
-          }
+          yield* recordChain(sql, database);
 
           return { recorded: true, snapshot };
         }),

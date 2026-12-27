@@ -70,6 +70,7 @@ export interface Columns {
 export interface Migrator {
   readonly apply: Migration.Migrator["apply"];
   readonly plan: Migration.Migrator["plan"];
+  readonly baseline: Migration.Migrator["baseline"];
   readonly history: Migration.Migrator["history"];
 }
 
