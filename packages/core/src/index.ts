@@ -56,6 +56,7 @@ export {
   lte,
   max,
   min,
+  named,
   ne,
   not,
   notBetween,

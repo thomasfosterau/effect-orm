@@ -1230,11 +1230,13 @@ export const unsafeMakeDerived = (
     };
     readonly namespace?: string;
     readonly reads?: ReadonlyArray<string>;
+    /** The SQL names of the columns whose names are not their keys. */
+    readonly names?: globalThis.Record<string, string>;
   } = { sqlName: name },
 ): AnyTable => {
   const defs: globalThis.Record<string, { schema: AnyCodec; config: ColumnConfig }> = {};
   Array.forEach(Record.toEntries(columns), ([key, schema]) => {
-    defs[key] = { schema, config: derivedConfig(key) };
+    defs[key] = { schema, config: derivedConfig(options.names?.[key] ?? key) };
   });
   const table = build(name, options.sqlName, defs, undefined, options.namespace);
   // SAFETY: the derived table keeps every member of the built one, plus its source, CTE and reads.

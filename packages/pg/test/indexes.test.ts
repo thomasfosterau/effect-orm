@@ -5,7 +5,16 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
-import { Client, Database, Dialect, Index, Snapshot, sql, Table } from "@thomasfosterau/effect-orm";
+import {
+  Client,
+  Database,
+  Dialect,
+  Index,
+  Snapshot,
+  sql,
+  Table,
+  View,
+} from "@thomasfosterau/effect-orm";
 import { Column, MaterializedView, Migrator, PgSchema } from "../src/index.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
@@ -123,6 +132,30 @@ describe("Postgres materialized views", () => {
         expect(yield* db.select().from(tagged)).toEqual([]);
         yield* MaterializedView.refresh(tagged);
         expect(yield* db.select().from(tagged)).toEqual([{ id: 1, title: "One" }]);
+      }),
+    ),
+  );
+
+  it.effect("names its columns, and is computed afresh when inlined", () =>
+    run(
+      Effect.gen(function* () {
+        const titles = MaterializedView.make(
+          "doc_titles",
+          (q) => q.select({ docId: docs.id, docTitle: docs.title }).from(docs),
+          { naming: "snake_case" },
+        );
+        const byId = Index.make("doc_titles_id_idx", titles, [titles.docId], { unique: true });
+        const app = Database.make("app", { docs, titles, byId });
+        const { statements } = yield* Migrator.apply(app);
+        expect(statements).toContain(
+          `CREATE UNIQUE INDEX "doc_titles_id_idx" ON "doc_titles" ("doc_id")`,
+        );
+
+        const db = yield* Client.make(app);
+        yield* db.insert(docs).values({ id: 1, title: "One", body: { tags: [] } });
+        const fresh = View.inline(titles, "fresh");
+        expect(yield* db.select().from(titles)).toEqual([]);
+        expect(yield* db.select().from(fresh)).toEqual([{ docId: 1, docTitle: "One" }]);
       }),
     ),
   );

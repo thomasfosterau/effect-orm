@@ -326,6 +326,11 @@ export const typeTests = () => {
     readonly posts: number;
     readonly latest: Option.Option<string>; // from the left join
   }>();
+  const inlined = View.inline(authorsView, "a");
+  expectTypeOf<Table.Select<typeof inlined>>().toEqualTypeOf<Table.Select<typeof authorsView>>();
+  withView.select().from(inlined).where(gt(inlined.posts, 1));
+  // @ts-expect-error only views can be inlined
+  View.inline(users, "u");
   // Columns of a view are expressions like any other.
   void gt(authorsView.posts, 1);
   // @ts-expect-error a view's selection must come from tables in its query
