@@ -57,10 +57,14 @@ import {
   type Batchable,
   BatchStepId,
   type Connection,
+  type EncodeError,
   executeBatch,
+  executeDecoded,
+  executeRaw,
   isBatchable,
   makeReplicaState,
   type QueryError,
+  read,
   ReadFromPrimary,
   request as requestScope,
 } from "./Connection.ts";
@@ -74,6 +78,8 @@ export {
 } from "./Connection.ts";
 import * as Database from "./Database.ts";
 import {
+  type Compiled,
+  Compiler,
   type Dialect,
   postgres,
   sqlite,
@@ -83,7 +89,14 @@ import {
 
 export type { Batchable } from "./Connection.ts";
 export { type TransactionOptions, TransactionOptionsError } from "./Dialect.ts";
-import { type AnyExpr, count, type Expr, type ExprTables, type OrNullable } from "./Expr.ts";
+import {
+  type AnyCodec,
+  type AnyExpr,
+  count,
+  type Expr,
+  type ExprTables,
+  type OrNullable,
+} from "./Expr.ts";
 import {
   type CteSource,
   type UniqueCtes,
@@ -247,6 +260,29 @@ export interface DatabaseClient<D extends Database.AnyDatabase> extends Builders
     QueryError | Effect.Error<Q[number]>,
     Effect.Services<Q[number]>
   >;
+  /**
+   * Run a raw `sql` statement, for what the builders do not cover, and decode
+   * each of its rows with `schema`. The row's keys are the statement's column
+   * names, its values what the driver returns:
+   *
+   *     const rows = yield* db.execute(
+   *       sql`SELECT ${posts.id} AS "id" FROM "posts" TABLESAMPLE SYSTEM (10)`,
+   *       Schema.Struct({ id: Schema.Int }),
+   *     )
+   *
+   * Without a schema the rows are discarded.
+   *
+   * effect-orm cannot tell what a raw statement reads or writes, so it always
+   * runs on the primary (joining the current transaction), and invalidates no
+   * `Reactivity` key: call `Reactivity.invalidate` after a write that
+   * reactive queries should see. A constraint it breaks is a `SqlError`, which
+   * `DatabaseError.fromSqlError` classifies.
+   */
+  execute<S extends AnyCodec>(
+    statement: Expr<unknown, string>,
+    schema: S,
+  ): Effect.Effect<ReadonlyArray<S["Type"]>, QueryError>;
+  execute(statement: Expr<unknown, string>): Effect.Effect<void, SqlError | EncodeError>;
 }
 
 /**
@@ -449,6 +485,8 @@ const databaseClient = (database: Database.AnyDatabase, conn: Connection): Datab
     transaction: (effect: Effect.Effect<any, any, any>, options?: TransactionOptions) =>
       transaction(conn, effect, options),
     inTransaction: Effect.map(Effect.serviceOption(conn.primary.transactionService), Option.isSome),
+    execute: (statement: Expr<unknown, string>, schema?: AnyCodec) =>
+      execute(conn, statement, schema),
     batch: (queries: ReadonlyArray<Batchable>) =>
       Effect.suspend(() => {
         const bad = queries.find((q) => !isBatchable(q));
@@ -465,6 +503,24 @@ const databaseClient = (database: Database.AnyDatabase, conn: Connection): Datab
         );
       }),
   });
+};
+
+/** A raw statement may read or write anything, so it runs where both are right. */
+const anything = read([], true);
+
+const execute = (
+  conn: Connection,
+  statement: Expr<unknown, string>,
+  schema?: AnyCodec,
+): Effect.Effect<ReadonlyArray<unknown> | void, QueryError> => {
+  const target = { operation: "EXECUTE" } as const;
+  const compile = (dialect: Dialect): Compiled => {
+    const c = new Compiler(dialect);
+    return c.done(c.node(statement.node));
+  };
+  return schema === undefined
+    ? Effect.asVoid(executeRaw(conn, target, compile, anything))
+    : executeDecoded(conn, target, compile, (rows) => rows, schema, anything);
 };
 
 const hasOptions = (options?: TransactionOptions): options is TransactionOptions =>
@@ -517,7 +573,7 @@ const routeTo =
     const reads = Table.meta(table).reads;
     if (reads !== undefined && Array.isReadonlyArrayNonEmpty(reads)) {
       const shared = reads
-        .map((read) => ownersOf(owners, read))
+        .map((name) => ownersOf(owners, name))
         .reduce((acc, conns) => acc.filter((conn) => conns.includes(conn)));
       if (shared.length !== 1) {
         throw new DeclarationError({

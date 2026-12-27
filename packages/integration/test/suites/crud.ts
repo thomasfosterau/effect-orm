@@ -47,6 +47,27 @@ export const crud = (h: Harness) => {
         expect(Math.abs(ms - DateTime.toEpochMillis(before))).toBeLessThan(60_000);
       }));
 
+    test("returning().one() and first() give the first row of a write", (db, s) =>
+      Effect.gen(function* () {
+        const insert = db.insert(s.users).values([
+          { name: "A", email: "a@x" },
+          { name: "B", email: "b@x" },
+        ]);
+        expect(yield* insert.returning({ name: s.users.name }).one()).toEqual({ name: "A" });
+        // Only the result is cut short, not the write.
+        expect(yield* db.count(s.users)).toBe(2);
+
+        const rename = (id: number) =>
+          db.update(s.users).set({ name: "C" }).where(eq(s.users.id, id)).returning({
+            id: s.users.id,
+          });
+        expect(yield* rename(1).first()).toEqual(Option.some({ id: 1 }));
+        expect(yield* rename(99).first()).toEqual(Option.none());
+        const missing = yield* Effect.flip(rename(99).one());
+        expect(missing._tag).toBe("NoSuchElementError");
+        expect(missing.message).toContain('UPDATE "users"');
+      }));
+
     test("inserts many rows in one statement and returns them in order", (db, s) =>
       Effect.gen(function* () {
         const rows = yield* db

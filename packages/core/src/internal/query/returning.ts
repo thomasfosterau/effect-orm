@@ -8,6 +8,7 @@ import * as Option from "effect/Option";
 import { definedKeys } from "../defined.ts";
 import type { MutableRow } from "../row.ts";
 import * as Array from "effect/Array";
+import * as Cause from "effect/Cause";
 import * as Record from "effect/Record";
 import * as Effect from "effect/Effect";
 import * as Effectable from "effect/Effectable";
@@ -169,6 +170,25 @@ export class ReturningQuery<
       sources: this.sources,
     };
   }
+  /**
+   * The first row the write returned, if any. The write itself is unchanged:
+   * every row it matches is still written.
+   */
+  first(): Effect.Effect<Option.Option<Row>, WriteError, Unbound<B>> {
+    return Effect.map(this.asEffect(), Array.head);
+  }
+  /**
+   * The first row the write returned, failing with
+   * `Cause.NoSuchElementError` when it wrote none, as a select's `one()` does.
+   */
+  one(): Effect.Effect<Row, WriteError | Cause.NoSuchElementError, Unbound<B>> {
+    return Effect.flatMap(this.asEffect(), (rows) =>
+      Array.isReadonlyArrayNonEmpty(rows)
+        ? Effect.succeed(rows[0])
+        : Effect.fail(new Cause.NoSuchElementError(`No row returned by: ${this.toSQL().sql}`)),
+    );
+  }
+
   asEffect(): Effect.Effect<ReadonlyArray<Row>, WriteError, never> {
     const plan = this.makePlan();
     return Effect.flatMap(this.prepare, (render) =>

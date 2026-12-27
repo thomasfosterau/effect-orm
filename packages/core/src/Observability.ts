@@ -17,7 +17,7 @@ import * as Option from "effect/Option";
 
 /** One statement run against a database. */
 export interface QueryEvent {
-  /** `SELECT`, `INSERT`, `UPDATE` or `DELETE` (`db.operation.name`). Migrations are not reported. */
+  /** `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `MERGE` or `EXECUTE` (`db.operation.name`). Migrations are not reported. */
   readonly operation: string;
   /** The table or view it targets (`db.collection.name`), when there is a single one. */
   readonly collection: Option.Option<string>;
