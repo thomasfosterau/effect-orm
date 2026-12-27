@@ -30,6 +30,7 @@
           "effect/schema/Model",
           "effect/schema/VariantSchema",
           "effect/cli",
+          "effect/process",
           "effect/http",
           "effect/FileSystem",
           "effect/Path",

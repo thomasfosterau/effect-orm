@@ -11,6 +11,7 @@
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
+import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
@@ -19,6 +20,8 @@ import { CliError, Command, Flag } from "effect/cli";
 import type * as Database from "./Database.ts";
 import * as MigrationFiles from "./MigrationFiles.ts";
 import * as Snapshot from "./Snapshot.ts";
+import * as VersionCheck from "./VersionCheck.ts";
+import { checkout } from "./internal/base-config.ts";
 import { definedKeys } from "./internal/defined.ts";
 import * as Array from "effect/Array";
 
@@ -210,16 +213,94 @@ const generate = Command.make(
     ),
 ).pipe(Command.withDescription("Write the next migration for each declared database"));
 
-const check = Command.make("check", {}, () =>
-  eachTarget((t) =>
-    Effect.gen(function* () {
-      yield* MigrationFiles.check(fileOptions(t));
-      yield* Console.log(`${t.database.name}: migrations match the declaration`);
-    }),
-  ),
+/** The databases the config of commit `ref` declares, if it has one. */
+const baseDatabases = (ref: string, config: string) =>
+  Effect.gen(function* () {
+    const file = yield* checkout(ref, config);
+    if (Option.isNone(file)) return Option.none<ReadonlyArray<Database.AnyDatabase>>();
+    const targets = yield* loadConfig(file.value, Option.none()).pipe(
+      Effect.mapError(
+        (cause) =>
+          new CliError.UserError({
+            cause,
+            userMessage: `Could not load ${config} as ${ref} has it, with the packages installed here. ${cause.message}`,
+          }),
+      ),
+    );
+
+    return Option.some(targets.map((t) => t.database));
+  }).pipe(Effect.scoped, asUserError);
+
+const showChange = (c: VersionCheck.VersionChange) =>
+  Effect.gen(function* () {
+    const title = Option.match(c.version, {
+      onNone: () => "Without a version:",
+      onSome: (name) => `Version "${name}":`,
+    });
+    yield* Console.log([title, ...c.statements.map((s) => `${s};`)].join("\n"));
+    yield* list("Can lose data, as the version says:", c.accepted);
+    yield* list("Can break the app version deployed before it:", c.breaking);
+  });
+
+/** Compare each declared database with the one at commit `ref`. */
+const checkBase = Effect.fnUntraced(function* (ref: string) {
+  const { config, database: only } = yield* root;
+  const targets = yield* loadConfig(config, only);
+  const found = yield* baseDatabases(ref, config);
+  if (Option.isNone(found)) {
+    return yield* Console.log(`${ref} has no ${config}, so there is nothing to compare with`);
+  }
+  const names = HashSet.fromIterable(targets.map((t) => t.database.name));
+  yield* list(
+    `Declared at ${ref}, but no longer here:`,
+    found.value
+      .map((d) => d.name)
+      .filter((name) => Option.isNone(only) && !HashSet.has(names, name)),
+  );
+  const checkTarget = Effect.fnUntraced(function* ({ database, dialect }: Target) {
+    const base = Array.findFirst(found.value, (d) => d.name === database.name);
+    if (Option.isNone(base)) return yield* Console.log(`${database.name}: not declared at ${ref}`);
+    const report = yield* VersionCheck.check({
+      renderer: dialect.renderer,
+      base: base.value,
+      database,
+    });
+    yield* Console.log(
+      Array.isReadonlyArrayEmpty(report.changes)
+        ? `${database.name}: the same schema as ${ref}`
+        : `${database.name}: changes since ${ref}`,
+    );
+    yield* Effect.forEach(report.changes, showChange, { concurrency: 1, discard: true });
+    return yield* Array.isReadonlyArrayNonEmpty(report.problems)
+      ? fail(
+          `${database.name} isn't safe to merge into ${ref}:\n${report.problems.map((p) => `  - ${p}`).join("\n")}`,
+        )
+      : Effect.void;
+  });
+  yield* Effect.forEach(targets, checkTarget, { concurrency: 1, discard: true });
+});
+
+const checkFolder = eachTarget((t) =>
+  Effect.gen(function* () {
+    yield* MigrationFiles.check(fileOptions(t));
+    yield* Console.log(`${t.database.name}: migrations match the declaration`);
+  }),
+);
+
+const check = Command.make(
+  "check",
+  {
+    base: Flag.String("base").pipe(
+      Flag.withDescription(
+        "Compare with the declaration at this commit, such as origin/trunk, instead of migration files",
+      ),
+      Flag.optional,
+    ),
+  },
+  ({ base }) => Option.match(base, { onNone: () => checkFolder, onSome: checkBase }),
 ).pipe(
   Command.withDescription(
-    "Fail if the declaration has changes without a migration, or migrations from two branches conflict",
+    "Fail if the declaration has changes without a migration, or migrations from two branches conflict. With --base, fail if it changes a version the base has, or can lose data no version declares",
   ),
 );
 

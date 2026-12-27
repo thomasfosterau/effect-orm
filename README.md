@@ -704,6 +704,7 @@ The database records the names of the versions it has run, with its schema state
 
 - **Don't change, rename or remove a version** a database you keep has run: add another. You can still edit the latest declaration as usual.
 - **Two branches can each add a version.** Whichever order they merge in, a database that ran only one runs the other. If both changed the same object, a database that ran the later one first fails with `ChainStateError` instead of guessing.
+- **CI can hold you to this**: [`effect-orm check --base origin/trunk`](#checking-versions-in-ci) fails when a merged version changed.
 - **An old deploy can't undo a newer one.** A declaration that lacks a version the database has run fails with `DatabaseAheadError`, which names it. `allowRevert` goes back and forgets that version, so it runs again when it returns.
 - **A new database** replays the chain from its first version. One migrated before it had a chain starts at the first version its recorded schema matches, so a version that only moves data runs there too.
 
@@ -754,16 +755,36 @@ export default defineConfig({
 
 `defineConfig({ databases: [...] })` declares several, and `--database <name>` picks one.
 
-| Command                                                            | What it does                                                                |
-| ------------------------------------------------------------------ | --------------------------------------------------------------------------- |
-| `effect-orm generate [--name <name>]`                              | Write the next migration folder, with what it does in its name.             |
-| `effect-orm generate --custom <name>`                              | Write an empty migration folder to fill in.                                 |
-| `effect-orm check`                                                 | Fail when a migration is missing or stale. Needs no database: run it in CI. |
-| `effect-orm baseline [--force]`                                    | Take a drizzle-kit folder over (below).                                     |
-| `effect-orm verify`                                                | Compare the live database's catalogs with the declaration (Postgres).       |
-| `effect-orm plan` / `apply [--allow-destructive] [--allow-revert]` | Show or run the statements `Migrator.apply` would run, without files.       |
+| Command                                                            | What it does                                                                       |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
+| `effect-orm generate [--name <name>]`                              | Write the next migration folder, with what it does in its name.                    |
+| `effect-orm generate --custom <name>`                              | Write an empty migration folder to fill in.                                        |
+| `effect-orm check`                                                 | Fail when a migration is missing or stale. Needs no database: run it in CI.        |
+| `effect-orm check --base <commit>`                                 | Fail when a change could lose data or history ([below](#checking-versions-in-ci)). |
+| `effect-orm baseline [--force]`                                    | Take a drizzle-kit folder over (below).                                            |
+| `effect-orm verify`                                                | Compare the live database's catalogs with the declaration (Postgres).              |
+| `effect-orm plan` / `apply [--allow-destructive] [--allow-revert]` | Show or run the statements `Migrator.apply` would run, without files.              |
 
 The config is a TypeScript module, so run the command on Node 22.18 or later, which strips types. The command runs on `@effect/platform-node`, an optional peer dependency: install it beside the package to use the command.
+
+### Checking versions in CI
+
+`effect-orm check --base origin/trunk` compares the declaration with the one on another branch, for databases migrated with `apply`. It needs no database and no migration files. It fails when:
+
+- a version the base has is gone, reordered, or changed: an old definition, its `renames`, the losses it declares, or whether it has a `run`;
+- a change can lose data and no new version names it in `drops` or `lossy`;
+- the dialect can't make a change.
+
+It prints the SQL each new version runs, what that can lose, and what can break the app version still deployed: drops, renames and new required columns. An edit of a latest definition that loses nothing needs no version, and is printed as "Without a version".
+
+```yaml
+- uses: actions/checkout@v7
+- run: git fetch --depth=1 origin ${{ github.base_ref }}
+# ... install the dependencies
+- run: npx effect-orm check --base FETCH_HEAD
+```
+
+The base's source is read from git into a temporary folder and runs with the packages installed here, so a library upgrade doesn't look like a schema change. If the base imports a package the branch has removed, the check fails and says so. Source git doesn't track, such as generated code, isn't there to load. The check can't compare the code inside a `run`, so review changes to it. A branch behind the base fails with the versions it lacks: rebase it.
 
 ## Alchemy
 
@@ -1681,6 +1702,7 @@ packages/core     @thomasfosterau/effect-orm: dialect-neutral, depends on effect
   src/Migration.ts    the migration engine: ordering, dependents, state table
   src/MigrationFiles.ts migration folders: generate, check, baseline, custom, applyFolder
   src/Cli.ts          the effect-orm command and defineConfig
+  src/VersionCheck.ts  compares a declaration with another branch's: check --base
 packages/sqlite   @thomasfosterau/effect-orm-sqlite: SQLite columns, triggers, extensions and virtual tables, migrator; the driver (@effect/sql-sqlite-node) in /Client
 packages/pg       @thomasfosterau/effect-orm-pg: Postgres columns, enum/domain types, functions, triggers, roles and grants, migrator
                   (tests run on PGlite; use @effect/sql-pg or any Postgres SqlClient in production)
