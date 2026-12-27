@@ -39,6 +39,7 @@ import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Record from "effect/Record";
 import * as Match from "effect/Match";
+import * as HashMap from "effect/HashMap";
 import * as HashSet from "effect/HashSet";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as MutableHashSet from "effect/MutableHashSet";
@@ -95,6 +96,15 @@ export interface TableRenderer {
     readonly statements: ReadonlyArray<string>;
     /** Which dependents (views, indexes, triggers...) the alteration invalidates. */
     readonly invalidates: (dependent: ObjectSnapshot) => boolean;
+  };
+  /**
+   * Constraints whose names no other object in the schema may have. The engine
+   * renames one that goes away when another object takes its name, since that
+   * object may have to be created first. Left out by a dialect without any.
+   */
+  readonly namedConstraints?: {
+    readonly names: (table: Snapshot.TableSnapshot) => ReadonlyArray<string>;
+    readonly rename: (table: Snapshot.TableSnapshot, from: string, to: string) => string;
   };
 }
 
@@ -218,7 +228,9 @@ export interface Rendered {
   readonly recreated: ReadonlyArray<string>;
 }
 
-const nameOf = (o: ObjectSnapshot) => qualifiedName(Option.fromUndefinedOr(o.namespace), o.name);
+const nameIn = (o: ObjectSnapshot, name: string) =>
+  qualifiedName(Option.fromUndefinedOr(o.namespace), name);
+const nameOf = (o: ObjectSnapshot) => nameIn(o, o.name);
 
 /**
  * The removed objects to drop last: those an object that stays depended on (a
@@ -324,6 +336,24 @@ export const render = (
     );
   };
 
+  // Constraints renamed out of the way of `to`, which run after the first drops.
+  const renames: globalThis.Array<string> = [];
+  const named = renderer.table.namedConstraints;
+  const holders = to.objects.flatMap((o) =>
+    [o.name, ...(named && Snapshot.isTable(o) ? named.names(o) : [])].map((name) => ({
+      name: nameIn(o, name),
+      holder: key(o),
+    })),
+  );
+  /** Renames `name`, a constraint `table` gives up, if another object takes it; its name then. */
+  const freeName = (table: Snapshot.TableSnapshot, name: string): string => {
+    const taken = holders.some((h) => h.name === nameIn(table, name) && h.holder !== key(table));
+    if (!named || !taken || !named.names(table).includes(name)) return name;
+    const free = `_effect_orm_dropped_${renames.length + 1}`;
+    renames.push(named.rename(table, name, free));
+    return free;
+  };
+
   Array.forEach(changes, (c) => {
     Match.valueTags(c, {
       Create: () => {},
@@ -354,7 +384,28 @@ export const render = (
         });
       },
       AlterTable: (ch) => {
-        const r = renderer.table.alter(ch.before, ch.after, ch.columns, ch.constraints);
+        const freed = HashMap.fromIterable(
+          ch.constraints.flatMap((k) =>
+            Predicate.isTagged(k, "DropConstraint")
+              ? [[k.constraint.name, freeName(ch.before, k.constraint.name)] as const]
+              : [],
+          ),
+        );
+        const asNamedNow = (k: Snapshot.ConstraintSnapshot): Snapshot.ConstraintSnapshot => ({
+          ...k,
+          name: Option.getOrElse(HashMap.get(freed, k.name), () => k.name),
+        });
+        const { constraints: held, ...definition } = ch.before.definition;
+        const before = {
+          ...ch.before,
+          definition: { ...definition, ...(held && { constraints: held.map(asNamedNow) }) },
+        };
+        const constraints = ch.constraints.map((k) =>
+          Predicate.isTagged(k, "DropConstraint")
+            ? { ...k, constraint: asNamedNow(k.constraint) }
+            : k,
+        );
+        const r = renderer.table.alter(before, ch.after, ch.columns, constraints);
         MutableHashMap.set(alters, key(ch.after), [
           ...r.statements,
           ...commentChange(ch.before, ch.after),
@@ -377,7 +428,11 @@ export const render = (
       MutableHashSet.has(dropFirst, key(o)) && deferred.includes(key(o)) === last ? drop(o) : [],
     );
 
-  const statements: globalThis.Array<string> = [...drops(false)];
+  Array.forEach(from.objects, (o) => {
+    if (Snapshot.isTable(o) && MutableHashSet.has(dropFirst, key(o)) && deferred.includes(key(o)))
+      Array.forEach(named?.names(o) ?? [], (name) => freeName(o, name));
+  });
+  const statements: globalThis.Array<string> = [...drops(false), ...renames];
   const created = HashSet.fromIterable(
     changes.flatMap((c) => (Predicate.isTagged(c, "Create") ? [key(c.object)] : [])),
   );

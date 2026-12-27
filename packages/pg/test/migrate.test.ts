@@ -7,6 +7,7 @@ import { it } from "@effect/vitest";
 import { assert, describe, expect } from "vite-plus/test";
 import {
   Client,
+  Constraint,
   count,
   Database,
   desc,
@@ -296,6 +297,77 @@ END`,
           `CREATE VIEW "entries"`,
           `CREATE OR REPLACE`,
         ]);
+      }),
+    ),
+  );
+
+  it.effect(
+    "reuses a dropped table's constraint names while a foreign key still points to it",
+    () =>
+      run(
+        Effect.gen(function* () {
+          const old = Table.make("old", { id: Column.integer(), code: Column.text() }, (t) => [
+            Constraint.primaryKey({ name: "shared_pkey", columns: [t.id] }),
+            Constraint.unique("shared_key").on(t.code),
+          ]);
+          const books = Table.make("books", {
+            id: Column.integer().primaryKey(),
+            owner: Column.integer().references(() => old.id, { name: "books_owner" }),
+            code: Column.text(),
+          });
+          yield* Migrator.apply(Database.make("app", { old, books }));
+
+          const fresh = Table.make("fresh", { id: Column.integer() }, (t) => [
+            Constraint.primaryKey({ name: "shared_pkey", columns: [t.id] }),
+          ]);
+          const books2 = Table.make(
+            "books",
+            {
+              id: Column.integer().primaryKey(),
+              owner: Column.integer().references(() => fresh.id, { name: "books_owner" }),
+              code: Column.text(),
+            },
+            (t) => [Constraint.unique("shared_key").on(t.code)],
+          );
+          const next = Database.make("app", { fresh, books: books2 });
+          const plan = yield* Migrator.apply(next, { allowDestructive: true });
+          expect(plan.statements.slice(0, 2)).toEqual([
+            `ALTER TABLE "old" RENAME CONSTRAINT "shared_pkey" TO "_effect_orm_dropped_1"`,
+            `ALTER TABLE "old" RENAME CONSTRAINT "shared_key" TO "_effect_orm_dropped_2"`,
+          ]);
+          expect(plan.statements.at(-1)).toBe(`DROP TABLE "old"`);
+          expect((yield* Catalog.verify(next)).differences).toEqual([]);
+        }),
+      ),
+  );
+
+  it.effect("moves constraint names between tables that stay", () =>
+    run(
+      Effect.gen(function* () {
+        const columns = { id: Column.integer(), code: Column.text() };
+        const left = Table.make("left_side", columns, (t) => [
+          Constraint.primaryKey({ name: "one", columns: [t.id] }),
+          Constraint.unique("three").on(t.code),
+        ]);
+        const right = Table.make("right_side", columns, (t) => [
+          Constraint.primaryKey({ name: "two", columns: [t.id] }),
+        ]);
+        yield* Migrator.apply(Database.make("app", { left, right }));
+
+        const added = Table.make("added", { id: Column.integer() }, (t) => [
+          Constraint.primaryKey({ name: "three", columns: [t.id] }),
+        ]);
+        // The two keys swap names, and the new table that "left_side" points to takes the third.
+        const left2 = Table.make("left_side", columns, (t) => [
+          Constraint.primaryKey({ name: "two", columns: [t.id] }),
+          Constraint.foreignKey({ columns: [t.id], foreignColumns: [added.id] }),
+        ]);
+        const right2 = Table.make("right_side", columns, (t) => [
+          Constraint.primaryKey({ name: "one", columns: [t.id] }),
+        ]);
+        const next = Database.make("app", { left: left2, right: right2, added });
+        yield* Migrator.apply(next);
+        expect((yield* Catalog.verify(next)).differences).toEqual([]);
       }),
     ),
   );
