@@ -211,6 +211,8 @@ export interface Expr<out T, out Tables extends string = never> {
    * driver returns JSON text for `schema` to parse).
    */
   readonly selectNode?: Node;
+  /** The SQL name of the view column this expression defines (see `named`). */
+  readonly columnName?: string;
   /**
    * How to bind a plain value compared with this expression. Defaults to a
    * parameter encoded with `schema` (e.g. `jsonb` expressions add a cast).
@@ -1065,6 +1067,20 @@ interface CaseOf<S, L extends string> {
 export const caseOf = <S, L extends string>(subject: Expr<S, L>): CaseOf<S, L> => ({
   when: (value: unknown, then: unknown) =>
     caseExpr({ subject: Option.some(subject), branches: [{ when: value, result: then }] }),
+});
+
+/**
+ * Gives the view column that `expr` defines its SQL name, whatever its key or
+ * the view's `naming`:
+ *
+ *     View.make("book_view", (q) =>
+ *       q.select({ id: books.id, textHigh: named(max(books.text), "text_high") }).from(books))
+ *
+ * Only views read it. Elsewhere, rows and subqueries name columns by key.
+ */
+export const named = <E extends AnyExpr>(expr: E, name: string): E => ({
+  ...expr,
+  columnName: name,
 });
 
 /** A column type to `cast` to: a column builder of the database's dialect. */

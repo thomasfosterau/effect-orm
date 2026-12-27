@@ -414,6 +414,36 @@ yield * Migrator.apply(app);
 
 Materialized views (`MaterializedView.make`, typed like `View.make`) take indexes too, and are recreated with them when a table they read changes. `MaterializedView.refresh(view, { concurrently })` refreshes one.
 
+## Views
+
+`View.make(name, (q) => query)` declares a view, typed from its query. Its columns are named by the selection's keys. `naming` derives their SQL names instead, as `sqlTable.naming` does for a table, and `named(expr, name)` names one column, which wins over `naming`. Queries keep using the keys:
+
+```ts
+const bookStats = View.make(
+  "book_stats",
+  (q) =>
+    q
+      .select({
+        bookId: books.id, // book_id
+        topRating: named(max(reviews.rating), "best"), // best
+      })
+      .from(books)
+      .innerJoin(reviews, eq(reviews.bookId, books.id))
+      .groupBy(books.id),
+  { naming: "snake_case" }, // or (key) => ...
+);
+db.select({ top: bookStats.topRating }).from(bookStats);
+```
+
+`View.inline(view, alias)` reads a view's query as a subquery, `FROM (SELECT ...) AS "s"`, or a CTE through `db.with`. The database needs the tables the view reads, not the view. Inlining a materialized view computes it afresh.
+
+```ts
+const s = View.inline(bookStats, "s");
+db.select({ title: books.title, top: s.topRating })
+  .from(books)
+  .innerJoin(s, eq(s.bookId, books.id));
+```
+
 ## Constraints
 
 Columns take `.primaryKey()`, `.unique()` and `.references(() => col, { onDelete, onUpdate, name })`. Everything else goes in `Table.make`'s third argument, which returns the table's constraints:

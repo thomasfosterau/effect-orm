@@ -26,7 +26,7 @@ export interface MaterializedViewDefinition {
   readonly withNoData?: true;
 }
 
-export interface Options {
+export interface Options extends View.ViewOptions {
   /** Create it empty (`WITH NO DATA`): it cannot be read until the first refresh. */
   readonly withNoData?: boolean;
 }
@@ -45,6 +45,7 @@ const build =
       namespace,
       name,
       define,
+      options: Option.fromUndefinedOr(options),
       definition: options?.withNoData ? { withNoData: true } : {},
     });
 

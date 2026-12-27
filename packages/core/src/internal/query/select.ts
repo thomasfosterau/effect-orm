@@ -26,6 +26,7 @@ import type * as Database from "../../Database.ts";
 import type * as DialectTypes from "../../Dialect.ts";
 import { type Dialect, inlineSql } from "../../Dialect.ts";
 import {
+  type AnyExpr,
   type AnyCodec,
   clauseNode,
   type Expr,
@@ -44,7 +45,7 @@ import type * as Json from "../../Json.ts";
 import * as Table from "../../Table.ts";
 import { type PostgresOnlyClause, setOperations, type SetOperations } from "./compound.ts";
 import type { ReactiveOptions } from "./keys.ts";
-import { isFlatSelection, preview, type SqlPreview } from "./plan.ts";
+import { isFlatSelection, type Plan, preview, type SqlPreview } from "./plan.ts";
 import { type Embedded, embedFields, EmbedId, namedAliases } from "./returning.ts";
 import {
   type FreeTables,
@@ -541,14 +542,7 @@ export class SelectQuery<
     TablesDialects<TM>
   > {
     const plan = planFlat(this.state, "A subquery in FROM");
-    const body = subqueryNode(this.state, plan);
-    const source = raw("(", body, ") AS ", identifier(alias));
-    const table = Table.unsafeMakeDerived(alias, plan.fieldSchemas, {
-      sqlName: "",
-      source,
-      cte: { body, recursive: false, ...definedKeys({ materialized: options?.materialized }) },
-      reads: sourcesOf(this.state),
-    });
+    const table = derivedTable(this.state, plan, alias, options);
     // SAFETY: the table is built from this select's flat selection, named `A`, as the signature
     // states.
     return table as any;
@@ -739,9 +733,11 @@ export class SelectQuery<
   }
 
   /** @internal What `View.make` needs: the SQL with inlined values, and the column schemas. */
-  viewDefinition(): ViewDefinition {
-    const plan = planFlat(this.state, "A view");
+  viewDefinition(nameOf: (key: string, field: Option.Option<AnyExpr>) => string): ViewDefinition {
+    const plan = planFlat(this.state, "A view", nameOf);
     return {
+      names: columnNames(plan),
+      inline: (alias, options) => derivedTable(this.state, plan, alias, options),
       sql: (dialect) => compileSelect(this.state, plan, true)(dialect).sql,
       columns: plan.fieldSchemas,
       sources: sourcesOf(this.state),
@@ -777,7 +773,34 @@ export type Sources<Q> =
 export type Scope<Q> =
   Q extends SelectQuery<any, infer TM, any, any, any, any, any> ? InScope<TM> : never;
 
+/** The SQL name of each column of a flat plan, by its key. */
+const columnNames = (plan: Plan): globalThis.Record<string, string> =>
+  Record.fromEntries(
+    Array.zipWith(Record.keys(plan.fieldSchemas), plan.fields, (key, f) => [key, f.alias]),
+  );
+
+/** A query as a source in FROM, or a CTE, under `alias`. */
+const derivedTable = (
+  state: SelectState,
+  plan: Plan,
+  alias: string,
+  options?: CteOptions,
+): Table.AnyTable => {
+  const body = subqueryNode(state, plan);
+  return Table.unsafeMakeDerived(alias, plan.fieldSchemas, {
+    sqlName: "",
+    source: raw("(", body, ") AS ", identifier(alias)),
+    cte: { body, recursive: false, ...definedKeys({ materialized: options?.materialized }) },
+    reads: sourcesOf(state),
+    names: columnNames(plan),
+  });
+};
+
 export interface ViewDefinition {
+  /** The SQL name of each column, by its key. */
+  readonly names: globalThis.Record<string, string>;
+  /** The view's query as a subquery source. */
+  readonly inline: (alias: string, options?: CteOptions) => Table.AnyTable;
   readonly sql: (dialect: Dialect) => string;
   readonly columns: globalThis.Record<string, AnyCodec>;
   /** SQL names of the tables (and views) the query reads. */

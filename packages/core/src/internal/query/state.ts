@@ -3,6 +3,7 @@
  * streaming and `INSERT ... SELECT`.
  */
 import * as Option from "effect/Option";
+import * as MutableHashMap from "effect/MutableHashMap";
 import * as MutableHashSet from "effect/MutableHashSet";
 import * as Predicate from "effect/Predicate";
 import { DeclarationError } from "../../DeclarationError.ts";
@@ -13,6 +14,7 @@ import { type Connection, type Operation, read, type Target, write } from "../..
 import { type Compiled, Compiler, type Dialect } from "../../Dialect.ts";
 import {
   type AnyExpr,
+  isExpr,
   type Node,
   orderSuffix,
   param,
@@ -347,13 +349,32 @@ export const outerJoined = (s: SelectState): MutableHashSet.MutableHashSet<strin
   return nullable;
 };
 
-/** A flat selection, its columns named by their keys (for views and subqueries in FROM). */
-export const planFlat = (s: SelectState, what: string): Plan => {
+/**
+ * A flat selection, its columns named by their keys (for views and
+ * subqueries in FROM), or as `nameOf` maps them.
+ */
+export const planFlat = (
+  s: SelectState,
+  what: string,
+  nameOf: (key: string, field: Option.Option<AnyExpr>) => string = (key) => key,
+): Plan => {
   const selection = Option.getOrUndefined(Option.filter(s.selection, isFlatSelection));
   if (selection === undefined) {
     throw new DeclarationError({
       message: `${what} needs a flat selection: select({ a: t.a, ... })`,
     });
   }
-  return planSelection(selection, outerJoined(s), (path) => path.join("."));
+  const names: globalThis.Record<string, string> = {};
+  const keys = MutableHashMap.empty<string, string>();
+  Array.forEach(Record.toEntries(selection), ([key, field]) => {
+    const name = nameOf(key, Option.liftPredicate(field, isExpr));
+    const other = MutableHashMap.get(keys, name);
+    if (Option.isSome(other))
+      throw new DeclarationError({
+        message: `${what} names both "${other.value}" and "${key}" "${name}"`,
+      });
+    MutableHashMap.set(keys, name, key);
+    names[key] = name;
+  });
+  return planSelection(selection, outerJoined(s), ([key = ""]) => names[key] ?? key);
 };

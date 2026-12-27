@@ -22,12 +22,16 @@ import * as Option from "effect/Option";
 import type { Connection } from "./Connection.ts";
 import type { Dialect } from "./Dialect.ts";
 import type { AnyExpr, ExprTables } from "./Expr.ts";
+import { snakeCase } from "./Column.ts";
 import {
+  type CteOptions,
+  type Derived,
   SelectBuilder,
   type SelectQuery,
   type Selection,
   SourceKeys,
   type UnboundQuery,
+  type ViewDefinition,
 } from "./Query.ts";
 import * as SchemaObject from "./SchemaObject.ts";
 import * as Table from "./Table.ts";
@@ -44,6 +48,17 @@ export interface ViewConfig {
   readonly sql: (dialect: Dialect) => string;
   /** SQL names of the tables and views the query reads. */
   readonly sources: ReadonlyArray<string>;
+  /** @internal */
+  readonly inline: ViewDefinition["inline"];
+}
+
+export interface ViewOptions {
+  /**
+   * How the SQL names of the view's columns follow from the selection's keys,
+   * which name them by default: `"snake_case"`, or a function of the key. A
+   * column given its own name with `named(expr, name)` keeps that one.
+   */
+  readonly naming?: "snake_case" | ((key: string) => string);
 }
 
 export type View<Name extends string, Row> = Table.Table<Name, Table.DerivedColumns<Name, Row>> & {
@@ -58,6 +73,28 @@ export const isView = (
 /** The view's name, query and sources (Drizzle's `getViewConfig`). Its columns: `Table.getColumns`. */
 export const getConfig = (view: { readonly [ViewTypeId]: ViewConfig }): ViewConfig =>
   view[ViewTypeId];
+
+/**
+ * A view's query as a subquery source under `alias`, with the view's columns:
+ * `FROM (SELECT ...) AS "p"` instead of `FROM "published_posts"`. Use it like
+ * any `query.as(alias)`, `db.with` included.
+ *
+ *     const p = View.inline(publishedPosts, "p")
+ *     db.select({ title: p.title }).from(p).where(eq(p.author, "Ada"))
+ *
+ * The database need not have the view, but must have the tables it reads. A
+ * materialized view's query is computed afresh, not read from its last refresh.
+ */
+export const inline = <
+  V extends Table.AnyTable & { readonly [ViewTypeId]: ViewConfig },
+  const A extends string,
+>(
+  view: V,
+  alias: A,
+  options?: CteOptions,
+): Derived<A, Table.Select<V>, never, Table.Dialects<V>> =>
+  // SAFETY: the subquery selects the view's columns, and takes no other table's.
+  view[ViewTypeId].inline(alias, options) as any;
 
 /** Unbound query builders, for view definitions. */
 export interface QueryBuilders {
@@ -112,19 +149,33 @@ export const unsafeMake = (options: {
   readonly name: string;
   readonly define: (q: QueryBuilders) => SelectQuery<AnyFields, any, any, any, any, any, any>;
   readonly definition?: UnknownFields;
+  readonly options: Option.Option<ViewOptions>;
 }): any =>
-  makeView(options.namespace, options.name, options.define, options.kind, options.definition);
+  makeView(
+    options.namespace,
+    options.name,
+    options.define,
+    options.options,
+    options.kind,
+    options.definition,
+  );
 
 const makeView = (
   namespace: Option.Option<string>,
   name: string,
   define: (q: QueryBuilders) => SelectQuery<AnyFields, any, any, any, any, any, any>,
+  options: Option.Option<ViewOptions>,
   kind = "view",
   extra: UnknownFields = {},
 ): any => {
-  const definition = define(builders).viewDefinition();
+  const naming = Option.getOrUndefined(options)?.naming ?? ((key: string) => key);
+  const nameOf = naming === "snake_case" ? snakeCase : naming;
+  const definition = define(builders).viewDefinition(
+    (key, field) => Option.getOrUndefined(field)?.columnName ?? nameOf(key),
+  );
   const table = Table.unsafeMakeDerived(name, definition.columns, {
     sqlName: name,
+    names: definition.names,
     ...Option.match(namespace, { onNone: () => ({}), onSome: (schema) => ({ namespace: schema }) }),
   });
   return {
@@ -141,7 +192,12 @@ const makeView = (
     ),
     ...table,
     [Table.TableTypeId]: Table.meta(table),
-    [ViewTypeId]: { name, sql: definition.sql, sources: definition.sources },
+    [ViewTypeId]: {
+      name,
+      sql: definition.sql,
+      sources: definition.sources,
+      inline: definition.inline,
+    },
     [SourceKeys]: definition.keys,
   };
 };
@@ -152,7 +208,8 @@ export const make = <
 >(
   name: Name,
   define: (q: QueryBuilders) => Q & NoMissingTables<Q>,
-): View<Name, RowOf<Q>> => makeView(Option.none(), name, define);
+  options?: ViewOptions,
+): View<Name, RowOf<Q>> => makeView(Option.none(), name, define, Option.fromUndefinedOr(options));
 
 /** `make`, for a view in a namespace (a Postgres schema). */
 export const makeIn =
@@ -160,5 +217,6 @@ export const makeIn =
   <const Name extends string, Q extends SelectQuery<AnyFields, any, any, any, any, any, any>>(
     name: Name,
     define: (q: QueryBuilders) => Q & NoMissingTables<Q>,
+    options?: ViewOptions,
   ): View<Name, RowOf<Q>> =>
-    makeView(Option.some(namespace), name, define);
+    makeView(Option.some(namespace), name, define, Option.fromUndefinedOr(options));
