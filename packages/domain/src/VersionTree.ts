@@ -258,6 +258,8 @@ export interface RootConfig<
   readonly identityColumns?: IE;
   /** Identity-table constraints, after `UNIQUE (id, type)`. */
   readonly identityConstraints?: (table: any) => ReadonlyArray<Constraint.AnyConstraint>;
+  /** Root version-table constraints, after its primary key and `action` check. */
+  readonly versionConstraints?: (table: any) => ReadonlyArray<Constraint.AnyConstraint>;
   /** Extra root version columns, written per version (who proposed it). */
   readonly versionColumns?: VE;
   /** The actor column's SQL name or builder; nullable text named `actor` when absent. */
@@ -501,6 +503,7 @@ export function tables<
     (t: any) => [
       Constraint.primaryKey({ name: `${versionName}_pkey`, columns: [t.id, t.version] }),
       Constraint.check(`${versionName}_action_valid`, inList(t.action, VERSION_ACTIONS)),
+      ...(root.versionConstraints?.(t) ?? []),
     ],
   );
 
@@ -819,14 +822,26 @@ export interface BranchConfig<P> {
 }
 
 /** What `views` takes. */
-export interface ViewsConfig<B, PV> {
+export interface ViewsConfig<B, PV, N = {}> {
   /** The schema every view is created in; `public` when absent. */
   readonly schema?: PgSchema;
   /** Per pointer, the leaves that get a view at the version it names. */
   readonly pointers?: PV;
   /** The markers that get a branch view, each `true` or its options. */
   readonly branches?: { readonly [K in keyof B]: true | BranchConfig<B[K]> };
+  /**
+   * Other names for some views, by the name each would have:
+   * `{ book_view: "current_book" }`.
+   */
+  readonly names?: N;
 }
+
+/** The name of the view that `views` calls `Name`, unless `names` renames it. */
+export type ViewName<N, Name extends string> = Name extends keyof N
+  ? N[Name] extends string
+    ? N[Name]
+    : Name
+  : Name;
 
 type PointerLeaves<PV, N> = N extends keyof PV
   ? PV[N] extends ReadonlyArray<infer L extends string>
@@ -835,16 +850,18 @@ type PointerLeaves<PV, N> = N extends keyof PV
   : never;
 
 /** Everything `views` derives. */
-export interface Views<S, T extends AnyTables, B = {}, PV = {}> {
+export interface Views<S, T extends AnyTables, B = {}, PV = {}, N = {}> {
   /** Every leaf's current version (`${leaf}_view`). */
-  readonly leaves: { readonly [K in LeafName<S>]: View.View<`${K}_view`, LeafRow<S, T, K>> };
+  readonly leaves: {
+    readonly [K in LeafName<S>]: View.View<ViewName<N, `${K}_view`>, LeafRow<S, T, K>>;
+  };
   /**
    * Every keyed leaf's current version, one row per key it carries
    * (`${leaf}_${key}_view`), and one row with a `NULL` key when it carries none.
    */
   readonly keyed: {
     readonly [K in LeafName<S> & keyof T["keyed"]]: View.View<
-      `${K}_${KeyedName<S, K>}_view`,
+      ViewName<N, `${K}_${KeyedName<S, K>}_view`>,
       Simplify<LeafRow<S, T, K> & KeyedRow<T, K>>
     >;
   };
@@ -854,24 +871,27 @@ export interface Views<S, T extends AnyTables, B = {}, PV = {}> {
    * effect (`${pointer}At`) and the head's `action`, so a tombstone shows.
    */
   readonly pointers: {
-    readonly [N in keyof PV & string]: {
+    readonly [P in keyof PV & string]: {
       readonly leaves: {
-        readonly [K in PointerLeaves<PV, N> & LeafName<S>]: View.View<
-          `${K}_${N}_view`,
-          Simplify<LeafRow<S, T, K> & PointerRow<N>>
+        readonly [K in PointerLeaves<PV, P> & LeafName<S>]: View.View<
+          ViewName<N, `${K}_${P}_view`>,
+          Simplify<LeafRow<S, T, K> & PointerRow<P>>
         >;
       };
       readonly keyed: {
-        readonly [K in PointerLeaves<PV, N> & LeafName<S> & keyof T["keyed"]]: View.View<
-          `${K}_${KeyedName<S, K>}_${N}_view`,
-          Simplify<LeafRow<S, T, K> & KeyedRow<T, K> & PointerRow<N>>
+        readonly [K in PointerLeaves<PV, P> & LeafName<S> & keyof T["keyed"]]: View.View<
+          ViewName<N, `${K}_${KeyedName<S, K>}_${P}_view`>,
+          Simplify<LeafRow<S, T, K> & KeyedRow<T, K> & PointerRow<P>>
         >;
       };
     };
   };
   /** Every requested marker's branch view (`${marker}_view`): one row per node of its leaves. */
   readonly branches: {
-    readonly [K in keyof B & MarkerName<S>]: View.View<`${K}_view`, BranchRow<S, T, K, B[K]>>;
+    readonly [K in keyof B & MarkerName<S>]: View.View<
+      ViewName<N, `${K}_view`>,
+      BranchRow<S, T, K, B[K]>
+    >;
   };
 }
 
@@ -904,7 +924,8 @@ const onId = (id: AnyExpr) => (table: Table.AnyTable) => eq(id, columnOf(table, 
  *
  * Throws `VersionTreeError` for a `branches` entry that is not a marker, a
  * `pointers` entry that names no pointer log or no leaf, a `project` whose
- * keys differ between leaves, or a column key two of a view's sources share.
+ * keys differ between leaves, a column key two of a view's sources share, or
+ * `names` that rename no view or leave two with one name.
  */
 export const views = <
   S,
@@ -913,13 +934,23 @@ export const views = <
   const PV extends {
     readonly [N in keyof PV]: N extends keyof T["pointers"] ? ReadonlyArray<LeafName<S>> : never;
   } = {},
+  const N extends Readonly<globalThis.Record<string, string>> = {},
 >(
   tree: Tree<S>,
   treeTables: T,
-  config: ViewsConfig<B, PV> = {},
-): Views<S, T, B, PV> => {
-  const makeView = (name: string, defineView: (q: View.QueryBuilders) => Query) =>
-    config.schema ? config.schema.view(name, defineView) : View.make(name, defineView);
+  config: ViewsConfig<B, PV, N> = {},
+): Views<S, T, B, PV, N> => {
+  const names: Readonly<globalThis.Record<string, string>> = config.names ?? {};
+  // The views made, by the name each took: what `names` calls it, or its own.
+  const made = MutableHashMap.empty<string, string>();
+  const makeView = (derived: string, defineView: (q: View.QueryBuilders) => Query) => {
+    const name = Option.getOrElse(Record.get(names, derived), () => derived);
+    Option.map(MutableHashMap.get(made, name), (taken) =>
+      fail(`two views would be named "${name}": "${taken}" and "${derived}"`),
+    );
+    MutableHashMap.set(made, name, derived);
+    return config.schema ? config.schema.view(name, defineView) : View.make(name, defineView);
+  };
   const identity = treeTables.root.identity;
   const rootVersion = treeTables.root.version;
   const levelTables = (name: string) =>
@@ -1119,13 +1150,13 @@ export const views = <
     globalThis.Record<string, ReadonlyArray<string>>
   >;
   const pointers = Record.fromEntries(
-    Record.toEntries(pointerEntries).map(([pointer, names]) => {
+    Record.toEntries(pointerEntries).map(([pointer, pointed]) => {
       const log =
         treeTables.pointers[pointer] ??
         fail(
           `pointers names "${pointer}", which has no log; name it in VersionTree.tables' root.pointers`,
         );
-      Array.forEach(names, (leaf) => {
+      Array.forEach(pointed, (leaf) => {
         // SAFETY: the tree's leaves are level names, which are strings.
         if (!(tree.leaves as ReadonlyArray<string>).includes(leaf)) {
           fail(`pointers.${pointer} names "${leaf}", which is not a leaf of this tree`);
@@ -1136,7 +1167,7 @@ export const views = <
         pointer,
         {
           leaves: Record.fromEntries(
-            names.map((leaf) => {
+            pointed.map((leaf) => {
               const name = `${leaf}_${pointer}_view`;
               return [
                 leaf,
@@ -1145,7 +1176,7 @@ export const views = <
             }),
           ),
           keyed: Record.fromEntries(
-            names.flatMap((leaf) => {
+            pointed.flatMap((leaf) => {
               const spec = keyedOf(leaf);
               if (spec === undefined) return [];
               const name = `${leaf}_${spec.name}_${pointer}_view`;
@@ -1309,9 +1340,15 @@ export const views = <
     });
   }
 
+  const derivedNames = Array.fromIterable(MutableHashMap.values(made));
+  Array.forEach(Record.keys(names), (key) => {
+    if (!Array.contains(derivedNames, key))
+      fail(`names: "${key}" is not a view of the tree; its views are ${derivedNames.join(", ")}`);
+  });
+
   // SAFETY: each record was built from the tree's leaves, keys, pointers and branches, as `Views`
   // names them.
-  return { leaves, keyed, pointers, branches } as Views<S, T, B, PV>;
+  return { leaves, keyed, pointers, branches } as Views<S, T, B, PV, N>;
 };
 
 // ---------------------------------------------------------------------------
