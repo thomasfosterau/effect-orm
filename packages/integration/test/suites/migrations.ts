@@ -322,6 +322,56 @@ export const migrations = (h: Harness) => {
         expect(rows).toEqual([{ pages: Option.some("387") }, { pages: Option.none() }]);
       }));
 
+    test("refuses a column type that may not keep every value, unless allowed", () =>
+      Effect.gen(function* () {
+        yield* m.apply(v1);
+        const db1 = yield* Client.make(v1);
+        yield* db1.insert(authors1).values({ name: "007" });
+        const authors = Table.make("authors", {
+          id: c.integer().autoIncrement(),
+          name: c.integer(),
+        });
+        const v2 = Database.make("lib", { authors, books: books1 });
+        const err = yield* failure(m.apply(v2));
+        expect(err._tag).toBe("DestructiveMigrationError");
+        expect(err.message).toMatch(/change column authors\.name from text to integer/i);
+        yield* m.apply(v2, { allowDestructive: true });
+        const db = yield* Client.make(v2);
+        expect(yield* db.select({ name: authors.name }).from(authors)).toEqual([{ name: 7 }]);
+      }));
+
+    test("refuses a declaration older than the database, unless reverting on purpose", () =>
+      Effect.gen(function* () {
+        yield* m.apply(v1);
+        const renamed = Table.make("authors", {
+          id: c.integer().autoIncrement(),
+          fullName: c.text().named("full_name").default(""),
+        });
+        const index = Index.make("books_title_idx", books1, [books1.title]);
+        const v2 = Database.make("lib", { authors: renamed, books: books1, index });
+        const v3 = Database.make("lib", { authors: renamed, books: books1 });
+        yield* m.apply(v2, { allowDestructive: true });
+
+        // An old deploy starts again: nothing it would do is allowed, not even
+        // with `allowDestructive`, which is about losing data.
+        const err = yield* failure(m.apply(v1, { allowDestructive: true }));
+        expect(err._tag).toBe("DatabaseAheadError");
+        expect(err.message).toMatch(/add column authors\.name/);
+        expect(yield* columnsOf("authors")).toEqual(["id", "full_name"]);
+        expect(Option.isSome((yield* m.plan(v1)).revertsTo)).toBe(true);
+
+        // Dropping the index is a new version, not an old one.
+        expect(Option.isNone((yield* m.apply(v3)).revertsTo)).toBe(true);
+        expect((yield* failure(m.apply(v2)))._tag).toBe("DatabaseAheadError");
+
+        // Going back also loses the new column.
+        const back = yield* failure(m.apply(v1, { allowRevert: true }));
+        expect(back._tag).toBe("DestructiveMigrationError");
+        yield* m.apply(v1, { allowRevert: true, allowDestructive: true });
+        expect(yield* columnsOf("authors")).toEqual(expect.arrayContaining(["id", "name"]));
+        expect((yield* m.apply(v1)).statements).toEqual([]);
+      }));
+
     test("makes a nullable column NOT NULL when the data allows it", () =>
       Effect.gen(function* () {
         yield* m.apply(v1);
@@ -385,7 +435,7 @@ export const migrations = (h: Harness) => {
         );
         expect(err._tag).toBe("SqlError");
         // And removes it again.
-        yield* m.apply(v1);
+        yield* m.apply(v1, { allowRevert: true });
         yield* rawQuery(`INSERT INTO authors (name) VALUES ('Twin'), ('Twin')`);
       }));
 

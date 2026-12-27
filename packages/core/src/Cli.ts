@@ -37,7 +37,7 @@ export interface DatabaseConfig {
    * @default "./migrations"
    */
   readonly out?: string;
-  /** Let `generate` write migrations that drop tables or columns. */
+  /** Let `generate` and `apply` make changes that can lose data. */
   readonly allowDestructive?: boolean;
   /**
    * A connection to the live database, for `verify`, `plan` and `apply`: any
@@ -293,6 +293,11 @@ const plan = Command.make("plan", {}, () =>
     live(t, "plan", () =>
       Effect.gen(function* () {
         const p = yield* (yield* migrator(t)).plan(t.database);
+        yield* list(
+          "Older than the database, which would go back to its version of:",
+          Option.toArray(Option.map(p.revertsTo, (at) => at.toISOString())),
+        );
+        yield* list("Can lose data:", p.losses);
         yield* Console.log(
           Array.isReadonlyArrayEmpty(p.statements)
             ? `${t.database.name}: up to date`
@@ -307,16 +312,21 @@ const apply = Command.make(
   "apply",
   {
     allowDestructive: Flag.Boolean("allow-destructive").pipe(
-      Flag.withDescription("Allow dropping tables or columns"),
+      Flag.withDescription("Allow changes that can lose data"),
+      Flag.withDefault(false),
+    ),
+    allowRevert: Flag.Boolean("allow-revert").pipe(
+      Flag.withDescription("Allow going back to a declaration older than the database"),
       Flag.withDefault(false),
     ),
   },
-  ({ allowDestructive }) =>
+  ({ allowDestructive, allowRevert }) =>
     eachTarget((t) =>
       live(t, "apply", () =>
         Effect.gen(function* () {
           const p = yield* (yield* migrator(t)).apply(t.database, {
             allowDestructive: allowDestructive || t.allowDestructive === true,
+            allowRevert,
           });
           yield* Console.log(
             `${t.database.name}: ${Array.isReadonlyArrayEmpty(p.statements) ? "up to date" : `ran ${p.statements.length} statements`}`,

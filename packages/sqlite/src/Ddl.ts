@@ -14,19 +14,39 @@ const columnList = (columns: ReadonlyArray<string>) => columns.map(quote).join("
 const actions = (fk: { readonly onDelete?: string; readonly onUpdate?: string }): string =>
   `${fk.onDelete ? ` ON DELETE ${fk.onDelete.toUpperCase()}` : ""}${fk.onUpdate ? ` ON UPDATE ${fk.onUpdate.toUpperCase()}` : ""}`;
 
+/** The affinity a column's declared type gives it (SQLite's rules, in order). */
+const affinity = (type: string): "INTEGER" | "TEXT" | "BLOB" | "REAL" | "NUMERIC" => {
+  const t = type.toUpperCase();
+  if (t.includes("INT")) return "INTEGER";
+  if (t.includes("CHAR") || t.includes("CLOB") || t.includes("TEXT")) return "TEXT";
+  if (t === "" || t.includes("BLOB")) return "BLOB";
+  if (t.includes("REAL") || t.includes("FLOA") || t.includes("DOUB")) return "REAL";
+  return "NUMERIC";
+};
+
 /**
  * The type a `STRICT` table's column takes for a declared type: the one its
- * affinity gives (SQLite's rules, in order), or `ANY` for numeric affinity.
+ * affinity gives, or `ANY` for numeric affinity.
  */
 export const strictType = (type: string): string => {
   const t = type.toUpperCase();
   if (t === "INT" || t === "INTEGER" || t === "REAL" || t === "TEXT" || t === "BLOB" || t === "ANY")
     return t;
-  if (t.includes("INT")) return "INTEGER";
-  if (t.includes("CHAR") || t.includes("CLOB") || t.includes("TEXT")) return "TEXT";
-  if (t === "" || t.includes("BLOB")) return "BLOB";
-  if (t.includes("REAL") || t.includes("FLOA") || t.includes("DOUB")) return "REAL";
-  return "ANY";
+  const a = affinity(t);
+  return a === "NUMERIC" ? "ANY" : a;
+};
+
+/**
+ * Whether copying a column into one of another type keeps every value. The new
+ * type's affinity may reformat a value: `'007'` becomes 7 in an INTEGER column,
+ * and an integer past 2^53 or a long decimal is rounded in a REAL or TEXT one.
+ */
+export const keepsValues = (before: string, after: string): boolean => {
+  const from = affinity(before);
+  const to = affinity(after);
+  if (from === to || to === "BLOB") return true;
+  if (from === "INTEGER") return to === "TEXT" || to === "NUMERIC";
+  return (from === "REAL" || from === "NUMERIC") && (to === "INTEGER" || to === "NUMERIC");
 };
 
 export const columnDefinition = (col: Snapshot.ColumnSnapshot, strict: boolean = false): string => {

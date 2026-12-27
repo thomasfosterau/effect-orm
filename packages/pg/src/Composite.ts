@@ -263,6 +263,13 @@ export const kinds = {
       `CREATE TYPE ${qn(o)} AS (${o.definition.fields.map(([k, t]) => `${q(k)} ${t}`).join(", ")})`,
     ],
     drop: (o) => [`DROP TYPE IF EXISTS ${qn(o)}`],
+    // Postgres refuses to change the type of a field a column stores, so only a drop loses values.
+    losses: (before, after) => {
+      const names = HashSet.fromIterable(after.definition.fields.map(([k]) => k));
+      return before.definition.fields
+        .filter(([k]) => !HashSet.has(names, k))
+        .map(([k]) => `drop field ${k} of composite ${after.name}`);
+    },
     // Fields are changed in place, so the columns of this type stay.
     replace: (before, after) => {
       const b = HashMap.fromIterable(before.definition.fields);

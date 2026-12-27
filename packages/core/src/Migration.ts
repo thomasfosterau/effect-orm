@@ -14,9 +14,10 @@
  *
  * So changing a table that a view reads, or a type a table uses, rebuilds
  * exactly the objects that need it. Everything runs in one transaction with
- * the state update. Dropping tables or columns is refused unless
- * `allowDestructive` is set, and changes a dialect cannot express fail with
- * `UnsupportedChangeError` before anything runs.
+ * the state update. Changes that can lose data are refused unless
+ * `allowDestructive` is set, and so is a declaration older than the database
+ * unless `allowRevert` is. Changes a dialect cannot express fail with
+ * `UnsupportedChangeError`. All before anything runs.
  */
 import type { SqlNullable } from "./internal/wire.ts";
 import { jsonText } from "./internal/json.ts";
@@ -62,6 +63,17 @@ export interface KindRenderer {
     before: ObjectSnapshot,
     after: ObjectSnapshot,
   ) => Option.Option<ReadonlyArray<string>>;
+  /**
+   * Whether an object holds data of its own, which dropping it (or dropping
+   * and recreating it) loses. Left out: it doesn't, like a view or an index.
+   */
+  readonly holdsData?: (object: ObjectSnapshot) => boolean;
+  /**
+   * What changing the object in place with `replace` loses, each as a phrase
+   * after "would", like `drop field street of composite address`. Left out:
+   * nothing.
+   */
+  readonly losses?: (before: ObjectSnapshot, after: ObjectSnapshot) => ReadonlyArray<string>;
 }
 
 /** A renderer for a kind whose snapshots all hold a `D` definition. */
@@ -72,6 +84,11 @@ export interface TypedKindRenderer<D> {
     before: ObjectSnapshot & { readonly definition: D },
     after: ObjectSnapshot & { readonly definition: D },
   ) => Option.Option<ReadonlyArray<string>>;
+  readonly holdsData?: (object: ObjectSnapshot & { readonly definition: D }) => boolean;
+  readonly losses?: (
+    before: ObjectSnapshot & { readonly definition: D },
+    after: ObjectSnapshot & { readonly definition: D },
+  ) => ReadonlyArray<string>;
 }
 
 /**
@@ -97,6 +114,12 @@ export interface TableRenderer {
     /** Which dependents (views, indexes, triggers...) the alteration invalidates. */
     readonly invalidates: (dependent: ObjectSnapshot) => boolean;
   };
+  /**
+   * Whether changing a column from type `before` to `after` keeps every
+   * value, or fails. When it can round, truncate or reformat one, the change
+   * loses data. Left out: no type change is known to keep them.
+   */
+  readonly keepsValues?: (before: string, after: string) => boolean;
   /**
    * Constraints whose names no other object in the schema may have. The engine
    * renames one that goes away when another object takes its name, since that
@@ -207,8 +230,18 @@ export interface Plan {
   readonly statements: ReadonlyArray<string>;
   /** The version steps (`Database.add`) the database has yet to run, in order. */
   readonly steps: ReadonlyArray<PlanStep>;
-  /** True when the plan drops tables or columns. */
+  /** True when the plan can lose data: when it has `losses`. */
   readonly destructive: boolean;
+  /**
+   * What can lose data, one phrase each: dropped tables, columns and
+   * sequences, column types that can't hold every old value, and so on.
+   */
+  readonly losses: ReadonlyArray<string>;
+  /**
+   * When the declaration is one the database has already moved on from: when
+   * that older version was applied. The plan would undo everything since.
+   */
+  readonly revertsTo: Option.Option<Date>;
 }
 
 export interface PlanStep {
@@ -226,6 +259,8 @@ const same = (a: unknown, b: unknown) => Equal.equals(a, b);
 export interface Rendered {
   readonly statements: ReadonlyArray<string>;
   readonly recreated: ReadonlyArray<string>;
+  /** What the statements can lose, as in `Plan.losses`. */
+  readonly losses: ReadonlyArray<string>;
 }
 
 const nameIn = (o: ObjectSnapshot, name: string) =>
@@ -267,6 +302,30 @@ const deferredDrops = (
   });
   return deferred;
 };
+
+/** What altering a table's columns can lose. */
+const columnLosses = (
+  renderer: TableRenderer,
+  change: Snapshot.Change & { readonly _tag: "AlterTable" },
+): ReadonlyArray<string> =>
+  change.columns.flatMap((c) =>
+    Match.valueTags(c, {
+      AddColumn: () => [],
+      DropColumn: ({ column }) => [`drop column ${change.after.name}.${column.name}`],
+      AlterColumn: ({ before, after }) => {
+        const column = `column ${change.after.name}.${after.name}`;
+        // A generated column's values are derived from the others.
+        if (before.generated !== undefined) return [];
+        if (after.generated !== undefined)
+          return [`replace the values of ${column} with generated ones`];
+        return before.type === after.type || renderer.keepsValues?.(before.type, after.type)
+          ? []
+          : [
+              `change ${column} from ${before.type} to ${after.type}, which may not keep every value`,
+            ];
+      },
+    }),
+  );
 
 /** Render a diff. Throws `UnsupportedChangeError`. */
 export const render = (
@@ -452,19 +511,61 @@ export const render = (
       );
   });
   statements.push(...drops(true));
-  return { statements, recreated: [...recreate] };
+
+  const kept = HashSet.fromIterable(to.objects.map(key));
+  const losses = [
+    ...changes.flatMap((c) =>
+      Match.valueTags(c, {
+        Create: () => [],
+        Drop: () => [],
+        Replace: ({ before, after }) =>
+          MutableHashMap.has(inPlace, key(after))
+            ? (renderKind(after).losses?.(before, after) ?? [])
+            : [],
+        AlterTable: (ch) => columnLosses(renderer.table, ch),
+      }),
+    ),
+    ...from.objects.flatMap((o) => {
+      if (!MutableHashSet.has(dropFirst, key(o))) return [];
+      if (!Snapshot.isTable(o) && !renderKind(o).holdsData?.(o)) return [];
+      return HashSet.has(kept, key(o))
+        ? [`recreate ${o.kind} ${o.name} without its data`]
+        : [`drop ${o.kind} ${o.name}`];
+    }),
+  ];
+  return { statements, recreated: [...recreate], losses };
 };
 
 // ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------
 
+/** The migration can lose data. Nothing was applied. */
 export class DestructiveMigrationError extends Data.TaggedError("DestructiveMigrationError")<{
   readonly database: string;
+  /** What it can lose, as in `Plan.losses`. */
+  readonly losses: ReadonlyArray<string>;
+}> {
+  override get message() {
+    return `Migrating "${this.database}" would ${this.losses.join("; ")}. Pass { allowDestructive: true } to allow it.`;
+  }
+}
+
+/**
+ * The declaration is one the database has already moved on from, so applying
+ * it would undo the migrations since: an old version of the app is running,
+ * or the code was reverted. Nothing was applied. The database only knows the
+ * versions applied to it, so an old declaration it never had looks new.
+ */
+export class DatabaseAheadError extends Data.TaggedError("DatabaseAheadError")<{
+  readonly database: string;
+  /** When the declaration was last applied. */
+  readonly appliedAt: Date;
+  /** What going back to it would change. */
   readonly changes: ReadonlyArray<Snapshot.Change>;
 }> {
   override get message() {
-    return `Migrating "${this.database}" would ${this.changes.map(Snapshot.describe).join(", ")}. Pass { allowDestructive: true } to allow it.`;
+    return `"${this.database}" has been migrated past this declaration, last applied at ${this.appliedAt.toISOString()}. Going back would ${this.changes.map(Snapshot.describe).join(", ")}. Deploy the newer declaration, or pass { allowRevert: true } to go back.`;
   }
 }
 
@@ -516,6 +617,7 @@ export class LockedError extends Data.TaggedError("LockedError")<{
 export type MigrationError =
   | SqlError
   | DestructiveMigrationError
+  | DatabaseAheadError
   | StateError
   | ForeignKeyError
   | UnsupportedChangeError
@@ -527,8 +629,15 @@ export type MigrationError =
 // ---------------------------------------------------------------------------
 
 export interface ApplyOptions {
-  /** Allow plans that drop tables or columns. */
+  /** Allow plans that can lose data (`Plan.losses`). */
   readonly allowDestructive?: boolean;
+  /**
+   * Allow going back to a declaration the database has already moved on from
+   * (`Plan.revertsTo`), instead of failing with `DatabaseAheadError`. Going
+   * back over an added table or column drops it, which needs
+   * `allowDestructive` too.
+   */
+  readonly allowRevert?: boolean;
   /**
    * When another migrator is running: `"wait"` for it (the default), then
    * plan against what it left, or `"fail"` with a `LockedError` at once.
@@ -636,6 +745,26 @@ export const make = (options: MigratorOptions): Migrator => {
       ).pipe(Effect.mapError((cause) => new StateError({ database, cause })));
     });
 
+  /** When `to` was last applied, if the database has other state recorded since. */
+  const appliedBefore = (sql: SqlClient.SqlClient, database: string, to: Snapshot.Snapshot) =>
+    Effect.map(
+      sql.unsafe<{ snapshot: string; applied_at: number | string }>(
+        `SELECT ${q("snapshot")}, ${q("applied_at")} FROM ${q(stateTable)} WHERE ${q("database")} = ${d.placeholder(0)} ORDER BY ${q("id")} DESC`,
+        [database],
+      ).withoutTransform,
+      (rows) => {
+        // A row that no longer decodes can't be compared, so it doesn't match.
+        const applied = Array.findFirst(Array.drop(rows, 1), (row) =>
+          Option.exists(Schema.decodeOption(Snapshot.SnapshotFromJson)(row.snapshot), (snapshot) =>
+            Array.isReadonlyArrayEmpty(Snapshot.diff(snapshot, to)),
+          ),
+        );
+        return Option.map(applied, (row) =>
+          DateTime.toDateUtc(DateTime.makeUnsafe(Number(row.applied_at))),
+        );
+      },
+    );
+
   const ensureStepsTable = (sql: SqlClient.SqlClient) =>
     sql.unsafe(
       `CREATE TABLE IF NOT EXISTS ${q(stepsTable)} (${q("database")} text NOT NULL, ${q("step")} integer NOT NULL, ${q("applied_at")} bigint NOT NULL, PRIMARY KEY (${q("database")}, ${q("step")}))`,
@@ -719,6 +848,7 @@ export const make = (options: MigratorOptions): Migrator => {
           const changes = [...catchUp.changes];
           const recreated = [...catchUp.recreated];
           const statements = [...catchUp.statements];
+          const losses = [...catchUp.losses];
           // Each step's expand (to the next version, additively) and contract.
           const renderStep = Effect.fnUntraced(function* (i: number) {
             const before = Array.getUnsafe(versions, i);
@@ -730,6 +860,7 @@ export const make = (options: MigratorOptions): Migrator => {
             changes.push(...expand.changes, ...contract.changes);
             recreated.push(...expand.recreated, ...contract.recreated);
             statements.push(...expand.statements, ...contract.statements);
+            losses.push(...expand.losses, ...contract.losses);
             const step: PlanStep = {
               step: i + 1,
               expand: expand.statements,
@@ -748,7 +879,10 @@ export const make = (options: MigratorOptions): Migrator => {
             recreated,
             statements,
             steps,
-            destructive: changes.some(Snapshot.isDestructive),
+            destructive: Array.isReadonlyArrayNonEmpty(losses),
+            losses,
+            // It has steps the database has yet to run, so it is newer.
+            revertsTo: Option.none(),
           };
           return plan;
         }
@@ -763,8 +897,13 @@ export const make = (options: MigratorOptions): Migrator => {
         recreated: rendered.recreated,
         statements: rendered.statements,
         steps: [],
-        destructive: rendered.changes.some(Snapshot.isDestructive),
+        destructive: Array.isReadonlyArrayNonEmpty(rendered.losses),
+        losses: rendered.losses,
+        revertsTo: Array.isReadonlyArrayEmpty(rendered.changes)
+          ? Option.none()
+          : yield* appliedBefore(sql, database.name, to),
       };
+
       return plan;
     });
 
@@ -786,10 +925,17 @@ export const make = (options: MigratorOptions): Migrator => {
           const p = yield* makePlan(sql, database);
           if (Array.isReadonlyArrayEmpty(p.changes) && Array.isReadonlyArrayEmpty(p.steps))
             return p;
+          if (Option.isSome(p.revertsTo) && !applyOptions?.allowRevert) {
+            return yield* new DatabaseAheadError({
+              database: database.name,
+              appliedAt: p.revertsTo.value,
+              changes: p.changes,
+            });
+          }
           if (p.destructive && !applyOptions?.allowDestructive) {
             return yield* new DestructiveMigrationError({
               database: database.name,
-              changes: p.changes.filter(Snapshot.isDestructive),
+              losses: p.losses,
             });
           }
           const inSteps = p.steps.reduce((n, s) => n + s.expand.length + s.contract.length, 0);

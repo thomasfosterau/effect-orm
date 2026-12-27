@@ -455,18 +455,6 @@ export type Change =
       readonly constraints: ReadonlyArray<ConstraintChange>;
     };
 
-/**
- * Kinds of object that hold rows, so dropping one loses data: tables, and
- * SQLite virtual tables (FTS5, R*Tree, vec0...).
- */
-export const dataKinds: HashSet.HashSet<string> = HashSet.make("table", "virtual_table");
-
-/** Changes that can lose data. Migrators refuse them unless asked. */
-export const isDestructive = (change: Change): boolean =>
-  (Predicate.isTagged(change, "Drop") && HashSet.has(dataKinds, change.object.kind)) ||
-  (Predicate.isTagged(change, "AlterTable") &&
-    change.columns.some((c) => Predicate.isTagged(c, "DropColumn")));
-
 const same = (a: unknown, b: unknown) => Equal.equals(a, b);
 
 const diffColumns = (before: TableSnapshot, after: TableSnapshot): ReadonlyArray<ColumnChange> => {

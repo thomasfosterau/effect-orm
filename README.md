@@ -641,10 +641,18 @@ How it works:
    - Postgres columns are changed with `ALTER COLUMN` (`TYPE … USING`, `NOT NULL`, defaults, unique and foreign key constraints).
    - Postgres table constraints are dropped and added by name when they change, including foreign key actions and the primary key. A foreign key's referenced table is created first.
    - SQLite uses `ADD COLUMN` where it can, and a table rebuild (copy, drop, rename) where it can't, which includes any constraint change.
-6. **Refusals.** A change the dialect can't express fails with `UnsupportedChangeError` before anything runs, for example removing an enum value or changing a domain's base type. Dropping tables or columns fails with `DestructiveMigrationError` unless you pass `{ allowDestructive: true }`. Dropping a view, index, trigger or function is not destructive.
+6. **Refusals.** A change the dialect can't express fails with `UnsupportedChangeError` before anything runs, for example removing an enum value or changing a domain's base type. A change that can lose data fails with `DestructiveMigrationError` unless you pass `{ allowDestructive: true }`, and lists what it would lose (`plan.losses`):
+   - Dropping a table, a column, a sequence (it forgets its count) or a field of a composite type.
+   - Changing a column's type to one that may not hold every value: `double precision` to `integer` rounds, `varchar(20)` to `varchar(10)` truncates, and text `'007'` becomes the integer 7. A widening one, like `integer` to `bigint` or anything to `text`, needs nothing. A cast the migrator doesn't know counts as losing.
+   - Making a stored column a generated one, or recreating a SQLite virtual table without its rows.
+
+   Dropping a view, index, trigger or function is not destructive. What a `SchemaObject.raw` object's SQL drops is not known, so it is not counted.
+
 7. **Transactions.** Everything runs in one transaction with the state update.
    - On SQLite, foreign keys are switched off for the migration and checked with `PRAGMA foreign_key_check` before commit.
    - On Postgres, DDL is transactional, and concurrent migrators queue on an advisory lock.
+
+**Old versions of the app.** When the declaration is one the database has already moved on from, `apply` fails with `DatabaseAheadError` instead of undoing the newer migrations. This is what an old deploy that restarts after a newer one has migrated would otherwise do. Going back also happens on purpose, after a code revert or while trying a change locally: pass `{ allowRevert: true }` (`effect-orm apply --allow-revert`), with `allowDestructive` too when it drops something. The database only knows the declarations that were applied to it, so an old one it never had still looks new.
 
 `Migrator.plan(database)` is the dry run: it returns the changes, the objects it would recreate and the SQL. `Migrator.history(database)` lists past migrations. Renames are not detected: a renamed column shows up as a drop plus an add, which is the safe reading.
 
@@ -713,14 +721,14 @@ export default defineConfig({
 
 `defineConfig({ databases: [...] })` declares several, and `--database <name>` picks one.
 
-| Command                                           | What it does                                                                |
-| ------------------------------------------------- | --------------------------------------------------------------------------- |
-| `effect-orm generate [--name <name>]`             | Write the next migration folder, with what it does in its name.             |
-| `effect-orm generate --custom <name>`             | Write an empty migration folder to fill in.                                 |
-| `effect-orm check`                                | Fail when a migration is missing or stale. Needs no database: run it in CI. |
-| `effect-orm baseline [--force]`                   | Take a drizzle-kit folder over (below).                                     |
-| `effect-orm verify`                               | Compare the live database's catalogs with the declaration (Postgres).       |
-| `effect-orm plan` / `apply [--allow-destructive]` | Show or run the statements `Migrator.apply` would run, without files.       |
+| Command                                                            | What it does                                                                |
+| ------------------------------------------------------------------ | --------------------------------------------------------------------------- |
+| `effect-orm generate [--name <name>]`                              | Write the next migration folder, with what it does in its name.             |
+| `effect-orm generate --custom <name>`                              | Write an empty migration folder to fill in.                                 |
+| `effect-orm check`                                                 | Fail when a migration is missing or stale. Needs no database: run it in CI. |
+| `effect-orm baseline [--force]`                                    | Take a drizzle-kit folder over (below).                                     |
+| `effect-orm verify`                                                | Compare the live database's catalogs with the declaration (Postgres).       |
+| `effect-orm plan` / `apply [--allow-destructive] [--allow-revert]` | Show or run the statements `Migrator.apply` would run, without files.       |
 
 The config is a TypeScript module, so run the command on Node 22.18 or later, which strips types. The command runs on `@effect/platform-node`, an optional peer dependency: install it beside the package to use the command.
 
@@ -741,7 +749,7 @@ const d1Schema =
 const Db = yield * Cloudflare.D1.Database("Db", { migrations: d1Schema });
 ```
 
-`EffectOrm.Schema` diffs the declaration against the `snapshot.json` stored with the newest migration under `out` (default `./migrations`) and, when they differ, writes the next one as `{out}/{YYYYMMDDHHMMSS}_{database}/migration.sql`. That is drizzle-kit's v1 layout, so every Alchemy database resource with a `migrations` prop (`Neon.Branch`, `Cloudflare.D1.Database`, `Fly.Postgres`, ...) applies it in the same deploy and tracks it in `__alchemy_migrations`. The SQL comes from the same renderers as `Migrator.apply`, so views, indexes, triggers and types are rebuilt around table changes the same way. Drops of tables or columns are refused unless `allowDestructive: true`. Removing the resource keeps the files.
+`EffectOrm.Schema` diffs the declaration against the `snapshot.json` stored with the newest migration under `out` (default `./migrations`) and, when they differ, writes the next one as `{out}/{YYYYMMDDHHMMSS}_{database}/migration.sql`. That is drizzle-kit's v1 layout, so every Alchemy database resource with a `migrations` prop (`Neon.Branch`, `Cloudflare.D1.Database`, `Fly.Postgres`, ...) applies it in the same deploy and tracks it in `__alchemy_migrations`. The SQL comes from the same renderers as `Migrator.apply`, so views, indexes, triggers and types are rebuilt around table changes the same way. Changes that can lose data are refused unless `allowDestructive: true`. Removing the resource keeps the files.
 
 The stack module is often imported by Workers too, to declare their bindings. To keep the schema out of their startup, pass `database` as a module path (relative to the working directory, like `Drizzle.Schema`'s `schema`) or a thunk. It is loaded only when the plan resolves the resource's props, and the stored props are still the snapshot:
 

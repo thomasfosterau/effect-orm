@@ -28,7 +28,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type { SqlError } from "effect/sql/SqlError";
 import { type Database, Dialect, Migration, type Snapshot } from "@thomasfosterau/effect-orm";
-import { columnDefinition, createTable, isStrict, quote } from "./Ddl.ts";
+import { columnDefinition, createTable, isStrict, keepsValues, quote } from "./Ddl.ts";
 import * as Extension from "./Extension.ts";
 import type { TriggerDefinition } from "./Trigger.ts";
 import type { VirtualTableDefinition } from "./VirtualTable.ts";
@@ -116,7 +116,12 @@ const trigger = Migration.kind<TriggerDefinition>({
 });
 
 // Extensions are loaded per connection, not created: nothing to render.
-const extension: Migration.KindRenderer = { create: () => [], drop: () => [] };
+const extension: Migration.KindRenderer = {
+  create: () => [],
+  drop: () => [],
+  // Recreating it would recreate its virtual tables, without their rows.
+  replace: () => Option.some([]),
+};
 
 const createVirtual = (o: Snapshot.ObjectSnapshot): globalThis.Array<string> => {
   // SAFETY: a virtual table's definition is a `VirtualTableDefinition`.
@@ -136,6 +141,14 @@ const dropVirtual = (o: Snapshot.ObjectSnapshot): globalThis.Array<string> => [
 const virtualTable = Migration.kind<VirtualTableDefinition>({
   create: createVirtual,
   drop: dropVirtual,
+  // An index of another table is filled again from it.
+  holdsData: (o) => o.definition.copy !== "rebuild",
+  losses: (before, after) =>
+    after.definition.copy === "rebuild"
+      ? []
+      : before.definition.columns
+          .filter((c) => !after.definition.columns.includes(c))
+          .map((c) => `drop column ${after.name}.${c}`),
   // A changed virtual table is recreated, keeping its rows.
   replace: (before, after) => {
     const b = before.definition;
@@ -169,6 +182,7 @@ export const renderer: Migration.Renderer = {
     create: (t) => [createTable(t)],
     drop: (t) => [`DROP TABLE ${quote(t.name)}`],
     alter: alterTable,
+    keepsValues,
   },
   kinds: { trigger, extension, virtual_table: virtualTable },
 };
@@ -230,6 +244,7 @@ export const dialect: MigrationFiles.Dialect = { renderer, migrator };
 export type Plan = Migration.Plan;
 export const {
   BaselineError,
+  DatabaseAheadError,
   DestructiveMigrationError,
   ForeignKeyError,
   StateError,

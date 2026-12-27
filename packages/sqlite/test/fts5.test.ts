@@ -29,6 +29,15 @@ const notes = Fts5.table(
 
 const app = Database.make("app", Fts5.extension, articles, articlesSearch, notes);
 
+const notesOf = (columns: Record<string, ReturnType<typeof Column.text>>) =>
+  Database.make("app", Fts5.extension, Fts5.table("notes", columns));
+const contentlessWords = (tokenize: string) =>
+  Database.make(
+    "other",
+    Fts5.extension,
+    Fts5.table("words", { text: Column.text() }, { content: "", tokenize }),
+  );
+
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
   effect.pipe(Effect.provide(layer({ filename: ":memory:" })));
 
@@ -158,6 +167,31 @@ describe("FTS5", () => {
             .where(Fts5.match(articlesSearch2, "indexed")),
         ).toEqual([{ id: 1 }]);
         void db;
+      }),
+    ),
+  );
+
+  it.effect("refuses changes that lose an index's own rows", () =>
+    run(
+      Effect.gen(function* () {
+        yield* Migrator.apply(notesOf({ text: Column.text(), tag: Column.text() }));
+        yield* Migrator.apply(contentlessWords("unicode61"));
+
+        const dropped = yield* Migrator.plan(notesOf({ text: Column.text() }));
+        expect(dropped.losses).toEqual(["drop column notes.tag"]);
+        // A contentless index can't be read back, so it starts again empty.
+        const emptied = yield* Effect.flip(Migrator.apply(contentlessWords("trigram")));
+        expect(emptied.message).toContain("recreate virtual_table words without its data");
+      }),
+    ),
+  );
+
+  it.effect("drops an index of another table without asking: it holds nothing of its own", () =>
+    run(
+      Effect.gen(function* () {
+        yield* Migrator.apply(app);
+        const plan = yield* Migrator.apply(Database.make("app", Fts5.extension, articles, notes));
+        expect(plan.destructive).toBe(false);
       }),
     ),
   );
