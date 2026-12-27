@@ -7,7 +7,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { it } from "@effect/vitest";
 import { describe, expect, expectTypeOf } from "vite-plus/test";
-import { Client, Database, eq, sql, Table, View } from "@thomasfosterau/effect-orm";
+import { Client, Constraint, Database, eq, sql, Table, View } from "@thomasfosterau/effect-orm";
 import { Column, Migrator, PgSchema } from "@thomasfosterau/effect-orm-pg";
 import { VersionTree } from "../src/index.ts";
 
@@ -95,6 +95,70 @@ describe("VersionTree", () => {
       }),
     ).toThrow(/collides/);
   });
+
+  it("renames views, and refuses names it can't give", () => {
+    const renamed = VersionTree.views(tree, tables, {
+      schema: catalogue,
+      pointers: { live: ["book"] },
+      branches: { work: true },
+      names: {
+        book_view: "current_book",
+        book_locale_view: "book_translation",
+        book_live_view: "published_book",
+        work_view: "any_work",
+      },
+    });
+    const { book, film } = renamed.leaves;
+    expect(Table.getName(book)).toBe("current_book");
+    expectTypeOf<Table.Name<typeof book>>().toEqualTypeOf<"current_book">();
+    expect(Table.getName(film)).toBe("film_view");
+    expectTypeOf<Table.Name<typeof film>>().toEqualTypeOf<"film_view">();
+    expect(Table.getName(renamed.keyed.book)).toBe("book_translation");
+    expectTypeOf<Table.Name<typeof renamed.keyed.book>>().toEqualTypeOf<"book_translation">();
+    const live = renamed.pointers.live.leaves.book;
+    expect(Table.getName(live)).toBe("published_book");
+    expectTypeOf<Table.Name<typeof live>>().toEqualTypeOf<"published_book">();
+    expect(Table.getName(renamed.branches.work)).toBe("any_work");
+    expectTypeOf<Table.Name<typeof renamed.branches.work>>().toEqualTypeOf<"any_work">();
+
+    expect(() => VersionTree.views(tree, tables, { names: { bok_view: "current_book" } })).toThrow(
+      /"bok_view" is not a view of the tree/,
+    );
+    expect(() => VersionTree.views(tree, tables, { names: { book_view: "film_view" } })).toThrow(
+      /two views would be named "film_view"/,
+    );
+  });
+
+  it.effect("puts constraints on the root version table", () =>
+    run(
+      Effect.gen(function* () {
+        const entityTree = VersionTree.define({ entity: { leaf: { label: Column.text() } } });
+        const constrained = VersionTree.tables(entityTree, {
+          root: {
+            versionConstraints: () => [
+              Constraint.check(
+                "valid_version",
+                sql`(action = 'create') = (version = 0)`.as(Schema.Boolean),
+              ),
+            ],
+          },
+        });
+        const constrainedApp = Database.make("constrained", VersionTree.group(constrained));
+        yield* Migrator.apply(constrainedApp);
+        const db = yield* Client.make(constrainedApp);
+        const { identity, version } = constrained.root;
+        yield* db.insert(identity).values({ id, type: "entity" });
+        yield* db.insert(version).values({ id, version: 0n, action: "create" });
+        const failure = yield* Effect.flip(
+          db.insert(version).values({ id, version: 1n, action: "create" }),
+        );
+        expect(failure).toMatchObject({
+          _tag: "CheckViolation",
+          constraint: Option.some("valid_version"),
+        });
+      }),
+    ),
+  );
 
   it("keeps the actor column's string name option backwards-compatible", () => {
     const conventional = VersionTree.tables(tree);

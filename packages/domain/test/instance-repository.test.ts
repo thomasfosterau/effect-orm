@@ -497,13 +497,17 @@ describe("OntologyTree.make", () => {
         { root: post, members: [post] },
         { tables: { root: { pointers: ["live"] } } },
       ),
-      { pointers: { live: ["HTMLPage2Go"] } },
+      {
+        pointers: { live: ["HTMLPage2Go"] },
+        names: { html_page2_go_live_view: "live_page" },
+      },
     );
     const view = named.leaves.HTMLPage2Go;
     expect(Table.getName(view)).toBe("html_page2_go_view");
     expectTypeOf<Table.Name<typeof view>>().toEqualTypeOf<"html_page2_go_view">();
     const live = named.pointers.live.leaves.HTMLPage2Go;
-    expect(Table.getName(live)).toBe("html_page2_go_live_view");
+    expect(Table.getName(live)).toBe("live_page");
+    expectTypeOf<Table.Name<typeof live>>().toEqualTypeOf<"live_page">();
     expectTypeOf<Table.Select<typeof live>["liveAt"]>().toEqualTypeOf<DateTime.Utc>();
     expectTypeOf(named.keyed).toEqualTypeOf<{}>();
   });

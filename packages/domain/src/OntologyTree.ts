@@ -331,23 +331,31 @@ type TranslatedName<Members extends Type.Any> = Members extends Type.Any
   : never;
 
 /** What `views` takes. */
-export interface ViewsConfig<PV> {
+export interface ViewsConfig<PV, V = {}> {
   /** The schema every view is created in; `public` when absent. */
   readonly schema?: PgSchema;
   /** Per pointer of `tables.root.pointers`, the types that get a view at the version it names. */
   readonly pointers?: PV;
+  /**
+   * Other names for some views, by the name each would have:
+   * `{ blog_post_view: "current_post" }`.
+   */
+  readonly names?: V;
 }
 
 /** The views of an aggregate's types, by the type's name. */
-export interface Views<Members extends Type.Any, PV = {}> {
+export interface Views<Members extends Type.Any, PV = {}, V = {}> {
   /** Every type's instances, its subtypes' included, at their current version (`${leaf}_view`). */
   readonly leaves: {
-    readonly [N in Members["name"]]: View<`${LeafOf<N>}_view`, InstanceRow<Named<Members, N>>>;
+    readonly [N in Members["name"]]: View<
+      VersionTree.ViewName<V, `${LeafOf<N>}_view`>,
+      InstanceRow<Named<Members, N>>
+    >;
   };
   /** Every translated type's, one row per locale (`${leaf}_locale_view`). */
   readonly keyed: {
     readonly [N in TranslatedName<Members>]: View<
-      `${LeafOf<N>}_locale_view`,
+      VersionTree.ViewName<V, `${LeafOf<N>}_locale_view`>,
       LocaleRow<Named<Members, N>>
     >;
   };
@@ -356,13 +364,13 @@ export interface Views<Members extends Type.Any, PV = {}> {
     readonly [P in keyof PV & string]: {
       readonly leaves: {
         readonly [N in PointerNames<PV, P> & Members["name"]]: View<
-          `${LeafOf<N>}_${P}_view`,
+          VersionTree.ViewName<V, `${LeafOf<N>}_${P}_view`>,
           Simplify<InstanceRow<Named<Members, N>> & PointerRow<P>>
         >;
       };
       readonly keyed: {
         readonly [N in PointerNames<PV, P> & TranslatedName<Members>]: View<
-          `${LeafOf<N>}_locale_${P}_view`,
+          VersionTree.ViewName<V, `${LeafOf<N>}_locale_${P}_view`>,
           Simplify<LocaleRow<Named<Members, N>> & PointerRow<P>>
         >;
       };
@@ -388,10 +396,11 @@ type PointerRow<P extends string> = { readonly [Q in `${P}At`]: DateTime.Utc };
 export const views = <
   Members extends Type.Any,
   const PV extends Readonly<globalThis.Record<string, ReadonlyArray<Members["name"]>>> = {},
+  const V extends Readonly<globalThis.Record<string, string>> = {},
 >(
   ontology: Derived<Members>,
-  config: ViewsConfig<PV> = {},
-): Views<Members, PV> => {
+  config: ViewsConfig<PV, V> = {},
+): Views<Members, PV, V> => {
   const { tree, tables, leaves } = ontology;
   const leafNamed = (name: string): string =>
     Option.getOrElse(Record.get(leaves, name), () =>
@@ -402,6 +411,7 @@ export const views = <
   const byLeaf = Record.map(pointers, (names) => Array.map(names, leafNamed));
   const derived = VersionTree.views(tree, tables, {
     ...(config.schema !== undefined && { schema: config.schema }),
+    ...(config.names !== undefined && { names: config.names }),
     // SAFETY: `leafNamed` gives leaves of the tree, whose names its run-time declaration can't type.
     pointers: cast<typeof byLeaf, Readonly<globalThis.Record<string, ReadonlyArray<never>>>>(
       byLeaf,
@@ -411,7 +421,7 @@ export const views = <
     Record.getSomes(Record.map(leaves, (leaf) => Record.get(found, leaf)));
   // SAFETY: each view was derived from its type's leaf, whose columns `InstanceRow` and
   // `LocaleRow` read.
-  return cast<object, Views<Members, PV>>({
+  return cast<object, Views<Members, PV, V>>({
     leaves: byType(derived.leaves),
     keyed: byType(derived.keyed),
     pointers: Record.map(derived.pointers, (each) => ({
