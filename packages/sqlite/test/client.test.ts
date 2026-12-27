@@ -1,13 +1,14 @@
 import * as Effect from "effect/Effect";
 import * as Array from "effect/Array";
 import * as Layer from "effect/Layer";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Reactivity from "effect/reactivity/Reactivity";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
-import { Client, Dialect, eq, sql as expression } from "@thomasfosterau/effect-orm";
+import { Client, Database, Dialect, eq, sql as expression } from "@thomasfosterau/effect-orm";
 import { Migrator } from "../src/index.ts";
 import { SqliteClient } from "../src/Client.ts";
 import { analytics, app, events, users } from "./schema.ts";
@@ -60,6 +61,22 @@ describe("Client", () => {
         expect(yield* db.databases.app.select({ name: users.name }).from(users)).toEqual([
           { name: "Ada" },
         ]);
+      }),
+    ),
+  );
+
+  it.live("refuses a database whose name would hide a client member", () =>
+    run(
+      Effect.gen(function* () {
+        const primary = Effect.succeed(yield* memory());
+        const members = Record.keys(yield* Client.make(Client.connect(app, { primary })));
+        const refused = yield* Effect.filter(members, (name) =>
+          Client.make(Client.connect(Database.make(name, { users }), { primary })).pipe(
+            Effect.as(false),
+            Effect.catchDefect(() => Effect.succeed(true)),
+          ),
+        );
+        expect(refused).toEqual(members.filter((name) => name !== "app"));
       }),
     ),
   );

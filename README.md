@@ -104,6 +104,8 @@ const program = Effect.gen(function* () {
 });
 ```
 
+A database can't have the name of a client member, such as `select`, `count` or `batch`: making the client fails.
+
 `Client.make(...)` with `Client.connect(database, { primary, replicas })` builds the same client as a plain value, from effects instead of layers, and `Client.make(app)` on its own uses the `SqlClient` from the environment. A library that queries an application's tables without knowing its declaration takes a `Client.AnyDatabaseClient`: every database client is one, and its builders accept any table.
 
 - **Routing by table.** Each query runs on the database that declares its `FROM` (or `INSERT`/`UPDATE`/`DELETE`) table. Joins have to stay inside that database. A table that no database declares is a type error. So is a table declared in two databases (say, per-tenant copies); address those through `db.<name>`.

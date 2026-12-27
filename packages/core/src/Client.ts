@@ -310,24 +310,30 @@ export type Client<Dbs extends Database.AnyDatabase> = Builders<Dbs> & {
     : DatabaseClient<Dbs>);
 
 /**
- * Names a database cannot have, because the client already uses them. Its
- * per-database client would be shadowed: `db.select`, `db.sql`, ...
+ * Names a database cannot have, because the client already uses them: one
+ * would hide the other. Typed by the client, so a new member can't be left out.
  */
-const reservedNames = HashSet.fromIterable([
-  "select",
-  "selectDistinct",
-  "insert",
-  "update",
-  "deleteFrom",
-  "mergeInto",
-  "databases",
-  "database",
-  "sql",
-  "replicas",
-  "dialect",
-  "transaction",
-  "inTransaction",
-]);
+const clientMembers: Readonly<globalThis.Record<keyof AnyDatabaseClient | "databases", true>> = {
+  select: true,
+  selectDistinct: true,
+  selectDistinctOn: true,
+  insert: true,
+  update: true,
+  deleteFrom: true,
+  mergeInto: true,
+  count: true,
+  with: true,
+  database: true,
+  databases: true,
+  sql: true,
+  replicas: true,
+  dialect: true,
+  transaction: true,
+  inTransaction: true,
+  batch: true,
+  execute: true,
+};
+const reservedNames = HashSet.fromIterable<string>(Record.keys(clientMembers));
 
 // ---------------------------------------------------------------------------
 // Connections
