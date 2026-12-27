@@ -31,7 +31,7 @@ import * as EffectMigrator from "effect/sql/Migrator";
 import type { SqlError } from "effect/sql/SqlError";
 import * as Client from "./Client.ts";
 import type * as Database from "./Database.ts";
-import { type Dialect, quoteQualified } from "./Dialect.ts";
+import { type Dialect, qualifiedName, quoteQualified } from "./Dialect.ts";
 import * as Snapshot from "./Snapshot.ts";
 import type { IndexDefinition } from "./TableIndex.ts";
 import * as Predicate from "effect/Predicate";
@@ -218,6 +218,44 @@ export interface Rendered {
   readonly recreated: ReadonlyArray<string>;
 }
 
+const nameOf = (o: ObjectSnapshot) => qualifiedName(Option.fromUndefinedOr(o.namespace), o.name);
+
+/**
+ * The removed objects to drop last: those an object that stays depended on (a
+ * table by a foreign key, an enum by a column), which can only go once that
+ * object is altered, and whatever they themselves depended on. An object whose
+ * name a new one takes has to go first all the same.
+ */
+const deferredDrops = (
+  from: Snapshot.Snapshot,
+  changes: ReadonlyArray<Snapshot.Change>,
+  droppedFirst: (key: string) => boolean,
+): ReadonlyArray<string> => {
+  const taken = HashSet.fromIterable(
+    changes.flatMap((c) =>
+      Predicate.isTagged(c, "Create") && c.object.kind !== Snapshot.namespaceKind
+        ? [nameOf(c.object)]
+        : [],
+    ),
+  );
+  const removed = HashSet.fromIterable(
+    changes.flatMap((c) =>
+      Predicate.isTagged(c, "Drop") &&
+      (c.object.kind === Snapshot.namespaceKind || !HashSet.has(taken, nameOf(c.object)))
+        ? [Snapshot.keyOf(c.object)]
+        : [],
+    ),
+  );
+  const deferred: globalThis.Array<string> = [];
+  // Dependents come after what they depend on, so each is settled before its dependencies.
+  Array.forEach(Array.reverse(from.objects), (o) => {
+    const k = Snapshot.keyOf(o);
+    if (droppedFirst(k) && !deferred.includes(k)) return;
+    deferred.push(...o.dependsOn.filter((d) => HashSet.has(removed, d)));
+  });
+  return deferred;
+};
+
 /** Render a diff. Throws `UnsupportedChangeError`. */
 export const render = (
   renderer: Renderer,
@@ -333,10 +371,13 @@ export const render = (
     if (MutableHashSet.has(dropFirst, k)) MutableHashMap.remove(inPlace, k);
   });
 
-  const statements: globalThis.Array<string> = [];
-  Array.forEach(Array.reverse(from.objects), (o) => {
-    if (MutableHashSet.has(dropFirst, key(o))) statements.push(...drop(o));
-  });
+  const deferred = deferredDrops(from, changes, (k) => MutableHashSet.has(dropFirst, k));
+  const drops = (last: boolean): ReadonlyArray<string> =>
+    Array.reverse(from.objects).flatMap((o) =>
+      MutableHashSet.has(dropFirst, key(o)) && deferred.includes(key(o)) === last ? drop(o) : [],
+    );
+
+  const statements: globalThis.Array<string> = [...drops(false)];
   const created = HashSet.fromIterable(
     changes.flatMap((c) => (Predicate.isTagged(c, "Create") ? [key(c.object)] : [])),
   );
@@ -355,6 +396,7 @@ export const render = (
         ),
       );
   });
+  statements.push(...drops(true));
   return { statements, recreated: [...recreate] };
 };
 

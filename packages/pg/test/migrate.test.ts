@@ -12,6 +12,9 @@ import {
   desc,
   eq,
   excluded,
+  Query,
+  scalar,
+  sql as expression,
   Table,
   View,
 } from "@thomasfosterau/effect-orm";
@@ -238,6 +241,61 @@ END`,
         ]);
         const db2 = yield* Client.make(redeclare({ people: people2, happyPeople: view2 }));
         expect(plain(yield* db2.select().from(view2))).toEqual([{ id: 1, name: "Ada", age: 36n }]);
+      }),
+    ),
+  );
+
+  it.effect("drops a type after the column that used it changes", () =>
+    run(
+      Effect.gen(function* () {
+        const status = Type.enum("status", ["draft", "live"]);
+        const typed = Table.make("pages", {
+          id: Column.integer().primaryKey(),
+          status: Column.enumOf(status),
+        });
+        yield* Migrator.apply(Database.make("app", { typed }));
+        const untyped = Table.make("pages", {
+          id: Column.integer().primaryKey(),
+          status: Column.text(),
+        });
+        const plan = yield* Migrator.apply(Database.make("app", { untyped }));
+        expect(plan.statements.map(head)).toEqual([`ALTER TABLE "pages"`, `DROP TYPE IF`]);
+      }),
+    ),
+  );
+
+  it.effect("drops an object first when a new one takes its name", () =>
+    run(
+      Effect.gen(function* () {
+        // A function reads "entries", first a table, then a view.
+        const signature = { args: {}, returns: Column.bigint() };
+        const table = Table.make("entries", { id: Column.integer().primaryKey() });
+        const total = Function.make("total", signature, () =>
+          Function.sql(
+            expression`${scalar(Query.unbound.select({ n: count() }).from(table))}`.as(
+              Schema.BigInt,
+            ),
+          ),
+        );
+        yield* Migrator.apply(Database.make("app", { table, total }));
+        const rows = Table.make("rows", { id: Column.integer().primaryKey() });
+        const view = View.make("entries", (q) => q.select({ id: rows.id }).from(rows));
+        const total2 = Function.make("total", signature, () =>
+          Function.sql(
+            expression`${scalar(Query.unbound.select({ n: count() }).from(view))}`.as(
+              Schema.BigInt,
+            ),
+          ),
+        );
+        const plan = yield* Migrator.apply(Database.make("app", { rows, view, total: total2 }), {
+          allowDestructive: true,
+        });
+        expect(plan.statements.map(head)).toEqual([
+          `DROP TABLE "entries"`,
+          `CREATE TABLE "rows"`,
+          `CREATE VIEW "entries"`,
+          `CREATE OR REPLACE`,
+        ]);
       }),
     ),
   );
