@@ -190,15 +190,25 @@ export const constraintDefinition = (c: Snapshot.ConstraintSnapshot): string => 
 const addConstraint = (t: string, c: Snapshot.ConstraintSnapshot): string =>
   `${t} ADD ${constraintDefinition(c)}${c.notValid ? " NOT VALID" : ""}`;
 
+/** The names of a column's constraints that an index backs. */
+const indexedOn = (table: Snapshot.TableSnapshot, c: Snapshot.ColumnSnapshot) => [
+  ...(c.primaryKey ? [`${table.name}_pkey`] : []),
+  ...(c.unique ? [`${table.name}_${c.name}_key`] : []),
+];
+
+/** The names of the constraints declared on a table's columns. */
+const columnConstraints = (table: Snapshot.TableSnapshot): ReadonlyArray<string> =>
+  table.definition.columns.flatMap((c) => [
+    ...indexedOn(table, c),
+    ...(c.references ? [referenceName(table.name, c)] : []),
+  ]);
+
 /**
  * The names of a table's constraints that an index backs. Postgres keeps them
  * with its schema's tables, views and indexes, so no two may be the same.
  */
 const indexedConstraints = (table: Snapshot.TableSnapshot): ReadonlyArray<string> => [
-  ...table.definition.columns.flatMap((c) => [
-    ...(c.primaryKey ? [`${table.name}_pkey`] : []),
-    ...(c.unique ? [`${table.name}_${c.name}_key`] : []),
-  ]),
+  ...table.definition.columns.flatMap((c) => indexedOn(table, c)),
   ...(table.definition.constraints ?? []).flatMap((c) =>
     c.type === "primaryKey" || c.type === "unique" || c.type === "exclude" ? [c.name] : [],
   ),
@@ -803,6 +813,7 @@ export const renderer: Migration.Renderer = {
     // Renamed rather than dropped early, which needs `CASCADE` while a foreign key points to one.
     namedConstraints: {
       names: indexedConstraints,
+      onColumns: columnConstraints,
       rename: (t, from, to) => `ALTER TABLE ${qn(t)} RENAME CONSTRAINT ${q(from)} TO ${q(to)}`,
     },
   },

@@ -43,7 +43,13 @@ import {
 } from "../../Expr.ts";
 import type * as Json from "../../Json.ts";
 import * as Table from "../../Table.ts";
-import { type PostgresOnlyClause, setOperations, type SetOperations } from "./compound.ts";
+import {
+  type Operand,
+  OperandId,
+  type PostgresOnlyClause,
+  setOperations,
+  type SetOperations,
+} from "./compound.ts";
 import type { ReactiveOptions } from "./keys.ts";
 import { isFlatSelection, type Plan, preview, type SqlPreview } from "./plan.ts";
 import { type Embedded, embedFields, EmbedId, namedAliases } from "./returning.ts";
@@ -237,7 +243,7 @@ export class SelectQuery<
     return new SelectQuery({ ...this.state, ...patch });
   }
 
-  private ops = setOperations(() => ({ _tag: "Select", state: this.state }));
+  private ops = setOperations(() => this[OperandId]());
   // SAFETY: the set operations combine this select's state; `SelectSetOperations` types them by its
   // selection.
   union: SelectSetOperations<Sel, TM, Nullable, Joined, Outer, Bound>["union"] = this.ops
@@ -559,6 +565,11 @@ export class SelectQuery<
     };
   }
 
+  /** @internal */
+  [OperandId](): Operand {
+    return { _tag: "Select", state: this.state };
+  }
+
   /** @internal What `insert(...).select(query)` inserts. */
   [InsertSourceId](): InsertSourceState {
     return { state: this.state };
@@ -728,7 +739,7 @@ export class SelectQuery<
     return options?.keys ?? keysOf(this.state);
   }
 
-  private fromPrimary() {
+  private fromPrimary(): Effect.Effect<unknown, QueryError, unknown> {
     return Effect.provideService(this.asEffect(), ReadFromPrimary, true);
   }
 

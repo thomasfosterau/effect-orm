@@ -268,20 +268,22 @@ This phase builds on the engine that already exists (state table, dependency gra
 - Error types accumulate along the chain. The schema value is itself an `Effect` that yields the query builder for the latest version, and `.layer(name)` provides it as a service.
 - `rebuild` deletes and reopens the database and replays the chain, which is handy in development.
 
-We keep what IndexedDB lacks, a declarative diff: DDL between two versions is still planned automatically, and nobody calls `createObjectStore` by hand. What we borrow is the chain, for the changes a diff can't infer: data movement, renames and transitions. A `Database` stays a single declaration until it needs one. Then `.add(next, step)` appends a version:
+We keep what IndexedDB lacks, a declarative diff: DDL between two versions is still planned automatically, and nobody calls `createObjectStore` by hand. What we borrow is the chain, for the changes a diff can't infer: data movement, renames and transitions. A `Database` stays a single declaration until it needs one. Then `Database.add` appends a named version, which lists only what changed (done):
 
 ```ts
-const v1 = Database.make("app", { users }); // users.name
-const app = v1.add({ users: usersV2 }, (from, to) =>
+const app = Database.make("app", { users: usersV1, posts }).pipe(
   // users.name split into firstName / lastName
-  Backfill.make(to.users, {
-    set: { firstName: splitFirst(from.users.name), lastName: splitLast(from.users.name) },
-  }),
+  Database.add(
+    "split-name",
+    { users: usersV2 },
+    { drops: ["users.name"], run: (from, to) => splitNames(from, to) },
+  ),
+  Database.add("accounts", { accounts }, { renames: { users: "accounts" } }),
 );
 ```
 
 - **Typed on both sides.** `from` and `to` are clients typed against the two versions, the same way `IndexedDbDatabase` hands a migration two `Transaction`s. During an expand/contract window, both shapes physically exist, so `from` and `to` are both real.
-- **The chain is the history.** The state table records the step index next to the snapshot, so a database only runs the steps it is missing, as IndexedDB does with `oldVersion`. Steps without data movement need no `.add`: editing the latest declaration and letting the diff do the work stays the default.
+- **The chain is the history.** The state table records the names of the versions run next to the snapshot, so a database only runs the ones it is missing. IndexedDB records a position (`oldVersion`) instead, which clashes when two branches each add a version. Changes that lose and move nothing need no `add`: editing the latest declaration and letting the diff do the work stays the default.
 - **Squash old steps.** Once every database has passed a step (`Migrator.status` knows), it can be folded into the base declaration, so the chain stays short. This also answers open question 6: transitions and renames live in a chain step, not as permanent hints on columns.
 - **`rebuild` for development and tests.** `Migrator.rebuild(db)` drops everything and replays the chain from scratch, so the chain is tested every time the test suite runs.
 
@@ -293,13 +295,13 @@ const app = v1.add({ users: usersV2 }, (from, to) =>
 
 **3b. Data migrations as first-class steps**
 
-4. **Data migrations as chain steps** (M, done: `Database.add`, run by `Migrator.apply` and recorded in `_effect_orm_steps`; folders refuse chains). A data migration is the step function of `.add(next, (from, to) => ...)`, so it runs exactly once per database and is recorded in the state table with its result. The planner puts it between the expand DDL and the contract DDL of its step: for example, after a column is added and before that column becomes `NOT NULL`. `from` and `to` are clients typed against the old and new versions, and its errors are typed and accumulate along the chain, as in `IndexedDbDatabase`. When it shares a transaction with its schema step, a failure rolls both back.
+4. **Data migrations as chain steps** (M, done: `Database.add(name, objects, { drops, lossy, renames, run })`, run by `Migrator.apply`; folders refuse chains). A data migration is a version's `run`, so it runs exactly once per database and is recorded in the state table with its result. The planner puts it between the expand DDL and the contract DDL of its step: for example, after a column is added and before that column becomes `NOT NULL`. `from` and `to` are clients typed against the old and new versions, and its errors are typed and accumulate along the chain, as in `IndexedDbDatabase`. When it shares a transaction with its schema step, a failure rolls both back.
 5. **Batched backfills** (M). `Backfill.make(users, { set: { displayName: sql`...` }, where: isNull(users.displayName), batchSize: 1000, schedule })` runs in key-ordered batches, each in its own transaction, instead of one long transaction that locks the table. It resumes from the last key recorded in the state table, is throttled by an Effect `Schedule`, and reports progress through spans and logs. Because `where` only selects rows that haven't been filled, rerunning it is safe.
 6. **Testing data migrations** (S). `Migrator.test` sets up a database at the previous snapshot, seeds it (with Phase 7's seeding), runs the plan and lets you assert on the rows.
 
 **3c. Expand/contract made easy**
 
-7. **Declared transitions** (L). A transition is a chain step that says how the new version relates to the old one, for example `.add(next, { rename: { "users.name": "users.fullName" }, strategy: "expand-contract" })`, or a step with `forward` and `backward` functions over `from` and `to` for a type change. The planner splits any change that would break running code into phases:
+7. **Declared transitions** (L). A transition is a chain step that says how the new version relates to the old one, for example `Database.add("full-name", { users }, { renames: { "users.name": "fullName" }, strategy: "expand-contract" })` (`renames` is done, in place; the strategy is not), or a step with `forward` and `backward` functions over `from` and `to` for a type change. The planner splits any change that would break running code into phases:
    - **Expand:** add the new column or table without its final constraints, keep the old and new shapes in sync on every write, backfill existing rows in batches (3b), and add constraints as `NOT VALID`, then `VALIDATE`.
    - **Deploy:** release the app version that uses the new shape.
    - **Contract:** remove the sync, drop the old shape, and apply the final `NOT NULL` and constraints.

@@ -126,6 +126,10 @@ export const empty: Snapshot = { version: 2, objects: [] };
 
 export const keyOf = (o: ObjectSnapshot): string => SchemaObject.key(o.kind, o.name, o.namespace);
 
+/** @internal A snapshot's objects by key. */
+export const byKey = (snapshot: Snapshot): HashMap.HashMap<string, ObjectSnapshot> =>
+  HashMap.fromIterable(snapshot.objects.map((o) => [keyOf(o), o] as const));
+
 /** The kind of the objects that stand for Postgres schemas (namespaces). */
 export const namespaceKind = "schema";
 
@@ -357,7 +361,7 @@ const withNamespaces = (
 export const sortByDependency = (
   objects: ReadonlyArray<ObjectSnapshot>,
 ): ReadonlyArray<ObjectSnapshot> => {
-  const byKey = HashMap.fromIterable(objects.map((o) => [keyOf(o), o] as const));
+  const known = HashMap.fromIterable(objects.map((o) => [keyOf(o), o] as const));
   const out: globalThis.Array<ObjectSnapshot> = [];
   const seen = MutableHashSet.empty<string>();
   const visit = (o: ObjectSnapshot) => {
@@ -365,7 +369,7 @@ export const sortByDependency = (
     if (MutableHashSet.has(seen, k)) return;
     MutableHashSet.add(seen, k);
     Array.forEach(o.dependsOn, (d) => {
-      Option.map(HashMap.get(byKey, d), visit);
+      Option.map(HashMap.get(known, d), visit);
     });
     out.push(o);
   };
@@ -390,7 +394,7 @@ const fillable = (c: ColumnSnapshot) =>
  * `before`'s form until the step is done.
  */
 export const expand = (before: Snapshot, after: Snapshot): Snapshot => {
-  const old = HashMap.fromIterable(before.objects.map((o) => [keyOf(o), o] as const));
+  const old = byKey(before);
   const kept = HashSet.fromIterable(after.objects.map(keyOf));
   const objects = after.objects.map((o): ObjectSnapshot => {
     const found = HashMap.get(old, keyOf(o));
@@ -422,6 +426,28 @@ export const expand = (before: Snapshot, after: Snapshot): Snapshot => {
     objects: sortByDependency([
       ...objects,
       ...before.objects.filter((o) => !HashSet.has(kept, keyOf(o))),
+    ]),
+  };
+};
+
+/**
+ * What a version changes, made to a database that is not quite at the
+ * version before: `state`, with each object that differs between `before`
+ * and `after` as `after` has it. On `before` itself, that is `after`.
+ */
+export const patch = (state: Snapshot, before: Snapshot, after: Snapshot): Snapshot => {
+  const held = byKey(state);
+  const old = byKey(before);
+  const known = HashSet.fromIterable([...before.objects, ...after.objects].map(keyOf));
+  return {
+    version: 2,
+    objects: sortByDependency([
+      ...after.objects.flatMap((o) =>
+        Option.exists(HashMap.get(old, keyOf(o)), (b) => Equal.equals(b, o))
+          ? Option.toArray(HashMap.get(held, keyOf(o)))
+          : [o],
+      ),
+      ...state.objects.filter((o) => !HashSet.has(known, keyOf(o))),
     ]),
   };
 };
@@ -504,7 +530,7 @@ const diffConstraints = (
  * destructive), which is the safe reading.
  */
 export const diff = (from: Snapshot, to: Snapshot): ReadonlyArray<Change> => {
-  const before = HashMap.fromIterable(from.objects.map((o) => [keyOf(o), o] as const));
+  const before = byKey(from);
   const after = HashSet.fromIterable(to.objects.map(keyOf));
   const changes: globalThis.Array<Change> = [];
   Array.forEach(to.objects, (object) => {
@@ -573,13 +599,19 @@ export const describe = (change: Change): string => {
 // Storage
 // ---------------------------------------------------------------------------
 
+/** What a migrator records: the snapshot, and the named versions the database has run. */
+export interface State extends Snapshot {
+  readonly versions?: ReadonlyArray<string>;
+}
+
 /** Decodes a snapshot stored as JSON text, as migrators keep it. */
-export const SnapshotFromJson: Schema.Codec<Snapshot, string> =
+export const SnapshotFromJson: Schema.Codec<State, string> =
   // SAFETY: the struct decodes every field of `Snapshot` but an object's definition, which the
   // migrator stored from a `Snapshot`, so it has its kind's shape.
   Schema.fromJsonString(
     Schema.Struct({
       version: Schema.Literal(2),
+      versions: Schema.optionalKey(Schema.Array(Schema.String)),
       objects: Schema.Array(
         Schema.Struct({
           kind: Schema.String,

@@ -21,7 +21,7 @@ import {
   type SqlPreview,
 } from "./plan.ts";
 import { type Embedded, EmbedId } from "./returning.ts";
-import type { AnySelect, CteOptions, Derived, SelectQuery } from "./select.ts";
+import type { CteOptions, Derived, SelectQuery } from "./select.ts";
 import type { Selection, TableNotInQuery, TablesDialects, Unbound } from "./selection.ts";
 import {
   isLimited,
@@ -42,10 +42,18 @@ export type SetOperator =
   | "EXCEPT"
   | "EXCEPT ALL";
 
-/** A query that can stand in a set operation. */
-export type AnySetOperand =
-  | SelectQuery<any, any, any, any, any, any, any>
-  | CompoundQuery<any, any, any, any>;
+export const OperandId: unique symbol = Symbol.for("effect-orm/Query/Operand");
+export type OperandId = typeof OperandId;
+
+/**
+ * A query that can stand in a set operation: a select or a compound query.
+ * Naming only what a set operation reads keeps checking an operand cheap,
+ * where comparing it with a whole `SelectQuery` instantiates every method.
+ */
+export interface AnySetOperand extends Subquery<any, any> {
+  /** @internal */
+  [OperandId](): Operand;
+}
 
 export type OperandRow<Q> = Q extends Subquery<infer R, any> ? R : never;
 /** The dialects of a select's tables (see `Table.Dialects`); a compound query's are not tracked. */
@@ -105,12 +113,6 @@ export const planOrdered = (s: SelectState, keys: ReadonlyArray<string>): Plan =
   );
   return planSelection(ordered, outerJoined(s), (path) => path.join("."));
 };
-
-export const operandOf = (q: AnySetOperand): Operand =>
-  // SAFETY: a set operand that is not a compound query is a select builder.
-  q instanceof CompoundQuery
-    ? { _tag: "Compound", state: q["state"] }
-    : { _tag: "Select", state: (q as AnySelect)["state"] };
 
 export const operandKeys = (o: Operand): ReadonlyArray<string> =>
   Predicate.isTagged(o, "Compound")
@@ -198,7 +200,7 @@ export const combine = (
       (op.startsWith("INTERSECT") && s.parts.some((p) => !p.op.startsWith("INTERSECT")));
     base = wrap ? compoundStart(left, conn) : s;
   }
-  const operand = operandOf(right);
+  const operand = right[OperandId]();
   if (Predicate.isTagged(operand, "Select")) planOrdered(operand.state, base.keys);
   return new CompoundQuery({ ...base, parts: [...base.parts, { op, operand }] });
 };
@@ -334,7 +336,7 @@ export class CompoundQuery<
     super();
   }
 
-  private ops = setOperations(() => ({ _tag: "Compound", state: this.state }));
+  private ops = setOperations(() => this[OperandId]());
   // SAFETY: the set operations combine this query's state; `SetOperations` types them by its row.
   union: SetOperations<Row, Outer, A, Bound>["union"] = this.ops.union as any;
   // SAFETY: the set operations combine this query's state; `SetOperations` types them by its row.
@@ -377,6 +379,11 @@ export class CompoundQuery<
     });
     // SAFETY: the table is built from this query's columns, named `A`, as the signature states.
     return table as any;
+  }
+
+  /** @internal */
+  [OperandId](): Operand {
+    return { _tag: "Compound", state: this.state };
   }
 
   /** @internal */

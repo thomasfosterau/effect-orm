@@ -27,7 +27,6 @@ import {
   type CteOptions,
   type Derived,
   SelectBuilder,
-  type SelectQuery,
   type Selection,
   SourceKeys,
   type UnboundQuery,
@@ -125,7 +124,10 @@ const builders: QueryBuilders = {
 };
 
 /** Any query a view can be defined by. */
-export type AnyQuery = SelectQuery<AnyFields, any, any, any, any, any, any>;
+export interface AnyQuery extends Effect.Effect<ReadonlyArray<AnyFields>, any, any> {
+  /** @internal */
+  viewDefinition(nameOf: (key: string, field: Option.Option<AnyExpr>) => string): ViewDefinition;
+}
 
 /** A view's definition: a query over the tables it names. */
 export type Define<Q> = (q: QueryBuilders) => Q & NoMissingTables<Q>;
@@ -147,7 +149,7 @@ export const unsafeMake = (options: {
   readonly kind: string;
   readonly namespace: Option.Option<string>;
   readonly name: string;
-  readonly define: (q: QueryBuilders) => SelectQuery<AnyFields, any, any, any, any, any, any>;
+  readonly define: (q: QueryBuilders) => AnyQuery;
   readonly definition?: UnknownFields;
   readonly options: Option.Option<ViewOptions>;
 }): any =>
@@ -163,7 +165,7 @@ export const unsafeMake = (options: {
 const makeView = (
   namespace: Option.Option<string>,
   name: string,
-  define: (q: QueryBuilders) => SelectQuery<AnyFields, any, any, any, any, any, any>,
+  define: (q: QueryBuilders) => AnyQuery,
   options: Option.Option<ViewOptions>,
   kind = "view",
   extra: UnknownFields = {},
@@ -202,10 +204,7 @@ const makeView = (
   };
 };
 
-export const make = <
-  const Name extends string,
-  Q extends SelectQuery<AnyFields, any, any, any, any, any, any>,
->(
+export const make = <const Name extends string, Q extends AnyQuery>(
   name: Name,
   define: (q: QueryBuilders) => Q & NoMissingTables<Q>,
   options?: ViewOptions,
@@ -214,7 +213,7 @@ export const make = <
 /** `make`, for a view in a namespace (a Postgres schema). */
 export const makeIn =
   (namespace: string) =>
-  <const Name extends string, Q extends SelectQuery<AnyFields, any, any, any, any, any, any>>(
+  <const Name extends string, Q extends AnyQuery>(
     name: Name,
     define: (q: QueryBuilders) => Q & NoMissingTables<Q>,
     options?: ViewOptions,
