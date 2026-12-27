@@ -28,6 +28,7 @@ import {
 } from "@thomasfosterau/effect-orm";
 import { Column as Pg } from "@thomasfosterau/effect-orm-pg";
 import { Column as Lite } from "@thomasfosterau/effect-orm-sqlite";
+import * as MigrationFiles from "@thomasfosterau/effect-orm/MigrationFiles";
 import { LibSQL } from "../src/LibSQL.ts";
 import { Generate, SchemaProvider, SchemaResource, type SchemaProps } from "../src/index.ts";
 
@@ -179,6 +180,34 @@ const applyWithAlchemy = (out: string, dialect: "postgres" | "sqlite") =>
 // Tests
 // ---------------------------------------------------------------------------
 
+const sharesLedger = <E>(
+  dialect: Generate.Dialect,
+  versions: readonly [Database.AnyDatabase, Database.AnyDatabase, Database.AnyDatabase],
+  client: Layer.Layer<SqlClient.SqlClient, E>,
+) =>
+  it.live(`shares applyFolder's ledger with Alchemy's runner (${dialect})`, () =>
+    run(
+      (out) =>
+        Effect.gen(function* () {
+          const [first, second, third] = versions;
+          const next = (database: Database.AnyDatabase) =>
+            Generate.generate(options(database, dialect, out, true));
+          const applyFolder = MigrationFiles.applyFolder(out, { ledger: true });
+          yield* next(first);
+          expect(yield* applyFolder).toBe(1);
+          // Alchemy skips the first migration and applies the second.
+          yield* next(second);
+          yield* applyWithAlchemy(out, dialect);
+          // applyFolder skips both and applies the third.
+          yield* next(third);
+          expect(yield* applyFolder).toBe(1);
+          yield* applyWithAlchemy(out, dialect);
+          expect(yield* applyFolder).toBe(0);
+        }),
+      client,
+    ),
+  );
+
 describe("Generate", () => {
   it.live("writes the first migration, then nothing while the declaration is unchanged", () =>
     run((out) =>
@@ -284,6 +313,9 @@ describe("Generate", () => {
       SqliteClient.layer({ filename: ":memory:" }),
     ),
   );
+
+  sharesLedger("postgres", [pgV1, pgV2, pgV1], PgliteClient.layer());
+  sharesLedger("sqlite", [liteV1, liteV2, liteV1], SqliteClient.layer({ filename: ":memory:" }));
 });
 
 // A folder drizzle-kit 1.0 wrote for the same schema as `pgV1`.

@@ -181,16 +181,25 @@ const generate = Command.make(
       Flag.withDescription("Write an empty migration with this name, to fill in by hand"),
       Flag.optional,
     ),
+    name: Flag.String("name").pipe(
+      Flag.withDescription("What the migration does, for its folder's name"),
+      Flag.optional,
+    ),
   },
-  ({ custom }) =>
+  ({ custom, name }) =>
     eachTarget((t) =>
       Effect.gen(function* () {
         if (Option.isSome(custom)) {
+          if (Option.isSome(name))
+            return yield* fail("Pass --custom <name> or --name <name>, not both");
           const written = yield* MigrationFiles.custom({ out: t.out, name: custom.value });
           return yield* Console.log(`${t.database.name}: wrote ${written}, to fill in`);
         }
         yield* MigrationFiles.withoutSteps(t.database);
-        const generated = yield* MigrationFiles.generate(fileOptions(t));
+        const generated = yield* MigrationFiles.generate({
+          ...fileOptions(t),
+          ...definedKeys({ name: Option.getOrUndefined(name) }),
+        });
         yield* Console.log(
           Option.match(generated.written, {
             onNone: () => `${t.database.name}: no changes`,

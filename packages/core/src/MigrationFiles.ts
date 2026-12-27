@@ -31,6 +31,7 @@ import * as Migration from "./Migration.ts";
 import * as Snapshot from "./Snapshot.ts";
 import * as Predicate from "effect/Predicate";
 import * as Array from "effect/Array";
+import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
 import * as String from "effect/String";
 import * as Order from "effect/Order";
@@ -106,6 +107,11 @@ export interface GenerateOptions {
   readonly out: string;
   /** Allow migrations that drop tables or columns. */
   readonly allowDestructive?: boolean;
+  /**
+   * What the migration does, added to its folder's name:
+   * `add search index` writes `{timestamp}_{database}_add_search_index`.
+   */
+  readonly name?: string;
 }
 
 /** A pending migration that would drop tables or columns. Nothing was written. */
@@ -402,7 +408,7 @@ export const generate = Effect.fn("effect-orm.generate")(function* (options: Gen
     written = yield* Effect.asSome(
       writeMigration(
         options.out,
-        options.database,
+        options.name === undefined ? options.database : `${options.database}_${options.name}`,
         // Postgres and SQLite runners send the file whole, so every statement
         // ends with a semicolon; MySQL-style runners split on the markers.
         next.statements
@@ -656,6 +662,21 @@ export class ApplyFolderError extends Data.TaggedError("ApplyFolderError")<{
   }
 }
 
+/**
+ * The migrations a ledger records are not the ones in the folder. Nothing
+ * was run: applying the rest would build a database no fresh one matches.
+ */
+export class LedgerMismatchError extends Data.TaggedError("LedgerMismatchError")<{
+  readonly problems: ReadonlyArray<string>;
+}> {
+  override get message() {
+    return `${ledgerTable} does not match the migrations folder:\n${this.problems.map((p) => `  - ${p}`).join("\n")}\nAdd a migration instead of changing an applied one, or rebuild the database.`;
+  }
+}
+
+/** The table Alchemy records applied migrations in, which `applyFolder`'s `ledger` shares. */
+export const ledgerTable = "__alchemy_migrations";
+
 /** The statements of each migration under `out`, oldest first. */
 export const readFolder = Effect.fn("effect-orm.readFolder")(function* (out: string) {
   const read = Effect.fnUntraced(function* (dir: string) {
@@ -666,31 +687,97 @@ export const readFolder = Effect.fn("effect-orm.readFolder")(function* (out: str
       .split(statementBreakpoint)
       .map((statement) => statement.trim())
       .filter((statement) => String.isNonEmpty(statement));
-    return Option.some({ dir, statements });
+    return Option.some({ dir, statements, text: found.value.text });
   });
   return Array.getSomes(
     yield* Effect.forEach(yield* listMigrations(out), read, { concurrency: 1 }),
   );
 });
 
+export interface ApplyFolderOptions {
+  /**
+   * Record each migration in {@link ledgerTable} and skip the recorded ones,
+   * so the folder can be applied to the same database again as it grows. The
+   * table is the one Alchemy's database resources keep, so either can carry
+   * on from the other. Off by default.
+   */
+  readonly ledger?: boolean;
+}
+
+/** Alchemy's own definition of its table, so that it takes over one made here. */
+const createLedger = {
+  postgres: `CREATE TABLE IF NOT EXISTS "${ledgerTable}" (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at bigint, name text, applied_at timestamp with time zone DEFAULT now())`,
+  sqlite: `CREATE TABLE IF NOT EXISTS "${ledgerTable}" (id INTEGER PRIMARY KEY, hash text NOT NULL, created_at numeric, name text, applied_at TEXT)`,
+};
+
+const LedgerRow = Schema.Struct({ name: Schema.String, hash: Schema.String });
+
+/** Creates the ledger if needed. Returns the hash of each migration it records, by folder name. */
+const readLedger = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
+  yield* sql.unsafe(
+    sql.onDialectOrElse({ sqlite: () => createLedger.sqlite, orElse: () => createLedger.postgres }),
+  );
+  const rows = yield* sql.unsafe(`SELECT name, hash FROM "${ledgerTable}" WHERE name IS NOT NULL`)
+    .withoutTransform;
+  const recorded = yield* Schema.decodeUnknownEffect(Schema.Array(LedgerRow))(rows).pipe(
+    Effect.orDie,
+  );
+
+  // Alchemy once recorded a folder as `{dir}/migration.sql`.
+  return HashMap.fromIterable(
+    recorded.map((r) => [r.name.replace(/\/migration\.sql$/, ""), r.hash] as const),
+  );
+});
+
 /**
- * Run every migration under `out` against an empty database, oldest first,
- * each in its own transaction. Records nothing, so it is for databases made
- * for the run, such as a test database; deploys apply the folder with their
- * own tool (Alchemy, drizzle-kit's `migrate`). Returns how many ran.
+ * Run the migrations under `out`, oldest first, each in its own transaction.
+ * Returns how many ran.
+ *
+ * It records nothing by default, so it is for empty databases made for the
+ * run, such as a test database; deploys apply the folder with their own tool
+ * (Alchemy, drizzle-kit's `migrate`). With `ledger: true` it records each
+ * migration and skips the ones already recorded, for a database that is kept,
+ * such as a local one. It then fails with {@link LedgerMismatchError}, before
+ * running anything, when a recorded migration was edited or removed, or a new
+ * one sorts before a recorded one. Don't run two at once on one database.
  */
-export const applyFolder = Effect.fn("effect-orm.applyFolder")(function* (out: string) {
+export const applyFolder = Effect.fn("effect-orm.applyFolder")(function* (
+  out: string,
+  options: ApplyFolderOptions = {},
+) {
   const sql = yield* SqlClient.SqlClient;
-  const migrations = yield* readFolder(out);
+  const migrations = yield* Effect.forEach(
+    yield* readFolder(out),
+    (m) => Effect.map(sha256(m.text), (hash) => ({ ...m, hash })),
+    { concurrency: 1 },
+  );
+  const applied = options.ledger ? yield* readLedger(sql) : HashMap.empty<string, string>();
+  const isApplied = (m: { readonly dir: string }) => HashMap.has(applied, m.dir);
+  const remaining = migrations.filter((m) => !isApplied(m));
+  const newest = Array.findLast(migrations, isApplied);
+  const problems = [
+    ...[...HashMap.keys(applied)]
+      .filter((name) => !migrations.some((m) => m.dir === name))
+      .map((name) => `${name} was applied, but is not in the folder`),
+    ...migrations
+      .filter((m) => Option.exists(HashMap.get(applied, m.dir), (hash) => hash !== m.hash))
+      .map((m) => `${m.dir} was changed after it was applied`),
+    ...remaining
+      .filter((m) => Option.exists(newest, (n) => m.dir < n.dir))
+      .map((m) => `${m.dir} is new, but sorts before an applied migration`),
+  ];
+  if (Array.isReadonlyArrayNonEmpty(problems)) return yield* new LedgerMismatchError({ problems });
+  const record = (m: (typeof migrations)[number]) =>
+    sql`INSERT INTO ${sql.literal(`"${ledgerTable}"`)} (hash, created_at, name, applied_at) VALUES (${m.hash}, ${parseTimestamp(m.dir)}, ${m.dir}, CURRENT_TIMESTAMP)`;
   yield* Effect.forEach(
-    migrations,
+    remaining,
     (migration) =>
       sql
         .withTransaction(
           Effect.forEach(migration.statements, (statement) => sql.unsafe(statement), {
             concurrency: 1,
             discard: true,
-          }),
+          }).pipe(Effect.andThen(options.ledger ? record(migration) : Effect.void)),
         )
         .pipe(
           Effect.mapError((cause) => new ApplyFolderError({ migration: migration.dir, cause })),
@@ -698,5 +785,5 @@ export const applyFolder = Effect.fn("effect-orm.applyFolder")(function* (out: s
     { concurrency: 1, discard: true },
   );
 
-  return migrations.length;
+  return remaining.length;
 });

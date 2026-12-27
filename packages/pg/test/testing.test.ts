@@ -102,6 +102,58 @@ describe("isRetryableConnectFailure", () => {
 });
 
 describe("MigrationFiles.applyFolder", () => {
+  /** A folder of migrations, and how to add one. */
+  const folder = Effect.fn("folder")(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const out = yield* fs.makeTempDirectoryScoped();
+
+    const write = (dir: string, text: string) =>
+      fs
+        .makeDirectory(path.join(out, dir), { recursive: true })
+        .pipe(Effect.andThen(fs.writeFileString(path.join(out, dir, "migration.sql"), text)));
+    return {
+      out,
+      write,
+      remove: (dir: string) => fs.remove(path.join(out, dir), { recursive: true }),
+    };
+  });
+
+  it.live("keeps a ledger, and refuses a folder that no longer matches it", () =>
+    Effect.gen(function* () {
+      const { out, remove, write } = yield* folder();
+      const sql = yield* SqlClient.SqlClient;
+      const apply = MigrationFiles.applyFolder(out, { ledger: true });
+      yield* write("20260101000000_app", `CREATE TABLE "a" ("id" integer);`);
+      expect(yield* apply).toBe(1);
+      expect(yield* apply).toBe(0);
+      yield* write("20260103000000_app", `CREATE TABLE "b" ("id" integer);`);
+      expect(yield* apply).toBe(1);
+
+      // A migration that fails leaves neither its changes nor its record.
+      const broken = "20260104000000_app";
+      yield* write(broken, `CREATE TABLE "c" ("id" integer);\n--> statement-breakpoint\nnonsense;`);
+      expect(yield* Effect.flip(apply)).toMatchObject({ migration: broken });
+      yield* write(broken, `CREATE TABLE "c" ("id" integer);`);
+      expect(yield* apply).toBe(1);
+
+      yield* write("20260101000000_app", `CREATE TABLE "a" ("id" text);`);
+      yield* write("20260102000000_app", `CREATE TABLE "d" ("id" integer);`);
+      yield* remove(broken);
+      expect(yield* Effect.flip(apply)).toMatchObject({
+        _tag: "LedgerMismatchError",
+        problems: [
+          "20260104000000_app was applied, but is not in the folder",
+          "20260101000000_app was changed after it was applied",
+          "20260102000000_app is new, but sorts before an applied migration",
+        ],
+      });
+      expect(
+        yield* sql`SELECT name, created_at FROM "__alchemy_migrations" ORDER BY id LIMIT 1`,
+      ).toEqual([{ name: "20260101000000_app", created_at: Date.UTC(2026, 0, 1) }]);
+    }).pipe(Effect.scoped, Effect.provide(Layer.merge(PgliteClient.layer(), NodeServices.layer))),
+  );
+
   it.live("runs every migration in a folder, in order, and names a failing one", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

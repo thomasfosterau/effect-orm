@@ -154,6 +154,18 @@ const app = Database.make("app", {
   usersByName: Index.make("users_name_idx", users, [users.name]),
 });
 
+// Two branches off `a` that each added a migration, both merged.
+const branches = (
+  left: globalThis.Array<unknown>,
+  right: globalThis.Array<unknown>,
+): globalThis.Array<DrizzleKit.SnapshotFile> => [
+  { folder: "20260101000000_init", snapshot: base },
+  { folder: "20260102000000_left", snapshot: diff("b", ["a"], left) },
+  { folder: "20260103000000_right", snapshot: diff("c", ["a"], right) },
+];
+const addActive = { op: "create", row: column("users", "active", "boolean") };
+const addIndex = { op: "create", row: index("users", "users_name_idx", ["name"]) };
+
 describe("DrizzleKit.reconstruct", () => {
   it("replays deltas over the base, merging both parents of a merge", () => {
     const state = DrizzleKit.reconstruct(files);
@@ -163,6 +175,61 @@ describe("DrizzleKit.reconstruct", () => {
     );
     expect(Array.sort(columns, Order.String)).toEqual(["active", "handle", "id", "name"]);
     expect(state.rows.some((r) => r.name === "users_name_idx")).toBe(true);
+  });
+
+  it("replays unmerged heads that changed different things, as drizzle-kit applies them", () => {
+    const state = DrizzleKit.reconstruct(branches([addActive], [addIndex]));
+    // The id the next migration continues from.
+    expect(state.id).toBe("c");
+    expect(state.rows.filter((r) => r.name === "active" || r.name === "users_name_idx")).toEqual([
+      addIndex.row,
+      addActive.row,
+    ]);
+    // A later migration on one branch only.
+    const longer = [
+      ...branches([addActive], [addIndex]),
+      {
+        folder: "20260104000000_left2",
+        snapshot: diff(
+          "d",
+          ["b"],
+          [{ op: "alter", key: key("columns", "users", "active"), set: { notNull: true } }],
+        ),
+      },
+    ];
+    expect(DrizzleKit.reconstruct(longer).rows).toContainEqual({ ...addActive.row, notNull: true });
+  });
+
+  it("replays unmerged heads whose snapshots hold every entity", () => {
+    const whole = (id: string, ...added: ReadonlyArray<unknown>) => ({
+      ...base,
+      id,
+      prevIds: ["a"],
+      ddl: [...base.ddl, ...added],
+    });
+    const state = DrizzleKit.reconstruct([
+      { folder: "20260101000000_init", snapshot: base },
+      { folder: "20260102000000_left", snapshot: whole("b", addActive.row) },
+      { folder: "20260103000000_right", snapshot: whole("c", addIndex.row) },
+    ]);
+    expect(state.rows).toHaveLength(base.ddl.length + 2);
+    expect(state.rows).toContainEqual(addActive.row);
+  });
+
+  it("names what unmerged heads both changed", () => {
+    const nickname = key("columns", "users", "nickname");
+    const alter = (set: { readonly notNull?: boolean; readonly default?: string }) => ({
+      op: "alter",
+      key: nickname,
+      set,
+    });
+    expect(() =>
+      DrizzleKit.reconstruct(branches([alter({ notNull: false })], [alter({ default: "'x'" })])),
+    ).toThrow(/20260102000000_left, 20260103000000_right.* columns public\.users\.nickname\./);
+    // Dropping a column can take the other branch's index on it along.
+    expect(() =>
+      DrizzleKit.reconstruct(branches([{ op: "drop", key: nickname }], [addIndex])),
+    ).toThrow(/columns public\.users\.nickname and indexes public\.users_name_idx/);
   });
 
   it("refuses unmerged heads, missing parents and pre-1.0 folders", () => {
