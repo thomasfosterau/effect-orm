@@ -24,12 +24,12 @@ catalog:
   "@alchemy.run/github": 2.0.0-beta.88
   # alchemy.run.ts's security settings.
   "@thomasfosterau/alchemy-github": ^0.1.1
-  "@effect/sql-pglite": ^4.2.1
+  "@effect/sql-pglite": ^4.2.2
   "@electric-sql/pglite": ^0.6.4
   "@electric-sql/pglite-postgis": ~0.3.4
-  "@effect/sql-sqlite-node": ^4.2.1
+  "@effect/sql-sqlite-node": ^4.2.2
   "@types/node": ^26.6.12
-  effect: ^4.2.1
+  effect: ^4.2.2
   sqlite-vec: 0.1.9
   typescript: ^7.1.2
   "@changesets/cli": ^3.0.3
@@ -37,7 +37,7 @@ catalog:
   # in its `components` table; move it together with vite-plus and typescript.
   "@effect/tsgo": 0.80.0
   # Moves with `effect`.
-  "@effect/vitest": ^4.2.1
+  "@effect/vitest": ^4.2.2
   "@enfect/oxlint": ^0.14.0
   fallow: 3.59.1
   # Exact: `effect-tsgo patch` supports only the oxlint and tsrs this
@@ -48,10 +48,10 @@ catalog:
   "@alchemy.run/cloudflare": 2.0.0-beta.88
   "@alchemy.run/sql": 2.0.0-beta.88
   "@cloudflare/workers-types": ^5.20261223.1
-  "@effect/platform-node": ^4.2.1
-  "@effect/sql-d1": ^4.2.1
-  "@effect/sql-libsql": ^4.2.1
-  "@effect/sql-pg": ^4.2.1
+  "@effect/platform-node": ^4.2.2
+  "@effect/sql-d1": ^4.2.2
+  "@effect/sql-libsql": ^4.2.2
+  "@effect/sql-pg": ^4.2.2
   alchemy: 2.0.0-beta.88
   # The kernel whose VersionTree model effect-orm-domain stores.
   "@thomasfosterau/effect-domain": ^0.2.1
