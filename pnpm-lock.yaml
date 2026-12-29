@@ -235,8 +235,8 @@ catalogs:
       specifier: ^0.1.1
       version: 0.1.1
     '@thomasfosterau/effect-domain':
-      specifier: ^0.2.0
-      version: 0.2.0
+      specifier: ^0.2.1
+      version: 0.2.1
     '@types/node':
       specifier: ^26.6.12
       version: 26.6.12
@@ -390,7 +390,7 @@ importers:
         version: 0.6.4
       '@thomasfosterau/effect-domain':
         specifier: 'catalog:'
-        version: 0.2.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.4.0))(effect@4.2.1)
+        version: 0.2.1(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.4.0))(effect@4.2.1)
       effect:
         specifier: 'catalog:'
         version: 4.2.1
@@ -1731,8 +1731,8 @@ packages:
       alchemy: ^2.0.0-beta.87
       effect: ^4.1.4
 
-  '@thomasfosterau/effect-domain@0.2.0':
-    resolution: {integrity: sha512-dUWqBZNIz5pUlokPBYSn++HyUCYgoKLLhPWE3vlau5cgmdqB2TLoMKNZpy5j0uLgvl70ySgfVdZ+wpFczo9VOg==}
+  '@thomasfosterau/effect-domain@0.2.1':
+    resolution: {integrity: sha512-g6qx28eS6djP9sf4mqWyFjq9mm2BfCzJ67zzzzygcgRICv7tfCQe5LXAzB6M3kPl0KGDnNWqkxGaob1xiiSzoQ==}
     engines: {node: '>=22'}
     peerDependencies:
       effect: ^4.2.0
@@ -3817,7 +3817,7 @@ snapshots:
       alchemy: 2.0.0-beta.88(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.4.0))(@voidzero-dev/vite-plus-core@8.4.4001(@types/node@26.6.12)(typescript@7.1.2)(yaml@2.9.1))(effect@4.2.1)(ws@8.23.1)
       effect: 4.2.1
 
-  '@thomasfosterau/effect-domain@0.2.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.4.0))(effect@4.2.1)':
+  '@thomasfosterau/effect-domain@0.2.1(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.4.0))(effect@4.2.1)':
     dependencies:
       '@thomasfosterau/effect-ext': 0.13.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.4.0))(effect@4.2.1)
       effect: 4.2.1
