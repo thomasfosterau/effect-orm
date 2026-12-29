@@ -26,7 +26,7 @@ catalog:
   "@thomasfosterau/alchemy-github": ^0.1.1
   "@effect/sql-pglite": ^4.2.1
   "@electric-sql/pglite": ^0.6.4
-  "@electric-sql/pglite-postgis": ~0.3.3
+  "@electric-sql/pglite-postgis": ~0.3.4
   "@effect/sql-sqlite-node": ^4.2.1
   "@types/node": ^26.6.12
   effect: ^4.2.1
