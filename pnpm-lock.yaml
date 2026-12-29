@@ -226,8 +226,8 @@ catalogs:
       specifier: ^0.6.4
       version: 0.6.4
     '@electric-sql/pglite-postgis':
-      specifier: ~0.3.3
-      version: 0.3.3
+      specifier: ~0.3.4
+      version: 0.3.4
     '@enfect/oxlint':
       specifier: ^0.14.0
       version: 0.14.0
@@ -445,7 +445,7 @@ importers:
         version: 0.6.4
       '@electric-sql/pglite-postgis':
         specifier: 'catalog:'
-        version: 0.3.3(@electric-sql/pglite@0.6.4)
+        version: 0.3.4(@electric-sql/pglite@0.6.4)
       effect:
         specifier: 'catalog:'
         version: 4.2.1
@@ -892,10 +892,10 @@ packages:
       effect: ^4.2.1
       vitest: '>=5.0.0 <6.0.0'
 
-  '@electric-sql/pglite-postgis@0.3.3':
-    resolution: {integrity: sha512-thoubpiLPmigRr7Q4CDmty7MXQ4rtNoVFyJJkeMu2B7LaJvOfx6frCEcqlHAVVLKBXoKSD+1aciVuKYYK0wddg==}
+  '@electric-sql/pglite-postgis@0.3.4':
+    resolution: {integrity: sha512-yxjH7dAfhgYRKdvSY0/BQSFoCxk9D2LLkchNYi3iK4DVO+5CnicRQ1enZHObqmCUxhbTj+LcEI9Hd0LG1Ju3vQ==}
     peerDependencies:
-      '@electric-sql/pglite': 0.6.3
+      '@electric-sql/pglite': 0.6.4
 
   '@electric-sql/pglite@0.5.17':
     resolution: {integrity: sha512-8SvKjiUjaU+0O0dbxjOfN+jXz14TEqDWbwDkYOW1aQ11y/ph2JvFVI27ABBo5nfw+ZfSqy4hKCNlbnbB1TDE+g==}
@@ -3311,7 +3311,7 @@ snapshots:
       - '@vitest/ui'
       - vite
 
-  '@electric-sql/pglite-postgis@0.3.3(@electric-sql/pglite@0.6.4)':
+  '@electric-sql/pglite-postgis@0.3.4(@electric-sql/pglite@0.6.4)':
     dependencies:
       '@electric-sql/pglite': 0.6.4
 
