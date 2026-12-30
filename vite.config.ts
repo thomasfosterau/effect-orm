@@ -1752,7 +1752,7 @@ export default defineConfig({
           // Lint warnings may only go down (lint-budget.json).
           "node scripts/lint-budget.ts",
           // A module in an import cycle can load or fail depending on what is imported first.
-          "vp exec fallow architecture --cycles",
+          "vp exec fallow architecture --only-rules cycles",
           "vp run build",
           // A 200-table, 150-view schema must stay within budget.json.
           "node packages/integration/bench/types/run.ts",
