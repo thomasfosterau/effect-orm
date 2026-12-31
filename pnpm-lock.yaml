@@ -232,8 +232,8 @@ catalogs:
       specifier: ^0.14.0
       version: 0.14.0
     '@thomasfosterau/alchemy-github':
-      specifier: ^0.1.1
-      version: 0.1.1
+      specifier: ^0.3.3
+      version: 0.3.3
     '@thomasfosterau/effect-domain':
       specifier: ^0.2.1
       version: 0.2.1
@@ -292,7 +292,7 @@ importers:
         version: 0.14.0
       '@thomasfosterau/alchemy-github':
         specifier: 'catalog:'
-        version: 0.1.1(@alchemy.run/github@2.0.0-beta.88(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.2(effect@4.2.2)(redis@6.4.0))(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(typescript@7.1.2)(yaml@2.9.1))(effect@4.2.2)(ws@8.23.4))(effect@4.2.2))(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.2(effect@4.2.2)(redis@6.4.0))(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(typescript@7.1.2)(yaml@2.9.1))(effect@4.2.2)(ws@8.23.4))(effect@4.2.2)
+        version: 0.3.3(@alchemy.run/github@2.0.0-beta.88(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.2(effect@4.2.2)(redis@6.4.0))(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(typescript@7.1.2)(yaml@2.9.1))(effect@4.2.2)(ws@8.23.4))(effect@4.2.2))(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.2(effect@4.2.2)(redis@6.4.0))(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(typescript@7.1.2)(yaml@2.9.1))(effect@4.2.2)(ws@8.23.4))(effect@4.2.2)
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.12
@@ -794,10 +794,20 @@ packages:
     peerDependencies:
       effect: ~4.1.7
 
+  '@distilled.cloud/core@1.0.0-rc.24':
+    resolution: {integrity: sha512-ysb3aRgsY6k3gcBghyg76njm/Qw6mzrwvbDfAfw6w0x56n5dw2sOxIuYHoNyIZGH2EsGrn/l8JaSKwhd5vozQg==}
+    peerDependencies:
+      effect: ~4.2.0
+
   '@distilled.cloud/github@1.0.0-rc.23':
     resolution: {integrity: sha512-28tQqxFycxpSblzT0K+KO3+MsupVZk/GDPASIDIl2SfHNODBxxYGMl4Q/j5uuYg3r4GrQyAMotqEZaTPKB7skg==}
     peerDependencies:
       effect: ~4.1.7
+
+  '@distilled.cloud/github@1.0.0-rc.24':
+    resolution: {integrity: sha512-f9t1GF3rLFmmwVzAh2sNNxos5dCbmBdcUZGPrVNLc1sL+1teyVY4hfhPaasRPtOEhSaqfAISO2xGJdPPd8nuEg==}
+    peerDependencies:
+      effect: ~4.2.0
 
   '@distilled.cloud/iceberg@1.0.0-rc.23':
     resolution: {integrity: sha512-R69oW90+u7r7bw3tYJ1yKhpdugT7qQHLlOAE2JVI5IpJd+7RE7HF26AgBMTANUdo2ZTCS/Qzb1ztmwQUsub6rw==}
@@ -1728,8 +1738,8 @@ packages:
     peerDependencies:
       '@testing-library/dom': '>=7.21.4'
 
-  '@thomasfosterau/alchemy-github@0.1.1':
-    resolution: {integrity: sha512-4sNgzHeuVow7ytAoQOWgPDmBbdrbKbIinTFQBY8kpenQw5fzgLaS34WIAMcCoxQAsGowFMNhK/9db6FgVBxNwA==}
+  '@thomasfosterau/alchemy-github@0.3.3':
+    resolution: {integrity: sha512-t1EX6uvH6m5C9McRdHP55nB5baz68IjE9oUIdc2yWY0GBtB9fLC6nMXS8jZLtbJemgkTYk8/xFoPdOTR19Xyug==}
     peerDependencies:
       '@alchemy.run/github': ^2.0.0-beta.87
       alchemy: ^2.0.0-beta.87
@@ -3215,9 +3225,18 @@ snapshots:
     dependencies:
       effect: 4.2.2
 
+  '@distilled.cloud/core@1.0.0-rc.24(effect@4.2.2)':
+    dependencies:
+      effect: 4.2.2
+
   '@distilled.cloud/github@1.0.0-rc.23(effect@4.2.2)':
     dependencies:
       '@distilled.cloud/core': 1.0.0-rc.23(effect@4.2.2)
+      effect: 4.2.2
+
+  '@distilled.cloud/github@1.0.0-rc.24(effect@4.2.2)':
+    dependencies:
+      '@distilled.cloud/core': 1.0.0-rc.24(effect@4.2.2)
       effect: 4.2.2
 
   '@distilled.cloud/iceberg@1.0.0-rc.23(effect@4.2.2)':
@@ -3819,10 +3838,10 @@ snapshots:
     dependencies:
       '@testing-library/dom': 10.4.2
 
-  '@thomasfosterau/alchemy-github@0.1.1(@alchemy.run/github@2.0.0-beta.88(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.2(effect@4.2.2)(redis@6.4.0))(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(typescript@7.1.2)(yaml@2.9.1))(effect@4.2.2)(ws@8.23.4))(effect@4.2.2))(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.2(effect@4.2.2)(redis@6.4.0))(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(typescript@7.1.2)(yaml@2.9.1))(effect@4.2.2)(ws@8.23.4))(effect@4.2.2)':
+  '@thomasfosterau/alchemy-github@0.3.3(@alchemy.run/github@2.0.0-beta.88(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.2(effect@4.2.2)(redis@6.4.0))(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(typescript@7.1.2)(yaml@2.9.1))(effect@4.2.2)(ws@8.23.4))(effect@4.2.2))(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.2(effect@4.2.2)(redis@6.4.0))(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(typescript@7.1.2)(yaml@2.9.1))(effect@4.2.2)(ws@8.23.4))(effect@4.2.2)':
     dependencies:
       '@alchemy.run/github': 2.0.0-beta.88(alchemy@2.0.0-beta.88(@effect/platform-node@4.2.2(effect@4.2.2)(redis@6.4.0))(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(typescript@7.1.2)(yaml@2.9.1))(effect@4.2.2)(ws@8.23.4))(effect@4.2.2)
-      '@distilled.cloud/github': 1.0.0-rc.23(effect@4.2.2)
+      '@distilled.cloud/github': 1.0.0-rc.24(effect@4.2.2)
       alchemy: 2.0.0-beta.88(@effect/platform-node@4.2.2(effect@4.2.2)(redis@6.4.0))(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(typescript@7.1.2)(yaml@2.9.1))(effect@4.2.2)(ws@8.23.4)
       effect: 4.2.2
 

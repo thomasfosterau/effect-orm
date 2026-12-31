@@ -23,7 +23,7 @@ pmOnFail: ignore
 catalog:
   "@alchemy.run/github": 2.0.0-beta.88
   # alchemy.run.ts's security settings.
-  "@thomasfosterau/alchemy-github": ^0.1.1
+  "@thomasfosterau/alchemy-github": ^0.3.3
   "@effect/sql-pglite": ^4.2.2
   "@electric-sql/pglite": ^0.6.4
   "@electric-sql/pglite-postgis": ~0.3.4
