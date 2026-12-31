@@ -39,7 +39,7 @@ catalog:
   # Moves with `effect`.
   "@effect/vitest": ^4.2.2
   "@enfect/oxlint": ^0.14.0
-  fallow: 3.59.1
+  fallow: 4.1.0
   # Exact: `effect-tsgo patch` supports only the oxlint and tsrs this
   # vite-plus bundles, so it moves with @effect/tsgo.
   vite-plus: 1.12.0
