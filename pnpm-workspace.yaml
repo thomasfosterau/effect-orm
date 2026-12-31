@@ -23,7 +23,7 @@ pmOnFail: ignore
 catalog:
   "@alchemy.run/github": 2.0.0-beta.88
   # alchemy.run.ts's security settings.
-  "@thomasfosterau/alchemy-github": ^0.1.1
+  "@thomasfosterau/alchemy-github": ^0.3.3
   "@effect/sql-pglite": ^4.2.2
   "@electric-sql/pglite": ^0.6.4
   "@electric-sql/pglite-postgis": ~0.3.4
@@ -56,6 +56,10 @@ catalog:
   # The kernel whose VersionTree model effect-orm-domain stores.
   "@thomasfosterau/effect-domain": ^0.2.1
   workerd: ^1.20261223.1
+
+overrides:
+  # One copy, at the release `@alchemy.run/github` uses. Move it with alchemy.
+  "@thomasfosterau/alchemy-github>@distilled.cloud/github": 1.0.0-rc.23
 
 # Agent skills dependencies ship (pnpm 12.11+). Only `fallow` is linked, since
 # the repository is already set up.
