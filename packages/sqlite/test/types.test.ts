@@ -314,8 +314,8 @@ export const typeTests = () => {
 
   // --- views -----------------------------------------------------------------
 
-  const authorsView = View.make("authors_view", (q) =>
-    q
+  const authorsView = View.make("authors_view", (queryBuilders) =>
+    queryBuilders
       .select({ id: users.id, posts: count(posts.id), latest: posts.title })
       .from(users)
       .leftJoin(posts, eq(posts.authorId, users.id))
@@ -334,7 +334,7 @@ export const typeTests = () => {
   // Columns of a view are expressions like any other.
   void gt(authorsView.posts, 1);
   // @ts-expect-error a view's selection must come from tables in its query
-  View.make("bad", (q) => q.select({ title: posts.title }).from(users));
+  View.make("bad", (queryBuilders) => queryBuilders.select({ title: posts.title }).from(users));
   // @ts-expect-error views cannot be written to
   withView.insert(authorsView);
   withView.select().from(authorsView).where(gt(authorsView.posts, 1));
@@ -342,11 +342,17 @@ export const typeTests = () => {
   // --- Table-level constraints -----------------------------------------------
 
   const parent = Table.make("parent", { id: Column.integer(), tag: Column.text() });
-  Table.make("child", { pid: Column.integer(), ptag: Column.text() }, (t) => [
-    Constraint.primaryKey({ columns: [t.pid, t.ptag] }),
-    Constraint.foreignKey({ columns: [t.pid, t.ptag], foreignColumns: [parent.id, parent.tag] }),
-    // @ts-expect-error the foreign columns' types must line up with the columns'
-    Constraint.foreignKey({ columns: [t.pid, t.ptag], foreignColumns: [parent.tag, parent.id] }),
+  Table.make("child", { pid: Column.integer(), ptag: Column.text() }, (table) => [
+    Constraint.primaryKey({ columns: [table.pid, table.ptag] }),
+    Constraint.foreignKey({
+      columns: [table.pid, table.ptag],
+      foreignColumns: [parent.id, parent.tag],
+    }),
+    Constraint.foreignKey({
+      columns: [table.pid, table.ptag],
+      // @ts-expect-error the foreign columns' types must line up with the columns'
+      foreignColumns: [parent.tag, parent.id],
+    }),
   ]);
   // @ts-expect-error a key over another table's column
   Table.make("c2", { a: Column.integer() }, () => [Constraint.unique().on(parent.id)]);

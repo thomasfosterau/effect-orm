@@ -8,7 +8,7 @@ const snapshotOf = (job: PgCron.Job<"nightly">) => {
   const found = Snapshot.fromDatabase(
     Database.make("app", PgCron.extension, job),
     Dialect.postgres,
-  ).objects.find((o) => o.kind === "cronJob");
+  ).objects.find((objectSnapshot) => objectSnapshot.kind === "cronJob");
   assert(found !== undefined);
   return found;
 };

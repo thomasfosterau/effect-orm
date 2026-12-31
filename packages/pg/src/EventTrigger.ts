@@ -79,27 +79,29 @@ export const make = (name: string, options: Options): EventTrigger =>
     { name },
   );
 
-const q = Dialect.postgres.quote;
+const quote = Dialect.postgres.quote;
 
 /** The migrator's renderer for `eventTrigger` objects. */
 export const kinds = {
   eventTrigger: Migration.kind<EventTriggerDefinition>({
-    create: (o) => {
-      const d = o.definition;
+    create: (options) => {
+      const definition = options.definition;
       return [
-        `CREATE EVENT TRIGGER ${q(o.name)} ON ${d.on}${
-          d.tags ? ` WHEN TAG IN (${d.tags.map(Dialect.postgres.literal).join(", ")})` : ""
-        } EXECUTE FUNCTION ${d.function}()`,
-        ...(d.enabled ? [] : [`ALTER EVENT TRIGGER ${q(o.name)} DISABLE`]),
+        `CREATE EVENT TRIGGER ${quote(options.name)} ON ${definition.on}${
+          definition.tags
+            ? ` WHEN TAG IN (${definition.tags.map(Dialect.postgres.literal).join(", ")})`
+            : ""
+        } EXECUTE FUNCTION ${definition.function}()`,
+        ...(definition.enabled ? [] : [`ALTER EVENT TRIGGER ${quote(options.name)} DISABLE`]),
       ];
     },
-    drop: (o) => [`DROP EVENT TRIGGER IF EXISTS ${q(o.name)}`],
+    drop: (options) => [`DROP EVENT TRIGGER IF EXISTS ${quote(options.name)}`],
     replace: (before, after) => {
-      const { enabled: eb, ...b } = before.definition;
-      const { enabled: ea, ...a } = after.definition;
-      if (!Equal.equals(a, b)) return Option.none();
+      const { enabled: eb, ...firstRest } = before.definition;
+      const { enabled: ea, ...secondRest } = after.definition;
+      if (!Equal.equals(secondRest, firstRest)) return Option.none();
       return Option.some(
-        eb === ea ? [] : [`ALTER EVENT TRIGGER ${q(after.name)} ${ea ? "ENABLE" : "DISABLE"}`],
+        eb === ea ? [] : [`ALTER EVENT TRIGGER ${quote(after.name)} ${ea ? "ENABLE" : "DISABLE"}`],
       );
     },
   }),

@@ -108,12 +108,12 @@ export const expressionTypeTests = () => {
   });
 
   check("in a query", () => {
-    const q = db
+    const selectQuery = db
       .select({ about: coalesce(users.bio, users.name), views: coalesce(posts.views, 0) })
       .from(users)
       .leftJoin(posts, eq(users.id, posts.authorId))
       .orderBy(asc(users.age, { nulls: "last" }));
-    expectTypeOf<Success<ReturnType<typeof q.asEffect>>>().toEqualTypeOf<
+    expectTypeOf<Success<ReturnType<typeof selectQuery.asEffect>>>().toEqualTypeOf<
       ReadonlyArray<{ readonly about: string; readonly views: Option.Option<number> }>
     >();
   });

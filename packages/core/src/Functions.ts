@@ -55,11 +55,12 @@ const text = (...args: ReadonlyArray<unknown>): AnyCodec => resultOf(Schema.Stri
 const int = (...args: ReadonlyArray<unknown>): AnyCodec => resultOf(SqlInt, ...args);
 const number = (...args: ReadonlyArray<unknown>): AnyCodec => resultOf(SqlNumber, ...args);
 
-const arg = (a: unknown, schema: AnyCodec): Node => (isExpr(a) ? a.node : param(a, schema));
+const arg = (value: unknown, schema: AnyCodec): Node =>
+  isExpr(value) ? value.node : param(value, schema);
 
 const call = (name: string, args: ReadonlyArray<Node>): Node => {
   const parts: globalThis.Array<string | Node> = [`${name}(`];
-  args.forEach((a, i) => parts.push(...(i === 0 ? [a] : [", ", a])));
+  args.forEach((node, index) => parts.push(...(index === 0 ? [node] : [", ", node])));
   parts.push(")");
   return raw(...parts);
 };
@@ -78,32 +79,35 @@ type Str = OrNullable<string>;
  *     db.select().from(users).orderBy(asc(collate(users.name, "C")))
  */
 export const collate = <T extends Str, L extends string>(
-  s: Expr<T, L>,
+  expr: Expr<T, L>,
   collation: string | CollationRef,
-): Result<T, L> => make(raw("(", s.node, ` COLLATE ${collationSql(collation)})`), s.schema);
+): Result<T, L> => make(raw("(", expr.node, ` COLLATE ${collationSql(collation)})`), expr.schema);
 
 const text1 =
   (name: string) =>
-  <T extends Str, L extends string>(s: Expr<T, L>): Result<Nullable<T, string>, L> =>
-    make(call(name, [s.node]), text(s));
+  <T extends Str, L extends string>(expr: Expr<T, L>): Result<Nullable<T, string>, L> =>
+    make(call(name, [expr.node]), text(expr));
 
 export const lower = text1("lower");
 export const upper = text1("upper");
 
 /** The number of characters (not bytes). */
 export const length = <T extends Str, L extends string>(
-  s: Expr<T, L>,
-): Result<Nullable<T, number>, L> => make(call("length", [s.node]), int(s));
+  expr: Expr<T, L>,
+): Result<Nullable<T, number>, L> => make(call("length", [expr.node]), int(expr));
 
 const trimmer =
   (name: string) =>
   <T extends Str, L extends string, const C extends Arg<string> = never>(
-    s: Expr<T, L>,
+    expr: Expr<T, L>,
     characters?: C,
   ): Result<Nullable<T | ArgType<C>, string>, L | ArgTables<C>> =>
     make(
-      call(name, characters === undefined ? [s.node] : [s.node, arg(characters, Schema.String)]),
-      text(s, characters),
+      call(
+        name,
+        characters === undefined ? [expr.node] : [expr.node, arg(characters, Schema.String)],
+      ),
+      text(expr, characters),
     );
 
 /** Removes spaces (or any of `characters`) from both ends. */
@@ -123,7 +127,7 @@ export const substr = <
   const S extends Arg<number>,
   const N extends Arg<number> = never,
 >(
-  s: Expr<T, L>,
+  expr: Expr<T, L>,
   start: S,
   len?: N,
 ): Result<Nullable<T | ArgType<S> | ArgType<N>, string>, L | ArgTables<S> | ArgTables<N>> =>
@@ -131,10 +135,10 @@ export const substr = <
     call(
       "substr",
       len === undefined
-        ? [s.node, arg(start, Schema.Int)]
-        : [s.node, arg(start, Schema.Int), arg(len, Schema.Int)],
+        ? [expr.node, arg(start, Schema.Int)]
+        : [expr.node, arg(start, Schema.Int), arg(len, Schema.Int)],
     ),
-    text(s, start, len),
+    text(expr, start, len),
   );
 
 /** Every occurrence of `from` replaced with `to`. */
@@ -144,58 +148,58 @@ export const replace = <
   const F extends Arg<string>,
   const R extends Arg<string>,
 >(
-  s: Expr<T, L>,
+  expr: Expr<T, L>,
   from: F,
   to: R,
 ): Result<Nullable<T | ArgType<F> | ArgType<R>, string>, L | ArgTables<F> | ArgTables<R>> =>
   make(
-    call("replace", [s.node, arg(from, Schema.String), arg(to, Schema.String)]),
-    text(s, from, to),
+    call("replace", [expr.node, arg(from, Schema.String), arg(to, Schema.String)]),
+    text(expr, from, to),
   );
 
 /**
- * The position of the first `search` in `s`, counted from 1, or 0 when it
+ * The position of the first `search` in `expr`, counted from 1, or 0 when it
  * does not occur: Postgres `strpos`, SQLite `instr`.
  */
 export const position = <T extends Str, L extends string, const F extends Arg<string>>(
-  s: Expr<T, L>,
+  expr: Expr<T, L>,
   search: F,
 ): Result<Nullable<T | ArgType<F>, number>, L | ArgTables<F>> => {
-  const args = [s.node, arg(search, Schema.String)];
+  const args = [expr.node, arg(search, Schema.String)];
   return make(
     variant({ postgres: call("strpos", args), sqlite: call("instr", args) }),
-    int(s, search),
+    int(expr, search),
   );
 };
 
-/** The first `n` characters. */
+/** The first `value` characters. */
 export const left = <T extends Str, L extends string, const N extends Arg<number>>(
-  s: Expr<T, L>,
-  n: N,
+  expr: Expr<T, L>,
+  value: N,
 ): Result<Nullable<T | ArgType<N>, string>, L | ArgTables<N>> => {
-  const count = arg(n, Schema.Int);
+  const count = arg(value, Schema.Int);
   return make(
     variant({
-      postgres: call("left", [s.node, count]),
-      sqlite: call("substr", [s.node, raw("1"), count]),
+      postgres: call("left", [expr.node, count]),
+      sqlite: call("substr", [expr.node, raw("1"), count]),
     }),
-    text(s, n),
+    text(expr, value),
   );
 };
 
-/** The last `n` characters. */
+/** The last `value` characters. */
 export const right = <T extends Str, L extends string, const N extends Arg<number>>(
-  s: Expr<T, L>,
-  n: N,
+  expr: Expr<T, L>,
+  value: N,
 ): Result<Nullable<T | ArgType<N>, string>, L | ArgTables<N>> => {
-  const count = arg(n, Schema.Int);
+  const count = arg(value, Schema.Int);
   return make(
     variant({
-      postgres: call("right", [s.node, count]),
+      postgres: call("right", [expr.node, count]),
       // substr counts a negative start from the end, and treats 0 as 1: start at length - n + 1.
-      sqlite: raw("substr(", s.node, ", max(length(", s.node, ") - ", count, " + 1, 1))"),
+      sqlite: raw("substr(", expr.node, ", max(length(", expr.node, ") - ", count, " + 1, 1))"),
     }),
-    text(s, n),
+    text(expr, value),
   );
 };
 
@@ -212,8 +216,8 @@ export const concat = <
   ...rest: Rest
 ): Result<Nullable<T | ArgType<Rest[number]>, string>, L | ArgTables<Rest[number]>> => {
   const parts: globalThis.Array<string | Node> = ["(", first.node];
-  Array.forEach(rest, (r) => {
-    parts.push(" || ", arg(r, Schema.String));
+  Array.forEach(rest, (result) => {
+    parts.push(" || ", arg(result, Schema.String));
   });
   parts.push(")");
   return make(raw(...parts), text(first, ...rest));
@@ -227,8 +231,8 @@ type Num = OrNullable<number>;
 
 const math1 =
   (name: string) =>
-  <T extends Num, L extends string>(x: Expr<T, L>): Result<Nullable<T, number>, L> =>
-    make(call(name, [x.node]), number(x));
+  <T extends Num, L extends string>(expr: Expr<T, L>): Result<Nullable<T, number>, L> =>
+    make(call(name, [expr.node]), number(expr));
 
 export const abs = math1("abs");
 /** The smallest integer not less than `x`. */
@@ -247,51 +251,51 @@ export const ln = math1("ln");
 export const log10 = math1("log10");
 
 /**
- * `x` rounded to `digits` decimal places (0 by default), halves away from
- * zero. On Postgres, `x` is cast to `numeric`: `round` with digits needs
+ * `expr` rounded to `digits` decimal places (0 by default), halves away from
+ * zero. On Postgres, `expr` is cast to `numeric`: `round` with digits needs
  * it, and `round` of a `double precision` rounds halves to even.
  */
 export const round = <T extends Num, L extends string, const D extends Arg<number> = never>(
-  x: Expr<T, L>,
+  expr: Expr<T, L>,
   digits?: D,
 ): Result<Nullable<T | ArgType<D>, number>, L | ArgTables<D>> => {
   if (digits === undefined)
     return make(
       variant({
-        postgres: raw("round(CAST(", x.node, " AS numeric))"),
-        sqlite: call("round", [x.node]),
+        postgres: raw("round(CAST(", expr.node, " AS numeric))"),
+        sqlite: call("round", [expr.node]),
       }),
-      number(x),
+      number(expr),
     );
-  const d = arg(digits, Schema.Int);
+  const node = arg(digits, Schema.Int);
   return make(
     variant({
-      postgres: raw("round(CAST(", x.node, " AS numeric), CAST(", d, " AS integer))"),
-      sqlite: call("round", [x.node, d]),
+      postgres: raw("round(CAST(", expr.node, " AS numeric), CAST(", node, " AS integer))"),
+      sqlite: call("round", [expr.node, node]),
     }),
-    number(x, digits),
+    number(expr, digits),
   );
 };
 
 const math2 =
   (render: (a: Node, b: Node) => Node) =>
   <T extends Num, L extends string, const Y extends Arg<number>>(
-    x: Expr<T, L>,
-    y: Y,
+    expr: Expr<T, L>,
+    value: Y,
   ): Result<Nullable<T | ArgType<Y>, number>, L | ArgTables<Y>> =>
-    make(render(x.node, arg(y, Schema.Finite)), number(x, y));
+    make(render(expr.node, arg(value, Schema.Finite)), number(expr, value));
 
 /** `x` to the power `y`. */
-export const power = math2((a, b) => call("power", [a, b]));
+export const power = math2((node, second) => call("power", [node, second]));
 
 /**
  * The remainder of `x / y`, with the sign of `x`. On Postgres the operands
  * are cast to `numeric`, so reals work too.
  */
-export const mod = math2((a, b) =>
+export const mod = math2((node, second) =>
   variant({
-    postgres: raw("mod(CAST(", a, " AS numeric), CAST(", b, " AS numeric))"),
-    sqlite: call("mod", [a, b]),
+    postgres: raw("mod(CAST(", node, " AS numeric), CAST(", second, " AS numeric))"),
+    sqlite: call("mod", [node, second]),
   }),
 );
 

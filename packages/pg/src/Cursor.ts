@@ -56,12 +56,12 @@ export type Direction =
   | { readonly forward: number }
   | { readonly backward: number };
 
-const directionSql = (d: Direction): string => {
-  if (Predicate.isString(d)) return d.toUpperCase();
-  if ("absolute" in d) return `ABSOLUTE ${Math.trunc(d.absolute)}`;
-  if ("relative" in d) return `RELATIVE ${Math.trunc(d.relative)}`;
-  if ("forward" in d) return `FORWARD ${Math.trunc(d.forward)}`;
-  return `BACKWARD ${Math.trunc(d.backward)}`;
+const directionSql = (direction: Direction): string => {
+  if (Predicate.isString(direction)) return direction.toUpperCase();
+  if ("absolute" in direction) return `ABSOLUTE ${Math.trunc(direction.absolute)}`;
+  if ("relative" in direction) return `RELATIVE ${Math.trunc(direction.relative)}`;
+  if ("forward" in direction) return `FORWARD ${Math.trunc(direction.forward)}`;
+  return `BACKWARD ${Math.trunc(direction.backward)}`;
 };
 
 export interface Cursor<A> {

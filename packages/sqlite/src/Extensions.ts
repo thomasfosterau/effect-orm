@@ -102,15 +102,15 @@ export const Uuid = {
   uuid: (): Expr<string, SqliteOnly> => make(call("uuid", []), Schema.String),
   /** `uuid_str(x)`: a UUID (text or blob) as canonical text; NULL if it isn't one. */
   str: <X extends Text | Expr<OrNullable<Uint8Array>, string>>(
-    x: X,
+    value: X,
   ): Expr<Option.Option<string>, TablesOf<X> | SqliteOnly> =>
-    make(call("uuid_str", [x]), nullable(Schema.String)),
+    make(call("uuid_str", [value]), nullable(Schema.String)),
   /** `uuid_blob(x)`: a UUID as its 16 bytes; NULL if it isn't one. */
   blob: <X extends Text | Expr<OrNullable<Uint8Array>, string>>(
-    x: X,
+    value: X,
   ): Expr<Option.Option<Uint8Array>, TablesOf<X> | SqliteOnly> =>
     // SAFETY: `nullable` takes any codec; the brand of `Uint8Array`'s schema does not matter here.
-    make(call("uuid_blob", [x]), nullable(Schema.Uint8Array as never)),
+    make(call("uuid_blob", [value]), nullable(Schema.Uint8Array as never)),
 };
 
 /** `uuid`: `uuid()`, `uuid_str` and `uuid_blob`. */
@@ -141,13 +141,16 @@ const agg = (node: ReturnType<typeof call>) =>
 /** The functions of `percentile`. */
 export const Percentile = {
   /** `median(x)`. */
-  median: <X extends Num>(x: X): Agg<X> => agg(call("median", [x])),
-  /** `percentile(x, p)`, `p` from 0 to 100. */
-  percentile: <X extends Num>(x: X, p: number): Agg<X> => agg(call("percentile", [x, p])),
-  /** `percentile_cont(x, p)`, `p` from 0 to 1: interpolated. */
-  percentileCont: <X extends Num>(x: X, p: number): Agg<X> => agg(call("percentile_cont", [x, p])),
-  /** `percentile_disc(x, p)`, `p` from 0 to 1: one of the values. */
-  percentileDisc: <X extends Num>(x: X, p: number): Agg<X> => agg(call("percentile_disc", [x, p])),
+  median: <X extends Num>(value: X): Agg<X> => agg(call("median", [value])),
+  /** `percentile(x, p)`, `position` from 0 to 100. */
+  percentile: <X extends Num>(value: X, position: number): Agg<X> =>
+    agg(call("percentile", [value, position])),
+  /** `percentile_cont(x, p)`, `position` from 0 to 1: interpolated. */
+  percentileCont: <X extends Num>(value: X, position: number): Agg<X> =>
+    agg(call("percentile_cont", [value, position])),
+  /** `percentile_disc(x, p)`, `position` from 0 to 1: one of the values. */
+  percentileDisc: <X extends Num>(value: X, position: number): Agg<X> =>
+    agg(call("percentile_disc", [value, position])),
 };
 
 /**
@@ -163,40 +166,40 @@ export const percentile: Extension.Extension<"percentile"> = Extension.make("per
 
 /** The functions of `decimal`. */
 export const Decimal = {
-  /** `decimal(x)`: `x` as exact decimal text. */
+  /** `decimal(x)`: `value` as exact decimal text. */
   decimal: <X extends Text | Num>(
-    x: X,
+    value: X,
   ): Expr<NullIf<TypeOf<X>, string>, TablesOf<X> | SqliteOnly> =>
-    make(call("decimal", [x]), resultOf(Schema.String, x)),
+    make(call("decimal", [value]), resultOf(Schema.String, value)),
   /** `decimal_add(a, b)`. */
   add: <A extends Text, B extends Text>(
-    a: A,
-    b: B,
+    firstValue: A,
+    secondValue: B,
   ): Expr<Option.Option<string>, TablesOf<A> | TablesOf<B> | SqliteOnly> =>
-    make(call("decimal_add", [a, b]), nullable(Schema.String)),
+    make(call("decimal_add", [firstValue, secondValue]), nullable(Schema.String)),
   /** `decimal_sub(a, b)`. */
   sub: <A extends Text, B extends Text>(
-    a: A,
-    b: B,
+    firstValue: A,
+    secondValue: B,
   ): Expr<Option.Option<string>, TablesOf<A> | TablesOf<B> | SqliteOnly> =>
-    make(call("decimal_sub", [a, b]), nullable(Schema.String)),
+    make(call("decimal_sub", [firstValue, secondValue]), nullable(Schema.String)),
   /** `decimal_mul(a, b)`. */
   mul: <A extends Text, B extends Text>(
-    a: A,
-    b: B,
+    firstValue: A,
+    secondValue: B,
   ): Expr<Option.Option<string>, TablesOf<A> | TablesOf<B> | SqliteOnly> =>
-    make(call("decimal_mul", [a, b]), nullable(Schema.String)),
+    make(call("decimal_mul", [firstValue, secondValue]), nullable(Schema.String)),
   /** `decimal_cmp(a, b)`: -1, 0 or 1. */
   cmp: <A extends Text, B extends Text>(
-    a: A,
-    b: B,
+    firstValue: A,
+    secondValue: B,
   ): Expr<Option.Option<number>, TablesOf<A> | TablesOf<B> | SqliteOnly> =>
-    make(call("decimal_cmp", [a, b]), nullable(SqlInt)),
+    make(call("decimal_cmp", [firstValue, secondValue]), nullable(SqlInt)),
   /** `decimal_sum(x)`: an exact sum. */
-  sum: <X extends Text>(x: X): Aggregate<Option.Option<string>, TablesOf<X>> =>
+  sum: <X extends Text>(value: X): Aggregate<Option.Option<string>, TablesOf<X>> =>
     // SAFETY: the aggregate decodes nullable text, and is never NULL because an argument is.
     ({
-      ...make(call("decimal_sum", [x]), nullable(Schema.String)),
+      ...make(call("decimal_sum", [value]), nullable(Schema.String)),
       propagatesNull: false,
     }) as never,
 };
@@ -210,11 +213,11 @@ export const decimal: Extension.Extension<"decimal"> = Extension.make("decimal",
 export const Sha3 = {
   /** `sha3(x, bits)`: the SHA-3 hash (224, 256, 384 or 512 bits; 256 by default). */
   hash: <X extends Text | Expr<OrNullable<Uint8Array>, string>>(
-    x: X,
+    value: X,
     bits: 224 | 256 | 384 | 512 = 256,
   ): Expr<Option.Option<Uint8Array>, TablesOf<X> | SqliteOnly> =>
     // SAFETY: `nullable` takes any codec; the brand of `Uint8Array`'s schema does not matter here.
-    make(call("sha3", [x, bits]), nullable(Schema.Uint8Array as never)),
+    make(call("sha3", [value, bits]), nullable(Schema.Uint8Array as never)),
 };
 
 /** `sha3` (library `shathree`): the `sha3` function. */

@@ -8,13 +8,13 @@
  */
 import * as Array from "effect/Array";
 import * as Order from "effect/Order";
-import { isNumber, isObjectOrArray, isString } from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Record from "effect/Record";
 import type { UnknownFields } from "../packages/core/src/internal/row.ts";
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 
-const isRecord = (u: unknown): u is UnknownFields => isObjectOrArray(u);
+const isRecord = (input: unknown): input is UnknownFields => Predicate.isObjectOrArray(input);
 
 const parse = (text: string): unknown => JSON.parse(text);
 
@@ -29,7 +29,7 @@ const lint = (): string => {
   } catch (error) {
     // Errors fail `vp check` on their own; their warnings still count here.
     const stdout = isRecord(error) ? error["stdout"] : undefined;
-    if (isString(stdout) && stdout !== "") return stdout;
+    if (Predicate.isString(stdout) && stdout !== "") return stdout;
     throw error;
   }
 };
@@ -40,9 +40,13 @@ if (!globalThis.Array.isArray(diagnostics))
   throw new Error("vp lint --format json printed no diagnostics");
 const counts: globalThis.Record<string, number> = {};
 // SAFETY: `diagnostics` is the array oxlint's JSON report holds.
-for (const d of diagnostics as ReadonlyArray<unknown>) {
-  if (isRecord(d) && d["severity"] === "warning" && isString(d["code"])) {
-    counts[d["code"]] = (counts[d["code"]] ?? 0) + 1;
+for (const diagnostic of diagnostics as ReadonlyArray<unknown>) {
+  if (
+    isRecord(diagnostic) &&
+    diagnostic["severity"] === "warning" &&
+    Predicate.isString(diagnostic["code"])
+  ) {
+    counts[diagnostic["code"]] = (counts[diagnostic["code"]] ?? 0) + 1;
   }
 }
 const current = Record.fromEntries(
@@ -59,12 +63,16 @@ if (process.argv.includes("--update")) {
   const parsed = parse(readFileSync(budgetPath, "utf8"));
   const budget: globalThis.Record<string, number> = {};
   if (isRecord(parsed)) {
-    for (const [rule, n] of Object.entries(parsed)) if (isNumber(n)) budget[rule] = n;
+    for (const [rule, node] of Object.entries(parsed))
+      if (Predicate.isNumber(node)) budget[rule] = node;
   }
-  const rules = [...new Set([...Object.keys(budget), ...Object.keys(current)])].sort();
-  const over = rules.filter((r) => (current[r] ?? 0) > (budget[r] ?? 0));
-  const under = rules.filter((r) => (current[r] ?? 0) < (budget[r] ?? 0));
-  const line = (r: string) => `  ${r}: ${current[r] ?? 0} (budget ${budget[r] ?? 0})`;
+  const rules = Array.sort(
+    new Set([...Object.keys(budget), ...Object.keys(current)]),
+    Order.String,
+  );
+  const over = rules.filter((rule) => (current[rule] ?? 0) > (budget[rule] ?? 0));
+  const under = rules.filter((rule) => (current[rule] ?? 0) < (budget[rule] ?? 0));
+  const line = (raw: string) => `  ${raw}: ${current[raw] ?? 0} (budget ${budget[raw] ?? 0})`;
   if (over.length > 0) {
     console.error(`More lint warnings than lint-budget.json allows:\n${over.map(line).join("\n")}`);
     console.error("Fix the new findings; run `vp lint` to list them.");

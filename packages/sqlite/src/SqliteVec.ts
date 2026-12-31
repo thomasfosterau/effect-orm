@@ -78,9 +78,9 @@ const quote = (name: string): string => {
 // ---------------------------------------------------------------------------
 
 /** A vector, as sqlite-vec stores it: a BLOB. */
-const bytes = (u: Uint8Array): ArrayBuffer => {
-  const copy = new Uint8Array(u.byteLength);
-  copy.set(u);
+const bytes = (units: Uint8Array): ArrayBuffer => {
+  const copy = new Uint8Array(units.byteLength);
+  copy.set(units);
   return copy.buffer;
 };
 
@@ -90,8 +90,8 @@ export const Float32: Schema.Codec<ReadonlyArray<number>, Uint8Array> = Schema.U
   Schema.decodeTo(
     Schema.Array(Float),
     SchemaTransformation.transform<ReadonlyArray<number>, Uint8Array>({
-      decode: (u) => Array.from(new Float32Array(bytes(u))),
-      encode: (v) => new Uint8Array(Float32Array.from(v).buffer),
+      decode: (units) => Array.from(new Float32Array(bytes(units))),
+      encode: (value) => new Uint8Array(Float32Array.from(value).buffer),
     }),
   ),
 ) as never;
@@ -102,8 +102,8 @@ export const Int8: Schema.Codec<ReadonlyArray<number>, Uint8Array> = Schema.Uint
   Schema.decodeTo(
     Schema.Array(Schema.Int),
     SchemaTransformation.transform<ReadonlyArray<number>, Uint8Array>({
-      decode: (u) => Array.from(new Int8Array(bytes(u))),
-      encode: (v) => new Uint8Array(Int8Array.from(v).buffer),
+      decode: (units) => Array.from(new Int8Array(bytes(units))),
+      encode: (value) => new Uint8Array(Int8Array.from(value).buffer),
     }),
   ),
 ) as never;
@@ -141,7 +141,7 @@ export type Operand<L extends string = string> =
   | Expr<OrNullable<ReadonlyArray<number> | Uint8Array>, L>
   | ReadonlyArray<number>;
 
-const operand = (v: Operand): Node => (isExpr(v) ? v.node : param(v, Float32));
+const operand = (value: Operand): Node => (isExpr(value) ? value.node : param(value, Float32));
 
 // ---------------------------------------------------------------------------
 // vec0 tables
@@ -164,11 +164,11 @@ export interface TableOptions<K extends string> {
 const BoundInt: AnyCodec = Schema.Union([NumberFromBigInt, Schema.Int]);
 
 /** The SQL type of a metadata, partition key or auxiliary column. */
-const scalarType = (c: AnyColumnBuilder, key: string): string => {
-  const t = c.config.sqlType.toUpperCase();
-  if (t === "INTEGER") return "integer";
-  if (t === "REAL") return "float";
-  if (t === "TEXT") return "text";
+const scalarType = (anyColumnBuilder: AnyColumnBuilder, key: string): string => {
+  const upperCase = anyColumnBuilder.config.sqlType.toUpperCase();
+  if (upperCase === "INTEGER") return "integer";
+  if (upperCase === "REAL") return "float";
+  if (upperCase === "TEXT") return "text";
   throw new DeclarationError({
     message: `vec0: column ${key} must be INTEGER, REAL or TEXT, or a vector`,
   });
@@ -201,30 +201,35 @@ const tableOf =
     // SAFETY: `distanceMetric` maps column keys to metrics.
     const metric = (options.distanceMetric ?? {}) as globalThis.Record<string, DistanceMetric>;
     const entries = Record.toEntries(columns);
-    const pk = entries.find(([k, c]) => c.config.primaryKey && k !== "rowid")?.[0];
-    const args = entries.map(([k, c]) => {
-      const n = quote(nameOf(k));
-      const vec = vecTypes.get(c.schema);
+    const pk = entries.find(
+      ([key, anyColumnBuilder]) => anyColumnBuilder.config.primaryKey && key !== "rowid",
+    )?.[0];
+    const args = entries.map(([key, anyColumnBuilder]) => {
+      const quoteText = quote(nameOf(key));
+      const vec = vecTypes.get(anyColumnBuilder.schema);
       if (vec !== undefined) {
-        const m = Option.match(Record.get(metric, k), {
+        const match = Option.match(Record.get(metric, key), {
           onNone: () => "",
-          onSome: (d) => ` distance_metric=${d}`,
+          onSome: (distanceMetric) => ` distance_metric=${distanceMetric}`,
         });
-        return `${n} ${vec}${m}`;
+        return `${quoteText} ${vec}${match}`;
       }
-      if (k === pk) return `${n} ${scalarType(c, k)} primary key`;
-      if (HashSet.has(partition, k)) return `${n} ${scalarType(c, k)} partition key`;
-      if (HashSet.has(auxiliary, k)) return `+${n} ${scalarType(c, k)}`;
-      return `${n} ${scalarType(c, k)}`;
+      if (key === pk) return `${quoteText} ${scalarType(anyColumnBuilder, key)} primary key`;
+      if (HashSet.has(partition, key))
+        return `${quoteText} ${scalarType(anyColumnBuilder, key)} partition key`;
+      if (HashSet.has(auxiliary, key)) return `+${quoteText} ${scalarType(anyColumnBuilder, key)}`;
+      return `${quoteText} ${scalarType(anyColumnBuilder, key)}`;
     });
     if (options.chunkSize !== undefined) args.push(`chunk_size=${options.chunkSize}`);
     // vec0 only takes integers bound as integers, and node:sqlite binds a
     // number as a float: bind integer columns as bigints.
     const all = pk === undefined ? { rowid: rowid(), ...columns } : columns;
     const bound = Record.fromEntries(
-      Record.toEntries(all).map(([k, c]) => [
-        k,
-        c.config.sqlType.toUpperCase() === "INTEGER" ? new ColumnBuilder(BoundInt, c.config) : c,
+      Record.toEntries(all).map(([key, anyColumnBuilder]) => [
+        key,
+        anyColumnBuilder.config.sqlType.toUpperCase() === "INTEGER"
+          ? new ColumnBuilder(BoundInt, anyColumnBuilder.config)
+          : anyColumnBuilder,
       ]),
     );
     // SAFETY: the table is built from the declared columns, named `name`, as `TableFn` states.
@@ -246,14 +251,14 @@ const tableName = (column: AnyExpr): string => {
 };
 
 /**
- * `column MATCH query AND k = k`: the `k` rows of a `vec0` table nearest to
+ * `column MATCH query AND k = k`: the `position` rows of a `vec0` table nearest to
  * `query`. Combine it with filters on metadata and partition key columns;
  * order by `distance(table)`.
  */
 export const knn = <L extends string>(
   column: Expr<OrNullable<ReadonlyArray<number> | Uint8Array>, L>,
   query: Operand,
-  k: number,
+  position: number,
 ): Predicate<L | SqliteOnly> =>
   make(
     raw(
@@ -264,7 +269,7 @@ export const knn = <L extends string>(
       " AND ",
       { _tag: "Column", table: tableName(column), name: "k" },
       " = ",
-      param(BigInt(k), Schema.BigInt),
+      param(BigInt(position), Schema.BigInt),
       ")",
     ),
     SqlBoolean,
@@ -287,8 +292,8 @@ type Distance = <A extends Operand, B extends Operand>(
 
 const distanceFn =
   (name: string): Distance =>
-  (a, b) =>
-    make(call(name, [operand(a), operand(b)]), nullable(SqlNumber));
+  (firstValue, secondValue) =>
+    make(call(name, [operand(firstValue), operand(secondValue)]), nullable(SqlNumber));
 
 /** `vec_distance_l2(a, b)`: Euclidean distance. */
 export const distanceL2: Distance = distanceFn("vec_distance_l2");
@@ -301,22 +306,22 @@ export const distanceHamming = <
   A extends Expr<OrNullable<Uint8Array>, string> | Uint8Array,
   B extends Expr<OrNullable<Uint8Array>, string> | Uint8Array,
 >(
-  a: A,
-  b: B,
+  firstValue: A,
+  secondValue: B,
 ): Expr<Option.Option<number>, TablesOf<A> | TablesOf<B> | SqliteOnly> =>
-  make(call("vec_distance_hamming", [a, b]), nullable(SqlNumber));
+  make(call("vec_distance_hamming", [firstValue, secondValue]), nullable(SqlNumber));
 
 /** `vec_length(v)`: the number of dimensions. */
 export const length = <V extends Operand>(
-  v: V,
+  value: V,
 ): Expr<Option.Option<number>, TablesOf<V> | SqliteOnly> =>
-  make(call("vec_length", [operand(v)]), nullable(SqlInt));
+  make(call("vec_length", [operand(value)]), nullable(SqlInt));
 
 /** `vec_type(v)`: `"float32"`, `"int8"` or `"bit"`. */
 export const type = <V extends Operand>(
-  v: V,
+  value: V,
 ): Expr<Option.Option<"float32" | "int8" | "bit">, TablesOf<V> | SqliteOnly> =>
-  make(call("vec_type", [operand(v)]), nullable(Schema.Literals(["float32", "int8", "bit"])));
+  make(call("vec_type", [operand(value)]), nullable(Schema.Literals(["float32", "int8", "bit"])));
 
 const float32Result = <L extends string>(
   node: Node,
@@ -324,37 +329,37 @@ const float32Result = <L extends string>(
 
 /** `vec_normalize(v)`: the float32 vector scaled to length 1. */
 export const normalize = <V extends Operand>(
-  v: V,
+  value: V,
 ): Expr<Option.Option<ReadonlyArray<number>>, TablesOf<V> | SqliteOnly> =>
-  float32Result(call("vec_normalize", [operand(v)]));
+  float32Result(call("vec_normalize", [operand(value)]));
 
 /** `vec_slice(v, start, end)`: dimensions `start` (inclusive) to `end` (exclusive). */
 export const slice = <V extends Operand>(
-  v: V,
+  value: V,
   start: number,
   end: number,
 ): Expr<Option.Option<ReadonlyArray<number>>, TablesOf<V> | SqliteOnly> =>
-  float32Result(call("vec_slice", [operand(v), start, end]));
+  float32Result(call("vec_slice", [operand(value), start, end]));
 
 /** `vec_add(a, b)`: the element-wise sum of two float32 vectors. */
 export const add = <A extends Operand, B extends Operand>(
-  a: A,
-  b: B,
+  firstValue: A,
+  secondValue: B,
 ): Expr<Option.Option<ReadonlyArray<number>>, TablesOf<A> | TablesOf<B> | SqliteOnly> =>
-  float32Result(call("vec_add", [operand(a), operand(b)]));
+  float32Result(call("vec_add", [operand(firstValue), operand(secondValue)]));
 
 /** `vec_sub(a, b)`: the element-wise difference of two float32 vectors. */
 export const sub = <A extends Operand, B extends Operand>(
-  a: A,
-  b: B,
+  firstValue: A,
+  secondValue: B,
 ): Expr<Option.Option<ReadonlyArray<number>>, TablesOf<A> | TablesOf<B> | SqliteOnly> =>
-  float32Result(call("vec_sub", [operand(a), operand(b)]));
+  float32Result(call("vec_sub", [operand(firstValue), operand(secondValue)]));
 
 /** `vec_to_json(v)`: the vector as JSON text. */
 export const toJson = <V extends Operand>(
-  v: V,
+  value: V,
 ): Expr<Option.Option<string>, TablesOf<V> | SqliteOnly> =>
-  make(call("vec_to_json", [operand(v)]), nullable(Schema.String));
+  make(call("vec_to_json", [operand(value)]), nullable(Schema.String));
 
 /** `vec_f32(json)`: a float32 vector from JSON text such as `'[1, 2, 3]'`. */
 export const f32 = <J extends Expr<OrNullable<string>, string> | string>(
@@ -364,15 +369,15 @@ export const f32 = <J extends Expr<OrNullable<string>, string> | string>(
 
 /** `vec_quantize_binary(v)`: one bit per dimension (set when positive). */
 export const quantizeBinary = <V extends Operand>(
-  v: V,
+  value: V,
 ): Expr<Option.Option<Uint8Array>, TablesOf<V> | SqliteOnly> =>
-  make(call("vec_quantize_binary", [operand(v)]), nullable(Bit));
+  make(call("vec_quantize_binary", [operand(value)]), nullable(Bit));
 
 /** `vec_quantize_int8(v, 'unit')`: an int8 vector, from a float32 vector of elements in [-1, 1]. */
 export const quantizeInt8 = <V extends Operand>(
-  v: V,
+  value: V,
 ): Expr<Option.Option<ReadonlyArray<number>>, TablesOf<V> | SqliteOnly> =>
-  make(raw("vec_quantize_int8(", operand(v), ", 'unit')"), nullable(Int8));
+  make(raw("vec_quantize_int8(", operand(value), ", 'unit')"), nullable(Int8));
 
 /** `vec_version()`. */
 export const version = (): Expr<string, SqliteOnly> => make(call("vec_version", []), Schema.String);
@@ -389,8 +394,8 @@ export type Int8Column = (dimensions: number) => VecColumn<typeof Int8>;
 export type BitColumn = (dimensions: number) => VecColumn<typeof Bit>;
 
 /** The `sqlite-vec` npm package's entry: just the part this module calls. */
-const isSqliteVec = (u: unknown): u is { readonly getLoadablePath: () => string } =>
-  hasProperty(u, "getLoadablePath") && isFunction(u.getLoadablePath);
+const isSqliteVec = (input: unknown): input is { readonly getLoadablePath: () => string } =>
+  hasProperty(input, "getLoadablePath") && isFunction(input.getLoadablePath);
 
 /** The library of the `sqlite-vec` npm package, for this platform. */
 export const loadablePath = (): string => {

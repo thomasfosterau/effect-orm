@@ -26,7 +26,7 @@ const tableNames = Effect.flatMap(
     sql.unsafe<{ name: string }>(
       `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`,
     ).withoutTransform,
-).pipe(Effect.map((rows) => rows.map((r) => r.name)));
+).pipe(Effect.map((rows) => rows.map((row) => row.name)));
 
 // Version 1 of a small schema, and some edits to it.
 const authors1 = Table.make("authors", {
@@ -56,10 +56,9 @@ describe("Migrator", () => {
       Effect.gen(function* () {
         const plan = yield* Migrator.apply(v1);
         // books references authors, so authors is created first despite the declaration order.
-        expect(plan.statements.map((s) => Array.getUnsafe(s.split("("), 0).trim())).toEqual([
-          `CREATE TABLE "authors"`,
-          `CREATE TABLE "books"`,
-        ]);
+        expect(
+          plan.statements.map((statement) => Array.getUnsafe(statement.split("("), 0).trim()),
+        ).toEqual([`CREATE TABLE "authors"`, `CREATE TABLE "books"`]);
         expect(yield* tableNames).toEqual(["_effect_orm_schema", "authors", "books"]);
         const again = yield* Migrator.apply(v1);
         expect(again.changes).toEqual([]);
@@ -109,7 +108,7 @@ describe("Migrator", () => {
         });
         const v2 = Database.make("library", { authors: authors2, books: books1 });
         const plan = yield* Migrator.apply(v2);
-        expect(plan.changes.map((c) => c._tag)).toEqual(["AlterTable"]);
+        expect(plan.changes.map((change) => change._tag)).toEqual(["AlterTable"]);
         expect(plan.statements).toContain(`ALTER TABLE "__new_authors" RENAME TO "authors"`);
         const db = yield* Client.make(v2);
         expect(yield* db.select({ name: authors2.name }).from(authors2)).toEqual([{ name: "Ada" }]);
@@ -136,10 +135,10 @@ describe("Migrator", () => {
         const error = yield* Migrator.apply(v2).pipe(Effect.flip);
         expect(error._tag).toBe("DestructiveMigrationError");
         expect(error.message).toContain("drop column books.subtitle");
-        expect((yield* columnsOf("books")).map((c) => c.name)).toContain("subtitle");
+        expect((yield* columnsOf("books")).map((current) => current.name)).toContain("subtitle");
 
         yield* Migrator.apply(v2, { allowDestructive: true });
-        expect((yield* columnsOf("books")).map((c) => c.name)).toEqual([
+        expect((yield* columnsOf("books")).map((current) => current.name)).toEqual([
           "id",
           "author_id",
           "title",
@@ -183,7 +182,10 @@ describe("Migrator", () => {
         });
         const error = yield* Migrator.apply(v2).pipe(Effect.flip);
         expect(error._tag).toBe("SqlError");
-        expect((yield* columnsOf("authors")).map((c) => c.name)).toEqual(["id", "name"]);
+        expect((yield* columnsOf("authors")).map((current) => current.name)).toEqual([
+          "id",
+          "name",
+        ]);
         expect((yield* Migrator.history(v1)).length).toBe(1);
         expect((yield* Migrator.plan(v2)).changes.length).toBe(1);
       }),
@@ -195,7 +197,7 @@ describe("Migrator", () => {
       Effect.gen(function* () {
         yield* Migrator.apply(app);
         const plan = yield* Migrator.apply(analytics);
-        expect(plan.changes.map((c) => c._tag)).toEqual(["Create"]);
+        expect(plan.changes.map((change) => change._tag)).toEqual(["Create"]);
         expect((yield* Migrator.plan(app)).changes).toEqual([]);
         expect(yield* tableNames).toEqual(["_effect_orm_schema", "events", "posts", "users"]);
       }),

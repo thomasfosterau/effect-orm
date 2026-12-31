@@ -75,7 +75,7 @@ export const values = <
   rows: ReadonlyArray<ValuesRow<C>>,
 ): Derived<A, ValuesRow<C>, never, DialectTypes.DialectsOf<C[keyof C]["schema"]>> => {
   const entries: ReadonlyArray<readonly [string, ValuesColumn<any>]> = Record.toEntries(columns);
-  const keys = entries.map(([k]) => k);
+  const keys = entries.map(([key]) => key);
   if (Array.isReadonlyArrayEmpty(keys))
     throw new DeclarationError({ message: `Query.values("${alias}") needs a column` });
   const codec = (col: ValuesColumn<any>): AnyCodec =>
@@ -84,13 +84,13 @@ export const values = <
     throw new DeclarationError({ message: `Query.values("${alias}") needs a row` });
   const list = (cast: boolean): Node => {
     const parts: globalThis.Array<Node | string> = ["VALUES "];
-    rows.forEach((row, r) => {
-      parts.push(r ? ", (" : "(");
-      entries.forEach(([k, col], i) => {
+    rows.forEach((row, index) => {
+      parts.push(index ? ", (" : "(");
+      entries.forEach(([key, col], position) => {
         // SAFETY: each row is a record of the declared column keys.
-        const value = param((row as MutableRow)[k], codec(col));
+        const value = param((row as MutableRow)[key], codec(col));
         parts.push(
-          ...(i ? [", "] : []),
+          ...(position ? [", "] : []),
           ...(cast ? ["CAST(", value, ` AS ${col.config.sqlType})`] : [value]),
         );
       });
@@ -98,13 +98,13 @@ export const values = <
     });
     return raw(...parts);
   };
-  const names = keys.map((k) => identifier(k));
-  const commaNames = names.flatMap((n, i) => (i ? [", ", n] : [n]));
+  const names = keys.map((key) => identifier(key));
+  const commaNames = names.flatMap((name, index) => (index ? [", ", name] : [name]));
   // SQLite names a VALUES list's columns column1, column2... and can't rename
   // them in its alias: select them under the keys.
   const sqliteBody = raw(
     "SELECT ",
-    ...names.flatMap((n, i) => [...(i ? [", "] : []), `column${i + 1} AS `, n]),
+    ...names.flatMap((name, index) => [...(index ? [", "] : []), `column${index + 1} AS `, name]),
     " FROM (",
     list(false),
     ")",
@@ -115,7 +115,7 @@ export const values = <
   });
   const table = Table.unsafeMakeDerived(
     alias,
-    Record.fromEntries(entries.map(([k, col]) => [k, codec(col)])),
+    Record.fromEntries(entries.map(([key, col]) => [key, codec(col)])),
     {
       sqlName: "",
       source,
@@ -236,20 +236,20 @@ export const recursive = <
       throw new DeclarationError({
         message: `Query.recursive("${name}"): SEARCH and CYCLE need columns`,
       });
-    return keys.flatMap((k, i) => {
-      if (!(k in start.plan.fieldSchemas))
+    return keys.flatMap((key, index) => {
+      if (!(key in start.plan.fieldSchemas))
         throw new DeclarationError({
-          message: `Query.recursive("${name}"): ${k} is not one of its fields`,
+          message: `Query.recursive("${name}"): ${key} is not one of its fields`,
         });
-      return i === 0 ? [identifier(k)] : [", ", identifier(k)];
+      return index === 0 ? [identifier(key)] : [", ", identifier(key)];
     });
   };
-  const fresh = (k: string) => {
-    if (k in fields)
+  const fresh = (key: string) => {
+    if (key in fields)
       throw new DeclarationError({
-        message: `Query.recursive("${name}"): ${k} is already a field`,
+        message: `Query.recursive("${name}"): ${key} is already a field`,
       });
-    return identifier(k);
+    return identifier(key);
   };
   const parts: globalThis.Array<Node | string> = [];
   if (search) {

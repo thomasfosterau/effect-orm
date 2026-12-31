@@ -65,9 +65,9 @@ export type View<Name extends string, Row> = Table.Table<Name, Table.DerivedColu
 } & SchemaObject.SchemaObject;
 
 export const isView = (
-  u: unknown,
-): u is Table.AnyTable & SchemaObject.SchemaObject & { readonly [ViewTypeId]: ViewConfig } =>
-  Predicate.isObjectOrArray(u) && ViewTypeId in u;
+  input: unknown,
+): input is Table.AnyTable & SchemaObject.SchemaObject & { readonly [ViewTypeId]: ViewConfig } =>
+  Predicate.isObjectOrArray(input) && ViewTypeId in input;
 
 /** The view's name, query and sources (Drizzle's `getViewConfig`). Its columns: `Table.getColumns`. */
 export const getConfig = (view: { readonly [ViewTypeId]: ViewConfig }): ViewConfig =>
@@ -119,7 +119,7 @@ const builders: QueryBuilders = {
     new SelectBuilder(
       () => unbound,
       selection,
-      on.map((e) => e.node),
+      on.map((anyExpr) => anyExpr.node),
     ),
 };
 

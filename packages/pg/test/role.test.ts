@@ -19,7 +19,7 @@ const privileges = (role: string, table: string) =>
   query<{ p: string }>(
     `SELECT p FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE']) AS p
      WHERE has_table_privilege('${role}', '${table}', p)`,
-  ).pipe(Effect.map((rows) => rows.map((r) => r.p)));
+  ).pipe(Effect.map((rows) => rows.map((row) => row.p)));
 
 const users = Table.make("users", {
   id: Column.integer().autoIncrement(),
@@ -47,8 +47,12 @@ describe("Postgres roles and grants", () => {
             writePosts: Role.grant(writer, ["DELETE", "SELECT", "INSERT"], [posts]),
           }),
         );
-        const create = plan.statements.findIndex((s) => s.includes(`CREATE ROLE "app_reader"`));
-        const grant = plan.statements.findIndex((s) => s.startsWith(`GRANT SELECT ON "users"`));
+        const create = plan.statements.findIndex((statement) =>
+          statement.includes(`CREATE ROLE "app_reader"`),
+        );
+        const grant = plan.statements.findIndex((statement) =>
+          statement.startsWith(`GRANT SELECT ON "users"`),
+        );
         expect(create).toBeGreaterThanOrEqual(0);
         expect(grant).toBeGreaterThan(create);
         expect(plan.statements).toContain(

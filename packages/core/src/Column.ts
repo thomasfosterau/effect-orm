@@ -362,8 +362,8 @@ export interface CollationRef {
 }
 
 /** A collation's name as SQL: a string is quoted, a declared one is already. */
-export const collationSql = (c: string | CollationRef): string =>
-  Predicate.isString(c) ? `"${c.replaceAll('"', '""')}"` : c.collation;
+export const collationSql = (current: string | CollationRef): string =>
+  Predicate.isString(current) ? `"${current.replaceAll('"', '""')}"` : current.collation;
 
 /** A SQL default with the schema objects it needs (see `defaultSql`). */
 export interface SqlDefault {
@@ -563,7 +563,7 @@ declare module "effect/Schema" {
  */
 export const annotation = <A>(ast: SchemaAST.AST, key: string): Option.Option<A> =>
   Array.findLast(
-    [ast.annotations, ...(ast.checks ?? []).map((c) => c.annotations)],
+    [ast.annotations, ...(ast.checks ?? []).map((check) => check.annotations)],
     // SAFETY: the caller names the annotation's type along with its key.
     (annotations) => Option.map(Option.fromUndefinedOr(annotations?.[key]), (value) => value as A),
   );
@@ -674,8 +674,10 @@ const checkIds = (ast: SchemaAST.AST): ReadonlyArray<Representation> =>
 
 /** The id of a checked or declared schema (`effect/schema/isInt`, `effect/schema/Date`...). */
 export const schemaIds = (ast: SchemaAST.AST): ReadonlyArray<string> => [
-  ...Array.fromOption(Option.map(representationOf(ast.annotations), (r) => r.id)),
-  ...checkIds(ast).map((r) => r.id),
+  ...Array.fromOption(
+    Option.map(representationOf(ast.annotations), (representation) => representation.id),
+  ),
+  ...checkIds(ast).map((representation) => representation.id),
 ];
 
 /** `storage`, decoding on to `field` (whose encoded side is `storage`'s decoded side). */
@@ -685,15 +687,18 @@ export const composeStorage = (storage: AnyCodec, field: AnyCodec): AnyCodec =>
 
 const literalKind = (ast: SchemaAST.AST): Option.Option<"string" | "number" | "boolean"> => {
   const members = SchemaAST.isLiteral(ast) ? [ast] : SchemaAST.isUnion(ast) ? ast.types : [];
-  if (Array.isReadonlyArrayEmpty(members) || !members.every((t) => SchemaAST.isLiteral(t)))
+  if (
+    Array.isReadonlyArrayEmpty(members) ||
+    !members.every((member) => SchemaAST.isLiteral(member))
+  )
     return Option.none();
   const kinds = Array.dedupe(
-    members.map((t) =>
-      Predicate.isString(t.literal)
+    members.map((member) =>
+      Predicate.isString(member.literal)
         ? "string"
-        : Predicate.isNumber(t.literal)
+        : Predicate.isNumber(member.literal)
           ? "number"
-          : Predicate.isBoolean(t.literal)
+          : Predicate.isBoolean(member.literal)
             ? "boolean"
             : undefined,
     ),
@@ -709,7 +714,9 @@ const portable = (field: AnyCodec, ast: SchemaAST.AST): Option.Option<AnyColumnB
     );
   const literal = Option.getOrUndefined(literalKind(ast));
   if (SchemaAST.isString(ast) || literal === "string") {
-    const max = checkIds(ast).find((r) => r.id === "effect/schema/isMaxLength");
+    const max = checkIds(ast).find(
+      (representation) => representation.id === "effect/schema/isMaxLength",
+    );
     return store(text(), max ? `varchar(${max.payload.maxLength})` : "text");
   }
   if (SchemaAST.isNumber(ast) || literal === "number") {
@@ -718,9 +725,9 @@ const portable = (field: AnyCodec, ast: SchemaAST.AST): Option.Option<AnyColumnB
       ids.includes("effect/schema/isInt32") ||
       (literal === "number" &&
         // SAFETY: what is not a literal here is a union of literals, checked by `literalKind`.
-        (SchemaAST.isLiteral(ast) ? [ast] : (ast as SchemaAST.Union).types).every((t) =>
+        (SchemaAST.isLiteral(ast) ? [ast] : (ast as SchemaAST.Union).types).every((target) =>
           // SAFETY: every member is a literal, checked by `literalKind`.
-          Number.isInteger((t as SchemaAST.Literal).literal),
+          Number.isInteger((target as SchemaAST.Literal).literal),
         ));
     return store(isInt ? integer() : real());
   }
@@ -788,7 +795,7 @@ export const fromSchemaWith = (
   let inner = field;
   let ast = SchemaAST.toEncoded(field.ast);
   let nullable = false;
-  if (SchemaAST.isUnion(ast) && ast.types.some((t) => SchemaAST.isNull(t))) {
+  if (SchemaAST.isUnion(ast) && ast.types.some((type) => SchemaAST.isNull(type))) {
     // SAFETY: a union schema keeps its member codecs in `from.members`; reading an absent one is
     // `undefined`.
     const from = (field as { readonly from?: { readonly members?: unknown } }).from;
@@ -797,7 +804,9 @@ export const fromSchemaWith = (
       Option.filter((members): members is ReadonlyArray<AnyCodec> =>
         globalThis.Array.isArray(members),
       ),
-      Option.map((members) => members.filter((m) => SchemaAST.toEncoded(m.ast)._tag !== "Null")),
+      Option.map((members) =>
+        members.filter((member) => SchemaAST.toEncoded(member.ast)._tag !== "Null"),
+      ),
       Option.flatMap((rest) => (rest.length === 1 ? Array.head(rest) : Option.none())),
     );
     if (Option.isNone(rest))
@@ -817,7 +826,7 @@ export const fromSchemaWith = (
         };
   const inferred = Option.getOrUndefined(
     Option.orElse(
-      Option.flatMap(rule, (f) => f(inner, ast)),
+      Option.flatMap(rule, (schemaRule) => schemaRule(inner, ast)),
       () => portable(inner, ast),
     ),
   );

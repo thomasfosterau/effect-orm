@@ -49,7 +49,7 @@ export const portable = (h: Harness) => {
             { big: -1n, score: -2, title: "second", code: "x", kind: "b", done: true, at },
           ])
           .returning();
-        expect(inserted.map((r) => r.done)).toEqual([false, true]);
+        expect(inserted.map((result) => result.done)).toEqual([false, true]);
         const rows = yield* db.select().from(events).orderBy(asc(events.id));
         expect(rows).toEqual([
           {
@@ -97,7 +97,7 @@ export const portable = (h: Harness) => {
           .set({ done: true, at: DateTime.add(at, { days: 1 }) })
           .all();
         const updated = yield* db.select({ done: events.done, at: events.at }).from(events);
-        expect(updated.every((r) => r.done)).toBe(true);
+        expect(updated.every((result) => result.done)).toBe(true);
         expect(DateTime.toEpochMillis(Array.getUnsafe(updated, 0).at)).toBe(
           DateTime.toEpochMillis(at) + 86_400_000,
         );

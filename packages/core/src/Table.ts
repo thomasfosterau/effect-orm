@@ -312,8 +312,8 @@ const build = (
       }),
     },
   };
-  Array.forEach(Record.values(columns), (c) => {
-    tables.set(c, table);
+  Array.forEach(Record.values(columns), (value) => {
+    tables.set(value, table);
   });
   return table;
 };
@@ -573,8 +573,10 @@ const fromFields = (
 ) => {
   const overrides: MutableFields = Predicate.isObject(args[0]) ? args[0] : {};
   const constraints = Option.getOrUndefined(
-    Option.liftPredicate(args[1], (f): f is (table: any) => ReadonlyArray<AnyConstraint> =>
-      Predicate.isFunction(f),
+    Option.liftPredicate(
+      args[1],
+      (callback): callback is (table: any) => ReadonlyArray<AnyConstraint> =>
+        Predicate.isFunction(callback),
     ),
   );
   const naming = Option.getOrUndefined(
@@ -582,7 +584,7 @@ const fromFields = (
       Option.flatMap(Option.fromUndefinedOr(schema.ast), (ast) =>
         annotation<TableAnnotation>(ast, "sqlTable"),
       ),
-      (a) => Option.fromUndefinedOr(a.naming),
+      (tableAnnotation) => Option.fromUndefinedOr(tableAnnotation.naming),
     ),
   );
   const nameOf = naming === "snake_case" ? snakeCase : naming;
@@ -599,8 +601,9 @@ const fromFields = (
       const replacement = override as AnyColumnBuilder;
       const fieldName = Option.getOrUndefined(
         // SAFETY: every field of a schema struct is a codec.
-        Option.flatMap(annotation<ColumnAnnotation>((field as AnyCodec).ast, "sqlColumn"), (a) =>
-          Option.fromUndefinedOr(a.name),
+        Option.flatMap(
+          annotation<ColumnAnnotation>((field as AnyCodec).ast, "sqlColumn"),
+          (columnAnnotation) => Option.fromUndefinedOr(columnAnnotation.name),
         ),
       );
       builders[key] = named(
@@ -809,10 +812,10 @@ export const requires = <T extends AnyTable, const P extends ReadonlyArray<objec
   table: T,
   ...objects: P
 ): Requirement.With<T, Requirement.ProvidedBy<P[number]>> => {
-  const m = meta(table);
+  const metaResult = meta(table);
   return {
     ...table,
-    [TableTypeId]: { ...m, dependsOn: [...(m.dependsOn ?? []), ...objects] },
+    [TableTypeId]: { ...metaResult, dependsOn: [...(metaResult.dependsOn ?? []), ...objects] },
   };
 };
 
@@ -821,8 +824,10 @@ export const requires = <T extends AnyTable, const P extends ReadonlyArray<objec
  * namespace, its SQL name otherwise. Routing and migrations key on it.
  */
 export const qualifiedName = (table: AnyTable): string => {
-  const m = meta(table);
-  return m.namespace === undefined ? m.sqlName : `${m.namespace}.${m.sqlName}`;
+  const tableMeta = meta(table);
+  return tableMeta.namespace === undefined
+    ? tableMeta.sqlName
+    : `${tableMeta.namespace}.${tableMeta.sqlName}`;
 };
 
 /**
@@ -835,14 +840,14 @@ export const alias = <T extends AnyTable, const A extends string>(
   table: T,
   aliasName: A,
 ): Table<A, RebindColumns<A, Columns<T>>, SqlName<T>> & DialectOf<T> => {
-  const m = meta(table);
+  const metaResult = meta(table);
   const defs: globalThis.Record<string, { schema: AnyCodec; config: ColumnConfig }> = {};
-  Array.forEach(Record.toEntries(m.columns), ([key, col]) => {
+  Array.forEach(Record.toEntries(metaResult.columns), ([key, col]) => {
     defs[key] = { schema: col.codec, config: col.config };
   });
   // SAFETY: `build` copies the table's columns under the alias; the declared result is their
   // rebound type.
-  return build(aliasName, m.sqlName, defs, undefined, m.namespace) as any;
+  return build(aliasName, metaResult.sqlName, defs, undefined, metaResult.namespace) as any;
 };
 
 // ---------------------------------------------------------------------------
@@ -914,24 +919,31 @@ type UpdateFields<Cols> = {
     : never;
 };
 
-const mapColumns = (table: AnyTable, f: (c: AnyColumn) => Schema.Top, writableOnly = false) =>
+const mapColumns = (
+  table: AnyTable,
+  transform: (c: AnyColumn) => Schema.Top,
+  writableOnly = false,
+) =>
   Record.map(
-    Record.filter(meta(table).columns, (c) => !(writableOnly && writtenByDatabase(c))),
-    f,
+    Record.filter(
+      meta(table).columns,
+      (anyColumn) => !(writableOnly && writtenByDatabase(anyColumn)),
+    ),
+    transform,
   );
 
 /** Generated columns and `GENERATED ALWAYS` identity columns: never written. */
-const writtenByDatabase = (c: AnyColumn) =>
-  c.config.generated !== undefined || c.config.identity?.always === true;
+const writtenByDatabase = (anyColumn: AnyColumn) =>
+  anyColumn.config.generated !== undefined || anyColumn.config.identity?.always === true;
 
-const isOptionalOnInsert = (c: AnyColumn) =>
-  !c.config.notNull ||
-  c.config.autoIncrement ||
-  c.config.identity !== undefined ||
-  c.config.defaultValue !== undefined ||
-  c.config.defaultSql !== undefined ||
-  c.config.defaultFn !== undefined ||
-  c.config.defaultEffect !== undefined;
+const isOptionalOnInsert = (anyColumn: AnyColumn) =>
+  !anyColumn.config.notNull ||
+  anyColumn.config.autoIncrement ||
+  anyColumn.config.identity !== undefined ||
+  anyColumn.config.defaultValue !== undefined ||
+  anyColumn.config.defaultSql !== undefined ||
+  anyColumn.config.defaultFn !== undefined ||
+  anyColumn.config.defaultEffect !== undefined;
 
 const selectSchemas = new WeakMap<AnyTable, Schema.Top>();
 
@@ -944,7 +956,7 @@ export const selectSchema = <T extends AnyTable>(
 ): Schema.Struct<SelectFields<Columns<T>>> => {
   let schema = selectSchemas.get(table);
   if (schema === undefined) {
-    schema = Schema.Struct(mapColumns(table, (c) => c.schema));
+    schema = Schema.Struct(mapColumns(table, (anyColumn) => anyColumn.schema));
     selectSchemas.set(table, schema);
   }
   // SAFETY: the schema is built from the table's columns, so it decodes `Select<T>`.
@@ -960,7 +972,8 @@ export const insertSchema = <T extends AnyTable>(
   Schema.Struct(
     mapColumns(
       table,
-      (c) => (isOptionalOnInsert(c) ? Schema.optionalKey(c.schema) : c.schema),
+      (anyColumn) =>
+        isOptionalOnInsert(anyColumn) ? Schema.optionalKey(anyColumn.schema) : anyColumn.schema,
       true,
     ),
   ) as any;
@@ -970,7 +983,9 @@ export const updateSchema = <T extends AnyTable>(
   table: T,
 ): Schema.Struct<UpdateFields<Columns<T>>> =>
   // SAFETY: the struct is built from the table's columns, each optional.
-  Schema.Struct(mapColumns(table, (c) => Schema.optionalKey(c.schema), true)) as any;
+  Schema.Struct(
+    mapColumns(table, (anyColumn) => Schema.optionalKey(anyColumn.schema), true),
+  ) as any;
 
 /** A column's value as JSON: its decoded type, encoded the way `Schema.toCodecJson` does. */
 type JsonOf<S extends Schema.Top> =
@@ -998,7 +1013,7 @@ type JsonFields<Cols> = {
  */
 export const jsonSchema = <T extends AnyTable>(table: T): Schema.Struct<JsonFields<Columns<T>>> =>
   // SAFETY: the struct is built from the table's columns, each encoded to JSON as `JsonOf` states.
-  Schema.Struct(mapColumns(table, (c) => jsonOf(c.schema))) as any;
+  Schema.Struct(mapColumns(table, (anyColumn) => jsonOf(anyColumn.schema))) as any;
 
 type ModelField<C> = C extends { readonly schema: infer S extends AnyCodec }
   ? C extends { readonly _Generated: true }
@@ -1038,16 +1053,18 @@ export type ModelFields<T extends AnyTable> = {
  */
 export const modelFields = <T extends AnyTable>(table: T): ModelFields<T> => {
   const out: MutableFields = {};
-  Array.forEach(Record.toEntries(meta(table).columns), ([k, c]) => {
-    const json = jsonOf(c.schema);
-    out[k] = writtenByDatabase(c)
-      ? Model.Field({ select: c.schema, json })
+  Array.forEach(Record.toEntries(meta(table).columns), ([key, anyColumn]) => {
+    const json = jsonOf(anyColumn.schema);
+    out[key] = writtenByDatabase(anyColumn)
+      ? Model.Field({ select: anyColumn.schema, json })
       : Model.Field({
-          select: c.schema,
-          insert: isOptionalOnInsert(c) ? Schema.optionalKey(c.schema) : c.schema,
-          update: c.schema,
+          select: anyColumn.schema,
+          insert: isOptionalOnInsert(anyColumn)
+            ? Schema.optionalKey(anyColumn.schema)
+            : anyColumn.schema,
+          update: anyColumn.schema,
           json,
-          jsonCreate: isOptionalOnInsert(c) ? Schema.optionalKey(json) : json,
+          jsonCreate: isOptionalOnInsert(anyColumn) ? Schema.optionalKey(json) : json,
           jsonUpdate: json,
         });
   });
@@ -1068,11 +1085,14 @@ export const constraints = (table: AnyTable): ReadonlyArray<AnyConstraint> =>
  * the table has no primary key.
  */
 export const primaryKeyColumns = (table: AnyTable): ReadonlyArray<AnyColumn> => {
-  const m = meta(table);
-  const all = Record.values(m.columns);
-  const pk = constraints(table).find((c) => Predicate.isTagged(c, "PrimaryKey"));
-  if (pk) return pk.columns.flatMap((k) => all.filter((c) => c.name === k.name));
-  return all.filter((c) => c.config.primaryKey);
+  const tableMeta = meta(table);
+  const all = Record.values(tableMeta.columns);
+  const pk = constraints(table).find((constraint) => Predicate.isTagged(constraint, "PrimaryKey"));
+  if (pk)
+    return pk.columns.flatMap((keyColumn) =>
+      all.filter((anyColumn) => anyColumn.name === keyColumn.name),
+    );
+  return all.filter((anyColumn) => anyColumn.config.primaryKey);
 };
 
 /** A unique constraint, declared on a column (`.unique()`) or the table. */
@@ -1113,62 +1133,68 @@ export interface TableConfig<T extends AnyTable> {
 }
 
 export const getConfig = <T extends AnyTable>(table: T): TableConfig<T> => {
-  const m = meta(table);
-  const all = Record.values(m.columns);
+  const metaResult = meta(table);
+  const all = Record.values(metaResult.columns);
   const own = (keys: ReadonlyArray<KeyColumn>) =>
-    keys.flatMap((k) => all.filter((c) => c.name === k.name));
+    keys.flatMap((key) => all.filter((anyColumn) => anyColumn.name === key.name));
   const declared = constraints(table);
   return {
-    name: m.name,
-    sqlName: m.sqlName,
+    name: metaResult.name,
+    sqlName: metaResult.sqlName,
     // SAFETY: the table's columns are `Columns<T>`; `meta` returns them untyped.
-    columns: m.columns as Columns<T>,
+    columns: metaResult.columns as Columns<T>,
     primaryKey: primaryKeyColumns(table),
     uniques: [
       ...all
-        .filter((c) => c.config.unique)
-        .map((c) => ({ name: Option.none(), columns: [c], nullsNotDistinct: false })),
-      ...declared.flatMap((c) =>
-        Predicate.isTagged(c, "Unique")
+        .filter((anyColumn) => anyColumn.config.unique)
+        .map((anyColumn) => ({
+          name: Option.none(),
+          columns: [anyColumn],
+          nullsNotDistinct: false,
+        })),
+      ...declared.flatMap((anyConstraint) =>
+        Predicate.isTagged(anyConstraint, "Unique")
           ? [
               {
-                name: c.name,
-                columns: own(c.columns),
-                nullsNotDistinct: c.nulls === "not distinct",
+                name: anyConstraint.name,
+                columns: own(anyConstraint.columns),
+                nullsNotDistinct: anyConstraint.nulls === "not distinct",
               },
             ]
           : [],
       ),
     ],
     foreignKeys: [
-      ...all.flatMap((c) => {
-        if (!c.config.references) return [];
-        const options = c.config.referenceOptions;
+      ...all.flatMap((anyColumn) => {
+        if (!anyColumn.config.references) return [];
+        const options = anyColumn.config.referenceOptions;
         return [
           {
             name: Option.fromUndefinedOr(options?.name),
-            columns: [c],
-            foreignColumns: [c.config.references()],
+            columns: [anyColumn],
+            foreignColumns: [anyColumn.config.references()],
             onDelete: Option.fromUndefinedOr(options?.onDelete),
             onUpdate: Option.fromUndefinedOr(options?.onUpdate),
           },
         ];
       }),
-      ...declared.flatMap((c) =>
-        Predicate.isTagged(c, "ForeignKey")
+      ...declared.flatMap((anyConstraint) =>
+        Predicate.isTagged(anyConstraint, "ForeignKey")
           ? [
               {
-                name: c.name,
-                columns: own(c.columns),
-                foreignColumns: c.foreignColumns,
-                onDelete: c.onDelete,
-                onUpdate: c.onUpdate,
+                name: anyConstraint.name,
+                columns: own(anyConstraint.columns),
+                foreignColumns: anyConstraint.foreignColumns,
+                onDelete: anyConstraint.onDelete,
+                onUpdate: anyConstraint.onUpdate,
               },
             ]
           : [],
       ),
     ],
-    checks: declared.filter((c): c is Check => Predicate.isTagged(c, "Check")),
+    checks: declared.filter((anyConstraint): anyConstraint is Check =>
+      Predicate.isTagged(anyConstraint, "Check"),
+    ),
   };
 };
 
@@ -1179,7 +1205,9 @@ export const getConfig = <T extends AnyTable>(table: T): TableConfig<T> => {
 export const column = (table: AnyTable, name: string): Option.Option<AnyColumn> => {
   const columns = meta(table).columns;
   const byKey = Object.hasOwn(columns, name) ? columns[name] : undefined;
-  return Option.fromUndefinedOr(byKey ?? Record.values(columns).find((c) => c.name === name));
+  return Option.fromUndefinedOr(
+    byKey ?? Record.values(columns).find((value) => value.name === name),
+  );
 };
 
 /** The primary key column, if the key is a single column. */

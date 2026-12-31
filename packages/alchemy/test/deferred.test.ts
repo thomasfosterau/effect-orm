@@ -43,7 +43,9 @@ describe("loadDatabase", () => {
 
   it.live("loads from a thunk", () =>
     Effect.gen(function* () {
-      const db = yield* loadDatabase(() => import("./fixtures/databases.ts").then((m) => m.app));
+      const db = yield* loadDatabase(() =>
+        import("./fixtures/databases.ts").then((match) => match.app),
+      );
       expect(db).toBe(fixtures.app);
     }),
   );

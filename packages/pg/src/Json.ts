@@ -74,7 +74,7 @@ export const containedBy = <J extends Json.JsonInput<"jsonb">>(
 
 const textArray = (keys: ReadonlyArray<string>): Node => {
   const parts: Array<string | Node> = ["ARRAY["];
-  keys.forEach((k, i) => parts.push(i ? ", " : "", param(k, Schema.String)));
+  keys.forEach((key, index) => parts.push(index ? ", " : "", param(key, Schema.String)));
   parts.push("]::text[]");
   return raw(...parts);
 };
@@ -106,12 +106,12 @@ export const merge = <J extends Json.JsonInput<"jsonb">>(
   json: J,
   patch: Partial<NonNull<ExprType<J>>>,
 ): Json.JsonExpr<ExprType<J>, ExprTables<J>, "jsonb"> => {
-  const i = Json.info(json);
+  const jsonInfo = Json.info(json);
   return Json.make(
     raw("(", json.node, " || ", jsonbParam(patch), ")"),
     "jsonb",
-    i.schema,
-    i.nullable,
+    jsonInfo.schema,
+    jsonInfo.nullable,
   );
 };
 
@@ -123,8 +123,13 @@ export const merge = <J extends Json.JsonInput<"jsonb">>(
 export const stripNulls = <J extends Json.JsonInput<"jsonb">>(
   json: J,
 ): Json.JsonExpr<ExprType<J>, ExprTables<J>, "jsonb"> => {
-  const i = Json.info(json);
-  return Json.make(raw("jsonb_strip_nulls(", json.node, ")"), "jsonb", i.schema, i.nullable);
+  const jsonInfo = Json.info(json);
+  return Json.make(
+    raw("jsonb_strip_nulls(", json.node, ")"),
+    "jsonb",
+    jsonInfo.schema,
+    jsonInfo.nullable,
+  );
 };
 
 // ---------------------------------------------------------------------------

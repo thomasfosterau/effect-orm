@@ -63,7 +63,7 @@ export const parametersPerStatement = <A, E, R>(effect: Effect.Effect<A, E, R>) 
   });
 
 export const resolver = (h: Harness) => {
-  const { test, seeded, ...s } = fixture(h);
+  const { test, seeded, ...rest } = fixture(h);
 
   describe("resolver", () => {
     seeded("findById: concurrent lookups share one query", (db, defs, { ada, bob, cy }) =>
@@ -74,7 +74,7 @@ export const resolver = (h: Harness) => {
             concurrency: "unbounded",
           }),
         );
-        expect(result.map((u) => u.name)).toEqual(["Cy", "Ada", "Bob"]);
+        expect(result.map((input) => input.name)).toEqual(["Cy", "Ada", "Bob"]);
         expect(result[1]).toEqual(ada);
         expect(selects).toBe(1);
       }),
@@ -90,7 +90,7 @@ export const resolver = (h: Harness) => {
               concurrency: "unbounded",
             }),
           );
-          expect(result.map((u) => u.name)).toEqual(["Ada", "Ada", "Ada"]);
+          expect(result.map((input) => input.name)).toEqual(["Ada", "Ada", "Ada"]);
           expect(selects).toBe(1);
         }),
     );
@@ -127,11 +127,11 @@ export const resolver = (h: Harness) => {
     seeded("batchSize splits a large batch over several queries", (db, defs, people) =>
       Effect.gen(function* () {
         const userById = Resolver.findById(db, defs.users, { batchSize: 2 });
-        const ids = Record.values(people).map((p) => p.id);
+        const ids = Record.values(people).map((value) => value.id);
         const { result, selects } = yield* countingSelects(
           Effect.forEach(ids, userById.execute, { concurrency: "unbounded" }),
         );
-        expect(result.map((u) => u.name)).toEqual(["Ada", "Bob", "Cy", "Dee"]);
+        expect(result.map((input) => input.name)).toEqual(["Ada", "Bob", "Cy", "Dee"]);
         expect(selects).toBe(2);
       }),
     );
@@ -158,12 +158,12 @@ export const resolver = (h: Harness) => {
       Effect.gen(function* () {
         // Fractional numbers are listed in IN (...), not bound as one parameter.
         const byRating = Resolver.grouped(db, defs.posts, defs.posts.rating);
-        const ratings = [4.5, ...Array.range(1, 149).map((i) => i + 0.25)];
+        const ratings = [4.5, ...Array.range(1, 149).map((index) => index + 0.25)];
         const { result, parameters } = yield* parametersPerStatement(
           Effect.forEach(ratings, byRating.execute, { concurrency: "unbounded" }),
         );
         expect(parameters).toEqual([100, 50]);
-        expect(Array.getUnsafe(result, 0).map((p) => p.title)).toEqual(["Effect"]);
+        expect(Array.getUnsafe(result, 0).map((part) => part.title)).toEqual(["Effect"]);
         expect(result.slice(1).every((posts) => Array.isReadonlyArrayEmpty(posts))).toBe(true);
       }),
     );
@@ -197,7 +197,7 @@ export const resolver = (h: Harness) => {
             concurrency: "unbounded",
           }),
         );
-        expect(result.map((posts) => posts.map((p) => p.title))).toEqual([
+        expect(result.map((posts) => posts.map((post) => post.title))).toEqual([
           ["SQL", "Drizzle", "Effect"],
           ["Hello world"],
           [],
@@ -213,7 +213,7 @@ export const resolver = (h: Harness) => {
           [reviewedBy.execute(bob.id), reviewedBy.execute(cy.id)],
           { concurrency: "unbounded" },
         );
-        expect(byBob.map((p) => p.title)).toEqual(["Drizzle"]);
+        expect(byBob.map((part) => part.title)).toEqual(["Drizzle"]);
         expect(byCy).toEqual([]);
       }),
     );
@@ -235,7 +235,7 @@ export const resolver = (h: Harness) => {
               const found = yield* Effect.all([userById.execute(eveId), userById.execute(1)], {
                 concurrency: "unbounded",
               });
-              seen = found.map((u) => u.name);
+              seen = found.map((input) => input.name);
               return yield* Effect.fail("rollback" as const);
             }),
           )
@@ -265,7 +265,7 @@ export const resolver = (h: Harness) => {
   // Replica routing needs two databases, so these open their own.
   const open = Effect.fn("open")(function* () {
     const sql = yield* h.connect;
-    yield* h.migrator.apply(s.app).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+    yield* h.migrator.apply(rest.app).pipe(Effect.provideService(SqlClient.SqlClient, sql));
 
     return sql;
   });
@@ -276,13 +276,13 @@ export const resolver = (h: Harness) => {
       const primary = yield* open();
       const replica = yield* open();
       const db = yield* Client.make(
-        Client.connect(s.app, {
+        Client.connect(rest.app, {
           primary: Effect.succeed(primary),
           replicas: [Effect.succeed(replica)],
         }),
       );
-      yield* db.insert(s.users).values({ name: "Ada", email: "a@x" });
-      const userById = Resolver.findById(db, s.users);
+      yield* db.insert(rest.users).values({ name: "Ada", email: "a@x" });
+      const userById = Resolver.findById(db, rest.users);
       expect(Option.isNone(yield* userById.executeOption(1))).toBe(true);
       // Batched together, but a primary read is not answered from the replica.
       const [fromReplica, fromPrimary] = yield* Effect.all(
@@ -290,7 +290,7 @@ export const resolver = (h: Harness) => {
         { concurrency: "unbounded" },
       );
       expect(Option.isNone(fromReplica)).toBe(true);
-      expect(Option.map(fromPrimary, (u) => u.name)).toEqual(Option.some("Ada"));
+      expect(Option.map(fromPrimary, (input) => input.name)).toEqual(Option.some("Ada"));
       const inTx = yield* db.transaction(userById.execute(1));
       expect(inTx.name).toBe("Ada");
     }).pipe(Effect.scoped, Effect.provide(Reactivity.layer)),

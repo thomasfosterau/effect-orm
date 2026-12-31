@@ -53,7 +53,7 @@ const columnsOf = Effect.flatMap(SqlClient.SqlClient, (sql) =>
   sql
     .unsafe<{ name: string; notnull: number }>(`PRAGMA table_info("users")`)
     .withoutTransform.pipe(
-      Effect.map((rows) => rows.map((r) => `${r.name}${r.notnull ? " not null" : ""}`)),
+      Effect.map((rows) => rows.map((row) => `${row.name}${row.notnull ? " not null" : ""}`)),
     ),
 );
 
@@ -79,7 +79,7 @@ describe("Database.add: version steps", () => {
           expect(plan.destructive).toBe(true);
 
           const applied = yield* Migrator.apply(app, { allowDestructive: true });
-          expect(applied.steps.map((s) => s.step)).toEqual([1]);
+          expect(applied.steps.map((step) => step.step)).toEqual([1]);
           expect(yield* columnsOf).toEqual(["id", "first_name not null", "last_name not null"]);
           const db2 = yield* Client.make(app);
           expect(yield* db2.select().from(users2).orderBy(users2.id)).toEqual([
@@ -100,7 +100,7 @@ describe("Database.add: version steps", () => {
       Effect.gen(function* () {
         const applied = yield* Migrator.apply(app, { allowDestructive: true });
         expect(applied.statements[0]).toMatch(/^CREATE TABLE "users"/);
-        expect(applied.steps.map((s) => s.step)).toEqual([1]);
+        expect(applied.steps.map((step) => step.step)).toEqual([1]);
         expect(yield* columnsOf).toEqual(["id", "first_name not null", "last_name not null"]);
         expect((yield* Migrator.plan(app)).statements).toEqual([]);
       }),

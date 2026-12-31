@@ -74,10 +74,15 @@ export type Aggregate<A extends Args, T> = SchemaObject.SchemaObject & {
     args: C,
   ) => Expr.Windowable<Option.Option<T>, CallTables<C> | PostgresOnly>);
 
-const fnName = (f: PgFunction) =>
-  Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(f.namespace), f.name);
+const fnName = (pgFunction: PgFunction) =>
+  Dialect.quoteQualified(
+    Dialect.postgres,
+    Option.fromUndefinedOr(pgFunction.namespace),
+    pgFunction.name,
+  );
 
-const codecOf = (b: AnyBuilder): AnyCodec => (b.config.notNull ? b.schema : nullable(b.schema));
+const codecOf = (anyBuilder: AnyBuilder): AnyCodec =>
+  anyBuilder.config.notNull ? anyBuilder.schema : nullable(anyBuilder.schema);
 
 export const make = <const A extends Args, S extends AnyBuilder, R extends AnyBuilder = never>(
   name: string,
@@ -88,10 +93,10 @@ export const make = <const A extends Args, S extends AnyBuilder, R extends AnyBu
     const parts: Array<string | Expr.Node> = [];
     if (options.namespace !== undefined) parts.push(Expr.identifier(options.namespace), ".");
     parts.push(Expr.identifier(name), "(");
-    Record.toEntries(options.args).forEach(([k, arg], i) => {
-      if (i) parts.push(", ");
-      const v = given[k];
-      parts.push(Expr.isExpr(v) ? v.node : Expr.param(v, codecOf(arg)));
+    Record.toEntries(options.args).forEach(([key, arg], index) => {
+      if (index) parts.push(", ");
+      const givenEntry = given[key];
+      parts.push(Expr.isExpr(givenEntry) ? givenEntry.node : Expr.param(givenEntry, codecOf(arg)));
     });
     parts.push(")");
     return Expr.aggregate(Expr.raw(...parts), Expr.nullable(result.schema));
@@ -108,15 +113,15 @@ export const make = <const A extends Args, S extends AnyBuilder, R extends AnyBu
       ...definedKeys({ namespace: options.namespace }),
       snapshot: (ctx: SchemaObject.SnapshotContext) => ({
         dependsOn: [
-          ...[options.step, options.final, options.combine].flatMap((f) =>
-            f ? [ctx.keyOf(f)] : [],
+          ...[options.step, options.final, options.combine].flatMap((pgFunction) =>
+            pgFunction ? [ctx.keyOf(pgFunction)] : [],
           ),
           ...[
             ...Record.values(options.args),
             options.state,
             ...(options.returns ? [options.returns] : []),
           ]
-            .flatMap((b) => b.config.dependsOn)
+            .flatMap((anyBuilder) => anyBuilder.config.dependsOn)
             .map(ctx.keyOf),
         ],
         definition: {
@@ -144,24 +149,32 @@ export const make = <const A extends Args, S extends AnyBuilder, R extends AnyBu
   }) as never;
 };
 
-const qn = (o: Snapshot.ObjectSnapshot) =>
-  Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(o.namespace), o.name);
+const qn = (objectSnapshot: Snapshot.ObjectSnapshot) =>
+  Dialect.quoteQualified(
+    Dialect.postgres,
+    Option.fromUndefinedOr(objectSnapshot.namespace),
+    objectSnapshot.name,
+  );
 
 /** The migrator's renderer for `aggregate` objects. */
 export const kinds = {
   aggregate: Migration.kind<AggregateDefinition>({
-    create: (o) => {
-      const d = o.definition;
+    create: (value) => {
+      const definition = value.definition;
       const options = [
-        `SFUNC = ${d.sfunc}`,
-        `STYPE = ${d.stype}`,
-        ...(d.finalfunc ? [`FINALFUNC = ${d.finalfunc}`] : []),
-        ...(d.combinefunc ? [`COMBINEFUNC = ${d.combinefunc}`] : []),
-        ...(d.initcond !== undefined ? [`INITCOND = ${Dialect.postgres.literal(d.initcond)}`] : []),
-        ...(d.parallel ? [`PARALLEL = ${d.parallel}`] : []),
+        `SFUNC = ${definition.sfunc}`,
+        `STYPE = ${definition.stype}`,
+        ...(definition.finalfunc ? [`FINALFUNC = ${definition.finalfunc}`] : []),
+        ...(definition.combinefunc ? [`COMBINEFUNC = ${definition.combinefunc}`] : []),
+        ...(definition.initcond !== undefined
+          ? [`INITCOND = ${Dialect.postgres.literal(definition.initcond)}`]
+          : []),
+        ...(definition.parallel ? [`PARALLEL = ${definition.parallel}`] : []),
       ];
-      return [`CREATE AGGREGATE ${qn(o)}(${d.args}) (${options.join(", ")})`];
+      return [`CREATE AGGREGATE ${qn(value)}(${definition.args}) (${options.join(", ")})`];
     },
-    drop: (o) => [`DROP AGGREGATE IF EXISTS ${qn(o)}(${o.definition.args || "*"})`],
+    drop: (options) => [
+      `DROP AGGREGATE IF EXISTS ${qn(options)}(${options.definition.args || "*"})`,
+    ],
   }),
 } satisfies globalThis.Record<string, Migration.KindRenderer>;

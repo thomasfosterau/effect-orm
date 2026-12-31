@@ -98,17 +98,18 @@ describe("Credentials", () => {
         expect(yield* isMember("api", "app_writer")).toBe(false);
         // The login role itself has none of PlanetScale's built-in roles.
         expect(
-          Array.fromIterable(MutableHashMap.values(fake.roles)).find((r) => r.name === "api")
-            ?.inherited,
+          Array.fromIterable(MutableHashMap.values(fake.roles)).find(
+            (value) => value.name === "api",
+          )?.inherited,
         ).toEqual([]);
         // Each admin connection is short-lived and inherits `postgres`, and is deleted after.
         const admins = fake.calls
-          .filter((c) => c.method === "POST")
-          .map((c) => c.body)
+          .filter((call) => call.method === "POST")
+          .map((call) => call.body)
           .filter(Schema.is(Fake.RoleBody))
-          .filter((b) => b.inherited_roles[0] === "postgres");
-        expect(admins.map((b) => b.ttl)).toEqual([600, 600]);
-        expect(log().filter((l) => l.startsWith("DELETE"))).toHaveLength(2);
+          .filter((other) => other.inherited_roles[0] === "postgres");
+        expect(admins.map((admin) => admin.ttl)).toEqual([600, 600]);
+        expect(log().filter((line) => line.startsWith("DELETE"))).toHaveLength(2);
       }),
     ),
   );
@@ -120,9 +121,9 @@ describe("Credentials", () => {
           Credentials.create({ database: "app" }, { name: "api", roles: ["not_declared"] }),
         );
         expect(Exit.isFailure(exit)).toBe(true);
-        expect(Array.fromIterable(MutableHashMap.values(fake.roles)).map((r) => r.name)).toEqual(
-          [],
-        );
+        expect(
+          Array.fromIterable(MutableHashMap.values(fake.roles)).map((value) => value.name),
+        ).toEqual([]);
       }),
     ),
   );
@@ -140,14 +141,16 @@ describe("Branch.preview", () => {
           }).pipe(Scope.provide(scope));
 
           expect(preview.branch).toMatchObject({ name: "pr-7", ready: true });
-          expect(preview.plan.statements.some((s) => s.startsWith(`CREATE TABLE "users"`))).toBe(
-            true,
-          );
+          expect(
+            preview.plan.statements.some((statement) =>
+              statement.startsWith(`CREATE TABLE "users"`),
+            ),
+          ).toBe(true);
           expect(preview.credentials.username).toBe(`${preview.credentials.role}.pr-7id`);
           expect(yield* isMember(preview.credentials.role ?? "", "app_writer")).toBe(true);
 
           // One admin connection migrated and granted.
-          const roleCalls = log().filter((l) => l.includes("/roles"));
+          const roleCalls = log().filter((line) => line.includes("/roles"));
           expect(roleCalls).toEqual([
             "POST /databases/app/branches/pr-7/roles",
             "POST /databases/app/branches/pr-7/roles",

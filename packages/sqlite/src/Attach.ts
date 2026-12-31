@@ -61,6 +61,6 @@ export const list: Effect.Effect<
 > = Effect.flatMap(SqlClient.SqlClient, (sql) =>
   Effect.map(
     sql.unsafe<{ name: string; file: string }>("PRAGMA database_list").withoutTransform,
-    (rows) => rows.map((r) => ({ name: r.name, file: r.file })),
+    (rows) => rows.map((row) => ({ name: row.name, file: row.file })),
   ),
 );

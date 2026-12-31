@@ -115,7 +115,9 @@ describe("insert", () => {
         db
           .insert(posts)
           .values({ authorId: 1.5, title: "bad" })
-          .pipe(Effect.catchTag("EncodeError", (e) => Effect.succeed(`encode: ${e.message}`))),
+          .pipe(
+            Effect.catchTag("EncodeError", (error) => Effect.succeed(`encode: ${error.message}`)),
+          ),
       );
       expect(Exit.isSuccess(exit) && String(exit.value)).toMatch(/^encode:/);
     }),
@@ -128,7 +130,7 @@ describe("select", () => {
       Effect.gen(function* () {
         yield* seed(db);
         const rows = yield* db.select().from(posts).orderBy(posts.id);
-        expect(rows.map((p) => [p.title, p.status, p.meta.tags])).toEqual([
+        expect(rows.map((row) => [row.title, row.status, row.meta.tags])).toEqual([
           ["Effect", "published", ["fp", "ts"]],
           ["Drizzle", "draft", []],
           ["Hello", "draft", []],
@@ -201,7 +203,7 @@ describe("select", () => {
           .innerJoin(users, eq(posts.authorId, users.id))
           .leftJoin(reviewer, eq(posts.reviewerId, reviewer.id))
           .orderBy(posts.id);
-        expect(plain(rows.map((r) => [r.title, r.author.name, r.reviewer]))).toEqual([
+        expect(plain(rows.map((row) => [row.title, row.author.name, row.reviewer]))).toEqual([
           ["Effect", "Ada", null],
           ["Drizzle", "Ada", "Bob"],
           ["Hello", "Bob", null],
@@ -218,7 +220,7 @@ describe("select", () => {
           .select({ name: users.name, post: posts })
           .from(users)
           .leftJoin(posts, and(eq(posts.authorId, users.id), eq(posts.views, 999)));
-        expect(rows.every((r) => Option.isNone(r.post))).toBe(true);
+        expect(rows.every((row) => Option.isNone(row.post))).toBe(true);
       }),
     ),
   );
@@ -293,7 +295,7 @@ describe("update / delete", () => {
           .returning({ id: posts.id });
         expect(
           Array.sort(
-            gone.map((r) => r.id),
+            gone.map((result) => result.id),
             Order.Number,
           ),
         ).toEqual([1, 3]);
@@ -330,16 +332,16 @@ describe("toSQL", () => {
   it.effect("renders sqlite and postgres", () =>
     Effect.gen(function* () {
       const db = yield* renderOnly;
-      const q = db
+      const selectQuery = db
         .select({ id: users.id })
         .from(users)
         .where(and(eq(users.name, "Ada"), eq(users.isAdmin, true)))
         .limit(5);
-      expect(q.toSQL()).toEqual({
+      expect(selectQuery.toSQL()).toEqual({
         sql: `SELECT "users"."id" AS "c0" FROM "users" WHERE ("users"."name" = ? AND "users"."isAdmin" = ?) LIMIT ?`,
         params: ["Ada", true, 5],
       });
-      expect(q.toSQL(Dialect.postgres).sql).toContain(
+      expect(selectQuery.toSQL(Dialect.postgres).sql).toContain(
         `"users"."name" = $1 AND "users"."isAdmin" = $2) LIMIT $3`,
       );
     }),
@@ -354,13 +356,13 @@ describe("toSQL", () => {
         Statement.literal(") = "),
         Statement.parameter("ada@example.com"),
       ]);
-      const q = db
+      const selectQuery = db
         .select({ id: users.id })
         .from(users)
         .where(
           and(eq(users.name, "Ada"), sql`${inner}`.as(Schema.Boolean), eq(users.isAdmin, true)),
         );
-      expect(q.toSQL(Dialect.postgres)).toEqual({
+      expect(selectQuery.toSQL(Dialect.postgres)).toEqual({
         sql: `SELECT "users"."id" AS "c0" FROM "users" WHERE ("users"."name" = $1 AND lower("email") = $2 AND "users"."isAdmin" = $3)`,
         params: ["Ada", "ada@example.com", true],
       });
@@ -378,7 +380,7 @@ describe("toSQL", () => {
       // A Postgres-style compiler, to check that the driver renumbers placeholders.
       const pg = Statement.makeCompiler({
         dialect: "pg",
-        placeholder: (n) => "$" + n,
+        placeholder: (total) => "$" + total,
         onIdentifier: (id) => `"${id}"`,
         onRecordUpdate: () => ["", []],
         onCustom: () => ["", []],
@@ -402,7 +404,8 @@ describe("toSQL", () => {
   it("renders DDL from the declaration", () => {
     const table = Array.getUnsafe(
       Snapshot.fromDatabase(app, Dialect.sqlite).objects.filter(
-        (o): o is Snapshot.TableSnapshot => o.name === "posts",
+        (objectSnapshot): objectSnapshot is Snapshot.TableSnapshot =>
+          objectSnapshot.name === "posts",
       ),
       0,
     );

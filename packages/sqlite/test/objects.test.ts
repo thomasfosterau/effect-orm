@@ -1,4 +1,6 @@
 import { plain } from "./plain.ts";
+import * as Array from "effect/Array";
+import * as Order from "effect/Order";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { it } from "@effect/vitest";
@@ -25,7 +27,7 @@ const schemaObjects = Effect.flatMap(
     sql.unsafe<{ type: string; name: string }>(
       `SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name != '_effect_orm_schema' ORDER BY type, name`,
     ).withoutTransform,
-).pipe(Effect.map((rows) => rows.map((r) => `${r.type}:${r.name}`)));
+).pipe(Effect.map((rows) => rows.map((row) => `${row.type}:${row.name}`)));
 
 const authors = Table.make("authors", {
   id: Column.integer().autoIncrement(),
@@ -55,8 +57,8 @@ const declare = (
   books: ReturnType<typeof makeBooks>,
   options?: { viewStatus?: "draft" | "published" },
 ) => {
-  const published = View.make("published_books", (q) =>
-    q
+  const published = View.make("published_books", (queryBuilders) =>
+    queryBuilders
       .select({ id: books.id, title: books.title, author: authors.name })
       .from(books)
       .innerJoin(authors, eq(books.authorId, authors.id))
@@ -96,7 +98,9 @@ describe("schema objects", () => {
       Effect.gen(function* () {
         const { database, published } = declare(makeBooks(false));
         const plan = yield* Migrator.apply(database);
-        expect(plan.statements.map((s) => s.split(/[\s(]/).slice(0, 3).join(" "))).toEqual([
+        expect(
+          plan.statements.map((statement) => statement.split(/[\s(]/).slice(0, 3).join(" ")),
+        ).toEqual([
           `CREATE TABLE "authors"`,
           `CREATE TABLE "books"`,
           `CREATE VIEW "published_books"`,
@@ -159,7 +163,7 @@ describe("schema objects", () => {
           // A UNIQUE column cannot be added in place: books is rebuilt.
           const v2 = declare(makeBooks(true));
           const plan = yield* Migrator.apply(v2.database);
-          expect([...plan.recreated].sort()).toEqual([
+          expect(Array.sort(plan.recreated, Order.String)).toEqual([
             "index:books_author_idx",
             "index:books_drafts_idx",
             "trigger:books_touch",
@@ -176,7 +180,7 @@ describe("schema objects", () => {
           // Changing only the view replaces only the view.
           const v3 = declare(makeBooks(true), { viewStatus: "draft" });
           const plan3 = yield* Migrator.apply(v3.database);
-          expect(plan3.changes.map((c) => c._tag)).toEqual(["Replace"]);
+          expect(plan3.changes.map((change) => change._tag)).toEqual(["Replace"]);
           expect(plan3.statements).toEqual([
             `DROP VIEW IF EXISTS "published_books"`,
             expect.stringMatching(

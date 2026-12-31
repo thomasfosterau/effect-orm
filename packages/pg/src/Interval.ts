@@ -68,16 +68,16 @@ export const fromDuration = (duration: Duration.Duration): Interval => ({
 
 const units = HashMap.fromIterable<string, (n: number) => Partial<Interval>>(
   Record.toEntries({
-    year: (n) => ({ months: n * 12 }),
-    mon: (n) => ({ months: n }),
-    month: (n) => ({ months: n }),
-    day: (n) => ({ days: n }),
-    week: (n) => ({ days: n * 7 }),
-    hour: (n) => ({ microseconds: n * 3_600_000_000 }),
-    min: (n) => ({ microseconds: n * 60_000_000 }),
-    minute: (n) => ({ microseconds: n * 60_000_000 }),
-    sec: (n) => ({ microseconds: n * 1_000_000 }),
-    second: (n) => ({ microseconds: n * 1_000_000 }),
+    year: (count) => ({ months: count * 12 }),
+    mon: (count) => ({ months: count }),
+    month: (count) => ({ months: count }),
+    day: (count) => ({ days: count }),
+    week: (count) => ({ days: count * 7 }),
+    hour: (count) => ({ microseconds: count * 3_600_000_000 }),
+    min: (count) => ({ microseconds: count * 60_000_000 }),
+    minute: (count) => ({ microseconds: count * 60_000_000 }),
+    sec: (count) => ({ microseconds: count * 1_000_000 }),
+    second: (count) => ({ microseconds: count * 1_000_000 }),
   }),
 );
 
@@ -86,54 +86,56 @@ const units = HashMap.fromIterable<string, (n: number) => Partial<Interval>>(
  * `1 year 2 mons -3 days +04:05:06.5`, or ISO 8601 (`P1Y2M3DT4H5M6S`).
  */
 export const parse = (text: string): Option.Option<Interval> => {
-  const t = text.trim();
-  if (t.startsWith("P") || t.startsWith("-P")) return parseIso(t);
+  const trimText = text.trim();
+  if (trimText.startsWith("P") || trimText.startsWith("-P")) return parseIso(trimText);
   let months = 0;
   let days = 0;
   let micros = 0;
   const re = /([+-]?\d+(?:\.\d+)?)\s+([a-z]+)|([+-]?)(\d+):(\d\d)(?::(\d\d(?:\.\d+)?))?/gy;
-  let i = 0;
-  while (i < t.length) {
-    while (t[i] === " ") i++;
-    if (i >= t.length) break;
-    re.lastIndex = i;
-    const m = re.exec(t);
-    if (!m) return Option.none();
-    i = re.lastIndex;
-    if (m[2] !== undefined) {
-      const unit = HashMap.get(units, m[2].replace(/s$/, ""));
+  let index = 0;
+  while (index < trimText.length) {
+    while (trimText[index] === " ") index++;
+    if (index >= trimText.length) break;
+    re.lastIndex = index;
+    const match = re.exec(trimText);
+    if (!match) return Option.none();
+    index = re.lastIndex;
+    if (match[2] !== undefined) {
+      const unit = HashMap.get(units, match[2].replace(/s$/, ""));
       if (Option.isNone(unit)) return Option.none();
-      const part = unit.value(Number(m[1]));
+      const part = unit.value(Number(match[1]));
       months += part.months ?? 0;
       days += part.days ?? 0;
       micros += part.microseconds ?? 0;
     } else {
-      const sign = m[3] === "-" ? -1 : 1;
+      const sign = match[3] === "-" ? -1 : 1;
       micros +=
         sign *
-        (Number(m[4]) * 3_600_000_000 + Number(m[5]) * 60_000_000 + Number(m[6] ?? 0) * 1_000_000);
+        (Number(match[4]) * 3_600_000_000 +
+          Number(match[5]) * 60_000_000 +
+          Number(match[6] ?? 0) * 1_000_000);
     }
   }
   return Option.some({ months, days, microseconds: Math.round(micros) });
 };
 
 const parseIso = (text: string): Option.Option<Interval> => {
-  const m =
+  const match =
     /^(-)?P(?:(-?\d+)Y)?(?:(-?\d+)M)?(?:(-?\d+)W)?(?:(-?\d+)D)?(?:T(?:(-?\d+)H)?(?:(-?\d+)M)?(?:(-?\d+(?:\.\d+)?)S)?)?$/.exec(
       text,
     );
-  if (!m) return Option.none();
-  const sign = m[1] ? -1 : 1;
-  const n = (s?: string) => (s === undefined ? 0 : Number(s) * sign);
+  if (!match) return Option.none();
+  const sign = match[1] ? -1 : 1;
+  const callback = (state?: string) => (state === undefined ? 0 : Number(state) * sign);
   return Option.some(
     make({
-      years: n(m[2]),
-      months: n(m[3]),
-      weeks: n(m[4]),
-      days: n(m[5]),
-      hours: n(m[6]),
-      minutes: n(m[7]),
-      seconds: n(m[8]),
+      years: callback(match[2]),
+      months: callback(match[3]),
+      weeks: callback(match[4]),
+      days: callback(match[5]),
+      hours: callback(match[6]),
+      minutes: callback(match[7]),
+      seconds: callback(match[8]),
     }),
   );
 };
@@ -160,7 +162,7 @@ export const IntervalFromText: Schema.Codec<Interval, string> = Schema.String.pi
           Effect.fromOption(parse(text)),
           () => new SchemaIssue.InvalidValue({ message: "Expected an interval" }, text),
         ),
-      encode: (v: Interval) => Effect.succeed(format(v)),
+      encode: (interval: Interval) => Effect.succeed(format(interval)),
     }),
   ),
 );
@@ -172,16 +174,16 @@ export const DurationFromText: Schema.Codec<Duration.Duration, string> = Interva
   Schema.decodeTo(
     Schema.Duration,
     SchemaTransformation.transformEffect({
-      decode: (v: Interval) =>
+      decode: (interval: Interval) =>
         Effect.mapError(
-          Effect.fromOption(toDuration(v)),
+          Effect.fromOption(toDuration(interval)),
           () =>
             new SchemaIssue.InvalidValue(
               { message: "An interval with months has no fixed Duration" },
-              v,
+              interval,
             ),
         ),
-      encode: (d: Duration.Duration) => Effect.succeed(fromDuration(d)),
+      encode: (duration: Duration.Duration) => Effect.succeed(fromDuration(duration)),
     }),
   ),
 );

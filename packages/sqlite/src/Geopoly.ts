@@ -56,10 +56,10 @@ export type Point = readonly [x: number, y: number];
 export type Polygon = ReadonlyArray<Point>;
 
 /** The polygon with its first vertex repeated at the end, as Geopoly wants it. */
-const close = (p: Polygon): Polygon => {
-  const first = p[0];
-  const last = p[p.length - 1];
-  return first && last && (first[0] !== last[0] || first[1] !== last[1]) ? [...p, first] : p;
+const close = (part: Polygon): Polygon => {
+  const first = part[0];
+  const last = part[part.length - 1];
+  return first && last && (first[0] !== last[0] || first[1] !== last[1]) ? [...part, first] : part;
 };
 
 const Vertices = Schema.Array(Schema.Tuple([Schema.Finite, Schema.Finite]));
@@ -68,7 +68,7 @@ const Vertices = Schema.Array(Schema.Tuple([Schema.Finite, Schema.Finite]));
 export const PolygonFromJson: Schema.Codec<Polygon, string> = Schema.fromJsonString(Vertices).pipe(
   Schema.decodeTo(
     Schema.toType(Vertices),
-    SchemaTransformation.transform<Polygon, Polygon>({ decode: (p) => p, encode: close }),
+    SchemaTransformation.transform<Polygon, Polygon>({ decode: (part) => part, encode: close }),
   ),
 );
 /** The type `PolygonFromJson` decodes to. */
@@ -79,7 +79,8 @@ const Json = nullable(PolygonFromJson);
 /** A polygon argument: an expression, or the vertices. */
 export type Operand<L extends string = string> = Expr<OrNullable<Polygon>, L> | Polygon;
 
-const operand = (p: Operand) => (isExpr(p) ? p.node : param(jsonText(close(p)), Schema.String));
+const operand = (part: Operand) =>
+  isExpr(part) ? part.node : param(jsonText(close(part)), Schema.String);
 
 /** A polygon result: Geopoly's binary form, selected as JSON so it decodes to vertices. */
 const polygonResult = <T, L extends string>(
@@ -139,88 +140,105 @@ type L2<A, B> = TablesOf<A> | TablesOf<B>;
 
 /** `geopoly_overlap(a, b)`: the polygons overlap. Uses the index on a table's `shape`. */
 export const overlap = <A extends Operand, B extends Operand>(
-  a: A,
-  b: B,
+  firstValue: A,
+  secondValue: B,
 ): Expr<Option.Option<boolean>, L2<A, B> | SqliteOnly> =>
-  make(raw("geopoly_overlap(", operand(a), ", ", operand(b), ")"), nullable(SqlBoolean));
+  make(
+    raw("geopoly_overlap(", operand(firstValue), ", ", operand(secondValue), ")"),
+    nullable(SqlBoolean),
+  );
 
-/** `geopoly_within(a, b)`: `a` lies inside `b`. Uses the index on a table's `shape`. */
+/** `geopoly_within(a, b)`: `firstValue` lies inside `secondValue`. Uses the index on a table's `shape`. */
 export const within = <A extends Operand, B extends Operand>(
-  a: A,
-  b: B,
+  firstValue: A,
+  secondValue: B,
 ): Expr<Option.Option<boolean>, L2<A, B> | SqliteOnly> =>
-  make(raw("geopoly_within(", operand(a), ", ", operand(b), ")"), nullable(SqlBoolean));
+  make(
+    raw("geopoly_within(", operand(firstValue), ", ", operand(secondValue), ")"),
+    nullable(SqlBoolean),
+  );
 
 /** `geopoly_area(p)`. NULL for something that isn't a polygon. */
 export const area = <P extends Operand>(
-  p: P,
+  value: P,
 ): Expr<Option.Option<number>, TablesOf<P> | SqliteOnly> =>
-  make(raw("geopoly_area(", operand(p), ")"), nullable(SqlNumber));
+  make(raw("geopoly_area(", operand(value), ")"), nullable(SqlNumber));
 
-/** `geopoly_contains_point(p, x, y)`: the point is inside `p` (or on its edge). */
+/** `geopoly_contains_point(p, x, y)`: the point is inside `firstValue` (or on its edge). */
 export const containsPoint = <P extends Operand, X extends Num, Y extends Num>(
-  p: P,
-  x: X,
-  y: Y,
+  firstValue: P,
+  secondValue: X,
+  thirdValue: Y,
 ): Expr<Option.Option<boolean>, TablesOf<P> | TablesOf<X> | TablesOf<Y> | SqliteOnly> =>
-  make(raw("geopoly_contains_point(", operand(p), ", ", list([x, y]), ")"), nullable(SqlBoolean));
+  make(
+    raw("geopoly_contains_point(", operand(firstValue), ", ", list([secondValue, thirdValue]), ")"),
+    nullable(SqlBoolean),
+  );
 
 /** `geopoly_bbox(p)`: the polygon's bounding box, as a polygon. */
 export const bbox = <P extends Operand>(
-  p: P,
+  value: P,
 ): Expr<Option.Option<Polygon>, TablesOf<P> | SqliteOnly> =>
-  polygonResult(raw("geopoly_bbox(", operand(p), ")"));
+  polygonResult(raw("geopoly_bbox(", operand(value), ")"));
 
 /** `geopoly_group_bbox(p)`: the bounding box of every polygon in the group. */
 export const groupBbox = <P extends Operand>(
-  p: P,
+  value: P,
 ): Aggregate<Option.Option<Polygon>, TablesOf<P>> =>
   // SAFETY: the aggregate decodes a nullable polygon, and is never NULL because an argument is.
   ({
-    ...polygonResult(raw("geopoly_group_bbox(", operand(p), ")")),
+    ...polygonResult(raw("geopoly_group_bbox(", operand(value), ")")),
     propagatesNull: false,
   }) as never;
 
 /** `geopoly_ccw(p)`: the polygon with its vertices counter-clockwise. */
 export const ccw = <P extends Operand>(
-  p: P,
+  value: P,
 ): Expr<Option.Option<Polygon>, TablesOf<P> | SqliteOnly> =>
-  polygonResult(raw("geopoly_ccw(", operand(p), ")"));
+  polygonResult(raw("geopoly_ccw(", operand(value), ")"));
 
 /**
  * `geopoly_xform(p, a, b, c, d, e, f)`: the affine transform
  * `(x, y) -> (a*x + b*y + e, c*x + d*y + f)` of every vertex.
  */
 export const xform = <P extends Operand>(
-  p: P,
-  a: number,
-  b: number,
-  c: number,
-  d: number,
-  e: number,
-  f: number,
+  value: P,
+  first: number,
+  second: number,
+  third: number,
+  delta: number,
+  end: number,
+  amount: number,
 ): Expr<Option.Option<Polygon>, TablesOf<P> | SqliteOnly> =>
-  polygonResult(raw("geopoly_xform(", operand(p), ", ", list([a, b, c, d, e, f]), ")"));
+  polygonResult(
+    raw(
+      "geopoly_xform(",
+      operand(value),
+      ", ",
+      list([first, second, third, delta, end, amount]),
+      ")",
+    ),
+  );
 
 /** `geopoly_regular(x, y, r, n)`: a regular polygon of `n` sides (3 to 1000) about (x, y). */
 export const regular = <X extends Num, Y extends Num, R extends Num>(
-  x: X,
-  y: Y,
+  firstValue: X,
+  secondValue: Y,
   radius: R,
   sides: number,
 ): Expr<Option.Option<Polygon>, TablesOf<X> | TablesOf<Y> | TablesOf<R> | SqliteOnly> =>
-  polygonResult(call("geopoly_regular", [x, y, radius, sides]));
+  polygonResult(call("geopoly_regular", [firstValue, secondValue, radius, sides]));
 
 /** `geopoly_svg(p, ...attributes)`: an SVG `<polyline>` of the polygon. */
 export const svg = <P extends Operand>(
-  p: P,
+  value: P,
   ...attributes: ReadonlyArray<string>
 ): Expr<Option.Option<string>, TablesOf<P> | SqliteOnly> =>
   make(
     raw(
       "geopoly_svg(",
-      operand(p),
-      ...attributes.flatMap((a) => [", ", param(a, Schema.String)]),
+      operand(value),
+      ...attributes.flatMap((attribute) => [", ", param(attribute, Schema.String)]),
       ")",
     ),
     nullable(Schema.String),

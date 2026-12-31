@@ -250,14 +250,14 @@ type ValueOf<T> =
 type Key = string | number;
 
 /** Follow suspensions and encodings to the node that describes the stored JSON structure. */
-const structural = (a: AST.AST, depth = 0): AST.AST =>
+const structural = (ast: AST.AST, depth = 0): AST.AST =>
   depth >= 32
-    ? a
-    : AST.isSuspend(a)
-      ? structural(a.thunk(), depth + 1)
-      : a.encoding && !AST.isObjects(a) && !AST.isArrays(a)
-        ? structural(Array.lastNonEmpty(a.encoding).to, depth + 1)
-        : a;
+    ? ast
+    : AST.isSuspend(ast)
+      ? structural(ast.thunk(), depth + 1)
+      : ast.encoding && !AST.isObjects(ast) && !AST.isArrays(ast)
+        ? structural(Array.lastNonEmpty(ast.encoding).to, depth + 1)
+        : ast;
 
 interface Located {
   readonly ast: AST.AST;
@@ -267,35 +267,38 @@ interface Located {
 class PathError extends Error {}
 
 const stepAst = (ast: AST.AST, key: Key, path: ReadonlyArray<Key>): Located => {
-  const a = structural(ast);
+  const structuralResult = structural(ast);
   const fail = () => {
     throw new PathError(`JSON path ${toJsonText(path)}: cannot read ${toJsonText(key)}`);
   };
-  return Match.value(a).pipe(
-    Match.tag("Objects", (x) => {
+  return Match.value(structuralResult).pipe(
+    Match.tag("Objects", (objects) => {
       if (!isString(key)) return fail();
-      const ps = x.propertySignatures.find((p) => p.name === key);
+      const ps = objects.propertySignatures.find(
+        (propertySignature) => propertySignature.name === key,
+      );
       if (ps) return { ast: ps.type, nullable: AST.isOptional(ps.type) };
-      if (Array.isReadonlyArrayNonEmpty(x.indexSignatures))
-        return { ast: x.indexSignatures[0].type, nullable: true };
+      if (Array.isReadonlyArrayNonEmpty(objects.indexSignatures))
+        return { ast: objects.indexSignatures[0].type, nullable: true };
       return fail();
     }),
-    Match.tag("Arrays", (x) => {
+    Match.tag("Arrays", (arrays) => {
       if (!isNumber(key)) return fail();
-      if (key < x.elements.length)
+      if (key < arrays.elements.length)
         return {
-          ast: Array.getUnsafe(x.elements, key),
-          nullable: AST.isOptional(Array.getUnsafe(x.elements, key)),
+          ast: Array.getUnsafe(arrays.elements, key),
+          nullable: AST.isOptional(Array.getUnsafe(arrays.elements, key)),
         };
-      if (Array.isReadonlyArrayNonEmpty(x.rest)) return { ast: x.rest[0], nullable: true };
+      if (Array.isReadonlyArrayNonEmpty(arrays.rest))
+        return { ast: arrays.rest[0], nullable: true };
       return fail();
     }),
-    Match.tag("Union", (x) => {
+    Match.tag("Union", (union) => {
       const found: globalThis.Array<AST.AST> = [];
       let canBeNull = false;
-      Array.forEach(x.types, (member) => {
-        const m = structural(member);
-        if (AST.isNull(m) || AST.isUndefined(m)) {
+      Array.forEach(union.types, (member) => {
+        const match = structural(member);
+        if (AST.isNull(match) || AST.isUndefined(match)) {
           canBeNull = true;
           return;
         }
@@ -315,8 +318,8 @@ const stepAst = (ast: AST.AST, key: Key, path: ReadonlyArray<Key>): Located => {
         nullable: canBeNull,
       };
     }),
-    Match.tag("Unknown", "Any", (x) => {
-      return { ast: x, nullable: true };
+    Match.tag("Unknown", "Any", (item) => {
+      return { ast: item, nullable: true };
     }),
     Match.orElse(() => {
       return fail();
@@ -328,9 +331,9 @@ const locate = (info: JsonInfo, path: ReadonlyArray<Key>): Located => {
   let ast: AST.AST = info.schema.ast;
   let canBeNull = info.nullable;
   Array.forEach(path, (key) => {
-    const r = stepAst(ast, key, path);
-    ast = r.ast;
-    canBeNull ||= r.nullable;
+    const located = stepAst(ast, key, path);
+    ast = located.ast;
+    canBeNull ||= located.nullable;
   });
   return { ast, nullable: canBeNull };
 };
@@ -338,23 +341,23 @@ const locate = (info: JsonInfo, path: ReadonlyArray<Key>): Located => {
 const schemaOf = (ast: AST.AST): AnyCodec => Schema.make(ast);
 
 /** The JSON facts of a JSON column or `JsonExpr`. */
-export const info = (e: AnyExpr): JsonInfo => {
+export const info = (anyExpr: AnyExpr): JsonInfo => {
   // SAFETY: JSON columns carry their facts in `config.json`, and JSON expressions in `json`;
   // reading an absent one is `undefined`.
-  const i = (e as any).json ?? (e as any).config?.json;
-  if (!i)
+  const json = (anyExpr as any).json ?? (anyExpr as any).config?.json;
+  if (!json)
     throw new DeclarationError({
       message: "Not a JSON expression: declare the column with a JSON column type",
     });
-  return i;
+  return json;
 };
 
 // ---------------------------------------------------------------------------
 // Runtime: rendering helpers
 // ---------------------------------------------------------------------------
 
-const quoteString = (s: string) => `'${s.replace(/'/g, "''")}'`;
-const quoteId = (s: string) => `"${s.replace(/"/g, '""')}"`;
+const quoteString = (text: string) => `'${text.replace(/'/g, "''")}'`;
+const quoteId = (text: string) => `"${text.replace(/"/g, '""')}"`;
 
 /** `"a" -> 'k' -> 0` (each step a literal, so Postgres picks the right `->`). */
 const pgSteps = (base: Node, path: ReadonlyArray<Key>, last: "->" | "->>"): Node =>
@@ -363,8 +366,8 @@ const pgSteps = (base: Node, path: ReadonlyArray<Key>, last: "->" | "->>"): Node
     base,
     path
       .map(
-        (k, i) =>
-          ` ${i === path.length - 1 ? last : "->"} ${isNumber(k) ? String(k) : quoteString(k)}`,
+        (key, index) =>
+          ` ${index === path.length - 1 ? last : "->"} ${isNumber(key) ? String(key) : quoteString(key)}`,
       )
       .join(""),
     ")",
@@ -372,7 +375,7 @@ const pgSteps = (base: Node, path: ReadonlyArray<Key>, last: "->" | "->>"): Node
 
 /** A Postgres `text[]` path literal, `'{"a","0"}'`. */
 const pgPathArray = (path: ReadonlyArray<Key>): string =>
-  `${quoteString(`{${path.map((k) => `"${String(k).replace(/[\\"]/g, (c) => `\\${c}`)}"`).join(",")}}`)}::text[]`;
+  `${quoteString(`{${path.map((key) => `"${String(key).replace(/[\\"]/g, (character) => `\\${character}`)}"`).join(",")}}`)}::text[]`;
 
 /**
  * A SQLite JSON path, `'$.a[0]."b c"'`. SQLite's path syntax has no escape for
@@ -380,7 +383,10 @@ const pgPathArray = (path: ReadonlyArray<Key>): string =>
  * SQLite, leaving the same expression usable on Postgres.
  */
 const sqlitePath = (path: ReadonlyArray<Key>, append = false): Node => {
-  const unquotable = Array.findFirst(path, (k): k is string => isString(k) && k.includes('"'));
+  const unquotable = Array.findFirst(
+    path,
+    (key): key is string => isString(key) && key.includes('"'),
+  );
   if (Option.isSome(unquotable))
     return {
       _tag: "Subquery",
@@ -391,13 +397,13 @@ const sqlitePath = (path: ReadonlyArray<Key>, append = false): Node => {
         });
       },
     };
-  const segment = (k: Key) =>
-    isNumber(k)
-      ? `[${k}]`
-      : /^[A-Za-z_][A-Za-z0-9_]*$/.test(k)
-        ? `.${k}`
+  const segment = (key: Key) =>
+    isNumber(key)
+      ? `[${key}]`
+      : /^[A-Za-z_][A-Za-z0-9_]*$/.test(key)
+        ? `.${key}`
         : // A quoted label reads JSON string escapes, so a backslash must be escaped too.
-          `.${toJsonText(k)}`;
+          `.${toJsonText(key)}`;
   const out = `$${path.map(segment).join("")}`;
   return raw(quoteString(append ? `${out}[#]` : out));
 };
@@ -414,18 +420,20 @@ const fromJsonb = (kind: Kind, node: Node): Node =>
  * embeds as JSON, not as a string).
  */
 const jsonParam = (kind: Kind, value: unknown, codec: AnyCodec): Node => {
-  const p = param(value, Schema.fromJsonString(codec));
-  return variant({ postgres: raw(p, `::${kind}`), sqlite: raw("json(", p, ")") });
+  const paramNode = param(value, Schema.fromJsonString(codec));
+  return variant({ postgres: raw(paramNode, `::${kind}`), sqlite: raw("json(", paramNode, ")") });
 };
 
 /** A JSON input as an argument to a JSON-building function. */
-const jsonArg = (e: AnyExpr): Node =>
-  isJson(e) ? variant({ postgres: e.node, sqlite: raw("json(", e.node, ")") }) : e.node;
+const jsonArg = (anyExpr: AnyExpr): Node =>
+  isJson(anyExpr)
+    ? variant({ postgres: anyExpr.node, sqlite: raw("json(", anyExpr.node, ")") })
+    : anyExpr.node;
 
-const isJson = (e: AnyExpr): boolean =>
+const isJson = (anyExpr: AnyExpr): boolean =>
   // SAFETY: JSON columns carry their facts in `config.json`, and JSON expressions in `json`;
   // reading an absent one is `undefined`.
-  (e as any).json !== undefined || (e as any).config?.json !== undefined;
+  (anyExpr as any).json !== undefined || (anyExpr as any).config?.json !== undefined;
 
 // SAFETY: the brand is a phantom type: nothing reads it at run time.
 const phantom = {} as Expr<any, any>[ExprTypeId];
@@ -439,7 +447,7 @@ const bindJson = (kind: Kind, value: unknown, codec: AnyCodec): Node =>
   Option.isOption(value)
     ? Option.match(value, {
         onNone: () => raw("NULL"),
-        onSome: (v) => jsonParam(kind, v, codec),
+        onSome: (innerValue) => jsonParam(kind, innerValue, codec),
       })
     : jsonParam(kind, value, codec);
 
@@ -465,13 +473,13 @@ export const make = <T, Tables extends string = never, K extends Kind = Kind>(
   };
 };
 
-/** The schema of a value inside JSON built from `e`. */
-const elementSchema = (e: AnyExpr): AnyCodec => {
-  if (isJson(e)) {
-    const i = info(e);
-    return i.nullable ? nullable(i.schema) : i.schema;
+/** The schema of a value inside JSON built from `anyExpr`. */
+const elementSchema = (anyExpr: AnyExpr): AnyCodec => {
+  if (isJson(anyExpr)) {
+    const jsonInfo = info(anyExpr);
+    return jsonInfo.nullable ? nullable(jsonInfo.schema) : jsonInfo.schema;
   }
-  return e.schema;
+  return anyExpr.schema;
 };
 
 // ---------------------------------------------------------------------------
@@ -489,24 +497,24 @@ export const get = <J extends JsonInput, const P extends Path<ExprType<J>>>(
   json: J,
   ...path: P
 ): JsonExpr<At<ExprType<J>, P>, ExprTables<J>, KindOf<J>> => {
-  const i = info(json);
-  const at = locate(i, path);
+  const jsonInfo = info(json);
+  const at = locate(jsonInfo, path);
   const node = variant({
     postgres: pgSteps(json.node, path, "->"),
     sqlite: raw("(", json.node, ` -> `, sqlitePath(path), `)`),
   });
   // SAFETY: an expression's storage kind is the kind its JSON facts record.
-  return make(node, i.kind as KindOf<J>, schemaOf(at.ast), at.nullable);
+  return make(node, jsonInfo.kind as KindOf<J>, schemaOf(at.ast), at.nullable);
 };
 
 type Scalar = "string" | "number" | "boolean";
 
 /** The scalar kind a schema stores in JSON, or `none` when it is not one scalar. */
 const scalarOf = (ast: AST.AST): Option.Option<Scalar> => {
-  const e = AST.toEncoded(ast);
+  const encoded = AST.toEncoded(ast);
   const kinds = MutableHashSet.empty<Scalar>();
-  const visit = (a: AST.AST): boolean => {
-    return Match.value(a).pipe(
+  const visit = (innerAst: AST.AST): boolean => {
+    return Match.value(innerAst).pipe(
       Match.tag("String", "TemplateLiteral", () => {
         MutableHashSet.add(kinds, "string");
         return true;
@@ -519,34 +527,36 @@ const scalarOf = (ast: AST.AST): Option.Option<Scalar> => {
         MutableHashSet.add(kinds, "boolean");
         return true;
       }),
-      Match.tag("Literal", (x) => {
-        if (isString(x.literal)) MutableHashSet.add(kinds, "string");
-        else if (isNumber(x.literal)) MutableHashSet.add(kinds, "number");
-        else if (isBoolean(x.literal)) MutableHashSet.add(kinds, "boolean");
+      Match.tag("Literal", (item) => {
+        if (isString(item.literal)) MutableHashSet.add(kinds, "string");
+        else if (isNumber(item.literal)) MutableHashSet.add(kinds, "number");
+        else if (isBoolean(item.literal)) MutableHashSet.add(kinds, "boolean");
         else return false;
         return true;
       }),
-      Match.tag("Enum", (x) => {
-        Array.forEach(x.enums, ([, v]) => {
-          MutableHashSet.add(kinds, isNumber(v) ? "number" : "string");
+      Match.tag("Enum", (item) => {
+        Array.forEach(item.enums, ([, innerValue]) => {
+          MutableHashSet.add(kinds, isNumber(innerValue) ? "number" : "string");
         });
         return true;
       }),
       Match.tag("Null", () => {
         return true;
       }),
-      Match.tag("Union", (x) => {
-        return x.types.every(visit);
+      Match.tag("Union", (union) => {
+        return union.types.every(visit);
       }),
-      Match.tag("Suspend", (x) => {
-        return visit(x.thunk());
+      Match.tag("Suspend", (suspend) => {
+        return visit(suspend.thunk());
       }),
       Match.orElse(() => {
         return false;
       }),
     );
   };
-  return visit(e) && MutableHashSet.size(kinds) === 1 ? Array.head([...kinds]) : Option.none();
+  return visit(encoded) && MutableHashSet.size(kinds) === 1
+    ? Array.head([...kinds])
+    : Option.none();
 };
 
 /** Scalar types `value` can extract. */
@@ -574,8 +584,8 @@ export const value = <J extends JsonInput, const P extends ScalarPath<ExprType<J
   json: J,
   ...path: P
 ): Expr<At<ExprType<J>, P>, ExprTables<J>> => {
-  const i = info(json);
-  const at = locate(i, path);
+  const jsonInfo = info(json);
+  const at = locate(jsonInfo, path);
   const scalar = Option.getOrElse(scalarOf(at.ast), () => {
     throw new DeclarationError({
       message: `Json.value: ${toJsonText(path)} is not a string, number or boolean; use Json.get`,
@@ -601,10 +611,10 @@ export const value = <J extends JsonInput, const P extends ScalarPath<ExprType<J
     node,
     schema: at.nullable ? nullable(decode) : decode,
     propagatesNull: true,
-    bind: (v) =>
+    bind: (innerValue) =>
       variant({
-        postgres: param(v, sub),
-        sqlite: param(v, scalar === "boolean" ? Schema.BooleanFromBit : sub),
+        postgres: param(innerValue, sub),
+        sqlite: param(innerValue, scalar === "boolean" ? Schema.BooleanFromBit : sub),
       }),
   };
 };
@@ -620,11 +630,11 @@ export const typeOf = <J extends JsonInput, const P extends Path<ExprType<J>> | 
   json: J,
   ...path: P
 ): Expr<Nullable<TypeName>, ExprTables<J>> => {
-  const i = info(json);
-  locate(i, path);
+  const jsonInfo = info(json);
+  locate(jsonInfo, path);
   const pgTarget = path.length ? pgSteps(json.node, path, "->") : json.node;
   const node = variant({
-    postgres: raw(`${fn(i.kind, "typeof")}(`, pgTarget, ")"),
+    postgres: raw(`${fn(jsonInfo.kind, "typeof")}(`, pgTarget, ")"),
     sqlite: raw(
       "(CASE json_type(",
       json.node,
@@ -650,13 +660,13 @@ export const arrayLength = <J extends JsonInput, const P extends ArrayPath<ExprT
   json: J,
   ...path: P
 ): Expr<Nullable<number>, ExprTables<J>> => {
-  const i = info(json);
-  locate(i, path);
+  const jsonInfo = info(json);
+  locate(jsonInfo, path);
   const pgTarget = path.length ? pgSteps(json.node, path, "->") : json.node;
   return {
     [ExprTypeId]: phantom,
     node: variant({
-      postgres: raw(`${fn(i.kind, "array_length")}(`, pgTarget, ")"),
+      postgres: raw(`${fn(jsonInfo.kind, "array_length")}(`, pgTarget, ")"),
       sqlite: raw("json_array_length(", json.node, `, `, sqlitePath(path), `)`),
     }),
     schema: nullable(SqlInt),
@@ -682,18 +692,24 @@ export const set = <J extends JsonInput, const P extends Path<ExprType<J>>>(
   path: P,
   val: Get<Present<ExprType<J>>, P>,
 ): JsonExpr<ExprType<J>, ExprTables<J>, KindOf<J>> => {
-  const i = info(json);
-  const at = locate(i, path);
-  const v = jsonParam("jsonb", val, schemaOf(at.ast));
+  const jsonInfo = info(json);
+  const at = locate(jsonInfo, path);
+  const jsonParamResult = jsonParam("jsonb", val, schemaOf(at.ast));
   const node = variant({
     postgres: fromJsonb(
-      i.kind,
-      raw("jsonb_set(", asJsonb(i.kind, json.node), `, ${pgPathArray(path)}, `, v, ", true)"),
+      jsonInfo.kind,
+      raw(
+        "jsonb_set(",
+        asJsonb(jsonInfo.kind, json.node),
+        `, ${pgPathArray(path)}, `,
+        jsonParamResult,
+        ", true)",
+      ),
     ),
-    sqlite: raw("json_set(", json.node, `, `, sqlitePath(path), `, `, v, ")"),
+    sqlite: raw("json_set(", json.node, `, `, sqlitePath(path), `, `, jsonParamResult, ")"),
   });
   // SAFETY: an expression's storage kind is the kind its JSON facts record.
-  return make(node, i.kind as KindOf<J>, i.schema, i.nullable);
+  return make(node, jsonInfo.kind as KindOf<J>, jsonInfo.schema, jsonInfo.nullable);
 };
 
 /** Append to the array at a path (`jsonb_insert(..., true)` / `json_insert(..., '$[#]')`). */
@@ -702,30 +718,44 @@ export const append = <J extends JsonInput, const P extends ArrayPath<ExprType<J
   path: P,
   element: ElementOf<Get<Present<ExprType<J>>, P>>,
 ): JsonExpr<ExprType<J>, ExprTables<J>, KindOf<J>> => {
-  const i = info(json);
-  const at = locate(i, [...path, 0]);
-  const v = jsonParam("jsonb", element, schemaOf(at.ast));
+  const jsonInfo = info(json);
+  const at = locate(jsonInfo, [...path, 0]);
+  const jsonParamResult = jsonParam("jsonb", element, schemaOf(at.ast));
   const target = path.length ? pgSteps(json.node, path, "->") : json.node;
   const node = variant({
     postgres: fromJsonb(
-      i.kind,
+      jsonInfo.kind,
       // jsonb_insert with an index of -1 and insert_after appends, but not to an empty array.
       path.length
         ? raw(
             "jsonb_set(",
-            asJsonb(i.kind, json.node),
+            asJsonb(jsonInfo.kind, json.node),
             `, ${pgPathArray(path)}, coalesce(`,
-            asJsonb(i.kind, target),
+            asJsonb(jsonInfo.kind, target),
             ", '[]'::jsonb) || jsonb_build_array(",
-            v,
+            jsonParamResult,
             "), false)",
           )
-        : raw("(", asJsonb(i.kind, json.node), " || jsonb_build_array(", v, "))"),
+        : raw(
+            "(",
+            asJsonb(jsonInfo.kind, json.node),
+            " || jsonb_build_array(",
+            jsonParamResult,
+            "))",
+          ),
     ),
-    sqlite: raw("json_insert(", json.node, `, `, sqlitePath(path, true), `, `, v, ")"),
+    sqlite: raw(
+      "json_insert(",
+      json.node,
+      `, `,
+      sqlitePath(path, true),
+      `, `,
+      jsonParamResult,
+      ")",
+    ),
   });
   // SAFETY: an expression's storage kind is the kind its JSON facts record.
-  return make(node, i.kind as KindOf<J>, i.schema, i.nullable);
+  return make(node, jsonInfo.kind as KindOf<J>, jsonInfo.schema, jsonInfo.nullable);
 };
 
 /**
@@ -737,14 +767,17 @@ export const remove = <J extends JsonInput, const P extends RemovablePath<ExprTy
   json: J,
   ...path: P
 ): JsonExpr<ExprType<J>, ExprTables<J>, KindOf<J>> => {
-  const i = info(json);
-  locate(i, path);
+  const jsonInfo = info(json);
+  locate(jsonInfo, path);
   const node = variant({
-    postgres: fromJsonb(i.kind, raw("(", asJsonb(i.kind, json.node), ` #- ${pgPathArray(path)})`)),
+    postgres: fromJsonb(
+      jsonInfo.kind,
+      raw("(", asJsonb(jsonInfo.kind, json.node), ` #- ${pgPathArray(path)})`),
+    ),
     sqlite: raw("json_remove(", json.node, `, `, sqlitePath(path), `)`),
   });
   // SAFETY: an expression's storage kind is the kind its JSON facts record.
-  return make(node, i.kind as KindOf<J>, i.schema, i.nullable);
+  return make(node, jsonInfo.kind as KindOf<J>, jsonInfo.schema, jsonInfo.nullable);
 };
 
 // ---------------------------------------------------------------------------
@@ -771,10 +804,10 @@ export const object = <const F extends globalThis.Record<string, AnyExpr>>(
 ): JsonExpr<FieldsType<F>, ExprTables<F[keyof F]>, "jsonb"> => {
   const parts: globalThis.Array<string | Node> = [];
   const schemas: globalThis.Record<string, AnyCodec> = {};
-  Record.toEntries(fields).forEach(([k, e], idx) => {
+  Record.toEntries(fields).forEach(([key, anyExpr], idx) => {
     if (idx > 0) parts.push(", ");
-    parts.push(`${quoteString(k)}, `, jsonArg(e));
-    schemas[k] = elementSchema(e);
+    parts.push(`${quoteString(key)}, `, jsonArg(anyExpr));
+    schemas[key] = elementSchema(anyExpr);
   });
   const args = raw(...parts);
   const node = variant({
@@ -790,9 +823,9 @@ export const array = <const E extends ReadonlyArray<AnyExpr>>(
   ...elements: E
 ): JsonExpr<{ readonly [I in keyof E]: ExprType<E[I]> }, ExprTables<E[number]>, "jsonb"> => {
   const parts: globalThis.Array<string | Node> = [];
-  elements.forEach((e, idx) => {
+  elements.forEach((element, idx) => {
     if (idx > 0) parts.push(", ");
-    parts.push(jsonArg(e));
+    parts.push(jsonArg(element));
   });
   const args = raw(...parts);
   const node = variant({
@@ -833,7 +866,9 @@ const aggTail = (options?: AggOptions<string>): AggTail => {
       : [options.orderBy as OrderTerm<string>]
     : [];
   const order: globalThis.Array<string | Node> = [];
-  terms.forEach((t, i) => order.push(i === 0 ? " ORDER BY " : ", ", t.expr.node, orderSuffix(t)));
+  terms.forEach((term, index) =>
+    order.push(index === 0 ? " ORDER BY " : ", ", term.expr.node, orderSuffix(term)),
+  );
   return {
     order: raw(...order),
     filter: options?.filter ? raw(" FILTER (WHERE ", options.filter.node, ")") : raw(),
@@ -922,19 +957,19 @@ const sourceTable = (
   source: Node,
 ): any => {
   const cols: MutableRow = {};
-  Array.forEach(Record.toEntries(columns), ([key, c]) => {
+  Array.forEach(Record.toEntries(columns), ([key, anyExpr]) => {
     cols[key] = {
-      ...c,
+      ...anyExpr,
       _tag: "Column",
       key,
       name: key,
       table: alias,
       // SAFETY: a JSON expression carries its facts in `json`; reading an absent one is
       // `undefined`.
-      codec: (c as any).json?.schema ?? c.schema,
+      codec: (anyExpr as any).json?.schema ?? anyExpr.schema,
       // SAFETY: a JSON expression carries its facts in `json`; reading an absent one is
       // `undefined`.
-      config: { notNull: true, json: (c as any).json },
+      config: { notNull: true, json: (anyExpr as any).json },
     };
   });
   return {
@@ -972,13 +1007,13 @@ export const elements = <
   },
   ExprTables<J>
 > => {
-  const i = info(json);
-  const el = locate({ ...i, nullable: false }, [0]);
+  const jsonInfo = info(json);
+  const el = locate({ ...jsonInfo, nullable: false }, [0]);
   const sub = schemaOf(el.ast);
   const elNullable = structural(el.ast)._tag === "Null";
   const val = make(
     variant({ postgres: columnOf(alias, "value"), sqlite: sqliteEachValue(json.node, alias) }),
-    i.kind,
+    jsonInfo.kind,
     sub,
     elNullable,
   );
@@ -993,7 +1028,7 @@ export const elements = <
   };
   const source = variant({
     postgres: raw(
-      `${fn(i.kind, "array_elements")}(`,
+      `${fn(jsonInfo.kind, "array_elements")}(`,
       json.node,
       `) WITH ORDINALITY AS ${quoteId(alias)}("value", "ordinality")`,
     ),
@@ -1018,19 +1053,19 @@ export const entries = <J extends JsonInput, const A extends string>(
   },
   ExprTables<J>
 > => {
-  const i = info(json);
-  const s = structural(i.schema.ast);
+  const jsonInfo = info(json);
+  const ast = structural(jsonInfo.schema.ast);
   let valueAst: AST.AST;
-  if (AST.isObjects(s)) {
+  if (AST.isObjects(ast)) {
     const types = [
-      ...s.propertySignatures.map((p) => p.type),
-      ...s.indexSignatures.map((x) => x.type),
+      ...ast.propertySignatures.map((propertySignature) => propertySignature.type),
+      ...ast.indexSignatures.map((indexSignature) => indexSignature.type),
     ];
     valueAst = types.length === 1 ? Array.getUnsafe(types, 0) : new AST.Union(types);
   } else valueAst = AST.unknown;
   const val = make(
     variant({ postgres: columnOf(alias, "value"), sqlite: sqliteEachValue(json.node, alias) }),
-    i.kind,
+    jsonInfo.kind,
     schemaOf(valueAst),
     false,
   );
@@ -1041,13 +1076,17 @@ export const entries = <J extends JsonInput, const A extends string>(
     propagatesNull: true,
   };
   const source = variant({
-    postgres: raw(`${fn(i.kind, "each")}(`, json.node, `) AS ${quoteId(alias)}("key", "value")`),
+    postgres: raw(
+      `${fn(jsonInfo.kind, "each")}(`,
+      json.node,
+      `) AS ${quoteId(alias)}("key", "value")`,
+    ),
     sqlite: raw("json_each(", json.node, `) AS ${quoteId(alias)}`),
   });
   return sourceTable(alias, { key, value: val }, source);
 };
 
 /** @internal */
-export const isJsonExpr = (u: unknown): u is JsonExpr<unknown, string> =>
+export const isJsonExpr = (input: unknown): input is JsonExpr<unknown, string> =>
   // SAFETY: a JSON expression carries its facts in `json`; reading an absent one is `undefined`.
-  isExpr(u) && (u as any).json !== undefined;
+  isExpr(input) && (input as any).json !== undefined;

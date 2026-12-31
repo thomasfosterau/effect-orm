@@ -56,7 +56,7 @@ export interface Config {
   readonly databases: ReadonlyArray<DatabaseConfig>;
 }
 
-const isConfig = (u: unknown): u is Config => Predicate.hasProperty(u, ConfigTypeId);
+const isConfig = (input: unknown): input is Config => Predicate.hasProperty(input, ConfigTypeId);
 
 /** Declare the database the command works on, or several. */
 export const defineConfig = (
@@ -104,11 +104,11 @@ export const loadConfig = Effect.fn("effect-orm.cli.loadConfig")(function* (
   }
   const dir = path.dirname(absolute);
   const targets = config.databases
-    .filter((d) => Option.isNone(only) || d.database.name === only.value)
-    .map((d): Target => ({
-      ...d,
-      out: path.resolve(dir, d.out ?? "./migrations"),
-      snapshot: Snapshot.fromDatabase(d.database, d.dialect.renderer.dialect),
+    .filter((database) => Option.isNone(only) || database.database.name === only.value)
+    .map((database): Target => ({
+      ...database,
+      out: path.resolve(dir, database.out ?? "./migrations"),
+      snapshot: Snapshot.fromDatabase(database.database, database.dialect.renderer.dialect),
     }));
   if (Array.isReadonlyArrayEmpty(targets)) {
     return yield* fail(
@@ -127,19 +127,19 @@ export const loadConfig = Effect.fn("effect-orm.cli.loadConfig")(function* (
 
 /** Show a failure's message, not its stack: these are the user's to fix. */
 const asUserError = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  Effect.mapError(effect, (e) =>
-    e instanceof CliError.UserError
-      ? e
+  Effect.mapError(effect, (entry) =>
+    entry instanceof CliError.UserError
+      ? entry
       : new CliError.UserError({
-          cause: e,
-          userMessage: Predicate.isError(e) ? e.message : String(e),
+          cause: entry,
+          userMessage: Predicate.isError(entry) ? entry.message : String(entry),
         }),
   );
 
 const list = (title: string, lines: ReadonlyArray<string>) =>
   Array.isReadonlyArrayEmpty(lines)
     ? Effect.void
-    : Console.log([title, ...lines.map((l) => `  - ${l}`)].join("\n"));
+    : Console.log([title, ...lines.map((line) => `  - ${line}`)].join("\n"));
 
 const root = Command.make("effect-orm").pipe(
   Command.withSharedFlags({
@@ -158,23 +158,23 @@ const root = Command.make("effect-orm").pipe(
 );
 
 /** Each target of the command's config in turn. */
-const eachTarget = <E, R>(f: (target: Target) => Effect.Effect<void, E, R>) =>
+const eachTarget = <E, R>(transform: (target: Target) => Effect.Effect<void, E, R>) =>
   Effect.gen(function* () {
     const { config, database } = yield* root;
     const targets = yield* loadConfig(config, database);
-    yield* Effect.forEach(targets, (target) => asUserError(f(target)), {
+    yield* Effect.forEach(targets, (target) => asUserError(transform(target)), {
       concurrency: 1,
       discard: true,
     });
   });
 
-const fileOptions = (t: Target): MigrationFiles.GenerateOptions =>
+const fileOptions = (target: Target): MigrationFiles.GenerateOptions =>
   definedKeys({
-    database: t.database.name,
-    dialect: t.dialect,
-    snapshot: t.snapshot,
-    out: t.out,
-    allowDestructive: t.allowDestructive,
+    database: target.database.name,
+    dialect: target.dialect,
+    snapshot: target.snapshot,
+    out: target.out,
+    allowDestructive: target.allowDestructive,
   });
 
 const generate = Command.make(
@@ -190,23 +190,23 @@ const generate = Command.make(
     ),
   },
   ({ custom, name }) =>
-    eachTarget((t) =>
+    eachTarget((target) =>
       Effect.gen(function* () {
         if (Option.isSome(custom)) {
           if (Option.isSome(name))
             return yield* fail("Pass --custom <name> or --name <name>, not both");
-          const written = yield* MigrationFiles.custom({ out: t.out, name: custom.value });
-          return yield* Console.log(`${t.database.name}: wrote ${written}, to fill in`);
+          const written = yield* MigrationFiles.custom({ out: target.out, name: custom.value });
+          return yield* Console.log(`${target.database.name}: wrote ${written}, to fill in`);
         }
-        yield* MigrationFiles.withoutSteps(t.database);
+        yield* MigrationFiles.withoutSteps(target.database);
         const generated = yield* MigrationFiles.generate({
-          ...fileOptions(t),
+          ...fileOptions(target),
           ...definedKeys({ name: Option.getOrUndefined(name) }),
         });
         yield* Console.log(
           Option.match(generated.written, {
-            onNone: () => `${t.database.name}: no changes`,
-            onSome: (dir) => `${t.database.name}: wrote ${dir}`,
+            onNone: () => `${target.database.name}: no changes`,
+            onSome: (dir) => `${target.database.name}: wrote ${dir}`,
           }),
         );
       }),
@@ -228,18 +228,20 @@ const baseDatabases = (ref: string, config: string) =>
       ),
     );
 
-    return Option.some(targets.map((t) => t.database));
+    return Option.some(targets.map((target) => target.database));
   }).pipe(Effect.scoped, asUserError);
 
-const showChange = (c: VersionCheck.VersionChange) =>
+const showChange = (versionChange: VersionCheck.VersionChange) =>
   Effect.gen(function* () {
-    const title = Option.match(c.version, {
+    const title = Option.match(versionChange.version, {
       onNone: () => "Without a version:",
       onSome: (name) => `Version "${name}":`,
     });
-    yield* Console.log([title, ...c.statements.map((s) => `${s};`)].join("\n"));
-    yield* list("Can lose data, as the version says:", c.accepted);
-    yield* list("Can break the app version deployed before it:", c.breaking);
+    yield* Console.log(
+      [title, ...versionChange.statements.map((statement) => `${statement};`)].join("\n"),
+    );
+    yield* list("Can lose data, as the version says:", versionChange.accepted);
+    yield* list("Can break the app version deployed before it:", versionChange.breaking);
   });
 
 /** Compare each declared database with the one at commit `ref`. */
@@ -250,15 +252,15 @@ const checkBase = Effect.fnUntraced(function* (ref: string) {
   if (Option.isNone(found)) {
     return yield* Console.log(`${ref} has no ${config}, so there is nothing to compare with`);
   }
-  const names = HashSet.fromIterable(targets.map((t) => t.database.name));
+  const names = HashSet.fromIterable(targets.map((target) => target.database.name));
   yield* list(
     `Declared at ${ref}, but no longer here:`,
     found.value
-      .map((d) => d.name)
+      .map((anyDatabase) => anyDatabase.name)
       .filter((name) => Option.isNone(only) && !HashSet.has(names, name)),
   );
   const checkTarget = Effect.fnUntraced(function* ({ database, dialect }: Target) {
-    const base = Array.findFirst(found.value, (d) => d.name === database.name);
+    const base = Array.findFirst(found.value, (anyDatabase) => anyDatabase.name === database.name);
     if (Option.isNone(base)) return yield* Console.log(`${database.name}: not declared at ${ref}`);
     const report = yield* VersionCheck.check({
       renderer: dialect.renderer,
@@ -273,17 +275,17 @@ const checkBase = Effect.fnUntraced(function* (ref: string) {
     yield* Effect.forEach(report.changes, showChange, { concurrency: 1, discard: true });
     return yield* Array.isReadonlyArrayNonEmpty(report.problems)
       ? fail(
-          `${database.name} isn't safe to merge into ${ref}:\n${report.problems.map((p) => `  - ${p}`).join("\n")}`,
+          `${database.name} isn't safe to merge into ${ref}:\n${report.problems.map((problem) => `  - ${problem}`).join("\n")}`,
         )
       : Effect.void;
   });
   yield* Effect.forEach(targets, checkTarget, { concurrency: 1, discard: true });
 });
 
-const checkFolder = eachTarget((t) =>
+const checkFolder = eachTarget((target) =>
   Effect.gen(function* () {
-    yield* MigrationFiles.check(fileOptions(t));
-    yield* Console.log(`${t.database.name}: migrations match the declaration`);
+    yield* MigrationFiles.check(fileOptions(target));
+    yield* Console.log(`${target.database.name}: migrations match the declaration`);
   }),
 );
 
@@ -315,19 +317,19 @@ const baseline = Command.make(
     ),
   },
   ({ force }) =>
-    eachTarget((t) =>
+    eachTarget((target) =>
       Effect.gen(function* () {
         const result = yield* MigrationFiles.baseline({
-          database: t.database.name,
-          dialect: t.dialect,
-          snapshot: t.snapshot,
-          out: t.out,
+          database: target.database.name,
+          dialect: target.dialect,
+          snapshot: target.snapshot,
+          out: target.out,
           force,
         });
         if (Option.isNone(result.written)) {
-          return yield* Console.log(`${t.database.name}: nothing to take over`);
+          return yield* Console.log(`${target.database.name}: nothing to take over`);
         }
-        yield* Console.log(`${t.database.name}: wrote ${result.written.value}`);
+        yield* Console.log(`${target.database.name}: wrote ${result.written.value}`);
         const comparison = Option.getOrElse(result.comparison, () => noComparison);
         yield* list("Differences, written anyway:", comparison.differences);
         yield* list("Not compared, left as they are:", comparison.unchecked);
@@ -337,58 +339,58 @@ const baseline = Command.make(
 
 /** Run `f` against the target's live database. */
 const live = <A, E>(
-  t: Target,
+  target: Target,
   what: string,
-  f: (dialect: MigrationFiles.Dialect) => Effect.Effect<A, E, SqlClient.SqlClient>,
+  transform: (dialect: MigrationFiles.Dialect) => Effect.Effect<A, E, SqlClient.SqlClient>,
 ) =>
-  t.connection === undefined
-    ? fail(`${t.database.name}: ${what} needs a connection in the config`)
-    : Effect.provide(f(t.dialect), t.connection);
+  target.connection === undefined
+    ? fail(`${target.database.name}: ${what} needs a connection in the config`)
+    : Effect.provide(transform(target.dialect), target.connection);
 
 const verify = Command.make("verify", {}, () =>
-  eachTarget((t) =>
-    live(t, "verify", ({ verify: verifyLive }) =>
+  eachTarget((target) =>
+    live(target, "verify", ({ verify: verifyLive }) =>
       verifyLive
         ? Effect.gen(function* () {
-            const result = yield* verifyLive(t.snapshot);
+            const result = yield* verifyLive(target.snapshot);
             yield* list("Not compared:", result.unchecked);
             if (Array.isReadonlyArrayNonEmpty(result.differences)) {
               return yield* fail(
-                `${t.database.name} differs from its declaration:\n${result.differences.map((d) => `  - ${d}`).join("\n")}`,
+                `${target.database.name} differs from its declaration:\n${result.differences.map((difference) => `  - ${difference}`).join("\n")}`,
               );
             }
-            yield* Console.log(`${t.database.name}: the database matches the declaration`);
+            yield* Console.log(`${target.database.name}: the database matches the declaration`);
           })
-        : fail(`${t.database.name}: its dialect cannot read a live database`),
+        : fail(`${target.database.name}: its dialect cannot read a live database`),
     ),
   ),
 ).pipe(Command.withDescription("Compare the live database with the declaration"));
 
-const migrator = (t: Target) =>
-  t.dialect.migrator
-    ? Effect.succeed(t.dialect.migrator)
-    : fail(`${t.database.name}: its dialect has no migrator`);
+const migrator = (target: Target) =>
+  target.dialect.migrator
+    ? Effect.succeed(target.dialect.migrator)
+    : fail(`${target.database.name}: its dialect has no migrator`);
 
 const plan = Command.make("plan", {}, () =>
-  eachTarget((t) =>
-    live(t, "plan", () =>
+  eachTarget((target) =>
+    live(target, "plan", () =>
       Effect.gen(function* () {
-        const p = yield* (yield* migrator(t)).plan(t.database);
+        const planResult = yield* (yield* migrator(target)).plan(target.database);
         yield* list(
           "Older than the database, which would go back to its version of:",
-          Option.toArray(Option.map(p.revertsTo, (at) => at.toISOString())),
+          Option.toArray(Option.map(planResult.revertsTo, (at) => at.toISOString())),
         );
-        yield* list("Has run versions the declaration doesn't have:", p.undeclared);
+        yield* list("Has run versions the declaration doesn't have:", planResult.undeclared);
         yield* list(
           "Versions to run:",
-          p.steps.flatMap((s) => Option.toArray(s.name)),
+          planResult.steps.flatMap((step) => Option.toArray(step.name)),
         );
-        yield* list("Can lose data:", p.losses);
-        yield* list("Can lose data, as its version says:", p.accepted);
+        yield* list("Can lose data:", planResult.losses);
+        yield* list("Can lose data, as its version says:", planResult.accepted);
         yield* Console.log(
-          Array.isReadonlyArrayEmpty(p.statements)
-            ? `${t.database.name}: up to date`
-            : `${t.database.name}:\n${p.statements.map((s) => `${s};`).join("\n")}`,
+          Array.isReadonlyArrayEmpty(planResult.statements)
+            ? `${target.database.name}: up to date`
+            : `${target.database.name}:\n${planResult.statements.map((statement) => `${statement};`).join("\n")}`,
         );
       }),
     ),
@@ -408,15 +410,15 @@ const apply = Command.make(
     ),
   },
   ({ allowDestructive, allowRevert }) =>
-    eachTarget((t) =>
-      live(t, "apply", () =>
+    eachTarget((target) =>
+      live(target, "apply", () =>
         Effect.gen(function* () {
-          const p = yield* (yield* migrator(t)).apply(t.database, {
-            allowDestructive: allowDestructive || t.allowDestructive === true,
+          const part = yield* (yield* migrator(target)).apply(target.database, {
+            allowDestructive: allowDestructive || target.allowDestructive === true,
             allowRevert,
           });
           yield* Console.log(
-            `${t.database.name}: ${Array.isReadonlyArrayEmpty(p.statements) ? "up to date" : `ran ${p.statements.length} statements`}`,
+            `${target.database.name}: ${Array.isReadonlyArrayEmpty(part.statements) ? "up to date" : `ran ${part.statements.length} statements`}`,
           );
         }),
       ),

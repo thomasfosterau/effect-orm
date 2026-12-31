@@ -13,13 +13,13 @@ import { describe, expect } from "vite-plus/test";
 import { Dialect, eq, Table } from "@thomasfosterau/effect-orm";
 import type { Expr } from "@thomasfosterau/effect-orm/Expr";
 import { Column, Policy, Postgres, Table as PgTable } from "../src/index.ts";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
   effect.pipe(Effect.provide(TestPglite.layer({})));
 
-const sqlOf = (e: Expr<unknown, string>) =>
-  new Dialect.Compiler(Dialect.postgres, true).node(e.node);
+const sqlOf = (expr: Expr<unknown, string>) =>
+  new Dialect.Compiler(Dialect.postgres, true).node(expr.node);
 
 const appUser = Effect.flatMap(SqlClient.SqlClient, (sql) =>
   Effect.map(
@@ -66,7 +66,7 @@ describe("settings", () => {
         expect(rows[0]).toEqual({ user: "ann", tenant: "t1" });
         const statements = spans.flatMap((span) => {
           const text = span.attributes.get("db.query.text");
-          return P.isString(text) && text.startsWith("SELECT") ? [text] : [];
+          return Predicate.isString(text) && text.startsWith("SELECT") ? [text] : [];
         });
         expect(statements).toHaveLength(2);
         expect(statements[0]).toBe("SELECT set_config($1, $2, true), set_config($3, $4, true)");
@@ -86,7 +86,7 @@ describe("settings", () => {
   );
 });
 
-const rls = (t: Table.AnyTable) => Table.meta(t).options?.["rowLevelSecurity"];
+const rls = (anyTable: Table.AnyTable) => Table.meta(anyTable).options?.["rowLevelSecurity"];
 
 describe("policies", () => {
   const columns = { id: Column.integer(), owner: Column.text() };
@@ -94,11 +94,11 @@ describe("policies", () => {
   it("refuse a table without row-level security", () => {
     const plain = Table.make("notes", columns);
     expect(() =>
-      Policy.make("own", plain, { using: (t) => eq(t.owner, Postgres.currentUser()) }),
+      Policy.make("own", plain, { using: (table) => eq(table.owner, Postgres.currentUser()) }),
     ).toThrow(/has no row-level security/);
     const secured = PgTable.rowLevelSecurity(plain);
     expect(() =>
-      Policy.make("own", secured, { using: (t) => eq(t.owner, Postgres.currentUser()) }),
+      Policy.make("own", secured, { using: (table) => eq(table.owner, Postgres.currentUser()) }),
     ).not.toThrow();
   });
 

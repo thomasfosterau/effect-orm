@@ -166,16 +166,16 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
   table: T & Database.Writable<T, Dbs> & SinglePrimaryKey<T>,
   options: Options<T> = {},
 ): Repository<T> => {
-  const m = Table.meta(table);
+  const metaResult = Table.meta(table);
   const pk = Table.requirePrimaryKey(table, "Repository.make");
   const softDelete: Option.Option<Table.AnyColumn> = Option.fromUndefinedOr(options.softDelete);
-  const prefix = options.spanPrefix ?? `${m.sqlName}Repository`;
+  const prefix = options.spanPrefix ?? `${metaResult.sqlName}Repository`;
   // The builders are typed by the table they were given; here the table is
   // generic, so go through `any` once and type the methods instead.
   // SAFETY: `db` is a client whose builders accept `table`; `Repository` types the methods instead.
-  const b = db as Client.Builders<any>;
+  const currentDb = db as Client.Builders<any>;
   // SAFETY: `db` is a client whose builders accept `table`; `Repository` types the methods instead.
-  const t = table as any;
+  const currentTable = table as any;
 
   const byId = (id: unknown): Predicate<any> => {
     // SAFETY: `id` is a value of the primary key column, as the methods' signatures require.
@@ -189,7 +189,7 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
   /** `.one()`'s error for the row with this id, without running the query. */
   const missing = (id: unknown) =>
     new Cause.NoSuchElementError(
-      `No row returned by: ${b.select().from(t).where(byId(id)).limit(1).toSQL().sql}`,
+      `No row returned by: ${currentDb.select().from(currentTable).where(byId(id)).limit(1).toSQL().sql}`,
     );
 
   const span =
@@ -211,7 +211,7 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
   const byIdResolver = Resolver.findById(
     // SAFETY: `db` is a client whose builders accept `table`.
     db as Resolver.Queryable<any>,
-    t,
+    currentTable,
     options.batchSize === undefined ? undefined : { batchSize: options.batchSize },
   );
   const lookup = (id: unknown): Effect.Effect<Option.Option<any>, QueryError> =>
@@ -241,23 +241,24 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
   const repository: Repository<any> = {
     table,
     insert: (row) =>
-      b
-        .insert(t)
+      currentDb
+        .insert(currentTable)
         .values(row)
         .returning()
         .pipe(
           Effect.map((rows) => Array.getUnsafe(rows, 0)),
           span("insert"),
         ),
-    insertVoid: (row) => b.insert(t).values(row).asEffect().pipe(span("insertVoid")),
+    insertVoid: (row) =>
+      currentDb.insert(currentTable).values(row).asEffect().pipe(span("insertVoid")),
     update: (row) => {
       const { id, set } = split(row);
       // Nothing to change: just read the row, so a missing one still fails.
       if (Array.isReadonlyArrayEmpty(Record.keys(set)))
-        return b.select().from(t).where(byId(id)).one().pipe(span("update", id));
+        return currentDb.select().from(currentTable).where(byId(id)).one().pipe(span("update", id));
       // SAFETY: `set` holds columns of `table`, so the update returns its rows.
-      return b
-        .update(t)
+      return currentDb
+        .update(currentTable)
         .set(set)
         .where(byId(id))
         .returning()
@@ -273,26 +274,31 @@ export const make = <Dbs extends Database.AnyDatabase, T extends Table.AnyTable>
     updateVoid: (row) => {
       const { id, set } = split(row);
       if (Array.isReadonlyArrayEmpty(Record.keys(set))) return Effect.void;
-      return b.update(t).set(set).where(byId(id)).asEffect().pipe(span("updateVoid", id));
+      return currentDb
+        .update(currentTable)
+        .set(set)
+        .where(byId(id))
+        .asEffect()
+        .pipe(span("updateVoid", id));
     },
     findById,
     findByIdOption,
     delete: (id) =>
       Option.match(softDelete, {
-        onNone: () => b.deleteFrom(t).where(byId(id)).asEffect(),
+        onNone: () => currentDb.deleteFrom(currentTable).where(byId(id)).asEffect(),
         onSome: (column) =>
           Effect.flatMap(DateTime.now, (now) =>
-            b
-              .update(t)
+            currentDb
+              .update(currentTable)
               .set({ [column.key]: Option.some(now) })
               .where(byId(id))
               .asEffect(),
           ),
       }).pipe(span("delete", id)),
     reactiveById: (id) =>
-      b
+      currentDb
         .select()
-        .from(t)
+        .from(currentTable)
         .where(byId(id))
         .limit(1)
         .reactive({ keys: [rowKey(id)] })

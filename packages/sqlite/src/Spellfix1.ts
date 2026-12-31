@@ -85,8 +85,8 @@ export const match = <T extends Table.AnyTable, W extends Text>(
   word: W,
   options: MatchOptions = {},
 ): Predicate<Table.Name<T> | TablesOf<W> | SqliteOnly> => {
-  const t = Table.meta(table).name;
-  const col = (name: string) => ({ _tag: "Column" as const, table: t, name });
+  const target = Table.meta(table).name;
+  const col = (name: string) => ({ _tag: "Column" as const, table: target, name });
   const extra = (name: string, value?: number) =>
     value === undefined ? [] : [" AND ", col(name), " = ", param(value, Schema.Int)];
   return make(
@@ -106,29 +106,35 @@ export const match = <T extends Table.AnyTable, W extends Text>(
 
 /** `editdist3(a, b)`: the edit distance between two words, with the default costs. */
 export const editdist3 = <A extends Text, B extends Text>(
-  a: A,
-  b: B,
+  firstValue: A,
+  secondValue: B,
   langid?: Num,
 ): Expr<Option.Option<number>, TablesOf<A> | TablesOf<B> | SqliteOnly> =>
-  make(call("editdist3", langid === undefined ? [a, b] : [a, b, langid]), nullable(SqlInt));
+  make(
+    call(
+      "editdist3",
+      langid === undefined ? [firstValue, secondValue] : [firstValue, secondValue, langid],
+    ),
+    nullable(SqlInt),
+  );
 
 /** `spellfix1_phonehash(x)`: the phonetic hash spellfix1 matches by. */
 export const phonehash = <X extends Text>(
-  x: X,
+  value: X,
 ): Expr<Option.Option<string>, TablesOf<X> | SqliteOnly> =>
-  make(call("spellfix1_phonehash", [x]), nullable(Schema.String));
+  make(call("spellfix1_phonehash", [value]), nullable(Schema.String));
 
-/** `spellfix1_translit(x)`: `x` transliterated to ASCII. */
+/** `spellfix1_translit(x)`: `value` transliterated to ASCII. */
 export const translit = <X extends Text>(
-  x: X,
+  value: X,
 ): Expr<Option.Option<string>, TablesOf<X> | SqliteOnly> =>
-  make(call("spellfix1_translit", [x]), nullable(Schema.String));
+  make(call("spellfix1_translit", [value]), nullable(Schema.String));
 
-/** `spellfix1_scriptcode(x)`: the ISO 15924 code of `x`'s script (215 Latin, 220 Cyrillic, 200 Greek). */
+/** `spellfix1_scriptcode(x)`: the ISO 15924 code of `value`'s script (215 Latin, 220 Cyrillic, 200 Greek). */
 export const scriptcode = <X extends Text>(
-  x: X,
+  value: X,
 ): Expr<Option.Option<number>, TablesOf<X> | SqliteOnly> =>
-  make(call("spellfix1_scriptcode", [x]), nullable(SqlInt));
+  make(call("spellfix1_scriptcode", [value]), nullable(SqlInt));
 
 /** spellfix1, loaded as the `spellfix` library. */
 export const extension: Extension.Extension<"spellfix1"> = Extension.make("spellfix1", {

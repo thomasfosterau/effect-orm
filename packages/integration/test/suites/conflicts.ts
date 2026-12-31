@@ -15,9 +15,9 @@ export const conflicts = (h: Harness) => {
 
   describe("conflict handling", () => {
     describe.runIf(h.dialect.name === "sqlite")("on SQLite", () => {
-      seeded("INSERT OR IGNORE skips the rows that break a constraint (SQLite)", (db, s) =>
+      seeded("INSERT OR IGNORE skips the rows that break a constraint (SQLite)", (db, state) =>
         Effect.gen(function* () {
-          const users = Sqlite.Table.of(s.users);
+          const users = Sqlite.Table.of(state.users);
           const insert = db
             .insert(users)
             .values([
@@ -28,13 +28,13 @@ export const conflicts = (h: Harness) => {
           expect(insert.toSQL().sql.startsWith(`INSERT OR IGNORE INTO "users"`)).toBe(true);
           yield* insert;
           const rows = yield* db.select({ name: users.name }).from(users).orderBy(asc(users.id));
-          expect(rows.map((r) => r.name)).toEqual(["Ada", "Bob", "Cy", "Dee", "Eve"]);
+          expect(rows.map((row) => row.name)).toEqual(["Ada", "Bob", "Cy", "Dee", "Eve"]);
         }),
       );
 
-      seeded("INSERT OR REPLACE replaces the row it conflicts with (SQLite)", (db, s) =>
+      seeded("INSERT OR REPLACE replaces the row it conflicts with (SQLite)", (db, state) =>
         Effect.gen(function* () {
-          const users = Sqlite.Table.of(s.users);
+          const users = Sqlite.Table.of(state.users);
           const [row] = yield* db
             .insert(users)
             .values({ name: "Dee Two", email: "dee@example.com" })
@@ -45,42 +45,44 @@ export const conflicts = (h: Harness) => {
           // her), so the new one gets a new id.
           expect(row.name).toBe("Dee Two");
           expect(row.id).toBe(5);
-          const n = yield* db.select({ n: count() }).from(users).one();
-          expect(n.n).toBe(4);
+          const oneResult = yield* db.select({ n: count() }).from(users).one();
+          expect(oneResult.n).toBe(4);
         }),
       );
 
-      seeded("UPDATE OR IGNORE skips the rows that would break a constraint (SQLite)", (db, s) =>
-        Effect.gen(function* () {
-          const users = Sqlite.Table.of(s.users);
-          const update = db
-            .update(users)
-            .set({ email: "bob@example.com" })
-            .where(eq(users.name, "Ada"))
-            .or("ignore");
-          expect(update.toSQL().sql.startsWith(`UPDATE OR IGNORE "users" SET`)).toBe(true);
-          yield* update;
-          const ada = yield* db
-            .select({ email: users.email })
-            .from(users)
-            .where(eq(users.name, "Ada"))
-            .one();
-          expect(ada.email).toBe("ada@example.com");
-          // Without it, the update fails.
-          const failed = yield* db
-            .update(users)
-            .set({ email: "bob@example.com" })
-            .where(eq(users.name, "Ada"))
-            .pipe(Effect.flip);
-          expect(failed._tag).toBe("UniqueViolation");
-        }),
+      seeded(
+        "UPDATE OR IGNORE skips the rows that would break a constraint (SQLite)",
+        (db, state) =>
+          Effect.gen(function* () {
+            const users = Sqlite.Table.of(state.users);
+            const update = db
+              .update(users)
+              .set({ email: "bob@example.com" })
+              .where(eq(users.name, "Ada"))
+              .or("ignore");
+            expect(update.toSQL().sql.startsWith(`UPDATE OR IGNORE "users" SET`)).toBe(true);
+            yield* update;
+            const ada = yield* db
+              .select({ email: users.email })
+              .from(users)
+              .where(eq(users.name, "Ada"))
+              .one();
+            expect(ada.email).toBe("ada@example.com");
+            // Without it, the update fails.
+            const failed = yield* db
+              .update(users)
+              .set({ email: "bob@example.com" })
+              .where(eq(users.name, "Ada"))
+              .pipe(Effect.flip);
+            expect(failed._tag).toBe("UniqueViolation");
+          }),
       );
     });
 
     describe.runIf(h.dialect.name === "postgres")("on Postgres", () => {
-      seeded("ON CONFLICT ON CONSTRAINT names the constraint (Postgres)", (db, s) =>
+      seeded("ON CONFLICT ON CONSTRAINT names the constraint (Postgres)", (db, state) =>
         Effect.gen(function* () {
-          const users = Pg.Table.of(s.users);
+          const users = Pg.Table.of(state.users);
           const upsert = db
             .insert(users)
             .values({ name: "Ada Lovelace", email: "ada@example.com" })
@@ -97,7 +99,7 @@ export const conflicts = (h: Harness) => {
             .values({ name: "Bob again", email: "bob@example.com" })
             .onConflictDoNothing({ target: { constraint: "users_email_key" } });
           const rows = yield* db.select({ name: users.name }).from(users).orderBy(asc(users.id));
-          expect(rows.map((r) => r.name)).toEqual(["Ada Lovelace", "Bob", "Cy", "Dee"]);
+          expect(rows.map((row) => row.name)).toEqual(["Ada Lovelace", "Bob", "Cy", "Dee"]);
         }),
       );
     });

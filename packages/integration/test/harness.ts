@@ -263,9 +263,9 @@ export class ExpectationError extends Schema.TaggedError<ExpectationError>(
 /** The failure of an effect, as a value (fails the test if it succeeds). */
 export const failure = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(
-    Effect.flatMap((a) =>
+    Effect.flatMap((value) =>
       Effect.die(
-        new ExpectationError({ message: `Expected a failure, got ${Formatter.format(a)}` }),
+        new ExpectationError({ message: `Expected a failure, got ${Formatter.format(value)}` }),
       ),
     ),
     Effect.flip,
@@ -278,15 +278,16 @@ export const failureTagged = <A, E extends { readonly _tag: string }, R, K exten
 ): Effect.Effect<Extract<E, { readonly _tag: K }>, never, R> =>
   failure(effect).pipe(
     Effect.filterOrElse(
-      (e): e is Extract<E, { readonly _tag: K }> => isTag<E, K>(e, tag),
-      (e) => Effect.die(new ExpectationError({ message: `Expected a ${tag}, got ${e._tag}` })),
+      (noInfer): noInfer is Extract<E, { readonly _tag: K }> => isTag<E, K>(noInfer, tag),
+      (equalsWith) =>
+        Effect.die(new ExpectationError({ message: `Expected a ${tag}, got ${equalsWith._tag}` })),
     ),
   );
 
 const isTag = <E extends { readonly _tag: string }, K extends E["_tag"]>(
-  e: E,
+  value: E,
   tag: K,
-): e is Extract<E, { readonly _tag: K }> => Predicate.isTagged(e, tag);
+): value is Extract<E, { readonly _tag: K }> => Predicate.isTagged(value, tag);
 
 /** Raw rows from the current connection. */
 export const rawQuery = <A extends object = MutableRow>(
@@ -303,7 +304,9 @@ export const plain = (value: unknown): any => {
   if (Option.isOption(value)) return Option.isSome(value) ? plain(value.value) : null;
   if (globalThis.Array.isArray(value)) return value.map(plain);
   if (Predicate.isObject(value) && Object.getPrototypeOf(value) === Object.prototype)
-    return Record.fromEntries(Record.toEntries(value).map(([k, v]) => [k, plain(v)]));
+    return Record.fromEntries(
+      Record.toEntries(value).map(([key, innerValue]) => [key, plain(innerValue)]),
+    );
   return value;
 };
 

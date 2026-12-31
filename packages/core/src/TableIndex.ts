@@ -63,17 +63,17 @@ type KeyState<N extends string> = Pick<
   "expr" | "opclass" | "order" | "nulls" | "collation"
 >;
 
-const makeKey = <N extends string>(s: KeyState<N>): Key<N> => ({
+const makeKey = <N extends string>(keyState: KeyState<N>): Key<N> => ({
   [KeyTypeId]: KeyTypeId,
-  ...s,
-  op: (opclass) => makeKey({ ...s, opclass: Option.some(opclass) }),
-  asc: () => makeKey({ ...s, order: Option.some("ASC") }),
-  desc: () => makeKey({ ...s, order: Option.some("DESC") }),
-  nullsFirst: () => makeKey({ ...s, nulls: Option.some("FIRST") }),
-  nullsLast: () => makeKey({ ...s, nulls: Option.some("LAST") }),
+  ...keyState,
+  op: (opclass) => makeKey({ ...keyState, opclass: Option.some(opclass) }),
+  asc: () => makeKey({ ...keyState, order: Option.some("ASC") }),
+  desc: () => makeKey({ ...keyState, order: Option.some("DESC") }),
+  nullsFirst: () => makeKey({ ...keyState, nulls: Option.some("FIRST") }),
+  nullsLast: () => makeKey({ ...keyState, nulls: Option.some("LAST") }),
   collate: (collation) =>
     makeKey({
-      ...s,
+      ...keyState,
       collation: Option.some({
         sql: collationSql(collation),
         ...definedKeys({ ref: isString(collation) ? undefined : collation }),
@@ -91,7 +91,8 @@ export const key = <N extends string>(expr: Expr<unknown, N>): Key<N> =>
     collation: Option.none(),
   });
 
-const isKey = <A>(u: A): u is A & Key<string> => isObjectOrArray(u) && KeyTypeId in u;
+const isKey = <A>(input: A): input is A & Key<string> =>
+  isObjectOrArray(input) && KeyTypeId in input;
 
 export interface IndexOptions<N extends string> {
   readonly unique?: boolean;
@@ -175,8 +176,8 @@ export const make = <
       kind: "index",
       name,
       snapshot: (ctx) => {
-        const c = new Compiler(ctx.dialect, true);
-        const m = Table.meta(table);
+        const compiler = new Compiler(ctx.dialect, true);
+        const metaResult = Table.meta(table);
         const postgresOnly = (what: string) => {
           if (ctx.dialect.name !== "postgres") {
             throw new DeclarationError({
@@ -190,23 +191,24 @@ export const make = <
         if (options?.nullsNotDistinct) postgresOnly("NULLS NOT DISTINCT");
         if (options?.concurrently) postgresOnly("CONCURRENTLY");
         const renderKey = (entry: Expr<unknown, string> | Key<string>): string => {
-          const k = isKey(entry) ? entry : key(entry);
+          const currentEntry = isKey(entry) ? entry : key(entry);
           // A bare column is written as is; any other expression goes in parentheses.
-          const sql = c.node(k.expr.node, false);
-          let out = k.expr.node._tag === "Column" ? sql : `(${sql})`;
-          if (Option.isSome(k.opclass)) {
+          const sql = compiler.node(currentEntry.expr.node, false);
+          let out = currentEntry.expr.node._tag === "Column" ? sql : `(${sql})`;
+          if (Option.isSome(currentEntry.opclass)) {
             postgresOnly("an operator class");
-            out += ` ${k.opclass.value}`;
+            out += ` ${currentEntry.opclass.value}`;
           }
-          if (Option.isSome(k.collation)) out += ` COLLATE ${k.collation.value.sql}`;
-          if (Option.isSome(k.order)) out += ` ${k.order.value}`;
-          if (Option.isSome(k.nulls)) {
+          if (Option.isSome(currentEntry.collation))
+            out += ` COLLATE ${currentEntry.collation.value.sql}`;
+          if (Option.isSome(currentEntry.order)) out += ` ${currentEntry.order.value}`;
+          if (Option.isSome(currentEntry.nulls)) {
             if (ctx.dialect.name !== "postgres") {
               throw new DeclarationError({
-                message: `Index ${name}: NULLS ${k.nulls.value} is Postgres only in an index`,
+                message: `Index ${name}: NULLS ${currentEntry.nulls.value} is Postgres only in an index`,
               });
             }
-            out += ` NULLS ${k.nulls.value}`;
+            out += ` NULLS ${currentEntry.nulls.value}`;
           }
           return out;
         };
@@ -214,27 +216,27 @@ export const make = <
           dependsOn: [
             ctx.relationKey(Table.qualifiedName(table)),
             ...(options?.requires ?? []).map(ctx.keyOf),
-            ...on.flatMap((k) =>
-              isKey(k)
+            ...on.flatMap((value) =>
+              isKey(value)
                 ? Option.toArray(
-                    Option.flatMapNullishOr(k.collation, (collation) => collation.ref),
+                    Option.flatMapNullishOr(value.collation, (collation) => collation.ref),
                   ).map(ctx.keyOf)
                 : [],
             ),
           ],
           definition: {
-            table: m.sqlName,
-            ...definedKeys({ namespace: m.namespace }),
+            table: metaResult.sqlName,
+            ...definedKeys({ namespace: metaResult.namespace }),
             on: on.map(renderKey),
             unique: options?.unique ?? false,
             ...definedKeys({
-              where: options?.where ? c.node(options.where.node, false) : undefined,
+              where: options?.where ? compiler.node(options.where.node, false) : undefined,
             }),
             ...definedKeys({ using: options?.using, with: options?.with }),
             ...definedKeys({
               include:
                 options?.include !== undefined && Array.isReadonlyArrayNonEmpty(options.include)
-                  ? options.include.map((e) => c.node(e.node, false))
+                  ? options.include.map((expr) => compiler.node(expr.node, false))
                   : undefined,
             }),
             ...definedKeys({

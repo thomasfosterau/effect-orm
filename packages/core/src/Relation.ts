@@ -306,27 +306,27 @@ export const through = <From extends FkColumn, To extends FkColumn>(
   "many"
 > => {
   // SAFETY: `FkColumn` is a column; the cast drops the parameters `ForeignKey` checked.
-  const f = from as Table.AnyColumn;
+  const currentFrom = from as Table.AnyColumn;
   // SAFETY: `FkColumn` is a column; the cast drops the parameters `ForeignKey` checked.
-  const t = to as Table.AnyColumn;
-  const junction = ownerOf(f, `"${f.table}"."${f.name}"`);
-  if (ownerOf(t, `"${t.table}"."${t.name}"`) !== junction) {
+  const currentTo = to as Table.AnyColumn;
+  const junction = ownerOf(currentFrom, `"${currentFrom.table}"."${currentFrom.name}"`);
+  if (ownerOf(currentTo, `"${currentTo.table}"."${currentTo.name}"`) !== junction) {
     throw new DeclarationError({
-      message: `Relation.through: "${f.table}"."${f.name}" and "${t.table}"."${t.name}" are not columns of the same table`,
+      message: `Relation.through: "${currentFrom.table}"."${currentFrom.name}" and "${currentTo.table}"."${currentTo.name}" are not columns of the same table`,
     });
   }
-  const sourceKey = referencedBy(f);
-  const targetKey = referencedBy(t);
+  const sourceKey = referencedBy(currentFrom);
+  const targetKey = referencedBy(currentTo);
   // SAFETY: `make` builds the runtime relation; the signature above states its precise type, which
   // `ForeignKey` and `SameTable` checked.
   return make(
     defined<Parameters<typeof make>[0]>({
       cardinality: "many",
-      source: ownerOf(sourceKey, `the column "${f.name}" references`),
+      source: ownerOf(sourceKey, `the column "${currentFrom.name}" references`),
       sourceKey,
-      target: ownerOf(targetKey, `the column "${t.name}" references`),
+      target: ownerOf(targetKey, `the column "${currentTo.name}" references`),
       targetKey,
-      junction: Option.some({ table: junction, sourceKey: f, targetKey: t }),
+      junction: Option.some({ table: junction, sourceKey: currentFrom, targetKey: currentTo }),
       orderBy: options?.orderBy,
     }),
   ) as any;
@@ -370,7 +370,8 @@ export const on: On = (arg: Table.AnyColumn | AnyRelation): any => {
   return eq(arg as Expr<any, string>, referencedBy(arg) as Expr<any, string>);
 };
 
-export const isRelation = <A>(u: A): u is A & AnyRelation => isObjectOrArray(u) && TypeId in u;
+export const isRelation = <A>(input: A): input is A & AnyRelation =>
+  isObjectOrArray(input) && TypeId in input;
 
 // ---------------------------------------------------------------------------
 // Loading
@@ -465,8 +466,8 @@ const loadOne = (
           : lookup
               .executeOption(key as never)
               .pipe(
-                Effect.map((o) =>
-                  relation.cardinality === "optional" ? o : Option.getOrUndefined(o),
+                Effect.map((option) =>
+                  relation.cardinality === "optional" ? option : Option.getOrUndefined(option),
                 ),
               );
       },
@@ -477,21 +478,25 @@ const loadOne = (
   // One more round per nested relation, over every related row at once.
   return Effect.flatMap(values, (vs) => {
     const flat: globalThis.Array<Row> = [];
-    Array.forEach(vs, (v) => {
+    Array.forEach(vs, (value) => {
       // SAFETY: a `many` relation's value is an array of target rows, an `optional` one's an
       // `Option` of one, and a `one` relation's the row itself.
       flat.push(
-        ...(globalThis.Array.isArray(v) ? v : Option.isOption(v) ? Option.toArray(v) : [v as Row]),
+        ...(globalThis.Array.isArray(value)
+          ? value
+          : Option.isOption(value)
+            ? Option.toArray(value)
+            : [value as Row]),
       );
     });
     return Effect.map(loadRows(db, flat, relation.nested), (loaded) => {
-      let i = 0;
-      return vs.map((v) =>
-        globalThis.Array.isArray(v)
-          ? v.map(() => loaded[i++])
-          : Option.isOption(v)
-            ? Option.map(v, () => loaded[i++])
-            : loaded[i++],
+      let index = 0;
+      return vs.map((value) =>
+        globalThis.Array.isArray(value)
+          ? value.map(() => loaded[index++])
+          : Option.isOption(value)
+            ? Option.map(value, () => loaded[index++])
+            : loaded[index++],
       );
     });
   });
@@ -510,11 +515,11 @@ const loadThrough = (
   db: Resolver.Queryable<any>,
   parents: ReadonlyArray<Row>,
   relation: AnyRelation,
-  j: Option.Option.Value<AnyRelation["junction"]>,
+  other: Option.Option.Value<AnyRelation["junction"]>,
 ): Effect.Effect<ReadonlyArray<unknown>, QueryError> => {
   const links = cached(relation, db, () =>
     // SAFETY: the junction table and its key come from foreign keys the client accepted.
-    Resolver.grouped(db, j.table as any, j.sourceKey as any),
+    Resolver.grouped(db, other.table as any, other.sourceKey as any),
   );
   return Effect.gen(function* () {
     const perParent = yield* Effect.forEach(
@@ -529,8 +534,8 @@ const loadThrough = (
     const keys = Array.dedupe(
       perParent
         .flat()
-        .map((l) => keyValue(l[j.targetKey.key]))
-        .filter((k) => k !== undefined),
+        .map((item) => keyValue(item[other.targetKey.key]))
+        .filter((key) => key !== undefined),
     );
     if (Array.isReadonlyArrayEmpty(keys)) return parents.map(() => []);
     const where = (predicate: Predicate<string>) =>
@@ -558,12 +563,12 @@ const loadThrough = (
     );
 
     const rank = MutableHashMap.empty<unknown, number>();
-    rows.forEach((r, i) => MutableHashMap.set(rank, r[relation.targetKey.key], i));
+    rows.forEach((row, index) => MutableHashMap.set(rank, row[relation.targetKey.key], index));
     return perParent.map((ls) =>
       Array.sort(
-        ls.flatMap((l) => Option.toArray(MutableHashMap.get(rank, l[j.targetKey.key]))),
+        ls.flatMap((item) => Option.toArray(MutableHashMap.get(rank, item[other.targetKey.key]))),
         Order.Number,
-      ).map((i) => rows[i]),
+      ).map((index) => rows[index]),
     );
   });
 };
@@ -581,10 +586,10 @@ const loadRows = (
       concurrency: "unbounded",
     }),
     (columns) =>
-      rows.map((row, i) => ({
+      rows.map((row, index) => ({
         ...row,
         ...Record.fromEntries(
-          names.map((name, n) => [name, Array.getUnsafe(columns, n)[i]] as const),
+          names.map((name, count) => [name, Array.getUnsafe(columns, count)[index]] as const),
         ),
       })),
   );
@@ -613,19 +618,19 @@ export const load =
       NoInfer<[Parents<A, S>] extends [never] ? unknown : Parents<A, S>>,
   ): Effect.Effect<With<A, S>, E | QueryError, R> =>
     // SAFETY: `self` is the effect; the intersection only checks its rows against the spec.
-    Effect.flatMap(self as Effect.Effect<A, E, R>, (a): Effect.Effect<any, QueryError> => {
-      if (Option.isOption(a)) {
+    Effect.flatMap(self as Effect.Effect<A, E, R>, (value): Effect.Effect<any, QueryError> => {
+      if (Option.isOption(value)) {
         // SAFETY: `Parents` checked that the effect yields rows of the relations' source tables.
-        return Option.isNone(a)
-          ? Effect.succeed(a)
-          : Effect.map(loadRows(db, [a.value as Row], spec), (rows) => Option.some(rows[0]));
+        return Option.isNone(value)
+          ? Effect.succeed(value)
+          : Effect.map(loadRows(db, [value.value as Row], spec), (rows) => Option.some(rows[0]));
       }
-      if (globalThis.Array.isArray(a)) {
+      if (globalThis.Array.isArray(value)) {
         // SAFETY: `Parents` checked that the effect yields rows of the relations' source tables.
-        return loadRows(db, a as ReadonlyArray<Row>, spec);
+        return loadRows(db, value as ReadonlyArray<Row>, spec);
       }
       // SAFETY: `Parents` checked that the effect yields rows of the relations' source tables.
-      return Effect.map(loadRows(db, [a as Row], spec), (rows) => rows[0]);
+      return Effect.map(loadRows(db, [value as Row], spec), (rows) => rows[0]);
     });
 
 interface Fetch {
@@ -675,11 +680,11 @@ const retarget = (node: Node, from: string, to: string): Node => {
     case "Column":
       return node.table === from ? { ...node, table: to } : node;
     case "Raw":
-      return raw(...node.parts.map((p) => (isString(p) ? p : retarget(p, from, to))));
+      return raw(...node.parts.map((part) => (isString(part) ? part : retarget(part, from, to))));
     case "Variant":
       return variant(
         Record.fromEntries(
-          Record.toEntries(node.variants).map(([k, v]) => [k, retarget(v, from, to)]),
+          Record.toEntries(node.variants).map(([key, value]) => [key, retarget(value, from, to)]),
         ),
       );
     default:
@@ -693,7 +698,7 @@ const retargetExpr = <E extends AnyExpr>(expr: E, from: string, to: string): E =
   selectNode: expr.selectNode && retarget(expr.selectNode, from, to),
 });
 
-const isOrderTerm = (u: unknown): u is OrderTerm<any> => isTagged(u, "OrderTerm");
+const isOrderTerm = (input: unknown): input is OrderTerm<any> => isTagged(input, "OrderTerm");
 
 /** The column of `aliased` declared under `column`'s key. */
 const aliasedColumn = (aliased: Table.AnyTable, column: Table.AnyColumn): AnyExpr =>
@@ -735,9 +740,9 @@ const jsonOf = (relation: AnyRelation, outer: string, depth: number): AnyExpr =>
       .from(target)
       .where(eq(aliasedColumn(target, relation.targetKey) as any, parentKey as any));
   } else {
-    const j = relation.junction.value;
+    const value = relation.junction.value;
     const junctionName = `_j${depth}`;
-    const junction: any = Table.alias(j.table, junctionName);
+    const junction: any = Table.alias(value.table, junctionName);
     // SAFETY: the order terms were checked against the target table when the relation was built;
     // retargeting renames only the table.
     query = Query.unbound
@@ -750,13 +755,13 @@ const jsonOf = (relation: AnyRelation, outer: string, depth: number): AnyExpr =>
         eq(
           // SAFETY: the junction's key and the column it references have the same type, checked by
           // `references`.
-          aliasedColumn(junction, j.targetKey) as any,
+          aliasedColumn(junction, value.targetKey) as any,
           // SAFETY: the junction's key and the column it references have the same type, checked by
           // `references`.
           aliasedColumn(target, relation.targetKey) as any,
         ),
       )
-      .where(eq(aliasedColumn(junction, j.sourceKey) as any, parentKey as any));
+      .where(eq(aliasedColumn(junction, value.sourceKey) as any, parentKey as any));
   }
   const node = scalar(query).node;
   const document = object.json.schema;

@@ -44,30 +44,32 @@ export const combining = (h: Harness) => {
         });
 
   describe("set operations", () => {
-    seeded("union drops duplicates, unionAll keeps them, orderBy and limit apply to all", (db, s) =>
-      Effect.gen(function* () {
-        const authors = db.select({ id: s.posts.authorId }).from(s.posts);
-        const commenters = db.select({ id: s.comments.authorId }).from(s.comments);
-        const u = yield* authors.union(commenters).orderBy("id");
-        expect(u).toEqual([{ id: 1 }, { id: 2 }, { id: 3 }]);
-        const all = yield* authors.unionAll(commenters);
-        expect(all).toHaveLength(8);
-        const top = yield* unionAll(authors, commenters).orderBy(["id", "desc"]).limit(2);
-        expect(top).toEqual([{ id: 3 }, { id: 3 }]);
-      }),
+    seeded(
+      "union drops duplicates, unionAll keeps them, orderBy and limit apply to all",
+      (db, state) =>
+        Effect.gen(function* () {
+          const authors = db.select({ id: state.posts.authorId }).from(state.posts);
+          const commenters = db.select({ id: state.comments.authorId }).from(state.comments);
+          const orderByResult = yield* authors.union(commenters).orderBy("id");
+          expect(orderByResult).toEqual([{ id: 1 }, { id: 2 }, { id: 3 }]);
+          const all = yield* authors.unionAll(commenters);
+          expect(all).toHaveLength(8);
+          const top = yield* unionAll(authors, commenters).orderBy(["id", "desc"]).limit(2);
+          expect(top).toEqual([{ id: 3 }, { id: 3 }]);
+        }),
     );
 
-    seeded("fields are matched by name, not by position", (db, s) =>
+    seeded("fields are matched by name, not by position", (db, state) =>
       Effect.gen(function* () {
         const rows = yield* db
-          .select({ name: s.users.name, n: sql`'a'`.mapWith(Schema.String) })
-          .from(s.users)
-          .where(eq(s.users.id, 1))
+          .select({ name: state.users.name, n: sql`'a'`.mapWith(Schema.String) })
+          .from(state.users)
+          .where(eq(state.users.id, 1))
           .union(
             db
-              .select({ n: sql`'b'`.mapWith(Schema.String), name: s.posts.title })
-              .from(s.posts)
-              .where(eq(s.posts.id, 4)),
+              .select({ n: sql`'b'`.mapWith(Schema.String), name: state.posts.title })
+              .from(state.posts)
+              .where(eq(state.posts.id, 4)),
           )
           .orderBy("n");
         expect(rows).toEqual([
@@ -77,11 +79,11 @@ export const combining = (h: Harness) => {
       }),
     );
 
-    seeded("intersect and except, left to right", (db, s) =>
+    seeded("intersect and except, left to right", (db, state) =>
       Effect.gen(function* () {
-        const all = db.select({ id: s.users.id }).from(s.users);
-        const authors = db.select({ id: s.posts.authorId }).from(s.posts);
-        const commenters = db.select({ id: s.comments.authorId }).from(s.comments);
+        const all = db.select({ id: state.users.id }).from(state.users);
+        const authors = db.select({ id: state.posts.authorId }).from(state.posts);
+        const commenters = db.select({ id: state.comments.authorId }).from(state.comments);
         const both = yield* authors.intersect(commenters).orderBy("id");
         expect(both).toEqual([{ id: 1 }, { id: 2 }, { id: 3 }]);
         // (all EXCEPT authors) UNION (commenters INTERSECT ...) is not what SQL
@@ -90,43 +92,49 @@ export const combining = (h: Harness) => {
         expect(quiet).toEqual([{ id: 4 }]);
         const mixed = yield* all
           .except(authors)
-          .union(db.select({ id: s.users.id }).from(s.users).where(eq(s.users.id, 1)))
-          .intersect(db.select({ id: s.users.id }).from(s.users).where(gt(s.users.id, 1)))
+          .union(db.select({ id: state.users.id }).from(state.users).where(eq(state.users.id, 1)))
+          .intersect(
+            db.select({ id: state.users.id }).from(state.users).where(gt(state.users.id, 1)),
+          )
           .orderBy("id");
         // ({4} ∪ {1}) ∩ {2, 3, 4}
         expect(mixed).toEqual([{ id: 4 }]);
       }),
     );
 
-    seeded("an operand with its own orderBy and limit", (db, s) =>
+    seeded("an operand with its own orderBy and limit", (db, state) =>
       Effect.gen(function* () {
         const rows = yield* union(
-          db.select({ v: s.posts.views }).from(s.posts).orderBy(desc(s.posts.views)).limit(1),
-          db.select({ v: s.posts.views }).from(s.posts).orderBy(s.posts.views).limit(1),
+          db
+            .select({ v: state.posts.views })
+            .from(state.posts)
+            .orderBy(desc(state.posts.views))
+            .limit(1),
+          db.select({ v: state.posts.views }).from(state.posts).orderBy(state.posts.views).limit(1),
         ).orderBy("v");
         expect(rows).toEqual([{ v: 0 }, { v: 100 }]);
       }),
     );
 
-    seeded("a compound query as a subquery and as a source", (db, s) =>
+    seeded("a compound query as a subquery and as a source", (db, state) =>
       Effect.gen(function* () {
         const people = db
-          .select({ id: s.posts.authorId })
-          .from(s.posts)
-          .where(eq(s.posts.status, "draft"))
-          .unionAll(db.select({ id: s.comments.authorId }).from(s.comments));
+          .select({ id: state.posts.authorId })
+          .from(state.posts)
+          .where(eq(state.posts.status, "draft"))
+          .unionAll(db.select({ id: state.comments.authorId }).from(state.comments));
         const rows = yield* db
-          .select({ name: s.users.name })
-          .from(s.users)
-          .where(inArray(s.users.id, people))
-          .orderBy(s.users.id);
-        expect(rows.map((r) => r.name)).toEqual(["Ada", "Bob", "Cy"]);
-        const p = people.as("p");
+          .select({ name: state.users.name })
+          .from(state.users)
+          .where(inArray(state.users.id, people))
+          .orderBy(state.users.id);
+        expect(rows.map((row) => row.name)).toEqual(["Ada", "Bob", "Cy"]);
+        const derived = people.as("p");
         const counts = yield* db
-          .select({ id: p.id, n: count() })
-          .from(p)
-          .groupBy(p.id)
-          .orderBy(p.id);
+          .select({ id: derived.id, n: count() })
+          .from(derived)
+          .groupBy(derived.id)
+          .orderBy(derived.id);
         expect(counts).toEqual([
           { id: 1, n: 2 },
           { id: 2, n: 1 },
@@ -135,24 +143,27 @@ export const combining = (h: Harness) => {
       }),
     );
 
-    seeded("intersectAll and exceptAll are Postgres only", (db, s) =>
+    seeded("intersectAll and exceptAll are Postgres only", (db, state) =>
       postgresOnly(
         db
-          .select({ id: s.posts.authorId })
-          .from(Pg.Table.of(s.posts))
-          .exceptAll(db.select({ id: s.comments.authorId }).from(Pg.Table.of(s.comments))),
+          .select({ id: state.posts.authorId })
+          .from(Pg.Table.of(state.posts))
+          .exceptAll(db.select({ id: state.comments.authorId }).from(Pg.Table.of(state.comments))),
         (rows) => expect(rows).toEqual([{ id: 1 }, { id: 1 }]),
       ),
     );
   });
 
   describe("distinct on", () => {
-    seeded("selectDistinctOn keeps the first row of each group", (db, s) =>
+    seeded("selectDistinctOn keeps the first row of each group", (db, state) =>
       postgresOnly(
         db
-          .selectDistinctOn([s.posts.authorId], { author: s.posts.authorId, title: s.posts.title })
-          .from(Pg.Table.of(s.posts))
-          .orderBy(s.posts.authorId, desc(s.posts.views)),
+          .selectDistinctOn([state.posts.authorId], {
+            author: state.posts.authorId,
+            title: state.posts.title,
+          })
+          .from(Pg.Table.of(state.posts))
+          .orderBy(state.posts.authorId, desc(state.posts.views)),
         (rows) =>
           expect(rows).toEqual([
             { author: 1, title: "Effect" },
@@ -162,21 +173,21 @@ export const combining = (h: Harness) => {
       ),
     );
 
-    seeded("a limited subquery is the same expression wherever it is used", (db, s) => {
+    seeded("a limited subquery is the same expression wherever it is used", (db, state) => {
       const firstComment = scalar(
         db
-          .select({ body: s.comments.body })
-          .from(Pg.Table.of(s.comments))
-          .correlate(s.posts)
-          .where(eq(s.comments.postId, s.posts.id))
-          .orderBy(s.comments.id)
+          .select({ body: state.comments.body })
+          .from(Pg.Table.of(state.comments))
+          .correlate(state.posts)
+          .where(eq(state.comments.postId, state.posts.id))
+          .orderBy(state.comments.id)
           .limit(1)
           .offset(0),
       );
       return postgresOnly(
         db
           .selectDistinctOn([firstComment], { body: firstComment })
-          .from(Pg.Table.of(s.posts))
+          .from(Pg.Table.of(state.posts))
           .where(isNotNull(firstComment))
           .orderBy(firstComment)
           .limit(5),
@@ -186,65 +197,67 @@ export const combining = (h: Harness) => {
   });
 
   describe("lateral joins", () => {
-    seeded("crossJoinLateral and leftJoinLateral over a limited, correlated subquery", (db, s) =>
-      Effect.gen(function* () {
-        const top = db
-          .select({ title: s.posts.title, views: s.posts.views })
-          .from(Pg.Table.of(s.posts))
-          .correlate(s.users)
-          .where(eq(s.posts.authorId, s.users.id))
-          .orderBy(desc(s.posts.views))
-          .limit(2)
-          .as("top");
-        yield* postgresOnly(
-          db
-            .select({ name: s.users.name, title: top.title })
-            .from(Pg.Table.of(s.users))
-            .crossJoinLateral(top)
-            .orderBy(s.users.id, desc(top.views)),
-          (rows) =>
-            expect(rows).toEqual([
-              { name: "Ada", title: "Effect" },
-              { name: "Ada", title: "SQL" },
-              { name: "Bob", title: "Hello world" },
-              { name: "Cy", title: "Prisma" },
-            ]),
-        );
-        yield* postgresOnly(
-          db
-            .select({ name: s.users.name, title: top.title })
-            .from(Pg.Table.of(s.users))
-            .leftJoinLateral(top, sql`true`.mapWith(SqlBoolean))
-            .where(gt(s.users.id, 2))
-            .orderBy(s.users.id),
-          (rows) =>
-            expect(plain(rows)).toEqual([
-              { name: "Cy", title: "Prisma" },
-              { name: "Dee", title: null },
-            ]),
-        );
-      }),
+    seeded(
+      "crossJoinLateral and leftJoinLateral over a limited, correlated subquery",
+      (db, state) =>
+        Effect.gen(function* () {
+          const top = db
+            .select({ title: state.posts.title, views: state.posts.views })
+            .from(Pg.Table.of(state.posts))
+            .correlate(state.users)
+            .where(eq(state.posts.authorId, state.users.id))
+            .orderBy(desc(state.posts.views))
+            .limit(2)
+            .as("top");
+          yield* postgresOnly(
+            db
+              .select({ name: state.users.name, title: top.title })
+              .from(Pg.Table.of(state.users))
+              .crossJoinLateral(top)
+              .orderBy(state.users.id, desc(top.views)),
+            (rows) =>
+              expect(rows).toEqual([
+                { name: "Ada", title: "Effect" },
+                { name: "Ada", title: "SQL" },
+                { name: "Bob", title: "Hello world" },
+                { name: "Cy", title: "Prisma" },
+              ]),
+          );
+          yield* postgresOnly(
+            db
+              .select({ name: state.users.name, title: top.title })
+              .from(Pg.Table.of(state.users))
+              .leftJoinLateral(top, sql`true`.mapWith(SqlBoolean))
+              .where(gt(state.users.id, 2))
+              .orderBy(state.users.id),
+            (rows) =>
+              expect(plain(rows)).toEqual([
+                { name: "Cy", title: "Prisma" },
+                { name: "Dee", title: null },
+              ]),
+          );
+        }),
     );
   });
 
   describe("upserts with WHERE", () => {
-    seeded("setWhere updates only the rows it holds for; the others stay", (db, s) =>
+    seeded("setWhere updates only the rows it holds for; the others stay", (db, state) =>
       Effect.gen(function* () {
         const rows = yield* db
-          .insert(s.posts)
+          .insert(state.posts)
           .values([
             { id: 1, authorId: 1, title: "Effect 2", views: 50 },
             { id: 4, authorId: 3, title: "Prisma 2", views: 60 },
           ])
           .onConflictDoUpdate({
-            target: s.posts.id,
-            set: { title: excluded(s.posts.title), views: excluded(s.posts.views) },
-            setWhere: lt(s.posts.views, excluded(s.posts.views)),
+            target: state.posts.id,
+            set: { title: excluded(state.posts.title), views: excluded(state.posts.views) },
+            setWhere: lt(state.posts.views, excluded(state.posts.views)),
           })
-          .returning({ id: s.posts.id, title: s.posts.title });
+          .returning({ id: state.posts.id, title: state.posts.title });
         // Only the row whose stored views were lower was updated, and only it is returned.
         expect(rows).toEqual([{ id: 4, title: "Prisma 2" }]);
-        const effect = yield* db.select().from(s.posts).where(eq(s.posts.id, 1)).one();
+        const effect = yield* db.select().from(state.posts).where(eq(state.posts.id, 1)).one();
         expect(effect).toMatchObject({ title: "Effect", views: 100 });
       }),
     );

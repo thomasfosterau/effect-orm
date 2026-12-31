@@ -23,12 +23,12 @@ const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
 const indexdefs = (table: string) =>
   Effect.flatMap(
     SqlClient.SqlClient,
-    (s) =>
-      s.unsafe<{ indexdef: string }>(
+    (sqlClient) =>
+      sqlClient.unsafe<{ indexdef: string }>(
         `SELECT indexdef FROM pg_indexes WHERE tablename = $1 AND indexname LIKE '%\\_idx' ORDER BY indexname`,
         [table],
       ).withoutTransform,
-  ).pipe(Effect.map((rows) => rows.map((r) => r.indexdef)));
+  ).pipe(Effect.map((rows) => rows.map((row) => row.indexdef)));
 
 const docColumns = () => ({
   id: Column.integer().primaryKey(),
@@ -100,8 +100,8 @@ describe("Postgres index options", () => {
   });
 });
 
-const tagged = MaterializedView.make("tagged_docs", (q) =>
-  q
+const tagged = MaterializedView.make("tagged_docs", (queryBuilders) =>
+  queryBuilders
     .select({ id: docs.id, title: docs.title })
     .from(docs)
     .where(sql`jsonb_array_length(${docs.body} -> 'tags') > 0`.as(Schema.Boolean)),
@@ -115,7 +115,9 @@ describe("Postgres materialized views", () => {
         const app = Database.make("app", { tagged, taggedById, docs });
         const plan = yield* Migrator.apply(app);
         expect(
-          plan.statements.map((s) => Array.getUnsafe(s.split(" AS "), 0).split(" (")[0]),
+          plan.statements.map(
+            (statement) => Array.getUnsafe(statement.split(" AS "), 0).split(" (")[0],
+          ),
         ).toEqual([
           `CREATE TABLE "docs"`,
           `CREATE MATERIALIZED VIEW "tagged_docs"`,
@@ -141,7 +143,8 @@ describe("Postgres materialized views", () => {
       Effect.gen(function* () {
         const titles = MaterializedView.make(
           "doc_titles",
-          (q) => q.select({ docId: docs.id, docTitle: docs.title }).from(docs),
+          (queryBuilders) =>
+            queryBuilders.select({ docId: docs.id, docTitle: docs.title }).from(docs),
           { naming: "snake_case" },
         );
         const byId = Index.make("doc_titles_id_idx", titles, [titles.docId], { unique: true });
@@ -167,8 +170,8 @@ describe("Postgres materialized views", () => {
           id: Column.integer().primaryKey(),
           amount: Column.integer(),
         });
-        const totals = MaterializedView.make("sales_totals", (q) =>
-          q.select({ id: sales.id, amount: sales.amount }).from(sales),
+        const totals = MaterializedView.make("sales_totals", (queryBuilders) =>
+          queryBuilders.select({ id: sales.id, amount: sales.amount }).from(sales),
         );
         const totalsById = Index.make("sales_totals_idx", totals, [totals.id], { unique: true });
         yield* Migrator.apply(Database.make("app", { sales, totals, totalsById }));
@@ -188,7 +191,8 @@ describe("Postgres materialized views", () => {
         });
         const totals2 = MaterializedView.make(
           "sales_totals",
-          (q) => q.select({ id: sales2.id, amount: sales2.amount }).from(sales2),
+          (queryBuilders) =>
+            queryBuilders.select({ id: sales2.id, amount: sales2.amount }).from(sales2),
           { withNoData: true },
         );
         const totals2ById = Index.make("sales_totals_idx", totals2, [totals2.id], { unique: true });
@@ -196,7 +200,9 @@ describe("Postgres materialized views", () => {
           Database.make("app", { sales: sales2, totals: totals2, totalsById: totals2ById }),
         );
         expect(
-          plan.statements.map((s) => Array.getUnsafe(s.split(" AS "), 0).split(" (")[0]),
+          plan.statements.map(
+            (statement) => Array.getUnsafe(statement.split(" AS "), 0).split(" (")[0],
+          ),
         ).toEqual([
           `DROP INDEX IF EXISTS "sales_totals_idx"`,
           `DROP MATERIALIZED VIEW IF EXISTS "sales_totals"`,
@@ -214,8 +220,8 @@ describe("Postgres materialized views", () => {
       Effect.gen(function* () {
         const core = PgSchema.make("core");
         const items = core.table("items", { id: Column.integer().primaryKey() });
-        const view = core.materializedView("item_ids", (q) =>
-          q.select({ id: items.id }).from(items),
+        const view = core.materializedView("item_ids", (queryBuilders) =>
+          queryBuilders.select({ id: items.id }).from(items),
         );
         const plan = yield* Migrator.apply(Database.make("app", { items, view }));
         expect(plan.statements.at(-1)).toMatch(

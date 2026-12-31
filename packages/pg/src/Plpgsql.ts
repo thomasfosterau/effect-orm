@@ -94,18 +94,18 @@ const statement = <R = never>(
   render: (ctx: RenderContext) => ReadonlyArray<string>,
 ): Statement<R> => ({ [StatementTypeId]: { R: undefined as never, render } });
 
-export const isStatement = <A>(u: A): u is A & Statement<unknown> =>
-  Predicate.isObjectOrArray(u) && StatementTypeId in u;
+export const isStatement = <A>(input: A): input is A & Statement<unknown> =>
+  Predicate.isObjectOrArray(input) && StatementTypeId in input;
 
 const indent = (lines: ReadonlyArray<string>): globalThis.Array<string> =>
-  lines.map((l) => `  ${l}`);
+  lines.map((line) => `  ${line}`);
 
-const embed = (ctx: RenderContext, q: Query.Embeddable): Query.Embedded => {
-  const e = q[Query.EmbedId]();
-  Array.forEach(e.sources, (s) => {
-    MutableHashSet.add(ctx.sources, s);
+const embed = (ctx: RenderContext, embeddable: Query.Embeddable): Query.Embedded => {
+  const embedded = embeddable[Query.EmbedId]();
+  Array.forEach(embedded.sources, (source) => {
+    MutableHashSet.add(ctx.sources, source);
   });
-  return e;
+  return embedded;
 };
 
 const performSql = (sql: string): string =>
@@ -113,15 +113,15 @@ const performSql = (sql: string): string =>
     ? `PERFORM ${sql.slice("SELECT ".length)}`
     : `PERFORM * FROM (${sql}) AS "_"`;
 
-const renderStmt = (ctx: RenderContext, s: Stmt): ReadonlyArray<string> => {
-  if (isStatement(s)) return s[StatementTypeId].render(ctx);
-  const e = embed(ctx, s);
-  const sql = e.sql(ctx.dialect);
-  return [`${e.kind === "select" ? performSql(sql) : sql};`];
+const renderStmt = (ctx: RenderContext, stmt: Stmt): ReadonlyArray<string> => {
+  if (isStatement(stmt)) return stmt[StatementTypeId].render(ctx);
+  const embedded = embed(ctx, stmt);
+  const sql = embedded.sql(ctx.dialect);
+  return [`${embedded.kind === "select" ? performSql(sql) : sql};`];
 };
 
 const renderList = (ctx: RenderContext, list: ReadonlyArray<Stmt>): globalThis.Array<string> =>
-  Array.isReadonlyArrayEmpty(list) ? ["NULL;"] : list.flatMap((s) => renderStmt(ctx, s));
+  Array.isReadonlyArrayEmpty(list) ? ["NULL;"] : list.flatMap((stmt) => renderStmt(ctx, stmt));
 
 /** Bare values become literals encoded with `schema`; expressions are inlined. */
 const operand = (value: unknown, schema: AnyCodec): Expr.Node =>
@@ -147,18 +147,18 @@ const TOKEN = /\u0001([br])\d+\u0001/g;
 const renumber = (text: string): string => {
   const names = MutableHashMap.empty<string, string>();
   const counts = { b: 0, r: 0 };
-  return text.replace(TOKEN, (t, kind: "b" | "r") =>
-    Option.getOrElse(MutableHashMap.get(names, t), () => {
-      const n = `_${kind}${++counts[kind]}`;
-      MutableHashMap.set(names, t, n);
-      return n;
+  return text.replace(TOKEN, (target, kind: "b" | "r") =>
+    Option.getOrElse(MutableHashMap.get(names, target), () => {
+      const name = `_${kind}${++counts[kind]}`;
+      MutableHashMap.set(names, target, name);
+      return name;
     }),
   );
 };
 
 const LABEL = /^[a-z_][a-z0-9_]*$/;
 const endLabelled = (keyword: string, label: Option.Option<string>) =>
-  Option.match(label, { onNone: () => `${keyword};`, onSome: (l) => `${keyword} ${l};` });
+  Option.match(label, { onNone: () => `${keyword};`, onSome: (line) => `${keyword} ${line};` });
 const checkLabel = (label?: string): Option.Option<string> => {
   if (label !== undefined && !LABEL.test(label))
     throw new DeclarationError({
@@ -207,10 +207,10 @@ const CONDITION = /^[a-z_]+$/;
 const renderCondition = (dialect: Dialect.Dialect, condition: string): string =>
   condition
     .split(/\s+or\s+/i)
-    .map((c) => {
-      if (SQLSTATE.test(c)) return `SQLSTATE ${dialect.literal(c)}`;
-      if (CONDITION.test(c)) return c;
-      throw new DeclarationError({ message: `Invalid exception condition ${jsonText(c)}` });
+    .map((part) => {
+      if (SQLSTATE.test(part)) return `SQLSTATE ${dialect.literal(part)}`;
+      if (CONDITION.test(part)) return part;
+      throw new DeclarationError({ message: `Invalid exception condition ${jsonText(part)}` });
     })
     .join(" OR ");
 
@@ -225,13 +225,15 @@ const makeBlock = <R>(
     if (Option.isSome(label)) lines.push(`<<${label.value}>>`);
     if (declarations.length) {
       lines.push("DECLARE");
-      Array.forEach(declarations, ([name, b]) => {
-        const d = b.config.defaultValue
-          ? ctx.dialect.literal(Schema.encodeUnknownSync(b.schema)(b.config.defaultValue.value))
-          : b.config.defaultSql;
-        const notNull = b.config.notNull && d !== undefined ? " NOT NULL" : "";
+      Array.forEach(declarations, ([name, anyBuilder]) => {
+        const defaultSql = anyBuilder.config.defaultValue
+          ? ctx.dialect.literal(
+              Schema.encodeUnknownSync(anyBuilder.schema)(anyBuilder.config.defaultValue.value),
+            )
+          : anyBuilder.config.defaultSql;
+        const notNull = anyBuilder.config.notNull && defaultSql !== undefined ? " NOT NULL" : "";
         lines.push(
-          `  ${ctx.dialect.quote(name)} ${b.config.sqlType}${notNull}${d === undefined ? "" : ` := ${d}`};`,
+          `  ${ctx.dialect.quote(name)} ${anyBuilder.config.sqlType}${notNull}${defaultSql === undefined ? "" : ` := ${defaultSql}`};`,
         );
       });
     }
@@ -315,11 +317,11 @@ export function block(
     onNone: () => ({}),
     onSome: (name) =>
       Record.fromEntries(
-        declarations.map(([key, b]) => [
+        declarations.map(([key, anyBuilder]) => [
           key,
           Function.makeVar(
             Expr.raw(Expr.identifier(name), ".", Expr.identifier(key)),
-            b.config.notNull ? b.schema : nullable(b.schema),
+            anyBuilder.config.notNull ? anyBuilder.schema : nullable(anyBuilder.schema),
           ),
         ]),
       ),
@@ -378,9 +380,9 @@ export const returnNext: Statement = statement(() => ["RETURN NEXT;"]);
 export const perform = (value: Expr.AnyExpr | Query.Embeddable): Statement =>
   statement((ctx) => {
     if (Expr.isExpr(value)) return [`PERFORM ${ctx.expr(value.node)};`];
-    const e = embed(ctx, value);
-    const sql = e.sql(ctx.dialect);
-    return [`${e.kind === "select" ? performSql(sql) : sql};`];
+    const embedded = embed(ctx, value);
+    const sql = embedded.sql(ctx.dialect);
+    return [`${embedded.kind === "select" ? performSql(sql) : sql};`];
   });
 
 /** A statement written as SQL: text, or `sql\`...\`` with typed interpolations. */
@@ -422,18 +424,18 @@ export const into = <Q extends Query.Embeddable>(
   options?: { readonly strict?: boolean },
 ): Statement =>
   statement((ctx) => {
-    const e = embed(ctx, query);
-    const t = Record.filter(targets, Expr.isExpr);
-    const missing = e.fields.filter(([k]) => !t[k]).map(([k]) => k);
+    const embedded = embed(ctx, query);
+    const value = Record.filter(targets, Expr.isExpr);
+    const missing = embedded.fields.filter(([key]) => !value[key]).map(([key]) => key);
     if (missing.length)
       throw new DeclarationError({ message: `Plpgsql.into: no target for ${missing.join(", ")}` });
-    const list = e.fields
-      .flatMap(([k]) => {
-        const target = t[k];
+    const list = embedded.fields
+      .flatMap(([key]) => {
+        const target = value[key];
         return target ? [ctx.expr(target.node)] : [];
       })
       .join(", ");
-    return [`${e.sql(ctx.dialect)} INTO ${options?.strict ? "STRICT " : ""}${list};`];
+    return [`${embedded.sql(ctx.dialect)} INTO ${options?.strict ? "STRICT " : ""}${list};`];
   });
 
 /** The fields of a row in a `forEach` loop. */
@@ -452,7 +454,7 @@ const renderLoop = (
   head: string,
   body: ReadonlyArray<Stmt>,
 ): ReadonlyArray<string> => [
-  ...Option.toArray(Option.map(label, (l) => `<<${l}>>`)),
+  ...Option.toArray(Option.map(label, (line) => `<<${line}>>`)),
   `${head}LOOP`,
   ...indent(renderList(ctx, body)),
   endLabelled("END LOOP", label),
@@ -467,10 +469,10 @@ export const forEach = <Q extends Query.Embeddable, const S extends ReadonlyArra
   body: (row: LoopRow<QueryRow<Q>>) => S,
   options?: LoopOptions,
 ): Statement<Results<S>> => {
-  const e = query[Query.EmbedId]();
+  const embedded = query[Query.EmbedId]();
   const record = token("r");
   const row = Record.fromEntries(
-    e.fields.map(([key, codec]) => [
+    embedded.fields.map(([key, codec]) => [
       key,
       Expr.make(Expr.raw(Expr.identifier(record), ".", Expr.identifier(key)), codec),
     ]),
@@ -492,7 +494,8 @@ export const forEach = <Q extends Query.Embeddable, const S extends ReadonlyArra
 };
 
 // SAFETY: widens the codec to the untyped one operands take.
-const bound = (v: number | Expr.Expr<number, PostgresOnly>) => operand(v, Schema.Int as AnyCodec);
+const bound = (value: number | Expr.Expr<number, PostgresOnly>) =>
+  operand(value, Schema.Int as AnyCodec);
 
 /**
  * An integer `FOR` loop: `FOR i IN from..to [BY by] LOOP`, or downwards with
@@ -508,12 +511,12 @@ function for_<const S extends ReadonlyArray<Stmt>>(
   body: (i: Expr.Expr<number>) => S,
 ): Statement<Results<S>> {
   const label = loopLabel(range.label);
-  const i = Expr.make<number>(
+  const expr = Expr.make<number>(
     Expr.raw(Expr.identifier(label), ".", Expr.identifier("i")),
     // SAFETY: widens the codec to the untyped one expressions take.
     Expr.SqlInt as AnyCodec,
   );
-  const list = body(i);
+  const list = body(expr);
   return statement((ctx) =>
     renderLoop(
       ctx,
@@ -553,7 +556,7 @@ const jump =
   }): Statement => {
     const label = checkLabel(options?.label);
     return statement((ctx) => [
-      `${keyword}${Option.match(label, { onNone: () => "", onSome: (l) => ` ${l}` })}${options?.when ? ` WHEN ${ctx.expr(options.when.node)}` : ""};`,
+      `${keyword}${Option.match(label, { onNone: () => "", onSome: (line) => ` ${line}` })}${options?.when ? ` WHEN ${ctx.expr(options.when.node)}` : ""};`,
     ]);
   };
 
@@ -577,11 +580,11 @@ const makeIf = (
   branches: ReadonlyArray<readonly [Expr.Node, ReadonlyArray<Stmt>]>,
   otherwise?: ReadonlyArray<Stmt>,
 ): If<any> => {
-  const s = statement((ctx) => {
+  const statementResult = statement((ctx) => {
     const lines: globalThis.Array<string> = [];
-    branches.forEach(([cond, list], i) => {
+    branches.forEach(([cond, list], index) => {
       lines.push(
-        `${i === 0 ? "IF" : "ELSIF"} ${ctx.expr(cond)} THEN`,
+        `${index === 0 ? "IF" : "ELSIF"} ${ctx.expr(cond)} THEN`,
         ...indent(renderList(ctx, list)),
       );
     });
@@ -590,7 +593,7 @@ const makeIf = (
     return lines;
   });
   return {
-    ...s,
+    ...statementResult,
     elsif: (condition, then) => makeIf([...branches, [condition.node, then]]),
     else: (list) => makeIf(branches, list),
   };
@@ -617,17 +620,17 @@ const makeCase = (
   whens: ReadonlyArray<readonly [ReadonlyArray<unknown>, ReadonlyArray<Stmt>]>,
   otherwise?: ReadonlyArray<Stmt>,
 ): Case<any, any> => {
-  const s = statement((ctx) => [
+  const statementResult = statement((ctx) => [
     `CASE ${ctx.expr(subject.node)}`,
     ...whens.flatMap(([values, list]) => [
-      `  WHEN ${values.map((v) => ctx.expr(Expr.bindTo(subject, v))).join(", ")} THEN`,
+      `  WHEN ${values.map((value) => ctx.expr(Expr.bindTo(subject, value))).join(", ")} THEN`,
       ...indent(indent(renderList(ctx, list))),
     ]),
     ...(otherwise ? ["  ELSE", ...indent(indent(renderList(ctx, otherwise)))] : []),
     "END CASE;",
   ]);
   return {
-    ...s,
+    ...statementResult,
     when: (value, then) =>
       makeCase(
         subject,
@@ -681,10 +684,12 @@ export const onEvent = <
   handlers: H,
 ): Statement<HandlerResults<H>> => {
   const branches = Struct.keys(handlers).map((event) => {
-    const f = handlers[event];
+    const handler = handlers[event];
     // SAFETY: each handler is a function of the trigger context narrowed to its event, and `event`
     // is a key of `handlers`, so one of `E`.
-    const list = (f as (ctx: unknown) => ReadonlyArray<Stmt>)(Function.narrow(ctx, event as E));
+    const list = (handler as (ctx: unknown) => ReadonlyArray<Stmt>)(
+      Function.narrow(ctx, event as E),
+    );
     return [Expr.raw("TG_OP = ", literalOf(event)), list] as const;
   });
   // SAFETY: the branches' results are the handlers' results, as `HandlerResults<H>` states.
@@ -719,20 +724,24 @@ const makeRaise = (
   args: ReadonlyArray<unknown>,
   options: RaiseOptions,
 ): Raise => {
-  const s = statement((ctx) => {
+  const statementResult = statement((ctx) => {
     const using = definedEntries(options).map(
       // SAFETY: widens the codec to the untyped one operands take.
-      ([k, v]) => `${k.toUpperCase()} = ${ctx.expr(operand(v, Schema.String as AnyCodec))}`,
+      ([key, value]) =>
+        `${key.toUpperCase()} = ${ctx.expr(operand(value, Schema.String as AnyCodec))}`,
     );
     // SAFETY: widens the codec to the untyped one operands take.
     const params = args
-      .map((a) => `, ${ctx.expr(operand(a, Schema.Unknown as AnyCodec))}`)
+      .map((arg) => `, ${ctx.expr(operand(arg, Schema.Unknown as AnyCodec))}`)
       .join("");
     return [
       `RAISE ${level.toUpperCase()} ${ctx.dialect.literal(format)}${params}${using.length ? ` USING ${using.join(", ")}` : ""};`,
     ];
   });
-  return { ...s, with: (more) => makeRaise(level, format, args, { ...options, ...more }) };
+  return {
+    ...statementResult,
+    with: (more) => makeRaise(level, format, args, { ...options, ...more }),
+  };
 };
 
 /** A message: a string, or a template whose interpolations become `%` parameters. */
@@ -748,7 +757,7 @@ const raiseAt =
   (level: Level): RaiseAt =>
   (message: string | TemplateStringsArray, ...values: ReadonlyArray<unknown>) => {
     if (Predicate.isString(message)) return makeRaise(level, message.replace(/%/g, "%%"), [], {});
-    const format = message.map((s) => s.replace(/%/g, "%%")).join("%");
+    const format = message.map((text) => text.replace(/%/g, "%%")).join("%");
     return makeRaise(level, format, values, {});
   };
 

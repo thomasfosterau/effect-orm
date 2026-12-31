@@ -57,10 +57,10 @@ const recomputedItems = (expression: string) => {
         title: Column.text(),
         slug: Column.text().unique().comment("From the title").generatedAlwaysAs(expression),
       },
-      (t) => [
-        Constraint.unique("recomputed_items_owner_slug").on(t.owner, t.slug),
-        Constraint.check("recomputed_items_slug_check", ne(t.slug, "")),
-        Constraint.check("recomputed_items_title_check", ne(t.title, "")),
+      (table) => [
+        Constraint.unique("recomputed_items_owner_slug").on(table.owner, table.slug),
+        Constraint.check("recomputed_items_slug_check", ne(table.slug, "")),
+        Constraint.check("recomputed_items_title_check", ne(table.title, "")),
       ],
     ),
   );
@@ -71,7 +71,7 @@ const recomputedItems = (expression: string) => {
     byTitle: Index.make("recomputed_items_title_idx", items, [items.title]),
     stats: Statistics.make("recomputed_items_stats", items, [items.owner, items.slug]),
     policy: Policy.make("recomputed_items_policy", items, {
-      using: (t) => ne(t.slug, "hidden"),
+      using: (target) => ne(target.slug, "hidden"),
     }),
     trigger: Trigger.make(
       "recomputed_items_touch",
@@ -142,7 +142,7 @@ END`,
 
   const test = <A, E>(
     name: string,
-    f: (db: Client.Client<typeof app>) => Effect.Effect<A, E, Env>,
+    transform: (db: Client.Client<typeof app>) => Effect.Effect<A, E, Env>,
     bugs?: ReadonlyArray<BugId>,
   ) =>
     registerTest(
@@ -151,7 +151,7 @@ END`,
       () =>
         Effect.gen(function* () {
           yield* Migrator.apply(app);
-          return yield* f(yield* Client.make(app));
+          return yield* transform(yield* Client.make(app));
         }),
       bugs,
     );
@@ -215,20 +215,20 @@ END`,
 
     test("trigger functions run on update", (db) =>
       Effect.gen(function* () {
-        const [t] = yield* db
+        const [target] = yield* db
           .insert(tickets)
           .values({ code: "T-1", reporter: "a@x.io" })
           .returning();
-        assert.isDefined(t);
-        expect(plain(t.updatedAt)).toBeNull();
-        const [u] = yield* db
+        assert.isDefined(target);
+        expect(plain(target.updatedAt)).toBeNull();
+        const [input] = yield* db
           .update(tickets)
           .set({ status: "in_progress" })
           .where(eq(tickets.code, "T-1"))
           .returning({ updatedAt: tickets.updatedAt });
-        assert.isDefined(u);
-        expect(plain(u.updatedAt)).not.toBeNull();
-        expect(DateTime.isDateTime(plain(u.updatedAt))).toBe(true);
+        assert.isDefined(input);
+        expect(plain(input.updatedAt)).not.toBeNull();
+        expect(DateTime.isDateTime(plain(input.updatedAt))).toBe(true);
       }));
 
     registerTest(h, "a trigger's function is created even when only the trigger is declared", () =>
@@ -268,9 +268,10 @@ END`,
           const { differences } = yield* Catalog.verify(verified);
           expect(
             differences.filter(
-              (d) =>
-                !d.startsWith("table ") &&
-                (d.includes("verify_") || !d.endsWith("in the database, but not declared")),
+              (difference) =>
+                !difference.startsWith("table ") &&
+                (difference.includes("verify_") ||
+                  !difference.endsWith("in the database, but not declared")),
             ),
           ).toEqual([]);
         }),
@@ -400,7 +401,9 @@ END`,
               const plans = yield* Effect.all([Migrator.apply(app), Migrator.apply(app)], {
                 concurrency: 2,
               });
-              const applied = plans.filter((p) => Array.isReadonlyArrayNonEmpty(p.statements));
+              const applied = plans.filter((plan) =>
+                Array.isReadonlyArrayNonEmpty(plan.statements),
+              );
               expect(applied).toHaveLength(1);
               expect(yield* Migrator.history(app)).toHaveLength(1);
             }),

@@ -26,37 +26,37 @@ export const aggregates = (h: Harness) => {
   const { seeded, test } = fixture(h);
 
   describe("aggregates", () => {
-    seeded("count(*), count(column) skips nulls, countDistinct", (db, s) =>
+    seeded("count(*), count(column) skips nulls, countDistinct", (db, state) =>
       Effect.gen(function* () {
         const row = yield* db
           .select({
             all: count(),
-            withAge: count(s.users.age),
-            withBio: count(s.users.bio),
+            withAge: count(state.users.age),
+            withBio: count(state.users.bio),
           })
-          .from(s.users)
+          .from(state.users)
           .one();
         expect(row).toEqual({ all: 4, withAge: 3, withBio: 2 });
         const authors = yield* db
-          .select({ n: countDistinct(s.posts.authorId) })
-          .from(s.posts)
+          .select({ n: countDistinct(state.posts.authorId) })
+          .from(state.posts)
           .one();
         expect(authors).toEqual({ n: 3 });
       }),
     );
 
-    seeded("db.count, and countOf as a correlated expression", (db, s) =>
+    seeded("db.count, and countOf as a correlated expression", (db, state) =>
       Effect.gen(function* () {
-        expect(yield* db.count(s.users)).toBe(4);
-        expect(yield* db.count(s.posts, eq(s.posts.authorId, 1))).toBe(3);
-        expect(yield* db.count(s.posts, gt(s.posts.id, 1000))).toBe(0);
+        expect(yield* db.count(state.users)).toBe(4);
+        expect(yield* db.count(state.posts, eq(state.posts.authorId, 1))).toBe(3);
+        expect(yield* db.count(state.posts, gt(state.posts.id, 1000))).toBe(0);
         const perUser = yield* db
           .select({
-            name: s.users.name,
-            posts: countOf(s.posts, eq(s.posts.authorId, s.users.id)),
+            name: state.users.name,
+            posts: countOf(state.posts, eq(state.posts.authorId, state.users.id)),
           })
-          .from(s.users)
-          .orderBy(asc(s.users.id));
+          .from(state.users)
+          .orderBy(asc(state.users.id));
         expect(perUser).toEqual([
           { name: "Ada", posts: 3 },
           { name: "Bob", posts: 1 },
@@ -64,23 +64,23 @@ export const aggregates = (h: Harness) => {
           { name: "Dee", posts: 0 },
         ]);
         const busy = yield* db
-          .select({ name: s.users.name })
-          .from(s.users)
-          .where(gt(countOf(s.posts, eq(s.posts.authorId, s.users.id)), 1));
+          .select({ name: state.users.name })
+          .from(state.users)
+          .where(gt(countOf(state.posts, eq(state.posts.authorId, state.users.id)), 1));
         expect(busy).toEqual([{ name: "Ada" }]);
       }),
     );
 
-    seeded("sum, avg, min, max over integers", (db, s) =>
+    seeded("sum, avg, min, max over integers", (db, state) =>
       Effect.gen(function* () {
         const row = yield* db
           .select({
-            sum: sum(s.posts.views),
-            avg: avg(s.posts.views),
-            min: min(s.posts.views),
-            max: max(s.posts.views),
+            sum: sum(state.posts.views),
+            avg: avg(state.posts.views),
+            min: min(state.posts.views),
+            max: max(state.posts.views),
           })
-          .from(s.posts)
+          .from(state.posts)
           .one();
         expect(row).toEqual({
           sum: Option.some(190),
@@ -91,32 +91,32 @@ export const aggregates = (h: Harness) => {
       }),
     );
 
-    seeded("avg of integers keeps the fraction", (db, s) =>
+    seeded("avg of integers keeps the fraction", (db, state) =>
       Effect.gen(function* () {
         const row = yield* db
-          .select({ avg: avg(s.users.age) })
-          .from(s.users)
+          .select({ avg: avg(state.users.age) })
+          .from(state.users)
           .one();
         expect(yield* Effect.fromOption(row.avg)).toBeCloseTo(34, 5);
         const posts = yield* db
-          .select({ avg: avg(s.posts.views) })
-          .from(s.posts)
-          .where(eq(s.posts.authorId, 1))
+          .select({ avg: avg(state.posts.views) })
+          .from(state.posts)
+          .where(eq(state.posts.authorId, 1))
           .one();
         expect(yield* Effect.fromOption(posts.avg)).toBeCloseTo(140 / 3, 5);
       }),
     );
 
-    seeded("sum, avg, min, max over reals ignore nulls", (db, s) =>
+    seeded("sum, avg, min, max over reals ignore nulls", (db, state) =>
       Effect.gen(function* () {
         const row = yield* db
           .select({
-            sum: sum(s.posts.rating),
-            avg: avg(s.posts.rating),
-            min: min(s.posts.rating),
-            max: max(s.posts.rating),
+            sum: sum(state.posts.rating),
+            avg: avg(state.posts.rating),
+            min: min(state.posts.rating),
+            max: max(state.posts.rating),
           })
-          .from(s.posts)
+          .from(state.posts)
           .one();
         expect(row).toEqual({
           sum: Option.some(16.5),
@@ -127,11 +127,15 @@ export const aggregates = (h: Harness) => {
       }),
     );
 
-    seeded("min / max decode with the column's schema (strings, timestamps)", (db, s) =>
+    seeded("min / max decode with the column's schema (strings, timestamps)", (db, state) =>
       Effect.gen(function* () {
         const row = yield* db
-          .select({ first: min(s.users.name), last: max(s.users.name), at: max(s.users.createdAt) })
-          .from(s.users)
+          .select({
+            first: min(state.users.name),
+            last: max(state.users.name),
+            at: max(state.users.createdAt),
+          })
+          .from(state.users)
           .one();
         expect(row.first).toEqual(Option.some("Ada"));
         expect(row.last).toEqual(Option.some("Dee"));
@@ -139,17 +143,17 @@ export const aggregates = (h: Harness) => {
       }),
     );
 
-    test("aggregates over an empty table: count is 0, the others null", (db, s) =>
+    test("aggregates over an empty table: count is 0, the others null", (db, state) =>
       Effect.gen(function* () {
         const row = yield* db
           .select({
             n: count(),
-            sum: sum(s.posts.views),
-            avg: avg(s.posts.views),
-            min: min(s.posts.views),
-            max: max(s.posts.title),
+            sum: sum(state.posts.views),
+            avg: avg(state.posts.views),
+            min: min(state.posts.views),
+            max: max(state.posts.title),
           })
-          .from(s.posts)
+          .from(state.posts)
           .one();
         expect(row).toEqual({
           n: 0,
@@ -160,13 +164,13 @@ export const aggregates = (h: Harness) => {
         });
       }));
 
-    seeded("groupBy with ordering by an aggregate", (db, s) =>
+    seeded("groupBy with ordering by an aggregate", (db, state) =>
       Effect.gen(function* () {
         const rows = yield* db
-          .select({ author: s.posts.authorId, n: count(), views: sum(s.posts.views) })
-          .from(s.posts)
-          .groupBy(s.posts.authorId)
-          .orderBy(desc(count()), s.posts.authorId);
+          .select({ author: state.posts.authorId, n: count(), views: sum(state.posts.views) })
+          .from(state.posts)
+          .groupBy(state.posts.authorId)
+          .orderBy(desc(count()), state.posts.authorId);
         expect(rows).toEqual([
           { author: 1, n: 3, views: Option.some(140) },
           { author: 2, n: 1, views: Option.some(0) },
@@ -175,13 +179,13 @@ export const aggregates = (h: Harness) => {
       }),
     );
 
-    seeded("groupBy several columns", (db, s) =>
+    seeded("groupBy several columns", (db, state) =>
       Effect.gen(function* () {
         const rows = yield* db
-          .select({ author: s.posts.authorId, status: s.posts.status, n: count() })
-          .from(s.posts)
-          .groupBy(s.posts.authorId, s.posts.status)
-          .orderBy(s.posts.authorId, s.posts.status);
+          .select({ author: state.posts.authorId, status: state.posts.status, n: count() })
+          .from(state.posts)
+          .groupBy(state.posts.authorId, state.posts.status)
+          .orderBy(state.posts.authorId, state.posts.status);
         expect(rows).toEqual([
           { author: 1, status: "draft", n: 1 },
           { author: 1, status: "published", n: 2 },
@@ -191,50 +195,50 @@ export const aggregates = (h: Harness) => {
       }),
     );
 
-    seeded("having filters groups", (db, s) =>
+    seeded("having filters groups", (db, state) =>
       Effect.gen(function* () {
         const rows = yield* db
-          .select({ author: s.posts.authorId, n: count() })
-          .from(s.posts)
-          .groupBy(s.posts.authorId)
+          .select({ author: state.posts.authorId, n: count() })
+          .from(state.posts)
+          .groupBy(state.posts.authorId)
           .having(gt(count(), 1));
         expect(rows).toEqual([{ author: 1, n: 3 }]);
         const byViews = yield* db
-          .select({ author: s.posts.authorId })
-          .from(s.posts)
-          .groupBy(s.posts.authorId)
-          .having(gt(sum(s.posts.views), 10))
-          .orderBy(s.posts.authorId);
+          .select({ author: state.posts.authorId })
+          .from(state.posts)
+          .groupBy(state.posts.authorId)
+          .having(gt(sum(state.posts.views), 10))
+          .orderBy(state.posts.authorId);
         expect(byViews).toEqual([{ author: 1 }, { author: 3 }]);
       }),
     );
 
-    seeded("where, groupBy, having, orderBy and limit together", (db, s) =>
+    seeded("where, groupBy, having, orderBy and limit together", (db, state) =>
       Effect.gen(function* () {
         const rows = yield* db
-          .select({ author: s.posts.authorId, n: count() })
-          .from(s.posts)
-          .where(gt(s.posts.views, 0))
-          .groupBy(s.posts.authorId)
+          .select({ author: state.posts.authorId, n: count() })
+          .from(state.posts)
+          .where(gt(state.posts.views, 0))
+          .groupBy(state.posts.authorId)
           .having(gt(count(), 0))
-          .orderBy(desc(s.posts.authorId))
+          .orderBy(desc(state.posts.authorId))
           .limit(1);
         expect(rows).toEqual([{ author: 3, n: 1 }]);
       }),
     );
 
-    seeded("FILTER (WHERE ...): per aggregate, chained, distinct and windowed", (db, s) =>
+    seeded("FILTER (WHERE ...): per aggregate, chained, distinct and windowed", (db, state) =>
       Effect.gen(function* () {
-        const published = eq(s.posts.status, "published");
+        const published = eq(state.posts.status, "published");
         const row = yield* db
           .select({
             all: count(),
             published: count().filter(published),
-            bigViews: sum(s.posts.views).filter(gt(s.posts.views, 20)),
-            authors: countDistinct(s.posts.authorId).filter(published),
-            both: count().filter(published).filter(gt(s.posts.views, 10)),
+            bigViews: sum(state.posts.views).filter(gt(state.posts.views, 20)),
+            authors: countDistinct(state.posts.authorId).filter(published),
+            both: count().filter(published).filter(gt(state.posts.views, 10)),
           })
-          .from(s.posts)
+          .from(state.posts)
           .one();
         expect(row).toEqual({
           all: 5,
@@ -247,27 +251,27 @@ export const aggregates = (h: Harness) => {
           .select({
             n: count()
               .filter(published)
-              .over({ partitionBy: [s.posts.authorId] }),
+              .over({ partitionBy: [state.posts.authorId] }),
           })
-          .from(s.posts)
-          .orderBy(s.posts.id);
-        expect(perPost.map((r) => r.n)).toEqual([2, 2, 1, 0, 2]);
+          .from(state.posts)
+          .orderBy(state.posts.id);
+        expect(perPost.map((result) => result.n)).toEqual([2, 2, 1, 0, 2]);
       }),
     );
 
-    seeded("stringAgg: ordered, filtered, and NULL over no rows", (db, s) =>
+    seeded("stringAgg: ordered, filtered, and NULL over no rows", (db, state) =>
       Effect.gen(function* () {
         const rows = yield* db
           .select({
-            author: s.posts.authorId,
-            titles: stringAgg(s.posts.title, ", ", { orderBy: [asc(s.posts.title)] }),
-            published: stringAgg(s.posts.title, "|", { orderBy: [desc(s.posts.views)] }).filter(
-              eq(s.posts.status, "published"),
-            ),
+            author: state.posts.authorId,
+            titles: stringAgg(state.posts.title, ", ", { orderBy: [asc(state.posts.title)] }),
+            published: stringAgg(state.posts.title, "|", {
+              orderBy: [desc(state.posts.views)],
+            }).filter(eq(state.posts.status, "published")),
           })
-          .from(s.posts)
-          .groupBy(s.posts.authorId)
-          .orderBy(s.posts.authorId);
+          .from(state.posts)
+          .groupBy(state.posts.authorId)
+          .orderBy(state.posts.authorId);
         expect(rows).toEqual([
           {
             author: 1,
@@ -279,10 +283,10 @@ export const aggregates = (h: Harness) => {
         ]);
         // Unordered, it can be a window function too.
         const own = yield* db
-          .select({ t: stringAgg(s.posts.title, ",").over({ partitionBy: [s.posts.id] }) })
-          .from(s.posts)
-          .orderBy(s.posts.id);
-        expect(yield* Effect.fromOption(Option.all(own.map((r) => r.t)))).toEqual([
+          .select({ t: stringAgg(state.posts.title, ",").over({ partitionBy: [state.posts.id] }) })
+          .from(state.posts)
+          .orderBy(state.posts.id);
+        expect(yield* Effect.fromOption(Option.all(own.map((result) => result.t)))).toEqual([
           "Effect",
           "Drizzle",
           "Hello world",
@@ -292,12 +296,12 @@ export const aggregates = (h: Harness) => {
       }),
     );
 
-    seeded("a large sum stays exact", (db, s) =>
+    seeded("a large sum stays exact", (db, state) =>
       Effect.gen(function* () {
-        yield* db.update(s.posts).set({ views: 2_000_000_000 }).all();
+        yield* db.update(state.posts).set({ views: 2_000_000_000 }).all();
         const row = yield* db
-          .select({ total: sum(s.posts.views) })
-          .from(s.posts)
+          .select({ total: sum(state.posts.views) })
+          .from(state.posts)
           .one();
         expect(row.total).toEqual(Option.some(10_000_000_000));
       }),

@@ -18,27 +18,27 @@ export const hasSourceKeys = <T extends AnyTable>(
   table: T,
 ): table is T & { readonly [SourceKeys]: ReadonlyArray<string> } => SourceKeys in table;
 
-export const isTable = (u: unknown): u is AnyTable =>
-  Predicate.isObjectOrArray(u) && TableTypeId in u;
+export const isTable = (input: unknown): input is AnyTable =>
+  Predicate.isObjectOrArray(input) && TableTypeId in input;
 
 /**
  * A table's quoted, namespace-qualified name, which reads the table: what a
  * fragment is in depends on it. An alias or a subquery source gives its name.
  */
 export const tableRef = (table: AnyTable): SubqueryNode => {
-  const m = table[TableTypeId];
+  const tableEntry = table[TableTypeId];
   // Under an alias, and for a source that is not a table, only the name is in scope.
-  if (m.source !== undefined)
-    return { _tag: "Subquery", render: (c) => c.quote(m.name), sources: [] };
-  const aliased = m.name !== m.sqlName;
-  const prefix = m.namespace === undefined ? "" : `${m.namespace}.`;
+  if (tableEntry.source !== undefined)
+    return { _tag: "Subquery", render: (compiler) => compiler.quote(tableEntry.name), sources: [] };
+  const aliased = tableEntry.name !== tableEntry.sqlName;
+  const prefix = tableEntry.namespace === undefined ? "" : `${tableEntry.namespace}.`;
   return {
     _tag: "Subquery",
-    render: (c) =>
-      aliased || m.namespace === undefined
-        ? c.quote(m.name)
-        : `${c.quote(m.namespace)}.${c.quote(m.name)}`,
-    sources: [`${prefix}${m.sqlName}`],
+    render: (compiler) =>
+      aliased || tableEntry.namespace === undefined
+        ? compiler.quote(tableEntry.name)
+        : `${compiler.quote(tableEntry.namespace)}.${compiler.quote(tableEntry.name)}`,
+    sources: [`${prefix}${tableEntry.sqlName}`],
     ...definedKeys({ keys: hasSourceKeys(table) ? table[SourceKeys] : undefined }),
   };
 };

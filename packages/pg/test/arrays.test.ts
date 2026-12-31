@@ -27,7 +27,7 @@ const plants = Table.make("plants", {
 });
 const app = Database.make("app", { plants });
 
-const ids = (rows: ReadonlyArray<{ id: number }>) => rows.map((r) => r.id);
+const ids = (rows: ReadonlyArray<{ id: number }>) => rows.map((row) => row.id);
 
 describe("Array columns (Postgres)", () => {
   it.effect("declares, defaults, decodes and queries arrays", () =>

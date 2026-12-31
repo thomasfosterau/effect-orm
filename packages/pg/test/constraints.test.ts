@@ -26,8 +26,8 @@ const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
 const constraintsOf = (table: string) =>
   Effect.flatMap(
     SqlClient.SqlClient,
-    (s) =>
-      s.unsafe<{ name: string; def: string }>(
+    (sqlClient) =>
+      sqlClient.unsafe<{ name: string; def: string }>(
         `SELECT conname AS name, pg_get_constraintdef(oid) AS def FROM pg_constraint
          WHERE conrelid = '"${table}"'::regclass AND contype <> 'n' ORDER BY conname`,
       ).withoutTransform,
@@ -45,10 +45,10 @@ const notesColumns = () => ({
   words: Column.integer().default(0),
 });
 
-const notes = Table.make("notes", notesColumns(), (t) => [
-  Constraint.primaryKey({ columns: [t.id, t.version] }),
-  Constraint.unique("notes_owner_slug_key").on(t.ownerId, t.slug).nullsNotDistinct(),
-  Constraint.check("notes_words_check", gte(t.words, 0)),
+const notes = Table.make("notes", notesColumns(), (table) => [
+  Constraint.primaryKey({ columns: [table.id, table.version] }),
+  Constraint.unique("notes_owner_slug_key").on(table.ownerId, table.slug).nullsNotDistinct(),
+  Constraint.check("notes_words_check", gte(table.words, 0)),
 ]);
 
 const owners = Table.make("owners", {
@@ -62,9 +62,9 @@ const revisionsColumns = () => ({
   body: Column.text(),
 });
 
-const revisions = Table.make("revisions", revisionsColumns(), (t) => [
+const revisions = Table.make("revisions", revisionsColumns(), (table) => [
   Constraint.foreignKey({
-    columns: [t.noteId, t.noteVersion],
+    columns: [table.noteId, table.noteVersion],
     foreignColumns: [notes.id, notes.version],
     onDelete: "cascade",
     onUpdate: "cascade",
@@ -79,7 +79,7 @@ const snapshot = (objects: Database.Objects) =>
 const failed = <A, E extends { readonly _tag: string }, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(
     Effect.flip,
-    Effect.map((e) => e._tag),
+    Effect.map((value) => value._tag),
   );
 
 describe("Postgres constraints", () => {
@@ -111,9 +111,13 @@ describe("Postgres constraints", () => {
 )`,
         ]);
         expect((yield* Migrator.apply(app)).changes).toEqual([]);
-        expect(Table.primaryKeyColumns(notes).map((c) => c.name)).toEqual(["id", "version"]);
+        expect(
+          Table.primaryKeyColumns(notes).map((primaryKeyColumn) => primaryKeyColumn.name),
+        ).toEqual(["id", "version"]);
         expect(Table.primaryKey(notes)).toEqual(Option.none());
-        expect(Option.map(Table.primaryKey(owners), (c) => c.name)).toEqual(Option.some("id"));
+        expect(Option.map(Table.primaryKey(owners), (anyColumn) => anyColumn.name)).toEqual(
+          Option.some("id"),
+        );
       }),
     ),
   );
@@ -126,16 +130,16 @@ describe("Postgres constraints", () => {
           differences: [],
           unchecked: ["checks (notes_words_check): expressions are not compared"],
         });
-        const restrict = Table.make("revisions", revisionsColumns(), (t) => [
+        const restrict = Table.make("revisions", revisionsColumns(), (table) => [
           Constraint.foreignKey({
-            columns: [t.noteId, t.noteVersion],
+            columns: [table.noteId, table.noteVersion],
             foreignColumns: [notes.id, notes.version],
             onDelete: "restrict",
           }),
         ]);
-        const plainNotes = Table.make("notes", notesColumns(), (t) => [
-          Constraint.primaryKey({ columns: [t.id, t.version] }),
-          Constraint.unique("notes_owner_slug_key").on(t.ownerId, t.slug),
+        const plainNotes = Table.make("notes", notesColumns(), (table) => [
+          Constraint.primaryKey({ columns: [table.id, table.version] }),
+          Constraint.unique("notes_owner_slug_key").on(table.ownerId, table.slug),
         ]);
         const changed = yield* Catalog.verify(
           Database.make("app", { revisions: restrict, notes: plainNotes, owners }),
@@ -219,16 +223,16 @@ describe("Postgres constraints", () => {
               .nullable()
               .references(() => owners.id, { onDelete: "cascade", name: "notes_owner_fk" }),
           },
-          (t) => [
-            Constraint.primaryKey({ columns: [t.id, t.version] }),
+          (table) => [
+            Constraint.primaryKey({ columns: [table.id, table.version] }),
             // The unique constraint goes, the check changes, another check is added.
-            Constraint.check("notes_words_check", between(t.words, 0, 100000)),
-            Constraint.check("notes_slug_check", sql`${t.slug} <> ''`),
+            Constraint.check("notes_words_check", between(table.words, 0, 100000)),
+            Constraint.check("notes_slug_check", sql`${table.slug} <> ''`),
           ],
         );
-        const revisions2 = Table.make("revisions", revisionsColumns(), (t) => [
+        const revisions2 = Table.make("revisions", revisionsColumns(), (table) => [
           Constraint.foreignKey({
-            columns: [t.noteId, t.noteVersion],
+            columns: [table.noteId, table.noteVersion],
             foreignColumns: [notes2.id, notes2.version],
             onDelete: "restrict",
           }),
@@ -323,7 +327,7 @@ describe("Postgres constraints", () => {
         const tags2 = Table.make(
           "tags",
           { id: Column.integer(), lang: Column.text().default("en"), name: Column.text() },
-          (t) => [Constraint.primaryKey({ columns: [t.id, t.lang] })],
+          (table) => [Constraint.primaryKey({ columns: [table.id, table.lang] })],
         );
         const plan = yield* Migrator.apply(Database.make("tags", { tags: tags2 }));
         expect(plan.statements).toEqual([
@@ -341,18 +345,22 @@ describe("Postgres constraints", () => {
   it("rejects constraints that cannot be right", () => {
     const other = Table.make("other", { id: Column.integer().primaryKey() });
     // @ts-expect-error a column of another table: snapshot checks at run time too.
-    const a = Table.make("a", { id: Column.integer() }, () => [
+    const firstTable = Table.make("a", { id: Column.integer() }, () => [
       Constraint.primaryKey({ columns: [other.id] }),
     ]);
-    expect(() => snapshot({ a, other })).toThrow("column other.id is from another table");
-    const b = Table.make("b", { id: Column.integer().primaryKey() }, (t) => [
-      Constraint.primaryKey({ columns: [t.id] }),
+    expect(() => snapshot({ a: firstTable, other })).toThrow(
+      "column other.id is from another table",
+    );
+    const secondTable = Table.make("b", { id: Column.integer().primaryKey() }, (table) => [
+      Constraint.primaryKey({ columns: [table.id] }),
     ]);
-    expect(() => snapshot({ b })).toThrow("a primary key constraint and a .primaryKey() column");
-    const c = Table.make("c", { n: Column.integer() }, (t) => [
-      Constraint.check("c_check", gte(t.n, 0)),
-      Constraint.check("c_check", gte(t.n, 1)),
+    expect(() => snapshot({ b: secondTable })).toThrow(
+      "a primary key constraint and a .primaryKey() column",
+    );
+    const thirdTable = Table.make("c", { n: Column.integer() }, (table) => [
+      Constraint.check("c_check", gte(table.n, 0)),
+      Constraint.check("c_check", gte(table.n, 1)),
     ]);
-    expect(() => snapshot({ c })).toThrow("two constraints named c_check");
+    expect(() => snapshot({ c: thirdTable })).toThrow("two constraints named c_check");
   });
 });

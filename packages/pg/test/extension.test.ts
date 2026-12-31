@@ -17,7 +17,7 @@ const installed = Effect.flatMap(SqlClient.SqlClient, (sql) =>
     .unsafe<{ name: string; schema: string }>(
       `SELECT e.extname AS name, n.nspname AS schema FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname <> 'plpgsql' ORDER BY 1`,
     )
-    .withoutTransform.pipe(Effect.map((rows) => rows.map((r) => `${r.name}@${r.schema}`))),
+    .withoutTransform.pipe(Effect.map((rows) => rows.map((row) => `${row.name}@${row.schema}`))),
 );
 
 const ci = Extension.make("citext");
@@ -107,8 +107,8 @@ describe("Postgres extensions", () => {
             slug: Column.text().nullable().generatedAlwaysAs("lower(title)"),
             published: Column.integer().nullable(),
           });
-          const titles = core.materializedView("note_titles", (q) =>
-            q.select({ id: notes.id, title: notes.title }).from(notes),
+          const titles = core.materializedView("note_titles", (queryBuilders) =>
+            queryBuilders.select({ id: notes.id, title: notes.title }).from(notes),
           );
           const app = Database.make("app", {
             trgm,

@@ -42,7 +42,9 @@ const countingSelects = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 const listen = (...keys: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const reactivity = yield* Reactivity.Reactivity;
-    const counts: globalThis.Record<string, number> = Record.fromEntries(keys.map((k) => [k, 0]));
+    const counts: globalThis.Record<string, number> = Record.fromEntries(
+      keys.map((key) => [key, 0]),
+    );
     yield* Effect.forEach(
       keys,
       (key) => {
@@ -58,35 +60,35 @@ const listen = (...keys: ReadonlyArray<string>) =>
   });
 
 export const repository = (h: Harness) => {
-  const c = h.columns;
+  const columns = h.columns;
   const accounts = Table.make("accounts", {
-    id: c.integer().autoIncrement(),
-    name: c.text(),
-    email: c.text().unique(),
-    plan: c.literals(["free", "pro"]).default("free"),
-    deletedAt: c.timestamp().named("deleted_at").nullable(),
+    id: columns.integer().autoIncrement(),
+    name: columns.text(),
+    email: columns.text().unique(),
+    plan: columns.literals(["free", "pro"]).default("free"),
+    deletedAt: columns.timestamp().named("deleted_at").nullable(),
   });
   const notes = Table.make("notes", {
-    slug: c.text().primaryKey(),
-    body: c.text(),
+    slug: columns.text().primaryKey(),
+    body: columns.text(),
   });
   const events = Table.make("events", {
-    id: c.integer().autoIncrement(),
-    name: c.text(),
+    id: columns.integer().autoIncrement(),
+    name: columns.text(),
   });
   const app = Database.make("app", { accounts, notes });
   const analytics = Database.make("analytics", { events });
 
   const test = <A, E>(
     name: string,
-    f: (db: Client.Client<typeof app>) => Effect.Effect<A, E, Env>,
-  ) => registerTest(h, name, () => Effect.flatMap(setup(h, app), f));
+    transform: (db: Client.Client<typeof app>) => Effect.Effect<A, E, Env>,
+  ) => registerTest(h, name, () => Effect.flatMap(setup(h, app), transform));
 
   /** For tests that open their own databases. */
   const testOwn = <A, E>(
     name: string,
-    f: Effect.Effect<A, E, Scope.Scope | Reactivity.Reactivity>,
-  ) => register(h, name, () => Effect.scoped(f).pipe(Effect.provide(Reactivity.layer)));
+    effect: Effect.Effect<A, E, Scope.Scope | Reactivity.Reactivity>,
+  ) => register(h, name, () => Effect.scoped(effect).pipe(Effect.provide(Reactivity.layer)));
 
   const open = <D extends Database.AnyDatabase>(database: D) =>
     Effect.gen(function* () {
@@ -326,7 +328,7 @@ export const repository = (h: Harness) => {
           const Accounts = Repository.make(db, accounts, { batchSize: 2 });
           yield* Effect.forEach(
             [1, 2, 3, 4, 5],
-            (i) => Accounts.insertVoid({ name: `u${i}`, email: `${i}@x` }),
+            (index) => Accounts.insertVoid({ name: `u${index}`, email: `${index}@x` }),
             { concurrency: 1, discard: true },
           );
           const { result, selects } = yield* countingSelects(
@@ -334,7 +336,7 @@ export const repository = (h: Harness) => {
               concurrency: "unbounded",
             }),
           );
-          expect(result.map((r) => r.name)).toEqual(["u1", "u2", "u3", "u4", "u5"]);
+          expect(result.map((value) => value.name)).toEqual(["u1", "u2", "u3", "u4", "u5"]);
           expect(selects).toBe(3);
         }));
 
@@ -349,7 +351,7 @@ export const repository = (h: Harness) => {
                 concurrency: "unbounded",
               });
 
-              return rows.map((r) => r.name);
+              return rows.map((row) => row.name);
             }),
           );
           expect(names).toEqual(["Ada", "Bob"]);
@@ -368,7 +370,9 @@ export const repository = (h: Harness) => {
           const ada = yield* Accounts.insert({ name: "Ada", email: "a@x" });
           expect(yield* Queue.take(rows)).toEqual(Option.some(ada));
           yield* Accounts.update({ id: 1, name: "Ada L." });
-          expect(Option.map(yield* Queue.take(rows), (r) => r.name)).toEqual(Option.some("Ada L."));
+          expect(Option.map(yield* Queue.take(rows), (result) => result.name)).toEqual(
+            Option.some("Ada L."),
+          );
           yield* Accounts.delete(1);
           expect(yield* Queue.take(rows)).toEqual(Option.none());
         }));
@@ -456,9 +460,9 @@ export const repository = (h: Harness) => {
         yield* Events.insert({ name: "signup" });
         yield* Accounts.insert({ name: "Ada", email: "a@x" });
         const rows = yield* analyticsSql.unsafe<{ name: string }>("SELECT name FROM events");
-        expect(rows.map((r) => r.name)).toEqual(["signup"]);
+        expect(rows.map((row) => row.name)).toEqual(["signup"]);
         const accountRows = yield* appSql.unsafe<{ name: string }>("SELECT name FROM accounts");
-        expect(accountRows.map((r) => r.name)).toEqual(["Ada"]);
+        expect(accountRows.map((accountRow) => accountRow.name)).toEqual(["Ada"]);
       }),
     );
   });
@@ -467,11 +471,11 @@ export const repository = (h: Harness) => {
     // SqlModel reads and writes columns by field name, so here every column
     // is named as its key (or the SqlClient would need name transforms).
     const members = Table.make("members", {
-      id: c.integer().autoIncrement(),
-      name: c.text(),
-      email: c.text().unique(),
-      plan: c.literals(["free", "pro"]).default("free"),
-      leftAt: c.timestamp().nullable(),
+      id: columns.integer().autoIncrement(),
+      name: columns.text(),
+      email: columns.text().unique(),
+      plan: columns.literals(["free", "pro"]).default("free"),
+      leftAt: columns.timestamp().nullable(),
     });
     const club = Database.make("club", members);
     class Account extends Model.Class<Account>("Account")(Table.modelFields(members)) {}

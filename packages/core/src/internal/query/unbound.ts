@@ -69,9 +69,9 @@ export const countOf = <T extends Table.AnyTable, L extends string = never>(
   where?: Predicate<L>,
 ): Expr<number, Exclude<L, Table.Name<T>>> => {
   // SAFETY: the count reads `table`, which the signature takes.
-  const q = unbound.select({ n: count() }).from(table as any);
+  const selectQuery = unbound.select({ n: count() }).from(table as any);
   // SAFETY: the condition is over the query's tables, as the signature types it.
-  const query = where === undefined ? q : (q.where as any)(where);
+  const query = where === undefined ? selectQuery : (selectQuery.where as any)(where);
   // SAFETY: the count query is a subquery of one `n` column.
   return makeExpr(scalar(query as any).node, SqlNumber);
 };

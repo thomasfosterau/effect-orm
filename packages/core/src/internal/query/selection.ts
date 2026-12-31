@@ -158,16 +158,19 @@ export const joinCondition = (
       ? { on: Option.none(), natural: true }
       : { on: Option.some(clauseNode("on", condition)) };
 
-/** The SQL names of join `i`'s USING columns, checked against the tables before it. */
-export const usingNames = (s: SelectState, i: number): ReadonlyArray<string> => {
-  const join = Array.getUnsafe(s.joins, i);
+/** The SQL names of join `index`'s USING columns, checked against the tables before it. */
+export const usingNames = (selectState: SelectState, index: number): ReadonlyArray<string> => {
+  const join = Array.getUnsafe(selectState.joins, index);
   const joined = Table.meta(join.table);
-  const before = [s.from, ...s.joins.slice(0, i).map((j) => j.table)].map(Table.meta);
+  const before = [
+    selectState.from,
+    ...selectState.joins.slice(0, index).map((other) => other.table),
+  ].map(Table.meta);
   return (join.using ?? []).map((key) => {
     const col = joined.columns[key];
     if (!col)
       throw new DeclarationError({ message: `using("${key}"): ${joined.name} has no such column` });
-    if (!before.some((m) => m.columns[key]?.name === col.name))
+    if (!before.some((tableMeta) => tableMeta.columns[key]?.name === col.name))
       throw new DeclarationError({
         message: `using("${key}"): no table before ${joined.name} has a column ${key} named "${col.name}"`,
       });

@@ -186,10 +186,13 @@ const node = (raw: RawNode): PlanNode => {
   };
 };
 
-const flatten = (n: PlanNode, acc: globalThis.Array<PlanNode> = []): globalThis.Array<PlanNode> => {
-  acc.push(n);
-  Array.forEach(n.plans, (c) => {
-    flatten(c, acc);
+const flatten = (
+  planNode: PlanNode,
+  acc: globalThis.Array<PlanNode> = [],
+): globalThis.Array<PlanNode> => {
+  acc.push(planNode);
+  Array.forEach(planNode.plans, (plan) => {
+    flatten(plan, acc);
   });
   return acc;
 };
@@ -203,7 +206,7 @@ export const fromJson = (json: unknown): Effect.Effect<Plan, Schema.SchemaError>
     const [top] = output;
     const root = node(top.Plan);
     const nodes = flatten(root);
-    const indexes = Array.dedupe(nodes.flatMap((n) => Option.toArray(n.indexName)));
+    const indexes = Array.dedupe(nodes.flatMap((planNode) => Option.toArray(planNode.indexName)));
     return {
       root,
       planningTime: Option.fromUndefinedOr(top["Planning Time"]),
@@ -233,8 +236,8 @@ export const optionsSql = (options: Options = {}): string =>
   [
     "FORMAT JSON",
     ...optionNames.flatMap(([key, sql]) => {
-      const v = options[key];
-      return v === undefined ? [] : [`${sql} ${v ? "TRUE" : "FALSE"}`];
+      const option = options[key];
+      return option === undefined ? [] : [`${sql} ${option ? "TRUE" : "FALSE"}`];
     }),
   ].join(", ");
 

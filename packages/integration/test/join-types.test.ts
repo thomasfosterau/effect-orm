@@ -51,12 +51,12 @@ describe("outer join types", () => {
 
 export const joinTypeTests = () => {
   check("rightJoin: the tables joined before it become nullable", () => {
-    const q = db
+    const selectQuery = db
       .select({ name: users.name, title: posts.title, tag: tags.tag })
       .from(users)
       .innerJoin(posts, eq(posts.authorId, users.id))
       .rightJoin(tags, eq(tags.postId, posts.id));
-    expectTypeOf<Row<typeof q>>().toEqualTypeOf<{
+    expectTypeOf<Row<typeof selectQuery>>().toEqualTypeOf<{
       readonly name: Option.Option<string>;
       readonly title: Option.Option<string>;
       readonly tag: string;
@@ -64,23 +64,23 @@ export const joinTypeTests = () => {
   });
 
   check("fullJoin: both sides become nullable", () => {
-    const q = db
+    const selectQuery = db
       .select({ name: users.name, title: posts.title })
       .from(users)
       .fullJoin(posts, eq(posts.authorId, users.id));
-    expectTypeOf<Row<typeof q>>().toEqualTypeOf<{
+    expectTypeOf<Row<typeof selectQuery>>().toEqualTypeOf<{
       readonly name: Option.Option<string>;
       readonly title: Option.Option<string>;
     }>();
   });
 
   check("a table joined after a rightJoin keeps its own nullability", () => {
-    const q = db
+    const selectQuery = db
       .select({ name: users.name, title: posts.title, tag: tags.tag })
       .from(users)
       .rightJoin(posts, eq(posts.authorId, users.id))
       .innerJoin(tags, eq(tags.postId, posts.id));
-    expectTypeOf<Row<typeof q>>().toEqualTypeOf<{
+    expectTypeOf<Row<typeof selectQuery>>().toEqualTypeOf<{
       readonly name: Option.Option<string>;
       readonly title: string;
       readonly tag: string;
@@ -88,15 +88,15 @@ export const joinTypeTests = () => {
   });
 
   check("whole rows nest by table, null when unmatched", () => {
-    const q = db.select().from(users).rightJoin(posts, eq(posts.authorId, users.id));
-    expectTypeOf<Row<typeof q>>().toEqualTypeOf<{
+    const selectQuery = db.select().from(users).rightJoin(posts, eq(posts.authorId, users.id));
+    expectTypeOf<Row<typeof selectQuery>>().toEqualTypeOf<{
       readonly users: Option.Option<{ readonly id: number; readonly name: string }>;
       readonly posts: { readonly id: number; readonly authorId: number; readonly title: string };
     }>();
   });
 
   check("nested selections: objects of fields, nullable field by field", () => {
-    const q = db
+    const selectQuery = db
       .select({
         id: users.id,
         author: { name: users.name, latest: { title: posts.title, id: posts.id } },
@@ -104,7 +104,7 @@ export const joinTypeTests = () => {
       })
       .from(users)
       .leftJoin(posts, eq(posts.authorId, users.id));
-    expectTypeOf<Row<typeof q>>().toEqualTypeOf<{
+    expectTypeOf<Row<typeof selectQuery>>().toEqualTypeOf<{
       readonly id: number;
       readonly author: {
         readonly name: string;
@@ -125,21 +125,24 @@ export const joinTypeTests = () => {
   });
 
   check("countOf correlates with the tables of the query around it", () => {
-    const n = countOf(posts, eq(posts.authorId, users.id));
-    expectTypeOf(n).toEqualTypeOf<Expr<number, "users">>();
-    const q = db.select({ name: users.name, n }).from(users);
-    expectTypeOf<Row<typeof q>>().toEqualTypeOf<{ readonly name: string; readonly n: number }>();
-    const alone = db.select({ n }).from(tags);
+    const expr = countOf(posts, eq(posts.authorId, users.id));
+    expectTypeOf(expr).toEqualTypeOf<Expr<number, "users">>();
+    const selectQuery = db.select({ name: users.name, n: expr }).from(users);
+    expectTypeOf<Row<typeof selectQuery>>().toEqualTypeOf<{
+      readonly name: string;
+      readonly n: number;
+    }>();
+    const alone = db.select({ n: expr }).from(tags);
     expectTypeOf<Run<typeof alone>>().toEqualTypeOf<TableNotInQuery<"users">>();
     expectTypeOf(db.count(posts)).toEqualTypeOf<Effect.Effect<number, QueryError>>();
   });
 
   check("aggregates: count stays non-null, max is nullable anyway", () => {
-    const q = db
+    const selectQuery = db
       .select({ n: count(users.id), last: max(posts.id) })
       .from(users)
       .fullJoin(posts, eq(posts.authorId, users.id));
-    expectTypeOf<Row<typeof q>>().toEqualTypeOf<{
+    expectTypeOf<Row<typeof selectQuery>>().toEqualTypeOf<{
       readonly n: number;
       readonly last: Option.Option<number>;
     }>();
@@ -153,11 +156,11 @@ export const joinTypeTests = () => {
   });
 
   check("using(...) takes keys both sides have; natural() takes nothing", () => {
-    const q = db
+    const selectQuery = db
       .select({ name: users.name, title: posts.title })
       .from(users)
       .leftJoin(posts, using("id"));
-    expectTypeOf<Row<typeof q>>().toEqualTypeOf<{
+    expectTypeOf<Row<typeof selectQuery>>().toEqualTypeOf<{
       readonly name: string;
       readonly title: Option.Option<string>;
     }>();

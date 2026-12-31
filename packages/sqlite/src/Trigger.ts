@@ -140,24 +140,24 @@ export function make(
     kind: "trigger",
     name,
     snapshot: (snap) => {
-      const m = Table.meta(options.table);
+      const tableMeta = Table.meta(options.table);
       const event = Predicate.isString(options.event)
         ? options.event
-        : `UPDATE OF ${options.event.update.map((c) => snap.dialect.quote(c.name)).join(", ")}`;
+        : `UPDATE OF ${options.event.update.map((anyColumn) => snap.dialect.quote(anyColumn.name)).join(", ")}`;
       const sources = MutableHashSet.empty<string>();
       const rendered = statements
-        ? statements.map((s) => {
-            if (StatementTypeId in s) return s[StatementTypeId](snap.dialect);
-            const e = s[Query.EmbedId]();
-            Array.forEach(e.sources, (source) => {
+        ? statements.map((statement) => {
+            if (StatementTypeId in statement) return statement[StatementTypeId](snap.dialect);
+            const embedded = statement[Query.EmbedId]();
+            Array.forEach(embedded.sources, (source) => {
               MutableHashSet.add(sources, source);
             });
-            return e.sql(snap.dialect);
+            return embedded.sql(snap.dialect);
           })
         : (() => {
             // SAFETY: without statements, the options are the untyped ones that carry a `body`.
-            const b = (options as TriggerOptions<Table.AnyTable>).body;
-            return Predicate.isString(b) ? [b] : b;
+            const optionsBody = (options as TriggerOptions<Table.AnyTable>).body;
+            return Predicate.isString(optionsBody) ? [optionsBody] : optionsBody;
           })();
       const whenSql =
         when === undefined
@@ -166,7 +166,7 @@ export function make(
             ? when
             : render(snap.dialect, when.node);
       const definition: TriggerDefinition = {
-        table: m.sqlName,
+        table: tableMeta.sqlName,
         timing: options.timing,
         event,
         ...definedKeys({ when: whenSql ? whenSql : undefined }),

@@ -30,8 +30,8 @@ const docs = Table.make("docs", {
   slug: Column.text().generatedAlwaysAs(`lower("title")`),
 });
 
-const titles = View.make("doc_titles", (q) =>
-  q.select({ id: docs.id, slug: docs.slug }).from(docs),
+const titles = View.make("doc_titles", (queryBuilders) =>
+  queryBuilders.select({ id: docs.id, slug: docs.slug }).from(docs),
 );
 
 describe("Generated columns (Postgres)", () => {
@@ -78,13 +78,13 @@ describe("Generated columns (Postgres)", () => {
             search: Core.custom("tsvector", Schema.String),
             slug: Column.text().generatedAlwaysAs(`upper("title")`),
           });
-          const titles2 = View.make("doc_titles", (q) =>
-            q.select({ id: docs2.id, slug: docs2.slug }).from(docs2),
+          const titles2 = View.make("doc_titles", (queryBuilders) =>
+            queryBuilders.select({ id: docs2.id, slug: docs2.slug }).from(docs2),
           );
           const plan = yield* Migrator.apply(
             Database.make("app", { docs: docs2, titles: titles2 }),
           );
-          expect(plan.statements.map((s) => s.split(" AS ")[0])).toEqual([
+          expect(plan.statements.map((statement) => statement.split(" AS ")[0])).toEqual([
             `DROP VIEW IF EXISTS "doc_titles"`,
             `ALTER TABLE "docs" ALTER COLUMN "search" DROP EXPRESSION`,
             `ALTER TABLE "docs" DROP COLUMN "slug"`,

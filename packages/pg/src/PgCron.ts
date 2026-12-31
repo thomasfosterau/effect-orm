@@ -39,7 +39,7 @@ import * as PgTable from "./Table.ts";
 import * as Predicate from "effect/Predicate";
 
 const pg = Dialect.postgres;
-const lit = (v: string) => pg.literal(v);
+const lit = (value: string) => pg.literal(value);
 
 /** The `pg_cron` extension. Its objects live in the `cron` schema. */
 export const extension: Extension.Extension<"pg_cron"> = Extension.make("pg_cron");
@@ -78,9 +78,9 @@ export interface Job<Name extends string = string>
 }
 
 const checkSchedule = (name: string, schedule: string) => {
-  const s = schedule.trim();
-  const fields = s.split(/\s+/).length;
-  if (!(fields === 5 || /^\d+ seconds?$/.test(s) || /^@\w+$/.test(s))) {
+  const trimText = schedule.trim();
+  const fields = trimText.split(/\s+/).length;
+  if (!(fields === 5 || /^\d+ seconds?$/.test(trimText) || /^@\w+$/.test(trimText))) {
     throw new DeclarationError({
       message: `Cron job ${name}: "${schedule}" is not a cron schedule`,
     });
@@ -129,12 +129,12 @@ export const job = <const Name extends string>(
 
 const jobId = (name: string) => `(SELECT jobid FROM cron.job WHERE jobname = ${lit(name)})`;
 
-const scheduleSql = (name: string, d: JobDefinition): globalThis.Array<string> => {
+const scheduleSql = (name: string, jobDefinition: JobDefinition): globalThis.Array<string> => {
   const schedule =
-    d.database !== undefined
-      ? `SELECT cron.schedule_in_database(${lit(name)}, ${lit(d.schedule)}, ${lit(d.command)}, ${lit(d.database)}${d.username !== undefined ? `, ${lit(d.username)}` : ""})`
-      : `SELECT cron.schedule(${lit(name)}, ${lit(d.schedule)}, ${lit(d.command)})`;
-  return d.active === false
+    jobDefinition.database !== undefined
+      ? `SELECT cron.schedule_in_database(${lit(name)}, ${lit(jobDefinition.schedule)}, ${lit(jobDefinition.command)}, ${lit(jobDefinition.database)}${jobDefinition.username !== undefined ? `, ${lit(jobDefinition.username)}` : ""})`
+      : `SELECT cron.schedule(${lit(name)}, ${lit(jobDefinition.schedule)}, ${lit(jobDefinition.command)})`;
+  return jobDefinition.active === false
     ? [schedule, `SELECT cron.alter_job(${jobId(name)}, active => false)`]
     : [schedule];
 };
@@ -142,16 +142,22 @@ const scheduleSql = (name: string, d: JobDefinition): globalThis.Array<string> =
 /** The migrator's renderer for `cronJob` objects. */
 export const kinds = {
   cronJob: Migration.kind<JobDefinition>({
-    create: (o) => scheduleSql(o.name, o.definition),
-    drop: (o) => [`SELECT cron.unschedule(jobid) FROM cron.job WHERE jobname = ${lit(o.name)}`],
+    create: (options) => scheduleSql(options.name, options.definition),
+    drop: (options) => [
+      `SELECT cron.unschedule(jobid) FROM cron.job WHERE jobname = ${lit(options.name)}`,
+    ],
     // Scheduling a name again updates that job, keeping its id and history.
     replace: (before, after) => {
-      const b = before.definition;
-      const a = after.definition;
-      if (a.database !== b.database || a.username !== b.username) return Option.none();
-      const out = scheduleSql(after.name, a);
+      const firstDefinition = before.definition;
+      const secondDefinition = after.definition;
+      if (
+        secondDefinition.database !== firstDefinition.database ||
+        secondDefinition.username !== firstDefinition.username
+      )
+        return Option.none();
+      const out = scheduleSql(after.name, secondDefinition);
       return Option.some(
-        b.active === false && a.active !== false
+        firstDefinition.active === false && secondDefinition.active !== false
           ? [...out, `SELECT cron.alter_job(${jobId(after.name)}, active => true)`]
           : out,
       );
@@ -220,14 +226,14 @@ export const jobs: Effect.Effect<
   sql`SELECT jobid, jobname, schedule, command, database, username, active FROM cron.job ORDER BY jobname, jobid`.pipe(
     Effect.flatMap(Schema.decodeUnknownEffect(Schema.Array(JobRow))),
     Effect.map((rows) =>
-      rows.map((r) => ({
-        id: Number(r.jobid),
-        name: r.jobname,
-        schedule: r.schedule,
-        command: r.command,
-        database: r.database,
-        username: r.username,
-        active: r.active,
+      rows.map((row) => ({
+        id: Number(row.jobid),
+        name: row.jobname,
+        schedule: row.schedule,
+        command: row.command,
+        database: row.database,
+        username: row.username,
+        active: row.active,
       })),
     ),
   ),
@@ -242,7 +248,7 @@ export interface RunInfo {
 }
 
 /** A driver's timestamp (a `Date`, or text from PGlite) as a `Date`. */
-const toDate = (t: Date | string): Date => DateTime.toDateUtc(DateTime.makeUnsafe(t));
+const toDate = (target: Date | string): Date => DateTime.toDateUtc(DateTime.makeUnsafe(target));
 
 /** A job's latest runs, newest first. */
 export const runs = (
@@ -261,12 +267,12 @@ export const runs = (
       WHERE j.jobname = ${Predicate.isString(jobRef) ? jobRef : jobRef.name}
       ORDER BY d.runid DESC LIMIT ${options.limit ?? 20}`.pipe(
       Effect.map((rows) =>
-        rows.map((r) => ({
-          runId: Number(r.runid),
-          status: Option.fromNullOr(r.status),
-          message: Option.fromNullOr(r.return_message),
-          start: Option.map(Option.fromNullOr(r.start_time), toDate),
-          end: Option.map(Option.fromNullOr(r.end_time), toDate),
+        rows.map((row) => ({
+          runId: Number(row.runid),
+          status: Option.fromNullOr(row.status),
+          message: Option.fromNullOr(row.return_message),
+          start: Option.map(Option.fromNullOr(row.start_time), toDate),
+          end: Option.map(Option.fromNullOr(row.end_time), toDate),
         })),
       ),
     ),
@@ -292,6 +298,6 @@ export const unschedule = (name: string): Effect.Effect<boolean, SqlError, SqlCl
     sql<{
       removed: boolean;
     }>`SELECT cron.unschedule(jobid) AS removed FROM cron.job WHERE jobname = ${name}`.pipe(
-      Effect.map((rows) => rows.some((r) => r.removed)),
+      Effect.map((rows) => rows.some((row) => row.removed)),
     ),
   );

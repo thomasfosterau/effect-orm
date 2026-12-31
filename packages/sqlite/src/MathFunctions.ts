@@ -31,16 +31,16 @@ type Binary = <X extends Num, Y extends Num>(
 
 const total =
   (name: string): Total =>
-  (x) =>
-    number(call(name, [x]));
+  (value) =>
+    number(call(name, [value]));
 const partial =
   (name: string): Partial =>
-  (x) =>
-    number(call(name, [x]));
+  (value) =>
+    number(call(name, [value]));
 const binary =
   (name: string): Binary =>
-  (x, y) =>
-    number(call(name, [x, y]));
+  (firstValue, secondValue) =>
+    number(call(name, [firstValue, secondValue]));
 
 /** `acos(x)`, in radians. NULL outside [-1, 1]. */
 export const acos: Partial = partial("acos");

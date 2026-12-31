@@ -33,7 +33,7 @@ const objectsIn = (namespace: string) =>
          ORDER BY 1`,
         [namespace],
       ).withoutTransform,
-  ).pipe(Effect.map((rows) => rows.map((r) => r.o)));
+  ).pipe(Effect.map((rows) => rows.map((row) => row.o)));
 
 const core = PgSchema.make("core");
 const archive = PgSchema.make("archive");
@@ -57,7 +57,7 @@ const nodes = core.table(
     title: Column.text(),
     touched: Column.integer().default(0),
   },
-  (t) => [Constraint.primaryKey({ columns: [t.id, t.version] })],
+  (table) => [Constraint.primaryKey({ columns: [table.id, table.version] })],
 );
 
 const edges = core.table(
@@ -66,17 +66,17 @@ const edges = core.table(
     fromId: Column.integer().named("from_id"),
     fromVersion: Column.integer().named("from_version"),
   },
-  (t) => [
+  (table) => [
     Constraint.foreignKey({
-      columns: [t.fromId, t.fromVersion],
+      columns: [table.fromId, table.fromVersion],
       foreignColumns: [nodes.id, nodes.version],
       onDelete: "cascade",
     }),
   ],
 );
 
-const blocks = core.view("blocks", (q) =>
-  q
+const blocks = core.view("blocks", (queryBuilders) =>
+  queryBuilders
     .select({ id: nodes.id, title: nodes.title, owner: users.name })
     .from(nodes)
     .innerJoin(users, eq(nodes.ownerId, users.id))
@@ -121,16 +121,16 @@ describe("Postgres schemas", () => {
       Effect.gen(function* () {
         yield* Migrator.apply(app);
         const db = yield* Client.make(app);
-        const n = Table.alias(nodes, "n");
-        const total = (source: typeof nodes | typeof n) =>
+        const aliasResult = Table.alias(nodes, "n");
+        const total = (source: typeof nodes | typeof aliasResult) =>
           expression`(SELECT count(*)::int FROM ${source})`.as(Schema.Int);
         yield* db.insert(users).values({ name: "Ada" });
         yield* db.insert(nodes).values({ id: 1, kind: "block", ownerId: 1, title: "a" });
         expect(yield* db.select({ total: total(nodes) }).from(users)).toEqual([{ total: 1 }]);
         expect(
           db
-            .select({ whole: expression`to_jsonb(${n})`.as(Schema.Unknown) })
-            .from(n)
+            .select({ whole: expression`to_jsonb(${aliasResult})`.as(Schema.Unknown) })
+            .from(aliasResult)
             .toSQL().sql,
         ).toBe(`SELECT to_jsonb("n") AS "c0" FROM "core"."nodes" AS "n"`);
       }),
@@ -141,7 +141,7 @@ describe("Postgres schemas", () => {
     run(
       Effect.gen(function* () {
         const plan = yield* Migrator.apply(app);
-        expect(plan.statements.map((s) => s.split("\n")[0])).toEqual([
+        expect(plan.statements.map((statement) => statement.split("\n")[0])).toEqual([
           `CREATE TABLE "users" (`,
           `CREATE SCHEMA IF NOT EXISTS "core"`,
           `CREATE TYPE "core"."node_kind" AS ENUM ('block', 'inline')`,
@@ -239,9 +239,11 @@ describe("Postgres schemas", () => {
       Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))(snapshot),
     );
     expect(stored).toEqual(snapshot);
-    expect(stored.objects.find((o) => o.kind === "table" && o.name === "nodes")?.namespace).toBe(
-      "core",
-    );
+    expect(
+      stored.objects.find(
+        (objectSnapshot) => objectSnapshot.kind === "table" && objectSnapshot.name === "nodes",
+      )?.namespace,
+    ).toBe("core");
   });
 
   it("refuses the public schema", () => {

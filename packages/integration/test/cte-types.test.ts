@@ -80,19 +80,19 @@ export const cteTypeTests = () => {
   });
 
   check("queries over a CTE: rows, joins, aggregates", () => {
-    const q = db
+    const selectQuery = db
       .with(big)
       .select({ name: folders.name, id: big.id, size: big.size })
       .from(big)
       .innerJoin(folders, eq(folders.id, big.folderId));
-    expectTypeOf<Rows<typeof q>>().toEqualTypeOf<
+    expectTypeOf<Rows<typeof selectQuery>>().toEqualTypeOf<
       ReadonlyArray<{
         readonly name: string;
         readonly id: number;
         readonly size: Option.Option<number>;
       }>
     >();
-    expectTypeOf<Run<typeof q>>().toEqualTypeOf<never>();
+    expectTypeOf<Run<typeof selectQuery>>().toEqualTypeOf<never>();
 
     // A left-joined CTE's columns become nullable.
     const left = db
@@ -174,11 +174,11 @@ export const cteTypeTests = () => {
       },
     );
     expectTypeOf<Col<typeof tree.depth>>().toEqualTypeOf<{ type: number; tables: "tree" }>();
-    const q = db.select({ id: tree.id, depth: tree.depth }).from(tree);
-    expectTypeOf<Rows<typeof q>>().toEqualTypeOf<
+    const selectQuery = db.select({ id: tree.id, depth: tree.depth }).from(tree);
+    expectTypeOf<Rows<typeof selectQuery>>().toEqualTypeOf<
       ReadonlyArray<{ readonly id: number; readonly depth: number }>
     >();
-    expectTypeOf<Run<typeof q>>().toEqualTypeOf<never>();
+    expectTypeOf<Run<typeof selectQuery>>().toEqualTypeOf<never>();
     // Also as a CTE declared up front, and in a subquery.
     db.with(tree).select({ n: count() }).from(tree);
     db.select().from(files).where(eq(files.folderId, files.id));
@@ -212,12 +212,12 @@ export const cteTypeTests = () => {
   check("CTEs keep their tables' dialect", () => {
     // A CTE over Postgres tables allows Postgres syntax in the query over it.
     const named = db.select({ id: folders.id, search: folders.search }).from(folders).as("named");
-    const q = db
+    const selectQuery = db
       .with(named)
       .select({ id: named.id })
       .from(named)
       .where(Pg.Search.matches(named.search, Pg.Search.plaintoTsquery("x")));
-    expectTypeOf<Run<typeof q>>().toEqualTypeOf<never>();
+    expectTypeOf<Run<typeof selectQuery>>().toEqualTypeOf<never>();
     // ...and so does a recursive one.
     const tree = Query.recursive("tree", db.select({ id: folders.id }).from(folders), (self) =>
       db.select({ id: folders.id }).from(folders).innerJoin(self, eq(folders.parentId, self.id)),
@@ -258,9 +258,11 @@ export const cteTypeTests = () => {
     }>();
     // @ts-expect-error not a returned column
     void gone.folderId;
-    const q = db.select({ id: gone.id }).from(gone);
-    expectTypeOf<Rows<typeof q>>().toEqualTypeOf<ReadonlyArray<{ readonly id: number }>>();
-    expectTypeOf<Run<typeof q>>().toEqualTypeOf<never>();
+    const selectQuery = db.select({ id: gone.id }).from(gone);
+    expectTypeOf<Rows<typeof selectQuery>>().toEqualTypeOf<
+      ReadonlyArray<{ readonly id: number }>
+    >();
+    expectTypeOf<Run<typeof selectQuery>>().toEqualTypeOf<never>();
     // Whole RETURNING rows, from an update.
     const renamed = db.update(folders).set({ name: "x" }).all().returning().as("renamed");
     expectTypeOf<Col<typeof renamed.parentId>>().toEqualTypeOf<{

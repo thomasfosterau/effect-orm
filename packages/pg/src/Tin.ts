@@ -60,35 +60,41 @@ type NullIf<Inputs, T> = NullableIf<Inputs, T>;
 /** A TINQL query: built with `Tinql`, a string of TINQL, or an expression giving one. */
 export type QueryArg<L extends string> = Tinql.Query | string | Expr<OrNullable<string>, L>;
 
-const queryNode = (q: QueryArg<string>): Node =>
-  isExpr(q) ? q.node : param(Tinql.isQuery(q) ? q.text : q, Schema.String);
+const queryNode = (queryArg: QueryArg<string>): Node =>
+  isExpr(queryArg)
+    ? queryArg.node
+    : param(Tinql.isQuery(queryArg) ? queryArg.text : queryArg, Schema.String);
 
-const textNode = (t: Expr<OrNullable<string>, string> | string): Node =>
-  isExpr(t) ? t.node : param(t, Schema.String);
+const textNode = (target: Expr<OrNullable<string>, string> | string): Node =>
+  isExpr(target) ? target.node : param(target, Schema.String);
 
 const call = (name: string, args: ReadonlyArray<Node | Option.Option<Node>>): Node => {
   const parts: globalThis.Array<string | Node> = [`${name}(`];
   args
-    .flatMap((a) => (Option.isOption(a) ? Option.toArray(a) : [a]))
-    .forEach((a, i) => parts.push(...(i ? [", ", a] : [a])));
+    .flatMap((arg) => (Option.isOption(arg) ? Option.toArray(arg) : [arg]))
+    .forEach((node, position) => parts.push(...(position ? [", ", node] : [node])));
   return raw(...parts, ")");
 };
 
 const named = (name: string, value: Option.Option<Node>): Option.Option<Node> =>
-  Option.map(value, (v) => raw(`${name} => `, v));
+  Option.map(value, (node) => raw(`${name} => `, node));
 
-const real = (n?: number): Option.Option<Node> =>
-  Option.map(Option.fromUndefinedOr(n), (v) => raw(param(v, Schema.Finite), "::real"));
+const real = (count?: number): Option.Option<Node> =>
+  Option.map(Option.fromUndefinedOr(count), (value) => raw(param(value, Schema.Finite), "::real"));
 
 const texts = (values?: ReadonlyArray<string>): Option.Option<Node> =>
   Option.map(Option.fromUndefinedOr(values), (vs) =>
     Array.isReadonlyArrayEmpty(vs)
       ? raw("ARRAY[]::text[]")
-      : raw("ARRAY[", ...vs.flatMap((v, i) => [i ? ", " : "", param(v, Schema.String)]), "]"),
+      : raw(
+          "ARRAY[",
+          ...vs.flatMap((value, position) => [position ? ", " : "", param(value, Schema.String)]),
+          "]",
+        ),
   );
 
 const stringArg = (value?: string): Option.Option<Node> =>
-  Option.map(Option.fromUndefinedOr(value), (v) => param(v, Schema.String));
+  Option.map(Option.fromUndefinedOr(value), (text) => param(text, Schema.String));
 
 // ---------------------------------------------------------------------------
 // Matching
@@ -116,7 +122,7 @@ export const searchAny = <T extends OrNullable<string>, L extends string>(
           "(",
           column.node,
           " ==> ANY (ARRAY[",
-          ...queries.flatMap((q, i) => [i ? ", " : "", queryNode(q)]),
+          ...queries.flatMap((query, position) => [position ? ", " : "", queryNode(query)]),
           "]::text[]))",
         ),
         resultOf(SqlBoolean, column),
@@ -239,8 +245,8 @@ export const highlightAnsi = <
       textNode(text),
       named(
         "wrap_to",
-        Option.map(Option.fromUndefinedOr(options.wrapTo), (w) =>
-          raw(param(w, Schema.Int), "::integer"),
+        Option.map(Option.fromUndefinedOr(options.wrapTo), (weight) =>
+          raw(param(weight, Schema.Int), "::integer"),
         ),
       ),
       named("query", Option.map(Option.fromUndefinedOr(options.query), queryNode)),
@@ -380,6 +386,6 @@ export const scoreInspect = (
       term: string;
       weight: number | string;
     }>`SELECT term, weight FROM tin.score_inspect(${sql.csv(args)}) ORDER BY term`.pipe(
-      Effect.map((rows) => rows.map((r) => ({ term: r.term, weight: Number(r.weight) }))),
+      Effect.map((rows) => rows.map((row) => ({ term: row.term, weight: Number(row.weight) }))),
     );
   });

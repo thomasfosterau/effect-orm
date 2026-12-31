@@ -38,7 +38,7 @@ import { partitioning } from "./Table.ts";
 import { numericLiteral } from "@thomasfosterau/effect-orm/internal/numeric";
 
 const pg = Dialect.postgres;
-const lit = (v: string) => pg.literal(v);
+const lit = (value: string) => pg.literal(value);
 
 /** The `pg_partman` extension, in the `partman` schema. */
 export const extension: Extension.Extension<"pg_partman"> = Extension.make("pg_partman", {
@@ -103,16 +103,16 @@ export const parent = <T extends Table.AnyTable>(
   interval: Interval,
   options: ParentOptions = {},
 ): Parent => {
-  const m = Table.meta(table);
-  const method = Option.map(partitioning(table), (p) => p.method);
+  const metaResult = Table.meta(table);
+  const method = Option.map(partitioning(table), (partitionBy) => partitionBy.method);
   if (!Option.contains(method, "RANGE") && !Option.contains(method, "LIST")) {
     throw new DeclarationError({
-      message: `PgPartman.parent(${m.sqlName}): declare the table partitioned first (Table.partitionBy(table, "range", [...]))`,
+      message: `PgPartman.parent(${metaResult.sqlName}): declare the table partitioned first (Table.partitionBy(table, "range", [...]))`,
     });
   }
   if (control.node._tag !== "Column") {
     throw new DeclarationError({
-      message: `PgPartman.parent(${m.sqlName}): the control must be a column`,
+      message: `PgPartman.parent(${metaResult.sqlName}): the control must be a column`,
     });
   }
   const controlName = control.node.name;
@@ -120,14 +120,14 @@ export const parent = <T extends Table.AnyTable>(
     SchemaObject.make(
       {
         kind: "partmanParent",
-        name: m.sqlName,
-        ...definedKeys({ namespace: m.namespace }),
+        name: metaResult.sqlName,
+        ...definedKeys({ namespace: metaResult.namespace }),
         snapshot: (ctx) => {
           return {
             dependsOn: [ctx.keyOf(table), ctx.keyOf(extension)],
             definition: {
-              table: m.sqlName,
-              ...definedKeys({ namespace: m.namespace }),
+              table: metaResult.sqlName,
+              ...definedKeys({ namespace: metaResult.namespace }),
               control: controlName,
               interval: String(interval),
               schema: "partman",
@@ -176,45 +176,53 @@ const nameSql = (table: string, namespace?: string) =>
     ? `current_schema() || ${lit(`.${table}`)}`
     : lit(`${namespace}.${table}`);
 
-const parentName = (d: ParentDefinition) => nameSql(d.table, d.namespace);
+const parentName = (parentDefinition: ParentDefinition) =>
+  nameSql(parentDefinition.table, parentDefinition.namespace);
 
 /** The `part_config` settings a definition gives, all of them, for an UPDATE. */
-const configSet = (d: ParentDefinition): string =>
+const configSet = (parentDefinition: ParentDefinition): string =>
   [
-    `premake = ${numericLiteral(d.premake ?? 4)}`,
-    `automatic_maintenance = ${lit(d.automaticMaintenance ?? "on")}`,
-    `retention = ${d.retention === undefined ? "NULL" : lit(d.retention)}`,
-    `retention_keep_table = ${d.retentionKeepTable ? "true" : "false"}`,
-    `retention_keep_index = ${d.retentionKeepIndex === false ? "false" : "true"}`,
-    `infinite_time_partitions = ${d.infiniteTimePartitions ? "true" : "false"}`,
+    `premake = ${numericLiteral(parentDefinition.premake ?? 4)}`,
+    `automatic_maintenance = ${lit(parentDefinition.automaticMaintenance ?? "on")}`,
+    `retention = ${parentDefinition.retention === undefined ? "NULL" : lit(parentDefinition.retention)}`,
+    `retention_keep_table = ${parentDefinition.retentionKeepTable ? "true" : "false"}`,
+    `retention_keep_index = ${parentDefinition.retentionKeepIndex === false ? "false" : "true"}`,
+    `infinite_time_partitions = ${parentDefinition.infiniteTimePartitions ? "true" : "false"}`,
   ].join(", ");
 
-const configTable = (d: ParentDefinition) => `${pg.quote(d.schema)}.part_config`;
+const configTable = (parentDefinition: ParentDefinition) =>
+  `${pg.quote(parentDefinition.schema)}.part_config`;
 
-const createParent = (d: ParentDefinition): Array<string> => {
+const createParent = (parentDefinition: ParentDefinition): Array<string> => {
   const args = [
-    `p_parent_table => ${parentName(d)}`,
-    `p_control => ${lit(d.control)}`,
-    `p_interval => ${lit(d.interval)}`,
-    ...(d.premake !== undefined ? [`p_premake => ${numericLiteral(d.premake)}`] : []),
-    ...(d.startPartition !== undefined ? [`p_start_partition => ${lit(d.startPartition)}`] : []),
-    ...(d.defaultTable === false ? [`p_default_table => false`] : []),
-    ...(d.automaticMaintenance !== undefined
-      ? [`p_automatic_maintenance => ${lit(d.automaticMaintenance)}`]
+    `p_parent_table => ${parentName(parentDefinition)}`,
+    `p_control => ${lit(parentDefinition.control)}`,
+    `p_interval => ${lit(parentDefinition.interval)}`,
+    ...(parentDefinition.premake !== undefined
+      ? [`p_premake => ${numericLiteral(parentDefinition.premake)}`]
       : []),
-    ...(d.dateTruncInterval !== undefined
-      ? [`p_date_trunc_interval => ${lit(d.dateTruncInterval)}`]
+    ...(parentDefinition.startPartition !== undefined
+      ? [`p_start_partition => ${lit(parentDefinition.startPartition)}`]
+      : []),
+    ...(parentDefinition.defaultTable === false ? [`p_default_table => false`] : []),
+    ...(parentDefinition.automaticMaintenance !== undefined
+      ? [`p_automatic_maintenance => ${lit(parentDefinition.automaticMaintenance)}`]
+      : []),
+    ...(parentDefinition.dateTruncInterval !== undefined
+      ? [`p_date_trunc_interval => ${lit(parentDefinition.dateTruncInterval)}`]
       : []),
   ];
   const needsConfig =
-    d.retention !== undefined ||
-    d.retentionKeepTable !== undefined ||
-    d.retentionKeepIndex !== undefined ||
-    d.infiniteTimePartitions !== undefined;
+    parentDefinition.retention !== undefined ||
+    parentDefinition.retentionKeepTable !== undefined ||
+    parentDefinition.retentionKeepIndex !== undefined ||
+    parentDefinition.infiniteTimePartitions !== undefined;
   return [
-    `SELECT ${pg.quote(d.schema)}.create_parent(${args.join(", ")})`,
+    `SELECT ${pg.quote(parentDefinition.schema)}.create_parent(${args.join(", ")})`,
     ...(needsConfig
-      ? [`UPDATE ${configTable(d)} SET ${configSet(d)} WHERE parent_table = ${parentName(d)}`]
+      ? [
+          `UPDATE ${configTable(parentDefinition)} SET ${configSet(parentDefinition)} WHERE parent_table = ${parentName(parentDefinition)}`,
+        ]
       : []),
   ];
 };
@@ -222,27 +230,29 @@ const createParent = (d: ParentDefinition): Array<string> => {
 /** The migrator's renderer for `partmanParent` objects. */
 export const kinds = {
   partmanParent: Migration.kind<ParentDefinition>({
-    create: (o) => createParent(o.definition),
+    create: (options) => createParent(options.definition),
     // Stops managing the table; its partitions stay (dropping the table drops them).
-    drop: (o) => {
-      const d = o.definition;
-      return [`DELETE FROM ${configTable(d)} WHERE parent_table = ${parentName(d)}`];
+    drop: (options) => {
+      const definition = options.definition;
+      return [
+        `DELETE FROM ${configTable(definition)} WHERE parent_table = ${parentName(definition)}`,
+      ];
     },
     replace: (before, after) => {
-      const b = before.definition;
-      const a = after.definition;
+      const firstDefinition = before.definition;
+      const secondDefinition = after.definition;
       if (
-        a.control !== b.control ||
-        a.interval !== b.interval ||
-        a.defaultTable !== b.defaultTable ||
-        a.schema !== b.schema
+        secondDefinition.control !== firstDefinition.control ||
+        secondDefinition.interval !== firstDefinition.interval ||
+        secondDefinition.defaultTable !== firstDefinition.defaultTable ||
+        secondDefinition.schema !== firstDefinition.schema
       ) {
         return Migration.unsupported(
           `PgPartman parent ${after.name}: changing the control column, interval or default partition needs a hand-written migration (see partman.partition_gap_fill and the pg_partman docs)`,
         );
       }
       return Option.some([
-        `UPDATE ${configTable(a)} SET ${configSet(a)} WHERE parent_table = ${parentName(a)}`,
+        `UPDATE ${configTable(secondDefinition)} SET ${configSet(secondDefinition)} WHERE parent_table = ${parentName(secondDefinition)}`,
       ]);
     },
   }),
@@ -253,8 +263,8 @@ export const kinds = {
 // ---------------------------------------------------------------------------
 
 const qualified = (table: Table.AnyTable) => {
-  const m = Table.meta(table);
-  return nameSql(m.sqlName, m.namespace);
+  const tableMeta = Table.meta(table);
+  return nameSql(tableMeta.sqlName, tableMeta.namespace);
 };
 
 /**
@@ -292,7 +302,9 @@ export const partitions = (
         `SELECT partition_schemaname, partition_tablename FROM partman.show_partitions(${qualified(table)})`,
       )
       .pipe(
-        Effect.map((rows) => rows.map((r) => `${r.partition_schemaname}.${r.partition_tablename}`)),
+        Effect.map((rows) =>
+          rows.map((row) => `${row.partition_schemaname}.${row.partition_tablename}`),
+        ),
       ),
   );
 

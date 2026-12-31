@@ -237,9 +237,9 @@ export const layer = <
 
   /** The versions of a log a page asked for, and one more to tell what the last did. */
   const changes = (log: ReadonlyArray<VersionChain.LogEntry<Row>>): ReadonlyArray<History.Entry> =>
-    Array.map(log, (entry, i) => ({
+    Array.map(log, (entry, index) => ({
       version: entry.version,
-      change: changeOf(entry, Array.get(log, i + 1)),
+      change: changeOf(entry, Array.get(log, index + 1)),
     }));
 
   const write = Effect.fnUntraced(function* (

@@ -14,7 +14,9 @@ import { build, type Rolldown } from "vite-plus";
 import { describe, expect, it } from "vite-plus/test";
 import workerd from "workerd";
 
-const builtins = new Set(builtinModules.flatMap((m) => [m, `node:${m}`]));
+const builtins = new Set(
+  builtinModules.flatMap((builtinModule) => [builtinModule, `node:${builtinModule}`]),
+);
 
 const entry = fileURLToPath(new URL("workerd/worker.ts", import.meta.url));
 
@@ -51,7 +53,7 @@ const bundle = async (): Promise<string> => {
   expect(refused).toEqual([]);
   // SAFETY: `generate` returns one output or an array of them.
   const outputs = (Array.isArray(output) ? output : [output]) as Array<Rolldown.RolldownOutput>;
-  const chunk = outputs[0]?.output.find((o) => o.type === "chunk");
+  const chunk = outputs[0]?.output.find((options) => options.type === "chunk");
   // SAFETY: the bundle has an entry chunk, so `find` finds one.
   return (chunk as Rolldown.OutputChunk).code;
 };

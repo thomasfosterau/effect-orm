@@ -51,7 +51,7 @@ import * as String from "effect/String";
 import * as Record from "effect/Record";
 
 const quote = Dialect.sqlite.quote;
-const literal = (s: string) => `'${s.replaceAll("'", "''")}'`;
+const literal = (text: string) => `'${text.replaceAll("'", "''")}'`;
 
 // ---------------------------------------------------------------------------
 // Tables
@@ -97,13 +97,13 @@ export type Fts5Table<Name extends string, B> = VirtualTable.VirtualTable<
 /** Any FTS5 table, or an alias of one. */
 export type AnyFts5Table = Table.AnyTable;
 
-const contentKey = (t: Table.AnyTable): AnyExpr =>
-  Table.requirePrimaryKey(t, "An FTS5 content table");
+const contentKey = (anyTable: Table.AnyTable): AnyExpr =>
+  Table.requirePrimaryKey(anyTable, "An FTS5 content table");
 
-const columnName = (e: AnyExpr): string => {
-  if (e.node._tag !== "Column")
+const columnName = (anyExpr: AnyExpr): string => {
+  if (anyExpr.node._tag !== "Column")
     throw new DeclarationError({ message: "FTS5: contentRowid must be a column" });
-  return e.node.name;
+  return anyExpr.node.name;
 };
 
 type TableFn = <
@@ -119,8 +119,8 @@ const tableOf =
   (extension: Extension.AnyExtension): TableFn =>
   (name, columns, options = {}) => {
     const nameOf = VirtualTable.columnNameOf(columns);
-    const own = Record.keys(columns).filter((k) => k !== "rowid");
-    const ftsColumns = own.map((k) => quote(nameOf(k)));
+    const own = Record.keys(columns).filter((key) => key !== "rowid");
+    const ftsColumns = own.map((key) => quote(nameOf(key)));
     const unindexed = HashSet.fromIterable<string>(options.unindexed ?? []);
     const content = options.content;
     const external = content !== undefined && content !== "";
@@ -128,12 +128,12 @@ const tableOf =
     const rowid = external ? columnName(options.contentRowid ?? contentKey(content)) : undefined;
     if (external) {
       const available = HashSet.fromIterable(
-        Record.values(Table.getColumns(content)).map((c) => c.name),
+        Record.values(Table.getColumns(content)).map((value) => value.name),
       );
-      Array.forEach(own, (k) => {
-        if (!HashSet.has(available, nameOf(k))) {
+      Array.forEach(own, (key) => {
+        if (!HashSet.has(available, nameOf(key))) {
           throw new DeclarationError({
-            message: `FTS5 table ${name}: content table ${contentTable} has no column ${nameOf(k)}`,
+            message: `FTS5 table ${name}: content table ${contentTable} has no column ${nameOf(key)}`,
           });
         }
       });
@@ -145,7 +145,9 @@ const tableOf =
           ? [options.prefix]
           : options.prefix;
     const args = [
-      ...own.map((k) => `${quote(nameOf(k))}${HashSet.has(unindexed, k) ? " UNINDEXED" : ""}`),
+      ...own.map(
+        (key) => `${quote(nameOf(key))}${HashSet.has(unindexed, key) ? " UNINDEXED" : ""}`,
+      ),
       ...(content === "" ? ["content=''"] : []),
       ...(external
         ? [`content=${literal(contentTable ?? "")}`, `content_rowid=${literal(rowid ?? "")}`]
@@ -157,13 +159,16 @@ const tableOf =
       ...(options.contentlessDelete ? ["contentless_delete=1"] : []),
     ];
     const sync = external && options.sync !== false;
-    const q = quote(name);
-    const triggers = (["ai", "ad", "au"] as const).map((t) => quote(`${name}_${t}`));
+    const quoteText = quote(name);
+    const triggers = (["ai", "ad", "au"] as const).map((text) => quote(`${name}_${text}`));
     const cols = ftsColumns.join(", ");
     const values = (row: "new" | "old") =>
-      [`${row}.${quote(rowid ?? "rowid")}`, ...ftsColumns.map((c) => `${row}.${c}`)].join(", ");
-    const insert = `INSERT INTO ${q} (rowid, ${cols}) VALUES (${values("new")})`;
-    const remove = `INSERT INTO ${q} (${q}, rowid, ${cols}) VALUES ('delete', ${values("old")})`;
+      [
+        `${row}.${quote(rowid ?? "rowid")}`,
+        ...ftsColumns.map((ftsColumn) => `${row}.${ftsColumn}`),
+      ].join(", ");
+    const insert = `INSERT INTO ${quoteText} (rowid, ${cols}) VALUES (${values("new")})`;
+    const remove = `INSERT INTO ${quoteText} (${quoteText}, rowid, ${cols}) VALUES ('delete', ${values("old")})`;
     const ct = contentTable !== undefined ? quote(contentTable) : "";
     // SAFETY: the table is built from the declared columns, named `name`, as `TableFn` states.
     return VirtualTable.make(name, {
@@ -171,7 +176,7 @@ const tableOf =
       module: "fts5",
       columns: { rowid: integer().autoIncrement(), ...columns },
       args,
-      copyColumns: own.map((k) => nameOf(k)),
+      copyColumns: own.map((key) => nameOf(key)),
       rowid: true,
       copy: external ? "rebuild" : content === "" ? "none" : "rows",
       dependsOn: external ? [content] : [],
@@ -183,9 +188,9 @@ const tableOf =
               `CREATE TRIGGER ${triggers[2]} AFTER UPDATE ON ${ct} BEGIN ${remove}; ${insert}; END`,
             ]
           : []),
-        ...(external ? [`INSERT INTO ${q} (${q}) VALUES ('rebuild')`] : []),
+        ...(external ? [`INSERT INTO ${quoteText} (${quoteText}) VALUES ('rebuild')`] : []),
       ],
-      drop: sync ? triggers.map((t) => `DROP TRIGGER IF EXISTS ${t}`) : [],
+      drop: sync ? triggers.map((trigger) => `DROP TRIGGER IF EXISTS ${trigger}`) : [],
     }) as never;
   };
 
@@ -194,9 +199,9 @@ const tableOf =
 // ---------------------------------------------------------------------------
 
 /** The column named after the table, which stands for the whole row in MATCH and the functions. */
-const self = (t: Table.AnyTable): Node => {
-  const m = Table.meta(t);
-  return { _tag: "Column", table: m.name, name: m.sqlName };
+const self = (anyTable: Table.AnyTable): Node => {
+  const tableMeta = Table.meta(anyTable);
+  return { _tag: "Column", table: tableMeta.name, name: tableMeta.sqlName };
 };
 
 type NameOf<T> = T extends Table.AnyTable ? Table.Name<T> : never;
@@ -205,7 +210,8 @@ type TablesOf<A> = A extends Expr<any, infer L> ? L : never;
 /** A query: a string sent as a parameter, or an expression. */
 export type Query<L extends string = never> = string | Expr<OrNullable<string>, L>;
 
-const queryNode = (q: Query<string>): Node => (isExpr(q) ? q.node : param(q, Schema.String));
+const queryNode = (query: Query<string>): Node =>
+  isExpr(query) ? query.node : param(query, Schema.String);
 
 /**
  * `target MATCH query`: rows (of a table) or a column whose text matches an
@@ -229,8 +235,8 @@ export const match = <
  * lower is better), for `orderBy`. Only meaningful with `match`.
  */
 export const rank = <T extends Table.AnyTable>(table: T): Expr<number, NameOf<T> | SqliteOnly> => {
-  const m = Table.meta(table);
-  return makeExpr({ _tag: "Column", table: m.name, name: "rank" }, SqlNumber);
+  const metaResult = Table.meta(table);
+  return makeExpr({ _tag: "Column", table: metaResult.name, name: "rank" }, SqlNumber);
 };
 
 /** `bm25(table, ...weights)`: the match score (lower is better), weighing each column. */
@@ -239,21 +245,27 @@ export const bm25 = <T extends Table.AnyTable>(
   ...weights: ReadonlyArray<number>
 ): Expr<number, NameOf<T> | SqliteOnly> =>
   makeExpr(
-    raw("bm25(", self(table), ...weights.flatMap((w) => [", ", param(w, Schema.Finite)]), ")"),
+    raw(
+      "bm25(",
+      self(table),
+      ...weights.flatMap((weight) => [", ", param(weight, Schema.Finite)]),
+      ")",
+    ),
     SqlNumber,
   );
 
 /** A column's position among the table's FTS5 columns, as `highlight` and `snippet` take it. */
 const columnIndex = (table: Table.AnyTable, column?: AnyExpr): Node => {
   if (column === undefined) return raw("-1");
-  const own = Record.values(Table.getColumns(table)).filter((c) => c.key !== "rowid");
-  const i = own.findIndex(
+  const own = Record.values(Table.getColumns(table)).filter((value) => value.key !== "rowid");
+  const index = own.findIndex(
     // SAFETY: a column's node names it; reading an absent `name` is `undefined`.
-    (c) => c.node === column.node || c.name === (column.node as { name?: string }).name,
+    (anyColumn) =>
+      anyColumn.node === column.node || anyColumn.name === (column.node as { name?: string }).name,
   );
-  if (i < 0)
+  if (index < 0)
     throw new DeclarationError({ message: `FTS5: not a column of ${Table.getName(table)}` });
-  return raw(globalThis.String(i));
+  return raw(globalThis.String(index));
 };
 
 /** `highlight(table, column, open, close)`: the column's text with every match wrapped. */
@@ -322,10 +334,13 @@ export const phrase = (text: string): string => `"${text.replaceAll('"', '""')}"
  * `prefix` is set, for search as you type. An empty input matches nothing.
  */
 export const terms = (text: string, options?: { readonly prefix?: boolean }): string => {
-  const words = text.split(/\s+/).filter((w) => String.isNonEmpty(w));
+  const words = text.split(/\s+/).filter((part) => String.isNonEmpty(part));
   if (Array.isReadonlyArrayEmpty(words)) return '""';
   return words
-    .map((w, i) => `${phrase(w)}${options?.prefix && i === words.length - 1 ? " *" : ""}`)
+    .map(
+      (word, index) =>
+        `${phrase(word)}${options?.prefix && index === words.length - 1 ? " *" : ""}`,
+    )
     .join(" ");
 };
 

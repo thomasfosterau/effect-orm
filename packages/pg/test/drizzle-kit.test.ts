@@ -170,21 +170,20 @@ describe("DrizzleKit.reconstruct", () => {
   it("replays deltas over the base, merging both parents of a merge", () => {
     const state = DrizzleKit.reconstruct(files);
     expect(state.id).toBe("d");
-    const columns = state.rows.flatMap((r) =>
-      r.entityType === "columns" && Predicate.isString(r.name) ? [r.name] : [],
+    const columns = state.rows.flatMap((row) =>
+      row.entityType === "columns" && Predicate.isString(row.name) ? [row.name] : [],
     );
     expect(Array.sort(columns, Order.String)).toEqual(["active", "handle", "id", "name"]);
-    expect(state.rows.some((r) => r.name === "users_name_idx")).toBe(true);
+    expect(state.rows.some((row) => row.name === "users_name_idx")).toBe(true);
   });
 
   it("replays unmerged heads that changed different things, as drizzle-kit applies them", () => {
     const state = DrizzleKit.reconstruct(branches([addActive], [addIndex]));
     // The id the next migration continues from.
     expect(state.id).toBe("c");
-    expect(state.rows.filter((r) => r.name === "active" || r.name === "users_name_idx")).toEqual([
-      addIndex.row,
-      addActive.row,
-    ]);
+    expect(
+      state.rows.filter((row) => row.name === "active" || row.name === "users_name_idx"),
+    ).toEqual([addIndex.row, addActive.row]);
     // A later migration on one branch only.
     const longer = [
       ...branches([addActive], [addIndex]),
@@ -341,7 +340,7 @@ describe("DrizzleKit.compare", () => {
           .nullable()
           .generatedAlwaysAs("to_tsvector('english', name)"),
       },
-      (t) => [Constraint.check("users_name_check", sql`${t.name} <> ''`)],
+      (target) => [Constraint.check("users_name_check", sql`${target.name} <> ''`)],
     );
     const result = DrizzleKit.compare(
       declared(
@@ -446,8 +445,8 @@ describe("DrizzleKit normalization", () => {
 
 describe("DrizzleKit views", () => {
   it("compares views by name, and says their bodies are not compared", () => {
-    const active = View.make("active_users", (q) =>
-      q.select({ id: users.id }).from(users).where(eq(users.active, true)),
+    const active = View.make("active_users", (queryBuilders) =>
+      queryBuilders.select({ id: users.id }).from(users).where(eq(users.active, true)),
     );
     const state = DrizzleKit.reconstruct(files);
     const withView: DrizzleKit.State = {

@@ -62,7 +62,7 @@ export const sqliteOnly = (h: Harness) => {
     before: Column.text(),
     after: Column.text(),
   });
-  const q = Query.unbound;
+  const unbound = Query.unbound;
   // Typed: NEW and OLD from the table, statements from the query builder.
   const logRenames = Trigger.make(
     "users_log_renames",
@@ -73,7 +73,7 @@ export const sqliteOnly = (h: Harness) => {
       when: ({ NEW, OLD }) => ne(NEW.name, OLD.name),
     },
     ({ NEW, OLD }) => [
-      q.insert(renames).values({ userId: NEW.id, before: OLD.name, after: NEW.name }),
+      unbound.insert(renames).values({ userId: NEW.id, before: OLD.name, after: NEW.name }),
     ],
   );
   const noRoot = Trigger.make(
@@ -87,7 +87,7 @@ export const sqliteOnly = (h: Harness) => {
 
   const test = <A, E>(
     name: string,
-    f: (db: Client.Client<typeof app>) => Effect.Effect<A, E, Env>,
+    transform: (db: Client.Client<typeof app>) => Effect.Effect<A, E, Env>,
     bugs?: ReadonlyArray<BugId>,
   ) =>
     registerTest(
@@ -96,18 +96,18 @@ export const sqliteOnly = (h: Harness) => {
       () =>
         Effect.gen(function* () {
           yield* Migrator.apply(app);
-          return yield* f(yield* Client.make(app));
+          return yield* transform(yield* Client.make(app));
         }),
       bugs,
     );
   const scoresTest = <A, E>(
     name: string,
-    f: (db: Client.Client<typeof scoring>) => Effect.Effect<A, E, Env>,
+    transform: (db: Client.Client<typeof scoring>) => Effect.Effect<A, E, Env>,
   ) =>
     registerTest(h, name, () =>
       Effect.gen(function* () {
         yield* Migrator.apply(scoring);
-        return yield* f(yield* Client.make(scoring));
+        return yield* transform(yield* Client.make(scoring));
       }),
     );
 
@@ -135,12 +135,20 @@ export const sqliteOnly = (h: Harness) => {
           .select({ nick: scores.nick })
           .from(scores)
           .orderBy(asc(collate(scores.nick, "BINARY")));
-        expect(binary.map((r) => Option.getOrNull(r.nick))).toEqual(["ADA2", "Bob", "ada"]);
+        expect(binary.map((result) => Option.getOrNull(result.nick))).toEqual([
+          "ADA2",
+          "Bob",
+          "ada",
+        ]);
         const nocase = yield* db
           .select({ nick: scores.nick })
           .from(scores)
           .orderBy(asc(scores.nick));
-        expect(nocase.map((r) => Option.getOrNull(r.nick))).toEqual(["ada", "ADA2", "Bob"]);
+        expect(nocase.map((result) => Option.getOrNull(result.nick))).toEqual([
+          "ada",
+          "ADA2",
+          "Bob",
+        ]);
       }),
     );
 

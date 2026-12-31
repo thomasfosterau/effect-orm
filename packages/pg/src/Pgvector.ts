@@ -74,7 +74,7 @@ const parseVector = (text: string) => {
   const values = text
     .replace(/^\[|\]$/g, "")
     .split(",")
-    .filter((v) => v.trim() !== "")
+    .filter((part) => part.trim() !== "")
     .map(Number);
   return text.startsWith("[") && values.every(Number.isFinite)
     ? Effect.succeed(values)
@@ -97,7 +97,7 @@ export const codec = (dimensions: number): Schema.Codec<ReadonlyArray<number>, s
     Schema.decodeTo(
       Schema.Array(Schema.Finite).check(
         Schema.makeFilter(
-          (v) => v.length === dimensions || `Expected a vector of ${dimensions} dimensions`,
+          (value) => value.length === dimensions || `Expected a vector of ${dimensions} dimensions`,
           {
             identifier: "VectorDimensions",
             title: `${dimensions} dimensions`,
@@ -145,9 +145,9 @@ export const sparseCodec = (dimensions?: number): Schema.Codec<SparseVector, str
         values: Schema.Record(Schema.String, Schema.Finite),
       }).check(
         Schema.makeFilter(
-          (v) =>
+          (value) =>
             dimensions === undefined ||
-            v.dimensions === dimensions ||
+            value.dimensions === dimensions ||
             `Expected a sparse vector of ${dimensions} dimensions`,
           {
             identifier: "SparseVectorDimensions",
@@ -158,29 +158,29 @@ export const sparseCodec = (dimensions?: number): Schema.Codec<SparseVector, str
       ) as Schema.Codec<SparseVector>,
       SchemaTransformation.transformEffect<SparseVector, string>({
         decode: (text) => {
-          const m = sparseText.exec(text.trim());
-          if (!m) {
+          const match = sparseText.exec(text.trim());
+          if (!match) {
             return Effect.fail(
               new SchemaIssue.InvalidValue({ message: "Expected a sparse vector" }, text),
             );
           }
           const values: globalThis.Record<number, number> = {};
           Array.forEach(
-            Array.getUnsafe(m, 1)
+            Array.getUnsafe(match, 1)
               .split(",")
-              .filter((p) => p.trim() !== ""),
+              .filter((part) => part.trim() !== ""),
             (pair) => {
-              const [i, v] = pair.split(":");
-              values[Number(i)] = Number(v);
+              const [id, value] = pair.split(":");
+              values[Number(id)] = Number(value);
             },
           );
-          return Effect.succeed({ dimensions: Number(m[2]), values });
+          return Effect.succeed({ dimensions: Number(match[2]), values });
         },
-        encode: (v) =>
+        encode: (sparseVector) =>
           Effect.succeed(
-            `{${Record.toEntries(v.values)
-              .map(([i, x]) => `${i}:${x}`)
-              .join(",")}}/${v.dimensions}`,
+            `{${Record.toEntries(sparseVector.values)
+              .map(([id, xValue]) => `${id}:${xValue}`)
+              .join(",")}}/${sparseVector.dimensions}`,
           ),
       }),
     ),
@@ -199,13 +199,13 @@ type TypeOf<A> = A extends Expr<infer T, any> ? T : A;
 type NullIf<Inputs, T> = NullableIf<Inputs, T>;
 
 /** The pgvector type of an expression: a column's declared type, or `vector`. */
-const typeOf = (e: AnyExpr): string => {
+const typeOf = (anyExpr: AnyExpr): string => {
   // SAFETY: a column carries its declared SQL type in `config.sqlType`; reading an absent one is
   // `undefined`.
-  const sqlType = (e as { readonly config?: { readonly sqlType?: string } }).config?.sqlType;
+  const sqlType = (anyExpr as { readonly config?: { readonly sqlType?: string } }).config?.sqlType;
   // SAFETY: a vector expression carries its type in `vectorType`; reading an absent one is
   // `undefined`.
-  const known = (e as { readonly vectorType?: string }).vectorType ?? sqlType ?? "vector";
+  const known = (anyExpr as { readonly vectorType?: string }).vectorType ?? sqlType ?? "vector";
   return known.replace(/\(.*$/, "");
 };
 
@@ -215,7 +215,7 @@ export const bindVector = (left: AnyExpr, value: unknown): Node =>
 
 const call = (name: string, args: ReadonlyArray<Node>): Node => {
   const parts: globalThis.Array<string | Node> = [`${name}(`];
-  args.forEach((a, i) => parts.push(...(i ? [", ", a] : [a])));
+  args.forEach((arg, index) => parts.push(...(index ? [", ", arg] : [arg])));
   return raw(...parts, ")");
 };
 
@@ -266,10 +266,13 @@ export type VectorArg<L extends string> =
   | Expr<OrNullable<ReadonlyArray<number>>, L>
   | ReadonlyArray<number>;
 
-const vectorNode = (v: VectorArg<string>): Node =>
-  isExpr(v) ? v.node : raw(param(`[${v.join(",")}]`, Schema.String), "::vector");
+const vectorNode = (vectorArg: VectorArg<string>): Node =>
+  isExpr(vectorArg)
+    ? vectorArg.node
+    : raw(param(`[${vectorArg.join(",")}]`, Schema.String), "::vector");
 
-const vectorTypeOf = (v: VectorArg<string>): string => (isExpr(v) ? typeOf(v) : "vector");
+const vectorTypeOf = (vectorArg: VectorArg<string>): string =>
+  isExpr(vectorArg) ? typeOf(vectorArg) : "vector";
 
 /**
  * `binary_quantize(v)`: one bit per element, set where it is positive. Index
@@ -277,71 +280,75 @@ const vectorTypeOf = (v: VectorArg<string>): string => (isExpr(v) ? typeOf(v) : 
  * copy, then re-rank by the full vector.
  */
 export const binaryQuantize = <V extends VectorArg<string>>(
-  v: V,
+  value: V,
 ): Expr<NullIf<TypeOf<V>, Bits>, TablesOf<V> | PostgresOnly> =>
   Object.assign(
     make<NullIf<TypeOf<V>, Bits>, TablesOf<V> | PostgresOnly>(
-      call("binary_quantize", [vectorNode(v)]),
-      resultOf(Schema.String, v),
+      call("binary_quantize", [vectorNode(value)]),
+      resultOf(Schema.String, value),
     ),
-    { selectNode: raw("CAST(", call("binary_quantize", [vectorNode(v)]), " AS text)") },
+    { selectNode: raw("CAST(", call("binary_quantize", [vectorNode(value)]), " AS text)") },
   );
 
 /** `l2_normalize(v)`: the vector scaled to length 1. */
 export const l2Normalize = <V extends VectorArg<string>>(
-  v: V,
+  value: V,
 ): Expr<NullIf<TypeOf<V>, ReadonlyArray<number>>, TablesOf<V> | PostgresOnly> =>
-  vectorExpr(call("l2_normalize", [vectorNode(v)]), resultOf(vectorText, v), vectorTypeOf(v));
+  vectorExpr(
+    call("l2_normalize", [vectorNode(value)]),
+    resultOf(vectorText, value),
+    vectorTypeOf(value),
+  );
 
 /** `subvector(v, start, count)`: `count` elements from the 1-based `start`. */
 export const subvector = <V extends VectorArg<string>>(
-  v: V,
+  value: V,
   start: number,
   count: number,
 ): Expr<NullIf<TypeOf<V>, ReadonlyArray<number>>, TablesOf<V> | PostgresOnly> =>
   vectorExpr(
-    call("subvector", [vectorNode(v), param(start, Schema.Int), param(count, Schema.Int)]),
-    resultOf(vectorText, v, start, count),
-    vectorTypeOf(v),
+    call("subvector", [vectorNode(value), param(start, Schema.Int), param(count, Schema.Int)]),
+    resultOf(vectorText, value, start, count),
+    vectorTypeOf(value),
   );
 
 /** `vector_dims(v)`: the number of dimensions. */
 export const dims = <V extends VectorArg<string>>(
-  v: V,
+  value: V,
 ): Expr<NullIf<TypeOf<V>, number>, TablesOf<V> | PostgresOnly> =>
-  make(call("vector_dims", [vectorNode(v)]), resultOf(SqlInt, v));
+  make(call("vector_dims", [vectorNode(value)]), resultOf(SqlInt, value));
 
 /** `l2_norm(v)` (`vector_norm` for `vector`): the Euclidean length. */
 export const norm = <V extends VectorArg<string>>(
-  v: V,
+  value: V,
 ): Expr<NullIf<TypeOf<V>, number>, TablesOf<V> | PostgresOnly> =>
   make(
-    call(vectorTypeOf(v) === "vector" ? "vector_norm" : "l2_norm", [vectorNode(v)]),
-    resultOf(SqlNumber, v),
+    call(vectorTypeOf(value) === "vector" ? "vector_norm" : "l2_norm", [vectorNode(value)]),
+    resultOf(SqlNumber, value),
   );
 
 /** `avg(v)`: the element-wise average of the vectors in a group. */
 export const avg = <L extends string>(
-  v: Expr<OrNullable<ReadonlyArray<number>>, L>,
+  expr: Expr<OrNullable<ReadonlyArray<number>>, L>,
 ): Aggregate<Option.Option<ReadonlyArray<number>>, L | PostgresOnly> =>
   Object.assign(
     vectorExpr<Option.Option<ReadonlyArray<number>>, L | PostgresOnly>(
-      call("avg", [v.node]),
+      call("avg", [expr.node]),
       nullable(vectorText),
-      typeOf(v),
+      typeOf(expr),
     ),
     { propagatesNull: false as const },
   );
 
 /** `sum(v)`: the element-wise sum of the vectors in a group. */
 export const sum = <L extends string>(
-  v: Expr<OrNullable<ReadonlyArray<number>>, L>,
+  expr: Expr<OrNullable<ReadonlyArray<number>>, L>,
 ): Aggregate<Option.Option<ReadonlyArray<number>>, L | PostgresOnly> =>
   Object.assign(
     vectorExpr<Option.Option<ReadonlyArray<number>>, L | PostgresOnly>(
-      call("sum", [v.node]),
+      call("sum", [expr.node]),
       nullable(vectorText),
-      typeOf(v),
+      typeOf(expr),
     ),
     { propagatesNull: false as const },
   );
@@ -481,8 +488,8 @@ export const withSearch: WithSearch =
       ? (effect: Effect.Effect<any, any, any>) => withSearch(effect, args[0])
       : withLocalSettings(
           args[0],
-          definedEntries(args[1] as SearchSettings).map(([k, v]) => [
-            settingNames[k as keyof SearchSettings],
-            String(v),
+          definedEntries(args[1] as SearchSettings).map(([key, value]) => [
+            settingNames[key as keyof SearchSettings],
+            String(value),
           ]),
         )) as any;

@@ -116,13 +116,17 @@ describe("FTS5", () => {
           { text: 'say "hello" world', tag: "a" },
           { text: "hello AND goodbye", tag: "b" },
         ]);
-        const n = Table.alias(notes, "n");
+        const aliasResult = Table.alias(notes, "n");
         const rows = yield* db
-          .select({ id: n.rowid, tag: n.tag, h: Fts5.highlight(n, n.text, "*", "*") })
-          .from(n)
-          .where(Fts5.match(n, Fts5.terms('"hello" AND', { prefix: true })))
-          .orderBy(Fts5.rank(n));
-        expect(rows.map((r) => r.tag)).toEqual(["b"]);
+          .select({
+            id: aliasResult.rowid,
+            tag: aliasResult.tag,
+            h: Fts5.highlight(aliasResult, aliasResult.text, "*", "*"),
+          })
+          .from(aliasResult)
+          .where(Fts5.match(aliasResult, Fts5.terms('"hello" AND', { prefix: true })))
+          .orderBy(Fts5.rank(aliasResult));
+        expect(rows.map((row) => row.tag)).toEqual(["b"]);
         const none = yield* db
           .select()
           .from(notes)

@@ -113,7 +113,7 @@ export const subscribe = <A>(
 
     const decode = Schema.decodeEffect(channel.payload);
     return Stream.fromQueue(queue).pipe(
-      Stream.map((n) => (Predicate.isString(n) ? n : n.payload)),
+      Stream.map((node) => (Predicate.isString(node) ? node : node.payload)),
       Stream.mapEffect((payload) =>
         decode(payload).pipe(
           Effect.mapError((cause) => new PayloadError({ channel: channel.name, payload, cause })),

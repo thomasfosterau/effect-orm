@@ -68,8 +68,10 @@ const hint = (text: string): Hint => ({ [TypeId]: TypeId, text: checked(text) })
 const ident = (name: string) =>
   /^[A-Za-z_][\w$]*$/.test(name) ? name : `"${name.replace(/"/g, '""')}"`;
 
-const tableName = (t: TableRef) => ident(Predicate.isString(t) ? t : Table.meta(t).name);
-const indexName = (i: IndexRef) => ident(Predicate.isString(i) ? i : i.name);
+const tableName = (tableRef: TableRef) =>
+  ident(Predicate.isString(tableRef) ? tableRef : Table.meta(tableRef).name);
+const indexName = (indexRef: IndexRef) =>
+  ident(Predicate.isString(indexRef) ? indexRef : indexRef.name);
 
 const scan =
   (name: string, takesIndexes: boolean) =>
@@ -127,9 +129,11 @@ export const noMemoize = join("NoMemoize");
 /** A join order: tables, or nested pairs (outer, inner) for the shape of the join tree. */
 export type Order = TableRef | readonly [Order, Order];
 
-const order = (o: Order): string =>
+const order = (options: Order): string =>
   // SAFETY: what is left of `Order` after a pair is a table reference.
-  globalThis.Array.isArray(o) ? `(${order(o[0])} ${order(o[1])})` : tableName(o as TableRef);
+  globalThis.Array.isArray(options)
+    ? `(${order(options[0])} ${order(options[1])})`
+    : tableName(options as TableRef);
 
 interface Leading {
   (...tables: ReadonlyArray<TableRef>): Hint;
@@ -144,7 +148,7 @@ export const leading: Leading = (...args: ReadonlyArray<Order>) =>
   // SAFETY: one array argument is a join order pair; otherwise each argument is a table reference.
   args.length === 1 && globalThis.Array.isArray(args[0])
     ? hint(`Leading(${order(args[0] as readonly [Order, Order])})`)
-    : hint(`Leading(${args.map((t) => tableName(t as TableRef)).join(" ")})`);
+    : hint(`Leading(${args.map((arg) => tableName(arg as TableRef)).join(" ")})`);
 
 /**
  * `Rows(a b #n)`: correct the planner's row estimate for the join of these
@@ -158,7 +162,7 @@ export const rows = (
     | { readonly subtract: number }
     | { readonly multiply: number },
 ): Hint => {
-  const c =
+  const character =
     "set" in correction
       ? `#${correction.set}`
       : "add" in correction
@@ -166,7 +170,7 @@ export const rows = (
         : "subtract" in correction
           ? `-${correction.subtract}`
           : `*${correction.multiply}`;
-  return hint(`Rows(${tables.map(tableName).join(" ")} ${c})`);
+  return hint(`Rows(${tables.map(tableName).join(" ")} ${character})`);
 };
 
 /** `Parallel(t n soft|hard)`: scan with `workers` parallel workers (0 for none). */
@@ -183,13 +187,13 @@ const settingValue = /^[A-Za-z0-9_.-]+$/;
  * string value is a plain word (`64MB`, `off`, `0.5`); anything else throws.
  */
 export const set = (name: string, value: string | number | boolean): Hint => {
-  const v = Predicate.isBoolean(value) ? (value ? "on" : "off") : String(value);
-  if (!settingValue.test(v)) {
+  const stringText = Predicate.isBoolean(value) ? (value ? "on" : "off") : String(value);
+  if (!settingValue.test(stringText)) {
     throw new DeclarationError({
-      message: `PgHintPlan.set: ${jsonText(v)} is not a plain setting value`,
+      message: `PgHintPlan.set: ${jsonText(stringText)} is not a plain setting value`,
     });
   }
-  return hint(`Set(${ident(name)} ${v})`);
+  return hint(`Set(${ident(name)} ${stringText})`);
 };
 
 /** The hint comment for `hints`: `/*+ SeqScan(a) NestLoop(a b) *\/`. Empty for none. */

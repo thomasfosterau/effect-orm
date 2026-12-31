@@ -72,9 +72,9 @@ const cluster = (enabled: ReadonlyArray<string>, polls = 1) => {
       });
       return Option.some([200, { id, state: "queued" }] as const);
     }
-    const m = call.path.match(/\/changes\/([^/]+)$/);
-    if (call.method === "GET" && m) {
-      const found = MutableHashMap.get(state.changes, Array.getUnsafe(m, 1));
+    const match = call.path.match(/\/changes\/([^/]+)$/);
+    if (call.method === "GET" && match) {
+      const found = MutableHashMap.get(state.changes, Array.getUnsafe(match, 1));
       if (Option.isNone(found))
         return Option.some([404, { code: "not_found", message: "No such change" }] as const);
       const change = found.value;
@@ -82,7 +82,7 @@ const cluster = (enabled: ReadonlyArray<string>, polls = 1) => {
       if (change.polls > polls) state.enabled = change.extensions;
       return Option.some([
         200,
-        { id: m[1], state: change.polls > polls ? "completed" : "resizing" },
+        { id: match[1], state: change.polls > polls ? "completed" : "resizing" },
       ] as const);
     }
     return Option.none();
@@ -96,7 +96,7 @@ const ExtensionsBody = Schema.Struct({ extensions: Schema.Array(Schema.String) }
 describe("ClusterExtensions", () => {
   it("has a typed extension value for every extension PlanetScale offers", () => {
     const typed: ReadonlyArray<string> = [
-      ...Record.values(Extensions).map((e) => e.name),
+      ...Record.values(Extensions).map((value) => value.name),
       ...[
         Postgis,
         Pgvector,
@@ -110,7 +110,7 @@ describe("ClusterExtensions", () => {
         Roaringbitmap,
         Timescaledb,
         Tin,
-      ].map((m) => m.extension.name),
+      ].map((match) => match.extension.name),
     ];
     const missing = Record.toEntries(ClusterExtensions.catalog)
       .filter(([name, entry]) => !("clusterOnly" in entry) && !Array.contains(typed, name))

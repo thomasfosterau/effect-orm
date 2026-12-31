@@ -441,13 +441,13 @@ export class SelectQuery<
       | Expr<unknown, InScope<TM> | Outer | WindowMarker>
     >
   ): this {
-    const order = terms.map((t) =>
-      isExpr(t)
-        ? { node: t.node, direction: "ASC" as const }
+    const order = terms.map((term) =>
+      isExpr(term)
+        ? { node: term.node, direction: "ASC" as const }
         : {
-            node: clauseNode("orderBy", t.expr),
-            direction: t.direction,
-            ...definedKeys({ nulls: t.nulls }),
+            node: clauseNode("orderBy", term.expr),
+            direction: term.direction,
+            ...definedKeys({ nulls: term.nulls }),
           },
     );
     return this.with({ orderBy: [...this.state.orderBy, ...order] });
@@ -461,12 +461,15 @@ export class SelectQuery<
   groupBy<const Es extends ReadonlyArray<Expr<unknown, InScope<TM> | Outer>>>(
     ...exprs: Es
   ): SelectQuery<Sel, TM, Nullable | GroupingSetTables<Es[number]>, Joined, DB, Outer, Bound> {
-    const sets = exprs.filter((e) => GroupingSetId in e);
+    const sets = exprs.filter((expr) => GroupingSetId in expr);
     return this.with({
-      groupBy: [...this.state.groupBy, ...exprs.map((e) => clauseNode("groupBy", e))],
+      groupBy: [...this.state.groupBy, ...exprs.map((expr) => clauseNode("groupBy", expr))],
       ...definedKeys({
         groupingNullable: sets.length
-          ? [...(this.state.groupingNullable ?? []), ...sets.flatMap((e) => [...tablesOf(e.node)])]
+          ? [
+              ...(this.state.groupingNullable ?? []),
+              ...sets.flatMap((set) => [...tablesOf(set.node)]),
+            ]
           : undefined,
       }),
     });
@@ -476,12 +479,12 @@ export class SelectQuery<
     return this.with({ having: [...this.state.having, clauseNode("having", predicate)] });
   }
 
-  limit(n: number): this {
-    return this.with({ limit: Option.some(n) });
+  limit(count: number): this {
+    return this.with({ limit: Option.some(count) });
   }
 
-  offset(n: number): this {
-    return this.with({ offset: Option.some(n) });
+  offset(count: number): this {
+    return this.with({ offset: Option.some(count) });
   }
 
   /**
@@ -523,7 +526,7 @@ export class SelectQuery<
     return this.with({
       lock: Option.some({
         strength,
-        of: of.map((t) => Table.meta(t).name),
+        of: of.map((anyTable) => Table.meta(anyTable).name),
         wait: options.noWait ? " NOWAIT" : options.skipLocked ? " SKIP LOCKED" : "",
       }),
     });
@@ -613,12 +616,14 @@ export class SelectQuery<
     QueryError | Cause.NoSuchElementError,
     Requirements<Sel, InScope<TM>, Outer> | Unbound<Bound>
   > {
-    const q = this.limit(1);
+    const limitSelectQuery = this.limit(1);
     // SAFETY: the rows decode to the row type; the requirements are type-level.
-    return Effect.flatMap(q.asEffect(), (rows) =>
+    return Effect.flatMap(limitSelectQuery.asEffect(), (rows) =>
       Array.isReadonlyArrayNonEmpty(rows)
         ? Effect.succeed(rows[0])
-        : Effect.fail(new Cause.NoSuchElementError(`No row returned by: ${q.toSQL().sql}`)),
+        : Effect.fail(
+            new Cause.NoSuchElementError(`No row returned by: ${limitSelectQuery.toSQL().sql}`),
+          ),
     ) as any;
   }
 
@@ -787,7 +792,7 @@ export type Scope<Q> =
 /** The SQL name of each column of a flat plan, by its key. */
 const columnNames = (plan: Plan): globalThis.Record<string, string> =>
   Record.fromEntries(
-    Array.zipWith(Record.keys(plan.fieldSchemas), plan.fields, (key, f) => [key, f.alias]),
+    Array.zipWith(Record.keys(plan.fieldSchemas), plan.fields, (key, field) => [key, field.alias]),
   );
 
 /** A query as a source in FROM, or a CTE, under `alias`. */

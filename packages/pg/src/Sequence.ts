@@ -83,35 +83,41 @@ export const nextvalDefault = (sequence: Sequence): SqlDefault => ({
 });
 
 /** The options of `CREATE SEQUENCE` and `ALTER SEQUENCE` (and an identity's sequence). */
-export const optionsSql = (o: SequenceDefinition, before?: SequenceDefinition): string =>
-  optionClauses(o, before).join(" ");
+export const optionsSql = (
+  sequenceDefinition: SequenceDefinition,
+  before?: SequenceDefinition,
+): string => optionClauses(sequenceDefinition, before).join(" ");
 
 /**
  * Each option as its own clause. With `before`, only the changed ones, and
  * options that were set and are now left out go back to the default.
  */
 export const optionClauses = (
-  o: SequenceDefinition,
+  sequenceDefinition: SequenceDefinition,
   before?: SequenceDefinition,
 ): ReadonlyArray<string> => {
   const out: Array<string> = [];
-  const changed = (k: keyof SequenceDefinition) => before === undefined || before[k] !== o[k];
-  if (changed("as") && (o.as !== undefined || before !== undefined))
-    out.push(`AS ${o.as ?? "bigint"}`);
-  if (changed("increment") && (o.increment !== undefined || before !== undefined))
-    out.push(`INCREMENT BY ${o.increment ?? "1"}`);
+  const changed = (key: keyof SequenceDefinition) =>
+    before === undefined || before[key] !== sequenceDefinition[key];
+  if (changed("as") && (sequenceDefinition.as !== undefined || before !== undefined))
+    out.push(`AS ${sequenceDefinition.as ?? "bigint"}`);
+  if (changed("increment") && (sequenceDefinition.increment !== undefined || before !== undefined))
+    out.push(`INCREMENT BY ${sequenceDefinition.increment ?? "1"}`);
   if (changed("minValue")) {
-    if (o.minValue !== undefined) out.push(`MINVALUE ${o.minValue}`);
+    if (sequenceDefinition.minValue !== undefined)
+      out.push(`MINVALUE ${sequenceDefinition.minValue}`);
     else if (before !== undefined) out.push("NO MINVALUE");
   }
   if (changed("maxValue")) {
-    if (o.maxValue !== undefined) out.push(`MAXVALUE ${o.maxValue}`);
+    if (sequenceDefinition.maxValue !== undefined)
+      out.push(`MAXVALUE ${sequenceDefinition.maxValue}`);
     else if (before !== undefined) out.push("NO MAXVALUE");
   }
-  if (changed("start") && o.start !== undefined) out.push(`START WITH ${o.start}`);
-  if (changed("cache") && (o.cache !== undefined || before !== undefined))
-    out.push(`CACHE ${o.cache ?? "1"}`);
-  if (changed("cycle") && (o.cycle !== undefined || before !== undefined))
-    out.push(o.cycle ? "CYCLE" : "NO CYCLE");
+  if (changed("start") && sequenceDefinition.start !== undefined)
+    out.push(`START WITH ${sequenceDefinition.start}`);
+  if (changed("cache") && (sequenceDefinition.cache !== undefined || before !== undefined))
+    out.push(`CACHE ${sequenceDefinition.cache ?? "1"}`);
+  if (changed("cycle") && (sequenceDefinition.cycle !== undefined || before !== undefined))
+    out.push(sequenceDefinition.cycle ? "CYCLE" : "NO CYCLE");
   return out;
 };

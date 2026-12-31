@@ -33,7 +33,9 @@ export const postgresCursors = (h: Harness) => {
           Cursor.stream(query, { batchSize: 7 }).pipe(Stream.runCollect),
         );
         const all = Array.from(rows);
-        expect(all.map((r) => r.id)).toEqual(Array.from({ length: 22 }, (_, i) => i + 4));
+        expect(all.map((result) => result.id)).toEqual(
+          Array.from({ length: 22 }, (_, index) => index + 4),
+        );
         // Decoded like the query: timestamps are DateTimes, not strings.
         expect(all[0]?.at).toBeTypeOf("object");
         // Closed at the end of the stream.

@@ -26,7 +26,7 @@ const posts = Table.make("posts", {
 });
 const app = Database.make("app", users, posts);
 declare const db: Client.Client<typeof app>;
-const q = Query.unbound;
+const unbound = Query.unbound;
 
 /** What running a query needs: never when it is runnable. */
 type Requires<Q> = Q extends Effect.Effect<any, any, infer R> ? R : never;
@@ -40,15 +40,15 @@ describe("unbound types", () => {
 
 export const unboundTypeTests = () => {
   check("an unbound statement requires UnboundQuery, so it can't be run", () => {
-    const select = q.select({ id: users.id }).from(users).where(eq(users.id, 1));
+    const select = unbound.select({ id: users.id }).from(users).where(eq(users.id, 1));
     expectTypeOf<Requires<typeof select>>().toEqualTypeOf<UnboundQuery>();
     expectTypeOf<Requires<ReturnType<typeof select.one>>>().toEqualTypeOf<UnboundQuery>();
-    const insert = q.insert(users).values({ name: "Ada" });
+    const insert = unbound.insert(users).values({ name: "Ada" });
     expectTypeOf<Requires<typeof insert>>().toEqualTypeOf<UnboundQuery>();
     expectTypeOf<Requires<ReturnType<typeof insert.returning>>>().toEqualTypeOf<UnboundQuery>();
-    const update = q.update(users).set({ name: "Ada" }).where(eq(users.id, 1));
+    const update = unbound.update(users).set({ name: "Ada" }).where(eq(users.id, 1));
     expectTypeOf<Requires<typeof update>>().toEqualTypeOf<UnboundQuery>();
-    const remove = q.deleteFrom(users).all();
+    const remove = unbound.deleteFrom(users).all();
     expectTypeOf<Requires<typeof remove>>().toEqualTypeOf<UnboundQuery>();
     const union = select.union(db.select({ id: posts.id }).from(posts));
     expectTypeOf<Requires<typeof union>>().toEqualTypeOf<UnboundQuery>();
@@ -64,10 +64,10 @@ export const unboundTypeTests = () => {
   });
 
   check("an unbound subquery embeds in a bound query, which stays runnable", () => {
-    const authors = q.select({ id: posts.authorId }).from(posts);
+    const authors = unbound.select({ id: posts.authorId }).from(posts);
     const inList = db.select().from(users).where(inArray(users.id, authors));
     expectTypeOf<Requires<typeof inList>>().toEqualTypeOf<never>();
-    const recent = q.select({ title: posts.title }).from(posts).as("recent");
+    const recent = unbound.select({ title: posts.title }).from(posts).as("recent");
     const fromDerived = db.select().from(recent);
     expectTypeOf<Requires<typeof fromDerived>>().toEqualTypeOf<never>();
   });

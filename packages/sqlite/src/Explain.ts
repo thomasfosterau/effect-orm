@@ -87,22 +87,26 @@ const parseStep = (row: Row, children: ReadonlyArray<Step>): Step => {
 /** A plan from `EXPLAIN QUERY PLAN`'s rows (`id`, `parent`, `detail`). */
 export const fromRows = (rows: ReadonlyArray<Row>): QueryPlan => {
   const build = (parent: number): globalThis.Array<Step> =>
-    rows.filter((r) => r.parent === parent).map((r) => parseStep(r, build(r.id)));
+    rows.filter((row) => row.parent === parent).map((row) => parseStep(row, build(row.id)));
   const steps = build(0);
   const all: globalThis.Array<Step> = [];
-  const walk = (s: Step) => {
-    all.push(s);
-    s.children.forEach(walk);
+  const walk = (step: Step) => {
+    all.push(step);
+    step.children.forEach(walk);
   };
   steps.forEach(walk);
-  const indexes = Array.dedupe(all.flatMap((s) => (s.index === undefined ? [] : [s.index])));
+  const indexes = Array.dedupe(
+    all.flatMap((step) => (step.index === undefined ? [] : [step.index])),
+  );
   return {
     steps,
     all,
     indexes,
     uses: (index) => indexes.includes(Predicate.isString(index) ? index : index.name),
-    fullScans: all.flatMap((s) =>
-      s.operation === "SCAN" && s.index === undefined && s.table !== undefined ? [s.table] : [],
+    fullScans: all.flatMap((step) =>
+      step.operation === "SCAN" && step.index === undefined && step.table !== undefined
+        ? [step.table]
+        : [],
     ),
   };
 };
@@ -124,6 +128,6 @@ export const queryPlan = <E = never>(
       : yield* sql<DriverRow>`${sql.literal(head)}${fragment}`.withoutTransform;
 
     return fromRows(
-      rows.map((r) => ({ id: Number(r.id), parent: Number(r.parent), detail: r.detail })),
+      rows.map((row) => ({ id: Number(row.id), parent: Number(row.parent), detail: row.detail })),
     );
   });

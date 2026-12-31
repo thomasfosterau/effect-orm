@@ -76,11 +76,11 @@ export const fnTypeTests = () => {
   });
 
   check("plain arguments add no tables inside a selection", () => {
-    const q = db
+    const selectQuery = db
       .select({ t: trim(users.name), r: round(users.score), s: substr(users.name, 2) })
       .from(users);
-    expectTypeOf<Requires<ReturnType<typeof q.asEffect>>>().toEqualTypeOf<never>();
-    expectTypeOf<Success<ReturnType<typeof q.asEffect>>>().toEqualTypeOf<
+    expectTypeOf<Requires<ReturnType<typeof selectQuery.asEffect>>>().toEqualTypeOf<never>();
+    expectTypeOf<Success<ReturnType<typeof selectQuery.asEffect>>>().toEqualTypeOf<
       ReadonlyArray<{ readonly t: string; readonly r: number; readonly s: string }>
     >();
   });

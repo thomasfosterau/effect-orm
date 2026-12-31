@@ -74,8 +74,8 @@ export const dialectTypeTests = () => {
   });
 
   check("Postgres-only expressions", () => {
-    const q = Pg.Search.plaintoTsquery("cats");
-    pg.select().from(pgDocs).where(Pg.Search.matches(pgDocs.search, q));
+    const expr = Pg.Search.plaintoTsquery("cats");
+    pg.select().from(pgDocs).where(Pg.Search.matches(pgDocs.search, expr));
     pg.select()
       .from(pgDocs)
       .where(arrayContains(pgDocs.tags, ["a"]));
@@ -103,8 +103,8 @@ export const dialectTypeTests = () => {
 
   check("SQLite-only expressions", () => {
     lite.select({ m: Sqlite.Json.patch(liteDocs.meta, { a: 1 }) }).from(liteDocs);
-    const q = pg.select({ ok: Sqlite.Json.valid(pgDocs.meta) }).from(pgDocs);
-    expectTypeOf<Run<typeof q>>().toEqualTypeOf<TableNotInQuery<SqliteOnly>>();
+    const selectQuery = pg.select({ ok: Sqlite.Json.valid(pgDocs.meta) }).from(pgDocs);
+    expectTypeOf<Run<typeof selectQuery>>().toEqualTypeOf<TableNotInQuery<SqliteOnly>>();
     // SQLite extension functions, and their virtual tables, are SQLite's.
     lite.select({ n: Sqlite.MathFunctions.sqrt(liteDocs.id) }).from(liteDocs);
     // @ts-expect-error regexp (sqlean) is SQLite only
@@ -143,14 +143,20 @@ export const dialectTypeTests = () => {
     const pgDistinctOn = pg.selectDistinctOn([pgDocs.title]).from(pgDocs);
     expectTypeOf<Run<typeof pgDistinctOn>>().toEqualTypeOf<never>();
 
-    const a = lite.select({ id: liteDocs.id }).from(liteDocs);
-    expectTypeOf<Run<ReturnType<typeof a.intersectAll<typeof a>>>>().toEqualTypeOf<
-      TableNotInQuery<PostgresOnly>
-    >();
-    expectTypeOf<Run<ReturnType<typeof a.unionAll<typeof a>>>>().toEqualTypeOf<never>();
-    const b = pg.select({ id: pgDocs.id }).from(pgDocs);
-    expectTypeOf<Run<ReturnType<typeof b.exceptAll<typeof b>>>>().toEqualTypeOf<never>();
-    expectTypeOf<Run<ReturnType<typeof unionAll<typeof b, [typeof b]>>>>().toEqualTypeOf<never>();
+    const firstSelectQuery = lite.select({ id: liteDocs.id }).from(liteDocs);
+    expectTypeOf<
+      Run<ReturnType<typeof firstSelectQuery.intersectAll<typeof firstSelectQuery>>>
+    >().toEqualTypeOf<TableNotInQuery<PostgresOnly>>();
+    expectTypeOf<
+      Run<ReturnType<typeof firstSelectQuery.unionAll<typeof firstSelectQuery>>>
+    >().toEqualTypeOf<never>();
+    const secondSelectQuery = pg.select({ id: pgDocs.id }).from(pgDocs);
+    expectTypeOf<
+      Run<ReturnType<typeof secondSelectQuery.exceptAll<typeof secondSelectQuery>>>
+    >().toEqualTypeOf<never>();
+    expectTypeOf<
+      Run<ReturnType<typeof unionAll<typeof secondSelectQuery, [typeof secondSelectQuery]>>>
+    >().toEqualTypeOf<never>();
   });
 
   check("indexes and constraints of a table accept its dialect's syntax", () => {
@@ -161,14 +167,14 @@ export const dialectTypeTests = () => {
 
   check("Postgres arrays: element types, and Postgres only", () => {
     const { Postgres } = Pg;
-    const q = pg
+    const selectQuery = pg
       .select({
         first: Postgres.at(pgDocs.tags, 1),
         n: Postgres.cardinality(pgDocs.tags),
         built: Postgres.array(pgDocs.title, pgDocs.title),
       })
       .from(pgDocs);
-    expectTypeOf<Run<typeof q>>().toEqualTypeOf<never>();
+    expectTypeOf<Run<typeof selectQuery>>().toEqualTypeOf<never>();
     pg.select()
       .from(pgDocs)
       .where(eq(Postgres.arrayPosition(pgDocs.tags, "a"), 1));
@@ -249,8 +255,8 @@ export const dialectTypeTests = () => {
     expectTypeOf<keyof Table.Insert<typeof ids>>().toEqualTypeOf<"byDefault" | "next" | "name">();
     expectTypeOf<{ name: string }>().toExtend<Table.Insert<typeof ids>>();
     expectTypeOf<NonNullable<Table.Insert<typeof ids>["byDefault"]>>().toEqualTypeOf<number>();
-    const q = lite.select({ n: Pg.Postgres.nextval(seq) }).from(liteDocs);
-    expectTypeOf<Run<typeof q>>().toEqualTypeOf<TableNotInQuery<PostgresOnly>>();
+    const selectQuery = lite.select({ n: Pg.Postgres.nextval(seq) }).from(liteDocs);
+    expectTypeOf<Run<typeof selectQuery>>().toEqualTypeOf<TableNotInQuery<PostgresOnly>>();
     // An identity marks a SQLite column Postgres too.
     const mixed = Table.make("t", { id: Sqlite.Column.integer().identity() });
     expectTypeOf<Table.Dialects<typeof mixed>>().toEqualTypeOf<"sqlite" | "postgres">();
@@ -261,34 +267,34 @@ export const dialectTypeTests = () => {
       Table.make("owned", { id: Pg.Column.integer(), owner: Pg.Column.text() }),
     );
     Pg.Policy.make("mine", owned, {
-      using: (t) => eq(t.owner, Pg.Postgres.currentUser()),
+      using: (table) => eq(table.owner, Pg.Postgres.currentUser()),
       withCheck: eq(owned.owner, Pg.Postgres.currentSetting("app.user")),
     });
     // @ts-expect-error another table's column
     Pg.Policy.make("theirs", owned, { using: () => eq(pgDocs.title, "x") });
     // @ts-expect-error not a boolean condition
-    Pg.Policy.make("count", owned, { using: (t) => t.id });
+    Pg.Policy.make("count", owned, { using: (table) => table.id });
     // @ts-expect-error not a command
     Pg.Policy.make("odd", owned, { for: "truncate" });
   });
 
   check("Constraint options follow the table's dialect", () => {
-    Table.make("pg_slots", { a: Pg.Column.integer(), r: Pg.Column.int4range() }, (t) => [
-      Constraint.exclude().on([t.r, "&&"]),
-      Constraint.unique().on(t.a).deferrable(),
-      Constraint.check("pg_slots_a", eq(t.a, 1)).notValid(),
+    Table.make("pg_slots", { a: Pg.Column.integer(), r: Pg.Column.int4range() }, (table) => [
+      Constraint.exclude().on([table.r, "&&"]),
+      Constraint.unique().on(table.a).deferrable(),
+      Constraint.check("pg_slots_a", eq(table.a, 1)).notValid(),
     ]);
-    Table.make("lite_pets", { a: Sqlite.Column.integer(), b: Sqlite.Column.integer() }, (t) => [
-      Constraint.unique().on(t.a).onConflict("replace"),
-      Constraint.foreignKey({ columns: [t.b], foreignColumns: [liteDocs.id] }).deferrable(),
+    Table.make("lite_pets", { a: Sqlite.Column.integer(), b: Sqlite.Column.integer() }, (table) => [
+      Constraint.unique().on(table.a).onConflict("replace"),
+      Constraint.foreignKey({ columns: [table.b], foreignColumns: [liteDocs.id] }).deferrable(),
     ]);
     // @ts-expect-error exclusion constraints are Postgres only
-    Table.make("lite_x", { r: Sqlite.Column.integer() }, (t) => [
-      Constraint.exclude().on([t.r, "="]),
+    Table.make("lite_x", { r: Sqlite.Column.integer() }, (table) => [
+      Constraint.exclude().on([table.r, "="]),
     ]);
     // @ts-expect-error ON CONFLICT on a constraint is SQLite only
-    Table.make("pg_x", { a: Pg.Column.integer() }, (t) => [
-      Constraint.unique().on(t.a).onConflict("ignore"),
+    Table.make("pg_x", { a: Pg.Column.integer() }, (table) => [
+      Constraint.unique().on(table.a).onConflict("ignore"),
     ]);
   });
 
@@ -301,9 +307,9 @@ export const dialectTypeTests = () => {
       },
       () => Pg.Function.sql(sql`SELECT 1, NULL`),
     );
-    const t = titled("t", { min: 1 });
-    const q = pg.select({ id: t.id, title: t.title }).from(t);
-    expectTypeOf<Effect.Success<ReturnType<typeof q.asEffect>>>().toEqualTypeOf<
+    const derived = titled("t", { min: 1 });
+    const selectQuery = pg.select({ id: derived.id, title: derived.title }).from(derived);
+    expectTypeOf<Effect.Success<ReturnType<typeof selectQuery.asEffect>>>().toEqualTypeOf<
       ReadonlyArray<{ readonly id: number; readonly title: Option.Option<string> }>
     >();
     // @ts-expect-error a wrong argument type

@@ -10,7 +10,7 @@
  */
 import type { Dialect } from "./Dialect.ts";
 import { definedKeys } from "./internal/defined.ts";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 
 export const TypeId: unique symbol = Symbol.for("effect-orm/SchemaObject");
 export type TypeId = typeof TypeId;
@@ -62,24 +62,25 @@ export const make = <A extends object = {}>(definition: Definition, fields?: A):
   ({ ...fields, [TypeId]: definition }) as A & SchemaObject;
 
 /** Schema objects may be callable (typed Postgres functions are). */
-export const isSchemaObject = (u: unknown): u is SchemaObject => P.hasProperty(u, TypeId);
+export const isSchemaObject = (input: unknown): input is SchemaObject =>
+  Predicate.hasProperty(input, TypeId);
 
 export const get = (object: SchemaObject): Definition => object[TypeId];
 
 export const snapshot = (object: SchemaObject, ctx: SnapshotContext): ObjectSnapshot => {
-  const d = get(object);
+  const definition = get(object);
   return {
-    kind: d.kind,
-    name: d.name,
-    ...definedKeys({ namespace: d.namespace }),
-    ...d.snapshot(ctx),
-    ...definedKeys({ comment: d.comment }),
+    kind: definition.kind,
+    name: definition.name,
+    ...definedKeys({ namespace: definition.namespace }),
+    ...definition.snapshot(ctx),
+    ...definedKeys({ comment: definition.comment }),
   };
 };
 
 /** A schema object that is also a function, such as a callable SQL function. */
-const isCallable = <A>(u: A): u is A & ((...args: ReadonlyArray<unknown>) => unknown) =>
-  P.isFunction(u);
+const isCallable = <A>(input: A): input is A & ((...args: ReadonlyArray<unknown>) => unknown) =>
+  Predicate.isFunction(input);
 
 /**
  * The same object with a comment (`COMMENT ON ...` on Postgres), or with
@@ -96,7 +97,7 @@ export const withComment = <O extends SchemaObject>(object: O, text?: string): O
 };
 
 const list = (sql: string | ReadonlyArray<string>): ReadonlyArray<string> =>
-  P.isString(sql) ? [sql] : sql;
+  Predicate.isString(sql) ? [sql] : sql;
 
 /**
  * Any object you can write the SQL for: an extension, a policy, a

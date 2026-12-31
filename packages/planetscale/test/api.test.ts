@@ -16,7 +16,7 @@ describe("PlanetScale API", () => {
       const { fake, layer } = Fake.make();
       yield* Api.createBranch("app", { name: "dev" }).pipe(Effect.provide(layer()));
       yield* Api.getBranch("app", "dev").pipe(Effect.provide(layer({ tokenId: "tok_1" })));
-      expect(fake.calls.map((c) => c.authorization)).toEqual([
+      expect(fake.calls.map((call) => call.authorization)).toEqual([
         Option.some("Bearer secret"),
         Option.some("tok_1:secret"),
       ]);
@@ -63,7 +63,7 @@ describe("PlanetScale API", () => {
         return yield* Api.waitForBranch("app", "dev", { interval: "1 millis" });
       }).pipe(Effect.provide(layer()));
       expect(branch.ready).toBe(true);
-      expect(Option.map(MutableHashMap.get(fake.branches, "dev"), (b) => b.polls)).toEqual(
+      expect(Option.map(MutableHashMap.get(fake.branches, "dev"), (other) => other.polls)).toEqual(
         Option.some(3),
       );
     }),

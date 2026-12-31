@@ -168,7 +168,7 @@ describe("Geopoly", () => {
               [12, 12],
             ]),
           );
-        expect(overlapping.map((r) => r.name)).toEqual(["square"]);
+        expect(overlapping.map((result) => result.name)).toEqual(["square"]);
         const [hex] = yield* db
           .select({
             p: Geopoly.regular(0, 0, 1, 6),
@@ -198,25 +198,25 @@ describe("math functions", () => {
   it.effect("are typed calls", () =>
     run(
       Effect.gen(function* () {
-        const t = Table.make("nums", { x: Column.real(), y: Column.real().nullable() });
-        const app = Database.make("app", MathFunctions.extension, t);
+        const table = Table.make("nums", { x: Column.real(), y: Column.real().nullable() });
+        const app = Database.make("app", MathFunctions.extension, table);
         yield* Migrator.apply(app);
         const db = yield* Client.make(app);
-        yield* db.insert(t).values([
+        yield* db.insert(table).values([
           { x: 4, y: Option.none() },
           { x: -1, y: 2 },
         ]);
         const rows = yield* db
           .select({
-            sqrt: MathFunctions.sqrt(t.x),
-            pow: MathFunctions.pow(t.x, 2),
+            sqrt: MathFunctions.sqrt(table.x),
+            pow: MathFunctions.pow(table.x, 2),
             floor: MathFunctions.floor(MathFunctions.pi()),
             atan2: MathFunctions.atan2(1, 1),
-            y: MathFunctions.ceil(t.y),
+            y: MathFunctions.ceil(table.y),
             log: MathFunctions.log(2, 8),
           })
-          .from(t)
-          .orderBy(t.x);
+          .from(table)
+          .orderBy(table.x);
         expect(plainValues(rows)).toEqual([
           { sqrt: null, pow: 1, floor: 3, atan2: Math.PI / 4, y: 2, log: 3 },
           { sqrt: 2, pow: 16, floor: 3, atan2: Math.PI / 4, y: null, log: 3 },
@@ -262,14 +262,14 @@ describe("sqlite-vec", () => {
           .from(items)
           .where(SqliteVec.knn(items.embedding, [1, 0, 0], 2))
           .orderBy(SqliteVec.distance(items));
-        expect(near.map((r) => r.id)).toEqual([1, 3]);
+        expect(near.map((result) => result.id)).toEqual([1, 3]);
         expect(Array.getUnsafe(near, 0).embedding).toEqual([1, 0, 0]);
         const filtered = yield* db
           .select({ id: items.id })
           .from(items)
           .where(and(SqliteVec.knn(items.embedding, [1, 0, 0], 2), eq(items.kind, "a")))
           .orderBy(SqliteVec.distance(items));
-        expect(filtered.map((r) => r.id)).toEqual([1, 2]);
+        expect(filtered.map((result) => result.id)).toEqual([1, 2]);
 
         yield* db.insert(plain).values({ v: [3, 4, 0] });
         const [row] = yield* db
@@ -355,12 +355,15 @@ describe("sqlite-vec", () => {
 
 describe("Extension", () => {
   it("collects extensions with the ones they need first", () => {
-    const a = Extension.make("a", { load: "a" });
-    const b = Extension.make("b", { load: "b", requires: [a] });
-    const app = Database.make("app", b, a);
-    expect(Extension.collect(app).map((e) => e.name)).toEqual(["a", "b"]);
-    expect(Extension.collect(b).map((e) => e.name)).toEqual(["a", "b"]);
-    expect(b.with("other").library()).toEqual(Option.some({ path: "other" }));
+    const firstExtension = Extension.make("a", { load: "a" });
+    const secondExtension = Extension.make("b", { load: "b", requires: [firstExtension] });
+    const app = Database.make("app", secondExtension, firstExtension);
+    expect(Extension.collect(app).map((anyExtension) => anyExtension.name)).toEqual(["a", "b"]);
+    expect(Extension.collect(secondExtension).map((anyExtension) => anyExtension.name)).toEqual([
+      "a",
+      "b",
+    ]);
+    expect(secondExtension.with("other").library()).toEqual(Option.some({ path: "other" }));
     expect(Extensions.fts4.loadable).toBe(false);
   });
 
@@ -383,9 +386,9 @@ describe("Extension", () => {
     // @ts-expect-error still needs geopoly
     Database.make("app", SqliteVec.extension, embeddings);
     Database.make("app", SqliteVec.extension, Geopoly.extension, embeddings);
-    const c = Extension.make("c", { requires: [Rtree.extension] });
+    const extension = Extension.make("c", { requires: [Rtree.extension] });
     // @ts-expect-error c needs rtree
-    Database.make("app", c);
+    Database.make("app", extension);
     void sql;
   });
 });

@@ -18,10 +18,11 @@ interface Metric {
 type Metrics = Record<"lines" | "statements" | "functions" | "branches", Metric>;
 
 const keys = ["lines", "statements", "functions", "branches"] as const;
-const isRecord = (u: unknown): u is UnknownFields => Predicate.isObjectOrArray(u);
-const isMetric = (u: unknown): u is Metric =>
-  isRecord(u) && Predicate.isNumber(u.total) && Predicate.isNumber(u.covered);
-const isMetrics = (u: unknown): u is Metrics => isRecord(u) && keys.every((k) => isMetric(u[k]));
+const isRecord = (input: unknown): input is UnknownFields => Predicate.isObjectOrArray(input);
+const isMetric = (input: unknown): input is Metric =>
+  isRecord(input) && Predicate.isNumber(input.total) && Predicate.isNumber(input.covered);
+const isMetrics = (input: unknown): input is Metrics =>
+  isRecord(input) && keys.every((key) => isMetric(input[key]));
 
 const parsed: unknown = JSON.parse(readFileSync("coverage/coverage-summary.json", "utf8"));
 const summary: Record<string, Metrics> = {};

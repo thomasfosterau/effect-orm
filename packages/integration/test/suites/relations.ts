@@ -42,7 +42,7 @@ const countingSelects = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   });
 
 export const relations = (h: Harness) => {
-  const c = h.columns;
+  const columns = h.columns;
   // Type errors (checked by `vp check`; never run).
   const typeErrors = (db: Db) => {
     // @ts-expect-error not a foreign key
@@ -63,8 +63,8 @@ export const relations = (h: Harness) => {
       // @ts-expect-error posts' rows can't take a relation from users
       .pipe(Relation.load(db, { posts: Relation.many(posts.authorId) }));
     const other = Table.make("other", {
-      id: c.integer().autoIncrement(),
-      userId: c.integer().references(() => users.id),
+      id: columns.integer().autoIncrement(),
+      userId: columns.integer().references(() => users.id),
     });
     db.select()
       .from(users)
@@ -73,55 +73,55 @@ export const relations = (h: Harness) => {
   };
 
   const users = Table.make("users", {
-    id: c.integer().autoIncrement(),
-    name: c.text(),
+    id: columns.integer().autoIncrement(),
+    name: columns.text(),
   });
   const posts = Table.make("posts", {
-    id: c.integer().autoIncrement(),
-    authorId: c
+    id: columns.integer().autoIncrement(),
+    authorId: columns
       .integer()
       .named("author_id")
       .references(() => users.id),
-    reviewerId: c
+    reviewerId: columns
       .integer()
       .named("reviewer_id")
       .nullable()
       .references(() => users.id),
-    title: c.text(),
-    draft: c.boolean().default(false),
-    publishedAt: c.timestamp().named("published_at").nullable(),
+    title: columns.text(),
+    draft: columns.boolean().default(false),
+    publishedAt: columns.timestamp().named("published_at").nullable(),
   });
   const comments = Table.make("comments", {
-    id: c.integer().autoIncrement(),
-    postId: c
+    id: columns.integer().autoIncrement(),
+    postId: columns
       .integer()
       .named("post_id")
       .references(() => posts.id),
-    authorId: c
+    authorId: columns
       .integer()
       .named("author_id")
       .references(() => users.id),
-    body: c.text(),
+    body: columns.text(),
   });
   const tags = Table.make("tags", {
-    id: c.integer().autoIncrement(),
-    label: c.text(),
+    id: columns.integer().autoIncrement(),
+    label: columns.text(),
   });
   const postTags = Table.make("post_tags", {
-    postId: c
+    postId: columns
       .integer()
       .named("post_id")
       .references(() => posts.id),
-    tagId: c
+    tagId: columns
       .integer()
       .named("tag_id")
       .references(() => tags.id),
   });
   const emps = Table.make("emps", {
-    id: c.integer().autoIncrement(),
-    name: c.text(),
+    id: columns.integer().autoIncrement(),
+    name: columns.text(),
     // A self-reference needs the annotation, which hides the table's type.
-    managerId: c
+    managerId: columns
       .integer()
       .named("manager_id")
       .nullable()
@@ -176,12 +176,15 @@ export const relations = (h: Harness) => {
 
   const seeded = <A, E>(
     name: string,
-    f: (db: Db, people: Effect.Success<ReturnType<typeof seed>>) => Effect.Effect<A, E, Env>,
+    transform: (
+      db: Db,
+      people: Effect.Success<ReturnType<typeof seed>>,
+    ) => Effect.Effect<A, E, Env>,
   ) =>
     registerTest(h, name, () =>
       Effect.gen(function* () {
         const db = yield* setup(h, app);
-        return yield* f(db, yield* seed(db));
+        return yield* transform(db, yield* seed(db));
       }),
     );
 
@@ -205,10 +208,10 @@ export const relations = (h: Harness) => {
           Option.Option<Table.Select<typeof users>>
         >();
         expect(
-          result.map((p) => [
-            p.title,
-            p.author.name,
-            Option.getOrNull(Option.map(p.reviewer, (r) => r.name)),
+          result.map((part) => [
+            part.title,
+            part.author.name,
+            Option.getOrNull(Option.map(part.reviewer, (value) => value.name)),
           ]),
         ).toEqual([
           ["Effect", "Ada", null],
@@ -236,7 +239,7 @@ export const relations = (h: Harness) => {
         expectTypeOf(Array.getUnsafe(result, 0).posts).toEqualTypeOf<
           ReadonlyArray<Table.Select<typeof posts>>
         >();
-        expect(result.map((u) => [u.name, u.posts.map((p) => p.title)])).toEqual([
+        expect(result.map((input) => [input.name, input.posts.map((post) => post.title)])).toEqual([
           ["Ada", ["Drizzle", "Effect"]],
           ["Bob", ["Hello"]],
           ["Cy", []],
@@ -263,7 +266,7 @@ export const relations = (h: Harness) => {
         expectTypeOf(Array.getUnsafe(result, 0).tags).toEqualTypeOf<
           ReadonlyArray<Table.Select<typeof tags>>
         >();
-        expect(result.map((p) => [p.title, p.tags.map((t) => t.label)])).toEqual([
+        expect(result.map((part) => [part.title, part.tags.map((tag) => tag.label)])).toEqual([
           ["Effect", ["orm", "ts"]],
           ["Drizzle", ["orm", "sql", "ts"]],
           ["Hello", []],
@@ -287,7 +290,7 @@ export const relations = (h: Harness) => {
               }),
             ),
         );
-        expect(result.map((p) => p.tags.length)).toEqual([2, 3, 0]);
+        expect(result.map((part) => part.tags.length)).toEqual([2, 3, 0]);
         expect(parameters).toEqual([0, 1, 1]);
       }),
     );
@@ -314,9 +317,9 @@ export const relations = (h: Harness) => {
           Array.getUnsafe(Array.getUnsafe(ada.posts, 0).comments, 0).author.name,
         ).toEqualTypeOf<string>();
         expect(
-          ada.posts.map((p) => [
-            p.title,
-            p.comments.map((comment) => `${comment.author.name}: ${comment.body}`),
+          ada.posts.map((post) => [
+            post.title,
+            post.comments.map((comment) => `${comment.author.name}: ${comment.body}`),
           ]),
         ).toEqual([
           ["Effect", ["Bob: Nice", "Cy: +1"]],
@@ -337,12 +340,12 @@ export const relations = (h: Harness) => {
         const Users = Repository.make(db, users);
         const spec = { posts: Relation.many(posts.authorId, { orderBy: [asc(posts.id)] }) };
         const found = yield* Users.findById(ada.id).pipe(Relation.load(db, spec));
-        expect(found.posts.map((p) => p.title)).toEqual(["Effect", "Drizzle"]);
+        expect(found.posts.map((post) => post.title)).toEqual(["Effect", "Drizzle"]);
         const some = yield* Users.findByIdOption(ada.id).pipe(Relation.load(db, spec));
         expectTypeOf((yield* Effect.fromOption(some)).posts).toEqualTypeOf<
           ReadonlyArray<Table.Select<typeof posts>>
         >();
-        expect(Option.map(some, (u) => u.posts.length)).toEqual(Option.some(2));
+        expect(Option.map(some, (input) => input.posts.length)).toEqual(Option.some(2));
         const none = yield* Users.findByIdOption(999).pipe(Relation.load(db, spec));
         expect(Option.isNone(none)).toBe(true);
       }),
@@ -354,7 +357,7 @@ export const relations = (h: Harness) => {
         const authorOf = Relation.one(posts.authorId);
         const adasPosts = yield* Relation.fetch(db, postsOf, ada);
         expectTypeOf(adasPosts).toEqualTypeOf<ReadonlyArray<Table.Select<typeof posts>>>();
-        expect(adasPosts.map((p) => p.title)).toEqual(["Effect", "Drizzle"]);
+        expect(adasPosts.map((adasPost) => adasPost.title)).toEqual(["Effect", "Drizzle"]);
         const author = yield* Relation.fetch(db, authorOf, Array.getUnsafe(adasPosts, 0));
         expectTypeOf(author).toEqualTypeOf<Table.Select<typeof users>>();
         expect(author.name).toBe("Ada");
@@ -373,11 +376,11 @@ export const relations = (h: Harness) => {
       Effect.gen(function* () {
         const postsOf = Relation.many(posts.authorId, { orderBy: [asc(posts.id)] });
         const { result, selects } = yield* countingSelects(
-          Effect.forEach([ada, bob, cy], (u) => Relation.fetch(db, postsOf, u), {
+          Effect.forEach([ada, bob, cy], (input) => Relation.fetch(db, postsOf, input), {
             concurrency: "unbounded",
           }),
         );
-        expect(result.map((ps) => ps.map((p) => p.title))).toEqual([
+        expect(result.map((ps) => ps.map((part) => part.title))).toEqual([
           ["Effect", "Drizzle"],
           ["Hello"],
           [],
@@ -398,7 +401,7 @@ export const relations = (h: Harness) => {
               .pipe(Relation.load(db, { posts: Relation.many(posts.authorId) }));
           }),
         );
-        expect(Array.getUnsafe(result, 0).posts.map((p) => p.title)).toEqual(["New"]);
+        expect(Array.getUnsafe(result, 0).posts.map((post) => post.title)).toEqual(["New"]);
       }),
     );
 
@@ -424,10 +427,10 @@ export const relations = (h: Harness) => {
           Option.Option<Table.Select<typeof emps>>
         >();
         expect(
-          rows.map((e) => [
-            e.name,
-            Option.getOrNull(Option.map(e.manager, (m) => m.name)),
-            e.reports.map((r) => r.name),
+          rows.map((row) => [
+            row.name,
+            Option.getOrNull(Option.map(row.manager, (match) => match.name)),
+            row.reports.map((report) => report.name),
           ]),
         ).toEqual([
           ["Boss", null, ["Ann", "Ben"]],
@@ -464,13 +467,13 @@ export const relations = (h: Harness) => {
           Option.Option<DateTime.Utc>
         >();
         expect(
-          ada.posts.map((p) => [
-            p.title,
-            p.draft,
-            Option.getOrNull(Option.map(p.publishedAt, DateTime.formatIso)),
-            Option.getOrNull(Option.map(p.reviewer, (r) => r.name)),
-            p.tags.map((t) => t.label),
-            p.comments.map((comment) => `${comment.author.name}: ${comment.body}`),
+          ada.posts.map((post) => [
+            post.title,
+            post.draft,
+            Option.getOrNull(Option.map(post.publishedAt, DateTime.formatIso)),
+            Option.getOrNull(Option.map(post.reviewer, (value) => value.name)),
+            post.tags.map((tag) => tag.label),
+            post.comments.map((comment) => `${comment.author.name}: ${comment.body}`),
           ]),
         ).toEqual([
           [
@@ -484,8 +487,8 @@ export const relations = (h: Harness) => {
           ["Drizzle", false, null, "Bob", ["orm", "sql", "ts"], []],
         ]);
         expect(
-          Array.getUnsafe(result, 1).posts.map((p) =>
-            p.comments.map((comment) => comment.author.name),
+          Array.getUnsafe(result, 1).posts.map((post) =>
+            post.comments.map((comment) => comment.author.name),
           ),
         ).toEqual([["Ada"]]);
         expect(Array.getUnsafe(result, 2).posts).toEqual([]);
@@ -507,10 +510,10 @@ export const relations = (h: Harness) => {
           Option.Option<Table.Select<typeof users>>
         >();
         expect(
-          rows.map((p) => [
-            p.title,
-            p.author.name,
-            Option.getOrNull(Option.map(p.reviewer, (r) => r.name)),
+          rows.map((row) => [
+            row.title,
+            row.author.name,
+            Option.getOrNull(Option.map(row.reviewer, (result) => result.name)),
           ]),
         ).toEqual([
           ["Effect", "Ada", null],
@@ -538,10 +541,10 @@ export const relations = (h: Harness) => {
           .from(emps)
           .orderBy(asc(emps.id));
         expect(
-          rows.map((e) => [
-            e.name,
-            Option.getOrNull(Option.map(e.manager, (m) => m.name)),
-            e.reports.map((r) => [r.name, r.reports.length]),
+          rows.map((row) => [
+            row.name,
+            Option.getOrNull(Option.map(row.manager, (match) => match.name)),
+            row.reports.map((report) => [report.name, report.reports.length]),
           ]),
         ).toEqual([
           [
@@ -564,7 +567,7 @@ export const relations = (h: Harness) => {
           .select({ name: users.name, posts: Relation.json(Relation.many(posts.authorId)) })
           .from(users)
           .where(eq(users.name, "Bob"));
-        expect(rows.map((u) => [u.name, u.posts.map((p) => p.title)])).toEqual([
+        expect(rows.map((row) => [row.name, row.posts.map((post) => post.title)])).toEqual([
           ["Bob", ["Hello"]],
         ]);
       }),

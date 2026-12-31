@@ -25,20 +25,22 @@ export const pinnedIds = (
 ): Option.Option<ReadonlyArray<unknown>> => {
   if (!Predicate.isTagged(node, "Raw")) return Option.none();
   const parts = node.parts;
-  const isPk = (p?: string | Node) =>
-    Predicate.isTagged(p, "Column") && p.table === pk.table && p.name === pk.name;
+  const isPk = (part?: string | Node) =>
+    Predicate.isTagged(part, "Column") && part.table === pk.table && part.name === pk.name;
   if (parts.length === 3 && isPk(parts[0]) && parts[1] === " = ") {
-    const v = parts[2];
-    return Predicate.isTagged(v, "Param") ? Option.some([v.value]) : Option.none();
+    const part = parts[2];
+    return Predicate.isTagged(part, "Param") ? Option.some([part.value]) : Option.none();
   }
   if (isPk(parts[0]) && parts[1] === " IN (" && parts[parts.length - 1] === ")") {
     // `v0, ", ", v1, ...` between the parentheses.
     const list = parts.slice(2, -1);
-    if (!list.every((p, i) => i % 2 === 0 || p === ", ")) return Option.none();
+    if (!list.every((part, index) => index % 2 === 0 || part === ", ")) return Option.none();
     return Option.all(
       list
-        .filter((_, i) => i % 2 === 0)
-        .map((v) => (Predicate.isTagged(v, "Param") ? Option.some(v.value) : Option.none())),
+        .filter((_, index) => index % 2 === 0)
+        .map((value) =>
+          Predicate.isTagged(value, "Param") ? Option.some(value.value) : Option.none(),
+        ),
     );
   }
   // `and(...)` renders as "(", p1, " AND ", p2, ..., ")", and one predicate as "(", p1, ")".
@@ -48,11 +50,11 @@ export const pinnedIds = (
     (parts.length === 3 || parts[2] === " AND ")
   ) {
     // The first term that pins the ids; none once a term is not a predicate.
-    const terms = parts.slice(1, -1).filter((_, i) => i % 2 === 0);
+    const terms = parts.slice(1, -1).filter((_, index) => index % 2 === 0);
     return Option.flatten(
-      Array.findFirst(terms, (p) => {
-        if (Predicate.isString(p)) return Option.some(Option.none());
-        const ids = pinnedIds(pk, p);
+      Array.findFirst(terms, (term) => {
+        if (Predicate.isString(term)) return Option.some(Option.none());
+        const ids = pinnedIds(pk, term);
         return Option.isSome(ids) ? Option.some(ids) : Option.none();
       }),
     );

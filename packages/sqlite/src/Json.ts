@@ -40,7 +40,7 @@ export const patch = <J extends Json.JsonInput>(
   json: J,
   mergePatch: MergePatch<NonNullable<ExprType<J>>>,
 ): Json.JsonExpr<ExprType<J>, ExprTables<J> | SqliteOnly> => {
-  const i = Json.info(json);
+  const jsonInfo = Json.info(json);
   return Json.make(
     raw(
       "json_patch(",
@@ -49,9 +49,9 @@ export const patch = <J extends Json.JsonInput>(
       param(mergePatch, Schema.fromJsonString(Schema.Unknown)),
       "))",
     ),
-    i.kind,
-    i.schema,
-    i.nullable,
+    jsonInfo.kind,
+    jsonInfo.schema,
+    jsonInfo.nullable,
   );
 };
 

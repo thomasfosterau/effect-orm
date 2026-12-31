@@ -25,27 +25,36 @@ export interface MutationState {
   readonly or?: SqliteConflictAction;
 }
 
-export const mutationKeys = (s: MutationState): Keys => {
-  const ids = Option.flatMap(Table.primaryKey(s.table), (pk) =>
-    Array.findFirst(s.where, (node) => pinnedIds(pk, node)),
+export const mutationKeys = (mutationState: MutationState): Keys => {
+  const ids = Option.flatMap(Table.primaryKey(mutationState.table), (pk) =>
+    Array.findFirst(mutationState.where, (node) => pinnedIds(pk, node)),
   );
-  return writeKeys(s.table, ids);
+  return writeKeys(mutationState.table, ids);
 };
 
-export const mutationSources = (s: MutationState) =>
+export const mutationSources = (mutationState: MutationState) =>
   Array.dedupe([
-    ...writeSources(s.table, [...s.where, ...valueNodes(s.set)]),
-    ...(s.from ?? []).map(Table.qualifiedName),
+    ...writeSources(mutationState.table, [
+      ...mutationState.where,
+      ...valueNodes(mutationState.set),
+    ]),
+    ...(mutationState.from ?? []).map(Table.qualifiedName),
   ]);
 
 /** `FROM a, b` (or `USING a, b`) of an update (or delete), or "". */
-export const renderMutationFrom = (c: Compiler, keyword: string, s: MutationState): string =>
-  s.from?.length ? ` ${keyword} ${s.from.map((t) => renderTable(c, t)).join(", ")}` : "";
+export const renderMutationFrom = (
+  compiler: Compiler,
+  keyword: string,
+  mutationState: MutationState,
+): string =>
+  mutationState.from?.length
+    ? ` ${keyword} ${mutationState.from.map((anyTable) => renderTable(compiler, anyTable)).join(", ")}`
+    : "";
 
 /**
  * Postgres puts FROM / USING tables in scope for RETURNING, so a shared name
  * (`id`) is ambiguous unless qualified; SQLite resolves RETURNING against the
  * target table alone.
  */
-export const qualifyReturning = (c: Compiler, qualify: boolean): boolean =>
-  qualify && c.dialect.name === "postgres";
+export const qualifyReturning = (compiler: Compiler, qualify: boolean): boolean =>
+  qualify && compiler.dialect.name === "postgres";

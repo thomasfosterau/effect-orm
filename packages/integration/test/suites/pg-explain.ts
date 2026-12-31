@@ -29,19 +29,19 @@ export const postgresExplain = (h: Harness) => {
         const query = db.select({ title: posts.title }).from(posts).where(eq(posts.author, 42));
         const plan = yield* Explain.explain(query);
         expect(plan.uses(byAuthor)).toBe(true);
-        expect(plan.nodes.some((n) => Option.contains(n.relationName, "posts"))).toBe(true);
+        expect(plan.nodes.some((node) => Option.contains(node.relationName, "posts"))).toBe(true);
         expect(plain(plan.root.totalCost)).toBeGreaterThan(0);
         expect(plan.executionTime).toEqual(Option.none());
 
         const analyzed = yield* Explain.explain(query, { analyze: true, buffers: true });
-        const scan = analyzed.nodes.find((n) => Option.contains(n.relationName, "posts"));
+        const scan = analyzed.nodes.find((node) => Option.contains(node.relationName, "posts"));
         expect(scan?.actualRows).toEqual(Option.some(10));
         expect(yield* Effect.fromOption(analyzed.executionTime)).toBeGreaterThanOrEqual(0);
         expect(yield* Effect.fromOption(analyzed.planningTime)).toBeGreaterThanOrEqual(0);
 
         // A sequential scan of the whole table, from SQL text.
         const all = yield* Explain.explain(`SELECT count(*) FROM posts`, { costs: false });
-        expect(all.nodes.map((n) => n.nodeType)).toContain("Aggregate");
+        expect(all.nodes.map((node) => node.nodeType)).toContain("Aggregate");
         expect(all.root.totalCost).toEqual(Option.none());
       }),
     );

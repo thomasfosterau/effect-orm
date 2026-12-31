@@ -25,21 +25,29 @@ const run = (statement: string): Maintenance =>
     Effect.asVoid(sql.unsafe(statement).withoutTransform),
   );
 
-const tableName = (t: Table.AnyTable) => {
-  const m = Table.meta(t);
-  return Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(m.namespace), m.sqlName);
+const tableName = (anyTable: Table.AnyTable) => {
+  const tableMeta = Table.meta(anyTable);
+  return Dialect.quoteQualified(
+    Dialect.postgres,
+    Option.fromUndefinedOr(tableMeta.namespace),
+    tableMeta.sqlName,
+  );
 };
 
-const objectName = (o: SchemaObject.SchemaObject) => {
-  const d = SchemaObject.get(o);
-  return Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(d.namespace), d.name);
+const objectName = (schemaObject: SchemaObject.SchemaObject) => {
+  const definition = SchemaObject.get(schemaObject);
+  return Dialect.quoteQualified(
+    Dialect.postgres,
+    Option.fromUndefinedOr(definition.namespace),
+    definition.name,
+  );
 };
 
 /** An index: a declared one (`Index.make`). */
 type AnyIndex = SchemaObject.SchemaObject & { readonly name: string };
 
-const flag = (sql: string, v?: boolean): ReadonlyArray<string> =>
-  v === undefined ? [] : [`${sql} ${v ? "TRUE" : "FALSE"}`];
+const flag = (sql: string, value?: boolean): ReadonlyArray<string> =>
+  value === undefined ? [] : [`${sql} ${value ? "TRUE" : "FALSE"}`];
 
 const optionList = (options: ReadonlyArray<string>) =>
   Array.isReadonlyArrayEmpty(options) ? "" : ` (${options.join(", ")})`;

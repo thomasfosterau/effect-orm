@@ -35,7 +35,7 @@ describe("sqlean", () => {
   it.effect("renders typed calls", () =>
     Effect.gen(function* () {
       const db = yield* makeDb;
-      const q = db
+      const selectQuery = db
         .select({
           slug: Sqlean.Text.lower(users.name),
           part: Sqlean.Text.split(users.name, " ", 1),
@@ -46,10 +46,10 @@ describe("sqlean", () => {
         })
         .from(users)
         .where(Sqlean.Regexp.like(users.email, "@example\\.com$"));
-      expect(q.toSQL().sql).toBe(
+      expect(selectQuery.toSQL().sql).toBe(
         `SELECT text_lower("users"."name") AS "c0", text_split("users"."name", ?, ?) AS "c1", uuid7() AS "c2", regexp_capture("users"."email", ?, ?) AS "c3", crypto_encode(crypto_sha256("users"."name"), ?) AS "c4", fuzzy_leven("users"."name", ?) AS "c5" FROM "users" WHERE regexp_like("users"."email", ?)`,
       );
-      expectTypeOf(q).toExtend<
+      expectTypeOf(selectQuery).toExtend<
         Effect.Effect<
           ReadonlyArray<{
             slug: Option.Option<string>;
@@ -69,7 +69,7 @@ describe("sqlean", () => {
   it.effect("renders aggregates and table-valued functions", () =>
     Effect.gen(function* () {
       const db = yield* makeDb;
-      const s = Sqlean.Stats.seq(1, 3, 1, "s");
+      const table = Sqlean.Stats.seq(1, 3, 1, "s");
       expect(
         db
           .select({ m: Sqlean.Stats.median(users.score), p: Sqlean.Stats.perc(users.score, 90) })
@@ -78,7 +78,7 @@ describe("sqlean", () => {
       ).toBe(
         `SELECT stats_median("users"."score") AS "c0", stats_perc("users"."score", ?) AS "c1" FROM "users"`,
       );
-      expect(db.select({ v: s.value }).from(s).toSQL().sql).toBe(
+      expect(db.select({ v: table.value }).from(table).toSQL().sql).toBe(
         `SELECT "s"."value" AS "c0" FROM stats_seq(?, ?, ?) AS "s"`,
       );
     }),
@@ -104,11 +104,11 @@ describe("spellfix1", () => {
       const db = yield* makeDb;
       const plan = yield* Migrator.plan(app);
       expect(plan.statements).toContain(`CREATE VIRTUAL TABLE "vocabulary" USING spellfix1()`);
-      const q = db
+      const selectQuery = db
         .select({ word: vocabulary.word, distance: vocabulary.distance })
         .from(vocabulary)
         .where(Spellfix1.match(vocabulary, "kernal", { top: 3 }));
-      expect(q.toSQL().sql).toBe(
+      expect(selectQuery.toSQL().sql).toBe(
         `SELECT "vocabulary"."word" AS "c0", "vocabulary"."distance" AS "c1" FROM "vocabulary" WHERE ("vocabulary"."word" MATCH ? AND "vocabulary"."top" = ?)`,
       );
       expectTypeOf(Spellfix1.editdist3("a", users.name)).toEqualTypeOf<
@@ -122,10 +122,10 @@ describe("Extensions", () => {
   it.effect("are typed values, with functions on the namespace", () =>
     Effect.gen(function* () {
       const db = yield* makeDb;
-      const n = Extensions.Series.generate(1, 10, 2, "n");
-      expect(db.select({ n: n.value, id: Extensions.Uuid.uuid() }).from(n).toSQL().sql).toBe(
-        `SELECT "n"."value" AS "c0", uuid() AS "c1" FROM generate_series(?, ?, ?) AS "n"`,
-      );
+      const series = Extensions.Series.generate(1, 10, 2, "n");
+      expect(
+        db.select({ n: series.value, id: Extensions.Uuid.uuid() }).from(series).toSQL().sql,
+      ).toBe(`SELECT "n"."value" AS "c0", uuid() AS "c1" FROM generate_series(?, ?, ?) AS "n"`);
       expect(
         db
           .select({ id: users.id })

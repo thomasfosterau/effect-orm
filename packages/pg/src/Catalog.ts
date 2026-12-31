@@ -12,7 +12,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { Dialect, Migration, Snapshot, type Database } from "@thomasfosterau/effect-orm";
 import * as DrizzleKit from "./DrizzleKit.ts";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 
 /** Tables that hold migration bookkeeping, not the schema. */
 const bookkeeping = [Migration.stateTable, "__alchemy_migrations", "__drizzle_migrations"];
@@ -32,7 +32,7 @@ const action = (code: string) =>
 
 const list = <A>(value: unknown): Array<A> =>
   // SAFETY: the caller names the element type of the catalog's array column.
-  Array.isArray(value) ? value : P.isString(value) ? (parseArray(value) as Array<A>) : [];
+  Array.isArray(value) ? value : Predicate.isString(value) ? (parseArray(value) as Array<A>) : [];
 
 export const read = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -43,11 +43,11 @@ export const read = Effect.gen(function* () {
     SELECT n.nspname AS schema, c.relname AS name, c.relrowsecurity AS rls
     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE c.relkind IN ('r', 'p') AND ${userSchemas} AND NOT c.relispartition
-      AND c.relname NOT IN (${bookkeeping.map((t) => `'${t}'`).join(", ")})
+      AND c.relname NOT IN (${bookkeeping.map((text) => `'${text}'`).join(", ")})
       AND ${notExtension("c.oid", "pg_class")}`);
-  const known = HashSet.fromIterable(tables.map((t) => `${t.schema}.${t.name}`));
+  const known = HashSet.fromIterable(tables.map((table) => `${table.schema}.${table.name}`));
   const ofKnown = <R extends { schema: string; table: string }>(rows: Array<R>) =>
-    rows.filter((r) => HashSet.has(known, `${r.schema}.${r.table}`));
+    rows.filter((row) => HashSet.has(known, `${row.schema}.${row.table}`));
 
   const columns = ofKnown(
     yield* query<{
@@ -173,96 +173,103 @@ export const read = Effect.gen(function* () {
   // Arrays arrive as JS arrays from most drivers, and as Postgres array text from some.
 
   const rows: Array<DrizzleKit.Row> = [
-    ...tables.map((t) => ({
+    ...tables.map((table) => ({
       entityType: "tables",
-      schema: t.schema,
-      name: t.name,
-      isRlsEnabled: t.rls,
+      schema: table.schema,
+      name: table.name,
+      isRlsEnabled: table.rls,
     })),
-    ...columns.map((c) => ({
+    ...columns.map((column) => ({
       entityType: "columns",
-      schema: c.schema,
-      table: c.table,
-      name: c.name,
+      schema: column.schema,
+      table: column.table,
+      name: column.name,
       // An enum's type name, like drizzle-kit's, without its schema.
-      type: c.typeSchema === null ? c.type : c.type.replace(/^.*\./, "").replace(/"/g, ""),
-      typeSchema: c.typeSchema,
-      notNull: c.notNull,
+      type:
+        column.typeSchema === null
+          ? column.type
+          : column.type.replace(/^.*\./, "").replace(/"/g, ""),
+      typeSchema: column.typeSchema,
+      notNull: column.notNull,
       dimensions: 0,
-      default: c.default,
-      generated: c.generated === "" ? null : { type: "stored", as: c.generatedAs },
+      default: column.default,
+      generated: column.generated === "" ? null : { type: "stored", as: column.generatedAs },
       identity:
-        c.identity === "" ? null : { name: "", type: c.identity === "a" ? "always" : "byDefault" },
+        column.identity === ""
+          ? null
+          : { name: "", type: column.identity === "a" ? "always" : "byDefault" },
     })),
-    ...constraints.flatMap((k): Array<DrizzleKit.Row> => {
+    ...constraints.flatMap((constraint): Array<DrizzleKit.Row> => {
       const common = {
-        schema: k.schema,
-        table: k.table,
-        name: k.name,
-        columns: list<string>(k.columns),
+        schema: constraint.schema,
+        table: constraint.table,
+        name: constraint.name,
+        columns: list<string>(constraint.columns),
       };
-      return Match.value(k.type).pipe(
+      return Match.value(constraint.type).pipe(
         Match.when("p", () => [{ entityType: "pks", ...common }]),
         Match.when("u", () => [
-          { entityType: "uniques", ...common, nullsNotDistinct: k.nullsNotDistinct },
+          { entityType: "uniques", ...common, nullsNotDistinct: constraint.nullsNotDistinct },
         ]),
         Match.when("f", () => [
           {
             entityType: "fks",
             ...common,
-            schemaTo: k.schemaTo,
-            tableTo: k.tableTo,
-            columnsTo: list<string>(k.columnsTo),
-            onUpdate: action(k.onUpdate),
-            onDelete: action(k.onDelete),
+            schemaTo: constraint.schemaTo,
+            tableTo: constraint.tableTo,
+            columnsTo: list<string>(constraint.columnsTo),
+            onUpdate: action(constraint.onUpdate),
+            onDelete: action(constraint.onDelete),
           },
         ]),
         Match.orElse(() => [
           {
             entityType: "checks",
-            schema: k.schema,
-            table: k.table,
-            name: k.name,
-            value: k.definition,
+            schema: constraint.schema,
+            table: constraint.table,
+            name: constraint.name,
+            value: constraint.definition,
           },
         ]),
       );
     }),
-    ...indexes.map((i) => {
-      const keys = list<string>(i.keys);
-      const expressions = list<boolean>(i.expressions);
-      const descending = list<boolean>(i.descending);
-      const nullsFirst = list<boolean>(i.nullsFirst);
-      const opclassDefault = list<boolean>(i.opclassDefault);
-      const opclasses = list<string>(i.opclasses);
+    ...indexes.map((index) => {
+      const keys = list<string>(index.keys);
+      const expressions = list<boolean>(index.expressions);
+      const descending = list<boolean>(index.descending);
+      const nullsFirst = list<boolean>(index.nullsFirst);
+      const opclassDefault = list<boolean>(index.opclassDefault);
+      const opclasses = list<string>(index.opclasses);
       return {
         entityType: "indexes",
-        schema: i.schema,
-        table: i.table,
-        name: i.name,
-        columns: keys.map((value, k) => ({
+        schema: index.schema,
+        table: index.table,
+        name: index.name,
+        columns: keys.map((value, position) => ({
           value,
-          isExpression: expressions[k] === true,
-          asc: descending[k] !== true,
-          nullsFirst: nullsFirst[k] === true,
+          isExpression: expressions[position] === true,
+          asc: descending[position] !== true,
+          nullsFirst: nullsFirst[position] === true,
           opclass:
-            opclassDefault[k] === false ? { name: opclasses[k] ?? "", default: false } : null,
+            opclassDefault[position] === false
+              ? { name: opclasses[position] ?? "", default: false }
+              : null,
         })),
-        isUnique: i.unique,
-        where: i.where,
-        with: i.with ?? "",
-        method: i.method,
+        isUnique: index.unique,
+        where: index.where,
+        with: index.with ?? "",
+        method: index.method,
       };
     }),
-    ...enums.map((e) => ({
+    ...enums.map((entry) => ({
       entityType: "enums",
-      schema: e.schema,
-      name: e.name,
-      values: list<string>(e.values),
+      schema: entry.schema,
+      name: entry.name,
+      values: list<string>(entry.values),
     })),
-    ...views.map((v) => ({ entityType: "views", ...v })),
-    ...extensions.map((e) => ({ entityType: "extensions", ...e })),
-    ...schemas.map((n) => ({ entityType: "schemas", name: n.name })),
+    ...views.map((view) => ({ entityType: "views", ...view })),
+    ...extensions.map((extension) => ({ entityType: "extensions", ...extension })),
+    ...schemas.map((node) => ({ entityType: "schemas", name: node.name })),
   ];
   return { id: "live", rows, extensions: true };
 }).pipe(Effect.withSpan("effect-orm.catalog.read"));
@@ -271,8 +278,8 @@ const parseArray = (text: string): Array<unknown> => {
   const inner = text.replace(/^\{|\}$/g, "");
   if (inner === "") return [];
   return (inner.match(/("([^"\\]|\\.)*"|[^,]+)/g) ?? [])
-    .map((s) => (s.startsWith('"') ? s.slice(1, -1).replace(/\\(.)/g, "$1") : s))
-    .map((s) => (s === "t" ? true : s === "f" ? false : s));
+    .map((state) => (state.startsWith('"') ? state.slice(1, -1).replace(/\\(.)/g, "$1") : state))
+    .map((state) => (state === "t" ? true : state === "f" ? false : state));
 };
 
 /**

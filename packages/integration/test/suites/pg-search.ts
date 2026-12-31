@@ -12,7 +12,7 @@ import * as Predicate from "effect/Predicate";
 import * as Array from "effect/Array";
 import * as Order from "effect/Order";
 
-const byTitle = (rows: ReadonlyArray<{ readonly title: string }>) => rows.map((r) => r.title);
+const byTitle = (rows: ReadonlyArray<{ readonly title: string }>) => rows.map((row) => row.title);
 
 export const postgresSearch = (h: Harness) => {
   const docs = Table.make("docs", {
@@ -41,22 +41,22 @@ export const postgresSearch = (h: Harness) => {
       Effect.gen(function* () {
         const db = yield* setup(h, app);
         yield* seed(db);
-        const q = Search.websearchToTsquery(docs.config, "cats");
-        const rank = Search.tsRank(docs.search, q);
+        const expr = Search.websearchToTsquery(docs.config, "cats");
+        const rank = Search.tsRank(docs.search, expr);
         const rows = yield* db
           .select({ title: docs.title, rank })
           .from(docs)
-          .where(Search.matches(docs.search, q))
+          .where(Search.matches(docs.search, expr))
           .orderBy(desc(rank), docs.id);
         expect(
           Array.sort(
-            rows.map((r) => r.title),
+            rows.map((row) => row.title),
             Order.String,
           ),
         ).toEqual(["Cats and rats", "The fat cat sat on the mat"]);
-        expect(rows.every((r) => Predicate.isNumber(plain(r.rank)) && plain(r.rank) > 0)).toBe(
-          true,
-        );
+        expect(
+          rows.every((row) => Predicate.isNumber(plain(row.rank)) && plain(row.rank) > 0),
+        ).toBe(true);
         const config = yield* db
           .select({ config: docs.config })
           .from(docs)
@@ -70,11 +70,11 @@ export const postgresSearch = (h: Harness) => {
       Effect.gen(function* () {
         const db = yield* setup(h, app);
         yield* seed(db);
-        const titles = (q: ReturnType<typeof Search.toTsquery<"english", string>>) =>
+        const titles = (query: ReturnType<typeof Search.toTsquery<"english", string>>) =>
           db
             .select({ title: docs.title })
             .from(docs)
-            .where(Search.matches(Search.toTsvector("english", docs.title), q))
+            .where(Search.matches(Search.toTsvector("english", docs.title), query))
             .orderBy(docs.id);
         expect(byTitle(yield* titles(Search.toTsquery("english", "fat & cat")))).toEqual([
           "The fat cat sat on the mat",
@@ -89,12 +89,12 @@ export const postgresSearch = (h: Harness) => {
           "Cats and rats",
         ]);
         const weighted = Search.setweight(Search.toTsvector("english", docs.title), "A");
-        const q = Search.websearchToTsquery("english", "cat");
+        const expr = Search.websearchToTsquery("english", "cat");
         const ranks = yield* db
           .select({
-            plain: Search.tsRank(weighted, q),
-            weighted: Search.tsRank(weighted, q, { weights: [0, 0, 0, 0.5], normalization: 1 }),
-            cd: Search.tsRankCd(weighted, q),
+            plain: Search.tsRank(weighted, expr),
+            weighted: Search.tsRank(weighted, expr, { weights: [0, 0, 0, 0.5], normalization: 1 }),
+            cd: Search.tsRankCd(weighted, expr),
           })
           .from(docs)
           .where(eq(docs.id, 2))
@@ -147,13 +147,13 @@ export const postgresSearch = (h: Harness) => {
             .from(items)
             .where(Search.similar(items.name, "postgre"))
             .orderBy(desc(score));
-          expect(rows.map((r) => r.name)).toEqual(["postgres", "postgis"]);
+          expect(rows.map((row) => row.name)).toEqual(["postgres", "postgis"]);
           expect(Array.getUnsafe(rows, 0).score).toBeGreaterThan(Array.getUnsafe(rows, 1).score);
           const words = yield* db
             .select({ name: items.name, score: Search.wordSimilarity("lite", items.name) })
             .from(items)
             .where(Search.wordSimilar("lite", items.name));
-          expect(words.map((r) => r.name)).toEqual(["sqlite"]);
+          expect(words.map((word) => word.name)).toEqual(["sqlite"]);
         }),
       );
 

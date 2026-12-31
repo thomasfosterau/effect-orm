@@ -38,7 +38,7 @@ import * as Array from "effect/Array";
 import { numericLiteral } from "@thomasfosterau/effect-orm/internal/numeric";
 
 const pg = Dialect.postgres;
-const lit = (v: string) => pg.literal(v);
+const lit = (value: string) => pg.literal(value);
 
 /** The `pg_squeeze` extension. Its objects live in the `squeeze` schema. */
 export const extension: Extension.Extension<"pg_squeeze"> = Extension.make("pg_squeeze");
@@ -88,8 +88,8 @@ export interface Scheduled extends Requirement.Requires<"pg_squeeze">, SchemaObj
 }
 
 const range = (name: string, min: number, max: number, values?: ReadonlyArray<number>) => {
-  Array.forEach(values ?? [], (v) => {
-    if (!Number.isInteger(v) || v < min || v > max) {
+  Array.forEach(values ?? [], (value) => {
+    if (!Number.isInteger(value) || value < min || value > max) {
       throw new DeclarationError({
         message: `PgSqueeze schedule: ${name} must be whole numbers from ${min} to ${max}`,
       });
@@ -108,14 +108,14 @@ export const schedule = (
   range("daysOfMonth", 1, 31, when.daysOfMonth);
   range("months", 1, 12, when.months);
   range("daysOfWeek", 0, 7, when.daysOfWeek);
-  const m = Table.meta(table);
+  const tableMeta = Table.meta(table);
   const index = options.clusteringIndex;
   // SAFETY: the schema object is the squeeze registration, as its declared type states.
   return SchemaObject.make(
     {
       kind: "squeezeTable",
-      name: m.sqlName,
-      ...definedKeys({ namespace: m.namespace }),
+      name: tableMeta.sqlName,
+      ...definedKeys({ namespace: tableMeta.namespace }),
       snapshot: (ctx) => ({
         dependsOn: [
           ctx.keyOf(table),
@@ -123,8 +123,8 @@ export const schedule = (
           ...(index !== undefined && !Predicate.isString(index) ? [ctx.keyOf(index)] : []),
         ],
         definition: {
-          ...definedKeys({ tabschema: m.namespace }),
-          tabname: m.sqlName,
+          ...definedKeys({ tabschema: tableMeta.namespace }),
+          tabname: tableMeta.sqlName,
           schedule: when,
           ...definedKeys({
             freeSpaceExtra: options.freeSpaceExtra,
@@ -144,56 +144,68 @@ export const schedule = (
   ) as Scheduled;
 };
 
-const schemaSql = (d: ScheduledDefinition) =>
-  d.tabschema === undefined ? "current_schema()" : lit(d.tabschema);
+const schemaSql = (scheduledDefinition: ScheduledDefinition) =>
+  scheduledDefinition.tabschema === undefined
+    ? "current_schema()"
+    : lit(scheduledDefinition.tabschema);
 
 const ints = (values?: ReadonlyArray<number>) =>
   values === undefined || Array.isReadonlyArrayEmpty(values)
     ? "NULL"
     : `'{${values.map(Number).join(",")}}'`;
 
-const scheduleValue = (s: Schedule) =>
-  `ROW(${ints(s.minutes)}, ${ints(s.hours)}, ${ints(s.daysOfMonth)}, ${ints(s.months)}, ${ints(s.daysOfWeek)})::squeeze.schedule`;
+const scheduleValue = (state: Schedule) =>
+  `ROW(${ints(state.minutes)}, ${ints(state.hours)}, ${ints(state.daysOfMonth)}, ${ints(state.months)}, ${ints(state.daysOfWeek)})::squeeze.schedule`;
 
-const insert = (d: ScheduledDefinition): string => {
+const insert = (scheduledDefinition: ScheduledDefinition): string => {
   const columns: globalThis.Array<[string, string]> = [
-    ["tabschema", schemaSql(d)],
-    ["tabname", lit(d.tabname)],
-    ["schedule", scheduleValue(d.schedule)],
+    ["tabschema", schemaSql(scheduledDefinition)],
+    ["tabname", lit(scheduledDefinition.tabname)],
+    ["schedule", scheduleValue(scheduledDefinition.schedule)],
     // SAFETY: a pair of a parameter's name and its SQL.
-    ...(d.freeSpaceExtra !== undefined
-      ? [["free_space_extra", numericLiteral(d.freeSpaceExtra)] as [string, string]]
+    ...(scheduledDefinition.freeSpaceExtra !== undefined
+      ? [
+          ["free_space_extra", numericLiteral(scheduledDefinition.freeSpaceExtra)] as [
+            string,
+            string,
+          ],
+        ]
       : []),
     // SAFETY: a pair of a parameter's name and its SQL.
-    ...(d.minSize !== undefined
-      ? [["min_size", numericLiteral(d.minSize)] as [string, string]]
+    ...(scheduledDefinition.minSize !== undefined
+      ? [["min_size", numericLiteral(scheduledDefinition.minSize)] as [string, string]]
       : []),
     // SAFETY: a pair of a parameter's name and its SQL.
-    ...(d.vacuumMaxAge !== undefined
-      ? [["vacuum_max_age", `${lit(d.vacuumMaxAge)}::interval`] as [string, string]]
+    ...(scheduledDefinition.vacuumMaxAge !== undefined
+      ? [
+          ["vacuum_max_age", `${lit(scheduledDefinition.vacuumMaxAge)}::interval`] as [
+            string,
+            string,
+          ],
+        ]
       : []),
     // SAFETY: a pair of a parameter's name and its SQL.
-    ...(d.maxRetry !== undefined
-      ? [["max_retry", numericLiteral(d.maxRetry)] as [string, string]]
+    ...(scheduledDefinition.maxRetry !== undefined
+      ? [["max_retry", numericLiteral(scheduledDefinition.maxRetry)] as [string, string]]
       : []),
     // SAFETY: a pair of a parameter's name and its SQL.
-    ...(d.skipAnalyze ? [["skip_analyze", "true"] as [string, string]] : []),
+    ...(scheduledDefinition.skipAnalyze ? [["skip_analyze", "true"] as [string, string]] : []),
     // SAFETY: a pair of a parameter's name and its SQL.
-    ...(d.clusteringIndex !== undefined
-      ? [["clustering_index", lit(d.clusteringIndex)] as [string, string]]
+    ...(scheduledDefinition.clusteringIndex !== undefined
+      ? [["clustering_index", lit(scheduledDefinition.clusteringIndex)] as [string, string]]
       : []),
   ];
-  return `INSERT INTO squeeze.tables (${columns.map((c) => c[0]).join(", ")}) VALUES (${columns.map((c) => c[1]).join(", ")})`;
+  return `INSERT INTO squeeze.tables (${columns.map((column) => column[0]).join(", ")}) VALUES (${columns.map((column) => column[1]).join(", ")})`;
 };
 
-const remove = (d: ScheduledDefinition): string =>
-  `DELETE FROM squeeze.tables WHERE tabschema = ${schemaSql(d)} AND tabname = ${lit(d.tabname)}`;
+const remove = (scheduledDefinition: ScheduledDefinition): string =>
+  `DELETE FROM squeeze.tables WHERE tabschema = ${schemaSql(scheduledDefinition)} AND tabname = ${lit(scheduledDefinition.tabname)}`;
 
 /** The migrator's renderer for `squeezeTable` objects. */
 export const kinds = {
   squeezeTable: Migration.kind<ScheduledDefinition>({
-    create: (o) => [insert(o.definition)],
-    drop: (o) => [remove(o.definition)],
+    create: (options) => [insert(options.definition)],
+    drop: (options) => [remove(options.definition)],
     replace: (before, after) => Option.some([remove(before.definition), insert(after.definition)]),
   }),
 } satisfies Record<string, Migration.KindRenderer>;
@@ -207,10 +219,10 @@ export const squeezeTable = (
   options: { readonly clusteringIndex?: { readonly name: string } | string } = {},
 ): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) => {
-    const m = Table.meta(table);
+    const tableMeta = Table.meta(table);
     const index = options.clusteringIndex;
     return Effect.asVoid(
-      sql`SELECT squeeze.squeeze_table(${m.namespace === undefined ? sql`current_schema()` : sql`${m.namespace}`}, ${m.sqlName}${
+      sql`SELECT squeeze.squeeze_table(${tableMeta.namespace === undefined ? sql`current_schema()` : sql`${tableMeta.namespace}`}, ${tableMeta.sqlName}${
         index === undefined ? sql`` : sql`, ${Predicate.isString(index) ? index : index.name}`
       })`,
     );
@@ -245,10 +257,10 @@ export const errors = (
       SELECT tabschema, tabname, occurred, err_msg FROM squeeze.errors
       ORDER BY occurred DESC LIMIT ${options.limit ?? 20}`.pipe(
       Effect.map((rows) =>
-        rows.map((r) => ({
-          table: `${r.tabschema}.${r.tabname}`,
-          occurred: DateTime.toDateUtc(DateTime.makeUnsafe(r.occurred)),
-          message: r.err_msg,
+        rows.map((row) => ({
+          table: `${row.tabschema}.${row.tabname}`,
+          occurred: DateTime.toDateUtc(DateTime.makeUnsafe(row.occurred)),
+          message: row.err_msg,
         })),
       ),
     ),

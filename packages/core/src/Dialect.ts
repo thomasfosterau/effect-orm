@@ -113,7 +113,7 @@ const doubleQuote = (id: string) => `"${noNul(id).replace(/"/g, '""')}"`;
 const quoteString = (text: string) => `'${noNul(text).replace(/'/g, "''")}'`;
 
 const hex = (bytes: Uint8Array) =>
-  globalThis.Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  globalThis.Array.from(bytes, (index) => index.toString(16).padStart(2, "0")).join("");
 
 const literalWith =
   (
@@ -138,9 +138,9 @@ const literalWith =
   };
 
 /** SQLite reads an overflowing REAL literal as ±Inf, and has no NaN (it stores NULL). */
-const sqliteNonFinite = (n: number): string => {
-  if (Number.isNaN(n)) throw new DeclarationError({ message: "SQLite has no NaN literal" });
-  return n > 0 ? "9e999" : "-9e999";
+const sqliteNonFinite = (count: number): string => {
+  if (Number.isNaN(count)) throw new DeclarationError({ message: "SQLite has no NaN literal" });
+  return count > 0 ? "9e999" : "-9e999";
 };
 
 export const sqlite: Dialect = {
@@ -153,8 +153,8 @@ export const sqlite: Dialect = {
     value instanceof Date
       ? String(value.getTime())
       : literalWith(
-          (b) => (b ? "1" : "0"),
-          (b) => `X'${hex(b)}'`,
+          (flag) => (flag ? "1" : "0"),
+          (bytes) => `X'${hex(bytes)}'`,
           sqliteNonFinite,
         )(value),
   noLimit: "-1",
@@ -166,36 +166,43 @@ export const sqlite: Dialect = {
     if (options.accessMode !== undefined)
       throw unsupported("SQLite", `accessMode "${options.accessMode}"`);
     if (options.deferrable !== undefined) throw unsupported("SQLite", "deferrable");
-    return Option.map(Option.fromUndefinedOr(options.behavior), (b) => `BEGIN ${b.toUpperCase()}`);
+    return Option.map(
+      Option.fromUndefinedOr(options.behavior),
+      (right) => `BEGIN ${right.toUpperCase()}`,
+    );
   },
 };
 
-const pgElementText = (v: unknown): string =>
+const pgElementText = (value: unknown): string =>
   // oxlint-disable-next-line typescript/no-base-to-string -- the Date and object cases are handled above, so only primitives reach String, and those never use Object's default toString.
-  v instanceof Date ? v.toISOString() : Predicate.isObjectOrArray(v) ? jsonText(v) : String(v);
+  value instanceof Date
+    ? value.toISOString()
+    : Predicate.isObjectOrArray(value)
+      ? jsonText(value)
+      : String(value);
 
 /** A Postgres array value in its text form: `{"a","b"}`, nested for more dimensions. */
 const pgArrayText = (values: ReadonlyArray<unknown>): string =>
   `{${values
-    .map((v) =>
-      v === null || v === undefined
+    .map((value) =>
+      value === null || value === undefined
         ? "NULL"
-        : globalThis.Array.isArray(v)
-          ? pgArrayText(v)
-          : `"${pgElementText(v).replace(/["\\]/g, "\\$&")}"`,
+        : globalThis.Array.isArray(value)
+          ? pgArrayText(value)
+          : `"${pgElementText(value).replace(/["\\]/g, "\\$&")}"`,
     )
     .join(",")}}`;
 
 const pgLiteral = literalWith(
-  (b) => (b ? "TRUE" : "FALSE"),
-  (b) => `'\\x${hex(b)}'::bytea`,
-  (n) => `'${String(n)}'::float8`,
+  (flag) => (flag ? "TRUE" : "FALSE"),
+  (bytes) => `'\\x${hex(bytes)}'::bytea`,
+  (count) => `'${String(count)}'::float8`,
 );
 
 export const postgres: Dialect = {
   name: "postgres",
   quote: doubleQuote,
-  placeholder: (i) => `$${i + 1}`,
+  placeholder: (index) => `$${index + 1}`,
   literal: (value) =>
     globalThis.Array.isArray(value) ? quoteString(pgArrayText(value)) : pgLiteral(value),
   noLimit: "ALL",
@@ -261,14 +268,14 @@ export const splitSlots = <A>(
 ): globalThis.Array<A> => {
   const out: globalThis.Array<A> = [];
   let last = 0;
-  Array.forEach(compiled.text.matchAll(MARKER), (m) => {
-    if (m.index > last) out.push(onText(compiled.text.slice(last, m.index)));
-    const i = Number(m[1]);
-    const slot = compiled.slots[i];
+  Array.forEach(compiled.text.matchAll(MARKER), (match) => {
+    if (match.index > last) out.push(onText(compiled.text.slice(last, match.index)));
+    const index = Number(match[1]);
+    const slot = compiled.slots[index];
     if (slot === undefined)
-      throw new DeclarationError({ message: `Compiled SQL refers to a missing slot ${i}` });
-    out.push(onSlot(slot, i));
-    last = m.index + m[0].length;
+      throw new DeclarationError({ message: `Compiled SQL refers to a missing slot ${index}` });
+    out.push(onSlot(slot, index));
+    last = match.index + match[0].length;
   });
   if (last < compiled.text.length) out.push(onText(compiled.text.slice(last)));
   return out;
@@ -290,8 +297,8 @@ const renderFragment = (
               message: "An Effect fragment with literal parameters cannot be inlined",
             });
           // A literal's own placeholders are already in its text.
-          Array.forEach(segment.params ?? [], (p) => {
-            bind(p);
+          Array.forEach(segment.params ?? [], (part) => {
+            bind(part);
           });
           return segment.value;
         case "Identifier":
@@ -320,11 +327,11 @@ const renderFragment = (
 export const inlineSql = (compiled: Compiled, dialect: Dialect): string =>
   splitSlots(
     compiled,
-    (t) => t,
+    (text) => text,
     (slot) =>
       Predicate.isTagged(slot, "Param")
         ? dialect.literal(Schema.encodeUnknownSync(slot.encoder)(slot.value))
-        : renderFragment(dialect, slot.fragment, (v) => dialect.literal(v), true),
+        : renderFragment(dialect, slot.fragment, (value) => dialect.literal(value), true),
   ).join("");
 
 export class Compiler {
@@ -362,12 +369,17 @@ export class Compiler {
         return marker(this.slots.length - 1);
       case "Fragment":
         if (this.inline)
-          return renderFragment(this.dialect, node.fragment, (v) => this.dialect.literal(v), true);
+          return renderFragment(
+            this.dialect,
+            node.fragment,
+            (value) => this.dialect.literal(value),
+            true,
+          );
         this.slots.push(node);
         return marker(this.slots.length - 1);
       case "Raw":
         return node.parts
-          .map((p) => (Predicate.isString(p) ? noNul(p) : this.node(p, qualify)))
+          .map((part) => (Predicate.isString(part) ? noNul(part) : this.node(part, qualify)))
           .join("");
       case "Identifier":
         return this.quote(node.name);
@@ -378,12 +390,12 @@ export class Compiler {
         return sql;
       }
       case "Variant": {
-        const v = node.variants[this.dialect.name];
-        if (!v)
+        const variant = node.variants[this.dialect.name];
+        if (!variant)
           throw new DeclarationError({
             message: `This expression is not supported on ${this.dialect.name}`,
           });
-        return this.node(v, qualify);
+        return this.node(variant, qualify);
       }
     }
   }
@@ -397,7 +409,7 @@ export class Compiler {
     const partial = { text, slots: this.slots, sql: "", params };
     const sql = splitSlots(
       partial,
-      (t) => t,
+      (target) => target,
       (slot) =>
         Predicate.isTagged(slot, "Param")
           ? bind(slot.value)

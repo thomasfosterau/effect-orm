@@ -7,6 +7,7 @@ import * as Array from "effect/Array";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as MutableHashSet from "effect/MutableHashSet";
 import * as Option from "effect/Option";
+import * as Order from "effect/Order";
 import type { MutableRow } from "../row.ts";
 import { DeclarationError } from "../../DeclarationError.ts";
 import * as Record from "effect/Record";
@@ -50,7 +51,7 @@ export const isNested = (field: SelectionField): field is NestedSelection => {
 
 /** Only expressions: no whole tables and no nested objects. */
 export const isFlatSelection = (selection: Selection): boolean =>
-  Record.values(selection).every((f) => !Table.isTable(f) && !isNested(f));
+  Record.values(selection).every((value) => !Table.isTable(value) && !isNested(value));
 
 /**
  * Plans with the default aliases, by selection build: a trie walked by each
@@ -103,7 +104,8 @@ export const planSelection = (
 ): Plan => {
   if (aliasFor !== undefined) return buildPlan(selection, nullable, aliasFor);
   const node = planNode(selection);
-  const key = MutableHashSet.size(nullable) === 0 ? "" : [...nullable].sort().join("\0");
+  const key =
+    MutableHashSet.size(nullable) === 0 ? "" : Array.sort(nullable, Order.String).join("\0");
   const cached = node.plans === undefined ? Option.none() : MutableHashMap.get(node.plans, key);
   if (Option.isSome(cached)) return cached.value;
   const plan = buildPlan(selection, nullable);
@@ -131,26 +133,26 @@ export const buildPlan = (
     const schemaFields: globalThis.Record<string, AnyCodec> = {};
     Array.forEach(Record.toEntries(sel), ([key, field]) => {
       if (Table.isTable(field)) {
-        const m = Table.meta(field);
-        const cols = Record.values(m.columns).map((c) => {
-          const alias = aliasFor ? aliasFor([...path, key, c.key]) : nextAlias();
-          fields.push({ alias, node: c.selectNode ?? c.node });
-          return { key: c.key, alias };
+        const tableMeta = Table.meta(field);
+        const cols = Record.values(tableMeta.columns).map((value) => {
+          const alias = aliasFor ? aliasFor([...path, key, value.key]) : nextAlias();
+          fields.push({ alias, node: value.selectNode ?? value.node });
+          return { key: value.key, alias };
         });
-        const isNullable = MutableHashSet.has(nullable, m.name);
+        const isNullable = MutableHashSet.has(nullable, tableMeta.name);
         builders.push((raw, out) => {
-          if (isNullable && cols.every((c) => raw[c.alias] === null)) {
+          if (isNullable && cols.every((col) => raw[col.alias] === null)) {
             out[key] = null;
             return;
           }
           const obj: MutableRow = {};
-          Array.forEach(cols, (c) => {
-            obj[c.key] = raw[c.alias];
+          Array.forEach(cols, (col) => {
+            obj[col.key] = raw[col.alias];
           });
           out[key] = obj;
         });
-        const s = Table.selectSchema(field);
-        schemaFields[key] = isNullable ? nullableCodec(s) : s;
+        const struct = Table.selectSchema(field);
+        schemaFields[key] = isNullable ? nullableCodec(struct) : struct;
       } else if (isNested(field)) {
         // Always an object: its fields are nullable as they would be at the top.
         const inner = level(field, [...path, key]);
@@ -166,7 +168,7 @@ export const buildPlan = (
         });
         const isNullable =
           field.propagatesNull &&
-          [...tablesOf(field.node)].some((t) => MutableHashSet.has(nullable, t));
+          [...tablesOf(field.node)].some((text) => MutableHashSet.has(nullable, text));
         schemaFields[key] = isNullable ? nullableCodec(field.schema) : field.schema;
       }
     });
@@ -201,26 +203,40 @@ export const buildPlan = (
   };
 };
 
-export const renderFields = (c: Compiler, plan: Plan, qualify: boolean) =>
-  plan.fields.map((f) => `${c.node(f.node, qualify)} AS ${c.quote(f.alias)}`).join(", ");
+export const renderFields = (compiler: Compiler, plan: Plan, qualify: boolean) =>
+  plan.fields
+    .map((field) => `${compiler.node(field.node, qualify)} AS ${compiler.quote(field.alias)}`)
+    .join(", ");
 
 /** The table's real, namespace-qualified name, for INSERT / UPDATE / DELETE. */
-export const quoteTable = (c: Compiler, table: Table.AnyTable) => {
-  const m = Table.meta(table);
-  return quoteQualified(c.dialect, Option.fromUndefinedOr(m.namespace), m.sqlName);
+export const quoteTable = (compiler: Compiler, table: Table.AnyTable) => {
+  const tableMeta = Table.meta(table);
+  return quoteQualified(
+    compiler.dialect,
+    Option.fromUndefinedOr(tableMeta.namespace),
+    tableMeta.sqlName,
+  );
 };
 
-export const renderTable = (c: Compiler, table: Table.AnyTable) => {
-  const m = Table.meta(table);
-  if (c.ctes.has(table)) return c.quote(m.name);
-  if (m.source) return c.node(m.source);
-  const real = quoteQualified(c.dialect, Option.fromUndefinedOr(m.namespace), m.sqlName);
-  return m.sqlName === m.name ? real : `${real} AS ${c.quote(m.name)}`;
+export const renderTable = (compiler: Compiler, table: Table.AnyTable) => {
+  const tableMeta = Table.meta(table);
+  if (compiler.ctes.has(table)) return compiler.quote(tableMeta.name);
+  if (tableMeta.source) return compiler.node(tableMeta.source);
+  const real = quoteQualified(
+    compiler.dialect,
+    Option.fromUndefinedOr(tableMeta.namespace),
+    tableMeta.sqlName,
+  );
+  return tableMeta.sqlName === tableMeta.name
+    ? real
+    : `${real} AS ${compiler.quote(tableMeta.name)}`;
 };
 
-export const andAll = (c: Compiler, nodes: ReadonlyArray<Node>, qualify = true) =>
+export const andAll = (compiler: Compiler, nodes: ReadonlyArray<Node>, qualify = true) =>
   nodes
-    .map((n) => (nodes.length > 1 ? `(${c.node(n, qualify)})` : c.node(n, qualify)))
+    .map((node) =>
+      nodes.length > 1 ? `(${compiler.node(node, qualify)})` : compiler.node(node, qualify),
+    )
     .join(" AND ");
 
 /** Parameters as plain values, for `toSQL()`. */
@@ -234,7 +250,9 @@ export const preview = (compiled: Compiled): SqlPreview => ({
   params: compiled.params,
 });
 
-export const postgresOnly = (c: Compiler, what: string) => {
-  if (c.dialect.name !== "postgres")
-    throw new DeclarationError({ message: `${what} are not supported on ${c.dialect.name}` });
+export const postgresOnly = (compiler: Compiler, what: string) => {
+  if (compiler.dialect.name !== "postgres")
+    throw new DeclarationError({
+      message: `${what} are not supported on ${compiler.dialect.name}`,
+    });
 };

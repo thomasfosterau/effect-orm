@@ -59,7 +59,7 @@ const tableOf =
     const keys = Record.keys(columns);
     const auxiliary = HashSet.fromIterable<string>(options.auxiliary ?? []);
     const [id, ...rest] = keys;
-    const coordinates = rest.filter((k) => !HashSet.has(auxiliary, k));
+    const coordinates = rest.filter((key) => !HashSet.has(auxiliary, key));
     if (id === undefined || HashSet.has(auxiliary, id)) {
       throw new DeclarationError({
         message: `R*Tree table ${name}: the first column must be its integer id`,
@@ -70,7 +70,7 @@ const tableOf =
         message: `R*Tree table ${name}: needs 1 to 5 min/max column pairs, not ${coordinates.length} columns`,
       });
     }
-    const aux = rest.filter((k) => HashSet.has(auxiliary, k));
+    const aux = rest.filter((key) => HashSet.has(auxiliary, key));
     // SAFETY: the table is built from the declared columns, named `name`, as `TableFn` states.
     return VirtualTable.make(name, {
       extension,
@@ -78,8 +78,8 @@ const tableOf =
       columns,
       args: [
         quote(nameOf(id)),
-        ...coordinates.map((k) => quote(nameOf(k))),
-        ...aux.map((k) => `+${quote(nameOf(k))}`),
+        ...coordinates.map((coordinate) => quote(nameOf(coordinate))),
+        ...aux.map((key) => `+${quote(nameOf(key))}`),
       ],
     }) as never;
   };
@@ -93,8 +93,8 @@ export type Box<T extends Table.AnyTable> = { readonly [K in keyof ColumnsOf<T>]
 const pairs = <T extends Table.AnyTable>(table: T, box: Box<T>) => {
   // SAFETY: `Box<T>` holds a number for each coordinate column, by key.
   const bounds = box as globalThis.Record<string, number>;
-  const columns = Record.toEntries(Table.getColumns(table)).flatMap(([k, c]) =>
-    Option.toArray(Option.map(Record.get(bounds, k), (value) => [c, value] as const)),
+  const columns = Record.toEntries(Table.getColumns(table)).flatMap(([key, anyColumn]) =>
+    Option.toArray(Option.map(Record.get(bounds, key), (value) => [anyColumn, value] as const)),
   );
   if (columns.length % 2 !== 0)
     throw new DeclarationError({ message: "R*Tree: a box needs both ends of each dimension" });

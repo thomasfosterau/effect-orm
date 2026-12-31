@@ -40,17 +40,22 @@ const ranking = (node: Node, schema: AnyCodec = Int): WindowFunction<number> =>
   windowFunction(node, schema) as WindowFunction<number>;
 
 /**
- * A function of `e`'s value on another row: built over `e.node`, and over
- * `e.selectNode` for the select list when `e` has one (a `jsonb` value is
+ * A function of `anyExpr`'s value on another row: built over `e.node`, and over
+ * `e.selectNode` for the select list when `anyExpr` has one (a `jsonb` value is
  * selected as text for its schema to parse).
  */
 const valueWindow = <W>(
-  e: AnyExpr,
+  anyExpr: AnyExpr,
   call: (arg: Node, select: boolean) => Node,
   schema: AnyCodec | ((spec?: { readonly frame?: unknown }) => AnyCodec),
 ): W =>
   // SAFETY: the window function decodes with the aggregate's schema, as `W` states.
-  windowFunction(call(e.node, false), schema, true, e.selectNode && call(e.selectNode, true)) as W;
+  windowFunction(
+    call(anyExpr.node, false),
+    schema,
+    true,
+    anyExpr.selectNode && call(anyExpr.selectNode, true),
+  ) as W;
 
 /** `row_number()`: the row's position in its partition, from 1. */
 export const rowNumber = (): WindowFunction<number> => ranking(raw("row_number()"));
@@ -67,17 +72,17 @@ export const percentRank = (): WindowFunction<number> => ranking(raw("percent_ra
 /** `cume_dist()`: the fraction of the partition's rows up to this row's last peer. */
 export const cumeDist = (): WindowFunction<number> => ranking(raw("cume_dist()"), SqlNumber);
 
-/** `ntile(n)`: the bucket, from 1 to `n`, of rows split as evenly as possible. */
-export const ntile = (n: number): WindowFunction<number> => {
-  if (!Number.isSafeInteger(n) || n < 1)
-    throw new DeclarationError({ message: `ntile takes a whole number of buckets, not ${n}` });
-  return ranking(raw(`ntile(${n})`));
+/** `ntile(n)`: the bucket, from 1 to `count`, of rows split as evenly as possible. */
+export const ntile = (count: number): WindowFunction<number> => {
+  if (!Number.isSafeInteger(count) || count < 1)
+    throw new DeclarationError({ message: `ntile takes a whole number of buckets, not ${count}` });
+  return ranking(raw(`ntile(${count})`));
 };
 
 const shift =
   (name: "lag" | "lead") =>
   <T, L extends string, const D extends T | Expr<T, string> = never>(
-    e: Expr<T, L>,
+    expr: Expr<T, L>,
     offset = 1,
     defaultValue?: D,
   ): ValueWindowFunction<
@@ -91,11 +96,14 @@ const shift =
         ? []
         : isExpr(defaultValue)
           ? [", ", (select && defaultValue.selectNode) || defaultValue.node]
-          : [", ", !select && e.bind ? e.bind(defaultValue) : param(defaultValue, e.schema)];
+          : [
+              ", ",
+              !select && expr.bind ? expr.bind(defaultValue) : param(defaultValue, expr.schema),
+            ];
     return valueWindow(
-      e,
+      expr,
       (arg, select) => raw(`${name}(`, arg, `, ${offset}`, ...fallback(select), ")"),
-      defaultValue === undefined ? nullable(e.schema) : e.schema,
+      defaultValue === undefined ? nullable(expr.schema) : expr.schema,
     );
   };
 
@@ -109,33 +117,33 @@ export const lag = shift("lag");
 export const lead = shift("lead");
 
 /**
- * `first_value(e)`: `e` on the frame's first row. With an explicit `frame`,
+ * `first_value(e)`: `expr` on the frame's first row. With an explicit `frame`,
  * which may be empty (`[{ preceding: 2 }, { preceding: 1 }]` on the first
  * row), the result is nullable.
  */
-export const firstValue = <T, L extends string>(e: Expr<T, L>): FrameValueWindowFunction<T, L> =>
-  valueWindow(e, (arg) => raw("first_value(", arg, ")"), frameValue(e));
+export const firstValue = <T, L extends string>(expr: Expr<T, L>): FrameValueWindowFunction<T, L> =>
+  valueWindow(expr, (arg) => raw("first_value(", arg, ")"), frameValue(expr));
 
 /**
- * `last_value(e)`: `e` on the frame's last row. With an ORDER BY the frame
+ * `last_value(e)`: `expr` on the frame's last row. With an ORDER BY the frame
  * ends at the current row unless given a `frame`, which makes the result
  * nullable, as for `firstValue`.
  */
-export const lastValue = <T, L extends string>(e: Expr<T, L>): FrameValueWindowFunction<T, L> =>
-  valueWindow(e, (arg) => raw("last_value(", arg, ")"), frameValue(e));
+export const lastValue = <T, L extends string>(expr: Expr<T, L>): FrameValueWindowFunction<T, L> =>
+  valueWindow(expr, (arg) => raw("last_value(", arg, ")"), frameValue(expr));
 
-/** `e`'s codec, nullable with an explicit frame, which may hold no rows. */
+/** `anyExpr`'s codec, nullable with an explicit frame, which may hold no rows. */
 const frameValue =
-  (e: AnyExpr) =>
+  (anyExpr: AnyExpr) =>
   (spec?: { readonly frame?: unknown }): AnyCodec =>
-    spec?.frame === undefined ? e.schema : nullable(e.schema);
+    spec?.frame === undefined ? anyExpr.schema : nullable(anyExpr.schema);
 
-/** `nth_value(e, n)`: `e` on the frame's `n`th row (from 1), or NULL. */
+/** `nth_value(e, n)`: `expr` on the frame's `n`th row (from 1), or NULL. */
 export const nthValue = <T, L extends string>(
-  e: Expr<T, L>,
-  n: number,
+  expr: Expr<T, L>,
+  count: number,
 ): ValueWindowFunction<Nullable<T>, L> => {
-  if (!Number.isSafeInteger(n) || n < 1)
-    throw new DeclarationError({ message: `nth_value takes a row number from 1, not ${n}` });
-  return valueWindow(e, (arg) => raw("nth_value(", arg, `, ${n})`), nullable(e.schema));
+  if (!Number.isSafeInteger(count) || count < 1)
+    throw new DeclarationError({ message: `nth_value takes a row number from 1, not ${count}` });
+  return valueWindow(expr, (arg) => raw("nth_value(", arg, `, ${count})`), nullable(expr.schema));
 };

@@ -66,7 +66,7 @@ export const postgresOpsExtensions = (h: Harness) => {
             PgCron.job(name, "0 3 * * *", "SELECT 1"),
           );
           yield* h.migrator.apply(v1);
-          let job = (yield* PgCron.jobs).find((j) => Option.contains(j.name, name));
+          let job = (yield* PgCron.jobs).find((jobInfo) => Option.contains(jobInfo.name, name));
           expect(job).toMatchObject({ schedule: "0 3 * * *", command: "SELECT 1", active: true });
 
           const v2 = Database.make(
@@ -75,11 +75,13 @@ export const postgresOpsExtensions = (h: Harness) => {
             PgCron.job(name, "30 seconds", "SELECT 2", { active: false }),
           );
           yield* h.migrator.apply(v2);
-          job = (yield* PgCron.jobs).find((j) => Option.contains(j.name, name));
+          job = (yield* PgCron.jobs).find((jobInfo) => Option.contains(jobInfo.name, name));
           expect(job).toMatchObject({ schedule: "30 seconds", command: "SELECT 2", active: false });
 
           yield* h.migrator.apply(Database.make("cron1", PgCron.extension));
-          expect((yield* PgCron.jobs).some((j) => Option.contains(j.name, name))).toBe(false);
+          expect((yield* PgCron.jobs).some((jobInfo) => Option.contains(jobInfo.name, name))).toBe(
+            false,
+          );
         }).pipe(Effect.ensuring(cleanup));
       }),
     );
@@ -125,10 +127,10 @@ export const postgresOpsExtensions = (h: Harness) => {
               at: Column.timestamp(),
               kind: Column.text(),
             },
-            (t) => [Constraint.primaryKey({ columns: [t.id, t.at] })],
+            (table) => [Constraint.primaryKey({ columns: [table.id, table.at] })],
           ),
           "range",
-          [(t) => t.at],
+          [(table) => table.at],
         );
         const managed = PgPartman.parent(events, events.at, "1 day", {
           premake: 2,
@@ -225,9 +227,11 @@ export const postgresOpsExtensions = (h: Harness) => {
         yield* db.update(notes).set({ body: "bye" }).where(eq(notes.id, 1));
         yield* Effect.gen(function* () {
           const peeked = yield* Wal2json.peek(slot, { tables: [notes] });
-          expect(peeked.filter((c) => Wal2json.isFor(c, notes)).length).toBeGreaterThan(0);
+          expect(peeked.filter((change) => Wal2json.isFor(change, notes)).length).toBeGreaterThan(
+            0,
+          );
           const changes = yield* Wal2json.changes(slot, { tables: [notes], transactions: false });
-          expect(changes.map((c) => c.action)).toEqual(["I", "U"]);
+          expect(changes.map((change) => change.action)).toEqual(["I", "U"]);
           const [insert, update] = changes;
           assert(insert?.action === "I" && update?.action === "U");
           expect(Wal2json.row(insert)).toEqual({ id: 1, body: "hello" });

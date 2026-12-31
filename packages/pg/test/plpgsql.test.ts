@@ -18,7 +18,7 @@ import {
 } from "@thomasfosterau/effect-orm";
 import { Column, Function, Migrator, Plpgsql, Trigger } from "../src/index.ts";
 
-const q = Query.unbound;
+const unbound = Query.unbound;
 
 const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
   effect.pipe(Effect.provide(TestPglite.layer()));
@@ -58,16 +58,22 @@ const touch = Trigger.make(
 const audit = Function.trigger(
   "posts_audit",
   { table: posts, events: ["INSERT", "UPDATE", "DELETE"], forEach: "ROW" },
-  (t) =>
+  (target) =>
     Plpgsql.block([
-      Plpgsql.onEvent(t, {
-        INSERT: ({ NEW }) => [q.insert(postLog).values({ postId: NEW.id, action: "created" })],
+      Plpgsql.onEvent(target, {
+        INSERT: ({ NEW }) => [
+          unbound.insert(postLog).values({ postId: NEW.id, action: "created" }),
+        ],
         UPDATE: ({ NEW, OLD }) => [
           Plpgsql.if(ne(NEW.title, OLD.title), [
-            q.insert(postLog).values({ postId: NEW.id, action: "renamed", detail: OLD.title }),
+            unbound
+              .insert(postLog)
+              .values({ postId: NEW.id, action: "renamed", detail: OLD.title }),
           ]),
         ],
-        DELETE: ({ OLD }) => [q.insert(postLog).values({ postId: OLD.id, action: "deleted" })],
+        DELETE: ({ OLD }) => [
+          unbound.insert(postLog).values({ postId: OLD.id, action: "deleted" }),
+        ],
       }),
       Plpgsql.return(Option.none()),
     ]),
@@ -89,7 +95,7 @@ const reserve = Function.make(
   ({ item, wanted }) =>
     Plpgsql.block({ declare: { quantity: Column.integer().nullable() } }, ({ quantity }) => [
       Plpgsql.into(
-        q.select({ quantity: stock.quantity }).from(stock).where(eq(stock.itemId, item)),
+        unbound.select({ quantity: stock.quantity }).from(stock).where(eq(stock.itemId, item)),
         { quantity },
       ),
       Plpgsql.if(isNull(quantity), [
@@ -98,7 +104,7 @@ const reserve = Function.make(
         Plpgsql.raise.notice`only ${quantity} of ${wanted} left`,
         Plpgsql.return(0),
       ]),
-      q
+      unbound
         .update(stock)
         .set({ quantity: sql`${stock.quantity} - ${wanted}`.as(Schema.Int) })
         .where(eq(stock.itemId, item)),
@@ -116,11 +122,11 @@ const slugify = Function.make(
 const sumTo = Function.make(
   "sum_to",
   { args: { n: Column.integer() }, returns: Column.integer(), volatility: "immutable" },
-  ({ n }) =>
+  ({ n: expr }) =>
     Plpgsql.block({ declare: { total: Column.integer().default(0) } }, ({ total }) => [
-      Plpgsql.for({ from: 1, to: n }, (i) => [
-        Plpgsql.continue({ when: eq(sql`${i} % 2`.as(Schema.Int), 0) }),
-        Plpgsql.assign(total, sql`${total} + ${i}`.as(Schema.Int)),
+      Plpgsql.for({ from: 1, to: expr }, (item) => [
+        Plpgsql.continue({ when: eq(sql`${item} % 2`.as(Schema.Int), 0) }),
+        Plpgsql.assign(total, sql`${total} + ${item}`.as(Schema.Int)),
       ]),
       Plpgsql.return(total),
     ]),
@@ -131,7 +137,7 @@ const totalEdits = Function.make(
   { returns: Column.integer(), volatility: "stable" },
   () =>
     Plpgsql.block({ declare: { total: Column.integer().default(0) } }, ({ total }) => [
-      Plpgsql.forEach(q.select({ edits: posts.edits, id: posts.id }).from(posts), (row) => [
+      Plpgsql.forEach(unbound.select({ edits: posts.edits, id: posts.id }).from(posts), (row) => [
         Plpgsql.assign(total, sql`${total} + ${row.edits}`.as(Schema.Int)),
       ]),
       Plpgsql.return(total),
@@ -153,8 +159,8 @@ const app = Database.make(
 );
 
 const setup = Effect.fn("setup")(function* () {
-  const s = yield* SqlClient.SqlClient;
-  yield* s.unsafe("CREATE SEQUENCE post_log_seq");
+  const sqlClient = yield* SqlClient.SqlClient;
+  yield* sqlClient.unsafe("CREATE SEQUENCE post_log_seq");
   yield* Migrator.apply(app);
   return yield* Client.make(app);
 });
@@ -165,7 +171,9 @@ const created = (name: string) =>
       const plan = yield* Migrator.plan(app);
 
       return (
-        plan.statements.find((s) => s.startsWith(`CREATE OR REPLACE FUNCTION "${name}"`)) ?? ""
+        plan.statements.find((statement) =>
+          statement.startsWith(`CREATE OR REPLACE FUNCTION "${name}"`),
+        ) ?? ""
       );
     }),
   );
@@ -224,7 +232,8 @@ $fn$`);
     run(
       Effect.gen(function* () {
         const plan = yield* Migrator.plan(app);
-        const at = (prefix: string) => plan.statements.findIndex((s) => s.startsWith(prefix));
+        const at = (prefix: string) =>
+          plan.statements.findIndex((statement) => statement.startsWith(prefix));
         expect(at(`CREATE OR REPLACE FUNCTION "reserve"`)).toBeGreaterThan(
           at(`CREATE TABLE "stock"`),
         );

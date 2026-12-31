@@ -11,24 +11,26 @@ import { Column, Function, Sequence } from "@thomasfosterau/effect-orm-pg";
 import { type Harness, rawQuery, setup, test } from "../harness.ts";
 import * as Record from "effect/Record";
 
-const schema = (v: 1 | 2) => {
+const schema = (value: 1 | 2) => {
   const books = comment(
     Table.make("books", {
       id: Column.integer().primaryKey(),
-      title: v === 1 ? Column.text().comment("As printed on the cover") : Column.text(),
+      title: value === 1 ? Column.text().comment("As printed on the cover") : Column.text(),
     }),
-    v === 1 ? "One row per edition" : "One row per edition, reprints included",
+    value === 1 ? "One row per edition" : "One row per edition, reprints included",
   );
   const titles = comment(
-    View.make("book_titles", (q) => q.select({ title: books.title }).from(books)),
-    v === 1 ? "Titles only" : undefined,
+    View.make("book_titles", (queryBuilders) =>
+      queryBuilders.select({ title: books.title }).from(books),
+    ),
+    value === 1 ? "Titles only" : undefined,
   );
   const isbn = comment(Sequence.make("isbn_seq"), "Our own numbering");
   const double = comment(
     Function.make(
       "double_it",
       { args: { n: Column.integer() }, returns: Column.integer(), volatility: "immutable" },
-      ({ n }) => Function.sql(sql`${n} * 2`.as(Schema.Finite)),
+      ({ n: expr }) => Function.sql(sql`${expr} * 2`.as(Schema.Finite)),
     ),
     "Twice n",
   );
@@ -42,7 +44,7 @@ const comments = () =>
      UNION ALL SELECT 'titles', obj_description(to_regclass('book_titles'), 'pg_class')
      UNION ALL SELECT 'isbn', obj_description(to_regclass('isbn_seq'), 'pg_class')
      UNION ALL SELECT 'double', obj_description(to_regprocedure('double_it(integer)'), 'pg_proc')`,
-  ).pipe(Effect.map((rows) => Record.fromEntries(rows.map((r) => [r.name, r.comment]))));
+  ).pipe(Effect.map((rows) => Record.fromEntries(rows.map((row) => [row.name, row.comment]))));
 
 export const postgresComments = (h: Harness) => {
   describe("postgres comments", () => {

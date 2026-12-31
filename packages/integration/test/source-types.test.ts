@@ -31,13 +31,13 @@ describe("source types", () => {
 
 export const sourceTypeTests = () => {
   check("Query.values: rows typed by the column builders", () => {
-    const v = Query.values("v", { id: Column.integer(), note: Column.text().nullable() }, [
+    const derived = Query.values("v", { id: Column.integer(), note: Column.text().nullable() }, [
       { id: 1, note: Option.none() },
     ]);
-    expectTypeOf(v.id).toExtend<Expr<number, "v">>();
-    expectTypeOf(v.note).toExtend<Expr<Option.Option<string>, "v">>();
-    const q = db.select().from(v);
-    expectTypeOf<Rows<typeof q>>().toEqualTypeOf<
+    expectTypeOf(derived.id).toExtend<Expr<number, "v">>();
+    expectTypeOf(derived.note).toExtend<Expr<Option.Option<string>, "v">>();
+    const selectQuery = db.select().from(derived);
+    expectTypeOf<Rows<typeof selectQuery>>().toEqualTypeOf<
       ReadonlyArray<{ readonly id: number; readonly note: Option.Option<string> }>
     >();
     // @ts-expect-error id is a number
@@ -53,17 +53,17 @@ export const sourceTypeTests = () => {
   });
 
   check("generateSeries and unnest are Postgres sources", () => {
-    const n = Pg.Postgres.generateSeries("n", 1, 3);
-    const q = db.select({ n: n.value }).from(n);
-    expectTypeOf<Rows<typeof q>>().toEqualTypeOf<ReadonlyArray<{ readonly n: number }>>();
-    expectTypeOf<Run<typeof q>>().toEqualTypeOf<never>();
-    const u = Pg.Postgres.unnest(
+    const derived = Pg.Postgres.generateSeries("n", 1, 3);
+    const selectQuery = db.select({ n: derived.value }).from(derived);
+    expectTypeOf<Rows<typeof selectQuery>>().toEqualTypeOf<ReadonlyArray<{ readonly n: number }>>();
+    expectTypeOf<Run<typeof selectQuery>>().toEqualTypeOf<never>();
+    const unnestResult = Pg.Postgres.unnest(
       "u",
       { id: Pg.Column.integer(), title: Pg.Column.text() },
       { id: [1], title: ["a"] },
       { ordinality: "i" },
     );
-    const uq = db.select().from(u);
+    const uq = db.select().from(unnestResult);
     expectTypeOf<Rows<typeof uq>>().toEqualTypeOf<
       ReadonlyArray<{ readonly id: number; readonly title: string; readonly i: number }>
     >();
@@ -80,7 +80,7 @@ export const sourceTypeTests = () => {
   });
 
   check("Postgres.rowsFrom: every column nullable, plus ordinality", () => {
-    const z = Pg.Postgres.rowsFrom(
+    const derived = Pg.Postgres.rowsFrom(
       "z",
       [
         Pg.Postgres.generateSeries("s", 1, 3),
@@ -88,23 +88,25 @@ export const sourceTypeTests = () => {
       ],
       { ordinality: "n" },
     );
-    const q = db.select().from(z);
-    expectTypeOf<Rows<typeof q>>().toEqualTypeOf<
+    const selectQuery = db.select().from(derived);
+    expectTypeOf<Rows<typeof selectQuery>>().toEqualTypeOf<
       ReadonlyArray<{
         readonly value: Option.Option<number>;
         readonly title: Option.Option<string>;
         readonly n: number;
       }>
     >();
-    expectTypeOf<Run<typeof q>>().toEqualTypeOf<never>();
+    expectTypeOf<Run<typeof selectQuery>>().toEqualTypeOf<never>();
     // @ts-expect-error at least one source
     Pg.Postgres.rowsFrom("z", []);
   });
 
   check("Postgres.tableSample: a Postgres table, typed like the table", () => {
     const some = Pg.Postgres.tableSample(posts, "bernoulli", 10, { repeatable: 1 });
-    const q = db.select({ title: some.title }).from(some).where(eq(some.id, 1));
-    expectTypeOf<Rows<typeof q>>().toEqualTypeOf<ReadonlyArray<{ readonly title: string }>>();
+    const selectQuery = db.select({ title: some.title }).from(some).where(eq(some.id, 1));
+    expectTypeOf<Rows<typeof selectQuery>>().toEqualTypeOf<
+      ReadonlyArray<{ readonly title: string }>
+    >();
     // @ts-expect-error not a sampling method
     Pg.Postgres.tableSample(posts, "random", 10);
     // @ts-expect-error TABLESAMPLE is Postgres only

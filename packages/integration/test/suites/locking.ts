@@ -20,38 +20,42 @@ export const locking = (h: Harness) => {
   const { seeded, test } = fixture(h);
 
   describe("row locks", () => {
-    test("each strength and option renders its clause", (db, s) =>
+    test("each strength and option renders its clause", (db, state) =>
       Effect.sync(() => {
-        const q = db
-          .select({ id: s.posts.id })
-          .from(Pg.Table.of(s.posts))
-          .where(gt(s.posts.id, 1))
+        const selectQuery = db
+          .select({ id: state.posts.id })
+          .from(Pg.Table.of(state.posts))
+          .where(gt(state.posts.id, 1))
           .limit(2);
         const pg = Dialect.postgres;
-        expect(tail(q.for("update").toSQL(pg).sql)).toBe(" LIMIT $2 FOR UPDATE");
-        expect(tail(q.for("no key update", { noWait: true }).toSQL(pg).sql)).toBe(
+        expect(tail(selectQuery.for("update").toSQL(pg).sql)).toBe(" LIMIT $2 FOR UPDATE");
+        expect(tail(selectQuery.for("no key update", { noWait: true }).toSQL(pg).sql)).toBe(
           " LIMIT $2 FOR NO KEY UPDATE NOWAIT",
         );
-        expect(tail(q.for("share", { skipLocked: true }).toSQL(pg).sql)).toBe(
+        expect(tail(selectQuery.for("share", { skipLocked: true }).toSQL(pg).sql)).toBe(
           " LIMIT $2 FOR SHARE SKIP LOCKED",
         );
         const joined = db
           .select()
-          .from(Pg.Table.of(s.posts))
-          .innerJoin(s.users, eq(s.posts.authorId, s.users.id))
-          .for("key share", { of: Pg.Table.of(s.posts) });
+          .from(Pg.Table.of(state.posts))
+          .innerJoin(state.users, eq(state.posts.authorId, state.users.id))
+          .for("key share", { of: Pg.Table.of(state.posts) });
         expect(joined.toSQL(pg).sql).toMatch(/ FOR KEY SHARE OF "posts"$/);
-        expect(() => q.for("update", { noWait: true, skipLocked: true })).toThrow(/not both/);
-        expect(() => q.for("update").toSQL(Dialect.sqlite)).toThrow(/not supported on sqlite/);
+        expect(() => selectQuery.for("update", { noWait: true, skipLocked: true })).toThrow(
+          /not both/,
+        );
+        expect(() => selectQuery.for("update").toSQL(Dialect.sqlite)).toThrow(
+          /not supported on sqlite/,
+        );
       }));
 
-    seeded("a locking read runs in a transaction", (db, s) =>
+    seeded("a locking read runs in a transaction", (db, state) =>
       Effect.gen(function* () {
         const read = db.transaction(
           db
-            .select({ title: s.posts.title })
-            .from(Pg.Table.of(s.posts))
-            .where(eq(s.posts.id, 1))
+            .select({ title: state.posts.title })
+            .from(Pg.Table.of(state.posts))
+            .where(eq(state.posts.id, 1))
             .for("update"),
         );
         // SQLite has no row locks, so the query dies before it runs.
@@ -64,7 +68,7 @@ export const locking = (h: Harness) => {
     );
 
     describe.runIf(h.name === "postgres")("on Postgres", () => {
-      seeded("skipLocked skips rows another transaction holds; noWait fails on them", (db, s) =>
+      seeded("skipLocked skips rows another transaction holds; noWait fails on them", (db, state) =>
         Effect.gen(function* () {
           const held = yield* Deferred.make<void>();
           const release = yield* Deferred.make<void>();
@@ -73,8 +77,8 @@ export const locking = (h: Harness) => {
               Effect.gen(function* () {
                 yield* db
                   .select()
-                  .from(Pg.Table.of(s.posts))
-                  .where(eq(s.posts.id, 1))
+                  .from(Pg.Table.of(state.posts))
+                  .where(eq(state.posts.id, 1))
                   .for("update");
                 yield* Deferred.succeed(held, undefined);
                 yield* Deferred.await(release);
@@ -85,19 +89,19 @@ export const locking = (h: Harness) => {
 
           const free = yield* db.transaction(
             db
-              .select({ id: s.posts.id })
-              .from(Pg.Table.of(s.posts))
-              .orderBy(s.posts.id)
+              .select({ id: state.posts.id })
+              .from(Pg.Table.of(state.posts))
+              .orderBy(state.posts.id)
               .for("update", { skipLocked: true }),
           );
-          expect(free.map((r) => r.id)).toEqual([2, 3, 4, 5]);
+          expect(free.map((result) => result.id)).toEqual([2, 3, 4, 5]);
 
           const error = yield* failure(
             db.transaction(
               db
                 .select()
-                .from(Pg.Table.of(s.posts))
-                .where(eq(s.posts.id, 1))
+                .from(Pg.Table.of(state.posts))
+                .where(eq(state.posts.id, 1))
                 .for("update", { noWait: true }),
             ),
           );

@@ -81,7 +81,7 @@ export const postgresSession = (h: Harness) => {
           Effect.gen(function* () {
             yield* Session.lockTable([ledger], "share row exclusive", { nowait: true });
 
-            return (yield* tableLocks).map((r) => r.mode);
+            return (yield* tableLocks).map((tableLock) => tableLock.mode);
           }),
         );
         expect(modes).toContain("ShareRowExclusiveLock");

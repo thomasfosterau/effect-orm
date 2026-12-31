@@ -32,13 +32,13 @@ describe("extension requirements", () => {
     const plain = Table.make("plain", { id: Column.integer() });
     expectTypeOf<Table.Requirements<typeof plain>>().toEqualTypeOf<never>();
     // Extension column types on Column require their extension.
-    const b = Table.make("b", {
+    const firstTable = Table.make("b", {
       v: Column.vector({ dimensions: 3 }),
       w: Pgvector.vector(3),
       moved: Column.vector({ dimensions: 3, extension: pgvector.with({ schema: "x" }) }),
     });
-    expectTypeOf<Table.Requirements<typeof b>>().toEqualTypeOf<"vector">();
-    const c = Table.make("c", {
+    expectTypeOf<Table.Requirements<typeof firstTable>>().toEqualTypeOf<"vector">();
+    const secondTable = Table.make("c", {
       a: Column.citext(),
       b: Column.hstore(),
       c: Column.ltree(),
@@ -49,7 +49,7 @@ describe("extension requirements", () => {
       h: Column.geometry("Polygon", 4326),
       i: Column.geometryPoint(),
     });
-    expectTypeOf<Table.Requirements<typeof c>>().toEqualTypeOf<
+    expectTypeOf<Table.Requirements<typeof secondTable>>().toEqualTypeOf<
       "citext" | "hstore" | "ltree" | "cube" | "seg" | "isn" | "lo" | "postgis"
     >();
   });
@@ -117,8 +117,10 @@ describe("extension requirements", () => {
         // Declared after the index, still created before it.
         const app = Database.make("app", { notes, byTitle, trgm });
         const plan = yield* Migrator.apply(app);
-        expect(plan.statements.findIndex((s) => s.startsWith("CREATE EXTENSION"))).toBeLessThan(
-          plan.statements.findIndex((s) => s.startsWith("CREATE INDEX")),
+        expect(
+          plan.statements.findIndex((statement) => statement.startsWith("CREATE EXTENSION")),
+        ).toBeLessThan(
+          plan.statements.findIndex((statement) => statement.startsWith("CREATE INDEX")),
         );
       }),
     ),
@@ -208,7 +210,9 @@ describe("variadic Database.make and groups", () => {
         const v1 = Database.make("app", notes);
         const v2 = Database.add(v1, Database.make("app", trgm, notes, byTitle), () => Effect.void);
         const plan = yield* Migrator.apply(v2);
-        expect(plan.statements.some((s) => s.startsWith("CREATE INDEX"))).toBe(true);
+        expect(plan.statements.some((statement) => statement.startsWith("CREATE INDEX"))).toBe(
+          true,
+        );
         expect(() => Database.add(v1, Database.make("other", notes), () => Effect.void)).toThrow(
           /not a version of/,
         );

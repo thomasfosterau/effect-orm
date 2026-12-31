@@ -136,13 +136,13 @@ export interface Options {
   readonly limit?: number;
 }
 
-const escapeName = (name: string) => name.replace(/[\s',.*\\]/g, (c) => `\\${c}`);
+const escapeName = (name: string) => name.replace(/[\s',.*\\]/g, (character) => `\\${character}`);
 
 const tableName = (table: Table.AnyTable | string): string => {
   if (Predicate.isString(table)) return table;
-  const m = Table.meta(table);
+  const tableMeta = Table.meta(table);
   // A table declared without a schema: that table in any schema.
-  return `${m.namespace === undefined ? "*" : escapeName(m.namespace)}.${escapeName(m.sqlName)}`;
+  return `${tableMeta.namespace === undefined ? "*" : escapeName(tableMeta.namespace)}.${escapeName(tableMeta.sqlName)}`;
 };
 
 /** The plugin options for `pg_logical_slot_get_changes`, as name/value pairs. */
@@ -207,15 +207,15 @@ const read =
         sql`${slot}`,
         sql`NULL`,
         sql`${options.limit ?? null}::int`,
-        ...pluginOptions(options).flatMap(([k, v]) => [sql`${k}`, sql`${v}`]),
+        ...pluginOptions(options).flatMap(([key, value]) => [sql`${key}`, sql`${value}`]),
       ];
       return sql<{ data: string }>`SELECT data FROM ${sql.literal(fn)}(${sql.csv(args)})`.pipe(
         Effect.flatMap((rows) =>
           Effect.forEach(
             rows,
-            (r) =>
-              decodeChange(r.data).pipe(
-                Effect.mapError((cause) => new ChangeDecodeError({ data: r.data, cause })),
+            (result) =>
+              decodeChange(result.data).pipe(
+                Effect.mapError((cause) => new ChangeDecodeError({ data: result.data, cause })),
               ),
             { concurrency: 1 },
           ),
@@ -242,12 +242,15 @@ export const isFor = (
   if (!("schema" in change)) return false;
   if (Predicate.isString(table))
     return `${change.schema}.${change.table}` === table || change.table === table;
-  const m = Table.meta(table);
-  return (m.namespace === undefined || change.schema === m.namespace) && change.table === m.sqlName;
+  const tableMeta = Table.meta(table);
+  return (
+    (tableMeta.namespace === undefined || change.schema === tableMeta.namespace) &&
+    change.table === tableMeta.sqlName
+  );
 };
 
 const record = (columns?: ReadonlyArray<Column>): MutableRow =>
-  Record.fromEntries((columns ?? []).map((c) => [c.name, c.value]));
+  Record.fromEntries((columns ?? []).map((current) => [current.name, current.value]));
 
 /** The new row of an insert or update, as column name to value. */
 export const row = (change: Insert | Update): MutableRow => record(change.columns);

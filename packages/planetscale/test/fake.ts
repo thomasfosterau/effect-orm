@@ -71,13 +71,15 @@ export const make = (options: FakeOptions = {}) => {
   const handle = Effect.fnUntraced(function* (
     call: Call,
   ): Effect.fn.Return<readonly [number, unknown]> {
-    const overridden = Option.flatMap(Option.fromNullishOr(fake.override), (f) => f(call));
+    const overridden = Option.flatMap(Option.fromNullishOr(fake.override), (transform) =>
+      transform(call),
+    );
     if (Option.isSome(overridden)) return overridden.value;
-    const m = call.path.match(
+    const match = call.path.match(
       /^\/v1\/organizations\/acme\/databases\/([^/]+)\/branches(?:\/([^/]+)(?:\/roles(?:\/([^/]+))?)?)?$/,
     );
-    if (!m) return [404, { code: "not_found", message: `No route ${call.path}` }];
-    const [, , branch, roleId] = m;
+    if (!match) return [404, { code: "not_found", message: `No route ${call.path}` }];
+    const [, , branch, roleId] = match;
     const isRoles = call.path.includes("/roles");
     if (!isRoles && branch === undefined && call.method === "POST") {
       const { name } = yield* decode(BranchBody, call.body);
@@ -94,9 +96,12 @@ export const make = (options: FakeOptions = {}) => {
         MutableHashMap.remove(fake.branches, branch);
         return [204, undefined];
       }
-      const b = found.value;
-      b.polls++;
-      return [200, { id: b.id, name: b.name, ready: b.polls > (options.pollsUntilReady ?? 0) }];
+      const value = found.value;
+      value.polls++;
+      return [
+        200,
+        { id: value.id, name: value.name, ready: value.polls > (options.pollsUntilReady ?? 0) },
+      ];
     }
     if (isRoles && call.method === "POST") {
       const body = yield* decode(RoleBody, call.body);
@@ -167,7 +172,7 @@ export const make = (options: FakeOptions = {}) => {
 
   /** `METHOD path` of every call, without the organization prefix. */
   const log = () =>
-    fake.calls.map((c) => `${c.method} ${c.path.replace("/v1/organizations/acme", "")}`);
+    fake.calls.map((call) => `${call.method} ${call.path.replace("/v1/organizations/acme", "")}`);
 
   return { fake, layer, log };
 };

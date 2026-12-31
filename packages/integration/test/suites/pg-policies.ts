@@ -30,13 +30,13 @@ export const postgresPolicies = (h: Harness) => {
   const me = Postgres.currentSetting("app.user");
   const ownNotes = Policy.make("own_notes", notes, {
     to: [author],
-    using: (t) => eq(t.owner, me),
-    withCheck: (t) => eq(t.owner, me),
+    using: (target) => eq(target.owner, me),
+    withCheck: (target) => eq(target.owner, me),
   });
   const starred = Policy.make("starred_notes", notes, {
     for: "select",
     to: [author],
-    using: (t) => gt(t.stars, 0),
+    using: (target) => gt(target.stars, 0),
   });
   const app = Database.make("pgpolicies", {
     notes,
@@ -78,7 +78,7 @@ export const postgresPolicies = (h: Harness) => {
           .select({ id: notes.id, body: notes.body })
           .from(notes)
           .orderBy(asc(notes.id));
-        expect(bodies.map((r) => r.body)).toEqual(["edited", "bob's", "bob's starred"]);
+        expect(bodies.map((body) => body.body)).toEqual(["edited", "bob's", "bob's starred"]);
       }),
     );
 
@@ -105,15 +105,15 @@ export const postgresPolicies = (h: Harness) => {
           // New condition: altered in place.
           ownNotes: Policy.make("own_notes", notes2, {
             to: [author],
-            using: (t) => eq(t.owner, me),
-            withCheck: (t) => eq(t.owner, Postgres.currentUser()),
+            using: (target) => eq(target.owner, me),
+            withCheck: (target) => eq(target.owner, Postgres.currentUser()),
           }),
           // Now restrictive: recreated.
           starred: Policy.make("starred_notes", notes2, {
             as: "restrictive",
             for: "select",
             to: [author],
-            using: (t) => gt(t.stars, 0),
+            using: (target) => gt(target.stars, 0),
           }),
           grant: Role.grant(author, ["SELECT", "INSERT", "UPDATE", "DELETE"], [notes2]),
         });

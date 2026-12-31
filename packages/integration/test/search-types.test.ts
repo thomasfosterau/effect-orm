@@ -34,25 +34,25 @@ describe("search types", () => {
 
 export const searchTypeTests = () => {
   check("types full-text search", () => {
-    const q = Search.websearchToTsquery(docs.config, "cats");
-    expectTypeOf(q).toEqualTypeOf<Expr<Search.TsQuery, "docs" | PostgresOnly>>();
+    const expr = Search.websearchToTsquery(docs.config, "cats");
+    expectTypeOf(expr).toEqualTypeOf<Expr<Search.TsQuery, "docs" | PostgresOnly>>();
     expectTypeOf(Search.plaintoTsquery("cats")).toEqualTypeOf<Expr<Search.TsQuery, PostgresOnly>>();
-    expectTypeOf(Search.matches(docs.search, q)).toEqualTypeOf<
+    expectTypeOf(Search.matches(docs.search, expr)).toEqualTypeOf<
       Expr<boolean, "docs" | PostgresOnly>
     >();
-    expectTypeOf(Search.matches(docs.draft, q)).toEqualTypeOf<
+    expectTypeOf(Search.matches(docs.draft, expr)).toEqualTypeOf<
       Expr<Option.Option<boolean>, "docs" | PostgresOnly>
     >();
-    expectTypeOf(Search.tsRank(docs.search, q)).toEqualTypeOf<
+    expectTypeOf(Search.tsRank(docs.search, expr)).toEqualTypeOf<
       Expr<number, "docs" | PostgresOnly>
     >();
-    expectTypeOf(Search.tsRankCd(docs.draft, q)).toEqualTypeOf<
+    expectTypeOf(Search.tsRankCd(docs.draft, expr)).toEqualTypeOf<
       Expr<Option.Option<number>, "docs" | PostgresOnly>
     >();
     expectTypeOf(Search.toTsvector("english", notes.body)).toEqualTypeOf<
       Expr<string, "notes" | PostgresOnly>
     >();
-    expectTypeOf(Search.tsHeadline("english", docs.title, q)).toEqualTypeOf<
+    expectTypeOf(Search.tsHeadline("english", docs.title, expr)).toEqualTypeOf<
       Expr<string, "docs" | PostgresOnly>
     >();
     // @ts-expect-error a query must be built with a *Tsquery function, not a string
@@ -60,7 +60,7 @@ export const searchTypeTests = () => {
     // @ts-expect-error a query must be built with a *Tsquery function, not text
     Search.matches(docs.search, docs.title);
     // @ts-expect-error a vector column is not a document
-    Search.matches(docs.embedding, q);
+    Search.matches(docs.embedding, expr);
   });
 
   check("tracks the tables a search reads", () => {

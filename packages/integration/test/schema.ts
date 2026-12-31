@@ -33,28 +33,28 @@ export const Payload = Schema.Struct({
 /** The type `Payload` decodes to. */
 export type Payload = typeof Payload.Type;
 
-export const makeSchema = (c: Columns) => {
+export const makeSchema = (columns: Columns) => {
   const users = Table.make("users", {
-    id: c.integer().autoIncrement(),
-    name: c.text(),
-    email: c.text().unique(),
-    isAdmin: c.boolean().named("is_admin").default(false),
-    bio: c.text().nullable(),
-    age: c.integer().nullable(),
-    createdAt: c.timestamp().named("created_at").defaultSql(c.nowSql),
+    id: columns.integer().autoIncrement(),
+    name: columns.text(),
+    email: columns.text().unique(),
+    isAdmin: columns.boolean().named("is_admin").default(false),
+    bio: columns.text().nullable(),
+    age: columns.integer().nullable(),
+    createdAt: columns.timestamp().named("created_at").defaultSql(columns.nowSql),
   });
 
   const posts = Table.make("posts", {
-    id: c.integer().autoIncrement(),
-    authorId: c
+    id: columns.integer().autoIncrement(),
+    authorId: columns
       .integer()
       .named("author_id")
       .references(() => users.id),
-    title: c.text(),
-    status: c.literals(["draft", "published", "archived"]).default("draft"),
-    views: c.integer().default(0),
-    rating: c.real().nullable(),
-    reviewerId: c
+    title: columns.text(),
+    status: columns.literals(["draft", "published", "archived"]).default("draft"),
+    views: columns.integer().default(0),
+    rating: columns.real().nullable(),
+    reviewerId: columns
       .integer()
       .named("reviewer_id")
       .nullable()
@@ -62,17 +62,17 @@ export const makeSchema = (c: Columns) => {
   });
 
   const comments = Table.make("comments", {
-    id: c.integer().autoIncrement(),
-    postId: c
+    id: columns.integer().autoIncrement(),
+    postId: columns
       .integer()
       .named("post_id")
       .references(() => posts.id),
-    authorId: c
+    authorId: columns
       .integer()
       .named("author_id")
       .references(() => users.id),
-    body: c.text(),
-    createdAt: c
+    body: columns.text(),
+    createdAt: columns
       .timestamp()
       .named("created_at")
       .defaultFn(() => DateTime.nowUnsafe()),
@@ -80,28 +80,28 @@ export const makeSchema = (c: Columns) => {
 
   /** One column per type, for round-trip tests. */
   const samples = Table.make("samples", {
-    id: c.integer().autoIncrement(),
-    int: c.integer().nullable(),
-    real: c.real().nullable(),
-    text: c.text().nullable(),
-    bool: c.boolean().nullable(),
-    ts: c.timestamp().nullable(),
-    choice: c.literals(["a", "b", "c"]).nullable(),
+    id: columns.integer().autoIncrement(),
+    int: columns.integer().nullable(),
+    real: columns.real().nullable(),
+    text: columns.text().nullable(),
+    bool: columns.boolean().nullable(),
+    ts: columns.timestamp().nullable(),
+    choice: columns.literals(["a", "b", "c"]).nullable(),
   });
 
   /** Defaults of every kind, on a table where every column is optional. */
   const defaults = Table.make("defaults", {
-    id: c.integer().autoIncrement(),
-    int: c.integer().default(7),
-    text: c.text().default("it's"),
-    bool: c.boolean().default(true),
-    real: c.real().default(1.5),
-    sqlTs: c.timestamp().named("sql_ts").defaultSql(c.nowSql),
-    fnText: c
+    id: columns.integer().autoIncrement(),
+    int: columns.integer().default(7),
+    text: columns.text().default("it's"),
+    bool: columns.boolean().default(true),
+    real: columns.real().default(1.5),
+    sqlTs: columns.timestamp().named("sql_ts").defaultSql(columns.nowSql),
+    fnText: columns
       .text()
       .named("fn_text")
       .defaultFn(() => `fn-${++counter}`),
-    maybe: c.text().nullable(),
+    maybe: columns.text().nullable(),
   });
 
   /**
@@ -109,10 +109,10 @@ export const makeSchema = (c: Columns) => {
    * tests rather than every test that seeds posts.
    */
   const documents = Table.make("documents", {
-    id: c.integer().autoIncrement(),
-    payload: c.json(Payload).nullable(),
-    meta: c.json(PostMeta).default({ tags: ["x"], featured: true }),
-    list: c.json(Schema.Array(Schema.Finite)).nullable(),
+    id: columns.integer().autoIncrement(),
+    payload: columns.json(Payload).nullable(),
+    meta: columns.json(PostMeta).default({ tags: ["x"], featured: true }),
+    list: columns.json(Schema.Array(Schema.Finite)).nullable(),
   });
 
   const app = Database.make("app", { users, posts, comments, samples, defaults, documents });
@@ -125,10 +125,10 @@ export type AppSchema = ReturnType<typeof makeSchema>;
 export type Db = Client.Client<AppSchema["app"]>;
 
 /** Ada, Bob, Cy and Dee, with five posts and three comments. */
-export const seed = (s: AppSchema, db: Db) =>
+export const seed = (state: AppSchema, db: Db) =>
   Effect.gen(function* () {
     const [ada, bob, cy, dee] = yield* db
-      .insert(s.users)
+      .insert(state.users)
       .values([
         { name: "Ada", email: "ada@example.com", isAdmin: true, bio: "Mathematician", age: 36 },
         { name: "Bob", email: "bob@example.com", age: 25 },
@@ -141,7 +141,7 @@ export const seed = (s: AppSchema, db: Db) =>
     assert.isDefined(cy);
     assert.isDefined(dee);
     const [effect, , hello] = yield* db
-      .insert(s.posts)
+      .insert(state.posts)
       .values([
         {
           authorId: ada.id,
@@ -158,7 +158,7 @@ export const seed = (s: AppSchema, db: Db) =>
       .returning();
     assert.isDefined(effect);
     assert.isDefined(hello);
-    yield* db.insert(s.comments).values([
+    yield* db.insert(state.comments).values([
       { postId: effect.id, authorId: bob.id, body: "Nice" },
       { postId: effect.id, authorId: cy.id, body: "+1" },
       { postId: hello.id, authorId: ada.id, body: "Welcome" },
@@ -173,22 +173,33 @@ export const seed = (s: AppSchema, db: Db) =>
  * `seed` first. `bugs` lists the known bugs (bugs.ts) the test hits.
  */
 export const fixture = (h: Harness) => {
-  const s = makeSchema(h.columns);
+  const schema = makeSchema(h.columns);
   const test = <A, E>(
     name: string,
-    f: (db: Db, s: AppSchema) => Effect.Effect<A, E, Env>,
+    transform: (db: Db, s: AppSchema) => Effect.Effect<A, E, Env>,
     bugs?: ReadonlyArray<BugId>,
-  ) => registerTest(h, name, () => Effect.flatMap(setup(h, s.app), (db) => f(db, s)), bugs);
+  ) =>
+    registerTest(
+      h,
+      name,
+      () => Effect.flatMap(setup(h, schema.app), (db) => transform(db, schema)),
+      bugs,
+    );
   const seeded = <A, E>(
     name: string,
-    f: (
+    transform: (
       db: Db,
       s: AppSchema,
       people: Effect.Success<ReturnType<typeof seed>>,
     ) => Effect.Effect<A, E, Env>,
     bugs?: ReadonlyArray<BugId>,
-  ) => test(name, (db) => Effect.flatMap(seed(s, db), (people) => f(db, s, people)), bugs);
-  return { ...s, schema: s, test, seeded };
+  ) =>
+    test(
+      name,
+      (db) => Effect.flatMap(seed(schema, db), (people) => transform(db, schema, people)),
+      bugs,
+    );
+  return { ...schema, schema, test, seeded };
 };
 
 export { TIMEOUT };

@@ -15,33 +15,36 @@ export const types = (h: Harness) => {
   const { test } = fixture(h);
 
   describe("type mapping", () => {
-    test("integers: zero, negatives and the 32-bit edges", (db, s) =>
+    test("integers: zero, negatives and the 32-bit edges", (db, state) =>
       Effect.gen(function* () {
         const values = [0, 1, -1, 2_147_483_647, -2_147_483_648];
-        yield* db.insert(s.samples).values(values.map((int) => ({ int })));
-        const rows = yield* db.select({ int: s.samples.int }).from(s.samples).orderBy(s.samples.id);
-        expect(rows.map((r) => r.int)).toEqual(values.map(Option.some));
+        yield* db.insert(state.samples).values(values.map((int) => ({ int })));
+        const rows = yield* db
+          .select({ int: state.samples.int })
+          .from(state.samples)
+          .orderBy(state.samples.id);
+        expect(rows.map((row) => row.int)).toEqual(values.map(Option.some));
       }));
 
-    test("integer columns reject fractions before they reach the database", (db, s) =>
+    test("integer columns reject fractions before they reach the database", (db, state) =>
       Effect.gen(function* () {
-        const err = yield* failure(db.insert(s.samples).values({ int: 1.5 }));
+        const err = yield* failure(db.insert(state.samples).values({ int: 1.5 }));
         expect(err._tag).toBe("EncodeError");
-        expect(yield* db.select().from(s.samples)).toEqual([]);
+        expect(yield* db.select().from(state.samples)).toEqual([]);
       }));
 
-    test("reals: fractions, negatives, large and small magnitudes", (db, s) =>
+    test("reals: fractions, negatives, large and small magnitudes", (db, state) =>
       Effect.gen(function* () {
         const values = [0, 1.5, -2.25, 0.1, 1e300, 1e-300, 123456789.123];
-        yield* db.insert(s.samples).values(values.map((real) => ({ real })));
+        yield* db.insert(state.samples).values(values.map((real) => ({ real })));
         const rows = yield* db
-          .select({ real: s.samples.real })
-          .from(s.samples)
-          .orderBy(s.samples.id);
-        expect(rows.map((r) => r.real)).toEqual(values.map(Option.some));
+          .select({ real: state.samples.real })
+          .from(state.samples)
+          .orderBy(state.samples.id);
+        expect(rows.map((row) => row.real)).toEqual(values.map(Option.some));
       }));
 
-    test("text: empty, long, unicode and SQL metacharacters", (db, s) =>
+    test("text: empty, long, unicode and SQL metacharacters", (db, state) =>
       Effect.gen(function* () {
         const values = [
           "",
@@ -51,41 +54,41 @@ export const types = (h: Harness) => {
           "tab\tnewline\ncarriage\r",
           "  padded  ",
         ];
-        yield* db.insert(s.samples).values(values.map((text) => ({ text })));
+        yield* db.insert(state.samples).values(values.map((text) => ({ text })));
         const rows = yield* db
-          .select({ text: s.samples.text })
-          .from(s.samples)
-          .orderBy(s.samples.id);
-        expect(rows.map((r) => r.text)).toEqual(values.map(Option.some));
+          .select({ text: state.samples.text })
+          .from(state.samples)
+          .orderBy(state.samples.id);
+        expect(rows.map((row) => row.text)).toEqual(values.map(Option.some));
       }));
 
-    test("booleans round-trip and filter", (db, s) =>
+    test("booleans round-trip and filter", (db, state) =>
       Effect.gen(function* () {
         yield* db
-          .insert(s.samples)
+          .insert(state.samples)
           .values([{ bool: true }, { bool: false }, { bool: Option.none() }]);
         const rows = yield* db
-          .select({ bool: s.samples.bool })
-          .from(s.samples)
-          .orderBy(s.samples.id);
-        expect(rows.map((r) => r.bool)).toEqual([
+          .select({ bool: state.samples.bool })
+          .from(state.samples)
+          .orderBy(state.samples.id);
+        expect(rows.map((row) => row.bool)).toEqual([
           Option.some(true),
           Option.some(false),
           Option.none(),
         ]);
-        const t = yield* db
-          .select({ id: s.samples.id })
-          .from(s.samples)
-          .where(eq(s.samples.bool, true));
-        expect(t).toEqual([{ id: 1 }]);
-        const f = yield* db
-          .select({ id: s.samples.id })
-          .from(s.samples)
-          .where(eq(s.samples.bool, false));
-        expect(f).toEqual([{ id: 2 }]);
+        const firstWhereResult = yield* db
+          .select({ id: state.samples.id })
+          .from(state.samples)
+          .where(eq(state.samples.bool, true));
+        expect(firstWhereResult).toEqual([{ id: 1 }]);
+        const secondWhereResult = yield* db
+          .select({ id: state.samples.id })
+          .from(state.samples)
+          .where(eq(state.samples.bool, false));
+        expect(secondWhereResult).toEqual([{ id: 2 }]);
       }));
 
-    test("timestamps keep millisecond precision, before and after the epoch", (db, s) =>
+    test("timestamps keep millisecond precision, before and after the epoch", (db, state) =>
       Effect.gen(function* () {
         const values = [
           "2024-02-29T23:59:59.999Z",
@@ -93,54 +96,59 @@ export const types = (h: Harness) => {
           "1969-07-20T20:17:40.123Z",
           "2038-01-19T03:14:08.001Z",
         ].map((iso) => DateTime.makeUnsafe(iso));
-        yield* db.insert(s.samples).values(values.map((ts) => ({ ts })));
-        const rows = yield* db.select({ ts: s.samples.ts }).from(s.samples).orderBy(s.samples.id);
-        expect(rows.map((r) => Option.map(r.ts, DateTime.formatIso))).toEqual(
-          values.map((v) => Option.some(DateTime.formatIso(v))),
+        yield* db.insert(state.samples).values(values.map((ts) => ({ ts })));
+        const rows = yield* db
+          .select({ ts: state.samples.ts })
+          .from(state.samples)
+          .orderBy(state.samples.id);
+        expect(rows.map((row) => Option.map(row.ts, DateTime.formatIso))).toEqual(
+          values.map((value) => Option.some(DateTime.formatIso(value))),
         );
       }));
 
-    test("timestamps compare and order chronologically", (db, s) =>
+    test("timestamps compare and order chronologically", (db, state) =>
       Effect.gen(function* () {
-        const a = DateTime.makeUnsafe("2020-01-01T00:00:00Z");
-        const b = DateTime.makeUnsafe("2021-01-01T00:00:00Z");
-        const c = DateTime.makeUnsafe("1999-01-01T00:00:00Z");
-        yield* db.insert(s.samples).values([{ ts: a }, { ts: b }, { ts: c }]);
+        const firstDateTime = DateTime.makeUnsafe("2020-01-01T00:00:00Z");
+        const secondDateTime = DateTime.makeUnsafe("2021-01-01T00:00:00Z");
+        const thirdDateTime = DateTime.makeUnsafe("1999-01-01T00:00:00Z");
+        yield* db
+          .insert(state.samples)
+          .values([{ ts: firstDateTime }, { ts: secondDateTime }, { ts: thirdDateTime }]);
         const rows = yield* db
-          .select({ id: s.samples.id })
-          .from(s.samples)
-          .where(eq(s.samples.ts, b));
+          .select({ id: state.samples.id })
+          .from(state.samples)
+          .where(eq(state.samples.ts, secondDateTime));
         expect(rows).toEqual([{ id: 2 }]);
         const ordered = yield* db
-          .select({ id: s.samples.id })
-          .from(s.samples)
-          .orderBy(s.samples.ts);
-        expect(ordered.map((r) => r.id)).toEqual([3, 1, 2]);
+          .select({ id: state.samples.id })
+          .from(state.samples)
+          .orderBy(state.samples.ts);
+        expect(ordered.map((result) => result.id)).toEqual([3, 1, 2]);
       }));
 
-    test("literal columns accept only their values", (db, s) =>
+    test("literal columns accept only their values", (db, state) =>
       Effect.gen(function* () {
-        yield* db.insert(s.samples).values([{ choice: "a" }, { choice: "c" }]);
+        yield* db.insert(state.samples).values([{ choice: "a" }, { choice: "c" }]);
         const rows = yield* db
-          .select({ choice: s.samples.choice })
-          .from(s.samples)
-          .orderBy(s.samples.id);
+          .select({ choice: state.samples.choice })
+          .from(state.samples)
+          .orderBy(state.samples.id);
         expect(rows).toEqual([{ choice: Option.some("a") }, { choice: Option.some("c") }]);
         // @ts-expect-error not one of the literals: the encoder rejects it at run time too.
-        const err = yield* failure(db.insert(s.samples).values({ choice: "z" }));
+        const err = yield* failure(db.insert(state.samples).values({ choice: "z" }));
         expect(err._tag).toBe("EncodeError");
       }));
 
-    test("a value the schema cannot decode is a DecodeError, not a bad row", (db, s) =>
+    test("a value the schema cannot decode is a DecodeError, not a bad row", (db, state) =>
       Effect.gen(function* () {
         yield* db.sql.unsafe(`INSERT INTO samples (choice) VALUES ('zzz')`);
-        const err = yield* failure(db.select({ choice: s.samples.choice }).from(s.samples));
+        const err = yield* failure(db.select({ choice: state.samples.choice }).from(state.samples));
         expect(err._tag).toBe("DecodeError");
       }));
 
-    test("every nullable column stores and reads NULL", (db, s) =>
+    test("every nullable column stores and reads NULL", (db, state) =>
       Effect.gen(function* () {
-        const [row] = yield* db.insert(s.samples).values({}).returning();
+        const [row] = yield* db.insert(state.samples).values({}).returning();
         expect(row).toEqual({
           id: 1,
           int: Option.none(),
@@ -151,7 +159,7 @@ export const types = (h: Harness) => {
           choice: Option.none(),
         });
         const explicit = yield* db
-          .insert(s.samples)
+          .insert(state.samples)
           .values({
             int: Option.none(),
             real: Option.none(),
@@ -160,19 +168,19 @@ export const types = (h: Harness) => {
             ts: Option.none(),
             choice: Option.none(),
           })
-          .returning({ id: s.samples.id });
+          .returning({ id: state.samples.id });
         expect(explicit).toEqual([{ id: 2 }]);
         const nulls = yield* db
-          .select({ id: s.samples.id })
-          .from(s.samples)
-          .where(isNull(s.samples.int));
+          .select({ id: state.samples.id })
+          .from(state.samples)
+          .where(isNull(state.samples.int));
         expect(nulls).toHaveLength(2);
       }));
 
-    test("column defaults of every type", (db, s) =>
+    test("column defaults of every type", (db, state) =>
       Effect.gen(function* () {
         const row = Array.getUnsafe(
-          yield* db.insert(s.defaults).values({ maybe: "set" }).returning(),
+          yield* db.insert(state.defaults).values({ maybe: "set" }).returning(),
           0,
         );
         expect(row).toMatchObject({
@@ -194,10 +202,10 @@ export const types = (h: Harness) => {
       isFlagged: false,
     };
 
-    test("round-trips nested objects, arrays, unicode and nulls", (db, s) =>
+    test("round-trips nested objects, arrays, unicode and nulls", (db, state) =>
       Effect.gen(function* () {
         const [row] = yield* db
-          .insert(s.documents)
+          .insert(state.documents)
           .values({ payload, list: [3, 2, 1] })
           .returning();
         expect(row).toEqual({
@@ -206,46 +214,46 @@ export const types = (h: Harness) => {
           meta: { tags: ["x"], featured: true },
           list: Option.some([3, 2, 1]),
         });
-        const read = yield* db.select().from(s.documents).one();
+        const read = yield* db.select().from(state.documents).one();
         expect(read).toEqual(row);
       }));
 
-    test("a nullable json column stores SQL NULL", (db, s) =>
+    test("a nullable json column stores SQL NULL", (db, state) =>
       Effect.gen(function* () {
-        yield* db.insert(s.documents).values({ payload: Option.none() });
+        yield* db.insert(state.documents).values({ payload: Option.none() });
         const rows = yield* db
-          .select({ id: s.documents.id })
-          .from(s.documents)
-          .where(isNull(s.documents.payload));
+          .select({ id: state.documents.id })
+          .from(state.documents)
+          .where(isNull(state.documents.payload));
         expect(rows).toEqual([{ id: 1 }]);
       }));
 
-    test("empty arrays and objects", (db, s) =>
+    test("empty arrays and objects", (db, state) =>
       Effect.gen(function* () {
-        yield* db.insert(s.documents).values({ list: [], meta: { tags: [] } });
+        yield* db.insert(state.documents).values({ list: [], meta: { tags: [] } });
         const row = yield* db
-          .select({ list: s.documents.list, meta: s.documents.meta })
-          .from(s.documents)
+          .select({ list: state.documents.list, meta: state.documents.meta })
+          .from(state.documents)
           .one();
         expect(row).toEqual({ list: Option.some([]), meta: { tags: [] } });
       }));
 
-    test("updates a json column", (db, s) =>
+    test("updates a json column", (db, state) =>
       Effect.gen(function* () {
-        yield* db.insert(s.documents).values({});
+        yield* db.insert(state.documents).values({});
         yield* db
-          .update(s.documents)
+          .update(state.documents)
           .set({ meta: { tags: ["a", "b"] } })
           .all();
-        const row = yield* db.select({ meta: s.documents.meta }).from(s.documents).one();
+        const row = yield* db.select({ meta: state.documents.meta }).from(state.documents).one();
         expect(row.meta).toEqual({ tags: ["a", "b"] });
       }));
 
-    test("json that does not match the schema is rejected on the way in", (db, s) =>
+    test("json that does not match the schema is rejected on the way in", (db, state) =>
       Effect.gen(function* () {
         const err = yield* failure(
           // @ts-expect-error text in a list of numbers: the encoder rejects it at run time too.
-          db.insert(s.documents).values({ list: ["nope"] }),
+          db.insert(state.documents).values({ list: ["nope"] }),
         );
         expect(err._tag).toBe("EncodeError");
       }));

@@ -7,17 +7,23 @@ import { Column, Composite } from "../src/index.ts";
 
 /** A NULL field, and a field with a value, as `parseRow` gives them. */
 const NULL = Option.none<string>();
-const v = Option.some<string>;
+const callback = Option.some<string>;
 
 describe("Composite text form", () => {
   it.each([
     ["()", [NULL]],
     ["(,)", [NULL, NULL]],
-    ["(a,)", [v("a"), NULL]],
-    ["(,b)", [NULL, v("b")]],
-    ['("",b)', [v(""), v("b")]],
-    ['("a,b","say ""hi""","back\\\\slash")', [v("a,b"), v('say "hi"'), v("back\\slash")]],
-    ["(1 Main St,Melbourne,3000,f,)", [v("1 Main St"), v("Melbourne"), v("3000"), v("f"), NULL]],
+    ["(a,)", [callback("a"), NULL]],
+    ["(,b)", [NULL, callback("b")]],
+    ['("",b)', [callback(""), callback("b")]],
+    [
+      '("a,b","say ""hi""","back\\\\slash")',
+      [callback("a,b"), callback('say "hi"'), callback("back\\slash")],
+    ],
+    [
+      "(1 Main St,Melbourne,3000,f,)",
+      [callback("1 Main St"), callback("Melbourne"), callback("3000"), callback("f"), NULL],
+    ],
   ] as const)("parses %s", (text, fields) => {
     expect(Composite.parseRow(text)).toEqual(Option.some(fields));
   });
@@ -29,7 +35,13 @@ describe("Composite text form", () => {
   });
 
   it("formats what it parses", () => {
-    const fields = [v("a,b"), NULL, v('say "hi"'), v("back\\slash"), v("")];
+    const fields = [
+      callback("a,b"),
+      NULL,
+      callback('say "hi"'),
+      callback("back\\slash"),
+      callback(""),
+    ];
     expect(Composite.parseRow(Composite.formatRow(fields))).toEqual(Option.some(fields));
   });
 });

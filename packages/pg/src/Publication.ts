@@ -39,7 +39,7 @@ export interface PublishedTable {
 
 /** Publish a table: all of it, or `columns` of it, or the rows `where` allows. */
 export const table = <T extends Table.AnyTable>(
-  t: T,
+  value: T,
   options: {
     readonly columns?: ReadonlyArray<Table.Columns<T>[keyof Table.Columns<T>]>;
     readonly where?:
@@ -47,16 +47,16 @@ export const table = <T extends Table.AnyTable>(
       | ((table: T) => Expr<OrNullable<boolean>, Table.Scope<T>>);
   } = {},
 ): PublishedTable => ({
-  table: t,
-  sql: (c) => {
-    const m = Table.meta(t);
-    const where = Predicate.isFunction(options.where) ? options.where(t) : options.where;
+  table: value,
+  sql: (compiler) => {
+    const metaResult = Table.meta(value);
+    const where = Predicate.isFunction(options.where) ? options.where(value) : options.where;
     const columns: ReadonlyArray<{ readonly name: string }> = options.columns ?? [];
-    return `${Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(m.namespace), m.sqlName)}${
+    return `${Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(metaResult.namespace), metaResult.sqlName)}${
       Array.isReadonlyArrayNonEmpty(columns)
         ? ` (${columns.map((col) => Dialect.postgres.quote(col.name)).join(", ")})`
         : ""
-    }${where ? ` WHERE (${c.node(where.node)})` : ""}`;
+    }${where ? ` WHERE (${compiler.node(where.node)})` : ""}`;
   },
 });
 
@@ -86,15 +86,19 @@ export const make = (name: string, options: Options): Publication =>
       kind: "publication",
       name,
       snapshot: (ctx) => {
-        const c = new Compiler(Dialect.postgres, true);
+        const compiler = new Compiler(Dialect.postgres, true);
         const tables =
           options.tables === "all"
             ? ("all" as const)
-            : options.tables.map((t) => (Table.isTable(t) ? table(t) : t));
+            : options.tables.map((value) => (Table.isTable(value) ? table(value) : value));
         return {
-          dependsOn: tables === "all" ? [] : tables.map((t) => ctx.keyOf(t.table)),
+          dependsOn:
+            tables === "all" ? [] : tables.map((publishedTable) => ctx.keyOf(publishedTable.table)),
           definition: {
-            tables: tables === "all" ? "ALL TABLES" : tables.map((t) => t.sql(c)),
+            tables:
+              tables === "all"
+                ? "ALL TABLES"
+                : tables.map((publishedTable) => publishedTable.sql(compiler)),
             ...definedKeys({
               publish: options.publish !== undefined ? [...options.publish] : undefined,
             }),
@@ -106,54 +110,66 @@ export const make = (name: string, options: Options): Publication =>
     { name },
   );
 
-const q = Dialect.postgres.quote;
+const quote = Dialect.postgres.quote;
 
-const withClause = (d: PublicationDefinition, reset: boolean): string => {
+const withClause = (publicationDefinition: PublicationDefinition, reset: boolean): string => {
   const params = [
-    ...(d.publish !== undefined || reset
+    ...(publicationDefinition.publish !== undefined || reset
       ? [
-          `publish = ${Dialect.postgres.literal((d.publish ?? ["insert", "update", "delete", "truncate"]).join(", "))}`,
+          `publish = ${Dialect.postgres.literal((publicationDefinition.publish ?? ["insert", "update", "delete", "truncate"]).join(", "))}`,
         ]
       : []),
-    ...(d.viaRoot || reset ? [`publish_via_partition_root = ${d.viaRoot === true}`] : []),
+    ...(publicationDefinition.viaRoot || reset
+      ? [`publish_via_partition_root = ${publicationDefinition.viaRoot === true}`]
+      : []),
   ];
   return Array.isReadonlyArrayNonEmpty(params) ? ` WITH (${params.join(", ")})` : "";
 };
 
-const target = (d: PublicationDefinition) =>
-  d.tables === "ALL TABLES"
+const target = (publicationDefinition: PublicationDefinition) =>
+  publicationDefinition.tables === "ALL TABLES"
     ? "FOR ALL TABLES"
-    : Array.isReadonlyArrayNonEmpty(d.tables)
-      ? `FOR TABLE ${d.tables.join(", ")}`
+    : Array.isReadonlyArrayNonEmpty(publicationDefinition.tables)
+      ? `FOR TABLE ${publicationDefinition.tables.join(", ")}`
       : "";
 
 /** The migrator's renderer for `publication` objects. */
 export const kinds = {
   publication: Migration.kind<PublicationDefinition>({
-    create: (o) => {
-      const d = o.definition;
-      const t = target(d);
-      return [`CREATE PUBLICATION ${q(o.name)}${t ? ` ${t}` : ""}${withClause(d, false)}`];
+    create: (options) => {
+      const definition = options.definition;
+      const targetText = target(definition);
+      return [
+        `CREATE PUBLICATION ${quote(options.name)}${targetText ? ` ${targetText}` : ""}${withClause(definition, false)}`,
+      ];
     },
-    drop: (o) => [`DROP PUBLICATION IF EXISTS ${q(o.name)}`],
+    drop: (options) => [`DROP PUBLICATION IF EXISTS ${quote(options.name)}`],
     replace: (before, after) => {
-      const b = before.definition;
-      const a = after.definition;
+      const firstDefinition = before.definition;
+      const secondDefinition = after.definition;
       // FOR ALL TABLES can't be changed in place, nor every table removed.
-      if (a.tables === "ALL TABLES" || b.tables === "ALL TABLES") {
-        if (a.tables !== b.tables) return Option.none();
-      } else if (Array.isReadonlyArrayEmpty(a.tables) && Array.isReadonlyArrayNonEmpty(b.tables))
+      if (secondDefinition.tables === "ALL TABLES" || firstDefinition.tables === "ALL TABLES") {
+        if (secondDefinition.tables !== firstDefinition.tables) return Option.none();
+      } else if (
+        Array.isReadonlyArrayEmpty(secondDefinition.tables) &&
+        Array.isReadonlyArrayNonEmpty(firstDefinition.tables)
+      )
         return Option.none();
       const out: globalThis.Array<string> = [];
-      if (!Equal.equals(a.tables, b.tables)) {
+      if (!Equal.equals(secondDefinition.tables, firstDefinition.tables)) {
         out.push(
           // SAFETY: a publication's `tables` are the qualified names of the tables it publishes.
-          `ALTER PUBLICATION ${q(after.name)} SET TABLE ${(a.tables as ReadonlyArray<string>).join(", ")}`,
+          `ALTER PUBLICATION ${quote(after.name)} SET TABLE ${(secondDefinition.tables as ReadonlyArray<string>).join(", ")}`,
         );
       }
-      if (!Equal.equals([a.publish, a.viaRoot], [b.publish, b.viaRoot])) {
+      if (
+        !Equal.equals(
+          [secondDefinition.publish, secondDefinition.viaRoot],
+          [firstDefinition.publish, firstDefinition.viaRoot],
+        )
+      ) {
         out.push(
-          `ALTER PUBLICATION ${q(after.name)} SET${withClause(a, true).replace(" WITH", "")}`,
+          `ALTER PUBLICATION ${quote(after.name)} SET${withClause(secondDefinition, true).replace(" WITH", "")}`,
         );
       }
       return Option.some(out);

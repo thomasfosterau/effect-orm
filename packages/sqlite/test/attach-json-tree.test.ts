@@ -63,7 +63,7 @@ describe("SQLite ATTACH DATABASE", () => {
           title: Column.text(),
         });
         yield* archive.attach(":memory:");
-        expect((yield* Attach.list).map((d) => d.name)).toContain("archive");
+        expect((yield* Attach.list).map((data) => data.name)).toContain("archive");
         yield* sql.unsafe(
           `CREATE TABLE "archive"."posts" (id INTEGER PRIMARY KEY, title TEXT NOT NULL)`,
         );
@@ -72,7 +72,7 @@ describe("SQLite ATTACH DATABASE", () => {
         expect(yield* db.select({ title: old.title }).from(old)).toEqual([{ title: "kept" }]);
         expect(db.select().from(old).toSQL().sql).toContain(`"archive"."posts"`);
         yield* archive.detach;
-        expect((yield* Attach.list).map((d) => d.name)).not.toContain("archive");
+        expect((yield* Attach.list).map((data) => data.name)).not.toContain("archive");
         expect(() => Attach.make("main")).toThrow(/own schema name/);
       }),
     ),

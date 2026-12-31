@@ -23,20 +23,20 @@ import * as Array from "effect/Array";
 import * as Order from "effect/Order";
 
 // NULLs sort differently on each database: sort here.
-const key = (r: { title: Option.Option<string>; reviewer: Option.Option<string> }) =>
-  `${Option.getOrElse(r.title, () => "~")}/${Option.getOrElse(r.reviewer, () => "~")}`;
+const key = (result: { title: Option.Option<string>; reviewer: Option.Option<string> }) =>
+  `${Option.getOrElse(result.title, () => "~")}/${Option.getOrElse(result.reviewer, () => "~")}`;
 
 export const joins = (h: Harness) => {
   const { seeded } = fixture(h);
 
   describe("joins", () => {
-    seeded("innerJoin with a partial selection", (db, s) =>
+    seeded("innerJoin with a partial selection", (db, state) =>
       Effect.gen(function* () {
         const rows = yield* db
-          .select({ title: s.posts.title, author: s.users.name })
-          .from(s.posts)
-          .innerJoin(s.users, eq(s.posts.authorId, s.users.id))
-          .orderBy(s.posts.id);
+          .select({ title: state.posts.title, author: state.users.name })
+          .from(state.posts)
+          .innerJoin(state.users, eq(state.posts.authorId, state.users.id))
+          .orderBy(state.posts.id);
         expect(rows).toEqual([
           { title: "Effect", author: "Ada" },
           { title: "Drizzle", author: "Ada" },
@@ -47,13 +47,13 @@ export const joins = (h: Harness) => {
       }),
     );
 
-    seeded("innerJoin without a selection nests whole rows by table name", (db, s) =>
+    seeded("innerJoin without a selection nests whole rows by table name", (db, state) =>
       Effect.gen(function* () {
         const rows = yield* db
           .select()
-          .from(s.comments)
-          .innerJoin(s.users, eq(s.comments.authorId, s.users.id))
-          .orderBy(s.comments.id);
+          .from(state.comments)
+          .innerJoin(state.users, eq(state.comments.authorId, state.users.id))
+          .orderBy(state.comments.id);
         expect(rows).toHaveLength(3);
         expect(Array.getUnsafe(rows, 0).comments).toMatchObject({ body: "Nice", postId: 1 });
         expect(Array.getUnsafe(rows, 0).users).toMatchObject({
@@ -63,25 +63,25 @@ export const joins = (h: Harness) => {
       }),
     );
 
-    seeded("innerJoin drops rows without a match", (db, s) =>
+    seeded("innerJoin drops rows without a match", (db, state) =>
       Effect.gen(function* () {
         const rows = yield* db
-          .select({ name: s.users.name })
-          .from(s.users)
-          .innerJoin(s.comments, eq(s.comments.authorId, s.users.id))
-          .orderBy(s.users.id);
+          .select({ name: state.users.name })
+          .from(state.users)
+          .innerJoin(state.comments, eq(state.comments.authorId, state.users.id))
+          .orderBy(state.users.id);
         // Dee wrote no comments.
-        expect(rows.map((r) => r.name)).toEqual(["Ada", "Bob", "Cy"]);
+        expect(rows.map((row) => row.name)).toEqual(["Ada", "Bob", "Cy"]);
       }),
     );
 
-    seeded("leftJoin keeps unmatched rows, with nulls", (db, s) =>
+    seeded("leftJoin keeps unmatched rows, with nulls", (db, state) =>
       Effect.gen(function* () {
         const rows = yield* db
-          .select({ name: s.users.name, title: s.posts.title })
-          .from(s.users)
-          .leftJoin(s.posts, eq(s.posts.authorId, s.users.id))
-          .orderBy(s.users.id, s.posts.id);
+          .select({ name: state.users.name, title: state.posts.title })
+          .from(state.users)
+          .leftJoin(state.posts, eq(state.posts.authorId, state.users.id))
+          .orderBy(state.users.id, state.posts.id);
         expect(rows).toEqual([
           { name: "Ada", title: Option.some("Effect") },
           { name: "Ada", title: Option.some("Drizzle") },
@@ -93,47 +93,47 @@ export const joins = (h: Harness) => {
       }),
     );
 
-    seeded("nested selections come back as nested objects", (db, s) =>
+    seeded("nested selections come back as nested objects", (db, state) =>
       Effect.gen(function* () {
         const rows = yield* db
           .select({
-            id: s.users.id,
-            author: { name: s.users.name, post: { title: s.posts.title } },
+            id: state.users.id,
+            author: { name: state.users.name, post: { title: state.posts.title } },
           })
-          .from(s.users)
-          .leftJoin(s.posts, eq(s.posts.authorId, s.users.id))
-          .where(eq(s.users.name, "Dee"))
-          .orderBy(s.users.id);
+          .from(state.users)
+          .leftJoin(state.posts, eq(state.posts.authorId, state.users.id))
+          .where(eq(state.users.name, "Dee"))
+          .orderBy(state.users.id);
         expect(rows).toEqual([{ id: 4, author: { name: "Dee", post: { title: Option.none() } } }]);
         const one = yield* db
-          .select({ author: { name: s.users.name }, title: s.posts.title })
-          .from(s.posts)
-          .innerJoin(s.users, eq(s.posts.authorId, s.users.id))
-          .where(eq(s.posts.title, "Prisma"));
+          .select({ author: { name: state.users.name }, title: state.posts.title })
+          .from(state.posts)
+          .innerJoin(state.users, eq(state.posts.authorId, state.users.id))
+          .where(eq(state.posts.title, "Prisma"));
         expect(one).toEqual([{ author: { name: "Cy" }, title: "Prisma" }]);
       }),
     );
 
-    seeded("a left-joined table selected whole is null when unmatched", (db, s) =>
+    seeded("a left-joined table selected whole is null when unmatched", (db, state) =>
       Effect.gen(function* () {
         const rows = yield* db
-          .select({ user: s.users, post: s.posts })
-          .from(s.users)
-          .leftJoin(s.posts, eq(s.posts.authorId, s.users.id))
-          .where(eq(s.users.name, "Dee"));
+          .select({ user: state.users, post: state.posts })
+          .from(state.users)
+          .leftJoin(state.posts, eq(state.posts.authorId, state.users.id))
+          .where(eq(state.users.name, "Dee"));
         expect(rows).toHaveLength(1);
         expect(Array.getUnsafe(rows, 0).user.name).toBe("Dee");
         expect(Array.getUnsafe(rows, 0).post).toEqual(Option.none());
       }),
     );
 
-    seeded("a left-joined row whose nullable columns are all null is still a row", (db, s) =>
+    seeded("a left-joined row whose nullable columns are all null is still a row", (db, state) =>
       Effect.gen(function* () {
         const rows = yield* db
-          .select({ name: s.users.name, post: s.posts })
-          .from(s.users)
-          .leftJoin(s.posts, eq(s.posts.authorId, s.users.id))
-          .where(eq(s.posts.title, "Drizzle"));
+          .select({ name: state.users.name, post: state.posts })
+          .from(state.users)
+          .leftJoin(state.posts, eq(state.posts.authorId, state.users.id))
+          .where(eq(state.posts.title, "Drizzle"));
         expect(yield* Effect.fromOption(Array.getUnsafe(rows, 0).post)).toMatchObject({
           title: "Drizzle",
           rating: Option.none(),
@@ -141,40 +141,42 @@ export const joins = (h: Harness) => {
       }),
     );
 
-    seeded("rightJoin keeps every row of the joined table, the earlier ones nullable", (db, s) =>
-      Effect.gen(function* () {
-        const rows = yield* db
-          .select({ body: s.comments.body, name: s.users.name })
-          .from(s.comments)
-          .rightJoin(s.users, eq(s.comments.authorId, s.users.id))
-          .orderBy(s.users.id, s.comments.id);
-        expect(rows).toEqual([
-          { body: Option.some("Welcome"), name: "Ada" },
-          { body: Option.some("Nice"), name: "Bob" },
-          { body: Option.some("+1"), name: "Cy" },
-          { body: Option.none(), name: "Dee" },
-        ]);
-        // Whole rows: the tables before a RIGHT JOIN are null when unmatched.
-        const [dee] = yield* db
-          .select()
-          .from(s.posts)
-          .innerJoin(s.comments, eq(s.comments.postId, s.posts.id))
-          .rightJoin(s.users, eq(s.comments.authorId, s.users.id))
-          .where(eq(s.users.name, "Dee"));
-        expect(dee).toMatchObject({
-          posts: Option.none(),
-          comments: Option.none(),
-          users: { name: "Dee" },
-        });
-      }),
+    seeded(
+      "rightJoin keeps every row of the joined table, the earlier ones nullable",
+      (db, state) =>
+        Effect.gen(function* () {
+          const rows = yield* db
+            .select({ body: state.comments.body, name: state.users.name })
+            .from(state.comments)
+            .rightJoin(state.users, eq(state.comments.authorId, state.users.id))
+            .orderBy(state.users.id, state.comments.id);
+          expect(rows).toEqual([
+            { body: Option.some("Welcome"), name: "Ada" },
+            { body: Option.some("Nice"), name: "Bob" },
+            { body: Option.some("+1"), name: "Cy" },
+            { body: Option.none(), name: "Dee" },
+          ]);
+          // Whole rows: the tables before a RIGHT JOIN are null when unmatched.
+          const [dee] = yield* db
+            .select()
+            .from(state.posts)
+            .innerJoin(state.comments, eq(state.comments.postId, state.posts.id))
+            .rightJoin(state.users, eq(state.comments.authorId, state.users.id))
+            .where(eq(state.users.name, "Dee"));
+          expect(dee).toMatchObject({
+            posts: Option.none(),
+            comments: Option.none(),
+            users: { name: "Dee" },
+          });
+        }),
     );
 
-    seeded("fullJoin keeps unmatched rows of both sides", (db, s) =>
+    seeded("fullJoin keeps unmatched rows of both sides", (db, state) =>
       Effect.gen(function* () {
         const rows = yield* db
-          .select({ title: s.posts.title, reviewer: s.users.name })
-          .from(s.posts)
-          .fullJoin(s.users, eq(s.posts.reviewerId, s.users.id));
+          .select({ title: state.posts.title, reviewer: state.users.name })
+          .from(state.posts)
+          .fullJoin(state.users, eq(state.posts.reviewerId, state.users.id));
         expect(Array.sort(rows, Order.mapInput(Order.String, key))).toEqual([
           { title: Option.some("Drizzle"), reviewer: Option.some("Bob") },
           { title: Option.some("Effect"), reviewer: Option.none() },
@@ -185,35 +187,35 @@ export const joins = (h: Harness) => {
           { title: Option.none(), reviewer: Option.some("Cy") },
           { title: Option.none(), reviewer: Option.some("Dee") },
         ]);
-        const [n] = yield* db
+        const [node] = yield* db
           .select({ n: count() })
-          .from(s.posts)
-          .fullJoin(s.users, eq(s.posts.reviewerId, s.users.id));
-        expect(n).toEqual({ n: 8 });
+          .from(state.posts)
+          .fullJoin(state.users, eq(state.posts.reviewerId, state.users.id));
+        expect(node).toEqual({ n: 8 });
       }),
     );
 
-    seeded("leftJoin then filter for missing rows (anti-join)", (db, s) =>
+    seeded("leftJoin then filter for missing rows (anti-join)", (db, state) =>
       Effect.gen(function* () {
         const rows = yield* db
-          .select({ name: s.users.name })
-          .from(s.users)
-          .leftJoin(s.posts, eq(s.posts.authorId, s.users.id))
-          .where(isNull(s.posts.id));
+          .select({ name: state.users.name })
+          .from(state.users)
+          .leftJoin(state.posts, eq(state.posts.authorId, state.users.id))
+          .where(isNull(state.posts.id));
         expect(rows).toEqual([{ name: "Dee" }]);
       }),
     );
 
-    seeded("self join through Table.alias", (db, s) =>
+    seeded("self join through Table.alias", (db, state) =>
       Effect.gen(function* () {
-        const reviewer = Table.alias(s.users, "reviewer");
+        const reviewer = Table.alias(state.users, "reviewer");
         const rows = yield* db
-          .select({ title: s.posts.title, author: s.users.name, reviewer: reviewer.name })
-          .from(s.posts)
-          .innerJoin(s.users, eq(s.posts.authorId, s.users.id))
-          .leftJoin(reviewer, eq(s.posts.reviewerId, reviewer.id))
-          .orderBy(s.posts.id);
-        expect(rows.map((r) => [r.title, r.author, Option.getOrNull(r.reviewer)])).toEqual([
+          .select({ title: state.posts.title, author: state.users.name, reviewer: reviewer.name })
+          .from(state.posts)
+          .innerJoin(state.users, eq(state.posts.authorId, state.users.id))
+          .leftJoin(reviewer, eq(state.posts.reviewerId, reviewer.id))
+          .orderBy(state.posts.id);
+        expect(rows.map((row) => [row.title, row.author, Option.getOrNull(row.reviewer)])).toEqual([
           ["Effect", "Ada", null],
           ["Drizzle", "Ada", "Bob"],
           ["Hello world", "Bob", null],
@@ -223,33 +225,33 @@ export const joins = (h: Harness) => {
       }),
     );
 
-    seeded("an alias can be the FROM table", (db, s) =>
+    seeded("an alias can be the FROM table", (db, state) =>
       Effect.gen(function* () {
-        const u = Table.alias(s.users, "u");
+        const aliasResult = Table.alias(state.users, "u");
         const rows = yield* db
-          .select({ name: u.name })
-          .from(u)
-          .where(gt(u.age, 30))
-          .orderBy(desc(u.age));
-        expect(rows.map((r) => r.name)).toEqual(["Dee", "Ada"]);
+          .select({ name: aliasResult.name })
+          .from(aliasResult)
+          .where(gt(aliasResult.age, 30))
+          .orderBy(desc(aliasResult.age));
+        expect(rows.map((row) => row.name)).toEqual(["Dee", "Ada"]);
       }),
     );
 
-    seeded("three tables: comments, their posts and their authors", (db, s) =>
+    seeded("three tables: comments, their posts and their authors", (db, state) =>
       Effect.gen(function* () {
-        const postAuthor = Table.alias(s.users, "post_author");
+        const postAuthor = Table.alias(state.users, "post_author");
         const rows = yield* db
           .select({
-            body: s.comments.body,
-            commenter: s.users.name,
-            post: s.posts.title,
+            body: state.comments.body,
+            commenter: state.users.name,
+            post: state.posts.title,
             postAuthor: postAuthor.name,
           })
-          .from(s.comments)
-          .innerJoin(s.users, eq(s.comments.authorId, s.users.id))
-          .innerJoin(s.posts, eq(s.comments.postId, s.posts.id))
-          .innerJoin(postAuthor, eq(s.posts.authorId, postAuthor.id))
-          .orderBy(s.comments.id);
+          .from(state.comments)
+          .innerJoin(state.users, eq(state.comments.authorId, state.users.id))
+          .innerJoin(state.posts, eq(state.comments.postId, state.posts.id))
+          .innerJoin(postAuthor, eq(state.posts.authorId, postAuthor.id))
+          .orderBy(state.comments.id);
         expect(rows).toEqual([
           { body: "Nice", commenter: "Bob", post: "Effect", postAuthor: "Ada" },
           { body: "+1", commenter: "Cy", post: "Effect", postAuthor: "Ada" },
@@ -258,13 +260,16 @@ export const joins = (h: Harness) => {
       }),
     );
 
-    seeded("join conditions with several predicates", (db, s) =>
+    seeded("join conditions with several predicates", (db, state) =>
       Effect.gen(function* () {
         const rows = yield* db
-          .select({ name: s.users.name, title: s.posts.title })
-          .from(s.users)
-          .leftJoin(s.posts, and(eq(s.posts.authorId, s.users.id), eq(s.posts.status, "published")))
-          .orderBy(s.users.id, s.posts.id);
+          .select({ name: state.users.name, title: state.posts.title })
+          .from(state.users)
+          .leftJoin(
+            state.posts,
+            and(eq(state.posts.authorId, state.users.id), eq(state.posts.status, "published")),
+          )
+          .orderBy(state.users.id, state.posts.id);
         expect(rows).toEqual([
           { name: "Ada", title: Option.some("Effect") },
           { name: "Ada", title: Option.some("SQL") },
@@ -275,14 +280,14 @@ export const joins = (h: Harness) => {
       }),
     );
 
-    seeded("aggregates over a left join (count of the nullable side)", (db, s) =>
+    seeded("aggregates over a left join (count of the nullable side)", (db, state) =>
       Effect.gen(function* () {
         const rows = yield* db
-          .select({ name: s.users.name, posts: count(s.posts.id) })
-          .from(s.users)
-          .leftJoin(s.posts, eq(s.posts.authorId, s.users.id))
-          .groupBy(s.users.id, s.users.name)
-          .orderBy(asc(s.users.id));
+          .select({ name: state.users.name, posts: count(state.posts.id) })
+          .from(state.users)
+          .leftJoin(state.posts, eq(state.posts.authorId, state.users.id))
+          .groupBy(state.users.id, state.users.name)
+          .orderBy(asc(state.users.id));
         expect(rows).toEqual([
           { name: "Ada", posts: 3 },
           { name: "Bob", posts: 1 },
@@ -292,15 +297,15 @@ export const joins = (h: Harness) => {
       }),
     );
 
-    seeded("ambiguous column names across tables decode into the right keys", (db, s) =>
+    seeded("ambiguous column names across tables decode into the right keys", (db, state) =>
       Effect.gen(function* () {
         // Both tables have id, author_id and created_at columns.
         const rows = yield* db
-          .select({ commentId: s.comments.id, postId: s.posts.id, userId: s.users.id })
-          .from(s.comments)
-          .innerJoin(s.posts, eq(s.comments.postId, s.posts.id))
-          .innerJoin(s.users, eq(s.comments.authorId, s.users.id))
-          .orderBy(s.comments.id);
+          .select({ commentId: state.comments.id, postId: state.posts.id, userId: state.users.id })
+          .from(state.comments)
+          .innerJoin(state.posts, eq(state.comments.postId, state.posts.id))
+          .innerJoin(state.users, eq(state.comments.authorId, state.users.id))
+          .orderBy(state.comments.id);
         expect(rows).toEqual([
           { commentId: 1, postId: 1, userId: 2 },
           { commentId: 2, postId: 1, userId: 3 },
@@ -309,17 +314,17 @@ export const joins = (h: Harness) => {
       }),
     );
 
-    seeded("JOIN ... USING and NATURAL JOIN", (db, s) =>
+    seeded("JOIN ... USING and NATURAL JOIN", (db, state) =>
       Effect.gen(function* () {
         // posts.author_id and comments.author_id: each post with the
         // comments its author wrote.
-        const q = db
-          .select({ title: s.posts.title, body: s.comments.body })
-          .from(s.posts)
-          .innerJoin(s.comments, using("authorId"))
-          .orderBy(asc(s.posts.title));
-        expect(q.toSQL().sql).toContain(`INNER JOIN "comments" USING ("author_id")`);
-        expect(yield* q).toEqual([
+        const firstSelectQuery = db
+          .select({ title: state.posts.title, body: state.comments.body })
+          .from(state.posts)
+          .innerJoin(state.comments, using("authorId"))
+          .orderBy(asc(state.posts.title));
+        expect(firstSelectQuery.toSQL().sql).toContain(`INNER JOIN "comments" USING ("author_id")`);
+        expect(yield* firstSelectQuery).toEqual([
           { title: "Drizzle", body: "Welcome" },
           { title: "Effect", body: "Welcome" },
           { title: "Hello world", body: "Nice" },
@@ -328,27 +333,27 @@ export const joins = (h: Harness) => {
         ]);
         // NATURAL: every shared name (here, only authorId).
         const mine = db
-          .select({ authorId: s.posts.authorId, title: s.posts.title })
-          .from(s.posts)
+          .select({ authorId: state.posts.authorId, title: state.posts.title })
+          .from(state.posts)
           .as("mine");
         const said = db
-          .select({ authorId: s.comments.authorId, body: s.comments.body })
-          .from(s.comments)
-          .where(eq(s.comments.body, "Nice"))
+          .select({ authorId: state.comments.authorId, body: state.comments.body })
+          .from(state.comments)
+          .where(eq(state.comments.body, "Nice"))
           .as("said");
-        const n = db.select({ title: mine.title, body: said.body }).from(mine);
-        const naturalJoin = n.leftJoin(said, natural()).orderBy(asc(mine.title));
+        const secondSelectQuery = db.select({ title: mine.title, body: said.body }).from(mine);
+        const naturalJoin = secondSelectQuery.leftJoin(said, natural()).orderBy(asc(mine.title));
         expect(naturalJoin.toSQL().sql).toContain(`NATURAL LEFT JOIN (`);
         const rows = yield* naturalJoin;
-        expect(rows.find((r) => r.title === "Hello world")).toEqual({
+        expect(rows.find((row) => row.title === "Hello world")).toEqual({
           title: "Hello world",
           body: Option.some("Nice"),
         });
-        expect(rows.filter((r) => Option.isNone(r.body))).toHaveLength(4);
+        expect(rows.filter((row) => Option.isNone(row.body))).toHaveLength(4);
         // A key the tables before don't have: checked when compiled (the
         // type checks only the joined table's keys).
         expect(() =>
-          db.select().from(s.posts).innerJoin(s.comments, using("postId")).toSQL(),
+          db.select().from(state.posts).innerJoin(state.comments, using("postId")).toSQL(),
         ).toThrow(`no table before comments has a column postId`);
       }),
     );

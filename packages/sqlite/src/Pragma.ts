@@ -22,25 +22,25 @@ import * as Record from "effect/Record";
 
 type Pragma<A> = Effect.Effect<A, SqlError, SqlClient.SqlClient>;
 
-const q = Dialect.sqlite.quote;
+const quote = Dialect.sqlite.quote;
 
 const rows = <A extends object>(statement: string): Pragma<ReadonlyArray<A>> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) => sql.unsafe<A>(statement).withoutTransform);
 
 /** The first column of the first row. */
 const value = (statement: string): Pragma<unknown> =>
-  Effect.map(rows<MutableRow>(statement), (r) => {
-    const first = r[0];
+  Effect.map(rows<MutableRow>(statement), (mutableRows) => {
+    const first = mutableRows[0];
     return first === undefined ? undefined : Record.values(first)[0];
   });
 
-const tableName = (t: Table.AnyTable | string) =>
-  Predicate.isString(t) ? q(t) : q(Table.meta(t).sqlName);
+const tableName = (target: Table.AnyTable | string) =>
+  Predicate.isString(target) ? quote(target) : quote(Table.meta(target).sqlName);
 
 /** `PRAGMA foreign_keys`: whether foreign keys are enforced on this connection. */
 export const foreignKeys: Pragma<boolean> = Effect.map(
   value("PRAGMA foreign_keys"),
-  (v) => Number(v) === 1,
+  (innerValue) => Number(innerValue) === 1,
 );
 
 /** `PRAGMA foreign_keys = ON | OFF` (no effect inside a transaction). */
@@ -53,7 +53,7 @@ export type JournalMode = "delete" | "truncate" | "persist" | "memory" | "wal" |
 export const journalMode: Pragma<JournalMode> = Effect.map(
   value("PRAGMA journal_mode"),
   // SAFETY: SQLite reports the journal mode as one of `JournalMode`'s values, in any case.
-  (v) => String(v).toLowerCase() as JournalMode,
+  (innerValue) => String(innerValue).toLowerCase() as JournalMode,
 );
 
 /**
@@ -64,7 +64,7 @@ export const setJournalMode = (mode: JournalMode): Pragma<JournalMode> =>
   Effect.map(
     value(`PRAGMA journal_mode = ${mode.toUpperCase()}`),
     // SAFETY: SQLite reports the journal mode as one of `JournalMode`'s values, in any case.
-    (v) => String(v).toLowerCase() as JournalMode,
+    (innerValue) => String(innerValue).toLowerCase() as JournalMode,
   );
 
 /** `PRAGMA user_version`: an integer the application keeps in the database header. */
@@ -98,20 +98,20 @@ export const tableInfo = (table: Table.AnyTable | string): Pragma<ReadonlyArray<
       dflt_value: SqlNullable<string>;
       pk: number | bigint;
     }>(`PRAGMA table_info(${tableName(table)})`),
-    (r) =>
-      r.map((c) => ({
-        cid: Number(c.cid),
-        name: c.name,
-        type: c.type,
-        notNull: Number(c.notnull) === 1,
-        defaultValue: Option.fromNullOr(c.dflt_value),
-        primaryKey: Number(c.pk),
+    (result) =>
+      result.map((current) => ({
+        cid: Number(current.cid),
+        name: current.name,
+        type: current.type,
+        notNull: Number(current.notnull) === 1,
+        defaultValue: Option.fromNullOr(current.dflt_value),
+        primaryKey: Number(current.pk),
       })),
   );
 
 const problems = (statement: string): Pragma<ReadonlyArray<string>> =>
-  Effect.map(rows<MutableRow>(statement), (r) => {
-    const messages = r.map((row) => String(Record.values(row)[0]));
+  Effect.map(rows<MutableRow>(statement), (mutableRows) => {
+    const messages = mutableRows.map((row) => String(Record.values(row)[0]));
     return messages.length === 1 && messages[0] === "ok" ? [] : messages;
   });
 
@@ -149,12 +149,12 @@ export const foreignKeyCheck = (
         ? "PRAGMA foreign_key_check"
         : `PRAGMA foreign_key_check(${tableName(table)})`,
     ),
-    (r) =>
-      r.map((v) => ({
-        table: v.table,
-        rowid: Option.map(Option.fromNullOr(v.rowid), Number),
-        parent: v.parent,
-        fkid: Number(v.fkid),
+    (result) =>
+      result.map((innerValue) => ({
+        table: innerValue.table,
+        rowid: Option.map(Option.fromNullOr(innerValue.rowid), Number),
+        parent: innerValue.parent,
+        fkid: Number(innerValue.fkid),
       })),
   );
 
@@ -181,6 +181,6 @@ export const reindex = (target?: Table.AnyTable | { readonly name: string }): Pr
     rows(
       target === undefined
         ? "REINDEX"
-        : `REINDEX ${Table.isTable(target) ? tableName(target) : q(target.name)}`,
+        : `REINDEX ${Table.isTable(target) ? tableName(target) : quote(target.name)}`,
     ),
   );

@@ -100,7 +100,7 @@ const isRelations = (on: GrantTarget): on is ReadonlyArray<Table.AnyTable> =>
 export const grant = (role: Role, privileges: ReadonlyArray<Privilege>, on: GrantTarget): Grant => {
   if (Array.isReadonlyArrayEmpty(privileges))
     throw new DeclarationError({ message: `Grant to ${role.name}: no privileges` });
-  const sorted = privilegeOrder.filter((p) => privileges.includes(p));
+  const sorted = privilegeOrder.filter((privilege) => privileges.includes(privilege));
   const relations = isRelations(on) ? on : undefined;
   if (relations !== undefined && Array.isReadonlyArrayEmpty(relations)) {
     throw new DeclarationError({ message: `Grant to ${role.name}: no tables` });
@@ -110,7 +110,7 @@ export const grant = (role: Role, privileges: ReadonlyArray<Privilege>, on: Gran
     relations !== undefined ? undefined : "schema" in on ? on.schema : (on as PgSchema).name;
   const target =
     relations !== undefined
-      ? relations.map((t) => Table.qualifiedName(t)).join(",")
+      ? relations.map((relation) => Table.qualifiedName(relation)).join(",")
       : `schema ${schemaName}`;
   return SchemaObject.make(
     {
@@ -119,8 +119,8 @@ export const grant = (role: Role, privileges: ReadonlyArray<Privilege>, on: Gran
       snapshot: (ctx) => {
         const dependsOn = [ctx.keyOf(role)];
         if (relations !== undefined) {
-          Array.forEach(relations, (t) => {
-            dependsOn.push(ctx.keyOf(t));
+          Array.forEach(relations, (relation) => {
+            dependsOn.push(ctx.keyOf(relation));
           });
         } else if (SchemaObject.isSchemaObject(on)) {
           dependsOn.push(ctx.keyOf(on));
@@ -132,11 +132,11 @@ export const grant = (role: Role, privileges: ReadonlyArray<Privilege>, on: Gran
             privileges: sorted,
             ...(relations !== undefined
               ? {
-                  relations: relations.map((t) => {
-                    const m = Table.meta(t);
+                  relations: relations.map((relation) => {
+                    const tableMeta = Table.meta(relation);
                     return {
-                      name: m.sqlName,
-                      ...definedKeys({ namespace: m.namespace }),
+                      name: tableMeta.sqlName,
+                      ...definedKeys({ namespace: tableMeta.namespace }),
                     };
                   }),
                 }
@@ -154,43 +154,43 @@ export const grant = (role: Role, privileges: ReadonlyArray<Privilege>, on: Gran
 // ---------------------------------------------------------------------------
 
 const pg = Dialect.postgres;
-const q = pg.quote;
+const quote = pg.quote;
 
-const grantStatements = (d: GrantDefinition): ReadonlyArray<string> => {
-  const privileges = d.privileges.join(", ");
-  const role = q(d.role);
-  if (d.schema !== undefined) {
-    const s = q(d.schema);
+const grantStatements = (grantDefinition: GrantDefinition): ReadonlyArray<string> => {
+  const privileges = grantDefinition.privileges.join(", ");
+  const role = quote(grantDefinition.role);
+  if (grantDefinition.schema !== undefined) {
+    const text = quote(grantDefinition.schema);
     return [
-      `GRANT USAGE ON SCHEMA ${s} TO ${role}`,
-      `GRANT ${privileges} ON ALL TABLES IN SCHEMA ${s} TO ${role}`,
-      `ALTER DEFAULT PRIVILEGES IN SCHEMA ${s} GRANT ${privileges} ON TABLES TO ${role}`,
+      `GRANT USAGE ON SCHEMA ${text} TO ${role}`,
+      `GRANT ${privileges} ON ALL TABLES IN SCHEMA ${text} TO ${role}`,
+      `ALTER DEFAULT PRIVILEGES IN SCHEMA ${text} GRANT ${privileges} ON TABLES TO ${role}`,
     ];
   }
-  const relations = d.relations ?? [];
+  const relations = grantDefinition.relations ?? [];
   const namespaces = Array.dedupe(
-    relations.flatMap((r) => (r.namespace === undefined ? [] : [r.namespace])),
+    relations.flatMap((relation) => (relation.namespace === undefined ? [] : [relation.namespace])),
   );
   return [
-    ...namespaces.map((n) => `GRANT USAGE ON SCHEMA ${q(n)} TO ${role}`),
-    `GRANT ${privileges} ON ${relations.map((r) => Dialect.quoteQualified(pg, Option.fromUndefinedOr(r.namespace), r.name)).join(", ")} TO ${role}`,
+    ...namespaces.map((namespace) => `GRANT USAGE ON SCHEMA ${quote(namespace)} TO ${role}`),
+    `GRANT ${privileges} ON ${relations.map((relation) => Dialect.quoteQualified(pg, Option.fromUndefinedOr(relation.namespace), relation.name)).join(", ")} TO ${role}`,
   ];
 };
 
-const revokeStatements = (d: GrantDefinition): ReadonlyArray<string> => {
-  const privileges = d.privileges.join(", ");
-  const role = q(d.role);
-  if (d.schema !== undefined) {
-    const s = q(d.schema);
+const revokeStatements = (grantDefinition: GrantDefinition): ReadonlyArray<string> => {
+  const privileges = grantDefinition.privileges.join(", ");
+  const role = quote(grantDefinition.role);
+  if (grantDefinition.schema !== undefined) {
+    const text = quote(grantDefinition.schema);
     return [
-      `ALTER DEFAULT PRIVILEGES IN SCHEMA ${s} REVOKE ${privileges} ON TABLES FROM ${role}`,
-      `REVOKE ${privileges} ON ALL TABLES IN SCHEMA ${s} FROM ${role}`,
-      `REVOKE USAGE ON SCHEMA ${s} FROM ${role}`,
+      `ALTER DEFAULT PRIVILEGES IN SCHEMA ${text} REVOKE ${privileges} ON TABLES FROM ${role}`,
+      `REVOKE ${privileges} ON ALL TABLES IN SCHEMA ${text} FROM ${role}`,
+      `REVOKE USAGE ON SCHEMA ${text} FROM ${role}`,
     ];
   }
-  const relations = d.relations ?? [];
+  const relations = grantDefinition.relations ?? [];
   return [
-    `REVOKE ${privileges} ON ${relations.map((r) => Dialect.quoteQualified(pg, Option.fromUndefinedOr(r.namespace), r.name)).join(", ")} FROM ${role}`,
+    `REVOKE ${privileges} ON ${relations.map((relation) => Dialect.quoteQualified(pg, Option.fromUndefinedOr(relation.namespace), relation.name)).join(", ")} FROM ${role}`,
   ];
 };
 
@@ -198,15 +198,17 @@ const revokeStatements = (d: GrantDefinition): ReadonlyArray<string> => {
 export const kinds = {
   role: {
     // Roles are cluster-wide: adopt one that exists already.
-    create: (o: Snapshot.ObjectSnapshot) => [
-      `DO $$ BEGIN CREATE ROLE ${q(o.name)} NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$`,
+    create: (objectSnapshot: Snapshot.ObjectSnapshot) => [
+      `DO $$ BEGIN CREATE ROLE ${quote(objectSnapshot.name)} NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$`,
     ],
-    drop: (o: Snapshot.ObjectSnapshot) => [`DROP ROLE IF EXISTS ${q(o.name)}`],
+    drop: (objectSnapshot: Snapshot.ObjectSnapshot) => [
+      `DROP ROLE IF EXISTS ${quote(objectSnapshot.name)}`,
+    ],
     replace: () => Option.some([]),
   },
   grant: Migration.kind<GrantDefinition>({
-    create: (o) => grantStatements(o.definition),
-    drop: (o) => revokeStatements(o.definition),
+    create: (options) => grantStatements(options.definition),
+    drop: (options) => revokeStatements(options.definition),
     replace: (before, after) =>
       Option.some([...revokeStatements(before.definition), ...grantStatements(after.definition)]),
   }),
@@ -214,4 +216,4 @@ export const kinds = {
 
 /** `GRANT <roles> TO <member>`: make a login role a member of declared roles. */
 export const grantTo = (roles: ReadonlyArray<Role | string>, member: string): string =>
-  `GRANT ${roles.map((r) => q(Predicate.isString(r) ? r : r.name)).join(", ")} TO ${q(member)}`;
+  `GRANT ${roles.map((role) => quote(Predicate.isString(role) ? role : role.name)).join(", ")} TO ${quote(member)}`;

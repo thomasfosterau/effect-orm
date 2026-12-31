@@ -55,23 +55,23 @@ export const make = <T extends Table.AnyTable>(
 ): Statistics<T> => {
   if (Array.isReadonlyArrayEmpty(on))
     throw new DeclarationError({ message: `Statistics ${name}: no keys` });
-  const m = Table.meta(table);
+  const metaResult = Table.meta(table);
   return SchemaObject.make(
     defined<SchemaObject.Definition>({
       kind: "statistics",
       name,
       // Statistics live in their table's schema.
-      namespace: m.namespace,
+      namespace: metaResult.namespace,
       snapshot: (ctx) => {
-        const c = new Compiler(Dialect.postgres, true);
+        const compiler = new Compiler(Dialect.postgres, true);
         return {
           dependsOn: [ctx.keyOf(table)],
           definition: {
-            table: m.sqlName,
-            ...definedKeys({ tableNamespace: m.namespace }),
-            on: on.map((e) => {
-              const sql = c.node(e.node, false);
-              return e.node._tag === "Column" ? sql : `(${sql})`;
+            table: metaResult.sqlName,
+            ...definedKeys({ tableNamespace: metaResult.namespace }),
+            on: on.map((expr) => {
+              const sql = compiler.node(expr.node, false);
+              return expr.node._tag === "Column" ? sql : `(${sql})`;
             }),
             ...definedKeys({
               kinds:
@@ -86,24 +86,30 @@ export const make = <T extends Table.AnyTable>(
   );
 };
 
-const qn = (o: Snapshot.ObjectSnapshot) =>
-  Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(o.namespace), o.name);
+const qn = (objectSnapshot: Snapshot.ObjectSnapshot) =>
+  Dialect.quoteQualified(
+    Dialect.postgres,
+    Option.fromUndefinedOr(objectSnapshot.namespace),
+    objectSnapshot.name,
+  );
 
 /** The migrator's renderer for `statistics` objects. */
 export const kinds = {
   statistics: Migration.kind<StatisticsDefinition>({
-    create: (o) => {
-      const d = o.definition;
+    create: (options) => {
+      const definition = options.definition;
       return [
-        `CREATE STATISTICS ${qn(o)}${d.kinds ? ` (${d.kinds.join(", ")})` : ""} ON ${d.on.join(", ")} FROM ${Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(d.tableNamespace), d.table)}`,
-        ...(d.target !== undefined ? [`ALTER STATISTICS ${qn(o)} SET STATISTICS ${d.target}`] : []),
+        `CREATE STATISTICS ${qn(options)}${definition.kinds ? ` (${definition.kinds.join(", ")})` : ""} ON ${definition.on.join(", ")} FROM ${Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(definition.tableNamespace), definition.table)}`,
+        ...(definition.target !== undefined
+          ? [`ALTER STATISTICS ${qn(options)} SET STATISTICS ${definition.target}`]
+          : []),
       ];
     },
-    drop: (o) => [`DROP STATISTICS IF EXISTS ${qn(o)}`],
+    drop: (options) => [`DROP STATISTICS IF EXISTS ${qn(options)}`],
     replace: (before, after) => {
-      const { target: tb, ...b } = before.definition;
-      const { target: ta, ...a } = after.definition;
-      if (!Equal.equals(a, b)) return Option.none();
+      const { target: tb, ...firstRest } = before.definition;
+      const { target: ta, ...secondRest } = after.definition;
+      if (!Equal.equals(secondRest, firstRest)) return Option.none();
       return Option.some(
         tb === ta ? [] : [`ALTER STATISTICS ${qn(after)} SET STATISTICS ${ta ?? -1}`],
       );

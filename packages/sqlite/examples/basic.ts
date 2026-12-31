@@ -48,8 +48,8 @@ export type User = Table.Select<typeof users>;
 // --- The database, and a service holding its client ---------------------------
 
 // A view, typed from its query, and an index. The migrator creates both.
-const popularPosts = View.make("popular_posts", (q) =>
-  q
+const popularPosts = View.make("popular_posts", (queryBuilders) =>
+  queryBuilders
     .select({ title: posts.title, author: users.name, views: posts.views })
     .from(posts)
     .innerJoin(users, eq(posts.authorId, users.id))
@@ -104,7 +104,9 @@ const program = Effect.fn("example.program")(function* () {
     .insert(users)
     .values({ name: "Ada again", email: "ada@example.com" })
     .pipe(
-      Effect.catchTag("UniqueViolation", (e) => Console.log("insert failed:", e._tag, e.columns)),
+      Effect.catchTag("UniqueViolation", (uniqueViolation) =>
+        Console.log("insert failed:", uniqueViolation._tag, uniqueViolation.columns),
+      ),
     );
 });
 

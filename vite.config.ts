@@ -73,13 +73,6 @@ export default defineConfig({
       // Fires on every `as`. Casts are held by `no-unsafe-type-assertion` and
       // `require-safety-comment-for-type-assertion`.
       "effect/casting-awareness": "off",
-      // Superseded by `effect/keep-effect-import-names`, which wants each
-      // module under its own name (`Array`, `Record`, …); the globals are
-      // reached through `globalThis`.
-      "effect/prefer-namespace-imports": "off",
-      // Exempts only a callee named `Array`, so it flags `Arr.sort`, the form
-      // the house alias requires.
-      "effect/prefer-array-sort": "off",
       // `typescript/no-explicit-any` holds `any` at error, with its scoped
       // exceptions for the type-level seams below; this duplicate would
       // need the same exceptions twice.
@@ -124,6 +117,21 @@ export default defineConfig({
       typeCheck: true,
     },
     overrides: [
+      // These use the library's own `Predicate` type (from `Expr`), so
+      // `effect/Predicate` can't take that name there.
+      {
+        files: [
+          "packages/core/src/Expr.ts",
+          "packages/core/src/TableIndex.ts",
+          "packages/core/src/Json.ts",
+          "packages/core/src/Relation.ts",
+          "packages/sqlite/src/Fts5.ts",
+          "packages/sqlite/src/SqliteVec.ts",
+          "packages/core/src/internal/query/insert.ts",
+          "packages/core/src/internal/keys.ts",
+        ],
+        rules: { "effect/prefer-namespace-imports": "off" },
+      },
       // Alchemy's convention is a `providers()` function per package
       // (`Layer.mergeAll(EffectOrm.providers(), Neon.providers())`); making these
       // values would break every stack that calls them.

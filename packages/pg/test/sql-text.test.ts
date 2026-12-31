@@ -16,8 +16,8 @@ const forged = "x\u00000\u0000";
 describe("NUL in SQL text", () => {
   it("is refused in JSON path keys", () => {
     [false, true].forEach((inline) => {
-      const c = new Dialect.Compiler(Dialect.postgres, inline);
-      expect(() => c.node(Json.get(prefs.doc, forged).node)).toThrow(/NUL/);
+      const compiler = new Dialect.Compiler(Dialect.postgres, inline);
+      expect(() => compiler.node(Json.get(prefs.doc, forged).node)).toThrow(/NUL/);
     });
   });
 
@@ -29,7 +29,7 @@ describe("NUL in SQL text", () => {
   });
 
   it("leaves ordinary keys alone", () => {
-    const c = new Dialect.Compiler(Dialect.postgres, true);
-    expect(c.node(Json.get(prefs.doc, "it's").node)).toBe(`("prefs"."doc" -> 'it''s')`);
+    const compiler = new Dialect.Compiler(Dialect.postgres, true);
+    expect(compiler.node(Json.get(prefs.doc, "it's").node)).toBe(`("prefs"."doc" -> 'it''s')`);
   });
 });

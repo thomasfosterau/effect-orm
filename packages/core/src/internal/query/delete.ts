@@ -44,21 +44,26 @@ import { mutationTarget, writeOf } from "./state.ts";
 import type { NewSource } from "./update.ts";
 
 /** The statement's SQL, rendered with `c` (a statement's own, or an outer one's for a CTE). */
-export const renderDelete = (c: Compiler, s: MutationState, returning?: Plan): string => {
-  if (s.from?.length) postgresOnly(c, "DELETE ... USING statements");
-  const qualify = (s.from?.length ?? 0) > 0;
-  let sql = `DELETE FROM ${quoteTable(c, s.table)}`;
-  sql += renderMutationFrom(c, "USING", s);
-  if (s.where.length) sql += ` WHERE ${andAll(c, s.where, qualify)}`;
-  if (returning) sql += ` RETURNING ${renderFields(c, returning, qualifyReturning(c, qualify))}`;
+export const renderDelete = (
+  compiler: Compiler,
+  mutationState: MutationState,
+  returning?: Plan,
+): string => {
+  if (mutationState.from?.length) postgresOnly(compiler, "DELETE ... USING statements");
+  const qualify = (mutationState.from?.length ?? 0) > 0;
+  let sql = `DELETE FROM ${quoteTable(compiler, mutationState.table)}`;
+  sql += renderMutationFrom(compiler, "USING", mutationState);
+  if (mutationState.where.length) sql += ` WHERE ${andAll(compiler, mutationState.where, qualify)}`;
+  if (returning)
+    sql += ` RETURNING ${renderFields(compiler, returning, qualifyReturning(compiler, qualify))}`;
   return sql;
 };
 
 export const compileDelete =
-  (s: MutationState, returning?: Plan) =>
+  (mutationState: MutationState, returning?: Plan) =>
   (dialect: Dialect): Compiled => {
-    const c = new Compiler(dialect);
-    return c.done(renderDelete(c, s, returning));
+    const compiler = new Compiler(dialect);
+    return compiler.done(renderDelete(compiler, mutationState, returning));
   };
 
 export class DeleteQuery<
@@ -85,7 +90,7 @@ export class DeleteQuery<
       this.state.conn,
       this.state.table,
       mutationTarget("DELETE", this.state.table),
-      (plan) => (c) => renderDelete(c, this.state, plan),
+      (plan) => (compiler) => renderDelete(compiler, this.state, plan),
       returningPlan(this.state.table, selection),
       returningKeys(this.state.table, mutationKeys(this.state), selection),
       writeOf(this.state.table),

@@ -35,17 +35,17 @@ const Profile = Schema.Struct({
 type Profile = typeof Profile.Type;
 
 const makeSchema = (h: Harness) => {
-  const c = h.columns;
+  const columns = h.columns;
   const people = Table.make("people", {
-    id: c.integer().autoIncrement(),
-    name: c.text(),
-    profile: c.json(Profile),
-    extra: c.json(Schema.Struct({ note: Schema.String })).nullable(),
+    id: columns.integer().autoIncrement(),
+    name: columns.text(),
+    profile: columns.json(Profile),
+    extra: columns.json(Schema.Struct({ note: Schema.String })).nullable(),
   });
   const orders = Table.make("orders", {
-    id: c.integer().autoIncrement(),
-    personId: c.integer(),
-    total: c.real(),
+    id: columns.integer().autoIncrement(),
+    personId: columns.integer(),
+    total: columns.real(),
   });
   return { people, orders, db: Database.make("json", { people, orders }) };
 };
@@ -74,31 +74,31 @@ const bob: Profile = {
 };
 
 export const json = (h: Harness) => {
-  const s = makeSchema(h);
-  type Db = Client.Client<typeof s.db>;
+  const schema = makeSchema(h);
+  type Db = Client.Client<typeof schema.db>;
 
   const seed = (db: Db) =>
     Effect.gen(function* () {
-      yield* db.insert(s.people).values([
+      yield* db.insert(schema.people).values([
         { name: "Ada", profile: ada, extra: { note: "first" } },
         { name: "Bob", profile: bob },
       ]);
-      yield* db.insert(s.orders).values([
+      yield* db.insert(schema.orders).values([
         { personId: 1, total: 10 },
         { personId: 1, total: 32.5 },
       ]);
     });
 
-  const test = <A, E>(name: string, f: (db: Db) => Effect.Effect<A, E, Env>) =>
+  const test = <A, E>(name: string, transform: (db: Db) => Effect.Effect<A, E, Env>) =>
     registerTest(h, name, () =>
       Effect.gen(function* () {
-        const db: Db = yield* setup(h, s.db);
+        const db: Db = yield* setup(h, schema.db);
         yield* seed(db);
-        return yield* f(db);
+        return yield* transform(db);
       }),
     );
 
-  const { people, orders } = s;
+  const { people, orders } = schema;
 
   describe("json functions", () => {
     test("get reads typed values at a path, null when missing", (db) =>
@@ -161,7 +161,7 @@ export const json = (h: Harness) => {
           .select({ city: Json.value(people.profile, "address", "city") })
           .from(people)
           .orderBy(desc(Json.value(people.profile, "address", "city")));
-        expect(byCity.map((r) => r.city)).toEqual(["Paris", "London"]);
+        expect(byCity.map((result) => result.city)).toEqual(["Paris", "London"]);
 
         const inLondon = yield* db
           .select({ name: people.name })
@@ -234,7 +234,7 @@ export const json = (h: Harness) => {
 
         const rows = yield* db.select().from(people).orderBy(people.id);
         const { nickname: _, ...adaWithoutNickname } = ada;
-        expect(rows.map((r) => r.profile)).toEqual([
+        expect(rows.map((row) => row.profile)).toEqual([
           {
             ...adaWithoutNickname,
             tags: ["math", "poetry", "go"],

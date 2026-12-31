@@ -34,8 +34,8 @@ const parse = (type: string): ColumnType => {
   const element = type.replace(/\[\d*\]/g, "").trim();
   // A quoted name is a declared type's: an enum, domain, composite or range.
   if (element.startsWith('"')) return { name: element, modifiers: Option.none(), dimensions };
-  const modifiers = Option.map(Option.fromNullishOr(/\(([^)]*)\)/.exec(element)), (m) =>
-    (m[1] ?? "").split(",").map(Number),
+  const modifiers = Option.map(Option.fromNullishOr(/\(([^)]*)\)/.exec(element)), (match) =>
+    (match[1] ?? "").split(",").map(Number),
   );
   const name = element
     .replace(/\([^)]*\)/, "")
@@ -97,7 +97,7 @@ const keepsModifiers = (before: ColumnType, after: ColumnType): boolean => {
 /** Whether every value of a `before` is one of a numeric without rounding. */
 const isWhole = (type: ColumnType) =>
   HashSet.has(integers, type.name) ||
-  (type.name === "numeric" && Option.exists(type.modifiers, (m) => scaleOf(m) === 0));
+  (type.name === "numeric" && Option.exists(type.modifiers, (size) => scaleOf(size) === 0));
 
 /**
  * Whether `USING column::after` keeps every value of a `before` column, or

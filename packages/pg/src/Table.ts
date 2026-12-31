@@ -101,21 +101,24 @@ export const partitionBy = <T extends Table.AnyTable>(
     throw new DeclarationError({
       message: `Table ${Table.meta(table).sqlName}: no partition keys`,
     });
-  const c = new Compiler(postgres, true);
+  const compiler = new Compiler(postgres, true);
   const partition: PartitionBy = {
     // SAFETY: `method` is one of "range", "list" or "hash", whose upper case
     // `PartitionBy["method"]` lists.
     method: method.toUpperCase() as PartitionBy["method"],
-    keys: keys.map((k) => {
-      const e = Predicate.isFunction(k) ? k(table) : k;
-      const sql = c.node(e.node, false);
-      return e.node._tag === "Column" ? sql : `(${sql})`;
+    keys: keys.map((key) => {
+      const expr = Predicate.isFunction(key) ? key(table) : key;
+      const sql = compiler.node(expr.node, false);
+      return expr.node._tag === "Column" ? sql : `(${sql})`;
     }),
   };
-  const m = Table.meta(table);
+  const metaResult = Table.meta(table);
   return {
     ...table,
-    [Table.TableTypeId]: { ...m, options: { ...m.options, partitionBy: partition } },
+    [Table.TableTypeId]: {
+      ...metaResult,
+      options: { ...metaResult.options, partitionBy: partition },
+    },
   };
 };
 
@@ -145,11 +148,14 @@ export const rowLevelSecurity = <T extends Table.AnyTable>(
   table: T,
   options?: { readonly force?: boolean },
 ): T => {
-  const m = Table.meta(table);
+  const metaResult = Table.meta(table);
   const rls: RowLevelSecurity = { force: options?.force !== false };
   return {
     ...table,
-    [Table.TableTypeId]: { ...m, options: { ...m.options, rowLevelSecurity: rls } },
+    [Table.TableTypeId]: {
+      ...metaResult,
+      options: { ...metaResult.options, rowLevelSecurity: rls },
+    },
   };
 };
 
@@ -164,12 +170,12 @@ export type Postgresable<T extends Table.AnyTable> = [
   : never;
 
 const withOption = <T extends Table.AnyTable>(table: T, key: string, value: unknown): Of<T> => {
-  const m = Table.meta(table);
-  const options = { ...m.options };
+  const metaResult = Table.meta(table);
+  const options = { ...metaResult.options };
   if (value === undefined) delete options[key];
   else options[key] = value;
   // SAFETY: the table keeps its type; only its storage options change.
-  return { ...table, [Table.TableTypeId]: { ...m, options } } as Of<T>;
+  return { ...table, [Table.TableTypeId]: { ...metaResult, options } } as Of<T>;
 };
 
 const option = <A>(table: Table.AnyTable, key: string): Option.Option<A> =>
@@ -242,8 +248,8 @@ export const storage = <T extends Table.AnyTable>(
   const set = Record.fromEntries(
     Array.sort(
       definedEntries(parameters),
-      Order.mapInput(Order.String, ([k]: readonly [string, unknown]) => k),
-    ).map(([k, v]) => [k, String(v)]),
+      Order.mapInput(Order.String, ([key]: readonly [string, unknown]) => key),
+    ).map(([key, value]) => [key, String(value)]),
   );
   return withOption(
     table,
@@ -287,12 +293,18 @@ export const inherits = <T extends Table.AnyTable, const P extends ReadonlyArray
   table: T & Postgresable<T>,
   parents: { readonly [K in keyof P]: P[K] & Postgresable<P[K]> },
 ): Of<T> => {
-  const names = parents.map((p) => {
-    const m = Table.meta(p);
-    return m.namespace === undefined ? [m.sqlName] : [m.namespace, m.sqlName];
+  const names = parents.map((parent) => {
+    const tableMeta = Table.meta(parent);
+    return tableMeta.namespace === undefined
+      ? [tableMeta.sqlName]
+      : [tableMeta.namespace, tableMeta.sqlName];
   });
-  const t = withOption(table, "inherits", Array.isReadonlyArrayNonEmpty(names) ? names : undefined);
-  return Table.requires(t, ...parents);
+  const target = withOption(
+    table,
+    "inherits",
+    Array.isReadonlyArrayNonEmpty(names) ? names : undefined,
+  );
+  return Table.requires(target, ...parents);
 };
 
 /** The parents a table inherits from, each as `[namespace?, name]` (see `inherits`). */
@@ -343,14 +355,14 @@ export interface PartitionOf {
   readonly bound: string;
 }
 
-const boundValue = (v: BoundValue | typeof minValue | typeof maxValue): string =>
-  v === minValue
+const boundValue = (value: BoundValue | typeof minValue | typeof maxValue): string =>
+  value === minValue
     ? "MINVALUE"
-    : v === maxValue
+    : value === maxValue
       ? "MAXVALUE"
-      : Option.isOption(v)
-        ? Option.match(v, { onNone: () => "NULL", onSome: boundValue })
-        : postgres.literal(v instanceof Date ? v.toISOString() : v);
+      : Option.isOption(value)
+        ? Option.match(value, { onNone: () => "NULL", onSome: boundValue })
+        : postgres.literal(value instanceof Date ? value.toISOString() : value);
 
 const boundSql = (bound: PartitionBound): string => {
   if (bound === "default") return "DEFAULT";
@@ -386,9 +398,12 @@ export const partitionOf = <T extends Table.AnyTable, P extends Table.AnyTable>(
   parent: P & Postgresable<P>,
   bound: PartitionBound,
 ): Of<T> => {
-  const m = Table.meta(parent);
+  const metaResult = Table.meta(parent);
   const value: PartitionOf = {
-    parent: m.namespace === undefined ? [m.sqlName] : [m.namespace, m.sqlName],
+    parent:
+      metaResult.namespace === undefined
+        ? [metaResult.sqlName]
+        : [metaResult.namespace, metaResult.sqlName],
     bound: boundSql(bound),
   };
   return Table.requires(withOption(table, "partitionOf", value), parent);

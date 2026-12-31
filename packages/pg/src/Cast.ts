@@ -38,21 +38,21 @@ export interface CastDefinition {
 export interface Cast extends SchemaObject.SchemaObject {}
 
 export const make = (source: AnyBuilder, target: AnyBuilder, options: Options = {}): Cast => {
-  const s = source.config.sqlType;
-  const t = target.config.sqlType;
+  const firstSqlType = source.config.sqlType;
+  const secondSqlType = target.config.sqlType;
   return SchemaObject.make({
     kind: "cast",
-    name: `${s} AS ${t}`,
+    name: `${firstSqlType} AS ${secondSqlType}`,
     snapshot: (ctx) => ({
       dependsOn: [
         ...(options.function ? [ctx.keyOf(options.function)] : []),
         ...[...source.config.dependsOn, ...target.config.dependsOn].map(ctx.keyOf),
       ],
       definition: {
-        source: s,
-        target: t,
+        source: firstSqlType,
+        target: secondSqlType,
         via: options.function
-          ? `WITH FUNCTION ${Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(options.function.namespace), options.function.name)}(${s})`
+          ? `WITH FUNCTION ${Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(options.function.namespace), options.function.name)}(${firstSqlType})`
           : options.inout
             ? "WITH INOUT"
             : "WITHOUT FUNCTION",
@@ -70,15 +70,15 @@ export const make = (source: AnyBuilder, target: AnyBuilder, options: Options = 
 /** The migrator's renderer for `cast` objects. */
 export const kinds = {
   cast: Migration.kind<CastDefinition>({
-    create: (o) => {
-      const d = o.definition;
+    create: (options) => {
+      const definition = options.definition;
       return [
-        `CREATE CAST (${d.source} AS ${d.target}) ${d.via}${d.context ? ` AS ${d.context}` : ""}`,
+        `CREATE CAST (${definition.source} AS ${definition.target}) ${definition.via}${definition.context ? ` AS ${definition.context}` : ""}`,
       ];
     },
-    drop: (o) => {
-      const d = o.definition;
-      return [`DROP CAST IF EXISTS (${d.source} AS ${d.target})`];
+    drop: (options) => {
+      const definition = options.definition;
+      return [`DROP CAST IF EXISTS (${definition.source} AS ${definition.target})`];
     },
   }),
 } satisfies Record<string, Migration.KindRenderer>;

@@ -23,7 +23,7 @@ import { Dialect, type Expr, SchemaObject, Table } from "@thomasfosterau/effect-
 import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import * as Function from "./Function.ts";
 import { defined, definedKeys } from "@thomasfosterau/effect-orm/internal/defined";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 
 type Event = Function.TriggerEvent;
 
@@ -93,17 +93,17 @@ const makeTrigger = (
     kind: "trigger",
     name,
     snapshot: (ctx) => {
-      const m = Table.meta(options.table);
+      const tableMeta = Table.meta(options.table);
       const fn = SchemaObject.get(options.function);
-      const when = P.isFunction(options.when) ? options.when(ctx.dialect) : options.when;
+      const when = Predicate.isFunction(options.when) ? options.when(ctx.dialect) : options.when;
       return {
         dependsOn: [
           ctx.relationKey(Table.qualifiedName(options.table)),
           ctx.keyOf(options.function),
         ],
         definition: {
-          table: m.sqlName,
-          ...definedKeys({ tableNamespace: m.namespace }),
+          table: tableMeta.sqlName,
+          ...definedKeys({ tableNamespace: tableMeta.namespace }),
           timing: options.timing,
           events: options.events,
           forEach: options.forEach ?? "ROW",
@@ -132,7 +132,7 @@ const checkCompatible = (
       message: `Trigger ${name}: function ${fn.name} was written for table ${Table.qualifiedName(info.table)}`,
     });
   // SAFETY: the function's events are trigger events, which are strings.
-  const missing = events.filter((e) => !(info.events as ReadonlyArray<string>).includes(e));
+  const missing = events.filter((event) => !(info.events as ReadonlyArray<string>).includes(event));
   if (missing.length)
     throw new DeclarationError({
       message: `Trigger ${name}: function ${fn.name} was not written for ${missing.join(", ")}`,
@@ -174,33 +174,43 @@ export function make(
   if (body === undefined) {
     // SAFETY: without a body, the overloads take the options of a trigger over an existing
     // function.
-    const o = options as TriggerOptions<Table.AnyTable>;
-    checkCompatible(name, o.table, o.events, forEach, o.function);
-    return makeTrigger(name, o);
+    const triggerOptions = options as TriggerOptions<Table.AnyTable>;
+    checkCompatible(
+      name,
+      triggerOptions.table,
+      triggerOptions.events,
+      forEach,
+      triggerOptions.function,
+    );
+    return makeTrigger(name, triggerOptions);
   }
   // SAFETY: with a body, the overloads take inline options.
-  const o = options as InlineOptions<Table.AnyTable, Event, Function.ForEach>;
+  const currentOptions = options as InlineOptions<Table.AnyTable, Event, Function.ForEach>;
   const fn = Function.trigger(
-    o.functionName ?? name,
+    currentOptions.functionName ?? name,
     // SAFETY: the inline options carry the trigger function's declaration.
     {
-      ...o,
-      namespace: o.functionNamespace,
+      ...currentOptions,
+      namespace: currentOptions.functionNamespace,
     } as Function.TriggerDeclaration<Table.AnyTable, Event, Function.ForEach>,
     // SAFETY: the body is a function of the trigger context, as the overloads take it.
     body as any,
   );
-  const when = o.when;
+  const when = currentOptions.when;
   const trigger = makeTrigger(
     name,
     defined<Parameters<typeof makeTrigger>[1]>({
-      table: o.table,
-      timing: o.timing,
-      events: o.events,
+      table: currentOptions.table,
+      timing: currentOptions.timing,
+      events: currentOptions.events,
       forEach,
-      when: P.isFunction(when)
+      when: Predicate.isFunction(when)
         ? (dialect) =>
-            renderWhen(dialect, when(Function.triggerContext(o.table, o.events, forEach)).node)
+            renderWhen(
+              dialect,
+              when(Function.triggerContext(currentOptions.table, currentOptions.events, forEach))
+                .node,
+            )
         : when,
       function: fn,
     }),
