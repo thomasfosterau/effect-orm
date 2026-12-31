@@ -62,12 +62,12 @@ export type Sqliteable<T extends Table.AnyTable> = [Exclude<Table.Dialects<T>, "
   : never;
 
 const withOption = <T extends Table.AnyTable>(table: T, key: string, on: boolean): Of<T> => {
-  const m = Table.meta(table);
-  const options = { ...m.options };
+  const metaResult = Table.meta(table);
+  const options = { ...metaResult.options };
   if (on) options[key] = true;
   else delete options[key];
   // SAFETY: the table keeps its type; only its options change.
-  return { ...table, [Table.TableTypeId]: { ...m, options } } as Of<T>;
+  return { ...table, [Table.TableTypeId]: { ...metaResult, options } } as Of<T>;
 };
 
 /**

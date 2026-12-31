@@ -239,15 +239,15 @@ describe("VersionTree", () => {
         yield* db.insert(identity).values({ id, type: "book", slug: "dune" });
         yield* db.insert(tables.levels.work.stable).values({ id, type: "book" });
         yield* db.insert(tables.levels.book.stable).values({ id, type: "book" });
-        const write = Effect.fnUntraced(function* ([v, action, title, pages]: readonly [
+        const write = Effect.fnUntraced(function* ([value, action, title, pages]: readonly [
           bigint,
           "create" | "update",
           string,
           number,
         ]) {
-          yield* db.insert(version).values({ id, version: v, action, actor: "ada" });
-          yield* db.insert(tables.levels.work.version).values({ id, version: v, title });
-          yield* db.insert(tables.levels.book.version).values({ id, version: v, pages });
+          yield* db.insert(version).values({ id, version: value, action, actor: "ada" });
+          yield* db.insert(tables.levels.work.version).values({ id, version: value, title });
+          yield* db.insert(tables.levels.book.version).values({ id, version: value, pages });
         });
         yield* Effect.forEach(
           [

@@ -150,8 +150,8 @@ const noSchemaError = <A, E, R>(effect: Effect.Effect<A, E | Schema.SchemaError,
   // SAFETY: the defect handler removes every `SchemaError` from the error channel.
   Effect.catchIf(
     effect,
-    (e): e is Schema.SchemaError => Schema.isSchemaError(e),
-    (e) => Effect.die(e),
+    (entry): entry is Schema.SchemaError => Schema.isSchemaError(entry),
+    (error) => Effect.die(error),
   ) as Effect.Effect<A, Exclude<E, Schema.SchemaError>, R>;
 
 const columnOf = (table: Table.AnyTable, column: Table.AnyColumn): Table.AnyColumn => {

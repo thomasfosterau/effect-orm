@@ -50,11 +50,11 @@ describe("QueryTags", () => {
   it.effect("adds tags for a part of the program, later tags winning", () =>
     run(
       Effect.gen(function* () {
-        const q = yield* currentQuery.pipe(
+        const query = yield* currentQuery.pipe(
           QueryTags.tagged({ route: "export", app: "worker" }),
           Effect.provide(QueryTags.layer({ app: "web" })),
         );
-        expect(q).toBe("SELECT current_query() AS q /*app='worker',route='export'*/");
+        expect(query).toBe("SELECT current_query() AS q /*app='worker',route='export'*/");
         const failed = yield* Effect.flip(currentQuery.pipe(QueryTags.tagged({ route: "a b" })));
         expect(failed._tag).toBe("InvalidTagError");
       }),
@@ -85,10 +85,10 @@ describe("QueryTags", () => {
   it.effect("adds the statement span's traceparent when asked", () =>
     run(
       Effect.gen(function* () {
-        const q = yield* currentQuery.pipe(
+        const query = yield* currentQuery.pipe(
           Effect.provide(QueryTags.layer({ app: "web" }, { traceparent: true })),
         );
-        expect(q).toMatch(
+        expect(query).toMatch(
           /^SELECT current_query\(\) AS q \/\*app='web',traceparent='00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]'\*\/$/,
         );
       }),

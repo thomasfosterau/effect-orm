@@ -22,7 +22,7 @@ import * as SchemaIssue from "effect/SchemaIssue";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import type { AnyCodec } from "@thomasfosterau/effect-orm/Column";
 import { nonNull } from "@thomasfosterau/effect-orm/Expr";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { Float } from "@thomasfosterau/effect-orm/internal/float";
 
 /** Which bounds are inclusive: `[` and `]` include, `(` and `)` exclude. */
@@ -58,88 +58,89 @@ const asBound = <T>(bound: T | Option.Option<T>): Option.Option<T> =>
 export const empty: Range<never> = "empty";
 
 /** Whether a value is a range (rather than one of its elements). */
-export const isRange = (u: unknown): u is Range<unknown> =>
-  u === "empty" || (P.isObjectOrArray(u) && "bounds" in u && "lower" in u && "upper" in u);
+export const isRange = (input: unknown): input is Range<unknown> =>
+  input === "empty" ||
+  (Predicate.isObjectOrArray(input) && "bounds" in input && "lower" in input && "upper" in input);
 
 // ---------------------------------------------------------------------------
 // Text format
 // ---------------------------------------------------------------------------
 
 /** Read one bound at `i`: quoted (with `\` and `""` escapes) or bare. */
-const readBound = (text: string, i: number, end: string): [Option.Option<string>, number] => {
-  if (text[i] === end || text[i] === ",") return [Option.none(), i];
+const readBound = (text: string, index: number, end: string): [Option.Option<string>, number] => {
+  if (text[index] === end || text[index] === ",") return [Option.none(), index];
   let out = "";
-  if (text[i] === '"') {
-    i++;
-    while (i < text.length) {
-      const ch = text.charAt(i);
+  if (text[index] === '"') {
+    index++;
+    while (index < text.length) {
+      const ch = text.charAt(index);
       if (ch === "\\") {
-        out += text[i + 1] ?? "";
-        i += 2;
+        out += text[index + 1] ?? "";
+        index += 2;
       } else if (ch === '"') {
-        if (text[i + 1] === '"') {
+        if (text[index + 1] === '"') {
           out += '"';
-          i += 2;
+          index += 2;
         } else {
-          i++;
+          index++;
           break;
         }
       } else {
         out += ch;
-        i++;
+        index++;
       }
     }
-    return [Option.some(out), i];
+    return [Option.some(out), index];
   }
-  while (i < text.length && text[i] !== "," && text[i] !== end) {
-    if (text[i] === "\\") i++;
-    out += text[i] ?? "";
-    i++;
+  while (index < text.length && text[index] !== "," && text[index] !== end) {
+    if (text[index] === "\\") index++;
+    out += text[index] ?? "";
+    index++;
   }
-  return [Option.some(out), i];
+  return [Option.some(out), index];
 };
 
 /** Parse the range at `i`: its bounds as text, and where it ends. */
-const readRange = (text: string, i: number): [Option.Option<Range<string>>, number] => {
-  if (text.startsWith("empty", i)) return [Option.some("empty"), i + 5];
-  const open = text[i];
-  if (open !== "[" && open !== "(") return [Option.none(), i];
-  const [lower, afterLower] = readBound(text, i + 1, "");
-  if (text[afterLower] !== ",") return [Option.none(), i];
-  let j = afterLower + 1;
+const readRange = (text: string, index: number): [Option.Option<Range<string>>, number] => {
+  if (text.startsWith("empty", index)) return [Option.some("empty"), index + 5];
+  const open = text[index];
+  if (open !== "[" && open !== "(") return [Option.none(), index];
+  const [lower, afterLower] = readBound(text, index + 1, "");
+  if (text[afterLower] !== ",") return [Option.none(), index];
+  let sum = afterLower + 1;
   // The closing bracket ends a bare upper bound.
   let upper: Option.Option<string>;
-  if (text[j] === "]" || text[j] === ")") upper = Option.none();
-  else if (text[j] === '"') [upper, j] = readBound(text, j, "");
+  if (text[sum] === "]" || text[sum] === ")") upper = Option.none();
+  else if (text[sum] === '"') [upper, sum] = readBound(text, sum, "");
   else {
-    let k = j;
-    while (k < text.length && text[k] !== "]" && text[k] !== ")") k++;
-    upper = Option.some(text.slice(j, k).replaceAll("\\", ""));
-    j = k;
+    let position = sum;
+    while (position < text.length && text[position] !== "]" && text[position] !== ")") position++;
+    upper = Option.some(text.slice(sum, position).replaceAll("\\", ""));
+    sum = position;
   }
-  const close = text[j];
-  if (close !== "]" && close !== ")") return [Option.none(), i];
+  const close = text[sum];
+  if (close !== "]" && close !== ")") return [Option.none(), index];
   // SAFETY: `open` is `[` or `(` and `close` is `]` or `)`, checked above, so together a `Bounds`.
-  return [Option.some({ lower, upper, bounds: `${open}${close}` as Bounds }), j + 1];
+  return [Option.some({ lower, upper, bounds: `${open}${close}` as Bounds }), sum + 1];
 };
 
-const quote = (s: string) => `"${s.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+const quote = (text: string) => `"${text.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
 
-const formatRange = (r: Range<string>): string =>
-  r === "empty"
+const formatRange = (range: Range<string>): string =>
+  range === "empty"
     ? "empty"
-    : `${r.bounds[0]}${Option.match(r.lower, { onNone: () => "", onSome: quote })},${Option.match(r.upper, { onNone: () => "", onSome: quote })}${r.bounds[1]}`;
+    : `${range.bounds[0]}${Option.match(range.lower, { onNone: () => "", onSome: quote })},${Option.match(range.upper, { onNone: () => "", onSome: quote })}${range.bounds[1]}`;
 
 const invalid = (message: string, actual: unknown) =>
   new SchemaIssue.InvalidValue({ message }, actual);
 
-const mapRange = <A, B>(r: Range<A>, f: (a: A) => B): Range<B> =>
-  r === "empty"
+const mapRange = <A, B>(range: Range<A>, transform: (a: A) => B): Range<B> =>
+  range === "empty"
     ? "empty"
     : {
-        lower: Option.map(r.lower, f),
-        upper: Option.map(r.upper, f),
-        bounds: r.bounds,
+        lower: Option.map(range.lower, transform),
+        upper: Option.map(range.upper, transform),
+        bounds: range.bounds,
       };
 
 // ---------------------------------------------------------------------------
@@ -155,7 +156,7 @@ interface ElementType<T> {
   readonly format: (value: T) => string;
 }
 
-const element = <T>(e: ElementType<T>) => e;
+const element = <T>(elementType: ElementType<T>) => elementType;
 
 /** `2024-01-01 10:00:00+05:30` (or `+05`) as a `DateTime.Utc`. */
 const parseInstant = (text: string): Option.Option<DateTime.Utc> =>
@@ -178,13 +179,13 @@ const elements: ElementTypes = {
   int4range: element<number>({
     sqlType: "integer",
     schema: Schema.Int,
-    parse: (s) => Option.liftPredicate(Number(s), Number.isFinite),
+    parse: (text) => Option.liftPredicate(Number(text), Number.isFinite),
     format: String,
   }),
   int8range: element<bigint>({
     sqlType: "bigint",
     schema: Schema.BigInt,
-    parse: (s) => Result.getSuccess(Result.try(() => BigInt(s))),
+    parse: (text) => Result.getSuccess(Result.try(() => BigInt(text))),
     format: String,
   }),
   numrange: element<BigDecimal.BigDecimal>({
@@ -197,13 +198,13 @@ const elements: ElementTypes = {
     sqlType: "date",
     schema: Schema.String,
     parse: Option.some,
-    format: (s) => s,
+    format: (text) => text,
   }),
   tsrange: element<string>({
     sqlType: "timestamp",
     schema: Schema.String,
     parse: Option.some,
-    format: (s) => s,
+    format: (text) => text,
   }),
   tstzrange: element<DateTime.Utc>({
     sqlType: "timestamptz",
@@ -240,9 +241,9 @@ const subtypes: SubtypeTypes = {
   "double precision": element<number>({
     sqlType: "double precision",
     schema: Float,
-    parse: (s) =>
-      s === "Infinity" || s === "-Infinity" || Number.isFinite(Number(s))
-        ? Option.some(Number(s))
+    parse: (text) =>
+      text === "Infinity" || text === "-Infinity" || Number.isFinite(Number(text))
+        ? Option.some(Number(text))
         : Option.none(),
     format: String,
   }),
@@ -286,31 +287,31 @@ const infos = new WeakMap<object, RangeInfo>();
 export const infoOf = (schema: AnyCodec): Option.Option<RangeInfo> =>
   Option.fromUndefinedOr(infos.get(schema) ?? infos.get(nonNull(schema)));
 
-const typeSchema = <T>(e: ElementType<T>) =>
+const typeSchema = <T>(elementType: ElementType<T>) =>
   // SAFETY: the union decodes ranges of `T`.
   Schema.Union([
     Schema.Literal("empty"),
     Schema.Struct({
-      lower: Schema.Option(e.schema),
-      upper: Schema.Option(e.schema),
+      lower: Schema.Option(elementType.schema),
+      upper: Schema.Option(elementType.schema),
       bounds: Schema.Literals(["[)", "[]", "(]", "()"]),
     }),
   ]) as Schema.Codec<Range<T>, Range<T>, never, never>;
 
-const decodeRange = <T>(e: ElementType<T>, text: string): Option.Option<Range<T>> => {
+const decodeRange = <T>(elementType: ElementType<T>, text: string): Option.Option<Range<T>> => {
   const [parsed, end] = readRange(text, 0);
   if (Option.isNone(parsed) || end !== text.length) return Option.none();
-  const r = parsed.value;
-  if (r === "empty") return Option.some("empty");
+  const value = parsed.value;
+  if (value === "empty") return Option.some("empty");
   // A bound that is there must parse; an unbounded side stays unbounded.
   const bound = (side: Option.Option<string>): Option.Option<Option.Option<T>> =>
     Option.match(side, {
       onNone: () => Option.some(Option.none()),
-      onSome: (s) => Option.map(e.parse(s), Option.some),
+      onSome: (state) => Option.map(elementType.parse(state), Option.some),
     });
   return Option.map(
-    Option.all({ lower: bound(r.lower), upper: bound(r.upper) }),
-    ({ lower, upper }): Range<T> => ({ lower, upper, bounds: r.bounds }),
+    Option.all({ lower: bound(value.lower), upper: bound(value.upper) }),
+    ({ lower, upper }): Range<T> => ({ lower, upper, bounds: value.bounds }),
   );
 };
 
@@ -322,64 +323,71 @@ interface Codecs<T> {
 
 const codecCache = MutableHashMap.empty<string, Codecs<any>>();
 
-/** The codecs of the range type `name` over `e`, and its multirange's. */
-const codecsOf = <T>(name: string, e: ElementType<T>, multirangeType: string): Codecs<T> => {
-  const key = `${name}\u0000${e.sqlType}\u0000${multirangeType}`;
+/** The codecs of the range type `name` over `elementType`, and its multirange's. */
+const codecsOf = <T>(
+  name: string,
+  elementType: ElementType<T>,
+  multirangeType: string,
+): Codecs<T> => {
+  const key = `${name}\u0000${elementType.sqlType}\u0000${multirangeType}`;
   const cached = MutableHashMap.get(codecCache, key);
   if (Option.isSome(cached)) return cached.value;
   const elementCodec = Schema.String.pipe(
     Schema.decodeTo(
-      e.schema,
+      elementType.schema,
       SchemaTransformation.transformEffect({
         decode: (text: string) =>
-          Effect.mapError(Effect.fromOption(e.parse(text)), () =>
-            invalid(`Expected a ${e.sqlType}`, text),
+          Effect.mapError(Effect.fromOption(elementType.parse(text)), () =>
+            invalid(`Expected a ${elementType.sqlType}`, text),
           ),
-        encode: (v: T) => Effect.succeed(e.format(v)),
+        encode: (value: T) => Effect.succeed(elementType.format(value)),
       }),
     ),
   );
   const range = Schema.String.pipe(
     Schema.decodeTo(
-      typeSchema(e),
+      typeSchema(elementType),
       SchemaTransformation.transformEffect({
         decode: (text: string) =>
-          Effect.mapError(Effect.fromOption(decodeRange(e, text)), () =>
+          Effect.mapError(Effect.fromOption(decodeRange(elementType, text)), () =>
             invalid(`Expected a ${name}`, text),
           ),
-        encode: (r: Range<T>) => Effect.succeed(formatRange(mapRange(r, e.format))),
+        encode: (result: Range<T>) =>
+          Effect.succeed(formatRange(mapRange(result, elementType.format))),
       }),
     ),
   );
   const multirange = Schema.String.pipe(
     Schema.decodeTo(
-      Schema.Array(typeSchema(e)),
+      Schema.Array(typeSchema(elementType)),
       SchemaTransformation.transformEffect({
         decode: (text: string) => {
           const fail = Effect.fail(invalid(`Expected a ${multirangeType}`, text));
           if (text[0] !== "{" || text[text.length - 1] !== "}") return fail;
           const out: Array<Range<T>> = [];
-          let i = 1;
-          while (i < text.length - 1) {
-            const [r, end] = readRange(text, i);
-            if (Option.isNone(r)) return fail;
-            const decoded = decodeRange(e, text.slice(i, end));
+          let index = 1;
+          while (index < text.length - 1) {
+            const [option, end] = readRange(text, index);
+            if (Option.isNone(option)) return fail;
+            const decoded = decodeRange(elementType, text.slice(index, end));
             if (Option.isNone(decoded)) return fail;
             out.push(decoded.value);
-            i = end;
-            if (text[i] === ",") i++;
+            index = end;
+            if (text[index] === ",") index++;
           }
           return Effect.succeed(out);
         },
         encode: (rs: Multirange<T>) =>
-          Effect.succeed(`{${rs.map((r) => formatRange(mapRange(r, e.format))).join(",")}}`),
+          Effect.succeed(
+            `{${rs.map((result) => formatRange(mapRange(result, elementType.format))).join(",")}}`,
+          ),
       }),
     ),
   );
   const shared = {
     base: name,
     multirangeType,
-    element: e.sqlType,
+    element: elementType.sqlType,
     rangeCodec: range,
     multirangeCodec: multirange,
     elementCodec,

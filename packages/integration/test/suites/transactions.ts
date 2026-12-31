@@ -14,135 +14,138 @@ export const transactions = (h: Harness) => {
   const { test, seeded } = fixture(h);
 
   describe("transactions", () => {
-    test("commits and returns the effect's value", (db, s) =>
+    test("commits and returns the effect's value", (db, state) =>
       Effect.gen(function* () {
         const id = yield* db.transaction(
           Effect.gen(function* () {
-            const [u] = yield* db
-              .insert(s.users)
+            const [input] = yield* db
+              .insert(state.users)
               .values({ name: "Ada", email: "a@x" })
-              .returning({ id: s.users.id });
-            assert.isDefined(u);
-            yield* db.insert(s.posts).values({ authorId: u.id, title: "t" });
+              .returning({ id: state.users.id });
+            assert.isDefined(input);
+            yield* db.insert(state.posts).values({ authorId: input.id, title: "t" });
 
-            return u.id;
+            return input.id;
           }),
         );
         expect(id).toBe(1);
-        expect(yield* db.select({ n: count() }).from(s.posts).one()).toEqual({ n: 1 });
+        expect(yield* db.select({ n: count() }).from(state.posts).one()).toEqual({ n: 1 });
       }));
 
-    test("rolls back every statement when the effect fails", (db, s) =>
+    test("rolls back every statement when the effect fails", (db, state) =>
       Effect.gen(function* () {
         const result = yield* db
           .transaction(
             Effect.gen(function* () {
-              yield* db.insert(s.users).values({ name: "Ada", email: "a@x" });
-              yield* db.insert(s.users).values({ name: "Bob", email: "b@x" });
+              yield* db.insert(state.users).values({ name: "Ada", email: "a@x" });
+              yield* db.insert(state.users).values({ name: "Bob", email: "b@x" });
               return yield* Effect.fail("boom" as const);
             }),
           )
           .pipe(Effect.flip);
         expect(result).toBe("boom");
-        expect(yield* db.select().from(s.users)).toEqual([]);
+        expect(yield* db.select().from(state.users)).toEqual([]);
       }));
 
-    test("rolls back when a statement fails (constraint violation)", (db, s) =>
+    test("rolls back when a statement fails (constraint violation)", (db, state) =>
       Effect.gen(function* () {
         const exit = yield* Effect.exit(
           db.transaction(
             Effect.gen(function* () {
-              yield* db.insert(s.users).values({ name: "Ada", email: "a@x" });
-              yield* db.insert(s.users).values({ name: "Ada again", email: "a@x" });
+              yield* db.insert(state.users).values({ name: "Ada", email: "a@x" });
+              yield* db.insert(state.users).values({ name: "Ada again", email: "a@x" });
             }),
           ),
         );
         expect(Exit.isFailure(exit)).toBe(true);
-        expect(yield* db.select().from(s.users)).toEqual([]);
+        expect(yield* db.select().from(state.users)).toEqual([]);
       }));
 
-    test("rolls back on a defect", (db, s) =>
+    test("rolls back on a defect", (db, state) =>
       Effect.gen(function* () {
         const exit = yield* Effect.exit(
           db.transaction(
             Effect.gen(function* () {
-              yield* db.insert(s.users).values({ name: "Ada", email: "a@x" });
+              yield* db.insert(state.users).values({ name: "Ada", email: "a@x" });
               return yield* Effect.die(new ExpectationError({ message: "defect" }));
             }),
           ),
         );
         expect(Exit.isFailure(exit)).toBe(true);
-        expect(yield* db.select().from(s.users)).toEqual([]);
+        expect(yield* db.select().from(state.users)).toEqual([]);
       }));
 
-    test("reads inside a transaction see its own writes", (db, s) =>
+    test("reads inside a transaction see its own writes", (db, state) =>
       Effect.gen(function* () {
         const inside = yield* db.transaction(
           Effect.gen(function* () {
-            yield* db.insert(s.users).values({ name: "Ada", email: "a@x" });
-            return yield* db.select({ n: count() }).from(s.users).one();
+            yield* db.insert(state.users).values({ name: "Ada", email: "a@x" });
+            return yield* db.select({ n: count() }).from(state.users).one();
           }),
         );
         expect(inside).toEqual({ n: 1 });
       }));
 
-    test("a nested transaction that fails rolls back only itself (savepoint)", (db, s) =>
+    test("a nested transaction that fails rolls back only itself (savepoint)", (db, state) =>
       Effect.gen(function* () {
         yield* db.transaction(
           Effect.gen(function* () {
-            yield* db.insert(s.users).values({ name: "Outer", email: "o@x" });
+            yield* db.insert(state.users).values({ name: "Outer", email: "o@x" });
             const inner = yield* db
               .transaction(
                 Effect.gen(function* () {
-                  yield* db.insert(s.users).values({ name: "Inner", email: "i@x" });
+                  yield* db.insert(state.users).values({ name: "Inner", email: "i@x" });
                   return yield* Effect.fail("inner" as const);
                 }),
               )
               .pipe(Effect.flip);
             expect(inner).toBe("inner");
-            yield* db.insert(s.users).values({ name: "After", email: "a@x" });
+            yield* db.insert(state.users).values({ name: "After", email: "a@x" });
           }),
         );
-        const names = yield* db.select({ name: s.users.name }).from(s.users).orderBy(s.users.id);
-        expect(names.map((r) => r.name)).toEqual(["Outer", "After"]);
+        const names = yield* db
+          .select({ name: state.users.name })
+          .from(state.users)
+          .orderBy(state.users.id);
+        expect(names.map((name) => name.name)).toEqual(["Outer", "After"]);
       }));
 
-    test("a nested transaction that succeeds commits with its parent", (db, s) =>
+    test("a nested transaction that succeeds commits with its parent", (db, state) =>
       Effect.gen(function* () {
         yield* db.transaction(
           Effect.gen(function* () {
-            yield* db.insert(s.users).values({ name: "Outer", email: "o@x" });
-            yield* db.transaction(db.insert(s.users).values({ name: "Inner", email: "i@x" }));
+            yield* db.insert(state.users).values({ name: "Outer", email: "o@x" });
+            yield* db.transaction(db.insert(state.users).values({ name: "Inner", email: "i@x" }));
           }),
         );
-        expect(yield* db.select({ n: count() }).from(s.users).one()).toEqual({ n: 2 });
+        expect(yield* db.select({ n: count() }).from(state.users).one()).toEqual({ n: 2 });
       }));
 
-    test("an outer failure rolls back committed savepoints too", (db, s) =>
+    test("an outer failure rolls back committed savepoints too", (db, state) =>
       Effect.gen(function* () {
         yield* db
           .transaction(
             Effect.gen(function* () {
-              yield* db.transaction(db.insert(s.users).values({ name: "Inner", email: "i@x" }));
+              yield* db.transaction(db.insert(state.users).values({ name: "Inner", email: "i@x" }));
               return yield* Effect.fail("outer" as const);
             }),
           )
           .pipe(Effect.ignore);
-        expect(yield* db.select().from(s.users)).toEqual([]);
+        expect(yield* db.select().from(state.users)).toEqual([]);
       }));
 
-    test("three levels of nesting", (db, s) =>
+    test("three levels of nesting", (db, state) =>
       Effect.gen(function* () {
         yield* db.transaction(
           Effect.gen(function* () {
-            yield* db.insert(s.users).values({ name: "L1", email: "1@x" });
+            yield* db.insert(state.users).values({ name: "L1", email: "1@x" });
             yield* db.transaction(
               Effect.gen(function* () {
-                yield* db.insert(s.users).values({ name: "L2", email: "2@x" });
+                yield* db.insert(state.users).values({ name: "L2", email: "2@x" });
                 yield* db
                   .transaction(
                     Effect.gen(function* () {
-                      yield* db.insert(s.users).values({ name: "L3", email: "3@x" });
+                      yield* db.insert(state.users).values({ name: "L3", email: "3@x" });
                       return yield* Effect.fail("l3" as const);
                     }),
                   )
@@ -151,27 +154,33 @@ export const transactions = (h: Harness) => {
             );
           }),
         );
-        const names = yield* db.select({ name: s.users.name }).from(s.users).orderBy(s.users.id);
-        expect(names.map((r) => r.name)).toEqual(["L1", "L2"]);
+        const names = yield* db
+          .select({ name: state.users.name })
+          .from(state.users)
+          .orderBy(state.users.id);
+        expect(names.map((name) => name.name)).toEqual(["L1", "L2"]);
       }));
 
-    seeded("errors caught inside a transaction do not roll it back", (db, s) =>
+    seeded("errors caught inside a transaction do not roll it back", (db, state) =>
       Effect.gen(function* () {
         yield* db.transaction(
           Effect.gen(function* () {
-            yield* db.update(s.users).set({ bio: "changed" }).where(eq(s.users.name, "Bob"));
+            yield* db
+              .update(state.users)
+              .set({ bio: "changed" })
+              .where(eq(state.users.name, "Bob"));
             yield* db
               .select()
-              .from(s.users)
-              .where(eq(s.users.id, 999))
+              .from(state.users)
+              .where(eq(state.users.id, 999))
               .one()
               .pipe(Effect.catchNoSuchElement);
           }),
         );
         const bob = yield* db
-          .select({ bio: s.users.bio })
-          .from(s.users)
-          .where(eq(s.users.name, "Bob"))
+          .select({ bio: state.users.bio })
+          .from(state.users)
+          .where(eq(state.users.name, "Bob"))
           .one();
         expect(bob.bio).toEqual(Option.some("changed"));
       }),

@@ -22,9 +22,9 @@ export const dialectFunctions = (h: Harness) => {
   describe.runIf(h.dialect.name === "postgres")("on Postgres", () => {
     const { Postgres } = Pg;
     describe("Postgres functions", () => {
-      seeded("strings", (db, s) =>
+      seeded("strings", (db, state) =>
         Effect.gen(function* () {
-          const users = Pg.Table.of(s.users);
+          const users = Pg.Table.of(state.users);
           const rows = yield* db
             .select({
               initcap: Postgres.initcap(upper(users.name)),
@@ -70,10 +70,10 @@ export const dialectFunctions = (h: Harness) => {
         }),
       );
 
-      test("time", (db, s) =>
+      test("time", (db, state) =>
         Effect.gen(function* () {
-          yield* db.insert(s.samples).values({ ts: at, int: 1 });
-          const samples = Pg.Table.of(s.samples);
+          yield* db.insert(state.samples).values({ ts: at, int: 1 });
+          const samples = Pg.Table.of(state.samples);
           const [row] = yield* db
             .select({
               day: Postgres.dateTrunc("day", samples.ts, "UTC"),
@@ -97,9 +97,9 @@ export const dialectFunctions = (h: Harness) => {
           expect(row && DateTime.toEpochMillis(row.zero)).toBe(0);
           expect(row && DateTime.toEpochMillis(row.clock)).toBeGreaterThan(0);
           const [nulls] = yield* db
-            .insert(s.samples)
+            .insert(state.samples)
             .values({ int: 2 })
-            .returning({ id: s.samples.id });
+            .returning({ id: state.samples.id });
           assert.isDefined(nulls);
           const [empty] = yield* db
             .select({ day: Postgres.dateTrunc("hour", samples.ts) })
@@ -110,10 +110,10 @@ export const dialectFunctions = (h: Harness) => {
           expect(() => Postgres.dateTrunc("fortnight", samples.ts)).toThrow("Unknown time unit");
         }));
 
-      test("values", (db, s) =>
+      test("values", (db, state) =>
         Effect.gen(function* () {
-          yield* db.insert(s.samples).values({ int: 1 });
-          const samples = Pg.Table.of(s.samples);
+          yield* db.insert(state.samples).values({ int: 1 });
+          const samples = Pg.Table.of(state.samples);
           const [row] = yield* db
             .select({ id: Postgres.genRandomUuid(), n: Postgres.random() })
             .from(samples);
@@ -127,9 +127,9 @@ export const dialectFunctions = (h: Harness) => {
   describe.runIf(h.dialect.name === "postgres")("on Postgres", () => {
     const { Postgres } = Pg;
     describe("Postgres aggregates", () => {
-      seeded("statistics and ordered-set aggregates", (db, s) =>
+      seeded("statistics and ordered-set aggregates", (db, state) =>
         Effect.gen(function* () {
-          const posts = Pg.Table.of(s.posts);
+          const posts = Pg.Table.of(state.posts);
           // views by id: 100, 10, 0, 50, 30
           const row = yield* db
             .select({
@@ -173,17 +173,17 @@ export const dialectFunctions = (h: Harness) => {
         }),
       );
 
-      seeded("ANY and ALL over a subquery or an array", (db, s) =>
+      seeded("ANY and ALL over a subquery or an array", (db, state) =>
         Effect.gen(function* () {
-          const posts = Pg.Table.of(s.posts);
-          const users = Pg.Table.of(s.users);
+          const posts = Pg.Table.of(state.posts);
+          const users = Pg.Table.of(state.users);
           const admins = db.select({ id: users.id }).from(users).where(eq(users.isAdmin, true));
           const byAdmins = yield* db
             .select({ title: posts.title })
             .from(posts)
             .where(eq(posts.authorId, Postgres.any(admins)))
             .orderBy(posts.title);
-          expect(byAdmins.map((r) => r.title)).toEqual(["Drizzle", "Effect", "SQL"]);
+          expect(byAdmins.map((byAdmin) => byAdmin.title)).toEqual(["Drizzle", "Effect", "SQL"]);
           // Ages 36, 25, 41 (Cy's is NULL, so left out).
           const ages = db.select({ age: users.age }).from(users).where(isNotNull(users.age));
           const popular = yield* db
@@ -191,20 +191,20 @@ export const dialectFunctions = (h: Harness) => {
             .from(posts)
             .where(gt(posts.views, Postgres.all(ages)))
             .orderBy(posts.title);
-          expect(popular.map((r) => r.title)).toEqual(["Effect", "Prisma"]);
+          expect(popular.map((result) => result.title)).toEqual(["Effect", "Prisma"]);
           const picks = sql`ARRAY[10, 30]`.as(Schema.Array(Schema.Finite));
           const picked = yield* db
             .select({ title: posts.title })
             .from(posts)
             .where(eq(posts.views, Postgres.any(picks)))
             .orderBy(posts.title);
-          expect(picked.map((r) => r.title)).toEqual(["Drizzle", "SQL"]);
+          expect(picked.map((result) => result.title)).toEqual(["Drizzle", "SQL"]);
         }),
       );
 
-      seeded("ROLLUP, CUBE, GROUPING SETS and GROUPING()", (db, s) =>
+      seeded("ROLLUP, CUBE, GROUPING SETS and GROUPING()", (db, state) =>
         Effect.gen(function* () {
-          const posts = Pg.Table.of(s.posts);
+          const posts = Pg.Table.of(state.posts);
           const rows = yield* db
             .select({
               author: posts.authorId,
@@ -256,9 +256,9 @@ export const dialectFunctions = (h: Harness) => {
         }),
       );
 
-      seeded("hypothetical-set aggregates", (db, s) =>
+      seeded("hypothetical-set aggregates", (db, state) =>
         Effect.gen(function* () {
-          const posts = Pg.Table.of(s.posts);
+          const posts = Pg.Table.of(state.posts);
           // views sorted: 0, 10, 30, 50, 100
           const row = yield* db
             .select({
@@ -285,9 +285,9 @@ export const dialectFunctions = (h: Harness) => {
         }),
       );
 
-      seeded("arrayAgg, boolAnd, boolOr", (db, s) =>
+      seeded("arrayAgg, boolAnd, boolOr", (db, state) =>
         Effect.gen(function* () {
-          const posts = Pg.Table.of(s.posts);
+          const posts = Pg.Table.of(state.posts);
           const rows = yield* db
             .select({
               author: posts.authorId,
@@ -322,7 +322,7 @@ export const dialectFunctions = (h: Harness) => {
             .select({ ids: Postgres.arrayAgg(posts.id).over({ partitionBy: [posts.id] }) })
             .from(posts)
             .orderBy(posts.id);
-          expect(plain(windowed.map((r) => r.ids))).toEqual([[1], [2], [3], [4], [5]]);
+          expect(plain(windowed.map((result) => result.ids))).toEqual([[1], [2], [3], [4], [5]]);
         }),
       );
     });
@@ -331,10 +331,10 @@ export const dialectFunctions = (h: Harness) => {
   describe.runIf(h.dialect.name === "sqlite")("on SQLite", () => {
     const { Sqlite: Lite } = Sqlite;
     describe("SQLite functions", () => {
-      test("time", (db, s) =>
+      test("time", (db, state) =>
         Effect.gen(function* () {
-          yield* db.insert(s.samples).values({ ts: at });
-          const samples = Sqlite.Table.of(s.samples);
+          yield* db.insert(state.samples).values({ ts: at });
+          const samples = Sqlite.Table.of(state.samples);
           const [row] = yield* db
             .select({
               month: Lite.strftime("%Y-%m", samples.ts),
@@ -357,9 +357,9 @@ export const dialectFunctions = (h: Harness) => {
           expect(plain(row?.julian)).toBeCloseTo(2461115.073, 3);
         }));
 
-      seeded("strings and values", (db, s) =>
+      seeded("strings and values", (db, state) =>
         Effect.gen(function* () {
-          const users = Sqlite.Table.of(s.users);
+          const users = Sqlite.Table.of(state.users);
           const rows = yield* db
             .select({
               printf: Lite.printf("%s is %d", users.name, users.age),
@@ -390,10 +390,10 @@ export const dialectFunctions = (h: Harness) => {
         }),
       );
 
-      test("the connection", (db, s) =>
+      test("the connection", (db, state) =>
         Effect.gen(function* () {
-          yield* db.insert(s.samples).values([{ int: 1 }, { int: 2 }]);
-          const samples = Sqlite.Table.of(s.samples);
+          yield* db.insert(state.samples).values([{ int: 1 }, { int: 2 }]);
+          const samples = Sqlite.Table.of(state.samples);
           const [row] = yield* db
             .select({
               changes: Lite.changes(),

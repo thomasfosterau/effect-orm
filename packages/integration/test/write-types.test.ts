@@ -143,7 +143,7 @@ export const writeTypeTests = () => {
   });
 
   check("MERGE: Postgres only, with each clause's scope", () => {
-    const q = db
+    const mergeQuery = db
       .mergeInto(stock)
       .using(pgUsers, eq(stock.item, pgUsers.name))
       .whenMatched(gt(stock.qty, pgUsers.id))
@@ -156,7 +156,7 @@ export const writeTypeTests = () => {
       .update({ qty: 0 })
       .whenNotMatchedBySource()
       .doNothing();
-    q.returning({ item: stock.item, action: Pg.Postgres.mergeAction() }).pipe(
+    mergeQuery.returning({ item: stock.item, action: Pg.Postgres.mergeAction() }).pipe(
       Effect.map((rows) => {
         const action: "INSERT" | "UPDATE" | "DELETE" = Array.getUnsafe(rows, 0).action;
         const item: string = Array.getUnsafe(rows, 0).item;

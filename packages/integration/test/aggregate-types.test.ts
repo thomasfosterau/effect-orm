@@ -56,8 +56,8 @@ describe("aggregate types", () => {
 
 export const aggregateTypeTests = () => {
   check("filter keeps the type and adds the predicate's tables", () => {
-    const n = count().filter(gt(posts.views, 10));
-    expectTypeOf<Col<typeof n>>().toEqualTypeOf<{ type: number; tables: "posts" }>();
+    const node = count().filter(gt(posts.views, 10));
+    expectTypeOf<Col<typeof node>>().toEqualTypeOf<{ type: number; tables: "posts" }>();
     const total = sum(posts.views).filter(eq(authors.name, "Ada")).filter(gt(posts.id, 1));
     expectTypeOf<Col<typeof total>>().toEqualTypeOf<{
       type: Option.Option<number>;
@@ -70,19 +70,19 @@ export const aggregateTypeTests = () => {
   });
 
   check("a filter's tables must be in the query; no window functions in it", () => {
-    const q = db.select({ n: count().filter(eq(authors.name, "Ada")) }).from(posts);
-    expectTypeOf<Run<typeof q>>().toEqualTypeOf<TableNotInQuery<"authors">>();
+    const selectQuery = db.select({ n: count().filter(eq(authors.name, "Ada")) }).from(posts);
+    expectTypeOf<Run<typeof selectQuery>>().toEqualTypeOf<TableNotInQuery<"authors">>();
     // @ts-expect-error a window function can't be used in an aggregate
     count().filter(gt(rowNumber().over(), 1));
   });
 
   check("a filtered count stays non-null over an outer join", () => {
-    const q = db
+    const selectQuery = db
       .select({ name: authors.name, n: count(posts.id).filter(gt(posts.views, 10)) })
       .from(authors)
       .leftJoin(posts, eq(posts.authorId, authors.id))
       .groupBy(authors.name);
-    expectTypeOf<Rows<typeof q>>().toEqualTypeOf<
+    expectTypeOf<Rows<typeof selectQuery>>().toEqualTypeOf<
       ReadonlyArray<{ readonly name: string; readonly n: number }>
     >();
   });
@@ -104,28 +104,28 @@ export const aggregateTypeTests = () => {
     // @ts-expect-error a number is not a string
     stringAgg(posts.views, ", ");
     // Portable: SQLite has string_agg too.
-    const q = ldb.select({ all: stringAgg(notes.body, "\n") }).from(notes);
-    expectTypeOf<Run<typeof q>>().toEqualTypeOf<never>();
+    const selectQuery = ldb.select({ all: stringAgg(notes.body, "\n") }).from(notes);
+    expectTypeOf<Run<typeof selectQuery>>().toEqualTypeOf<never>();
   });
 
   check("Postgres aggregates: typed, and Postgres only", () => {
     const views = Pg.Postgres.arrayAgg(posts.views, { orderBy: [posts.id] });
     expectTypeOf<Col<typeof views>["type"]>().toEqualTypeOf<Option.Option<ReadonlyArray<number>>>();
-    const q = db
+    const selectQuery = db
       .select({
         views: Pg.Postgres.arrayAgg(posts.views),
         all: Pg.Postgres.boolAnd(gt(posts.views, 5)),
         any: Pg.Postgres.boolOr(gt(posts.views, 5)).filter(gt(posts.id, 1)),
       })
       .from(posts);
-    expectTypeOf<Rows<typeof q>>().toEqualTypeOf<
+    expectTypeOf<Rows<typeof selectQuery>>().toEqualTypeOf<
       ReadonlyArray<{
         readonly views: Option.Option<ReadonlyArray<number>>;
         readonly all: Option.Option<boolean>;
         readonly any: Option.Option<boolean>;
       }>
     >();
-    expectTypeOf<Run<typeof q>>().toEqualTypeOf<never>();
+    expectTypeOf<Run<typeof selectQuery>>().toEqualTypeOf<never>();
     const onSqlite = ldb.select({ ids: Pg.Postgres.arrayAgg(notes.id) }).from(notes);
     expectTypeOf<Run<typeof onSqlite>>().toEqualTypeOf<TableNotInQuery<"(Postgres only)">>();
   });
@@ -149,8 +149,8 @@ export const aggregateTypeTests = () => {
   });
 
   check("Postgres hypothetical-set aggregates", () => {
-    const r = Pg.Postgres.hypotheticalRank(40, posts.views);
-    expectTypeOf<Col<typeof r>>().toEqualTypeOf<{
+    const hypotheticalRankResult = Pg.Postgres.hypotheticalRank(40, posts.views);
+    expectTypeOf<Col<typeof hypotheticalRankResult>>().toEqualTypeOf<{
       type: number;
       tables: "posts" | "(Postgres only)";
     }>();
@@ -159,19 +159,19 @@ export const aggregateTypeTests = () => {
     // @ts-expect-error the value has the sorted expression's type
     Pg.Postgres.hypotheticalRank("40", posts.views);
     // @ts-expect-error a hypothetical-set aggregate can't be a window function
-    void r.over;
+    void hypotheticalRankResult.over;
     const onSqlite = ldb.select({ r: Pg.Postgres.hypotheticalDenseRank(1, notes.id) }).from(notes);
     expectTypeOf<Run<typeof onSqlite>>().toEqualTypeOf<TableNotInQuery<"(Postgres only)">>();
   });
 
   check("grouping sets make the grouped tables nullable (Postgres)", () => {
     const { rollup, cube, groupingSets, grouping } = Pg.Postgres;
-    const q = db
+    const selectQuery = db
       .select({ author: authors.name, title: posts.title, n: count(), g: grouping(authors.name) })
       .from(authors)
       .innerJoin(posts, eq(posts.authorId, authors.id))
       .groupBy(rollup(authors.name), posts.title);
-    type R = Rows<typeof q>[number];
+    type R = Rows<typeof selectQuery>[number];
     expectTypeOf<R>().toEqualTypeOf<{
       readonly author: Option.Option<string>;
       readonly title: string;

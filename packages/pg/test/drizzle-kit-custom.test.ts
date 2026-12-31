@@ -22,8 +22,8 @@ import {
 import * as MigrationFiles from "@thomasfosterau/effect-orm/MigrationFiles";
 import { Column, DrizzleKit, Migrator, PgSchema } from "../src/index.ts";
 
-const dir = (r: { readonly written: Option.Option<string> }): string =>
-  Option.getOrElse(r.written, () => "");
+const dir = (result: { readonly written: Option.Option<string> }): string =>
+  Option.getOrElse(result.written, () => "");
 
 // The website's case (issue #114): a `drizzle-kit generate --custom` folder
 // whose SQL adds a partial unique index and a CHECK that no snapshot records.
@@ -89,9 +89,9 @@ const core = PgSchema.make("core");
 const nodeVersion = core.table(
   "node_version",
   { id: Column.uuid(), version: Column.integer(), action: Column.text() },
-  (t) => [
-    Constraint.primaryKey({ columns: [t.id, t.version] }),
-    Constraint.check("valid_version", sql`${t.version} >= 0`),
+  (table) => [
+    Constraint.primaryKey({ columns: [table.id, table.version] }),
+    Constraint.check("valid_version", sql`${table.version} >= 0`),
   ],
 );
 const website = Database.make("website", {
@@ -107,24 +107,26 @@ const names = (set: HashSet.HashSet<string>) => Array.sort([...set], Order.Strin
 
 describe("DrizzleKit custom migrations", () => {
   it("reads what a custom migration's SQL sets up", () => {
-    const t = DrizzleKit.touchedBy(
+    const touches = DrizzleKit.touchedBy(
       `${customSql}
       /* more */ CREATE TABLE IF NOT EXISTS audit (id int);
       ALTER TABLE ONLY "Audit" ADD COLUMN at timestamptz, ALTER COLUMN "Id" SET NOT NULL;
       CREATE MATERIALIZED VIEW core.stats AS SELECT 1;
       ALTER TYPE mood ADD VALUE 'ok';`,
     );
-    expect(names(t.indexes)).toEqual(["core.node_version_single_create"]);
-    expect(names(t.constraintTables)).toEqual(["core.node_version"]);
-    expect(names(t.tables)).toEqual(["audit"]);
-    expect(names(t.columns)).toEqual(["Audit.Id", "Audit.at"]);
-    expect(names(t.views)).toEqual(["core.stats"]);
-    expect(names(t.enums)).toEqual(["mood"]);
+    expect(names(touches.indexes)).toEqual(["core.node_version_single_create"]);
+    expect(names(touches.constraintTables)).toEqual(["core.node_version"]);
+    expect(names(touches.tables)).toEqual(["audit"]);
+    expect(names(touches.columns)).toEqual(["Audit.Id", "Audit.at"]);
+    expect(names(touches.views)).toEqual(["core.stats"]);
+    expect(names(touches.enums)).toEqual(["mood"]);
   });
 
   it("lists what a custom migration set up as unchecked, not as differences", () => {
     const state = DrizzleKit.reconstruct(files);
-    expect(state.custom?.map((c) => c.folder)).toEqual(["20261202040350_node-version-invariants"]);
+    expect(state.custom?.map((customMigration) => customMigration.folder)).toEqual([
+      "20261202040350_node-version-invariants",
+    ]);
     const result = DrizzleKit.compare(declared, state);
     expect(result.differences).toEqual([]);
     expect(result.unchecked).toEqual([

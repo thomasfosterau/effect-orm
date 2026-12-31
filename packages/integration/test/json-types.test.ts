@@ -92,7 +92,7 @@ export const jsonTypeTests = () => {
   });
 
   check("value, object and agg are typed", () => {
-    const q = db
+    const selectQuery = db
       .select({
         age: Json.value(users.profile, "age"),
         card: Json.object({ id: users.id, city: Json.get(users.profile, "address", "city") }),
@@ -102,7 +102,7 @@ export const jsonTypeTests = () => {
       .innerJoin(posts, eq(posts.userId, users.id))
       .where(gt(Json.value(users.profile, "age"), 30))
       .groupBy(users.id);
-    expectTypeOf<Rows<typeof q>>().toEqualTypeOf<
+    expectTypeOf<Rows<typeof selectQuery>>().toEqualTypeOf<
       ReadonlyArray<{
         readonly age: number;
         readonly card: { readonly id: number; readonly city: string };
@@ -113,11 +113,11 @@ export const jsonTypeTests = () => {
 
   check("elements and entries join as sources, after the table they read", () => {
     const pet = Json.elements(Json.get(users.profile, "pets"), "pet");
-    const q = db
+    const firstSelectQuery = db
       .select({ id: users.id, pet: Json.value(pet.value, "name"), i: pet.index })
       .from(users)
       .crossJoin(pet);
-    expectTypeOf<Rows<typeof q>>().toEqualTypeOf<
+    expectTypeOf<Rows<typeof firstSelectQuery>>().toEqualTypeOf<
       ReadonlyArray<{ readonly id: number; readonly pet: string; readonly i: number }>
     >();
     // @ts-expect-error the source reads users, which is not in the query
@@ -125,8 +125,11 @@ export const jsonTypeTests = () => {
     // @ts-expect-error address is not an array
     Json.elements(Json.get(users.profile, "address"), "a");
     const score = Json.entries(Json.get(users.profile, "scores"), "score");
-    const s = db.select({ k: score.key, v: score.value }).from(users).crossJoin(score);
-    expectTypeOf<Rows<typeof s>>().toEqualTypeOf<
+    const secondSelectQuery = db
+      .select({ k: score.key, v: score.value })
+      .from(users)
+      .crossJoin(score);
+    expectTypeOf<Rows<typeof secondSelectQuery>>().toEqualTypeOf<
       ReadonlyArray<{ readonly k: string; readonly v: number }>
     >();
   });

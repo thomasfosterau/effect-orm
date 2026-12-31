@@ -92,15 +92,15 @@ export interface CompoundState {
 }
 
 /** A select's flat selection, planned with its fields in `keys` order (SQL matches columns by position). */
-export const planOrdered = (s: SelectState, keys: ReadonlyArray<string>): Plan => {
-  const selection = Option.getOrUndefined(Option.filter(s.selection, isFlatSelection));
+export const planOrdered = (selectState: SelectState, keys: ReadonlyArray<string>): Plan => {
+  const selection = Option.getOrUndefined(Option.filter(selectState.selection, isFlatSelection));
   if (selection === undefined) {
     throw new DeclarationError({
       message: "A set operation needs flat selections: select({ a: t.a, ... })",
     });
   }
   const own = Record.keys(selection);
-  if (own.length !== keys.length || own.some((k) => !keys.includes(k))) {
+  if (own.length !== keys.length || own.some((key) => !keys.includes(key))) {
     throw new DeclarationError({
       message: `A set operation's queries must select the same fields: ${keys.join(", ")} / ${own.join(", ")}`,
     });
@@ -108,64 +108,69 @@ export const planOrdered = (s: SelectState, keys: ReadonlyArray<string>): Plan =
   const ordered: Selection = Record.fromEntries(
     Array.sort(
       Record.toEntries(selection),
-      Order.mapInput(Order.Number, ([k]: readonly [string, unknown]) => keys.indexOf(k)),
+      Order.mapInput(Order.Number, ([key]: readonly [string, unknown]) => keys.indexOf(key)),
     ),
   );
-  return planSelection(ordered, outerJoined(s), (path) => path.join("."));
+  return planSelection(ordered, outerJoined(selectState), (path) => path.join("."));
 };
 
-export const operandKeys = (o: Operand): ReadonlyArray<string> =>
-  Predicate.isTagged(o, "Compound")
-    ? o.state.keys
-    : Option.match(o.state.selection, { onNone: () => [], onSome: Record.keys });
+export const operandKeys = (operand: Operand): ReadonlyArray<string> =>
+  Predicate.isTagged(operand, "Compound")
+    ? operand.state.keys
+    : Option.match(operand.state.selection, { onNone: () => [], onSome: Record.keys });
 
 export const renderOperand = (
-  c: Compiler,
-  o: Operand,
+  compiler: Compiler,
+  operand: Operand,
   keys: ReadonlyArray<string>,
-  i: number,
+  index: number,
 ): string => {
-  const columns = () => keys.map((k) => c.quote(k)).join(", ");
-  if (Predicate.isTagged(o, "Compound"))
-    return `SELECT ${columns()} FROM (${renderCompound(c, o.state)}) AS ${c.quote(`_s${i}`)}`;
-  const s = o.state;
-  const sql = renderSelect(c, s, planOrdered(s, keys));
+  const columns = () => keys.map((key) => compiler.quote(key)).join(", ");
+  if (Predicate.isTagged(operand, "Compound"))
+    return `SELECT ${columns()} FROM (${renderCompound(compiler, operand.state)}) AS ${compiler.quote(`_s${index}`)}`;
+  const state = operand.state;
+  const sql = renderSelect(compiler, state, planOrdered(state, keys));
   // Neither dialect lets ORDER BY / LIMIT inside an operand without a subquery (SQLite at all).
-  return s.orderBy.length || isLimited(s) || Option.isSome(s.lock)
-    ? `SELECT ${columns()} FROM (${sql}) AS ${c.quote(`_s${i}`)}`
+  return state.orderBy.length || isLimited(state) || Option.isSome(state.lock)
+    ? `SELECT ${columns()} FROM (${sql}) AS ${compiler.quote(`_s${index}`)}`
     : sql;
 };
 
-export const renderCompound = (c: Compiler, s: CompoundState): string => {
-  let sql = renderOperand(c, s.first, s.keys, 0);
-  s.parts.forEach((p, i) => {
-    if (p.op.endsWith(" ALL") && p.op !== "UNION ALL") postgresOnly(c, `${p.op} operations`);
-    sql += ` ${p.op} ${renderOperand(c, p.operand, s.keys, i + 1)}`;
+export const renderCompound = (compiler: Compiler, compoundState: CompoundState): string => {
+  let sql = renderOperand(compiler, compoundState.first, compoundState.keys, 0);
+  compoundState.parts.forEach((part, index) => {
+    if (part.op.endsWith(" ALL") && part.op !== "UNION ALL")
+      postgresOnly(compiler, `${part.op} operations`);
+    sql += ` ${part.op} ${renderOperand(compiler, part.operand, compoundState.keys, index + 1)}`;
   });
-  if (s.orderBy.length)
-    sql += ` ORDER BY ${s.orderBy.map((o) => `${c.quote(o.key)} ${o.direction}`).join(", ")}`;
-  sql += renderLimit(c, s.limit, s.offset);
+  if (compoundState.orderBy.length)
+    sql += ` ORDER BY ${compoundState.orderBy.map((options) => `${compiler.quote(options.key)} ${options.direction}`).join(", ")}`;
+  sql += renderLimit(compiler, compoundState.limit, compoundState.offset);
   return sql;
 };
 
-export const operandSources = (o: Operand): ReadonlyArray<string> =>
-  Predicate.isTagged(o, "Select") ? sourcesOf(o.state) : compoundSources(o.state);
+export const operandSources = (operand: Operand): ReadonlyArray<string> =>
+  Predicate.isTagged(operand, "Select") ? sourcesOf(operand.state) : compoundSources(operand.state);
 
-export const compoundSources = (s: CompoundState): ReadonlyArray<string> =>
-  Array.dedupe([s.first, ...s.parts.map((p) => p.operand)].flatMap(operandSources));
-
-/** The tables a compound query reads, views resolved, for read-your-writes. */
-export const compoundKeys = (s: CompoundState): ReadonlyArray<string> =>
+export const compoundSources = (compoundState: CompoundState): ReadonlyArray<string> =>
   Array.dedupe(
-    [s.first, ...s.parts.map((p) => p.operand)].flatMap((o) =>
-      Predicate.isTagged(o, "Select") ? keysOf(o.state) : compoundKeys(o.state),
+    [compoundState.first, ...compoundState.parts.map((part) => part.operand)].flatMap(
+      operandSources,
     ),
   );
 
-export const compoundNode = (s: CompoundState): SubqueryNode => ({
+/** The tables a compound query reads, views resolved, for read-your-writes. */
+export const compoundKeys = (compoundState: CompoundState): ReadonlyArray<string> =>
+  Array.dedupe(
+    [compoundState.first, ...compoundState.parts.map((part) => part.operand)].flatMap((operand) =>
+      Predicate.isTagged(operand, "Select") ? keysOf(operand.state) : compoundKeys(operand.state),
+    ),
+  );
+
+export const compoundNode = (compoundState: CompoundState): SubqueryNode => ({
   _tag: "Subquery",
-  render: (c) => renderCompound(c, s),
-  sources: compoundSources(s),
+  render: (compiler) => renderCompound(compiler, compoundState),
+  sources: compoundSources(compoundState),
 });
 
 export const compoundStart = (first: Operand, conn: Connection): CompoundState => {
@@ -192,13 +197,13 @@ export const combine = (
   let base: CompoundState;
   if (Predicate.isTagged(left, "Select")) base = compoundStart(left, conn);
   else {
-    const s = left.state;
+    const state = left.state;
     // INTERSECT binds tighter than UNION and EXCEPT, and ORDER BY / LIMIT apply to the whole.
     const wrap =
-      Array.isReadonlyArrayNonEmpty(s.orderBy) ||
-      isLimited(s) ||
-      (op.startsWith("INTERSECT") && s.parts.some((p) => !p.op.startsWith("INTERSECT")));
-    base = wrap ? compoundStart(left, conn) : s;
+      Array.isReadonlyArrayNonEmpty(state.orderBy) ||
+      isLimited(state) ||
+      (op.startsWith("INTERSECT") && state.parts.some((part) => !part.op.startsWith("INTERSECT")));
+    base = wrap ? compoundStart(left, conn) : state;
   }
   const operand = right[OperandId]();
   if (Predicate.isTagged(operand, "Select")) planOrdered(operand.state, base.keys);
@@ -351,20 +356,20 @@ export class CompoundQuery<
   exceptAll: SetOperations<Row, Outer, A, Bound>["exceptAll"] = this.ops.exceptAll as any;
 
   orderBy(...terms: ReadonlyArray<CompoundOrder<Row>>): CompoundQuery<Row, Outer, A, Bound> {
-    const order = terms.map((t) =>
-      Predicate.isString(t)
-        ? { key: t, direction: "ASC" as const }
-        : { key: t[0], direction: t[1] === "desc" ? ("DESC" as const) : ("ASC" as const) },
+    const order = terms.map((term) =>
+      Predicate.isString(term)
+        ? { key: term, direction: "ASC" as const }
+        : { key: term[0], direction: term[1] === "desc" ? ("DESC" as const) : ("ASC" as const) },
     );
     return new CompoundQuery({ ...this.state, orderBy: [...this.state.orderBy, ...order] });
   }
 
-  limit(n: number): CompoundQuery<Row, Outer, A, Bound> {
-    return new CompoundQuery({ ...this.state, limit: Option.some(n) });
+  limit(count: number): CompoundQuery<Row, Outer, A, Bound> {
+    return new CompoundQuery({ ...this.state, limit: Option.some(count) });
   }
 
-  offset(n: number): CompoundQuery<Row, Outer, A, Bound> {
-    return new CompoundQuery({ ...this.state, offset: Option.some(n) });
+  offset(count: number): CompoundQuery<Row, Outer, A, Bound> {
+    return new CompoundQuery({ ...this.state, offset: Option.some(count) });
   }
 
   /** The combined rows as a source for FROM or a join, under `alias`. */
@@ -392,10 +397,10 @@ export class CompoundQuery<
     return {
       kind: "select",
       sql: (dialect) => {
-        const c = new Compiler(dialect);
-        return inlineSql(c.done(renderCompound(c, this.state)), dialect);
+        const compiler = new Compiler(dialect);
+        return inlineSql(compiler.done(renderCompound(compiler, this.state)), dialect);
       },
-      fields: keys.map((k) => [k, plan.fieldSchemas[k] ?? Schema.Unknown] as const),
+      fields: keys.map((key) => [key, plan.fieldSchemas[key] ?? Schema.Unknown] as const),
       sources: compoundSources(this.state),
     };
   }
@@ -420,8 +425,8 @@ export class CompoundQuery<
       this.state.conn,
       { operation: "SELECT" },
       (dialect) => {
-        const c = new Compiler(dialect);
-        return c.done(renderCompound(c, this.state));
+        const compiler = new Compiler(dialect);
+        return compiler.done(renderCompound(compiler, this.state));
       },
       plan.prepare,
       plan.schema,
@@ -430,8 +435,8 @@ export class CompoundQuery<
   }
 
   toSQL(dialect: Dialect = this.state.conn.dialect): SqlPreview {
-    const c = new Compiler(dialect);
-    return preview(c.done(renderCompound(c, this.state)));
+    const compiler = new Compiler(dialect);
+    return preview(compiler.done(renderCompound(compiler, this.state)));
   }
 }
 
@@ -451,8 +456,8 @@ export const setFunction =
     if (Array.isReadonlyArrayEmpty(rest))
       throw new DeclarationError({ message: `${op} needs at least two queries` });
     let acc: any = first;
-    Array.forEach(rest, (q) => {
-      acc = acc[op](q);
+    Array.forEach(rest, (query) => {
+      acc = acc[op](query);
     });
     return acc;
   };

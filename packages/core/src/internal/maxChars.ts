@@ -6,7 +6,7 @@ import * as Schema from "effect/Schema";
  */
 export const isMaxChars = (length: number) =>
   Schema.makeFilter<string>(
-    (s) => Array.from(s).length <= length || `Expected at most ${length} characters`,
+    (text) => Array.from(text).length <= length || `Expected at most ${length} characters`,
     {
       identifier: "MaxChars",
       title: `at most ${length} characters`,

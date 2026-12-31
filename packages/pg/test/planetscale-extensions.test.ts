@@ -47,8 +47,8 @@ const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
   effect.pipe(Effect.provide(TestPglite.layer({})));
 
 /** An expression's SQL, with parameters inlined. */
-const sqlOf = (e: Expr<unknown, string>) =>
-  new Dialect.Compiler(Dialect.postgres, true).node(e.node);
+const sqlOf = (expr: Expr<unknown, string>) =>
+  new Dialect.Compiler(Dialect.postgres, true).node(expr.node);
 
 const docs = Table.make("docs", {
   id: Column.integer().primaryKey(),
@@ -61,10 +61,10 @@ const events = PgTable.partitionBy(
   Table.make(
     "events",
     { id: Column.integer(), at: Column.timestamp(), kind: Column.text() },
-    (t) => [Constraint.primaryKey({ columns: [t.id, t.at] })],
+    (table) => [Constraint.primaryKey({ columns: [table.id, table.at] })],
   ),
   "range",
-  [(t) => t.at],
+  [(table) => table.at],
 );
 
 describe("TINQL", () => {
@@ -171,7 +171,7 @@ describe("roaringbitmap", () => {
       0, //             values
     ]);
     expect(Roaringbitmap.deserialize(bytes)).toEqual(Option.some([1, 2, 65537]));
-    const hex = `\\x${[...bytes].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+    const hex = `\\x${[...bytes].map((bound) => bound.toString(16).padStart(2, "0")).join("")}`;
     const decode = Schema.decodeUnknownSync(Roaringbitmap.codec);
     expect(decode(hex)).toEqual([1, 2, 65537]);
     expect(decode("{3,4}")).toEqual([3, 4]);
@@ -278,10 +278,10 @@ describe("PARTITION BY", () => {
               at: Column.timestamp(),
               kind: Column.text(),
             },
-            (t) => [Constraint.primaryKey({ columns: [t.id, t.at] })],
+            (table) => [Constraint.primaryKey({ columns: [table.id, table.at] })],
           ),
           "list",
-          [(t) => t.kind],
+          [(table) => table.kind],
         );
         const refused = yield* Effect.flip(Migrator.plan(Database.make("app", repartitioned)));
         expect(String(refused)).toMatch(/partition/i);

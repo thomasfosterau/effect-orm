@@ -64,15 +64,15 @@ export const postgresMoreObjects = (h: Harness) => {
       Effect.gen(function* () {
         const name = `pub_${suffix()}`;
         const filtered = (yield* serverVersion) >= 150000;
-        const pub = (v: 1 | 2) =>
-          v === 1
+        const pub = (value: 1 | 2) =>
+          value === 1
             ? Publication.make(name, { tables: [addresses] })
             : Publication.make(name, {
                 tables: [
                   filtered
                     ? Publication.table(addresses, {
                         columns: [addresses.id, addresses.total],
-                        where: (t) => gt(t.total, 0),
+                        where: (table) => gt(table.total, 0),
                       })
                     : addresses,
                 ],

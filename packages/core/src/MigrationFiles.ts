@@ -133,7 +133,10 @@ export class InvalidSnapshotError extends Data.TaggedError("InvalidSnapshotError
   readonly cause: Option.Option<Schema.SchemaError>;
 }> {
   override get message() {
-    const why = Option.match(this.cause, { onNone: () => "not JSON", onSome: (e) => e.message });
+    const why = Option.match(this.cause, {
+      onNone: () => "not JSON",
+      onSome: (error) => error.message,
+    });
     return `Invalid effect-orm snapshot at ${this.file}: ${why}`;
   }
 }
@@ -159,7 +162,7 @@ export class BaselineMismatchError extends Data.TaggedError("BaselineMismatchErr
   readonly differences: ReadonlyArray<string>;
 }> {
   override get message() {
-    return `The declaration of "${this.database}" does not match drizzle-kit's migrations:\n${this.differences.map((d) => `  - ${d}`).join("\n")}\nChange the declaration to match, or pass force: true to baseline anyway.`;
+    return `The declaration of "${this.database}" does not match drizzle-kit's migrations:\n${this.differences.map((difference) => `  - ${difference}`).join("\n")}\nChange the declaration to match, or pass force: true to baseline anyway.`;
   }
 }
 
@@ -215,7 +218,7 @@ const fileJson = (snapshot: Snapshot.Snapshot, parent: Option.Option<string>): s
   };
   return prettyJsonText({
     version,
-    ...Option.match(parent, { onNone: () => ({}), onSome: (p) => ({ parent: p }) }),
+    ...Option.match(parent, { onNone: () => ({}), onSome: (path) => ({ parent: path }) }),
     objects,
   });
 };
@@ -255,14 +258,16 @@ export interface StoredSnapshot {
 }
 
 /** drizzle-kit's snapshots carry an `id` and a `dialect`; ours have neither. */
-const isDrizzleKitSnapshot = (u: unknown): u is { readonly id: string; readonly dialect: string } =>
-  Predicate.isObjectOrArray(u) &&
+const isDrizzleKitSnapshot = (
+  input: unknown,
+): input is { readonly id: string; readonly dialect: string } =>
+  Predicate.isObjectOrArray(input) &&
   // SAFETY: `u` is an object; reading an absent property is `undefined`, and the predicate checks
   // the type.
-  Predicate.isString((u as { id?: unknown }).id) &&
+  Predicate.isString((input as { id?: unknown }).id) &&
   // SAFETY: `u` is an object; reading an absent property is `undefined`, and the predicate checks
   // the type.
-  Predicate.isString((u as { dialect?: unknown }).dialect);
+  Predicate.isString((input as { dialect?: unknown }).dialect);
 
 /** A file of one migration folder, with its path, if the folder has it. */
 const readMigrationFile = Effect.fnUntraced(function* (out: string, dir: string, name: string) {
@@ -330,10 +335,10 @@ export const pending = Effect.fn("effect-orm.pending")(function* (options: Gener
     return { changes, statements: [], losses: [], destructive: false };
   const { statements, losses } = yield* Effect.try({
     try: () => Migration.render(options.dialect.renderer, from, options.snapshot, changes),
-    catch: (e) =>
-      e instanceof Migration.UnsupportedChangeError
-        ? e
-        : new Migration.UnsupportedChangeError({ reason: globalThis.String(e) }),
+    catch: (entry) =>
+      entry instanceof Migration.UnsupportedChangeError
+        ? entry
+        : new Migration.UnsupportedChangeError({ reason: globalThis.String(entry) }),
   });
 
   return {
@@ -344,12 +349,12 @@ export const pending = Effect.fn("effect-orm.pending")(function* (options: Gener
   };
 });
 
-const pad = (n: number, width = 2) => globalThis.String(n).padStart(width, "0");
+const pad = (count: number, width = 2) => globalThis.String(count).padStart(width, "0");
 
 /** `YYYYMMDDHHMMSS` in UTC. */
 export const timestamp = (millis: number) => {
-  const d = DateTime.toDateUtc(DateTime.makeUnsafe(millis));
-  return `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}`;
+  const dateUtc = DateTime.toDateUtc(DateTime.makeUnsafe(millis));
+  return `${dateUtc.getUTCFullYear()}${pad(dateUtc.getUTCMonth() + 1)}${pad(dateUtc.getUTCDate())}${pad(dateUtc.getUTCHours())}${pad(dateUtc.getUTCMinutes())}${pad(dateUtc.getUTCSeconds())}`;
 };
 
 const parseTimestamp = (prefix: string) =>
@@ -403,7 +408,7 @@ export const generate = Effect.fn("effect-orm.generate")(function* (options: Gen
     if (next.destructive && !options.allowDestructive) {
       return yield* new DestructiveMigrationError({
         database: options.database,
-        losses: next.losses.map((l) => l.description),
+        losses: next.losses.map((loss) => loss.description),
       });
     }
     written = yield* Effect.asSome(
@@ -413,7 +418,7 @@ export const generate = Effect.fn("effect-orm.generate")(function* (options: Gen
         // Postgres and SQLite runners send the file whole, so every statement
         // ends with a semicolon; MySQL-style runners split on the markers.
         next.statements
-          .map((s) => `${s.replace(/;\s*$/, "")};`)
+          .map((statement) => `${statement.replace(/;\s*$/, "")};`)
           .join(`\n${statementBreakpoint}\n`) + "\n",
         options.snapshot,
       ),
@@ -549,12 +554,16 @@ export const baseline = Effect.fn("effect-orm.baseline")(function* (options: Bas
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const files = yield* Effect.forEach(
-    stored.filter((s) => s.writer === "drizzle-kit"),
-    Effect.fnUntraced(function* (s) {
-      const migration = path.join(options.out, s.dir, "migration.sql");
+    stored.filter((storedSnapshot) => storedSnapshot.writer === "drizzle-kit"),
+    Effect.fnUntraced(function* (storedSnapshot) {
+      const migration = path.join(options.out, storedSnapshot.dir, "migration.sql");
       const file: SnapshotFile = (yield* fs.exists(migration))
-        ? { folder: s.dir, snapshot: s.json, sql: yield* fs.readFileString(migration) }
-        : { folder: s.dir, snapshot: s.json };
+        ? {
+            folder: storedSnapshot.dir,
+            snapshot: storedSnapshot.json,
+            sql: yield* fs.readFileString(migration),
+          }
+        : { folder: storedSnapshot.dir, snapshot: storedSnapshot.json };
 
       return file;
     }),
@@ -562,8 +571,10 @@ export const baseline = Effect.fn("effect-orm.baseline")(function* (options: Bas
   );
   const { id, comparison } = yield* Effect.try({
     try: () => read(files, options.snapshot),
-    catch: (e) =>
-      e instanceof DrizzleKitError ? e : new DrizzleKitError({ reason: globalThis.String(e) }),
+    catch: (entry) =>
+      entry instanceof DrizzleKitError
+        ? entry
+        : new DrizzleKitError({ reason: globalThis.String(entry) }),
   });
   if (Array.isReadonlyArrayNonEmpty(comparison.differences) && !options.force) {
     return yield* new BaselineMismatchError({
@@ -591,7 +602,7 @@ export class MigrationCheckError extends Data.TaggedError("MigrationCheckError")
   readonly problems: ReadonlyArray<string>;
 }> {
   override get message() {
-    return `The migrations of "${this.database}" need attention:\n${this.problems.map((p) => `  - ${p}`).join("\n")}`;
+    return `The migrations of "${this.database}" need attention:\n${this.problems.map((problem) => `  - ${problem}`).join("\n")}`;
   }
 }
 
@@ -615,22 +626,22 @@ export class MigrationCheckError extends Data.TaggedError("MigrationCheckError")
 export const check = Effect.fn("effect-orm.check")(function* (options: GenerateOptions) {
   const stored = yield* readSnapshots(options.out);
   // Each migration against the one before it.
-  const problemOf = Effect.fnUntraced(function* (s: StoredSnapshot, i: number) {
-    const previous = i === 0 ? Option.none<StoredSnapshot>() : Array.get(stored, i - 1);
-    if (s.writer === "drizzle-kit") {
-      return Option.exists(previous, (p) => p.writer === "effect-orm")
+  const problemOf = Effect.fnUntraced(function* (storedSnapshot: StoredSnapshot, index: number) {
+    const previous = index === 0 ? Option.none<StoredSnapshot>() : Array.get(stored, index - 1);
+    if (storedSnapshot.writer === "drizzle-kit") {
+      return Option.exists(previous, (part) => part.writer === "effect-orm")
         ? Option.some(
-            `${s.dir}: drizzle-kit wrote it after the folder was taken over; generate it with effect-orm instead`,
+            `${storedSnapshot.dir}: drizzle-kit wrote it after the folder was taken over; generate it with effect-orm instead`,
           )
         : Option.none();
     }
     // SAFETY: an effect-orm snapshot file is an object; reading an absent `parent` is `undefined`.
-    const parent = (s.json as { parent?: unknown }).parent;
+    const parent = (storedSnapshot.json as { parent?: unknown }).parent;
     const expected = yield* parentOf(previous);
 
     return Predicate.isString(parent) && !Option.contains(expected, parent)
       ? Option.some(
-          `${s.dir}: generated from another snapshot than ${Option.match(previous, { onNone: () => "an empty folder", onSome: (p) => p.dir })}'s, so it misses changes (two branches each added a migration). Delete it and generate it again`,
+          `${storedSnapshot.dir}: generated from another snapshot than ${Option.match(previous, { onNone: () => "an empty folder", onSome: (part) => part.dir })}'s, so it misses changes (two branches each added a migration). Delete it and generate it again`,
         )
       : Option.none();
   });
@@ -671,7 +682,7 @@ export class LedgerMismatchError extends Data.TaggedError("LedgerMismatchError")
   readonly problems: ReadonlyArray<string>;
 }> {
   override get message() {
-    return `${ledgerTable} does not match the migrations folder:\n${this.problems.map((p) => `  - ${p}`).join("\n")}\nAdd a migration instead of changing an applied one, or rebuild the database.`;
+    return `${ledgerTable} does not match the migrations folder:\n${this.problems.map((problem) => `  - ${problem}`).join("\n")}\nAdd a migration instead of changing an applied one, or rebuild the database.`;
   }
 }
 
@@ -726,7 +737,7 @@ const readLedger = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
 
   // Alchemy once recorded a folder as `{dir}/migration.sql`.
   return HashMap.fromIterable(
-    recorded.map((r) => [r.name.replace(/\/migration\.sql$/, ""), r.hash] as const),
+    recorded.map((result) => [result.name.replace(/\/migration\.sql$/, ""), result.hash] as const),
   );
 });
 
@@ -749,27 +760,29 @@ export const applyFolder = Effect.fn("effect-orm.applyFolder")(function* (
   const sql = yield* SqlClient.SqlClient;
   const migrations = yield* Effect.forEach(
     yield* readFolder(out),
-    (m) => Effect.map(sha256(m.text), (hash) => ({ ...m, hash })),
+    (match) => Effect.map(sha256(match.text), (hash) => ({ ...match, hash })),
     { concurrency: 1 },
   );
   const applied = options.ledger ? yield* readLedger(sql) : HashMap.empty<string, string>();
-  const isApplied = (m: { readonly dir: string }) => HashMap.has(applied, m.dir);
-  const remaining = migrations.filter((m) => !isApplied(m));
+  const isApplied = (match: { readonly dir: string }) => HashMap.has(applied, match.dir);
+  const remaining = migrations.filter((migration) => !isApplied(migration));
   const newest = Array.findLast(migrations, isApplied);
   const problems = [
     ...[...HashMap.keys(applied)]
-      .filter((name) => !migrations.some((m) => m.dir === name))
+      .filter((name) => !migrations.some((migration) => migration.dir === name))
       .map((name) => `${name} was applied, but is not in the folder`),
     ...migrations
-      .filter((m) => Option.exists(HashMap.get(applied, m.dir), (hash) => hash !== m.hash))
-      .map((m) => `${m.dir} was changed after it was applied`),
+      .filter((migration) =>
+        Option.exists(HashMap.get(applied, migration.dir), (hash) => hash !== migration.hash),
+      )
+      .map((migration) => `${migration.dir} was changed after it was applied`),
     ...remaining
-      .filter((m) => Option.exists(newest, (n) => m.dir < n.dir))
-      .map((m) => `${m.dir} is new, but sorts before an applied migration`),
+      .filter((match) => Option.exists(newest, (node) => match.dir < node.dir))
+      .map((match) => `${match.dir} is new, but sorts before an applied migration`),
   ];
   if (Array.isReadonlyArrayNonEmpty(problems)) return yield* new LedgerMismatchError({ problems });
-  const record = (m: (typeof migrations)[number]) =>
-    sql`INSERT INTO ${sql.literal(`"${ledgerTable}"`)} (hash, created_at, name, applied_at) VALUES (${m.hash}, ${parseTimestamp(m.dir)}, ${m.dir}, CURRENT_TIMESTAMP)`;
+  const record = (match: (typeof migrations)[number]) =>
+    sql`INSERT INTO ${sql.literal(`"${ledgerTable}"`)} (hash, created_at, name, applied_at) VALUES (${match.hash}, ${parseTimestamp(match.dir)}, ${match.dir}, CURRENT_TIMESTAMP)`;
   yield* Effect.forEach(
     remaining,
     (migration) =>

@@ -37,7 +37,7 @@ const check = <A, E, R>(
 const pick = <A>(values: ReadonlyArray<A>): Arbitrary.Arbitrary<A> =>
   Arbitrary.schema(
     Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: values.length - 1 })),
-  ).pipe(Arbitrary.map((i) => Array.getUnsafe(values, i)));
+  ).pipe(Arbitrary.map((index) => Array.getUnsafe(values, index)));
 
 /** Characters that quoting, escaping and the drivers' encoders treat specially. */
 const tricky = [
@@ -68,7 +68,7 @@ const text = Arbitrary.all([
   Arbitrary.schema(Schema.String),
 ]).pipe(
   Arbitrary.map(([parts, rest]) => parts.join("") + rest),
-  Arbitrary.filter((s) => !s.includes("\u0000")),
+  Arbitrary.filter((state) => !state.includes("\u0000")),
 );
 
 const numbers = Arbitrary.all([
@@ -87,7 +87,7 @@ const numbers = Arbitrary.all([
 ]).pipe(Arbitrary.map(([generated, edge, useEdge]) => (useEdge ? edge : generated)));
 
 const int64 = Arbitrary.schema(Schema.BigInt).pipe(
-  Arbitrary.filter((n) => n >= -(2n ** 63n) && n < 2n ** 63n),
+  Arbitrary.filter((count) => count >= -(2n ** 63n) && count < 2n ** 63n),
 );
 
 const bytes = Arbitrary.array(
@@ -95,27 +95,30 @@ const bytes = Arbitrary.array(
   {
     maxLength: 16,
   },
-).pipe(Arbitrary.map((b) => Uint8Array.from(b)));
+).pipe(Arbitrary.map((bound) => Uint8Array.from(bound)));
 
 /** JSON with the values JSON can't tell apart (bigint, bytes, non-finite, -0) kept distinct. */
-const distinct = (v: unknown): unknown =>
-  Match.value(v).pipe(
-    Match.when(Match.bigint, (n) => `${n}n`),
+const distinct = (value: unknown): unknown =>
+  Match.value(value).pipe(
+    Match.when(Match.bigint, (count) => `${count}n`),
     Match.when(Match.instanceOf(Uint8Array), (raw) => globalThis.Array.from(raw)),
     Match.when(
-      (n: unknown) => Predicate.isNumber(n) && (!Number.isFinite(n) || Object.is(n, -0)),
-      (n) => (Object.is(n, -0) ? "-0" : String(n)),
+      (node: unknown) =>
+        Predicate.isNumber(node) && (!Number.isFinite(node) || Object.is(node, -0)),
+      (node) => (Object.is(node, -0) ? "-0" : String(node)),
     ),
-    Match.when(Match.instanceOf(Date), (d) => d.toISOString()),
+    Match.when(Match.instanceOf(Date), (date) => date.toISOString()),
     Match.when(Array.isArray, (xs: ReadonlyArray<unknown>) => xs.map(distinct)),
-    Match.when(Predicate.isReadonlyObject, (o: UnknownFields) => Record.map(o, distinct)),
-    Match.orElse((x) => x),
+    Match.when(Predicate.isReadonlyObject, (options: UnknownFields) =>
+      Record.map(options, distinct),
+    ),
+    Match.orElse((item) => item),
   );
 const canonical = (value: unknown): string => jsonText(distinct(value));
 
 export const properties = (h: Harness) => {
-  const d = h.dialect;
-  const isPostgres = d.name === "postgres";
+  const dialect = h.dialect;
+  const isPostgres = dialect.name === "postgres";
 
   /**
    * `literal(value)` reads back as the bound value does. Both are cast to
@@ -133,9 +136,9 @@ export const properties = (h: Harness) => {
               : `SELECT CAST(${expr} AS ${sqliteCast}) AS v`,
           params,
         );
-      const lit = Array.getUnsafe(yield* read(d.literal(value), []), 0);
+      const lit = Array.getUnsafe(yield* read(dialect.literal(value), []), 0);
       const bound = Array.getUnsafe(
-        yield* read(isPostgres ? "$1" : "?", [d.bind ? d.bind(value) : value]),
+        yield* read(isPostgres ? "$1" : "?", [dialect.bind ? dialect.bind(value) : value]),
         0,
       );
 
@@ -143,13 +146,13 @@ export const properties = (h: Harness) => {
     });
 
   describe("properties: literals read back as bound values", () => {
-    test(h, "strings", () => check(text, (s) => literalIsBind(s, "text")));
+    test(h, "strings", () => check(text, (state) => literalIsBind(state, "text")));
 
     test(h, "numbers, non-finite and -0 included", () =>
       check(
         // SQLite has no NaN literal, and refuses one.
-        isPostgres ? numbers : numbers.pipe(Arbitrary.filter((n) => !Number.isNaN(n))),
-        (n) => literalIsBind(n, "float8", "REAL"),
+        isPostgres ? numbers : numbers.pipe(Arbitrary.filter((count) => !Number.isNaN(count))),
+        (count) => literalIsBind(count, "float8", "REAL"),
       ),
     );
 
@@ -160,27 +163,28 @@ export const properties = (h: Harness) => {
           ? int64
           : int64.pipe(
               Arbitrary.filter(
-                (n) =>
-                  n <= BigInt(Number.MAX_SAFE_INTEGER) && n >= -BigInt(Number.MAX_SAFE_INTEGER),
+                (count) =>
+                  count <= BigInt(Number.MAX_SAFE_INTEGER) &&
+                  count >= -BigInt(Number.MAX_SAFE_INTEGER),
               ),
             ),
-        (n) => literalIsBind(n, "int8", "INTEGER"),
+        (count) => literalIsBind(count, "int8", "INTEGER"),
       ),
     );
 
-    test(h, "bytes", () => check(bytes, (b) => literalIsBind(b, "bytea")));
+    test(h, "bytes", () => check(bytes, (right) => literalIsBind(right, "bytea")));
 
     if (isPostgres) {
       test(h, "text arrays", () =>
-        check(Arbitrary.array(text, { maxLength: 4 }), (a) => literalIsBind(a, "text[]")),
+        check(Arbitrary.array(text, { maxLength: 4 }), (lower) => literalIsBind(lower, "text[]")),
       );
     }
   });
 
-  const c = h.columns;
+  const columns = h.columns;
   const docs = Table.make("prop_docs", {
-    id: c.integer().autoIncrement(),
-    doc: c.json(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Finite))),
+    id: columns.integer().autoIncrement(),
+    doc: columns.json(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Finite))),
   });
   const app = Database.make("properties", { docs });
 
@@ -197,25 +201,30 @@ export const properties = (h: Harness) => {
     );
 
   // Postgres refuses a document whose key holds a lone surrogate, so keys are well formed.
-  const key = text.pipe(Arbitrary.filter((s) => !/\p{Cs}/u.test(s)));
+  const key = text.pipe(Arbitrary.filter((state) => !/\p{Cs}/u.test(state)));
 
   describe("properties: JSON paths", () => {
     test(h, "a path read returns the value at that path, or is refused", () =>
       Effect.gen(function* () {
         const db = yield* setup(h, app);
-        yield* check(Arbitrary.all([key, key, Arbitrary.schema(Schema.Int)]), ([outer, inner, n]) =>
-          Effect.gen(function* () {
-            const doc = { [outer]: { [inner]: n, [`${inner}x`]: n + 1 }, [`${outer}x`]: {} };
-            const row = Array.getUnsafe(
-              yield* db.insert(docs).values({ doc }).returning({ id: docs.id }),
-              0,
-            );
-            const exit = yield* readPath(db, row.id, outer, inner);
+        yield* check(
+          Arbitrary.all([key, key, Arbitrary.schema(Schema.Int)]),
+          ([outer, inner, count]) =>
+            Effect.gen(function* () {
+              const doc = {
+                [outer]: { [inner]: count, [`${inner}x`]: count + 1 },
+                [`${outer}x`]: {},
+              };
+              const row = Array.getUnsafe(
+                yield* db.insert(docs).values({ doc }).returning({ id: docs.id }),
+                0,
+              );
+              const exit = yield* readPath(db, row.id, outer, inner);
 
-            if (Exit.isSuccess(exit)) return Option.contains(exit.value.v, n);
-            // SQLite's path syntax has no escape for a double quote.
-            return !isPostgres && (outer.includes('"') || inner.includes('"'));
-          }),
+              if (Exit.isSuccess(exit)) return Option.contains(exit.value.v, count);
+              // SQLite's path syntax has no escape for a double quote.
+              return !isPostgres && (outer.includes('"') || inner.includes('"'));
+            }),
         );
       }),
     );
@@ -229,13 +238,16 @@ export const properties = (h: Harness) => {
           Arbitrary.schema(Schema.String),
         ]).pipe(
           Arbitrary.map(([parts, rest]) => parts.join("") + rest + "\u0000"),
-          Arbitrary.filter((s) => !/\p{Cs}/u.test(s)),
+          Arbitrary.filter((state) => !/\p{Cs}/u.test(state)),
         );
         yield* check(
           Arbitrary.all([nulKey, key, Arbitrary.schema(Schema.Int)]),
-          ([outer, inner, n]) =>
+          ([outer, inner, count]) =>
             Effect.gen(function* () {
-              const doc = { [outer]: { [inner]: n, [`${inner}x`]: n + 1 }, [`${outer}x`]: {} };
+              const doc = {
+                [outer]: { [inner]: count, [`${inner}x`]: count + 1 },
+                [`${outer}x`]: {},
+              };
               const insertExit = yield* Effect.exit(
                 Effect.suspend(() => db.insert(docs).values({ doc }).returning({ id: docs.id })),
               );
@@ -243,7 +255,7 @@ export const properties = (h: Harness) => {
               const row = Array.getUnsafe(insertExit.value, 0);
               const exit = yield* readPath(db, row.id, outer, inner);
 
-              if (Exit.isSuccess(exit)) return Option.contains(exit.value.v, n);
+              if (Exit.isSuccess(exit)) return Option.contains(exit.value.v, count);
               // NUL in the key means the SQL text refuses it at compile time.
               return outer.includes("\u0000") || inner.includes("\u0000");
             }),
@@ -254,22 +266,22 @@ export const properties = (h: Harness) => {
 
   // An identifier with no NUL (SQL text refuses NUL) and no lone surrogate
   // (the database or driver may mangle it).
-  const identifier = text.pipe(Arbitrary.filter((s) => !/\p{Cs}/u.test(s)));
+  const identifier = text.pipe(Arbitrary.filter((state) => !/\p{Cs}/u.test(state)));
 
   describe("properties: identifiers round-trip through the catalog", () => {
     test(h, "CREATE TABLE with a quoted name introspects back as exactly that name", () =>
       check(identifier, (name) =>
         Effect.gen(function* () {
-          const quoted = d.quote(name);
+          const quoted = dialect.quote(name);
           const create = `CREATE TABLE ${quoted} ("v" integer NOT NULL)`;
           const exit = yield* Effect.exit(
             Effect.flatMap(SqlClient.SqlClient, (sql) => sql.unsafe(create)),
           );
           if (Exit.isFailure(exit)) return true;
           const tables =
-            d.name === "sqlite"
+            dialect.name === "sqlite"
               ? yield* rawQuery<{ name: string }>(
-                  `SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${d.literal(name)}`,
+                  `SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${dialect.literal(name)}`,
                 )
               : yield* rawQuery<{ name: string }>(
                   `SELECT table_name AS name FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = $1`,
@@ -287,9 +299,9 @@ export const properties = (h: Harness) => {
 
   describe("properties: inlineSql equals parameterised", () => {
     const items = Table.make("prop_items", {
-      id: c.integer().autoIncrement(),
-      label: c.text(),
-      qty: c.integer(),
+      id: columns.integer().autoIncrement(),
+      label: columns.text(),
+      qty: columns.integer(),
     });
     const itemsDb = Database.make("properties_inline", { items });
 
@@ -303,16 +315,18 @@ export const properties = (h: Harness) => {
         ]);
         yield* check(text, (label) =>
           Effect.gen(function* () {
-            const q = db
+            const selectQuery = db
               .select({ id: items.id, label: items.label, qty: items.qty })
               .from(items)
               .where(eq(items.label, label));
-            const preview = q.toSQL();
+            const preview = selectQuery.toSQL();
             const paramRows = yield* rawQuery(preview.sql, preview.params);
             // Inline each placeholder as a literal of its bound parameter.
-            let i = 0;
+            let index = 0;
             const inlined = preview.sql.replace(isPostgres ? /\$\d+/g : /\?/g, () =>
-              d.literal(d.bind ? d.bind(preview.params[i++]) : preview.params[i++]),
+              dialect.literal(
+                dialect.bind ? dialect.bind(preview.params[index++]) : preview.params[index++],
+              ),
             );
             const inlineRows = yield* rawQuery(inlined, []);
 
@@ -326,7 +340,7 @@ export const properties = (h: Harness) => {
   describe("properties: snapshots", () => {
     test(h, "decode(encode(s)) = s for SnapshotFromJson", () =>
       Effect.gen(function* () {
-        const snap = Snapshot.fromDatabase(app, d);
+        const snap = Snapshot.fromDatabase(app, dialect);
         const encoded = yield* Schema.encodeEffect(Snapshot.SnapshotFromJson)(snap);
         const decoded = yield* Schema.decodeEffect(Snapshot.SnapshotFromJson)(encoded);
 
@@ -336,7 +350,7 @@ export const properties = (h: Harness) => {
 
     test(h, "diff(s, s) is empty", () =>
       Effect.sync(() => {
-        const snap = Snapshot.fromDatabase(app, d);
+        const snap = Snapshot.fromDatabase(app, dialect);
         return Array.isReadonlyArrayEmpty(Snapshot.diff(snap, snap));
       }),
     );

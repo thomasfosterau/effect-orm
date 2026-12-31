@@ -62,9 +62,9 @@ export type VirtualTable<
   SchemaObject.SchemaObject & { readonly [TypeId]: VirtualTableConfig } & Extra;
 
 export const isVirtualTable = (
-  u: unknown,
-): u is Table.AnyTable & { readonly [TypeId]: VirtualTableConfig } =>
-  Predicate.isObjectOrArray(u) && TypeId in u;
+  input: unknown,
+): input is Table.AnyTable & { readonly [TypeId]: VirtualTableConfig } =>
+  Predicate.isObjectOrArray(input) && TypeId in input;
 
 export interface Options<B, Ext extends AnyExtension> {
   /** The extension that provides the module. */
@@ -91,7 +91,12 @@ export interface Options<B, Ext extends AnyExtension> {
 export const columnNames = (
   columns: globalThis.Record<string, AnyColumnBuilder>,
 ): globalThis.Record<string, string> =>
-  Record.fromEntries(Record.toEntries(columns).map(([k, c]) => [k, c.config.name ?? k]));
+  Record.fromEntries(
+    Record.toEntries(columns).map(([key, anyColumnBuilder]) => [
+      key,
+      anyColumnBuilder.config.name ?? key,
+    ]),
+  );
 
 /** The SQL name of each column key, as a lookup. @internal */
 export const columnNameOf =

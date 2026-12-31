@@ -78,8 +78,8 @@ const declare = (name: string, definition: CollationDefinition, namespace?: stri
 export const make = (name: string, options: Options): Collation => {
   const { namespace, ...rest } = options;
   const definition: MutableFields = {};
-  Array.forEach(definedEntries(rest), ([k, v]) => {
-    definition[k] = v;
+  Array.forEach(definedEntries(rest), ([key, value]) => {
+    definition[key] = value;
   });
   return declare(name, definition, namespace);
 };
@@ -101,26 +101,31 @@ const lit = Dialect.postgres.literal;
 /** The migrator's renderer for `collation` objects. */
 export const kinds = {
   collation: Migration.kind<CollationDefinition>({
-    create: (o) => {
-      const d = o.definition;
+    create: (value) => {
+      const definition = value.definition;
       const name = Dialect.quoteQualified(
         Dialect.postgres,
-        Option.fromUndefinedOr(o.namespace),
-        o.name,
+        Option.fromUndefinedOr(value.namespace),
+        value.name,
       );
-      if (d.from !== undefined) return [`CREATE COLLATION ${name} FROM ${d.from}`];
+      if (definition.from !== undefined)
+        return [`CREATE COLLATION ${name} FROM ${definition.from}`];
       const options = [
-        d.provider !== undefined ? `provider = ${d.provider}` : undefined,
-        d.locale !== undefined ? `locale = ${lit(d.locale)}` : undefined,
-        d.lcCollate !== undefined ? `lc_collate = ${lit(d.lcCollate)}` : undefined,
-        d.lcCtype !== undefined ? `lc_ctype = ${lit(d.lcCtype)}` : undefined,
-        d.deterministic !== undefined ? `deterministic = ${d.deterministic}` : undefined,
-        d.rules !== undefined ? `rules = ${lit(d.rules)}` : undefined,
-      ].filter((x) => x !== undefined);
+        definition.provider !== undefined ? `provider = ${definition.provider}` : undefined,
+        definition.locale !== undefined ? `locale = ${lit(definition.locale)}` : undefined,
+        definition.lcCollate !== undefined
+          ? `lc_collate = ${lit(definition.lcCollate)}`
+          : undefined,
+        definition.lcCtype !== undefined ? `lc_ctype = ${lit(definition.lcCtype)}` : undefined,
+        definition.deterministic !== undefined
+          ? `deterministic = ${definition.deterministic}`
+          : undefined,
+        definition.rules !== undefined ? `rules = ${lit(definition.rules)}` : undefined,
+      ].filter((text) => text !== undefined);
       return [`CREATE COLLATION ${name} (${options.join(", ")})`];
     },
-    drop: (o) => [
-      `DROP COLLATION IF EXISTS ${Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(o.namespace), o.name)}`,
+    drop: (options) => [
+      `DROP COLLATION IF EXISTS ${Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(options.namespace), options.name)}`,
     ],
     replace: (_before, after) =>
       Migration.unsupported(

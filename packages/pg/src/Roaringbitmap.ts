@@ -63,53 +63,55 @@ export const deserialize = (bytes: Uint8Array): Option.Option<globalThis.Array<n
   if (bytes.length < 4) return bytes.byteLength === 0 ? Option.some([]) : Option.none();
   let pos = 0;
   const u16 = () => {
-    const v = view.getUint16(pos, true);
+    const uint16 = view.getUint16(pos, true);
     pos += 2;
-    return v;
+    return uint16;
   };
   const u32 = () => {
-    const v = view.getUint32(pos, true);
+    const uint32 = view.getUint32(pos, true);
     pos += 4;
-    return v;
+    return uint32;
   };
   const cookie = u32();
   let size: number;
   let runs: Option.Option<Uint8Array> = Option.none();
   if ((cookie & 0xffff) === SERIAL_COOKIE) {
     size = (cookie >>> 16) + 1;
-    const n = Math.ceil(size / 8);
-    runs = Option.some(bytes.subarray(pos, pos + n));
-    pos += n;
+    const ceiling = Math.ceil(size / 8);
+    runs = Option.some(bytes.subarray(pos, pos + ceiling));
+    pos += ceiling;
   } else if (cookie === SERIAL_COOKIE_NO_RUN) {
     size = u32();
   } else return Option.none();
   const keys: globalThis.Array<number> = [];
   const cards: globalThis.Array<number> = [];
-  for (let i = 0; i < size; i++) {
+  for (let index = 0; index < size; index++) {
     keys.push(u16());
     cards.push(u16() + 1);
   }
   if (Option.isNone(runs) || size >= 4) pos += 4 * size; // offsets
   const out: globalThis.Array<number> = [];
   const push = (key: number, low: number) => out.push(((key << 16) | low) >> 0);
-  for (let i = 0; i < size; i++) {
-    const key = Array.getUnsafe(keys, i);
-    const isRun = Option.isSome(runs) && (((runs.value[i >> 3] ?? 0) >> (i & 7)) & 1) === 1;
+  for (let index = 0; index < size; index++) {
+    const key = Array.getUnsafe(keys, index);
+    const isRun = Option.isSome(runs) && (((runs.value[index >> 3] ?? 0) >> (index & 7)) & 1) === 1;
     if (isRun) {
-      const n = u16();
-      for (let r = 0; r < n; r++) {
+      const total = u16();
+      for (let row = 0; row < total; row++) {
         const start = u16();
         const length = u16();
-        for (let v = start; v <= start + length; v++) push(key, v);
+        for (let value = start; value <= start + length; value++) push(key, value);
       }
-    } else if (Array.getUnsafe(cards, i) <= 4096) {
-      for (let j = 0; j < Array.getUnsafe(cards, i); j++) push(key, u16());
+    } else if (Array.getUnsafe(cards, index) <= 4096) {
+      for (let innerIndex = 0; innerIndex < Array.getUnsafe(cards, index); innerIndex++)
+        push(key, u16());
     } else {
-      for (let w = 0; w < 1024; w++) {
+      for (let weight = 0; weight < 1024; weight++) {
         const word = view.getBigUint64(pos, true);
         pos += 8;
         if (word === 0n) continue;
-        for (let b = 0; b < 64; b++) if ((word >> BigInt(b)) & 1n) push(key, w * 64 + b);
+        for (let bound = 0; bound < 64; bound++)
+          if ((word >> BigInt(bound)) & 1n) push(key, weight * 64 + bound);
       }
     }
   }
@@ -118,23 +120,23 @@ export const deserialize = (bytes: Uint8Array): Option.Option<globalThis.Array<n
 
 const fromHex = (hex: string): Uint8Array => {
   const bytes = new Uint8Array(hex.length / 2);
-  for (let i = 0; i < bytes.length; i++)
-    bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  for (let index = 0; index < bytes.length; index++)
+    bytes[index] = Number.parseInt(hex.slice(index * 2, index * 2 + 2), 16);
   return bytes;
 };
 
 const parse = (text: string): Option.Option<globalThis.Array<number>> => {
-  const t = text.trim();
-  if (t.startsWith("\\x")) {
-    const hex = t.slice(2);
+  const trimText = text.trim();
+  if (trimText.startsWith("\\x")) {
+    const hex = trimText.slice(2);
     return /^[0-9a-fA-F]*$/.test(hex) && hex.length % 2 === 0
       ? deserialize(fromHex(hex))
       : Option.none();
   }
-  if (t.startsWith("{") && t.endsWith("}")) {
-    const inner = t.slice(1, -1).trim();
+  if (trimText.startsWith("{") && trimText.endsWith("}")) {
+    const inner = trimText.slice(1, -1).trim();
     if (inner === "") return Option.some([]);
-    const values = inner.split(",").map((v) => Number(v.trim()));
+    const values = inner.split(",").map((part) => Number(part.trim()));
     return values.every(Number.isInteger) ? Option.some(values) : Option.none();
   }
   return Option.none();
@@ -151,7 +153,7 @@ export const codec: Schema.Codec<ReadonlyArray<number>, string> = Schema.String.
           () => new SchemaIssue.InvalidValue({ message: "Expected a roaringbitmap" }, text),
         ),
       // 32-bit unsigned values are written as the int4 that has their bits.
-      encode: (values) => Effect.succeed(`{${values.map((v) => v >> 0).join(",")}}`),
+      encode: (values) => Effect.succeed(`{${values.map((value) => value >> 0).join(",")}}`),
     }),
   ),
 );
@@ -177,15 +179,15 @@ export type BitmapArg<L extends string> = Expr<OrNullable<Bitmap>, L> | Bitmap;
 /** An integer argument: an expression, or a number. */
 export type IntArg<L extends string> = Expr<OrNullable<number>, L> | number;
 
-const bitmapNode = (b: BitmapArg<string>): Node =>
-  isExpr(b) ? b.node : raw(param(b, codec), "::roaringbitmap");
+const bitmapNode = (bitmapArg: BitmapArg<string>): Node =>
+  isExpr(bitmapArg) ? bitmapArg.node : raw(param(bitmapArg, codec), "::roaringbitmap");
 
-const intNode = (n: IntArg<string>): Node =>
-  isExpr(n) ? n.node : raw(param(n, Schema.Int), "::integer");
+const intNode = (intArg: IntArg<string>): Node =>
+  isExpr(intArg) ? intArg.node : raw(param(intArg, Schema.Int), "::integer");
 
 const call = (name: string, args: ReadonlyArray<Node>): Node => {
   const parts: globalThis.Array<string | Node> = [`${name}(`];
-  args.forEach((a, i) => parts.push(...(i ? [", ", a] : [a])));
+  args.forEach((arg, index) => parts.push(...(index ? [", ", arg] : [arg])));
   return raw(...parts, ")");
 };
 
@@ -206,8 +208,11 @@ type SetOp = <A extends BitmapArg<string>, B extends BitmapArg<string>>(
 
 const setOp =
   (op: string): SetOp =>
-  (a, b) =>
-    bitmap(raw("(", bitmapNode(a), ` ${op} `, bitmapNode(b), ")"), resultOf(codec, a, b));
+  (firstValue, secondValue) =>
+    bitmap(
+      raw("(", bitmapNode(firstValue), ` ${op} `, bitmapNode(secondValue), ")"),
+      resultOf(codec, firstValue, secondValue),
+    );
 
 /** `a | b`: the union. */
 export const or: SetOp = setOp("|");
@@ -229,45 +234,60 @@ export const build = <
     resultOf(codec, values),
   );
 
-/** `b | n`: the bitmap with `n` added. */
+/** `b | n`: the bitmap with `secondValue` added. */
 export const add = <B extends BitmapArg<string>, N extends IntArg<string>>(
-  b: B,
-  n: N,
+  firstValue: B,
+  secondValue: N,
 ): Expr<NullIf<TypeOf<B> | TypeOf<N>, Bitmap>, TablesOf<B> | TablesOf<N> | PostgresOnly> =>
-  bitmap(raw("(", bitmapNode(b), " | ", intNode(n), ")"), resultOf(codec, b, n));
+  bitmap(
+    raw("(", bitmapNode(firstValue), " | ", intNode(secondValue), ")"),
+    resultOf(codec, firstValue, secondValue),
+  );
 
-/** `b - n`: the bitmap without `n`. */
+/** `b - n`: the bitmap without `secondValue`. */
 export const remove = <B extends BitmapArg<string>, N extends IntArg<string>>(
-  b: B,
-  n: N,
+  firstValue: B,
+  secondValue: N,
 ): Expr<NullIf<TypeOf<B> | TypeOf<N>, Bitmap>, TablesOf<B> | TablesOf<N> | PostgresOnly> =>
-  bitmap(raw("(", bitmapNode(b), " - ", intNode(n), ")"), resultOf(codec, b, n));
+  bitmap(
+    raw("(", bitmapNode(firstValue), " - ", intNode(secondValue), ")"),
+    resultOf(codec, firstValue, secondValue),
+  );
 
 type Test<X> = <B extends BitmapArg<string>, O extends X>(
   b: B,
   other: O,
 ) => Expr<NullIf<TypeOf<B> | TypeOf<O>, boolean>, TablesOf<B> | TablesOf<O> | PostgresOnly>;
 
-const otherNode = (o: IntArg<string> | BitmapArg<string>): Node =>
+const otherNode = (options: IntArg<string> | BitmapArg<string>): Node =>
   // SAFETY: what is left of the union after numbers: an array is a bitmap's members, anything else
   // an expression.
-  Predicate.isNumber(o)
-    ? intNode(o)
-    : globalThis.Array.isArray(o)
-      ? bitmapNode(o as Bitmap)
-      : (o as Expr<unknown, string>).node;
+  Predicate.isNumber(options)
+    ? intNode(options)
+    : globalThis.Array.isArray(options)
+      ? bitmapNode(options as Bitmap)
+      : (options as Expr<unknown, string>).node;
 
-/** `b @> x`: whether `b` holds the integer `x`, or every member of the bitmap `x`. */
-export const contains: Test<IntArg<string> | BitmapArg<string>> = (b, other) =>
-  make(raw("(", bitmapNode(b), " @> ", otherNode(other), ")"), resultOf(SqlBoolean, b, other));
+/** `b @> x`: whether `value` holds the integer `x`, or every member of the bitmap `x`. */
+export const contains: Test<IntArg<string> | BitmapArg<string>> = (value, other) =>
+  make(
+    raw("(", bitmapNode(value), " @> ", otherNode(other), ")"),
+    resultOf(SqlBoolean, value, other),
+  );
 
-/** `b <@ x`: whether every member of `b` is in the bitmap `x`. */
-export const containedBy: Test<BitmapArg<string>> = (b, other) =>
-  make(raw("(", bitmapNode(b), " <@ ", bitmapNode(other), ")"), resultOf(SqlBoolean, b, other));
+/** `b <@ x`: whether every member of `value` is in the bitmap `x`. */
+export const containedBy: Test<BitmapArg<string>> = (value, other) =>
+  make(
+    raw("(", bitmapNode(value), " <@ ", bitmapNode(other), ")"),
+    resultOf(SqlBoolean, value, other),
+  );
 
 /** `a && b`: whether the bitmaps share a member. */
-export const intersects: Test<BitmapArg<string>> = (b, other) =>
-  make(raw("(", bitmapNode(b), " && ", bitmapNode(other), ")"), resultOf(SqlBoolean, b, other));
+export const intersects: Test<BitmapArg<string>> = (value, other) =>
+  make(
+    raw("(", bitmapNode(value), " && ", bitmapNode(other), ")"),
+    resultOf(SqlBoolean, value, other),
+  );
 
 type Unary<T> = <B extends BitmapArg<string>>(
   b: B,
@@ -275,28 +295,28 @@ type Unary<T> = <B extends BitmapArg<string>>(
 
 const count =
   (name: string): Unary<number> =>
-  (b) =>
-    make(call(name, [bitmapNode(b)]), resultOf(SqlNumber, b));
+  (value) =>
+    make(call(name, [bitmapNode(value)]), resultOf(SqlNumber, value));
 
 /** `rb_cardinality(b)`: the number of members. */
 export const cardinality: Unary<number> = count("rb_cardinality");
 /** `rb_min(b)`: the smallest member (in unsigned order), or NULL. */
 export const min = <B extends BitmapArg<string>>(
-  b: B,
+  value: B,
 ): Expr<Option.Option<number>, TablesOf<B> | PostgresOnly> =>
-  make(call("rb_min", [bitmapNode(b)]), nullable(SqlInt));
+  make(call("rb_min", [bitmapNode(value)]), nullable(SqlInt));
 /** `rb_max(b)`: the largest member (in unsigned order), or NULL. */
 export const max = <B extends BitmapArg<string>>(
-  b: B,
+  value: B,
 ): Expr<Option.Option<number>, TablesOf<B> | PostgresOnly> =>
-  make(call("rb_max", [bitmapNode(b)]), nullable(SqlInt));
+  make(call("rb_max", [bitmapNode(value)]), nullable(SqlInt));
 /** `rb_is_empty(b)`. */
-export const isEmpty: Unary<boolean> = (b) =>
-  make(call("rb_is_empty", [bitmapNode(b)]), resultOf(SqlBoolean, b));
+export const isEmpty: Unary<boolean> = (value) =>
+  make(call("rb_is_empty", [bitmapNode(value)]), resultOf(SqlBoolean, value));
 
 /** `rb_to_array(b)`: the members as an integer array. */
-export const toArray: Unary<ReadonlyArray<number>> = (b) =>
-  make(call("rb_to_array", [bitmapNode(b)]), resultOf(Schema.Array(SqlInt), b));
+export const toArray: Unary<ReadonlyArray<number>> = (value) =>
+  make(call("rb_to_array", [bitmapNode(value)]), resultOf(Schema.Array(SqlInt), value));
 
 type PairCount = <A extends BitmapArg<string>, B extends BitmapArg<string>>(
   a: A,
@@ -305,8 +325,11 @@ type PairCount = <A extends BitmapArg<string>, B extends BitmapArg<string>>(
 
 const pairCount =
   (name: string): PairCount =>
-  (a, b) =>
-    make(call(name, [bitmapNode(a), bitmapNode(b)]), resultOf(SqlNumber, a, b));
+  (firstValue, secondValue) =>
+    make(
+      call(name, [bitmapNode(firstValue), bitmapNode(secondValue)]),
+      resultOf(SqlNumber, firstValue, secondValue),
+    );
 
 /** `rb_and_cardinality(a, b)`: the size of the intersection, without building it. */
 export const andCardinality: PairCount = pairCount("rb_and_cardinality");
@@ -321,47 +344,53 @@ export const jaccardDistance: PairCount = pairCount("rb_jaccard_dist");
 
 /** `rb_range(b, start, end)`: the members from `start` up to (not including) `end`. */
 export const range = <B extends BitmapArg<string>>(
-  b: B,
+  value: B,
   start: number,
   end: number,
 ): Expr<NullIf<TypeOf<B>, Bitmap>, TablesOf<B> | PostgresOnly> =>
   bitmap(
     call("rb_range", [
-      bitmapNode(b),
+      bitmapNode(value),
       raw(param(start, Schema.Int), "::bigint"),
       raw(param(end, Schema.Int), "::bigint"),
     ]),
-    resultOf(codec, b),
+    resultOf(codec, value),
   );
 
 /** `rb_range_cardinality(b, start, end)`: how many members are from `start` up to `end`. */
 export const rangeCardinality = <B extends BitmapArg<string>>(
-  b: B,
+  value: B,
   start: number,
   end: number,
 ): Expr<NullIf<TypeOf<B>, number>, TablesOf<B> | PostgresOnly> =>
   make(
     call("rb_range_cardinality", [
-      bitmapNode(b),
+      bitmapNode(value),
       raw(param(start, Schema.Int), "::bigint"),
       raw(param(end, Schema.Int), "::bigint"),
     ]),
-    resultOf(SqlNumber, b, start, end),
+    resultOf(SqlNumber, value, start, end),
   );
 
-/** `rb_rank(b, n)`: how many members are at most `n`. */
+/** `rb_rank(b, n)`: how many members are at most `secondValue`. */
 export const rank = <B extends BitmapArg<string>, N extends IntArg<string>>(
-  b: B,
-  n: N,
+  firstValue: B,
+  secondValue: N,
 ): Expr<NullIf<TypeOf<B> | TypeOf<N>, number>, TablesOf<B> | TablesOf<N> | PostgresOnly> =>
-  make(call("rb_rank", [bitmapNode(b), intNode(n)]), resultOf(SqlNumber, b, n));
+  make(
+    call("rb_rank", [bitmapNode(firstValue), intNode(secondValue)]),
+    resultOf(SqlNumber, firstValue, secondValue),
+  );
 
-/** `rb_index(b, n)`: the 0-based position of `n` among the members, or -1. */
+/** `rb_index(b, n)`: the 0-based position of `secondValue` among the members, or -1. */
 export const indexOf = <B extends BitmapArg<string>, N extends IntArg<string>>(
-  b: B,
-  n: N,
+  firstValue: B,
+  secondValue: N,
 ): Expr<NullIf<TypeOf<B> | TypeOf<N>, number>, TablesOf<B> | TablesOf<N> | PostgresOnly> =>
-  make(call("rb_index", [bitmapNode(b), intNode(n)]), resultOf(SqlNumber, b, n));
+  make(
+    call("rb_index", [bitmapNode(firstValue), intNode(secondValue)]),
+    resultOf(SqlNumber, firstValue, secondValue),
+  );
 
 // ---------------------------------------------------------------------------
 // Aggregates
@@ -370,11 +399,11 @@ export const indexOf = <B extends BitmapArg<string>, N extends IntArg<string>>(
 const bitmapAgg =
   (name: string) =>
   <L extends string>(
-    b: Expr<OrNullable<Bitmap>, L>,
+    expr: Expr<OrNullable<Bitmap>, L>,
   ): Aggregate<Option.Option<Bitmap>, L | PostgresOnly> =>
     // SAFETY: the aggregate decodes a nullable bitmap, as its signature states.
     bitmap<Option.Option<Bitmap>, L | PostgresOnly>(
-      call(name, [b.node]),
+      call(name, [expr.node]),
       nullable(codec),
       false,
     ) as Aggregate<Option.Option<Bitmap>, L | PostgresOnly>;
@@ -382,22 +411,22 @@ const bitmapAgg =
 const countAgg =
   (name: string) =>
   <L extends string>(
-    b: Expr<OrNullable<Bitmap>, L>,
+    expr: Expr<OrNullable<Bitmap>, L>,
   ): Aggregate<Option.Option<number>, L | PostgresOnly> =>
     // SAFETY: the aggregate decodes a nullable number over the bitmap's tables, as its signature
     // states.
-    make(call(name, [b.node]), nullable(SqlNumber), false) as Aggregate<
+    make(call(name, [expr.node]), nullable(SqlNumber), false) as Aggregate<
       Option.Option<number>,
       L | PostgresOnly
     >;
 
 /** `rb_build_agg(n)`: the bitmap of a group's integers. */
 export const buildAgg = <L extends string>(
-  n: Expr<OrNullable<number>, L>,
+  expr: Expr<OrNullable<number>, L>,
 ): Aggregate<Option.Option<Bitmap>, L | PostgresOnly> =>
   // SAFETY: the aggregate decodes a nullable bitmap, as its signature states.
   bitmap<Option.Option<Bitmap>, L | PostgresOnly>(
-    call("rb_build_agg", [n.node]),
+    call("rb_build_agg", [expr.node]),
     nullable(codec),
     false,
   ) as Aggregate<Option.Option<Bitmap>, L | PostgresOnly>;

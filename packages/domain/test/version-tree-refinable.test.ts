@@ -1,5 +1,5 @@
 import { PgliteClient } from "@effect/sql-pglite";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -43,7 +43,7 @@ describe("VersionTree refinable levels", () => {
   it.effect("cascades a node's new type down its levels", () =>
     Effect.gen(function* () {
       const result = yield* refine(true);
-      expect(P.isTagged(result, "Success") && result.success).toEqual([{ type: "person" }]);
+      expect(Predicate.isTagged(result, "Success") && result.success).toEqual([{ type: "person" }]);
     }),
   );
 

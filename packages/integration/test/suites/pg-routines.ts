@@ -19,7 +19,7 @@ import { type Harness, rawQuery, setup, test, plain } from "../harness.ts";
 import * as Array from "effect/Array";
 import * as Order from "effect/Order";
 
-const q = Query.unbound;
+const unbound = Query.unbound;
 
 export const postgresRoutines = (h: Harness) => {
   const authors = Table.make("authors", {
@@ -44,7 +44,7 @@ export const postgresRoutines = (h: Harness) => {
     },
     ({ author }) =>
       Function.sql(
-        q
+        unbound
           .select({ id: posts.id, title: posts.title })
           .from(posts)
           .where(eq(posts.authorId, author)),
@@ -58,7 +58,7 @@ export const postgresRoutines = (h: Harness) => {
     ({ min }) =>
       Plpgsql.block([
         Plpgsql.returnQuery(
-          q
+          unbound
             .select({
               id: posts.id,
               authorId: posts.authorId,
@@ -77,7 +77,7 @@ export const postgresRoutines = (h: Harness) => {
     { args: { post: Column.integer(), by: Column.integer().default(1) } },
     ({ post, by }) =>
       Plpgsql.block([
-        q
+        unbound
           .update(posts)
           .set({ views: sql`${posts.views} + ${by}`.as(Schema.Finite) })
           .where(eq(posts.id, post)),
@@ -111,8 +111,11 @@ export const postgresRoutines = (h: Harness) => {
         expect(plan.statements.join("\n")).toContain(`RETURNS SETOF "posts" LANGUAGE plpgsql`);
         const db = yield* setup(h, app);
         yield* seed();
-        const p = postsBy("p", { author: 1 });
-        const rows = yield* db.select({ id: p.id, title: p.title }).from(p).orderBy(asc(p.id));
+        const derived = postsBy("p", { author: 1 });
+        const rows = yield* db
+          .select({ id: derived.id, title: derived.title })
+          .from(derived)
+          .orderBy(asc(derived.id));
         expect(rows).toEqual([
           { id: 1, title: "Engines" },
           { id: 2, title: "Notes" },
@@ -124,7 +127,7 @@ export const postgresRoutines = (h: Harness) => {
           .from(authors)
           .crossJoinLateral(theirs)
           .orderBy(asc(theirs.id));
-        expect(joined.map((r) => `${r.name}: ${r.title}`)).toEqual([
+        expect(joined.map((result) => `${result.name}: ${result.title}`)).toEqual([
           "Ada: Engines",
           "Ada: Notes",
           "Grace: Compilers",
@@ -133,7 +136,7 @@ export const postgresRoutines = (h: Harness) => {
         const hotRows = yield* db.select({ title: hot.title, views: hot.views }).from(hot);
         expect(
           Array.sort(
-            hotRows.map((r) => r.title),
+            hotRows.map((hotRow) => hotRow.title),
             Order.String,
           ),
         ).toEqual(["Compilers", "Engines"]);
@@ -164,7 +167,7 @@ export const postgresRoutines = (h: Harness) => {
             returns: Column.bigint(),
             volatility: "immutable",
           },
-          ({ state, v }) => Function.sql(sql`${state} + ${v}`.as(Schema.BigInt)),
+          ({ state, v: expr }) => Function.sql(sql`${state} + ${expr}`.as(Schema.BigInt)),
         );
         const totalViews = Aggregate.make("total_views", {
           args: { v: Column.integer() },
@@ -179,7 +182,8 @@ export const postgresRoutines = (h: Harness) => {
             returns: Column.boolean(),
             volatility: "immutable",
           },
-          ({ a, b }) => Function.sql(sql`abs(${a} - ${b}) <= 5`.as(Schema.Boolean)),
+          ({ a: firstExpr, b: secondExpr }) =>
+            Function.sql(sql`abs(${firstExpr} - ${secondExpr}) <= 5`.as(Schema.Boolean)),
         );
         const near = Operator.make("~~~", {
           left: Column.integer(),
@@ -192,7 +196,8 @@ export const postgresRoutines = (h: Harness) => {
         const levelRank = Function.make(
           "level_rank",
           { args: { l: Column.enumOf(level) }, returns: Column.integer(), volatility: "immutable" },
-          ({ l }) => Function.sql(sql`CASE ${l} WHEN 'low' THEN 1 ELSE 2 END`.as(Schema.Finite)),
+          ({ l: expr }) =>
+            Function.sql(sql`CASE ${expr} WHEN 'low' THEN 1 ELSE 2 END`.as(Schema.Finite)),
         );
         const rank = Cast.make(Column.enumOf(level), Column.integer(), { function: levelRank });
         const tagged = Table.make("tagged", {

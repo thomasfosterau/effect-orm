@@ -41,13 +41,13 @@ import * as Array from "effect/Array";
 
 type Session<A> = Effect.Effect<A, SqlError, SqlClient.SqlClient>;
 
-const q = Dialect.postgres.quote;
+const quote = Dialect.postgres.quote;
 
 const run = <A extends object>(statement: string, params: ReadonlyArray<unknown> = []) =>
   Effect.flatMap(SqlClient.SqlClient, (sql) => sql.unsafe<A>(statement, params).withoutTransform);
 
 /** A parameter's name as SQL: each dotted part quoted (`"app"."user_id"`). */
-const parameter = (name: string) => name.split(".").map(q).join(".");
+const parameter = (name: string) => name.split(".").map(quote).join(".");
 
 /**
  * Set a parameter (`set_config`). With `local: true`, until the end of the
@@ -86,7 +86,7 @@ export const setRole = (
 ): Session<void> =>
   Effect.asVoid(
     run(
-      `SET${options?.local ? " LOCAL" : ""} ROLE ${q(Predicate.isString(role) ? role : role.name)}`,
+      `SET${options?.local ? " LOCAL" : ""} ROLE ${quote(Predicate.isString(role) ? role : role.name)}`,
     ),
   );
 
@@ -119,9 +119,13 @@ export const lockTable = (
   options?: { readonly nowait?: boolean },
 ): Session<void> => {
   if (Array.isReadonlyArrayEmpty(tables)) return Effect.void;
-  const names = tables.map((t) => {
-    const m = Table.meta(t);
-    return Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(m.namespace), m.sqlName);
+  const names = tables.map((table) => {
+    const tableMeta = Table.meta(table);
+    return Dialect.quoteQualified(
+      Dialect.postgres,
+      Option.fromUndefinedOr(tableMeta.namespace),
+      tableMeta.sqlName,
+    );
   });
   return Effect.asVoid(
     run(
@@ -145,11 +149,14 @@ const keyArgs = (key: AdvisoryKey): { sql: string; params: ReadonlyArray<unknown
       : { sql: "$1::int4, $2::int4", params: [key[0], key[1]] };
 
 const advisory = (fn: string, key: AdvisoryKey, shared: boolean) => {
-  const k = keyArgs(key);
+  const keyArgsResult = keyArgs(key);
   const name = shared
     ? fn.replace(/_lock$/, "_lock_shared").replace(/_unlock$/, "_unlock_shared")
     : fn;
-  return run<{ ok: SqlNullable<boolean> }>(`SELECT ${name}(${k.sql}) AS ok`, k.params);
+  return run<{ ok: SqlNullable<boolean> }>(
+    `SELECT ${name}(${keyArgsResult.sql}) AS ok`,
+    keyArgsResult.params,
+  );
 };
 
 interface LockOptions {
@@ -165,14 +172,14 @@ export const advisoryLock = (key: AdvisoryKey, options?: LockOptions): Session<v
 export const tryAdvisoryLock = (key: AdvisoryKey, options?: LockOptions): Session<boolean> =>
   Effect.map(
     advisory("pg_try_advisory_lock", key, options?.shared === true),
-    (r) => r[0]?.ok === true,
+    (result) => result[0]?.ok === true,
   );
 
 /** `pg_advisory_unlock`: release a session lock; `false` if it was not held. */
 export const advisoryUnlock = (key: AdvisoryKey, options?: LockOptions): Session<boolean> =>
   Effect.map(
     advisory("pg_advisory_unlock", key, options?.shared === true),
-    (r) => r[0]?.ok === true,
+    (result) => result[0]?.ok === true,
   );
 
 /** `pg_advisory_unlock_all`: release every session lock this session holds. */
@@ -188,5 +195,5 @@ export const advisoryXactLock = (key: AdvisoryKey, options?: LockOptions): Sessi
 export const tryAdvisoryXactLock = (key: AdvisoryKey, options?: LockOptions): Session<boolean> =>
   Effect.map(
     advisory("pg_try_advisory_xact_lock", key, options?.shared === true),
-    (r) => r[0]?.ok === true,
+    (result) => result[0]?.ok === true,
   );

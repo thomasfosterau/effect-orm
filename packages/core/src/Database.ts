@@ -200,17 +200,18 @@ export type CheckItems<I extends ReadonlyArray<Item>> = {
   readonly [K in keyof I]: I[K] & ItemCovered<I[K], Requirement.ProvidedBy<Flatten<I[number]>>>;
 };
 
-const isGroup = (u: unknown): u is Group<any> => Predicate.isObjectOrArray(u) && GroupTypeId in u;
+const isGroup = (input: unknown): input is Group<any> =>
+  Predicate.isObjectOrArray(input) && GroupTypeId in input;
 
 const flatten = (items: ReadonlyArray<unknown>): globalThis.Array<Declarable> =>
   // SAFETY: `make`'s types admit only tables, schema objects and groups of them.
-  items.flatMap((i) => (isGroup(i) ? flatten(i.objects) : [i as Declarable]));
+  items.flatMap((item) => (isGroup(item) ? flatten(item.objects) : [item as Declarable]));
 
 const keyOf = (object: unknown): string => {
   if (Table.isTable(object)) return Table.qualifiedName(object);
   if (SchemaObject.isSchemaObject(object)) {
-    const d = SchemaObject.get(object);
-    return SchemaObject.key(d.kind, d.name, d.namespace);
+    const definition = SchemaObject.get(object);
+    return SchemaObject.key(definition.kind, definition.name, definition.namespace);
   }
   throw new DeclarationError({ message: "Not a table or schema object" });
 };
@@ -270,9 +271,12 @@ export const make: Make = (name: string, ...args: ReadonlyArray<unknown>): any =
   const objects: Objects = record
     ? (args[0] as Objects)
     : Record.fromEntries(
-        flatten(args).map((o) => {
-          const key = keyOf(o);
-          return [Table.isTable(o) && !key.includes(".") ? Table.meta(o).sqlName : key, o];
+        flatten(args).map((declarable) => {
+          const key = keyOf(declarable);
+          return [
+            Table.isTable(declarable) && !key.includes(".") ? Table.meta(declarable).sqlName : key,
+            declarable,
+          ];
         }),
       );
   return fromRecord(name, objects, record ? undefined : flatten(args).length);
@@ -288,17 +292,17 @@ const fromRecord = <Name extends string, O extends Objects>(
   Array.forEach(Record.toEntries(objects), ([key, object]) => {
     let id: string;
     if (Table.isTable(object)) {
-      const m = Table.meta(object);
-      if (m.name !== m.sqlName) {
+      const tableMeta = Table.meta(object);
+      if (tableMeta.name !== tableMeta.sqlName) {
         throw new DeclarationError({
-          message: `Database "${name}": declare "${m.sqlName}", not its alias "${m.name}"`,
+          message: `Database "${name}": declare "${tableMeta.sqlName}", not its alias "${tableMeta.name}"`,
         });
       }
       tables[key] = object;
       id = `relation:${Table.qualifiedName(object)}`;
     } else if (SchemaObject.isSchemaObject(object)) {
-      const o = SchemaObject.get(object);
-      id = `${o.kind}:${o.namespace === undefined ? o.name : `${o.namespace}.${o.name}`}`;
+      const definition = SchemaObject.get(object);
+      id = `${definition.kind}:${definition.namespace === undefined ? definition.name : `${definition.namespace}.${definition.name}`}`;
     } else {
       throw new DeclarationError({
         message: `Database "${name}": "${key}" is not a table or schema object`,
@@ -506,7 +510,7 @@ const addUnnamed = (
     throw new DeclarationError({
       message: `Database.add: "${next.name}" is not a version of "${previous.name}"`,
     });
-  if (previous.steps.some((s) => Option.isSome(s.name)))
+  if (previous.steps.some((step) => Option.isSome(step.name)))
     throw new DeclarationError({
       message: `Database.add: "${previous.name}" has named versions, so name this one too`,
     });
@@ -530,7 +534,7 @@ const addNamed = (
 ): AnyDatabase => {
   const label = `Database "${previous.name}", version "${name}"`;
   if (name === "") throw new DeclarationError({ message: `${label}: a version needs a name` });
-  if (previous.steps.some((s) => Option.contains(s.name, name)))
+  if (previous.steps.some((step) => Option.contains(step.name, name)))
     throw new DeclarationError({ message: `${label}: an earlier version has the same name` });
   const next = Version.resolve(
     label,
@@ -591,9 +595,9 @@ export const table = <D extends AnyDatabase>(
   const tables = database.tables as globalThis.Record<string, Table.AnyTable>;
   const byKey = Object.hasOwn(tables, name) ? tables[name] : undefined;
   return Option.fromUndefinedOr(
-    byKey ?? Record.values(tables).find((t) => Table.meta(t).sqlName === name),
+    byKey ?? Record.values(tables).find((value) => Table.meta(value).sqlName === name),
   );
 };
 
-export const isDatabase = (u: unknown): u is AnyDatabase =>
-  Predicate.isObjectOrArray(u) && TypeId in u;
+export const isDatabase = (input: unknown): input is AnyDatabase =>
+  Predicate.isObjectOrArray(input) && TypeId in input;

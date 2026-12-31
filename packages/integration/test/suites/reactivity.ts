@@ -22,7 +22,9 @@ import * as Record from "effect/Record";
 const listen = (...keys: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const reactivity = yield* Reactivity.Reactivity;
-    const counts: globalThis.Record<string, number> = Record.fromEntries(keys.map((k) => [k, 0]));
+    const counts: globalThis.Record<string, number> = Record.fromEntries(
+      keys.map((key) => [key, 0]),
+    );
     yield* Effect.forEach(
       keys,
       (key) => {
@@ -41,88 +43,95 @@ export const reactivity = (h: Harness) => {
   const { test, seeded } = fixture(h);
 
   describe("reactivity", () => {
-    test("a reactive select re-runs after builder writes to its table", (db, s) =>
+    test("a reactive select re-runs after builder writes to its table", (db, state) =>
       Effect.gen(function* () {
-        const results = yield* db.select({ name: s.users.name }).from(s.users).reactiveMailbox();
+        const results = yield* db
+          .select({ name: state.users.name })
+          .from(state.users)
+          .reactiveMailbox();
         expect(yield* Queue.take(results)).toEqual([]);
 
-        yield* db.insert(s.users).values({ name: "Ada", email: "a@x" });
+        yield* db.insert(state.users).values({ name: "Ada", email: "a@x" });
         expect(yield* Queue.take(results)).toEqual([{ name: "Ada" }]);
 
-        yield* db.update(s.users).set({ name: "Ada L." }).where(eq(s.users.name, "Ada"));
+        yield* db.update(state.users).set({ name: "Ada L." }).where(eq(state.users.name, "Ada"));
         expect(yield* Queue.take(results)).toEqual([{ name: "Ada L." }]);
 
         const [bob] = yield* db
-          .insert(s.users)
+          .insert(state.users)
           .values({ name: "Bob", email: "b@x" })
-          .returning({ id: s.users.id });
+          .returning({ id: state.users.id });
         assert.isDefined(bob);
         expect((yield* Queue.take(results)).length).toBe(2);
 
-        yield* db.deleteFrom(s.users).where(eq(s.users.id, bob.id)).returning();
+        yield* db.deleteFrom(state.users).where(eq(state.users.id, bob.id)).returning();
         expect(yield* Queue.take(results)).toEqual([{ name: "Ada L." }]);
       }));
 
-    test(".reactive() is a stream of results", (db, s) =>
+    test(".reactive() is a stream of results", (db, state) =>
       Effect.gen(function* () {
         // Each write waits for the result before it, so none lands before
         // the initial query or coalesces with the next.
         const seen = yield* Queue.unbounded<number>();
         const counts = db
           .select({ n: count() })
-          .from(s.users)
+          .from(state.users)
           .reactive()
           .pipe(
             Stream.map((rows) => Array.getUnsafe(rows, 0).n),
-            Stream.tap((n) => Queue.offer(seen, n)),
+            Stream.tap((total) => Queue.offer(seen, total)),
             Stream.take(3),
             Stream.runCollect,
           );
         const writes = Effect.fn("writes")(function* () {
           yield* Queue.take(seen);
-          yield* db.insert(s.users).values({ name: "Ada", email: "a@x" });
+          yield* db.insert(state.users).values({ name: "Ada", email: "a@x" });
           yield* Queue.take(seen);
-          yield* db.insert(s.users).values({ name: "Bob", email: "b@x" });
+          yield* db.insert(state.users).values({ name: "Bob", email: "b@x" });
         });
         const [collected] = yield* Effect.all([counts, writes()], { concurrency: 2 });
         expect(collected).toEqual([0, 1, 2]);
       }));
 
-    seeded("a reactive join re-runs after a write to any table it reads", (db, s, { ada }) =>
+    seeded("a reactive join re-runs after a write to any table it reads", (db, state, { ada }) =>
       Effect.gen(function* () {
         const results = yield* db
-          .select({ title: s.posts.title, author: s.users.name })
-          .from(s.posts)
-          .innerJoin(s.users, eq(s.posts.authorId, s.users.id))
-          .where(eq(s.posts.title, "Effect"))
+          .select({ title: state.posts.title, author: state.users.name })
+          .from(state.posts)
+          .innerJoin(state.users, eq(state.posts.authorId, state.users.id))
+          .where(eq(state.posts.title, "Effect"))
           .reactiveMailbox();
         expect(yield* Queue.take(results)).toEqual([{ title: "Effect", author: "Ada" }]);
-        yield* db.update(s.users).set({ name: "Ada L." }).where(eq(s.users.id, ada.id));
+        yield* db.update(state.users).set({ name: "Ada L." }).where(eq(state.users.id, ada.id));
         expect(yield* Queue.take(results)).toEqual([{ title: "Effect", author: "Ada L." }]);
       }),
     );
 
     seeded(
       "a reactive select re-runs after a write to a table its subquery reads",
-      (db, s, { dee }) =>
+      (db, state, { dee }) =>
         Effect.gen(function* () {
           const results = yield* db
-            .select({ name: s.users.name })
-            .from(s.users)
+            .select({ name: state.users.name })
+            .from(state.users)
             .where(
               exists(
                 db
                   .select()
-                  .from(s.posts)
-                  .correlate(s.users)
-                  .where(eq(s.posts.authorId, s.users.id)),
+                  .from(state.posts)
+                  .correlate(state.users)
+                  .where(eq(state.posts.authorId, state.users.id)),
               ),
             )
-            .orderBy(s.users.id)
+            .orderBy(state.users.id)
             .reactiveMailbox();
-          expect((yield* Queue.take(results)).map((r) => r.name)).toEqual(["Ada", "Bob", "Cy"]);
-          yield* db.insert(s.posts).values({ authorId: dee.id, title: "Dee's" });
-          expect((yield* Queue.take(results)).map((r) => r.name)).toEqual([
+          expect((yield* Queue.take(results)).map((result) => result.name)).toEqual([
+            "Ada",
+            "Bob",
+            "Cy",
+          ]);
+          yield* db.insert(state.posts).values({ authorId: dee.id, title: "Dee's" });
+          expect((yield* Queue.take(results)).map((result) => result.name)).toEqual([
             "Ada",
             "Bob",
             "Cy",
@@ -131,47 +140,50 @@ export const reactivity = (h: Harness) => {
         }),
     );
 
-    test("writes to other tables do not invalidate", (db, s) =>
+    test("writes to other tables do not invalidate", (db, state) =>
       Effect.gen(function* () {
         const counts = yield* listen("users", "posts");
-        yield* db.insert(s.users).values({ name: "Ada", email: "a@x" });
+        yield* db.insert(state.users).values({ name: "Ada", email: "a@x" });
         expect(counts).toEqual({ users: 1, posts: 0 });
       }));
 
-    test("writes in db.batch invalidate once the batch succeeds", (db, s) =>
+    test("writes in db.batch invalidate once the batch succeeds", (db, state) =>
       Effect.gen(function* () {
         const counts = yield* listen("users", "posts");
         yield* db.batch([
-          db.insert(s.users).values({ name: "Ada", email: "a@x" }),
-          db.update(s.users).set({ age: 1 }).all().returning({ id: s.users.id }),
-          db.select({ n: count() }).from(s.posts),
+          db.insert(state.users).values({ name: "Ada", email: "a@x" }),
+          db.update(state.users).set({ age: 1 }).all().returning({ id: state.users.id }),
+          db.select({ n: count() }).from(state.posts),
         ]);
         expect(counts).toEqual({ users: 2, posts: 0 });
       }));
 
-    test("writes in a transaction invalidate once it commits", (db, s) =>
+    test("writes in a transaction invalidate once it commits", (db, state) =>
       Effect.gen(function* () {
         const counts = yield* listen("users");
         yield* db.transaction(
           Effect.gen(function* () {
-            yield* db.insert(s.users).values({ name: "Ada", email: "a@x" });
-            yield* db.update(s.users).set({ age: 1 }).all();
+            yield* db.insert(state.users).values({ name: "Ada", email: "a@x" });
+            yield* db.update(state.users).set({ age: 1 }).all();
             expect(counts.users).toBe(0);
           }),
         );
         expect(counts.users).toBe(2);
       }));
 
-    test("a rolled-back write does not invalidate or re-run a reactive select", (db, s) =>
+    test("a rolled-back write does not invalidate or re-run a reactive select", (db, state) =>
       Effect.gen(function* () {
         const counts = yield* listen("users");
-        const results = yield* db.select({ name: s.users.name }).from(s.users).reactiveMailbox();
+        const results = yield* db
+          .select({ name: state.users.name })
+          .from(state.users)
+          .reactiveMailbox();
         expect(yield* Queue.take(results)).toEqual([]);
 
         yield* db
           .transaction(
             Effect.gen(function* () {
-              yield* db.insert(s.users).values({ name: "Ada", email: "a@x" });
+              yield* db.insert(state.users).values({ name: "Ada", email: "a@x" });
               return yield* Effect.fail("rollback" as const);
             }),
           )
@@ -179,25 +191,25 @@ export const reactivity = (h: Harness) => {
         expect(counts.users).toBe(0);
 
         // The next result comes from the next committed write, not the rollback.
-        yield* db.insert(s.users).values({ name: "Bob", email: "b@x" });
+        yield* db.insert(state.users).values({ name: "Bob", email: "b@x" });
         expect(yield* Queue.take(results)).toEqual([{ name: "Bob" }]);
         expect(yield* Queue.size(results)).toBe(0);
       }));
 
-    test("a rolled-back savepoint drops its invalidations; the commit keeps the rest", (db, s) =>
+    test("a rolled-back savepoint drops its invalidations; the commit keeps the rest", (db, state) =>
       Effect.gen(function* () {
         const counts = yield* listen("users", "posts");
         yield* db.transaction(
           Effect.gen(function* () {
             const [ada] = yield* db
-              .insert(s.users)
+              .insert(state.users)
               .values({ name: "Ada", email: "a@x" })
               .returning();
             assert.isDefined(ada);
             yield* db
               .transaction(
                 Effect.gen(function* () {
-                  yield* db.insert(s.posts).values({ authorId: ada.id, title: "t" });
+                  yield* db.insert(state.posts).values({ authorId: ada.id, title: "t" });
                   return yield* Effect.fail("inner" as const);
                 }),
               )
@@ -207,63 +219,63 @@ export const reactivity = (h: Harness) => {
         expect(counts).toEqual({ users: 1, posts: 0 });
       }));
 
-    seeded("writes that pin primary keys invalidate those rows", (db, s, { ada, bob, cy }) =>
+    seeded("writes that pin primary keys invalidate those rows", (db, state, { ada, bob, cy }) =>
       Effect.gen(function* () {
         const rows = [ada.id, bob.id, cy.id].map((id) => `users:${id}`);
         const counts = yield* listen("users", ...rows);
-        const seen = () => rows.map((k) => counts[k]);
+        const seen = () => rows.map((row) => counts[row]);
 
-        yield* db.update(s.users).set({ age: 1 }).where(eq(s.users.id, ada.id));
+        yield* db.update(state.users).set({ age: 1 }).where(eq(state.users.id, ada.id));
         expect(seen()).toEqual([1, 0, 0]);
 
         yield* db
-          .update(s.users)
+          .update(state.users)
           .set({ age: 2 })
-          .where(eq(s.users.age, 1))
-          .where(inArray(s.users.id, [bob.id, cy.id]));
+          .where(eq(state.users.age, 1))
+          .where(inArray(state.users.id, [bob.id, cy.id]));
         expect(seen()).toEqual([1, 1, 1]);
 
         // Not pinned: only the table key.
-        yield* db.update(s.users).set({ age: 3 }).where(eq(s.users.name, "Ada"));
-        yield* db.update(s.users).set({ age: 4 }).all();
+        yield* db.update(state.users).set({ age: 3 }).where(eq(state.users.name, "Ada"));
+        yield* db.update(state.users).set({ age: 4 }).all();
         expect(seen()).toEqual([1, 1, 1]);
 
-        yield* db.deleteFrom(s.comments).all();
-        yield* db.deleteFrom(s.posts).all();
-        yield* db.deleteFrom(s.users).where(eq(s.users.id, cy.id)).returning();
+        yield* db.deleteFrom(state.comments).all();
+        yield* db.deleteFrom(state.posts).all();
+        yield* db.deleteFrom(state.users).where(eq(state.users.id, cy.id)).returning();
         expect(seen()).toEqual([1, 1, 2]);
 
-        yield* db.insert(s.users).values({ id: 99, name: "Zed", email: "z@x" });
+        yield* db.insert(state.users).values({ id: 99, name: "Zed", email: "z@x" });
         expect(counts.users).toBe(6);
       }),
     );
 
-    test("inserts that give the primary key invalidate those rows", (db, s) =>
+    test("inserts that give the primary key invalidate those rows", (db, state) =>
       Effect.gen(function* () {
         const counts = yield* listen("users:7", "users:8");
-        yield* db.insert(s.users).values([
+        yield* db.insert(state.users).values([
           { id: 7, name: "Ada", email: "a@x" },
           { id: 8, name: "Bob", email: "b@x" },
         ]);
         expect(counts).toEqual({ "users:7": 1, "users:8": 1 });
       }));
 
-    seeded("a reactive select can listen to row keys", (db, s, { ada, bob }) =>
+    seeded("a reactive select can listen to row keys", (db, state, { ada, bob }) =>
       Effect.gen(function* () {
         const results = yield* db
-          .select({ age: s.users.age })
-          .from(s.users)
-          .where(eq(s.users.id, ada.id))
+          .select({ age: state.users.age })
+          .from(state.users)
+          .where(eq(state.users.id, ada.id))
           .reactiveMailbox({ keys: [`users:${ada.id}`] });
         expect(yield* Queue.take(results)).toEqual([{ age: Option.some(36) }]);
         yield* db
-          .update(s.users)
+          .update(state.users)
           .set({ age: Option.some(99) })
-          .where(eq(s.users.id, bob.id));
+          .where(eq(state.users.id, bob.id));
         yield* db
-          .update(s.users)
+          .update(state.users)
           .set({ age: Option.some(37) })
-          .where(eq(s.users.id, ada.id));
+          .where(eq(state.users.id, ada.id));
         expect(yield* Queue.take(results)).toEqual([{ age: Option.some(37) }]);
         expect(yield* Queue.size(results)).toBe(0);
       }),
@@ -271,25 +283,30 @@ export const reactivity = (h: Harness) => {
   });
 
   describe("reactivity: views and clients", () => {
-    const s = makeSchema(h.columns);
-    const titles = View.make("post_titles", (q) =>
-      q
-        .select({ title: s.posts.title, author: s.users.name })
-        .from(s.posts)
-        .innerJoin(s.users, eq(s.posts.authorId, s.users.id)),
+    const schema = makeSchema(h.columns);
+    const titles = View.make("post_titles", (queryBuilders) =>
+      queryBuilders
+        .select({ title: schema.posts.title, author: schema.users.name })
+        .from(schema.posts)
+        .innerJoin(schema.users, eq(schema.posts.authorId, schema.users.id)),
     );
-    const named = View.make("named_titles", (q) => q.select({ title: titles.title }).from(titles));
-    const app = Database.make("app", { users: s.users, posts: s.posts, titles, named });
+    const named = View.make("named_titles", (queryBuilders) =>
+      queryBuilders.select({ title: titles.title }).from(titles),
+    );
+    const app = Database.make("app", { users: schema.users, posts: schema.posts, titles, named });
 
     registerTest(h, "a reactive select from a view re-runs on writes to the tables it reads", () =>
       Effect.gen(function* () {
         const db = yield* setup(h, app);
         const results = yield* db.select().from(named).reactiveMailbox();
         expect(yield* Queue.take(results)).toEqual([]);
-        const [ada] = yield* db.insert(s.users).values({ name: "Ada", email: "a@x" }).returning();
+        const [ada] = yield* db
+          .insert(schema.users)
+          .values({ name: "Ada", email: "a@x" })
+          .returning();
         assert.isDefined(ada);
         expect(yield* Queue.take(results)).toEqual([]);
-        yield* db.insert(s.posts).values({ authorId: ada.id, title: "Effect" });
+        yield* db.insert(schema.posts).values({ authorId: ada.id, title: "Effect" });
         expect(yield* Queue.take(results)).toEqual([{ title: "Effect" }]);
       }),
     );
@@ -307,9 +324,9 @@ export const reactivity = (h: Harness) => {
           );
           const reader = yield* make;
           const writer = yield* make;
-          const results = yield* reader.select({ n: count() }).from(s.users).reactiveMailbox();
+          const results = yield* reader.select({ n: count() }).from(schema.users).reactiveMailbox();
           expect(yield* Queue.take(results)).toEqual([{ n: 0 }]);
-          yield* writer.insert(s.users).values({ name: "Ada", email: "a@x" });
+          yield* writer.insert(schema.users).values({ name: "Ada", email: "a@x" });
           expect(yield* Queue.take(results)).toEqual([{ n: 1 }]);
         }),
     );

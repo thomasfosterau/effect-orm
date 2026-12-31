@@ -209,7 +209,8 @@ const routesToPrimary = (conn: Connection, access: Access): Effect.Effect<boolea
     );
 
     return (
-      Option.isSome(written) && access.tables.some((t) => MutableHashSet.has(written.value, t))
+      Option.isSome(written) &&
+      access.tables.some((table) => MutableHashSet.has(written.value, table))
     );
   });
 
@@ -220,9 +221,9 @@ const nextReplica = (
   tried: MutableHashSet.MutableHashSet<number>,
 ): Target_ => {
   const state = replicaStateOf(conn);
-  const n = conn.replicas.length;
+  const count = conn.replicas.length;
   const next = Array.findFirst(
-    Array.makeBy(n, (step) => (state.cursor + step) % n),
+    Array.makeBy(count, (step) => (state.cursor + step) % count),
     (index) => !MutableHashSet.has(tried, index) && Array.getUnsafe(state.downUntil, index) <= now,
   );
   if (Option.isNone(next)) return primaryTarget;
@@ -365,8 +366,8 @@ export const toFragment = (compiled: Compiled): Effect.Effect<Statement.Fragment
         (text) => Effect.succeed([Statement.literal(text)]),
         (slot) =>
           Predicate.isTagged(slot, "Param")
-            ? Effect.map(Schema.encodeUnknownEffect(slot.encoder)(slot.value), (v) => [
-                Statement.parameter(compiled.bind ? compiled.bind(v) : v),
+            ? Effect.map(Schema.encodeUnknownEffect(slot.encoder)(slot.value), (value) => [
+                Statement.parameter(compiled.bind ? compiled.bind(value) : value),
               ])
             : Effect.succeed(slot.fragment.segments),
       ),
@@ -586,8 +587,8 @@ export interface Batchable<A = any, E = any, R = any> extends Effect.Effect<A, E
   readonly [BatchStepId]: () => Effect.Effect<BatchStep<A>>;
 }
 
-export const isBatchable = (u: unknown): u is Batchable =>
-  Predicate.isObjectOrArray(u) && BatchStepId in u;
+export const isBatchable = (input: unknown): input is Batchable =>
+  Predicate.isObjectOrArray(input) && BatchStepId in input;
 
 /**
  * Drivers whose `sql.batch` is one round trip and one implicit transaction.
@@ -641,17 +642,20 @@ export const executeBatch = (
     const decoded = yield* Effect.forEach(
       steps,
       // SAFETY: the driver returns one result set per statement, in order.
-      (step, i) => step.decode(results[i] as RawRows, step.compiled.sql),
+      (step, index) => step.decode(results[index] as RawRows, step.compiled.sql),
       { concurrency: 1 },
     );
     yield* Effect.forEach(
       steps,
-      (step, i) =>
+      (step, index) =>
         Effect.andThen(
           step.writes === undefined ? Effect.void : recordWrite(conn, step.writes),
           step.keys === undefined
             ? Effect.void
-            : invalidate(conn, Predicate.isFunction(step.keys) ? step.keys(decoded[i]) : step.keys),
+            : invalidate(
+                conn,
+                Predicate.isFunction(step.keys) ? step.keys(decoded[index]) : step.keys,
+              ),
         ),
       { concurrency: 1, discard: true },
     );

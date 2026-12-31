@@ -14,7 +14,7 @@ export const sources = (h: Harness) => {
   const { seeded } = fixture(h);
 
   describe("sources", () => {
-    seeded("a VALUES list joins like a table", (db, s) =>
+    seeded("a VALUES list joins like a table", (db, state) =>
       Effect.gen(function* () {
         const wanted = Query.values(
           "wanted",
@@ -25,10 +25,10 @@ export const sources = (h: Harness) => {
           ],
         );
         const rows = yield* db
-          .select({ title: s.posts.title, label: wanted.label, keep: wanted.keep })
-          .from(s.posts)
-          .innerJoin(wanted, eq(wanted.id, s.posts.id))
-          .orderBy(asc(s.posts.id));
+          .select({ title: state.posts.title, label: wanted.label, keep: wanted.keep })
+          .from(state.posts)
+          .innerJoin(wanted, eq(wanted.id, state.posts.id))
+          .orderBy(asc(state.posts.id));
         expectTypeOf(rows).toEqualTypeOf<
           ReadonlyArray<{ readonly title: string; readonly label: string; readonly keep: boolean }>
         >();
@@ -57,12 +57,12 @@ export const sources = (h: Harness) => {
     );
 
     describe.runIf(h.dialect.name === "sqlite")("on SQLite", () => {
-      seeded("a Postgres source throws when compiled for SQLite", (db, s) =>
+      seeded("a Postgres source throws when compiled for SQLite", (db, state) =>
         Effect.sync(() => {
           expect(() =>
             db
               .select()
-              .from(s.posts)
+              .from(state.posts)
               .crossJoin(Pg.Postgres.generateSeries("n", 1, 3))
               .toSQL(),
           ).toThrow("not supported on sqlite");
@@ -75,18 +75,20 @@ export const sources = (h: Harness) => {
 
       seeded("generate_series counts, by a step (Postgres)", (db) =>
         Effect.gen(function* () {
-          const n = Postgres.generateSeries("n", 1, 10, 3);
-          const rows = yield* db.select({ value: n.value }).from(n);
+          const derived = Postgres.generateSeries("n", 1, 10, 3);
+          const rows = yield* db.select({ value: derived.value }).from(derived);
           expectTypeOf(rows).toEqualTypeOf<ReadonlyArray<{ readonly value: number }>>();
-          expect(rows.map((r) => r.value)).toEqual([1, 4, 7, 10]);
+          expect(rows.map((row) => row.value)).toEqual([1, 4, 7, 10]);
           const halves = Postgres.generateSeries("h", 0, 1, 0.5);
-          expect((yield* db.select().from(halves)).map((r) => r.value)).toEqual([0, 0.5, 1]);
+          expect((yield* db.select().from(halves)).map((result) => result.value)).toEqual([
+            0, 0.5, 1,
+          ]);
         }),
       );
 
-      seeded("generate_series joined: posts per day of a range (Postgres)", (db, s) =>
+      seeded("generate_series joined: posts per day of a range (Postgres)", (db, state) =>
         Effect.gen(function* () {
-          const posts = Pg.Table.of(s.posts);
+          const posts = Pg.Table.of(state.posts);
           const ids = Postgres.generateSeries("ids", 1, 7);
           const rows = yield* db
             .select({ id: ids.value, n: count(posts.id) })
@@ -94,13 +96,13 @@ export const sources = (h: Harness) => {
             .leftJoin(posts, eq(posts.id, ids.value))
             .groupBy(ids.value)
             .orderBy(asc(ids.value));
-          expect(rows.map((r) => r.n)).toEqual([1, 1, 1, 1, 1, 0, 0]);
+          expect(rows.map((row) => row.n)).toEqual([1, 1, 1, 1, 1, 0, 0]);
         }),
       );
 
-      seeded("unnest arrays side by side, with ordinality (Postgres)", (db, s) =>
+      seeded("unnest arrays side by side, with ordinality (Postgres)", (db, state) =>
         Effect.gen(function* () {
-          const posts = Pg.Table.of(s.posts);
+          const posts = Pg.Table.of(state.posts);
           const picks = Postgres.unnest(
             "picks",
             { id: Pg.Column.integer(), label: Pg.Column.text() },
@@ -157,10 +159,10 @@ export const sources = (h: Harness) => {
         }),
       );
 
-      seeded("TABLESAMPLE reads a sample of a table's rows (Postgres)", (db, s) =>
+      seeded("TABLESAMPLE reads a sample of a table's rows (Postgres)", (db, state) =>
         Effect.gen(function* () {
-          const posts = Pg.Table.of(s.posts);
-          const users = Pg.Table.of(s.users);
+          const posts = Pg.Table.of(state.posts);
+          const users = Pg.Table.of(state.users);
           const all = Postgres.tableSample(posts, "bernoulli", 100, { repeatable: 7 });
           const none = Postgres.tableSample(posts, "system", 0);
           expect(db.select({ id: all.id }).from(all).toSQL().sql).toContain(

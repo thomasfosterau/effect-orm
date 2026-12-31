@@ -99,9 +99,9 @@ export interface Lock {
 export const writeOf = (table: Table.AnyTable) => write(Table.meta(table).sqlName);
 
 /** A select's span target: its table or view, unless it joins or reads a derived table. */
-export const selectTarget = (s: SelectState): Target => {
-  const name = Table.meta(s.from).sqlName;
-  return Array.isReadonlyArrayEmpty(s.joins) && name !== ""
+export const selectTarget = (selectState: SelectState): Target => {
+  const name = Table.meta(selectState.from).sqlName;
+  return Array.isReadonlyArrayEmpty(selectState.joins) && name !== ""
     ? { operation: "SELECT", collection: name }
     : { operation: "SELECT" };
 };
@@ -111,32 +111,34 @@ export const mutationTarget = (operation: Operation, table: Table.AnyTable): Tar
   collection: Table.meta(table).sqlName,
 });
 
-export const effectiveSelection = (s: SelectState): Selection => {
-  if (Option.isSome(s.selection)) return s.selection.value;
-  if (Array.isReadonlyArrayEmpty(s.joins)) return Table.meta(s.from).columns;
-  const out: Selection = { [Table.meta(s.from).name]: s.from };
-  Array.forEach(s.joins, (j) => {
-    out[Table.meta(j.table).name] = j.table;
+export const effectiveSelection = (selectState: SelectState): Selection => {
+  if (Option.isSome(selectState.selection)) return selectState.selection.value;
+  if (Array.isReadonlyArrayEmpty(selectState.joins)) return Table.meta(selectState.from).columns;
+  const out: Selection = { [Table.meta(selectState.from).name]: selectState.from };
+  Array.forEach(selectState.joins, (join) => {
+    out[Table.meta(join.table).name] = join.table;
   });
   return out;
 };
 
-export const planSelect = (s: SelectState, aliasFor?: (path: ReadonlyArray<string>) => string) =>
-  planSelection(effectiveSelection(s), outerJoined(s), aliasFor);
+export const planSelect = (
+  selectState: SelectState,
+  aliasFor?: (path: ReadonlyArray<string>) => string,
+) => planSelection(effectiveSelection(selectState), outerJoined(selectState), aliasFor);
 
-export const renderDistinct = (c: Compiler, distinct: SelectState["distinct"]) => {
+export const renderDistinct = (compiler: Compiler, distinct: SelectState["distinct"]) => {
   if (distinct === false) return "";
   if (distinct === true) return "DISTINCT ";
-  postgresOnly(c, "DISTINCT ON selects");
-  return `DISTINCT ON (${distinct.map((n) => c.node(n)).join(", ")}) `;
+  postgresOnly(compiler, "DISTINCT ON selects");
+  return `DISTINCT ON (${distinct.map((node) => compiler.node(node)).join(", ")}) `;
 };
 
-export const renderLock = (c: Compiler, lock: Lock) => {
-  if (c.dialect.name !== "postgres")
+export const renderLock = (compiler: Compiler, lock: Lock) => {
+  if (compiler.dialect.name !== "postgres")
     throw new DeclarationError({
-      message: `Row locks (FOR ${lock.strength.toUpperCase()}) are not supported on ${c.dialect.name}`,
+      message: `Row locks (FOR ${lock.strength.toUpperCase()}) are not supported on ${compiler.dialect.name}`,
     });
-  const of = lock.of.length ? ` OF ${lock.of.map((t) => c.quote(t)).join(", ")}` : "";
+  const of = lock.of.length ? ` OF ${lock.of.map((text) => compiler.quote(text)).join(", ")}` : "";
   return ` FOR ${lock.strength.toUpperCase()}${of}${lock.wait}`;
 };
 
@@ -144,85 +146,91 @@ export const renderLock = (c: Compiler, lock: Lock) => {
  * `WITH name AS (query), ...`: the query's CTEs, and any recursive one it
  * reads that isn't in scope yet (a recursive CTE has no other form).
  */
-export const renderWith = (c: Compiler, s: SelectState): string => {
-  const ctes = [...s.ctes];
+export const renderWith = (compiler: Compiler, selectState: SelectState): string => {
+  const ctes = [...selectState.ctes];
   // Recursive and data-modifying CTEs are only valid in WITH: hoist them there.
-  Array.forEach([s.from, ...s.joins.map((j) => j.table)], (t) => {
-    const cte = Table.meta(t).cte;
-    if ((cte?.recursive || cte?.writes) && !c.ctes.has(t) && !ctes.includes(t)) ctes.push(t);
+  Array.forEach([selectState.from, ...selectState.joins.map((join) => join.table)], (anyTable) => {
+    const cte = Table.meta(anyTable).cte;
+    if ((cte?.recursive || cte?.writes) && !compiler.ctes.has(anyTable) && !ctes.includes(anyTable))
+      ctes.push(anyTable);
   });
-  const fresh = ctes.filter((t) => !c.ctes.has(t));
+  const fresh = ctes.filter((cte) => !compiler.ctes.has(cte));
   if (Array.isReadonlyArrayEmpty(fresh)) return "";
-  const recursive = fresh.some((t) => Table.meta(t).cte?.recursive);
-  const parts = fresh.map((t) => {
-    const m = Table.meta(t);
-    if (!m.cte)
+  const recursive = fresh.some((anyTable) => Table.meta(anyTable).cte?.recursive);
+  const parts = fresh.map((anyTable) => {
+    const tableMeta = Table.meta(anyTable);
+    if (!tableMeta.cte)
       throw new DeclarationError({
-        message: `"${m.name}" is not a subquery: db.with takes query.as(name)`,
+        message: `"${tableMeta.name}" is not a subquery: db.with takes query.as(name)`,
       });
     // A recursive body names itself; a plain one may name the CTEs before it.
-    if (m.cte.recursive) c.ctes.add(t);
+    if (tableMeta.cte.recursive) compiler.ctes.add(anyTable);
     const materialized =
-      m.cte.materialized === undefined
+      tableMeta.cte.materialized === undefined
         ? ""
-        : m.cte.materialized
+        : tableMeta.cte.materialized
           ? "MATERIALIZED "
           : "NOT MATERIALIZED ";
-    if (m.cte.clauses) postgresOnly(c, "SEARCH and CYCLE clauses");
-    const clauses = m.cte.clauses ? ` ${c.node(m.cte.clauses)}` : "";
-    const sql = `${c.quote(m.name)} AS ${materialized}(${c.node(m.cte.body)})${clauses}`;
-    c.ctes.add(t);
+    if (tableMeta.cte.clauses) postgresOnly(compiler, "SEARCH and CYCLE clauses");
+    const clauses = tableMeta.cte.clauses ? ` ${compiler.node(tableMeta.cte.clauses)}` : "";
+    const sql = `${compiler.quote(tableMeta.name)} AS ${materialized}(${compiler.node(tableMeta.cte.body)})${clauses}`;
+    compiler.ctes.add(anyTable);
     return sql;
   });
   return `WITH ${recursive ? "RECURSIVE " : ""}${parts.join(", ")} `;
 };
 
 /** The tables the data-modifying CTEs of a select write. */
-export const cteWrites = (s: SelectState): ReadonlyArray<string> =>
+export const cteWrites = (selectState: SelectState): ReadonlyArray<string> =>
   Array.dedupe(
-    [...s.ctes, s.from, ...s.joins.map((j) => j.table)].flatMap((t) => {
-      const w = Table.meta(t).cte?.writes;
-      return w ? [w] : [];
-    }),
+    [...selectState.ctes, selectState.from, ...selectState.joins.map((join) => join.table)].flatMap(
+      (anyTable) => {
+        const writes = Table.meta(anyTable).cte?.writes;
+        return writes ? [writes] : [];
+      },
+    ),
   );
 
 /** How a select runs: on the primary when asked, when it locks, or when a CTE of it writes. */
-export const selectAccess = (s: SelectState) =>
+export const selectAccess = (selectState: SelectState) =>
   read(
-    keysOf(s),
-    s.primary || Option.isSome(s.lock) || Array.isReadonlyArrayNonEmpty(cteWrites(s)),
+    keysOf(selectState),
+    selectState.primary ||
+      Option.isSome(selectState.lock) ||
+      Array.isReadonlyArrayNonEmpty(cteWrites(selectState)),
   );
 
-export const renderSelect = (c: Compiler, s: SelectState, plan: Plan): string => {
-  let sql = `${renderWith(c, s)}SELECT ${renderDistinct(c, s.distinct)}${renderFields(c, plan, true)} FROM ${renderTable(c, s.from)}`;
-  s.joins.forEach((j, i) => {
-    if (j.lateral) postgresOnly(c, "LATERAL joins");
-    const condition = j.using
-      ? ` USING (${usingNames(s, i)
-          .map((n) => c.quote(n))
+export const renderSelect = (compiler: Compiler, selectState: SelectState, plan: Plan): string => {
+  let sql = `${renderWith(compiler, selectState)}SELECT ${renderDistinct(compiler, selectState.distinct)}${renderFields(compiler, plan, true)} FROM ${renderTable(compiler, selectState.from)}`;
+  selectState.joins.forEach((join, index) => {
+    if (join.lateral) postgresOnly(compiler, "LATERAL joins");
+    const condition = join.using
+      ? ` USING (${usingNames(selectState, index)
+          .map((usingName) => compiler.quote(usingName))
           .join(", ")})`
-      : Option.match(j.on, { onNone: () => "", onSome: (on) => ` ON ${c.node(on)}` });
-    sql += ` ${j.natural ? "NATURAL " : ""}${j.kind} JOIN ${j.lateral ? "LATERAL " : ""}${renderTable(c, j.table)}${condition}`;
+      : Option.match(join.on, { onNone: () => "", onSome: (on) => ` ON ${compiler.node(on)}` });
+    sql += ` ${join.natural ? "NATURAL " : ""}${join.kind} JOIN ${join.lateral ? "LATERAL " : ""}${renderTable(compiler, join.table)}${condition}`;
   });
-  if (s.where.length) sql += ` WHERE ${andAll(c, s.where)}`;
-  if (s.groupBy.length) sql += ` GROUP BY ${s.groupBy.map((n) => c.node(n)).join(", ")}`;
-  if (s.having.length) sql += ` HAVING ${andAll(c, s.having)}`;
-  if (s.orderBy.length)
-    sql += ` ORDER BY ${s.orderBy.map((o) => `${c.node(o.node)}${orderSuffix(o)}`).join(", ")}`;
-  sql += renderLimit(c, s.limit, s.offset);
-  if (Option.isSome(s.lock)) sql += renderLock(c, s.lock.value);
+  if (selectState.where.length) sql += ` WHERE ${andAll(compiler, selectState.where)}`;
+  if (selectState.groupBy.length)
+    sql += ` GROUP BY ${selectState.groupBy.map((node) => compiler.node(node)).join(", ")}`;
+  if (selectState.having.length) sql += ` HAVING ${andAll(compiler, selectState.having)}`;
+  if (selectState.orderBy.length)
+    sql += ` ORDER BY ${selectState.orderBy.map((options) => `${compiler.node(options.node)}${orderSuffix(options)}`).join(", ")}`;
+  sql += renderLimit(compiler, selectState.limit, selectState.offset);
+  if (Option.isSome(selectState.lock)) sql += renderLock(compiler, selectState.lock.value);
   return sql;
 };
 
 /** `LIMIT ... OFFSET ...`, or nothing when neither is set. */
 export const renderLimit = (
-  c: Compiler,
+  compiler: Compiler,
   limit: Option.Option<number>,
   offset: Option.Option<number>,
 ): string =>
   Option.isNone(limit) && Option.isNone(offset)
     ? ""
-    : ` LIMIT ${Option.match(limit, { onNone: () => c.dialect.noLimit, onSome: (n) => rowCount(c, n) })}${Option.match(offset, { onNone: () => "", onSome: (n) => ` OFFSET ${rowCount(c, n)}` })}`;
+    : ` LIMIT ${Option.match(limit, { onNone: () => compiler.dialect.noLimit, onSome: (count) => rowCount(compiler, count) })}${Option.match(offset, { onNone: () => "", onSome: (count) => ` OFFSET ${rowCount(compiler, count)}` })}`;
 
 /**
  * A LIMIT or OFFSET. A subquery's is a literal: Postgres matches `DISTINCT ON`
@@ -230,27 +238,29 @@ export const renderLimit = (
  * subquery used twice two different numbers. The statement's own is a
  * parameter, so that every page is the same prepared statement.
  */
-const rowCount = (c: Compiler, n: number): string =>
-  c.nested && Number.isFinite(n) ? c.dialect.literal(n) : c.node(param(n, Schema.Finite));
+const rowCount = (compiler: Compiler, count: number): string =>
+  compiler.nested && Number.isFinite(count)
+    ? compiler.dialect.literal(count)
+    : compiler.node(param(count, Schema.Finite));
 
 /** Whether a LIMIT or OFFSET is set. */
-export const isLimited = (s: {
+export const isLimited = (state: {
   readonly limit: Option.Option<number>;
   readonly offset: Option.Option<number>;
-}): boolean => Option.isSome(s.limit) || Option.isSome(s.offset);
+}): boolean => Option.isSome(state.limit) || Option.isSome(state.offset);
 
 export const compileSelect =
-  (s: SelectState, plan: Plan, inline = false) =>
+  (selectState: SelectState, plan: Plan, inline = false) =>
   (dialect: Dialect): Compiled => {
-    const c = new Compiler(dialect, inline);
-    return c.done(renderSelect(c, s, plan));
+    const compiler = new Compiler(dialect, inline);
+    return compiler.done(renderSelect(compiler, selectState, plan));
   };
 
 /** The SQL names of every table and view a query reads, through its subqueries too. */
-export const sourcesOf = (s: SelectState): ReadonlyArray<string> =>
+export const sourcesOf = (selectState: SelectState): ReadonlyArray<string> =>
   readsOf(
-    s,
-    (t) => (Table.meta(t).sqlName === "" ? [] : [Table.qualifiedName(t)]),
+    selectState,
+    (anyTable) => (Table.meta(anyTable).sqlName === "" ? [] : [Table.qualifiedName(anyTable)]),
     subquerySources,
   );
 
@@ -258,8 +268,8 @@ export const sourcesOf = (s: SelectState): ReadonlyArray<string> =>
  * The `Reactivity` keys of the tables a query reads, through its subqueries
  * too: like `sourcesOf`, with each view replaced by the tables behind it.
  */
-export const keysOf = (s: SelectState): ReadonlyArray<string> =>
-  readsOf(s, sourceKeys, subqueryKeys);
+export const keysOf = (selectState: SelectState): ReadonlyArray<string> =>
+  readsOf(selectState, sourceKeys, subqueryKeys);
 
 export const subqueryKeys = (
   node: Node,
@@ -267,18 +277,18 @@ export const subqueryKeys = (
 ): MutableHashSet.MutableHashSet<string> => {
   switch (node._tag) {
     case "Subquery":
-      Array.forEach(node.keys ?? node.sources, (k) => {
-        MutableHashSet.add(acc, k);
+      Array.forEach(node.keys ?? node.sources, (key) => {
+        MutableHashSet.add(acc, key);
       });
       break;
     case "Raw":
-      Array.forEach(node.parts, (p) => {
-        if (!Predicate.isString(p)) subqueryKeys(p, acc);
+      Array.forEach(node.parts, (part) => {
+        if (!Predicate.isString(part)) subqueryKeys(part, acc);
       });
       break;
     case "Variant":
-      Array.forEach(Record.values(node.variants), (v) => {
-        subqueryKeys(v, acc);
+      Array.forEach(Record.values(node.variants), (value) => {
+        subqueryKeys(value, acc);
       });
       break;
   }
@@ -286,65 +296,71 @@ export const subqueryKeys = (
 };
 
 export const readsOf = (
-  s: SelectState,
+  selectState: SelectState,
   names: (table: Table.AnyTable) => ReadonlyArray<string>,
   walk: (node: Node, acc: MutableHashSet.MutableHashSet<string>) => void,
 ): ReadonlyArray<string> => {
   const acc = MutableHashSet.empty<string>();
-  const tables = [s.from, ...s.joins.map((j) => j.table), ...s.ctes];
-  Array.forEach(tables, (t) => {
-    const cte = Table.meta(t).cte;
+  const tables = [
+    selectState.from,
+    ...selectState.joins.map((join) => join.table),
+    ...selectState.ctes,
+  ];
+  Array.forEach(tables, (table) => {
+    const cte = Table.meta(table).cte;
     if (cte) walk(cte.body, acc);
-    Array.forEach(names(t), (name) => {
+    Array.forEach(names(table), (name) => {
       MutableHashSet.add(acc, name);
     });
-    const source = Table.meta(t).source;
+    const source = Table.meta(table).source;
     if (source) walk(source, acc);
   });
   const nodes: globalThis.Array<Node> = [
-    ...s.where,
-    ...s.having,
-    ...s.groupBy,
-    ...s.orderBy.map((o) => o.node),
-    ...s.joins.flatMap((j) => Option.toArray(j.on)),
-    ...(globalThis.Array.isArray(s.distinct) ? s.distinct : []),
+    ...selectState.where,
+    ...selectState.having,
+    ...selectState.groupBy,
+    ...selectState.orderBy.map((options) => options.node),
+    ...selectState.joins.flatMap((join) => Option.toArray(join.on)),
+    ...(globalThis.Array.isArray(selectState.distinct) ? selectState.distinct : []),
   ];
   const exprs = (sel: Selection): ReadonlyArray<AnyExpr> =>
-    Record.values(sel).flatMap((f) => (Table.isTable(f) ? [] : isNested(f) ? exprs(f) : [f]));
-  Array.forEach(exprs(effectiveSelection(s)), (field) => {
+    Record.values(sel).flatMap((value) =>
+      Table.isTable(value) ? [] : isNested(value) ? exprs(value) : [value],
+    );
+  Array.forEach(exprs(effectiveSelection(selectState)), (field) => {
     nodes.push(field.selectNode ?? field.node);
   });
-  Array.forEach(nodes, (n) => {
-    walk(n, acc);
+  Array.forEach(nodes, (node) => {
+    walk(node, acc);
   });
   return [...acc];
 };
 
-export const subqueryNode = (s: SelectState, plan: Plan): SubqueryNode => ({
+export const subqueryNode = (selectState: SelectState, plan: Plan): SubqueryNode => ({
   _tag: "Subquery",
-  render: (c) => renderSelect(c, s, plan),
-  sources: sourcesOf(s),
-  keys: keysOf(s),
+  render: (compiler) => renderSelect(compiler, selectState, plan),
+  sources: sourcesOf(selectState),
+  keys: keysOf(selectState),
 });
 
 /**
  * The tables on the nullable side of an outer join: a LEFT JOIN's table, the
  * tables before a RIGHT JOIN, and both sides of a FULL JOIN.
  */
-export const outerJoined = (s: SelectState): MutableHashSet.MutableHashSet<string> => {
-  const before: globalThis.Array<string> = [Table.meta(s.from).name];
+export const outerJoined = (selectState: SelectState): MutableHashSet.MutableHashSet<string> => {
+  const before: globalThis.Array<string> = [Table.meta(selectState.from).name];
   const nullable = MutableHashSet.empty<string>();
-  Array.forEach(s.joins, (j) => {
-    const name = Table.meta(j.table).name;
-    if (j.kind === "RIGHT" || j.kind === "FULL")
-      Array.forEach(before, (t) => {
-        MutableHashSet.add(nullable, t);
+  Array.forEach(selectState.joins, (join) => {
+    const name = Table.meta(join.table).name;
+    if (join.kind === "RIGHT" || join.kind === "FULL")
+      Array.forEach(before, (text) => {
+        MutableHashSet.add(nullable, text);
       });
-    if (j.kind === "LEFT" || j.kind === "FULL") MutableHashSet.add(nullable, name);
+    if (join.kind === "LEFT" || join.kind === "FULL") MutableHashSet.add(nullable, name);
     before.push(name);
   });
-  Array.forEach(s.groupingNullable ?? [], (t) => {
-    MutableHashSet.add(nullable, t);
+  Array.forEach(selectState.groupingNullable ?? [], (text) => {
+    MutableHashSet.add(nullable, text);
   });
   return nullable;
 };
@@ -354,11 +370,11 @@ export const outerJoined = (s: SelectState): MutableHashSet.MutableHashSet<strin
  * subqueries in FROM), or as `nameOf` maps them.
  */
 export const planFlat = (
-  s: SelectState,
+  selectState: SelectState,
   what: string,
   nameOf: (key: string, field: Option.Option<AnyExpr>) => string = (key) => key,
 ): Plan => {
-  const selection = Option.getOrUndefined(Option.filter(s.selection, isFlatSelection));
+  const selection = Option.getOrUndefined(Option.filter(selectState.selection, isFlatSelection));
   if (selection === undefined) {
     throw new DeclarationError({
       message: `${what} needs a flat selection: select({ a: t.a, ... })`,
@@ -376,5 +392,5 @@ export const planFlat = (
     MutableHashMap.set(keys, name, key);
     names[key] = name;
   });
-  return planSelection(selection, outerJoined(s), ([key = ""]) => names[key] ?? key);
+  return planSelection(selection, outerJoined(selectState), ([key = ""]) => names[key] ?? key);
 };

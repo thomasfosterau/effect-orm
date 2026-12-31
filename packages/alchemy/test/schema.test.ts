@@ -1,7 +1,7 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { MutableRow, Row } from "@thomasfosterau/effect-orm/internal/row";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { plain } from "./plain.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { PgliteClient } from "@effect/sql-pglite";
@@ -32,8 +32,8 @@ import * as MigrationFiles from "@thomasfosterau/effect-orm/MigrationFiles";
 import { LibSQL } from "../src/LibSQL.ts";
 import { Generate, SchemaProvider, SchemaResource, type SchemaProps } from "../src/index.ts";
 
-const folder = (r: { readonly written: Option.Option<string> }): string =>
-  Option.getOrElse(r.written, () => "");
+const folder = (result: { readonly written: Option.Option<string> }): string =>
+  Option.getOrElse(result.written, () => "");
 
 // ---------------------------------------------------------------------------
 // Declarations: version 1, then version 2 with one more column
@@ -45,8 +45,11 @@ const pgV1 = (() => {
     name: Pg.text(),
     active: Pg.boolean().default(true),
   });
-  const activeUsers = View.make("active_users", (q) =>
-    q.select({ id: users.id, name: users.name }).from(users).where(eq(users.active, true)),
+  const activeUsers = View.make("active_users", (queryBuilders) =>
+    queryBuilders
+      .select({ id: users.id, name: users.name })
+      .from(users)
+      .where(eq(users.active, true)),
   );
   return Database.make("app", {
     users,
@@ -63,8 +66,8 @@ const pgUsersV2 = Table.make("users", {
 });
 const pgV2 = Database.make("app", {
   users: pgUsersV2,
-  activeUsers: View.make("active_users", (q) =>
-    q
+  activeUsers: View.make("active_users", (queryBuilders) =>
+    queryBuilders
       .select({ id: pgUsersV2.id, name: pgUsersV2.name })
       .from(pgUsersV2)
       .where(eq(pgUsersV2.active, true)),
@@ -135,13 +138,13 @@ function run<A, E, R, ROut, LE>(
   layer: Layer.Layer<ROut, LE>,
 ): Run<A, E | LE, Exclude<R, ROut>>;
 function run<A, E, R, ROut, LE>(
-  f: (out: string) => Effect.Effect<A, E, R>,
+  transform: (out: string) => Effect.Effect<A, E, R>,
   layer?: Layer.Layer<ROut, LE>,
 ) {
   return Effect.gen(function* () {
     const path = yield* Path.Path;
     const dir = yield* tempDir;
-    return yield* f(path.join(dir, "migrations"));
+    return yield* transform(path.join(dir, "migrations"));
   }).pipe(
     Effect.scoped,
     Effect.provide(
@@ -161,15 +164,18 @@ const applyWithAlchemy = (out: string, dialect: "postgres" | "sqlite") =>
     const sql = yield* SqlClient.SqlClient;
     const executor: SqlExecutor = {
       dialect,
-      query: (q, params) =>
-        sql.unsafe<MutableRow>(q, params).withoutTransform.pipe(
+      query: (query, params) =>
+        sql.unsafe<MutableRow>(query, params).withoutTransform.pipe(
           Effect.map((rows) => [...rows]),
           Effect.mapError(fail),
         ),
       batch: (statements) =>
         sql
           .withTransaction(
-            Effect.forEach(statements, (s) => sql.unsafe(s), { concurrency: 1, discard: true }),
+            Effect.forEach(statements, (statement) => sql.unsafe(statement), {
+              concurrency: 1,
+              discard: true,
+            }),
           )
           .pipe(Effect.mapError(fail)),
     };
@@ -457,7 +463,7 @@ describe("Generate.baseline", () => {
           const applied = yield* sql<{
             name: string;
           }>`SELECT name FROM __alchemy_migrations ORDER BY name`;
-          expect(applied.map((r) => r.name)).toEqual(next.migrations);
+          expect(applied.map((result) => result.name)).toEqual(next.migrations);
           const db = yield* Client.make(pgV2);
           yield* db.insert(pgUsersV2).values({ name: "Ada", email: "ada@example.com" });
           expect(yield* db.select({ name: pgUsersV2.name }).from(pgUsersV2)).toEqual([
@@ -486,9 +492,9 @@ describe("Generate.baseline", () => {
   );
 });
 
-const problems = (e: Effect.Error<ReturnType<typeof Generate.check>>) => {
-  expect(e._tag).toBe("MigrationCheckError");
-  return P.isTagged(e, "MigrationCheckError") ? e.problems : [];
+const problems = (error: Effect.Error<ReturnType<typeof Generate.check>>) => {
+  expect(error._tag).toBe("MigrationCheckError");
+  return Predicate.isTagged(error, "MigrationCheckError") ? error.problems : [];
 };
 
 describe("Generate.check", () => {
@@ -526,22 +532,22 @@ describe("Generate.check", () => {
         const fs = yield* FileSystem.FileSystem;
         yield* Generate.generate(options(pgV1, "postgres", out));
         // Two branches off the first migration, each adding one.
-        const a = yield* Generate.generate(options(pgV2, "postgres", out));
+        const firstGenerateResult = yield* Generate.generate(options(pgV2, "postgres", out));
         const aFiles = {
-          sql: yield* readFile(`${out}/${folder(a)}/migration.sql`),
-          snapshot: yield* readFile(`${out}/${folder(a)}/snapshot.json`),
+          sql: yield* readFile(`${out}/${folder(firstGenerateResult)}/migration.sql`),
+          snapshot: yield* readFile(`${out}/${folder(firstGenerateResult)}/snapshot.json`),
         };
-        yield* fs.remove(`${out}/${folder(a)}`, { recursive: true });
-        const b = yield* Generate.generate(options(pgV3, "postgres", out));
+        yield* fs.remove(`${out}/${folder(firstGenerateResult)}`, { recursive: true });
+        const secondGenerateResult = yield* Generate.generate(options(pgV3, "postgres", out));
         // Merging both branches: a's folder comes back, ordered before b's.
-        const aDir = `${folder(b).slice(0, 14)}_a`;
+        const aDir = `${folder(secondGenerateResult).slice(0, 14)}_a`;
         yield* fs.makeDirectory(`${out}/${aDir}`);
         yield* fs.writeFileString(`${out}/${aDir}/migration.sql`, aFiles.sql);
         yield* fs.writeFileString(`${out}/${aDir}/snapshot.json`, aFiles.snapshot);
 
         const failed = yield* Effect.flip(Generate.check(options(pgV3, "postgres", out)));
         expect(problems(failed)).toEqual([
-          `${folder(b)}: generated from another snapshot than ${aDir}'s, so it misses changes (two branches each added a migration). Delete it and generate it again`,
+          `${folder(secondGenerateResult)}: generated from another snapshot than ${aDir}'s, so it misses changes (two branches each added a migration). Delete it and generate it again`,
         ]);
       }),
     ),

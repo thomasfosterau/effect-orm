@@ -1,24 +1,24 @@
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
-const pad = (n: number, width: number) => String(n).padStart(width, "0");
+const pad = (count: number, width: number) => String(count).padStart(width, "0");
 
 /**
  * A `date` a driver parsed into a JS `Date`. postgres.js gives UTC midnight,
  * node-postgres local midnight: UTC midnight is read in UTC, anything else
  * in local time.
  */
-const dateText = (d: Date): string => {
+const dateText = (date: Date): string => {
   const utc =
-    d.getUTCHours() === 0 &&
-    d.getUTCMinutes() === 0 &&
-    d.getUTCSeconds() === 0 &&
-    d.getUTCMilliseconds() === 0;
-  const [y, m, day] = utc
-    ? [d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()]
-    : [d.getFullYear(), d.getMonth(), d.getDate()];
-  return `${pad(y, 4)}-${pad(m + 1, 2)}-${pad(day, 2)}`;
+    date.getUTCHours() === 0 &&
+    date.getUTCMinutes() === 0 &&
+    date.getUTCSeconds() === 0 &&
+    date.getUTCMilliseconds() === 0;
+  const [yValue, size, day] = utc
+    ? [date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()]
+    : [date.getFullYear(), date.getMonth(), date.getDate()];
+  return `${pad(yValue, 4)}-${pad(size + 1, 2)}-${pad(day, 2)}`;
 };
 
 /** `YYYY-MM-DD`, from the text or the `Date` a driver returns. */
@@ -29,7 +29,7 @@ export const DateText: Schema.Codec<string, string | Date> = Schema.Union([
   Schema.decodeTo(
     Schema.String,
     SchemaTransformation.transform({
-      decode: (value) => (P.isString(value) ? value : dateText(value)),
+      decode: (value) => (Predicate.isString(value) ? value : dateText(value)),
       encode: (value) => value,
     }),
   ),

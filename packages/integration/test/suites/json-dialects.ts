@@ -34,33 +34,33 @@ export const postgresJson = (h: Harness) => {
   });
   const db = Database.make("pgjson", { items });
   type Db = Client.Client<typeof db>;
-  const test = <A, E>(name: string, f: (c: Db) => Effect.Effect<A, E, Env>) =>
+  const test = <A, E>(name: string, transform: (c: Db) => Effect.Effect<A, E, Env>) =>
     registerTest(h, name, () =>
       Effect.gen(function* () {
-        const c: Db = yield* setup(h, db);
-        yield* c.insert(items).values(rows.map((doc) => ({ doc, raw: doc })));
-        return yield* f(c);
+        const client: Db = yield* setup(h, db);
+        yield* client.insert(items).values(rows.map((doc) => ({ doc, raw: doc })));
+        return yield* transform(client);
       }),
     );
-  const skus = (c: Db, where: Predicate<"items">) =>
-    c
+  const skus = (client: Db, where: Predicate<"items">) =>
+    client
       .select({ sku: Json.value(items.doc, "sku") })
       .from(items)
       .where(where)
       .orderBy(items.id);
 
   describe("Pg.Json", () => {
-    test("contains / containedBy", (c) =>
+    test("contains / containedBy", (client) =>
       Effect.gen(function* () {
-        expect(yield* skus(c, Pg.Json.contains(items.doc, { tags: ["sale"] }))).toEqual([
+        expect(yield* skus(client, Pg.Json.contains(items.doc, { tags: ["sale"] }))).toEqual([
           { sku: "a" },
         ]);
-        expect(yield* skus(c, Pg.Json.contains(items.doc, { dims: { w: 1 } }))).toEqual([
+        expect(yield* skus(client, Pg.Json.contains(items.doc, { dims: { w: 1 } }))).toEqual([
           { sku: "a" },
         ]);
         expect(
           yield* skus(
-            c,
+            client,
             Pg.Json.containedBy(items.doc, {
               sku: "b",
               tags: ["blue", "green"],
@@ -71,31 +71,34 @@ export const postgresJson = (h: Harness) => {
         ).toEqual([{ sku: "b" }]);
       }));
 
-    test("hasKey / hasAnyKey / hasAllKeys", (c) =>
+    test("hasKey / hasAnyKey / hasAllKeys", (client) =>
       Effect.gen(function* () {
-        expect(yield* skus(c, Pg.Json.hasKey(items.doc, "dims"))).toEqual([{ sku: "a" }]);
-        expect(yield* skus(c, Pg.Json.hasKey(Json.get(items.doc, "tags"), "blue"))).toEqual([
+        expect(yield* skus(client, Pg.Json.hasKey(items.doc, "dims"))).toEqual([{ sku: "a" }]);
+        expect(yield* skus(client, Pg.Json.hasKey(Json.get(items.doc, "tags"), "blue"))).toEqual([
           { sku: "b" },
         ]);
-        expect(yield* skus(c, Pg.Json.hasAnyKey(items.doc, ["dims", "note"]))).toEqual([
+        expect(yield* skus(client, Pg.Json.hasAnyKey(items.doc, ["dims", "note"]))).toEqual([
           { sku: "a" },
           { sku: "b" },
           { sku: "c" },
         ]);
-        expect(yield* skus(c, not(Pg.Json.hasAllKeys(items.doc, ["sku", "note"])))).toEqual([
+        expect(yield* skus(client, not(Pg.Json.hasAllKeys(items.doc, ["sku", "note"])))).toEqual([
           { sku: "a" },
         ]);
       }));
 
-    test("SQL/JSON path with bound variables", (c) =>
+    test("SQL/JSON path with bound variables", (client) =>
       Effect.gen(function* () {
         expect(
-          yield* skus(c, Pg.Json.pathExists(items.doc, "$.tags[*] ? (@ == $tag)", { tag: "blue" })),
+          yield* skus(
+            client,
+            Pg.Json.pathExists(items.doc, "$.tags[*] ? (@ == $tag)", { tag: "blue" }),
+          ),
         ).toEqual([{ sku: "b" }]);
-        expect(yield* skus(c, Pg.Json.pathMatch(items.doc, "$.price > $min", { min: 10 }))).toEqual(
-          [{ sku: "b" }, { sku: "c" }],
-        );
-        const found = yield* c
+        expect(
+          yield* skus(client, Pg.Json.pathMatch(items.doc, "$.price > $min", { min: 10 })),
+        ).toEqual([{ sku: "b" }, { sku: "c" }]);
+        const found = yield* client
           .select({
             tags: Pg.Json.pathQuery(items.doc, "$.tags[*]", Schema.String),
             first: Pg.Json.pathQueryFirst(items.doc, "$.dims.w", Schema.Finite),
@@ -109,32 +112,32 @@ export const postgresJson = (h: Harness) => {
         ]);
       }));
 
-    test("merge and stripNulls", (c) =>
+    test("merge and stripNulls", (client) =>
       Effect.gen(function* () {
-        yield* c
+        yield* client
           .update(items)
           .set({ doc: Pg.Json.merge(items.doc, { price: 7, note: "x" }) })
           .where(eq(Json.value(items.doc, "sku"), "a"));
-        yield* c
+        yield* client
           .update(items)
           .set({ doc: Pg.Json.stripNulls(items.doc) })
           .all();
-        const docs = yield* c.select({ doc: items.doc }).from(items).orderBy(items.id);
-        expect(docs.map((r) => r.doc)).toEqual([
+        const docs = yield* client.select({ doc: items.doc }).from(items).orderBy(items.id);
+        expect(docs.map((doc) => doc.doc)).toEqual([
           { ...rows[0], price: 7, note: "x" },
           { sku: "b", tags: ["blue"], price: 50 },
           rows[2],
         ]);
       }));
 
-    test("the portable functions work on the json type too", (c) =>
+    test("the portable functions work on the json type too", (client) =>
       Effect.gen(function* () {
-        yield* c
+        yield* client
           .update(items)
           .set({ raw: Json.append(Json.set(items.raw, ["price"], 1), ["tags"], "new") })
           .where(eq(Json.value(items.raw, "sku"), "c"));
         const tag = Json.elements(Json.get(items.raw, "tags"), "tag");
-        const out = yield* c
+        const out = yield* client
           .select({
             sku: Json.value(items.raw, "sku"),
             tag: tag.value,
@@ -149,7 +152,7 @@ export const postgresJson = (h: Harness) => {
           { sku: "b", tag: "blue", kind: "object" },
           { sku: "c", tag: "new", kind: "object" },
         ]);
-        const [c2] = yield* c
+        const [c2] = yield* client
           .select({ raw: items.raw, price: Json.value(items.raw, "price") })
           .from(items)
           .where(eq(Json.value(items.raw, "sku"), "c"));
@@ -165,27 +168,27 @@ export const sqliteJson = (h: Harness) => {
   });
   const db = Database.make("sqlitejson", { items });
   type Db = Client.Client<typeof db>;
-  const test = <A, E>(name: string, f: (c: Db) => Effect.Effect<A, E, Env>) =>
+  const test = <A, E>(name: string, transform: (c: Db) => Effect.Effect<A, E, Env>) =>
     registerTest(h, name, () =>
       Effect.gen(function* () {
-        const c: Db = yield* setup(h, db);
-        yield* c.insert(items).values(rows.map((doc) => ({ doc })));
-        return yield* f(c);
+        const client: Db = yield* setup(h, db);
+        yield* client.insert(items).values(rows.map((doc) => ({ doc })));
+        return yield* transform(client);
       }),
     );
 
   describe("Sqlite.Json", () => {
-    test("patch merges deeply and removes keys with null", (c) =>
+    test("patch merges deeply and removes keys with null", (client) =>
       Effect.gen(function* () {
-        yield* c
+        yield* client
           .update(items)
           .set({ doc: Sqlite.Json.patch(items.doc, { dims: { h: 9 }, note: "new" }) })
           .where(eq(Json.value(items.doc, "sku"), "a"));
-        yield* c
+        yield* client
           .update(items)
           .set({ doc: Sqlite.Json.patch(items.doc, { note: null }) })
           .where(eq(Json.value(items.doc, "sku"), "c"));
-        const docs = yield* c
+        const docs = yield* client
           .select({ doc: items.doc, ok: Sqlite.Json.valid(items.doc) })
           .from(items)
           .orderBy(items.id);

@@ -9,10 +9,10 @@ import { asc, Database, eq, Table } from "@thomasfosterau/effect-orm";
 import { Column, Composite, Postgres, Range, Type } from "@thomasfosterau/effect-orm-pg";
 import { failure, type Harness, setup, test } from "../harness.ts";
 
-const address = (v: 1 | 2) =>
+const address = (value: 1 | 2) =>
   Composite.make(
     "address",
-    v === 1
+    value === 1
       ? {
           street: Column.text(),
           city: Column.text(),

@@ -1,5 +1,5 @@
 /** @internal Helpers for typed SQL function calls. */
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Match from "effect/Match";
 import * as Schema from "effect/Schema";
 import {
@@ -34,10 +34,10 @@ const Bytes: AnyCodec = Schema.Uint8Array as never;
 export const node = (value: Arg): Node => {
   if (isExpr(value)) return value.node;
   return Match.value(value).pipe(
-    Match.when(Match.number, (n) => param(n, Float)),
-    Match.when(Match.bigint, (n) => param(n, Schema.BigInt)),
-    Match.when(Match.boolean, (b) => param(b ? 1 : 0, Schema.Int)),
-    Match.when(Match.string, (s) => param(s, Schema.String)),
+    Match.when(Match.number, (count) => param(count, Float)),
+    Match.when(Match.bigint, (count) => param(count, Schema.BigInt)),
+    Match.when(Match.boolean, (flag) => param(flag ? 1 : 0, Schema.Int)),
+    Match.when(Match.string, (text) => param(text, Schema.String)),
     Match.orElse((bytes) => param(bytes, Bytes)),
   );
 };
@@ -45,11 +45,11 @@ export const node = (value: Arg): Node => {
 /** `arg, ...`: arguments, comma separated. */
 export const list = (args: ReadonlyArray<Arg | Node>): Node => {
   const parts: Array<string | Node> = [];
-  args.forEach((a, i) => {
-    if (i) parts.push(", ");
-    const isNode = !isExpr(a) && P.hasProperty(a, "_tag");
+  args.forEach((arg, index) => {
+    if (index) parts.push(", ");
+    const isNode = !isExpr(arg) && Predicate.hasProperty(arg, "_tag");
     // SAFETY: what is not a node is an argument: an expression or a plain value.
-    parts.push(isNode ? a : node(a as Arg));
+    parts.push(isNode ? arg : node(arg as Arg));
   });
   return raw(...parts);
 };

@@ -96,7 +96,7 @@ const isJson = (ast: SchemaAST.AST): boolean =>
   SchemaAST.isObjects(ast) ||
   SchemaAST.isArrays(ast) ||
   (SchemaAST.isUnion(ast) &&
-    ast.types.every((t) => SchemaAST.isObjects(t) || SchemaAST.isArrays(t)));
+    ast.types.every((type) => SchemaAST.isObjects(type) || SchemaAST.isArrays(type)));
 
 /**
  * What SQLite stores beyond the portable columns: a `Uint8Array` as a

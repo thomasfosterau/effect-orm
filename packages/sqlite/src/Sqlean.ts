@@ -54,14 +54,14 @@ type Fn2<R> = <X extends Data | Num, Y extends Data | Num>(
 
 const fn1 =
   <R>(name: string, codec: Schema.Top): Fn1<R> =>
-  (x) =>
+  (value) =>
     // SAFETY: the codec decodes `R`, as each call site names it.
-    make(call(name, [x]), codec as never);
+    make(call(name, [value]), codec as never);
 const fn2 =
   <R>(name: string, codec: Schema.Top): Fn2<R> =>
-  (x, y) =>
+  (firstValue, secondValue) =>
     // SAFETY: the codec decodes `R`, as each call site names it.
-    make(call(name, [x, y]), codec as never);
+    make(call(name, [firstValue, secondValue]), codec as never);
 const aggregate = <X>(
   name: string,
   args: ReadonlyArray<any>,
@@ -190,9 +190,12 @@ export const Ipaddr = ipaddrMembers;
 // ---------------------------------------------------------------------------
 
 const mathMembers = {
-  /** `math_round(x, digits)`: `x` rounded half away from zero. */
-  round: <X extends Num>(x: X, digits = 0): Expr<Option.Option<number>, TablesOf<X> | SqliteOnly> =>
-    make(call("math_round", [x, digits]), Real),
+  /** `math_round(x, digits)`: `value` rounded half away from zero. */
+  round: <X extends Num>(
+    value: X,
+    digits = 0,
+  ): Expr<Option.Option<number>, TablesOf<X> | SqliteOnly> =>
+    make(call("math_round", [value, digits]), Real),
 };
 
 /**
@@ -266,27 +269,28 @@ export const seq = <const A extends string>(
 
 const statsMembers = {
   /** `stats_median(x)`. */
-  median: <X extends Num>(x: X) => aggregate<X>("stats_median", [x]),
+  median: <X extends Num>(value: X) => aggregate<X>("stats_median", [value]),
   /** `stats_p25(x)`. */
-  p25: <X extends Num>(x: X) => aggregate<X>("stats_p25", [x]),
+  p25: <X extends Num>(value: X) => aggregate<X>("stats_p25", [value]),
   /** `stats_p75(x)`. */
-  p75: <X extends Num>(x: X) => aggregate<X>("stats_p75", [x]),
+  p75: <X extends Num>(value: X) => aggregate<X>("stats_p75", [value]),
   /** `stats_p90(x)`. */
-  p90: <X extends Num>(x: X) => aggregate<X>("stats_p90", [x]),
+  p90: <X extends Num>(value: X) => aggregate<X>("stats_p90", [value]),
   /** `stats_p95(x)`. */
-  p95: <X extends Num>(x: X) => aggregate<X>("stats_p95", [x]),
+  p95: <X extends Num>(value: X) => aggregate<X>("stats_p95", [value]),
   /** `stats_p99(x)`. */
-  p99: <X extends Num>(x: X) => aggregate<X>("stats_p99", [x]),
-  /** `stats_perc(x, p)`: the `p`th percentile, `p` from 0 to 100. */
-  perc: <X extends Num>(x: X, p: number) => aggregate<X>("stats_perc", [x, p]),
+  p99: <X extends Num>(value: X) => aggregate<X>("stats_p99", [value]),
+  /** `stats_perc(x, p)`: the `p`th percentile, `position` from 0 to 100. */
+  perc: <X extends Num>(value: X, position: number) =>
+    aggregate<X>("stats_perc", [value, position]),
   /** `stats_var(x)`: sample variance. */
-  variance: <X extends Num>(x: X) => aggregate<X>("stats_var", [x]),
+  variance: <X extends Num>(value: X) => aggregate<X>("stats_var", [value]),
   /** `stats_var_pop(x)`: population variance. */
-  variancePop: <X extends Num>(x: X) => aggregate<X>("stats_var_pop", [x]),
+  variancePop: <X extends Num>(value: X) => aggregate<X>("stats_var_pop", [value]),
   /** `stats_stddev(x)`: sample standard deviation. */
-  stddev: <X extends Num>(x: X) => aggregate<X>("stats_stddev", [x]),
+  stddev: <X extends Num>(value: X) => aggregate<X>("stats_stddev", [value]),
   /** `stats_stddev_pop(x)`: population standard deviation. */
-  stddevPop: <X extends Num>(x: X) => aggregate<X>("stats_stddev_pop", [x]),
+  stddevPop: <X extends Num>(value: X) => aggregate<X>("stats_stddev_pop", [value]),
   seq,
 };
 
@@ -304,48 +308,53 @@ type Tn<A extends ReadonlyArray<unknown>> = Expr<Option.Option<string>, TablesOf
 
 const textMembers = {
   /** `text_substring(s, start, length)`: characters from `start` (from 1). */
-  substring: <S extends TextArg>(s: S, start: number, length?: number): T1<S> =>
-    make(call("text_substring", length === undefined ? [s, start] : [s, start, length]), Str),
+  substring: <S extends TextArg>(value: S, start: number, length?: number): T1<S> =>
+    make(
+      call("text_substring", length === undefined ? [value, start] : [value, start, length]),
+      Str,
+    ),
   /** `text_slice(s, start, end)`: characters `start` to `end` (exclusive; negative counts from the end). */
-  slice: <S extends TextArg>(s: S, start: number, end?: number): T1<S> =>
-    make(call("text_slice", end === undefined ? [s, start] : [s, start, end]), Str),
-  /** `text_left(s, n)`: the first `n` characters. */
-  left: <S extends TextArg>(s: S, n: number): T1<S> => make(call("text_left", [s, n]), Str),
-  /** `text_right(s, n)`: the last `n` characters. */
-  right: <S extends TextArg>(s: S, n: number): T1<S> => make(call("text_right", [s, n]), Str),
+  slice: <S extends TextArg>(value: S, start: number, end?: number): T1<S> =>
+    make(call("text_slice", end === undefined ? [value, start] : [value, start, end]), Str),
+  /** `text_left(s, n)`: the first `count` characters. */
+  left: <S extends TextArg>(value: S, count: number): T1<S> =>
+    make(call("text_left", [value, count]), Str),
+  /** `text_right(s, n)`: the last `count` characters. */
+  right: <S extends TextArg>(value: S, count: number): T1<S> =>
+    make(call("text_right", [value, count]), Str),
   /** `text_index(s, other)`: where `other` first occurs (from 1), 0 if not at all. */
   index: fn2<number>("text_index", Int),
   /** `text_last_index(s, other)`: where `other` last occurs, 0 if not at all. */
   lastIndex: fn2<number>("text_last_index", Int),
   /** `text_contains(s, other)`. */
   contains: <S extends TextArg, O extends TextArg>(
-    s: S,
+    value: S,
     other: O,
   ): Predicate<TablesOf<S> | TablesOf<O> | SqliteOnly> =>
-    make(call("text_contains", [s, other]), Bool),
+    make(call("text_contains", [value, other]), Bool),
   /** `text_has_prefix(s, prefix)`. */
   hasPrefix: <S extends TextArg, O extends TextArg>(
-    s: S,
+    value: S,
     prefix: O,
   ): Predicate<TablesOf<S> | TablesOf<O> | SqliteOnly> =>
-    make(call("text_has_prefix", [s, prefix]), Bool),
+    make(call("text_has_prefix", [value, prefix]), Bool),
   /** `text_has_suffix(s, suffix)`. */
   hasSuffix: <S extends TextArg, O extends TextArg>(
-    s: S,
+    value: S,
     suffix: O,
   ): Predicate<TablesOf<S> | TablesOf<O> | SqliteOnly> =>
-    make(call("text_has_suffix", [s, suffix]), Bool),
+    make(call("text_has_suffix", [value, suffix]), Bool),
   /** `text_count(s, other)`: how many times `other` occurs. */
   count: fn2<number>("text_count", Int),
   /** `text_like(pattern, s)`: a case-insensitive (Unicode) LIKE. */
   like: <P extends TextArg, S extends TextArg>(
     pattern: P,
-    s: S,
+    value: S,
   ): Predicate<TablesOf<P> | TablesOf<S> | SqliteOnly> =>
-    make(call("text_like", [pattern, s]), Bool),
+    make(call("text_like", [pattern, value]), Bool),
   /** `text_split(s, separator, n)`: the `n`th part (from 1; negative counts from the end). */
-  split: <S extends TextArg>(s: S, separator: string, n: number): T1<S> =>
-    make(call("text_split", [s, separator, n]), Str),
+  split: <S extends TextArg>(value: S, separator: string, count: number): T1<S> =>
+    make(call("text_split", [value, separator, count]), Str),
   /** `text_concat(...)`: the strings joined, NULLs skipped. */
   concat: <const A extends ReadonlyArray<TextArg>>(...strings: A): Tn<A> =>
     make(call("text_concat", strings), Str),
@@ -353,22 +362,23 @@ const textMembers = {
   join: <const A extends ReadonlyArray<TextArg>>(separator: string, ...strings: A): Tn<A> =>
     make(call("text_join", [separator, ...strings]), Str),
   /** `text_repeat(s, n)`. */
-  repeat: <S extends TextArg>(s: S, n: number): T1<S> => make(call("text_repeat", [s, n]), Str),
+  repeat: <S extends TextArg>(value: S, count: number): T1<S> =>
+    make(call("text_repeat", [value, count]), Str),
   /** `text_ltrim(s, chars)`: without leading `chars` (spaces by default). */
-  ltrim: <S extends TextArg>(s: S, chars?: string): T1<S> =>
-    make(call("text_ltrim", chars === undefined ? [s] : [s, chars]), Str),
+  ltrim: <S extends TextArg>(value: S, chars?: string): T1<S> =>
+    make(call("text_ltrim", chars === undefined ? [value] : [value, chars]), Str),
   /** `text_rtrim(s, chars)`: without trailing `chars`. */
-  rtrim: <S extends TextArg>(s: S, chars?: string): T1<S> =>
-    make(call("text_rtrim", chars === undefined ? [s] : [s, chars]), Str),
+  rtrim: <S extends TextArg>(value: S, chars?: string): T1<S> =>
+    make(call("text_rtrim", chars === undefined ? [value] : [value, chars]), Str),
   /** `text_trim(s, chars)`: without leading and trailing `chars`. */
-  trim: <S extends TextArg>(s: S, chars?: string): T1<S> =>
-    make(call("text_trim", chars === undefined ? [s] : [s, chars]), Str),
+  trim: <S extends TextArg>(value: S, chars?: string): T1<S> =>
+    make(call("text_trim", chars === undefined ? [value] : [value, chars]), Str),
   /** `text_lpad(s, length, fill)`: padded on the left to `length` characters. */
-  lpad: <S extends TextArg>(s: S, length: number, fill?: string): T1<S> =>
-    make(call("text_lpad", fill === undefined ? [s, length] : [s, length, fill]), Str),
+  lpad: <S extends TextArg>(value: S, length: number, fill?: string): T1<S> =>
+    make(call("text_lpad", fill === undefined ? [value, length] : [value, length, fill]), Str),
   /** `text_rpad(s, length, fill)`: padded on the right to `length` characters. */
-  rpad: <S extends TextArg>(s: S, length: number, fill?: string): T1<S> =>
-    make(call("text_rpad", fill === undefined ? [s, length] : [s, length, fill]), Str),
+  rpad: <S extends TextArg>(value: S, length: number, fill?: string): T1<S> =>
+    make(call("text_rpad", fill === undefined ? [value, length] : [value, length, fill]), Str),
   /** `text_upper(s)`: upper case (Unicode). */
   upper: fn1<string>("text_upper", Str),
   /** `text_lower(s)`: lower case (Unicode). */
@@ -378,17 +388,17 @@ const textMembers = {
   /** `text_casefold(s)`: case-folded, for case-insensitive comparison. */
   casefold: fn1<string>("text_casefold", Str),
   /** `text_replace(s, old, new, count)`: occurrences of `old` replaced (all, or the first `count`). */
-  replace: <S extends TextArg>(s: S, old: string, replacement: string, count?: number): T1<S> =>
+  replace: <S extends TextArg>(value: S, old: string, replacement: string, count?: number): T1<S> =>
     make(
       call(
         "text_replace",
-        count === undefined ? [s, old, replacement] : [s, old, replacement, count],
+        count === undefined ? [value, old, replacement] : [value, old, replacement, count],
       ),
       Str,
     ),
   /** `text_translate(s, from, to)`: each character of `from` replaced by the one at its position in `to`. */
-  translate: <S extends TextArg>(s: S, from: string, to: string): T1<S> =>
-    make(call("text_translate", [s, from, to]), Str),
+  translate: <S extends TextArg>(value: S, from: string, to: string): T1<S> =>
+    make(call("text_translate", [value, from, to]), Str),
   /** `text_reverse(s)`. */
   reverse: fn1<string>("text_reverse", Str),
   /** `text_length(s)`: the length in characters. */
@@ -454,49 +464,53 @@ const timeMembers = {
     asTime(call("time_date", [year, month, day, ...rest] as never)),
   /** `time_get(t, field)`: one field of the time. */
   get: <T extends TimeArg>(
-    t: T,
+    value: T,
     field: TimeField,
   ): Expr<Option.Option<number>, TablesOf<T> | SqliteOnly> =>
-    make(call("time_get", [t, field]), Real),
+    make(call("time_get", [value, field]), Real),
   /** `time_unix(seconds)`: a time from a Unix timestamp. */
   unix: <S extends Num>(seconds: S): TimeResult<S> => asTime(call("time_unix", [seconds])),
   /** `time_milli(ms)`: a time from Unix milliseconds. */
   milli: <S extends Num>(ms: S): TimeResult<S> => asTime(call("time_milli", [ms])),
   /** `time_to_unix(t)`: Unix seconds. */
-  toUnix: <T extends TimeArg>(t: T): Expr<Option.Option<number>, TablesOf<T> | SqliteOnly> =>
-    make(call("time_to_unix", [t]), Int),
+  toUnix: <T extends TimeArg>(value: T): Expr<Option.Option<number>, TablesOf<T> | SqliteOnly> =>
+    make(call("time_to_unix", [value]), Int),
   /** `time_to_milli(t)`: Unix milliseconds. */
-  toMilli: <T extends TimeArg>(t: T): Expr<Option.Option<number>, TablesOf<T> | SqliteOnly> =>
-    make(call("time_to_milli", [t]), Int),
+  toMilli: <T extends TimeArg>(value: T): Expr<Option.Option<number>, TablesOf<T> | SqliteOnly> =>
+    make(call("time_to_milli", [value]), Int),
   /** `time_compare(t, u)`: -1, 0 or 1. */
   compare: <T extends TimeArg, U extends TimeArg>(
-    t: T,
-    u: U,
+    firstValue: T,
+    secondValue: U,
   ): Expr<Option.Option<number>, TablesOf<T> | TablesOf<U> | SqliteOnly> =>
-    make(call("time_compare", [t, u]), Int),
+    make(call("time_compare", [firstValue, secondValue]), Int),
   /** `time_add(t, duration)`: `duration` nanoseconds later. */
-  add: <T extends TimeArg, D extends Num>(t: T, duration: D): TimeResult<T | D> =>
-    asTime(call("time_add", [t, duration])),
+  add: <T extends TimeArg, D extends Num>(value: T, duration: D): TimeResult<T | D> =>
+    asTime(call("time_add", [value, duration])),
   /** `time_add_date(t, years, months, days)`. */
-  addDate: <T extends TimeArg>(t: T, years: Num, months: Num = 0, days: Num = 0): TimeResult<T> =>
-    asTime(call("time_add_date", [t, years, months, days])),
-  /** `time_sub(t, u)`: the duration from `u` to `t`, in nanoseconds. */
+  addDate: <T extends TimeArg>(
+    value: T,
+    years: Num,
+    months: Num = 0,
+    days: Num = 0,
+  ): TimeResult<T> => asTime(call("time_add_date", [value, years, months, days])),
+  /** `time_sub(t, u)`: the duration from `secondValue` to `firstValue`, in nanoseconds. */
   sub: <T extends TimeArg, U extends TimeArg>(
-    t: T,
-    u: U,
+    firstValue: T,
+    secondValue: U,
   ): Expr<Option.Option<Duration>, TablesOf<T> | TablesOf<U> | SqliteOnly> =>
-    make(call("time_sub", [t, u]), Int),
+    make(call("time_sub", [firstValue, secondValue]), Int),
   /** `time_trunc(t, field)`: truncated to the field (`"day"`, `"hour"`...). */
-  trunc: <T extends TimeArg>(t: T, field: TimeField): TimeResult<T> =>
-    asTime(call("time_trunc", [t, field])),
+  trunc: <T extends TimeArg>(value: T, field: TimeField): TimeResult<T> =>
+    asTime(call("time_trunc", [value, field])),
   /** `time_fmt_iso(t, offsetSec)`: ISO 8601 text. */
   fmtIso: <T extends TimeArg>(
-    t: T,
+    value: T,
     offsetSec?: number,
   ): Expr<Option.Option<string>, TablesOf<T> | SqliteOnly> =>
-    make(call("time_fmt_iso", offsetSec === undefined ? [t] : [t, offsetSec]), Str),
+    make(call("time_fmt_iso", offsetSec === undefined ? [value] : [value, offsetSec]), Str),
   /** `time_parse(s)`: a time from ISO 8601 text. */
-  parse: <S extends TextArg>(s: S): TimeResult<S> => asTime(call("time_parse", [s])),
+  parse: <S extends TextArg>(value: S): TimeResult<S> => asTime(call("time_parse", [value])),
 };
 
 /** High-precision dates and times (as 13-byte values) and durations (in nanoseconds). */

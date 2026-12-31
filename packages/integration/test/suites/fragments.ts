@@ -18,13 +18,13 @@ export const fragments = (h: Harness) => {
   const { seeded } = fixture(h);
 
   describe("effect/sql fragments", () => {
-    seeded("a select embeds in sql`…` with parameters before and after it", (db, s) =>
+    seeded("a select embeds in sql`…` with parameters before and after it", (db, state) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         const older = yield* db
-          .select({ id: s.users.id })
-          .from(s.users)
-          .where(gt(s.users.age, 30))
+          .select({ id: state.users.id })
+          .from(state.users)
+          .where(gt(state.users.age, 30))
           .toFragment();
         const rows = yield* sql<{ name: string }>`
           SELECT name FROM users
@@ -34,45 +34,45 @@ export const fragments = (h: Harness) => {
       }),
     );
 
-    seeded("a select is a CTE, and the outer statement reads its columns", (db, s) =>
+    seeded("a select is a CTE, and the outer statement reads its columns", (db, state) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         const published = yield* db
-          .select({ title: s.posts.title, views: s.posts.views })
-          .from(s.posts)
-          .where(eq(s.posts.status, "published"))
+          .select({ title: state.posts.title, views: state.posts.views })
+          .from(state.posts)
+          .where(eq(state.posts.status, "published"))
           .toFragment();
         const rows = yield* sql<{ title: string }>`
           WITH published AS (${published})
           SELECT title FROM published WHERE views >= ${30} ORDER BY title`;
-        expect(rows.map((r) => r.title)).toEqual(["Effect", "SQL"]);
+        expect(rows.map((row) => row.title)).toEqual(["Effect", "SQL"]);
       }),
     );
 
-    seeded("INSERT ... SELECT from a builder", (db, s) =>
+    seeded("INSERT ... SELECT from a builder", (db, state) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         const source = yield* db
-          .select({ authorId: s.users.id, title: s.users.name })
-          .from(s.users)
-          .where(eq(s.users.name, "Dee"))
+          .select({ authorId: state.users.id, title: state.users.name })
+          .from(state.users)
+          .where(eq(state.users.name, "Dee"))
           .toFragment();
         yield* sql`INSERT INTO posts (author_id, title) ${source}`;
         const titles = yield* db
-          .select({ title: s.posts.title })
-          .from(s.posts)
-          .innerJoin(s.users, eq(s.users.id, s.posts.authorId))
-          .where(eq(s.users.name, "Dee"));
+          .select({ title: state.posts.title })
+          .from(state.posts)
+          .innerJoin(state.users, eq(state.users.id, state.posts.authorId))
+          .where(eq(state.users.name, "Dee"));
         expect(titles).toEqual([{ title: "Dee" }]);
       }),
     );
 
-    seeded("db.execute runs a raw statement and decodes its rows", (db, s) =>
+    seeded("db.execute runs a raw statement and decodes its rows", (db, state) =>
       Effect.gen(function* () {
         const statement = ormSql`
-          SELECT ${s.users.name} AS "name", count(*) AS "total"
-          FROM "users" INNER JOIN "posts" ON ${eq(s.posts.authorId, s.users.id)}
-          WHERE ${gt(s.posts.views, 10)} AND ${eq(s.users.name, "Ada")} GROUP BY ${s.users.name}`;
+          SELECT ${state.users.name} AS "name", count(*) AS "total"
+          FROM "users" INNER JOIN "posts" ON ${eq(state.posts.authorId, state.users.id)}
+          WHERE ${gt(state.posts.views, 10)} AND ${eq(state.users.name, "Ada")} GROUP BY ${state.users.name}`;
         const Row = Schema.Struct({ name: Schema.String, total: SqlNumber });
         expect(yield* db.execute(statement, Row)).toEqual([{ name: "Ada", total: 2 }]);
         const undecodable = yield* Effect.flip(
@@ -82,12 +82,16 @@ export const fragments = (h: Harness) => {
       }),
     );
 
-    seeded("db.execute writes inside the current transaction", (db, s) =>
+    seeded("db.execute writes inside the current transaction", (db, state) =>
       Effect.gen(function* () {
         const rename = db.execute(
-          ormSql`UPDATE "users" SET "name" = ${"Ada L."} WHERE ${eq(s.users.id, 1)}`,
+          ormSql`UPDATE "users" SET "name" = ${"Ada L."} WHERE ${eq(state.users.id, 1)}`,
         );
-        const name = db.select({ name: s.users.name }).from(s.users).where(eq(s.users.id, 1)).one();
+        const name = db
+          .select({ name: state.users.name })
+          .from(state.users)
+          .where(eq(state.users.id, 1))
+          .one();
         yield* Effect.flip(db.transaction(Effect.andThen(rename, Effect.fail("undo"))));
         expect(yield* name).toEqual({ name: "Ada" });
         expect(yield* rename).toBeUndefined();
@@ -95,47 +99,47 @@ export const fragments = (h: Harness) => {
       }),
     );
 
-    seeded("a mutation with returning embeds and runs", (db, s) =>
+    seeded("a mutation with returning embeds and runs", (db, state) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         const update = yield* db
-          .update(s.users)
+          .update(state.users)
           .set({ age: 26 })
-          .where(eq(s.users.name, "Bob"))
-          .returning({ age: s.users.age })
+          .where(eq(state.users.name, "Bob"))
+          .returning({ age: state.users.age })
           .toFragment();
         // Raw driver rows: a bigint under SafeIntegers.
         const rows = yield* sql<{ age: number | bigint }>`${update}`;
-        expect(rows.map((r) => Number(r.age))).toEqual([26]);
+        expect(rows.map((row) => Number(row.age))).toEqual([26]);
       }),
     );
 
-    seeded("parameters are encoded with their column's schema", (db, s) =>
+    seeded("parameters are encoded with their column's schema", (db, state) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         // `isAdmin` encodes `true` as 1 on SQLite, as true on Postgres.
         const admins = yield* db
-          .select({ name: s.users.name })
-          .from(s.users)
-          .where(eq(s.users.isAdmin, true))
+          .select({ name: state.users.name })
+          .from(state.users)
+          .where(eq(state.users.isAdmin, true))
           .toFragment();
         const rows = yield* sql<{ name: string }>`${admins}`;
         expect(rows).toEqual([{ name: "Ada" }]);
       }),
     );
 
-    seeded("an Effect fragment interpolates into the ORM's sql expression", (db, s) =>
+    seeded("an Effect fragment interpolates into the ORM's sql expression", (db, state) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         const rows = yield* db
           .select({
-            label: ormSql`${sql`upper(cast(${"x"} as text))`} || ${s.users.name} || ${"!"}`.as(
+            label: ormSql`${sql`upper(cast(${"x"} as text))`} || ${state.users.name} || ${"!"}`.as(
               Schema.String,
             ),
           })
-          .from(s.users)
+          .from(state.users)
           .where(ormSql`${sql("email")} = ${"bob@example.com"}`.as(Schema.Boolean))
-          .orderBy(asc(s.users.id));
+          .orderBy(asc(state.users.id));
         expect(rows).toEqual([{ label: "XBob!" }]);
       }),
     );

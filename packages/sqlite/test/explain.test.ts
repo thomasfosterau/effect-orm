@@ -42,7 +42,7 @@ describe("SQLite EXPLAIN QUERY PLAN", () => {
           `SELECT title FROM posts WHERE title LIKE 'a%' ORDER BY title`,
         );
         expect(scan.fullScans).toEqual(["posts"]);
-        expect(scan.all.map((s) => s.operation)).toContain("USE TEMP B-TREE FOR ORDER BY");
+        expect(scan.all.map((step) => step.operation)).toContain("USE TEMP B-TREE FOR ORDER BY");
       }),
     ),
   );
@@ -53,7 +53,7 @@ describe("SQLite EXPLAIN QUERY PLAN", () => {
       { id: 5, parent: 2, detail: "SCAN t" },
       { id: 9, parent: 0, detail: "SCAN sub" },
     ]);
-    expect(plan.steps.map((s) => s.detail)).toEqual(["CO-ROUTINE sub", "SCAN sub"]);
+    expect(plan.steps.map((step) => step.detail)).toEqual(["CO-ROUTINE sub", "SCAN sub"]);
     expect(plan.steps[0]?.children[0]?.table).toBe("t");
     expect(plan.all).toHaveLength(3);
     expect(plan.fullScans).toEqual(["t", "sub"]);

@@ -24,15 +24,17 @@ import { isBigInt, isNumber, isString } from "effect/Predicate";
 /** D1 (and Durable Object SQLite) bind at most 100 parameters per statement. */
 const maxParameters = 100;
 
-const safe = (n: number | bigint) =>
-  n >= Number.MIN_SAFE_INTEGER && n <= Number.MAX_SAFE_INTEGER && Number.isInteger(Number(n));
+const safe = (count: number | bigint) =>
+  count >= Number.MIN_SAFE_INTEGER &&
+  count <= Number.MAX_SAFE_INTEGER &&
+  Number.isInteger(Number(count));
 
 /** An encoded key as JSON and every driver represent it exactly: a string or a safe integer. */
-const portableValue = (v: unknown): Option.Option<string | number> =>
-  isString(v)
-    ? Option.some(v)
-    : (isNumber(v) || isBigInt(v)) && safe(v)
-      ? Option.some(Number(v))
+const portableValue = (value: unknown): Option.Option<string | number> =>
+  isString(value)
+    ? Option.some(value)
+    : (isNumber(value) || isBigInt(value)) && safe(value)
+      ? Option.some(Number(value))
       : Option.none();
 
 /** A key in the form the single-parameter test carries, if it has one. */
@@ -71,7 +73,7 @@ export const keyPredicates = (
   keys: ReadonlyArray<unknown>,
   otherParameters: () => number,
 ): ReadonlyArray<Predicate<string>> => {
-  const encoded = Option.all(keys.map((k) => portable(column, k)));
+  const encoded = Option.all(keys.map((key) => portable(column, key)));
   if (Option.isSome(encoded)) return [oneParameter(column, encoded.value)];
   const size = Math.max(1, maxParameters - otherParameters());
   return Array.chunksOf(keys, size).map((chunk) =>

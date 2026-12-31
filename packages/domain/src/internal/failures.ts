@@ -10,7 +10,7 @@ import type { DecodeError } from "@thomasfosterau/effect-orm/Connection";
 import * as DatabaseError from "@thomasfosterau/effect-orm/DatabaseError";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import type * as Schema from "effect/Schema";
 import { isSqlError } from "effect/sql/SqlError";
 import type * as VersionChain from "../VersionChain.ts";
@@ -28,10 +28,10 @@ const fromDriver = (error: WriteFailure): Effect.Effect<never, TransientFailure>
 
 /** The chain moved, or the id was taken, since the decision was made. */
 const isConflict = (error: WriteFailure): boolean =>
-  P.isTagged(error, "NodeAlreadyExists") ||
-  P.isTagged(error, "NodeNotFound") ||
-  P.isTagged(error, "StaleVersion") ||
-  P.isTagged(error, "VersionConflict");
+  Predicate.isTagged(error, "NodeAlreadyExists") ||
+  Predicate.isTagged(error, "NodeNotFound") ||
+  Predicate.isTagged(error, "StaleVersion") ||
+  Predicate.isTagged(error, "VersionConflict");
 
 /**
  * A write's failure: a moved chain is `VersionConflict` (`AGG-001`) and a
@@ -66,8 +66,8 @@ export const fromRead =
   (
     error: VersionChain.ChainError | StoredStateInvalid,
   ): Effect.Effect<never, StoredStateInvalid | TransientFailure> => {
-    if (P.isTagged(error, "StoredStateInvalid")) return Effect.fail(error);
-    return P.isTagged(error, "DecodeError")
+    if (Predicate.isTagged(error, "StoredStateInvalid")) return Effect.fail(error);
+    return Predicate.isTagged(error, "DecodeError")
       ? Effect.fail(storedStateInvalid(aggregate, id)(error))
       : fromDriver(error);
   };

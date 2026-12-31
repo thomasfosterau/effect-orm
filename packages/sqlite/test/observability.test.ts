@@ -22,7 +22,9 @@ describe("observability", () => {
     run((db) =>
       Effect.gen(function* () {
         const events = yield* Ref.make<ReadonlyArray<Observability.QueryEvent>>([]);
-        const record = Observability.onQuery((e) => Ref.update(events, (all) => [...all, e]));
+        const record = Observability.onQuery((queryEvent) =>
+          Ref.update(events, (all) => [...all, queryEvent]),
+        );
         yield* Effect.gen(function* () {
           yield* db.insert(users).values({ name: "Ada", email: "a@x.io" });
           yield* db.select().from(users).where(eq(users.name, "Ada"));
@@ -33,7 +35,14 @@ describe("observability", () => {
         yield* db.select().from(users);
 
         const seen = yield* Ref.get(events);
-        expect(seen.map((e) => [e.operation, e.access, e.database, e.failure])).toEqual([
+        expect(
+          seen.map((queryEvent) => [
+            queryEvent.operation,
+            queryEvent.access,
+            queryEvent.database,
+            queryEvent.failure,
+          ]),
+        ).toEqual([
           ["INSERT", "write", Option.some("app"), Option.none()],
           ["SELECT", "read", Option.some("app"), Option.none()],
           ["INSERT", "write", Option.some("app"), Option.some("SqlError")],

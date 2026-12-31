@@ -425,7 +425,7 @@ const builders = (
       return new SelectBuilder(
         route,
         selection,
-        on.map((e) => e.node),
+        on.map((anyExpr) => anyExpr.node),
         ctes,
       );
     },
@@ -437,9 +437,9 @@ const builders = (
     count: (table: Table.AnyTable, where?: AnyExpr) => {
       // SAFETY: the count query reads `table`, which `Builders["count"]` checked; its one row is `{
       // n }`.
-      const q = new SelectBuilder(route, { n: count() }, false, ctes).from(table as any) as any;
+      const query = new SelectBuilder(route, { n: count() }, false, ctes).from(table as any) as any;
       return Effect.map(
-        (where === undefined ? q : q.where(where)).asEffect(),
+        (where === undefined ? query : query.where(where)).asEffect(),
         (rows: ReadonlyArray<{ n: number }>) => rows[0]?.n ?? 0,
       );
     },
@@ -453,16 +453,16 @@ const reactivityFor = (primary: SqlClient.SqlClient): Effect.Effect<Reactivity.R
     if (Option.isSome(found)) return Effect.succeed(found.value);
     const cached = fallbackReactivity.get(primary);
     if (cached) return Effect.succeed(cached);
-    return Effect.tap(Reactivity.make, (r) =>
-      Effect.sync(() => fallbackReactivity.set(primary, r)),
+    return Effect.tap(Reactivity.make, (reactivity) =>
+      Effect.sync(() => fallbackReactivity.set(primary, reactivity)),
     );
   });
 
 const databaseClient = (database: Database.AnyDatabase, conn: Connection): DatabaseClient<any> => {
   const names = HashSet.fromIterable(
     // SAFETY: a database's tables are tables.
-    (Record.values(database.tables) as ReadonlyArray<Table.AnyTable>).map((t) =>
-      Table.qualifiedName(t),
+    (Record.values(database.tables) as ReadonlyArray<Table.AnyTable>).map((value) =>
+      Table.qualifiedName(value),
     ),
   );
   // SAFETY: the object implements every member of `DatabaseClient`; its builders are typed per table at the call site.
@@ -495,7 +495,7 @@ const databaseClient = (database: Database.AnyDatabase, conn: Connection): Datab
       execute(conn, statement, schema),
     batch: (queries: ReadonlyArray<Batchable>) =>
       Effect.suspend(() => {
-        const bad = queries.find((q) => !isBatchable(q));
+        const bad = queries.find((query) => !isBatchable(query));
         if (bad !== undefined)
           return Effect.die(
             new DeclarationError({
@@ -504,7 +504,7 @@ const databaseClient = (database: Database.AnyDatabase, conn: Connection): Datab
             }),
           );
         return Effect.flatMap(
-          Effect.forEach(queries, (q) => q[BatchStepId](), { concurrency: 1 }),
+          Effect.forEach(queries, (query) => query[BatchStepId](), { concurrency: 1 }),
           (steps) => executeBatch(conn, steps),
         );
       }),
@@ -521,8 +521,8 @@ const execute = (
 ): Effect.Effect<ReadonlyArray<unknown> | void, QueryError> => {
   const target = { operation: "EXECUTE" } as const;
   const compile = (dialect: Dialect): Compiled => {
-    const c = new Compiler(dialect);
-    return c.done(c.node(statement.node));
+    const compiler = new Compiler(dialect);
+    return compiler.done(compiler.node(statement.node));
   };
   return schema === undefined
     ? Effect.asVoid(executeRaw(conn, target, compile, anything))
@@ -652,8 +652,8 @@ export const make = <const I extends ReadonlyArray<Input>>(
         const client = databaseClient(database, conn);
         clients[database.name] = client;
         // SAFETY: a database's tables are tables.
-        Array.forEach(Record.values(database.tables) as ReadonlyArray<Table.AnyTable>, (t) => {
-          const name = Table.qualifiedName(t);
+        Array.forEach(Record.values(database.tables) as ReadonlyArray<Table.AnyTable>, (value) => {
+          const name = Table.qualifiedName(value);
           MutableHashMap.set(owners, name, [...ownersOf(owners, name), conn]);
         });
       }),

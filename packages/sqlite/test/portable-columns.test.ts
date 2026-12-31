@@ -42,7 +42,7 @@ describe("portable column decoding", () => {
 
   it("a boolean decodes true, 1 and 1n, and rejects other numbers", () => {
     const decode = Schema.decodeUnknownSync(boolean);
-    expect([true, false, 1, 0, 1n, 0n].map((b) => decode(b))).toEqual([
+    expect([true, false, 1, 0, 1n, 0n].map((other) => decode(other))).toEqual([
       true,
       false,
       true,

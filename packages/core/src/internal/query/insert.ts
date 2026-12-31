@@ -104,10 +104,10 @@ export type UpsertTarget<T extends Table.AnyTable> =
         : ConstraintTarget
       : never);
 
-export const sqliteOr = (c: Compiler, what: string, or?: SqliteConflictAction) => {
+export const sqliteOr = (compiler: Compiler, what: string, or?: SqliteConflictAction) => {
   if (or === undefined) return "";
-  if (c.dialect.name !== "sqlite")
-    throw new DeclarationError({ message: `${what} is not supported on ${c.dialect.name}` });
+  if (compiler.dialect.name !== "sqlite")
+    throw new DeclarationError({ message: `${what} is not supported on ${compiler.dialect.name}` });
   return ` OR ${or.toUpperCase()}`;
 };
 
@@ -138,8 +138,8 @@ export interface InsertState {
   readonly or?: SqliteConflictAction;
 }
 
-export const insertInto = (c: Compiler, s: InsertState) =>
-  `INSERT${sqliteOr(c, "INSERT OR ...", s.or)} INTO ${quoteTable(c, s.table)}`;
+export const insertInto = (compiler: Compiler, insertState: InsertState) =>
+  `INSERT${sqliteOr(compiler, "INSERT OR ...", insertState.or)} INTO ${quoteTable(compiler, insertState.table)}`;
 
 export const hasAppDefault = (col: Table.AnyColumn): boolean =>
   col.config.defaultFn !== undefined || col.config.defaultEffect !== undefined;
@@ -161,7 +161,7 @@ export const withDefaults = (table: Table.AnyTable, row: MutableRow): Effect.Eff
     ),
     (values) => ({
       ...row,
-      ...Record.fromEntries(missing.map((col, i) => [col.key, values[i]] as const)),
+      ...Record.fromEntries(missing.map((col, index) => [col.key, values[index]] as const)),
     }),
   );
 };
@@ -182,12 +182,14 @@ export const withSyncDefaults = (table: Table.AnyTable, row: MutableRow) => ({
 });
 
 /** The insert with every row's application-side defaults run. */
-export const resolveInsert = (s: InsertState): Effect.Effect<InsertState> =>
-  s.select || Array.isReadonlyArrayEmpty(s.rows)
-    ? Effect.succeed(s)
+export const resolveInsert = (insertState: InsertState): Effect.Effect<InsertState> =>
+  insertState.select || Array.isReadonlyArrayEmpty(insertState.rows)
+    ? Effect.succeed(insertState)
     : Effect.map(
-        Effect.forEach(s.rows, (row) => withDefaults(s.table, row), { concurrency: 1 }),
-        (rows) => ({ ...s, rows }),
+        Effect.forEach(insertState.rows, (row) => withDefaults(insertState.table, row), {
+          concurrency: 1,
+        }),
+        (rows) => ({ ...insertState, rows }),
       );
 
 /**
@@ -196,48 +198,55 @@ export const resolveInsert = (s: InsertState): Effect.Effect<InsertState> =>
  * Fields are rendered with `node`, not `selectNode` (a `jsonb` value goes
  * into a `jsonb` column as is, not as text).
  */
-export const insertSelection = (s: SelectState): globalThis.Record<string, AnyExpr> => {
-  const selection: Selection = Option.getOrElse(s.selection, () =>
-    Array.isReadonlyArrayEmpty(s.joins) ? Table.meta(s.from).columns : {},
+export const insertSelection = (selectState: SelectState): globalThis.Record<string, AnyExpr> => {
+  const selection: Selection = Option.getOrElse(selectState.selection, () =>
+    Array.isReadonlyArrayEmpty(selectState.joins) ? Table.meta(selectState.from).columns : {},
   );
   if (Array.isReadonlyArrayEmpty(Record.keys(selection)) || !isFlatSelection(selection))
     throw new DeclarationError({
       message: "insert(...).select(query) needs a flat selection: select({ a: t.a, ... })",
     });
   return Record.fromEntries(
-    Record.toEntries(selection).map(([k, e]) => {
+    Record.toEntries(selection).map(([key, selectionField]) => {
       // SAFETY: `insertSelection` is only called with selections of expressions.
-      const { selectNode: _, ...expr } = e as AnyExpr;
-      return [k, expr];
+      const { selectNode: _, ...expr } = selectionField as AnyExpr;
+      return [key, expr];
     }),
   );
 };
 
-export const renderInsertSelect = (c: Compiler, s: InsertState, select: SelectState): string => {
-  const m = Table.meta(s.table);
+export const renderInsertSelect = (
+  compiler: Compiler,
+  insertState: InsertState,
+  select: SelectState,
+): string => {
+  const tableMeta = Table.meta(insertState.table);
   const selection = insertSelection(select);
   const columns = Record.keys(selection).map((key) => {
-    const col = m.columns[key];
-    if (!col) throw new DeclarationError({ message: `${key} is not a column of ${m.sqlName}` });
+    const col = tableMeta.columns[key];
+    if (!col)
+      throw new DeclarationError({ message: `${key} is not a column of ${tableMeta.sqlName}` });
     return col;
   });
-  Array.forEach(Record.values(m.columns), (col) => {
+  Array.forEach(Record.values(tableMeta.columns), (col) => {
     if (hasAppDefault(col) && !(col.key in selection))
       throw new DeclarationError({
-        message: `insert(${m.sqlName}).select(...) can't run ${col.key}'s ${col.config.defaultEffect ? "defaultEffect" : "defaultFn"} in the database: select a value for it`,
+        message: `insert(${tableMeta.sqlName}).select(...) can't run ${col.key}'s ${col.config.defaultEffect ? "defaultEffect" : "defaultFn"} in the database: select a value for it`,
       });
   });
   // SQLite parses `SELECT ... FROM t ON CONFLICT` as a join unless the
   // SELECT has a WHERE: add `WHERE true`, as its docs advise.
   const where =
-    s.onConflict && c.dialect.name === "sqlite" && Array.isReadonlyArrayEmpty(select.where)
+    insertState.onConflict &&
+    compiler.dialect.name === "sqlite" &&
+    Array.isReadonlyArrayEmpty(select.where)
       ? [raw("true")]
       : select.where;
   const state: SelectState = { ...select, selection: Option.some(selection), where };
   const plan = planSelection(selection, outerJoined(state));
   // The query's WITH goes before INSERT: Postgres allows a data-modifying
   // CTE only at the top level.
-  return `${renderWith(c, state)}${insertInto(c, s)} (${columns.map((col) => c.quote(col.name)).join(", ")}) ${renderSelect(c, state, plan)}`;
+  return `${renderWith(compiler, state)}${insertInto(compiler, insertState)} (${columns.map((col) => compiler.quote(col.name)).join(", ")}) ${renderSelect(compiler, state, plan)}`;
 };
 
 /**
@@ -246,7 +255,7 @@ export const renderInsertSelect = (c: Compiler, s: InsertState, select: SelectSt
  * both the target row and `excluded` in scope, so a bare name is ambiguous.
  */
 export const renderSet = (
-  c: Compiler,
+  compiler: Compiler,
   table: Table.AnyTable,
   values: MutableRow,
   qualify = false,
@@ -257,7 +266,7 @@ export const renderSet = (
     const col = cols[key];
     if (!col || value === undefined) return;
     const rhs = isExpr(value) ? value.node : bindTo(col, value);
-    parts.push(`${c.quote(col.name)} = ${c.node(rhs, qualify)}`);
+    parts.push(`${compiler.quote(col.name)} = ${compiler.node(rhs, qualify)}`);
   });
   if (Array.isReadonlyArrayEmpty(parts))
     throw new DeclarationError({ message: `Empty SET for table ${Table.meta(table).sqlName}` });
@@ -265,47 +274,57 @@ export const renderSet = (
 };
 
 /** The statement's SQL, rendered with `c` (a statement's own, or an outer one's for a CTE). */
-export const renderInsert = (c: Compiler, s: InsertState, returning?: Plan): string => {
-  let sql = s.select ? renderInsertSelect(c, s, s.select) : insertValues(c, s);
-  if (s.onConflict) {
-    const oc = s.onConflict;
-    let target = oc.target.length ? ` (${oc.target.map((t) => c.quote(t)).join(", ")})` : "";
+export const renderInsert = (
+  compiler: Compiler,
+  insertState: InsertState,
+  returning?: Plan,
+): string => {
+  let sql = insertState.select
+    ? renderInsertSelect(compiler, insertState, insertState.select)
+    : insertValues(compiler, insertState);
+  if (insertState.onConflict) {
+    const oc = insertState.onConflict;
+    let target = oc.target.length
+      ? ` (${oc.target.map((text) => compiler.quote(text)).join(", ")})`
+      : "";
     if (oc.constraint !== undefined) {
-      postgresOnly(c, "ON CONFLICT ON CONSTRAINT targets");
-      target = ` ON CONSTRAINT ${c.quote(oc.constraint)}`;
+      postgresOnly(compiler, "ON CONFLICT ON CONSTRAINT targets");
+      target = ` ON CONSTRAINT ${compiler.quote(oc.constraint)}`;
     }
-    if (Option.isSome(oc.targetWhere)) target += ` WHERE ${c.node(oc.targetWhere.value, false)}`;
+    if (Option.isSome(oc.targetWhere))
+      target += ` WHERE ${compiler.node(oc.targetWhere.value, false)}`;
     sql += isTagged(oc, "Nothing")
       ? ` ON CONFLICT${target} DO NOTHING`
-      : ` ON CONFLICT${target} DO UPDATE SET ${renderSet(c, s.table, oc.set, true)}${Option.match(oc.setWhere, { onNone: () => "", onSome: (w) => ` WHERE ${c.node(w)}` })}`;
+      : ` ON CONFLICT${target} DO UPDATE SET ${renderSet(compiler, insertState.table, oc.set, true)}${Option.match(oc.setWhere, { onNone: () => "", onSome: (node) => ` WHERE ${compiler.node(node)}` })}`;
   }
-  if (returning) sql += ` RETURNING ${renderFields(c, returning, false)}`;
+  if (returning) sql += ` RETURNING ${renderFields(compiler, returning, false)}`;
   return sql;
 };
 
 export const compileInsert =
-  (s: InsertState, returning?: Plan) =>
+  (insertState: InsertState, returning?: Plan) =>
   (dialect: Dialect): Compiled => {
-    const c = new Compiler(dialect);
-    return c.done(renderInsert(c, s, returning));
+    const compiler = new Compiler(dialect);
+    return compiler.done(renderInsert(compiler, insertState, returning));
   };
 
 /** `INSERT INTO t (...) VALUES (...), ...` (or `DEFAULT VALUES`). */
-export const insertValues = (c: Compiler, s: InsertState): string => {
-  const dialect = c.dialect;
-  const m = Table.meta(s.table);
+export const insertValues = (compiler: Compiler, insertState: InsertState): string => {
+  const dialect = compiler.dialect;
+  const tableMeta = Table.meta(insertState.table);
   // Apply application-side defaults first (when the statement runs, the
   // rows already hold them), then pick every column some row provides.
-  const rows = s.rows.map((row) => withSyncDefaults(s.table, row));
-  const columns = Record.values(m.columns).filter((col) =>
-    rows.some((r) => r[col.key] !== undefined),
+  const rows = insertState.rows.map((row) => withSyncDefaults(insertState.table, row));
+  const columns = Record.values(tableMeta.columns).filter((col) =>
+    rows.some((row) => row[col.key] !== undefined),
   );
   // A row that omits a column another row provides gets that column's default.
   // SQLite has no `DEFAULT` keyword inside VALUES, so defaults are inlined there
   // (an omitted INTEGER PRIMARY KEY given NULL is still assigned a rowid).
   const fill = (col: Table.AnyColumn): string => {
     if (dialect.defaultInValues) return "DEFAULT";
-    if (col.config.defaultValue) return c.node(param(col.config.defaultValue.value, col.schema));
+    if (col.config.defaultValue)
+      return compiler.node(param(col.config.defaultValue.value, col.schema));
     if (col.config.defaultSql) return col.config.defaultSql;
     return "NULL";
   };
@@ -313,37 +332,49 @@ export const insertValues = (c: Compiler, s: InsertState): string => {
     (row) =>
       `(${columns
         .map((col) => {
-          const v = row[col.key];
-          return v === undefined ? fill(col) : c.node(isExpr(v) ? v.node : param(v, col.schema));
+          const rowEntry = row[col.key];
+          return rowEntry === undefined
+            ? fill(col)
+            : compiler.node(isExpr(rowEntry) ? rowEntry.node : param(rowEntry, col.schema));
         })
         .join(", ")})`,
   );
   return Array.isReadonlyArrayEmpty(columns)
-    ? `${insertInto(c, s)} DEFAULT VALUES`
-    : `${insertInto(c, s)} (${columns.map((col) => c.quote(col.name)).join(", ")}) VALUES ${values.join(", ")}`;
+    ? `${insertInto(compiler, insertState)} DEFAULT VALUES`
+    : `${insertInto(compiler, insertState)} (${columns.map((col) => compiler.quote(col.name)).join(", ")}) VALUES ${values.join(", ")}`;
 };
 
 export type ColumnOf<T extends Table.AnyTable> = ColumnsOf<T>[keyof ColumnsOf<T>];
 
-export const insertSources = (s: InsertState) =>
-  writeSources(s.table, [
-    ...(s.select
-      ? [subqueryNode(s.select, planSelection(insertSelection(s.select), MutableHashSet.empty()))]
+export const insertSources = (insertState: InsertState) =>
+  writeSources(insertState.table, [
+    ...(insertState.select
+      ? [
+          subqueryNode(
+            insertState.select,
+            planSelection(insertSelection(insertState.select), MutableHashSet.empty()),
+          ),
+        ]
       : []),
-    ...s.rows.flatMap(valueNodes),
-    ...(s.onConflict?._tag === "Update" ? valueNodes(s.onConflict.set) : []),
-    ...(s.onConflict?._tag === "Update" ? Option.toArray(s.onConflict.setWhere) : []),
+    ...insertState.rows.flatMap(valueNodes),
+    ...(insertState.onConflict?._tag === "Update" ? valueNodes(insertState.onConflict.set) : []),
+    ...(insertState.onConflict?._tag === "Update"
+      ? Option.toArray(insertState.onConflict.setWhere)
+      : []),
   ]);
 
-export const insertKeys = (s: InsertState): Keys => {
+export const insertKeys = (insertState: InsertState): Keys => {
   // Rows from a query: which keys they have is unknown, so the whole table
   // changes, and so do the tables its data-modifying CTEs write.
-  if (s.select) return Array.dedupe([Table.qualifiedName(s.table), ...cteWrites(s.select)]);
+  if (insertState.select)
+    return Array.dedupe([Table.qualifiedName(insertState.table), ...cteWrites(insertState.select)]);
   const ids = Option.filter(
-    Option.map(Table.primaryKey(s.table), (pk) => s.rows.map((r) => r[pk.key])),
+    Option.map(Table.primaryKey(insertState.table), (pk) =>
+      insertState.rows.map((row) => row[pk.key]),
+    ),
     (pinned) => pinned.every((id) => id !== undefined && id !== null),
   );
-  return writeKeys(s.table, ids);
+  return writeKeys(insertState.table, ids);
 };
 
 export class InsertQuery<
@@ -422,12 +453,15 @@ export class InsertQuery<
       this.state.conn,
       this.state.table,
       mutationTarget("INSERT", this.state.table),
-      (plan) => (c) => renderInsert(c, this.state, plan),
+      (plan) => (compiler) => renderInsert(compiler, this.state, plan),
       returningPlan(this.state.table, selection),
       returningKeys(this.state.table, insertKeys(this.state), selection),
       writeOf(this.state.table),
       insertSources(this.state),
-      Effect.map(resolveInsert(this.state), (s) => (plan) => (c) => renderInsert(c, s, plan)),
+      Effect.map(
+        resolveInsert(this.state),
+        (insertState) => (plan) => (compiler) => renderInsert(compiler, insertState, plan),
+      ),
     );
   }
 
@@ -442,15 +476,15 @@ export class InsertQuery<
   }
 
   asEffect(): Effect.Effect<void, SqlError | EncodeError | ConstraintViolation, never> {
-    return Effect.flatMap(resolveInsert(this.state), (s) =>
+    return Effect.flatMap(resolveInsert(this.state), (insertState) =>
       executeRaw(
-        s.conn,
-        mutationTarget("INSERT", s.table),
-        compileInsert(s),
-        writeOf(s.table),
+        insertState.conn,
+        mutationTarget("INSERT", insertState.table),
+        compileInsert(insertState),
+        writeOf(insertState.table),
       ).pipe(
-        classify(s.conn.dialect, [s.table]),
-        Effect.andThen(invalidate(s.conn, insertKeys(s))),
+        classify(insertState.conn.dialect, [insertState.table]),
+        Effect.andThen(invalidate(insertState.conn, insertKeys(insertState))),
       ),
     );
   }
@@ -466,19 +500,19 @@ export class InsertQuery<
    * because parameters are encoded with their columns' schemas.
    */
   toFragment(): Effect.Effect<Statement.Fragment, EncodeError> {
-    return Effect.flatMap(resolveInsert(this.state), (s) =>
-      toFragment(compileInsert(s)(s.conn.dialect)),
+    return Effect.flatMap(resolveInsert(this.state), (insertState) =>
+      toFragment(compileInsert(insertState)(insertState.conn.dialect)),
     );
   }
   /** @internal One statement of `db.batch`. */
   [BatchStepId](): Effect.Effect<BatchStep<void>> {
-    return Effect.map(resolveInsert(this.state), (s) => ({
-      conn: s.conn,
-      compiled: compileInsert(s)(s.conn.dialect),
+    return Effect.map(resolveInsert(this.state), (insertState) => ({
+      conn: insertState.conn,
+      compiled: compileInsert(insertState)(insertState.conn.dialect),
       decode: () => Effect.void,
-      keys: insertKeys(s),
-      table: s.table,
-      writes: Table.meta(s.table).sqlName,
+      keys: insertKeys(insertState),
+      table: insertState.table,
+      writes: Table.meta(insertState.table).sqlName,
     }));
   }
 }
@@ -490,7 +524,7 @@ export const conflictTarget = (
   target === undefined
     ? { target: [] }
     : globalThis.Array.isArray(target)
-      ? { target: target.map((t) => t.name) }
+      ? { target: target.map((value) => value.name) }
       : "constraint" in target && isString(target.constraint)
         ? { target: [], constraint: target.constraint }
         : { target: [(target as Table.AnyColumn).name] };

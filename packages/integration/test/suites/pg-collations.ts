@@ -31,12 +31,12 @@ export const postgresCollations = (h: Harness) => {
         yield* db.insert(words).values(seed);
         // Byte order: uppercase first.
         const sorted = yield* db.select({ w: words.word }).from(words).orderBy(asc(words.word));
-        expect(sorted.map((r) => r.w)).toEqual(["Apple", "apple", "banana"]);
+        expect(sorted.map((result) => result.w)).toEqual(["Apple", "apple", "banana"]);
         const byC = yield* db
           .select({ w: words.plain })
           .from(words)
           .orderBy(asc(collate(words.plain, "C")));
-        expect(plain(byC.map((r) => r.w))).toEqual(["Apple", "apple", "banana"]);
+        expect(plain(byC.map((result) => result.w))).toEqual(["Apple", "apple", "banana"]);
         const same = yield* db
           .select({ id: words.id })
           .from(words)

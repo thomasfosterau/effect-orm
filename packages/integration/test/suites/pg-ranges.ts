@@ -60,31 +60,31 @@ export const postgresRanges = (h: Harness) => {
         expectTypeOf(Array.getUnsafe(rows, 0).slots).toEqualTypeOf<
           Option.Option<Range.Multirange<number>>
         >();
-        const [a, b] = rows;
-        assert.isDefined(a);
-        assert.isDefined(b);
+        const [first, second] = rows;
+        assert.isDefined(first);
+        assert.isDefined(second);
         // Discrete ranges come back canonical: [1, 5] is [1, 6).
-        expect(a.seats).toEqual(Range.make(1, 6));
-        expect(a.nights).toEqual(Option.some(Range.make("2024-01-01", "2024-01-04")));
-        expect(a.big).toEqual(Option.some(Range.make(1n, 9_007_199_254_740_993n)));
-        const price = yield* Effect.fromOption(a.price);
+        expect(first.seats).toEqual(Range.make(1, 6));
+        expect(first.nights).toEqual(Option.some(Range.make("2024-01-01", "2024-01-04")));
+        expect(first.big).toEqual(Option.some(Range.make(1n, 9_007_199_254_740_993n)));
+        const price = yield* Effect.fromOption(first.price);
         assert(price !== "empty");
         expect(Option.map(price.lower, BigDecimal.format)).toEqual(Option.some("1.5"));
-        expect(a.local).toEqual(
+        expect(first.local).toEqual(
           Option.some(Range.make("2024-01-01 10:00:00", "2024-01-01 11:30:00", "(]")),
         );
-        expect(a.slots).toEqual(Option.some([Range.make(1, 3), Range.make(5, 7)]));
-        const during = a.during;
+        expect(first.slots).toEqual(Option.some([Range.make(1, 3), Range.make(5, 7)]));
+        const during = first.during;
         assert(during !== "empty");
         expect(Option.map(during.lower, DateTime.formatIso)).toEqual(
           Option.some("2024-01-01T10:00:00.000Z"),
         );
-        expect(b.seats).toBe("empty");
-        expect(b.nights).toEqual(Option.some("empty"));
-        const open = b.during;
+        expect(second.seats).toBe("empty");
+        expect(second.nights).toEqual(Option.some("empty"));
+        const open = second.during;
         assert(open !== "empty");
         expect(open.upper).toEqual(Option.none());
-        expect(b.slots).toEqual(Option.some([]));
+        expect(second.slots).toEqual(Option.some([]));
       }),
     );
 

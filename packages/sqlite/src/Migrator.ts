@@ -60,37 +60,41 @@ const alterTable = (
   constraints: ReadonlyArray<Snapshot.ConstraintChange>,
 ) => {
   const changes = columnChanges.filter(
-    (c) =>
-      !Predicate.isTagged(c, "AlterColumn") ||
-      !Equal.equals(uncommented(c.before), uncommented(c.after)),
+    (columnChange) =>
+      !Predicate.isTagged(columnChange, "AlterColumn") ||
+      !Equal.equals(uncommented(columnChange.before), uncommented(columnChange.after)),
   );
   // SQLite cannot add or drop a constraint in place.
   const rebuild =
     Array.isReadonlyArrayNonEmpty(constraints) ||
     jsonText(before.definition.options ?? {}) !== jsonText(table.definition.options ?? {}) ||
-    changes.some((c) => !Predicate.isTagged(c, "AddColumn") || !canAddInPlace(c.column));
+    changes.some(
+      (change) => !Predicate.isTagged(change, "AddColumn") || !canAddInPlace(change.column),
+    );
   if (!rebuild) {
     return {
-      statements: changes.map((c) =>
-        Predicate.isTagged(c, "AddColumn")
-          ? `ALTER TABLE ${quote(table.name)} ADD COLUMN ${columnDefinition(c.column, isStrict(table))}`
+      statements: changes.map((change) =>
+        Predicate.isTagged(change, "AddColumn")
+          ? `ALTER TABLE ${quote(table.name)} ADD COLUMN ${columnDefinition(change.column, isStrict(table))}`
           : "",
       ),
       invalidates: () => false,
     };
   }
   const skip = HashSet.fromIterable(
-    changes.flatMap((c) =>
-      Predicate.isTagged(c, "AddColumn") || Predicate.isTagged(c, "DropColumn")
-        ? [c.column.name]
+    changes.flatMap((change) =>
+      Predicate.isTagged(change, "AddColumn") || Predicate.isTagged(change, "DropColumn")
+        ? [change.column.name]
         : [],
     ),
   );
   // Columns on both sides are copied; added columns take their default, and
   // generated columns are computed again.
-  const copied = table.definition.columns.filter((c) => !HashSet.has(skip, c.name) && !c.generated);
+  const copied = table.definition.columns.filter(
+    (column) => !HashSet.has(skip, column.name) && !column.generated,
+  );
   const temp = `__new_${table.name}`;
-  const cols = copied.map((c) => quote(c.name)).join(", ");
+  const cols = copied.map((columnSnapshot) => quote(columnSnapshot.name)).join(", ");
   return {
     statements: [
       createTable(table, temp),
@@ -106,13 +110,13 @@ const alterTable = (
 };
 
 const trigger = Migration.kind<TriggerDefinition>({
-  create: (o) => {
-    const d = o.definition;
+  create: (options) => {
+    const definition = options.definition;
     return [
-      `CREATE TRIGGER ${quote(o.name)} ${d.timing} ${d.event} ON ${quote(d.table)} FOR EACH ROW${d.when ? ` WHEN ${d.when}` : ""}\nBEGIN\n  ${d.body.map((s) => `${s.replace(/;\s*$/, "")};`).join("\n  ")}\nEND`,
+      `CREATE TRIGGER ${quote(options.name)} ${definition.timing} ${definition.event} ON ${quote(definition.table)} FOR EACH ROW${definition.when ? ` WHEN ${definition.when}` : ""}\nBEGIN\n  ${definition.body.map((text) => `${text.replace(/;\s*$/, "")};`).join("\n  ")}\nEND`,
     ];
   },
-  drop: (o) => [`DROP TRIGGER IF EXISTS ${quote(o.name)}`],
+  drop: (options) => [`DROP TRIGGER IF EXISTS ${quote(options.name)}`],
 });
 
 // Extensions are loaded per connection, not created: nothing to render.
@@ -123,44 +127,46 @@ const extension: Migration.KindRenderer = {
   replace: () => Option.some([]),
 };
 
-const createVirtual = (o: Snapshot.ObjectSnapshot): globalThis.Array<string> => {
+const createVirtual = (objectSnapshot: Snapshot.ObjectSnapshot): globalThis.Array<string> => {
   // SAFETY: a virtual table's definition is a `VirtualTableDefinition`.
-  const d = o.definition as VirtualTableDefinition;
+  const definition = objectSnapshot.definition as VirtualTableDefinition;
   return [
-    `CREATE VIRTUAL TABLE ${quote(o.name)} USING ${d.module}(${d.args.join(", ")})`,
-    ...d.after,
+    `CREATE VIRTUAL TABLE ${quote(objectSnapshot.name)} USING ${definition.module}(${definition.args.join(", ")})`,
+    ...definition.after,
   ];
 };
 
-const dropVirtual = (o: Snapshot.ObjectSnapshot): globalThis.Array<string> => [
+const dropVirtual = (objectSnapshot: Snapshot.ObjectSnapshot): globalThis.Array<string> => [
   // SAFETY: a virtual table's definition is a `VirtualTableDefinition`.
-  ...(o.definition as VirtualTableDefinition).drop,
-  `DROP TABLE IF EXISTS ${quote(o.name)}`,
+  ...(objectSnapshot.definition as VirtualTableDefinition).drop,
+  `DROP TABLE IF EXISTS ${quote(objectSnapshot.name)}`,
 ];
 
 const virtualTable = Migration.kind<VirtualTableDefinition>({
   create: createVirtual,
   drop: dropVirtual,
   // An index of another table is filled again from it.
-  holdsData: (o) => o.definition.copy !== "rebuild",
+  holdsData: (options) => options.definition.copy !== "rebuild",
   losses: (before, after) =>
     after.definition.copy === "rebuild"
       ? []
       : before.definition.columns
-          .filter((c) => !after.definition.columns.includes(c))
-          .map((c) => `drop column ${after.name}.${c}`),
+          .filter((column) => !after.definition.columns.includes(column))
+          .map((column) => `drop column ${after.name}.${column}`),
   // A changed virtual table is recreated, keeping its rows.
   replace: (before, after) => {
-    const b = before.definition;
-    const a = after.definition;
+    const firstDefinition = before.definition;
+    const secondDefinition = after.definition;
     const name = quote(after.name);
-    if (a.copy === "none") return Option.none();
-    if (a.copy === "rebuild") {
+    if (secondDefinition.copy === "none") return Option.none();
+    if (secondDefinition.copy === "rebuild") {
       // Its `after` statements index the other table's rows again.
       return Option.some([...dropVirtual(before), ...createVirtual(after)]);
     }
-    const shared = a.columns.filter((c) => b.columns.includes(c)).map(quote);
-    const rowid = a.rowid && b.rowid;
+    const shared = secondDefinition.columns
+      .filter((column) => firstDefinition.columns.includes(column))
+      .map(quote);
+    const rowid = secondDefinition.rowid && firstDefinition.rowid;
     const copy = quote(`__copy_${after.name}`);
     const from = [...(rowid ? [`rowid AS "__rowid"`] : []), ...shared].join(", ");
     const into = [...(rowid ? ["rowid"] : []), ...shared].join(", ");
@@ -179,8 +185,8 @@ const virtualTable = Migration.kind<VirtualTableDefinition>({
 export const renderer: Migration.Renderer = {
   dialect: Dialect.sqlite,
   table: {
-    create: (t) => [createTable(t)],
-    drop: (t) => [`DROP TABLE ${quote(t.name)}`],
+    create: (tableSnapshot) => [createTable(tableSnapshot)],
+    drop: (tableSnapshot) => [`DROP TABLE ${quote(tableSnapshot.name)}`],
     alter: alterTable,
     keepsValues,
   },

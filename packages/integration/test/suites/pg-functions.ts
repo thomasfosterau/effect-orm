@@ -31,13 +31,13 @@ import {
   plain,
 } from "../harness.ts";
 
-const q = Query.unbound;
+const unbound = Query.unbound;
 
 /** The innermost error's message and code, however the driver nests it. */
 const pgError = rootCause;
 
-const plus = (a: Expr.Expr<number>, b: Expr.Expr<number> | number) =>
-  sql`${a} + ${b}`.as(Schema.Int);
+const plus = (expr: Expr.Expr<number>, second: Expr.Expr<number> | number) =>
+  sql`${expr} + ${second}`.as(Schema.Int);
 
 export const postgresFunctions = (h: Harness) => {
   const now = sql`now()`.as(Schema.DateTimeUtcFromDate);
@@ -122,16 +122,22 @@ export const postgresFunctions = (h: Harness) => {
   const audit = Function.trigger(
     "posts_audit",
     { table: posts, events: ["INSERT", "UPDATE", "DELETE"] },
-    (t) =>
+    (target) =>
       Plpgsql.block([
-        Plpgsql.onEvent(t, {
-          INSERT: ({ NEW }) => [q.insert(postLog).values({ postId: NEW.id, action: "created" })],
+        Plpgsql.onEvent(target, {
+          INSERT: ({ NEW }) => [
+            unbound.insert(postLog).values({ postId: NEW.id, action: "created" }),
+          ],
           UPDATE: ({ NEW, OLD }) => [
             Plpgsql.if(ne(NEW.title, OLD.title), [
-              q.insert(postLog).values({ postId: NEW.id, action: "renamed", detail: OLD.title }),
+              unbound
+                .insert(postLog)
+                .values({ postId: NEW.id, action: "renamed", detail: OLD.title }),
             ]),
           ],
-          DELETE: ({ OLD }) => [q.insert(postLog).values({ postId: OLD.id, action: "deleted" })],
+          DELETE: ({ OLD }) => [
+            unbound.insert(postLog).values({ postId: OLD.id, action: "deleted" }),
+          ],
         }),
         Plpgsql.return(Option.none()),
       ]),
@@ -153,7 +159,7 @@ export const postgresFunctions = (h: Harness) => {
     ({ item, wanted }) =>
       Plpgsql.block({ declare: { quantity: Column.integer().nullable() } }, ({ quantity }) => [
         Plpgsql.into(
-          q
+          unbound
             .select({ quantity: stock.quantity })
             .from(stock)
             .where(eq(stock.itemId, item))
@@ -166,7 +172,7 @@ export const postgresFunctions = (h: Harness) => {
           Plpgsql.raise.notice`only ${quantity} of ${wanted} left`,
           Plpgsql.return(0),
         ]),
-        q
+        unbound
           .update(stock)
           .set({ quantity: sql`${stock.quantity} - ${wanted}`.as(Schema.Int) })
           .where(eq(stock.itemId, item)),
@@ -178,15 +184,15 @@ export const postgresFunctions = (h: Harness) => {
   const collatz = Function.make(
     "collatz_steps",
     { args: { n: Column.integer() }, returns: Column.integer(), volatility: "immutable" },
-    ({ n }) =>
+    ({ n: expr }) =>
       Plpgsql.block(
         { declare: { x: Column.integer().nullable(), steps: Column.integer().default(0) } },
-        ({ x, steps }) => [
-          Plpgsql.assign(x, n),
-          Plpgsql.while(gt(x, 1), [
-            Plpgsql.case(sql`${x} % 2`.as(Schema.Int))
-              .when(0, [Plpgsql.assign(x, sql`${x} / 2`.as(Schema.Int))])
-              .else([Plpgsql.assign(x, sql`3 * ${x} + 1`.as(Schema.Int))]),
+        ({ x: item, steps }) => [
+          Plpgsql.assign(item, expr),
+          Plpgsql.while(gt(item, 1), [
+            Plpgsql.case(sql`${item} % 2`.as(Schema.Int))
+              .when(0, [Plpgsql.assign(item, sql`${item} / 2`.as(Schema.Int))])
+              .else([Plpgsql.assign(item, sql`3 * ${item} + 1`.as(Schema.Int))]),
             Plpgsql.assign(steps, plus(steps, 1)),
           ]),
           Plpgsql.return(steps),
@@ -196,11 +202,11 @@ export const postgresFunctions = (h: Harness) => {
   const oddSum = Function.make(
     "odd_sum",
     { args: { n: Column.integer() }, returns: Column.integer(), volatility: "immutable" },
-    ({ n }) =>
+    ({ n: expr }) =>
       Plpgsql.block({ declare: { total: Column.integer().default(0) } }, ({ total }) => [
-        Plpgsql.for({ from: 1, to: n }, (i) => [
-          Plpgsql.continue({ when: eq(sql`${i} % 2`.as(Schema.Int), 0) }),
-          Plpgsql.assign(total, plus(total, i)),
+        Plpgsql.for({ from: 1, to: expr }, (item) => [
+          Plpgsql.continue({ when: eq(sql`${item} % 2`.as(Schema.Int), 0) }),
+          Plpgsql.assign(total, plus(total, item)),
         ]),
         Plpgsql.loop([Plpgsql.exit({ when: gt(total, -1) })]),
         Plpgsql.return(total),
@@ -211,7 +217,7 @@ export const postgresFunctions = (h: Harness) => {
     { returns: Column.integer(), volatility: "stable" },
     () =>
       Plpgsql.block({ declare: { total: Column.integer().default(0) } }, ({ total }) => [
-        Plpgsql.forEach(q.select({ edits: posts.edits }).from(posts), (row) => [
+        Plpgsql.forEach(unbound.select({ edits: posts.edits }).from(posts), (row) => [
           Plpgsql.assign(total, plus(total, row.edits)),
         ]),
         Plpgsql.return(total),
@@ -229,7 +235,7 @@ export const postgresFunctions = (h: Harness) => {
           exception: { unique_violation: [Plpgsql.return(false)] },
         },
         ({ inserted }) => [
-          Plpgsql.into(q.insert(tags).values({ name }).returning({ name: tags.name }), {
+          Plpgsql.into(unbound.insert(tags).values({ name }).returning({ name: tags.name }), {
             name: inserted,
           }),
           Plpgsql.return(isNotNull(inserted)),
@@ -245,10 +251,10 @@ export const postgresFunctions = (h: Harness) => {
       cost: 50,
     },
     () =>
-      Plpgsql.block({ declare: { n: Column.integer().default(0) } }, ({ n }) => [
-        q.update(posts).set({ locked: true }).where(eq(posts.locked, false)),
-        Plpgsql.rowCount(n),
-        Plpgsql.if(Plpgsql.found, [Plpgsql.return(n)]),
+      Plpgsql.block({ declare: { n: Column.integer().default(0) } }, ({ n: node }) => [
+        unbound.update(posts).set({ locked: true }).where(eq(posts.locked, false)),
+        Plpgsql.rowCount(node),
+        Plpgsql.if(Plpgsql.found, [Plpgsql.return(node)]),
         Plpgsql.return(-1),
       ]),
   );
@@ -274,12 +280,12 @@ export const postgresFunctions = (h: Harness) => {
 
   const test = <A, E>(
     name: string,
-    f: (db: Client.Client<typeof app>) => Effect.Effect<A, E, Env>,
+    transform: (db: Client.Client<typeof app>) => Effect.Effect<A, E, Env>,
   ) =>
     registerTest(h, name, () =>
       Effect.gen(function* () {
         yield* Migrator.apply(app);
-        return yield* f(yield* Client.make(app));
+        return yield* transform(yield* Client.make(app));
       }),
     );
 
@@ -357,22 +363,22 @@ export const postgresFunctions = (h: Harness) => {
           { id: 2, title: "b" },
         ]);
         yield* db.update(posts).set({ title: "c" }).where(eq(posts.id, 1));
-        const r = yield* db
+        const oneResult = yield* db
           .select({ c: collatz({ n: 6 }), s: oddSum({ n: 5 }), t: totalEdits() })
           .from(posts)
           .limit(1)
           .one();
-        expect(r).toEqual({ c: 8, s: 9, t: 1 });
+        expect(oneResult).toEqual({ c: 8, s: 9, t: 1 });
       }));
 
     test("exception handlers, RETURNING INTO, FOUND and ROW_COUNT", (db) =>
       Effect.gen(function* () {
         yield* db.insert(stock).values({ itemId: 1, quantity: 1 });
-        const r = yield* db
+        const oneResult = yield* db
           .select({ a: addTag({ name: "orm" }) })
           .from(stock)
           .one();
-        expect(r.a).toBe(true);
+        expect(oneResult.a).toBe(true);
         const again = yield* db
           .select({ a: addTag({ name: "orm" }) })
           .from(stock)
@@ -402,7 +408,7 @@ export const postgresFunctions = (h: Harness) => {
           `SELECT proname, prosecdef, proconfig, procost::float8 AS procost, proisstrict, proparallel, provolatile
            FROM pg_proc WHERE proname IN ('lock_all', 'slugify') ORDER BY proname`,
         );
-        expect(rows.map((r) => ({ ...r, procost: Number(r.procost) }))).toEqual([
+        expect(rows.map((row) => ({ ...row, procost: Number(row.procost) }))).toEqual([
           {
             proname: "lock_all",
             prosecdef: true,
@@ -431,7 +437,7 @@ export const postgresFunctions = (h: Harness) => {
           { table: posts, events: ["INSERT", "UPDATE", "DELETE"] },
           () =>
             Plpgsql.block([
-              q.insert(postLog).values({ postId: 0, action: "changed" }),
+              unbound.insert(postLog).values({ postId: 0, action: "changed" }),
               Plpgsql.return(Option.none()),
             ]),
         );

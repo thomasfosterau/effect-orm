@@ -148,8 +148,8 @@ export const makeBody = <R>(options: {
   sources: options.sources ?? (() => []),
 });
 
-export const isBody = (u: unknown): u is Body<unknown> =>
-  Predicate.isObjectOrArray(u) && BodyTypeId in u;
+export const isBody = (input: unknown): input is Body<unknown> =>
+  Predicate.isObjectOrArray(input) && BodyTypeId in input;
 
 const renderExpr = (dialect: Dialect.Dialect, node: Expr.Node): string =>
   new Dialect.Compiler(dialect, true).node(node);
@@ -163,8 +163,8 @@ export function sql<T>(value: Expr.Expr<T>): Body<T>;
 export function sql(value: Query.Embeddable): Body<any>;
 export function sql(value: Expr.AnyExpr | Query.Embeddable): Body<unknown> {
   if (Query.isEmbeddable(value)) {
-    const e = value[Query.EmbedId]();
-    return makeBody({ language: "sql", render: e.sql, sources: () => e.sources });
+    const embedded = value[Query.EmbedId]();
+    return makeBody({ language: "sql", render: embedded.sql, sources: () => embedded.sources });
   }
   return makeBody({
     language: "sql",
@@ -248,54 +248,55 @@ export interface Declaration<A extends Args, Ret extends AnyBuilder = never> {
 const argRef = (fn: string, arg: string): Expr.Node =>
   Expr.raw(Expr.identifier(fn), ".", Expr.identifier(arg));
 
-const codecOf = (b: AnyBuilder): AnyCodec => (b.config.notNull ? b.schema : nullable(b.schema));
+const codecOf = (anyBuilder: AnyBuilder): AnyCodec =>
+  anyBuilder.config.notNull ? anyBuilder.schema : nullable(anyBuilder.schema);
 
-const defaultOf = (dialect: Dialect.Dialect, b: AnyBuilder): Option.Option<string> => {
-  if (b.config.defaultValue)
+const defaultOf = (dialect: Dialect.Dialect, anyBuilder: AnyBuilder): Option.Option<string> => {
+  if (anyBuilder.config.defaultValue)
     return Option.some(
       dialect.literal(
-        Schema.encodeUnknownSync(encoderFor(codecOf(b), b.config.defaultValue.value))(
-          b.config.defaultValue.value,
-        ),
+        Schema.encodeUnknownSync(
+          encoderFor(codecOf(anyBuilder), anyBuilder.config.defaultValue.value),
+        )(anyBuilder.config.defaultValue.value),
       ),
     );
-  return Option.fromUndefinedOr(b.config.defaultSql);
+  return Option.fromUndefinedOr(anyBuilder.config.defaultSql);
 };
 
 const renderArgs = (dialect: Dialect.Dialect, args: Args, defaults = true): string =>
   Record.toEntries(args)
-    .map(([name, b]) => {
-      const d = defaults ? defaultOf(dialect, b) : Option.none();
-      return `${dialect.quote(name)} ${b.config.sqlType}${Option.match(d, { onNone: () => "", onSome: (v) => ` DEFAULT ${v}` })}`;
+    .map(([name, anyBuilder]) => {
+      const defaultOfResult = defaults ? defaultOf(dialect, anyBuilder) : Option.none();
+      return `${dialect.quote(name)} ${anyBuilder.config.sqlType}${Option.match(defaultOfResult, { onNone: () => "", onSome: (value) => ` DEFAULT ${value}` })}`;
     })
     .join(", ");
 
 const optionsDefinition = (
-  d: Omit<Declaration<Args, AnyBuilder>, "args" | "returns">,
+  data: Omit<Declaration<Args, AnyBuilder>, "args" | "returns">,
 ): Partial<FunctionDefinition> => ({
   ...definedKeys({
-    strict: d.strict ? (true as const) : undefined,
-    security: d.security === "definer" ? ("DEFINER" as const) : undefined,
+    strict: data.strict ? (true as const) : undefined,
+    security: data.security === "definer" ? ("DEFINER" as const) : undefined,
   }),
   ...definedKeys({
     parallel:
       // SAFETY: `parallel` is one of "safe", "restricted" or "unsafe", and "unsafe" is left out
       // here.
-      d.parallel && d.parallel !== "unsafe"
-        ? (d.parallel.toUpperCase() as "SAFE" | "RESTRICTED")
+      data.parallel && data.parallel !== "unsafe"
+        ? (data.parallel.toUpperCase() as "SAFE" | "RESTRICTED")
         : undefined,
   }),
   ...definedKeys({
-    leakproof: d.leakproof ? (true as const) : undefined,
-    cost: d.cost,
-    set: d.set && Record.keys(d.set).length ? d.set : undefined,
+    leakproof: data.leakproof ? (true as const) : undefined,
+    cost: data.cost,
+    set: data.set && Record.keys(data.set).length ? data.set : undefined,
   }),
 });
 
 /** Build a schema object for a function whose body has been built. */
 const declare = (
   name: string,
-  d: Declaration<Args, AnyBuilder>,
+  declaration: Declaration<Args, AnyBuilder>,
   returnsSql: string,
   body: Body<unknown>,
   extraDependsOn: ReadonlyArray<object> = [],
@@ -303,17 +304,20 @@ const declare = (
   defined<SchemaObject.Definition>({
     kind: "function",
     name,
-    namespace: d.namespace,
+    namespace: declaration.namespace,
     snapshot: (ctx) => {
-      const builders = [...Record.values(d.args ?? {}), ...(d.returns ? [d.returns] : [])];
+      const builders = [
+        ...Record.values(declaration.args ?? {}),
+        ...(declaration.returns ? [declaration.returns] : []),
+      ];
       const objects = [
-        ...(d.dependsOn ?? []),
+        ...(declaration.dependsOn ?? []),
         ...extraDependsOn,
-        ...builders.flatMap((b) => b.config.dependsOn),
+        ...builders.flatMap((builder) => builder.config.dependsOn),
       ];
       const keys = [...objects.map(ctx.keyOf), ...body.sources().map(ctx.relationKey)];
-      const args = renderArgs(ctx.dialect, d.args ?? {});
-      const signature = renderArgs(ctx.dialect, d.args ?? {}, false);
+      const args = renderArgs(ctx.dialect, declaration.args ?? {});
+      const signature = renderArgs(ctx.dialect, declaration.args ?? {}, false);
       return {
         dependsOn: Array.dedupe(keys),
         definition: {
@@ -322,8 +326,8 @@ const declare = (
           returns: returnsSql,
           language: body.language,
           body: body.render(ctx.dialect).trim(),
-          volatility: (d.volatility ?? "volatile").toUpperCase(),
-          ...optionsDefinition(d),
+          volatility: (declaration.volatility ?? "volatile").toUpperCase(),
+          ...optionsDefinition(declaration),
         } satisfies FunctionDefinition,
       };
     },
@@ -341,14 +345,14 @@ const callNode = (
   let first = true;
   Array.forEach(Record.toEntries(given), ([key, value]) => {
     if (value === undefined) return;
-    const b = args[key];
-    if (!b) throw new DeclarationError({ message: `Function ${name} has no argument ${key}` });
+    const arg = args[key];
+    if (!arg) throw new DeclarationError({ message: `Function ${name} has no argument ${key}` });
     if (!first) parts.push(", ");
     first = false;
     parts.push(
       Expr.identifier(key),
       " => ",
-      Expr.isExpr(value) ? value.node : Expr.param(value, codecOf(b)),
+      Expr.isExpr(value) ? value.node : Expr.param(value, codecOf(arg)),
     );
   });
   parts.push(")");
@@ -397,21 +401,29 @@ export function make(
     return makeUntyped(name, options as FunctionOptions);
   }
   // SAFETY: the overloads take a body only with a declaration.
-  const d = options as Declaration<Args, AnyBuilder>;
-  const args = d.args ?? {};
+  const currentOptions = options as Declaration<Args, AnyBuilder>;
+  const args = currentOptions.args ?? {};
   const exprs = Record.fromEntries(
-    Record.toEntries(args).map(([key, b]) => [key, Expr.make(argRef(name, key), codecOf(b))]),
+    Record.toEntries(args).map(([key, anyBuilder]) => [
+      key,
+      Expr.make(argRef(name, key), codecOf(anyBuilder)),
+    ]),
   );
   const built = body(exprs);
   // SAFETY: `callable` builds the function from its declaration; the overloads state its precise
   // type.
   return callable(
     name,
-    Option.fromUndefinedOr(d.namespace),
+    Option.fromUndefinedOr(currentOptions.namespace),
     args,
     // SAFETY: a function without `returns` returns `void`, which decodes as nothing in particular.
-    d.returns ? codecOf(d.returns) : (Schema.Unknown as AnyCodec),
-    declare(name, d, d.returns ? d.returns.config.sqlType : "void", built),
+    currentOptions.returns ? codecOf(currentOptions.returns) : (Schema.Unknown as AnyCodec),
+    declare(
+      name,
+      currentOptions,
+      currentOptions.returns ? currentOptions.returns.config.sqlType : "void",
+      built,
+    ),
     {},
   ) as any;
 }
@@ -493,7 +505,10 @@ export const table = <const A extends Args = {}, const R extends TableReturns = 
   // SAFETY: each argument expression is built from its declared builder, keyed as `ArgExprs<A>`
   // keys them.
   const exprs = Record.fromEntries(
-    Record.toEntries(args).map(([key, b]) => [key, Expr.make(argRef(name, key), codecOf(b))]),
+    Record.toEntries(args).map(([key, anyBuilder]) => [
+      key,
+      Expr.make(argRef(name, key), codecOf(anyBuilder)),
+    ]),
   ) as ArgExprs<A>;
   const built = body(exprs);
   const returns = declaration.returns;
@@ -501,24 +516,24 @@ export const table = <const A extends Args = {}, const R extends TableReturns = 
   let returnsSql: (dialect: Dialect.Dialect) => string;
   const extra: globalThis.Array<object> = [];
   if (Table.isTable(returns)) {
-    const m = Table.meta(returns);
-    Array.forEach(Record.toEntries(m.columns), ([k, c]) => {
-      fields[k] = c.schema;
+    const metaResult = Table.meta(returns);
+    Array.forEach(Record.toEntries(metaResult.columns), ([key, anyColumn]) => {
+      fields[key] = anyColumn.schema;
     });
     returnsSql = (dialect) =>
-      `SETOF ${Dialect.quoteQualified(dialect, Option.fromUndefinedOr(m.namespace), m.sqlName)}`;
+      `SETOF ${Dialect.quoteQualified(dialect, Option.fromUndefinedOr(metaResult.namespace), metaResult.sqlName)}`;
     extra.push(returns);
   } else {
     // SAFETY: a set-returning function's `returns` is a table or a record of column builders, and
     // the table was handled above.
     const columns = returns as Readonly<globalThis.Record<string, AnyBuilder>>;
-    Array.forEach(Record.toEntries(columns), ([k, b]) => {
-      fields[k] = codecOf(b);
-      extra.push(...b.config.dependsOn);
+    Array.forEach(Record.toEntries(columns), ([key, anyBuilder]) => {
+      fields[key] = codecOf(anyBuilder);
+      extra.push(...anyBuilder.config.dependsOn);
     });
     returnsSql = (dialect) =>
       `TABLE(${Record.toEntries(columns)
-        .map(([k, b]) => `${dialect.quote(k)} ${b.config.sqlType}`)
+        .map(([key, anyBuilder]) => `${dialect.quote(key)} ${anyBuilder.config.sqlType}`)
         .join(", ")})`;
   }
   const { returns: _, rows, ...rest } = declaration;
@@ -526,23 +541,25 @@ export const table = <const A extends Args = {}, const R extends TableReturns = 
   const withReturns: SchemaObject.Definition = {
     ...definition,
     snapshot: (ctx) => {
-      const s = definition.snapshot(ctx);
+      const snapshotResult = definition.snapshot(ctx);
       return {
-        ...s,
+        ...snapshotResult,
         definition: {
           // SAFETY: `declare` snapshots a function, whose definition is a `FunctionDefinition`.
-          ...(s.definition as FunctionDefinition),
+          ...(snapshotResult.definition as FunctionDefinition),
           returns: returnsSql(ctx.dialect),
           ...definedKeys({ rows }),
         },
       };
     },
   };
-  const columnNames = Record.keys(fields).map((k) => Expr.identifier(k));
+  const columnNames = Record.keys(fields).map((key) => Expr.identifier(key));
   const fn = (alias: string, given: UnknownFields = {}) => {
     const call = callNode(name, Option.fromUndefinedOr(declaration.namespace), args, given);
     const names: globalThis.Array<string | Expr.Node> = [];
-    columnNames.forEach((n, i) => names.push(...(i ? [", ", n] : [n])));
+    columnNames.forEach((columnName, index) =>
+      names.push(...(index ? [", ", columnName] : [columnName])),
+    );
     return Table.unsafeMakeDerived(alias, fields, {
       sqlName: "",
       // Postgres only: compiling it for SQLite throws.
@@ -599,7 +616,10 @@ export const procedure = <const A extends Args = {}>(
   // SAFETY: each argument expression is built from its declared builder, keyed as `ArgExprs<A>`
   // keys them.
   const exprs = Record.fromEntries(
-    Record.toEntries(args).map(([key, b]) => [key, Expr.make(argRef(name, key), codecOf(b))]),
+    Record.toEntries(args).map(([key, anyBuilder]) => [
+      key,
+      Expr.make(argRef(name, key), codecOf(anyBuilder)),
+    ]),
   ) as ArgExprs<A>;
   const definition = declare(name, declaration, "", body(exprs));
   // SAFETY: the procedure's schema object is the declaration with its arguments, as `Procedure<A>`
@@ -609,10 +629,14 @@ export const procedure = <const A extends Args = {}>(
       ...definition,
       kind: "procedure",
       snapshot: (ctx) => {
-        const s = definition.snapshot(ctx);
+        const snapshotResult = definition.snapshot(ctx);
         // SAFETY: `declare` snapshots a function, whose definition is a `FunctionDefinition`.
-        const { returns: _r, volatility: _v, ...d } = s.definition as FunctionDefinition;
-        return { ...s, definition: d };
+        const {
+          returns: _r,
+          volatility: _v,
+          ...rest
+        } = snapshotResult.definition as FunctionDefinition;
+        return { ...snapshotResult, definition: rest };
       },
     },
     { name, namespace: declaration.namespace, args, procedure: true as const },
@@ -664,7 +688,8 @@ export const makeVar = <T>(node: Expr.Node, schema: AnyCodec): Var<T> => ({
   [VarTypeId]: { In: () => undefined },
 });
 
-export const isVar = (u: unknown): u is Var<unknown> => Expr.isExpr(u) && VarTypeId in u;
+export const isVar = (input: unknown): input is Var<unknown> =>
+  Expr.isExpr(input) && VarTypeId in input;
 
 // ---------------------------------------------------------------------------
 // Trigger functions
@@ -681,8 +706,8 @@ export interface RowRef<out T extends Table.AnyTable> {
   readonly [RowRefTypeId]: { readonly table: T; readonly node: Expr.Node };
 }
 
-export const isRowRef = (u: unknown): u is RowRef<Table.AnyTable> =>
-  Predicate.isObjectOrArray(u) && RowRefTypeId in u;
+export const isRowRef = (input: unknown): input is RowRef<Table.AnyTable> =>
+  Predicate.isObjectOrArray(input) && RowRefTypeId in input;
 
 type ColumnTypes<T extends Table.AnyTable> = {
   readonly [K in keyof Table.Columns<T>]: Table.ColumnType<Table.Columns<T>[K]>;

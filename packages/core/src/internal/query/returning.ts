@@ -65,22 +65,25 @@ export interface Embeddable {
   readonly [EmbedId]: () => Embedded;
 }
 
-export const isEmbeddable = (u: unknown): u is Embeddable => Predicate.hasProperty(u, EmbedId);
+export const isEmbeddable = (input: unknown): input is Embeddable =>
+  Predicate.hasProperty(input, EmbedId);
 
 export const embedFields = (plan: Plan): Embedded["fields"] =>
-  plan.fields.map((f) => [f.alias, plan.fieldSchemas[f.alias] ?? Schema.Unknown] as const);
+  plan.fields.map(
+    (field) => [field.alias, plan.fieldSchemas[field.alias] ?? Schema.Unknown] as const,
+  );
 
 /** The table a write targets, and the tables its expressions' subqueries read. */
 export const writeSources = (table: Table.AnyTable, nodes: ReadonlyArray<Node>) => {
   const acc = MutableHashSet.make(Table.qualifiedName(table));
-  Array.forEach(nodes, (n) => {
-    subquerySources(n, acc);
+  Array.forEach(nodes, (node) => {
+    subquerySources(node, acc);
   });
   return [...acc];
 };
 
 export const valueNodes = (values: MutableRow): globalThis.Array<Node> =>
-  Record.values(values).flatMap((v) => (isExpr(v) ? [v.node] : []));
+  Record.values(values).flatMap((value) => (isExpr(value) ? [value.node] : []));
 
 /**
  * The rows a write returns. `D` is the dialects of the written table, which a
@@ -115,8 +118,8 @@ export class ReturningQuery<
   }
   private compileWith_(plan: Plan, render = this.renderWith) {
     return (dialect: Dialect): Compiled => {
-      const c = new Compiler(dialect);
-      return c.done(render(plan)(c));
+      const compiler = new Compiler(dialect);
+      return compiler.done(render(plan)(compiler));
     };
   }
 
@@ -140,9 +143,9 @@ export class ReturningQuery<
     const plan = self.makePlan((path) => path.join("."));
     const body: SubqueryNode = {
       _tag: "Subquery",
-      render: (c) => {
-        postgresOnly(c, "Data-modifying CTEs");
-        return self.renderWith(plan)(c);
+      render: (compiler) => {
+        postgresOnly(compiler, "Data-modifying CTEs");
+        return self.renderWith(plan)(compiler);
       },
       sources: self.sources,
     };
@@ -262,5 +265,5 @@ export const returningKeys =
     if (!globalThis.Array.isArray(keys) || selection !== undefined || Option.isNone(pk))
       return keys;
     // SAFETY: the returned rows are rows of `table`.
-    return writeKeys(table, Option.some(rows.map((r) => (r as MutableRow)[pk.value.key])));
+    return writeKeys(table, Option.some(rows.map((row) => (row as MutableRow)[pk.value.key])));
   };

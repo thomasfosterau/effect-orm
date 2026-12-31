@@ -17,12 +17,12 @@ export * from "@thomasfosterau/effect-orm/TableIndex";
 export const concurrentlySql = (
   index: SchemaObject.SchemaObject & { readonly name: string },
 ): string => {
-  const o = SchemaObject.snapshot(index, {
+  const objectSnapshot = SchemaObject.snapshot(index, {
     dialect: postgres,
     keyOf: () => "",
     relationKey: (name) => `table:${name}`,
   });
-  const create = Array.getUnsafe(Migration.defaultKinds(postgres).index.create(o), 0);
+  const create = Array.getUnsafe(Migration.defaultKinds(postgres).index.create(objectSnapshot), 0);
   return create.replace(
     /^CREATE (UNIQUE )?INDEX (IF NOT EXISTS )?/,
     "CREATE $1INDEX CONCURRENTLY IF NOT EXISTS ",

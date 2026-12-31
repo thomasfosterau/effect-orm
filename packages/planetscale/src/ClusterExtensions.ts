@@ -159,15 +159,15 @@ export const isOffered = (name: string): name is Name => Object.hasOwn(catalog, 
 /** Of `names`, those PlanetScale must enable on the cluster first. */
 export const needingCluster = (names: Iterable<string>): ReadonlyArray<string> =>
   Array.sort(
-    Array.dedupe(names).filter((n) => isOffered(n) && catalog[n].clusterEnable),
+    Array.dedupe(names).filter((name) => isOffered(name) && catalog[name].clusterEnable),
     Order.String,
   );
 
 /** The extensions a declaration creates, by name. */
 export const declared = (database: Database.AnyDatabase): ReadonlyArray<string> =>
   Snapshot.fromDatabase(database, Dialect.postgres)
-    .objects.filter((o) => o.kind === "extension")
-    .map((o) => o.name);
+    .objects.filter((objectSnapshot) => objectSnapshot.kind === "extension")
+    .map((objectSnapshot) => objectSnapshot.name);
 
 // ---------------------------------------------------------------------------
 // API
@@ -205,7 +205,7 @@ export type ChangeRequest = typeof ChangeRequest.Type;
 
 const branchPath = (ref: BranchRef, ...rest: ReadonlyArray<string>) =>
   ["databases", ref.database, "branches", ref.branch ?? "main", ...rest]
-    .map((s) => `/${encodeURIComponent(s)}`)
+    .map((text) => `/${encodeURIComponent(text)}`)
     .join("");
 
 const decode = <S extends Schema.Top & { readonly DecodingServices: never }>(
@@ -230,16 +230,22 @@ const decode = <S extends Schema.Top & { readonly DecodingServices: never }>(
 export const list = (ref: BranchRef) =>
   Effect.gen(function* () {
     const api = yield* Api.Api;
-    const p = branchPath(ref, "extensions");
-    return yield* decode(Schema.Array(ClusterExtension), `GET ${p}`)(yield* api.request("GET", p));
+    const branchPathText = branchPath(ref, "extensions");
+    return yield* decode(
+      Schema.Array(ClusterExtension),
+      `GET ${branchPathText}`,
+    )(yield* api.request("GET", branchPathText));
   });
 
 /** The branch's change request. */
 export const getChange = (ref: BranchRef, id: string) =>
   Effect.gen(function* () {
     const api = yield* Api.Api;
-    const p = branchPath(ref, "changes", id);
-    return yield* decode(ChangeRequest, `GET ${p}`)(yield* api.request("GET", p));
+    const branchPathText = branchPath(ref, "changes", id);
+    return yield* decode(
+      ChangeRequest,
+      `GET ${branchPathText}`,
+    )(yield* api.request("GET", branchPathText));
   });
 
 /** A cluster change was canceled, or did not complete in time. */
@@ -267,7 +273,8 @@ export const waitForChange = (ref: BranchRef, id: string, options: WaitOptions =
       (change) => failed(change.state),
     ),
     Effect.retry({
-      while: (e) => Predicate.isTagged(e, "ClusterChangeError") && e.state !== "canceled",
+      while: (error) =>
+        Predicate.isTagged(error, "ClusterChangeError") && error.state !== "canceled",
       schedule: Schedule.spaced(options.interval ?? Duration.seconds(5)),
     }),
     Effect.timeoutOrElse({
@@ -300,24 +307,24 @@ export const enable = (ref: BranchRef, names: ReadonlyArray<string>, options: En
   Effect.gen(function* () {
     if (Array.isReadonlyArrayEmpty(names) && options.parameters === undefined) return undefined;
     const available = yield* list(ref);
-    const byName = HashMap.fromIterable(available.map((e) => [e.name, e] as const));
+    const byName = HashMap.fromIterable(available.map((entry) => [entry.name, entry] as const));
     const unknown = names.filter(
-      (n) => !Option.exists(HashMap.get(byName, n), (e) => e.can_enable),
+      (name) => !Option.exists(HashMap.get(byName, name), (entry) => entry.can_enable),
     );
     if (Array.isReadonlyArrayNonEmpty(unknown))
       return yield* new ExtensionNotOfferedError({ names: unknown });
     const enabled = available
-      .filter((e) => Option.getOrElse(e.enabled, () => false))
-      .map((e) => e.name);
-    const missing = names.filter((n) => !enabled.includes(n));
+      .filter((entry) => Option.getOrElse(entry.enabled, () => false))
+      .map((entry) => entry.name);
+    const missing = names.filter((name) => !enabled.includes(name));
     if (Array.isReadonlyArrayEmpty(missing) && options.parameters === undefined) return undefined;
     const api = yield* Api.Api;
-    const p = branchPath(ref, "changes");
+    const branchPathText = branchPath(ref, "changes");
     const change = yield* decode(
       ChangeRequest,
-      `PATCH ${p}`,
+      `PATCH ${branchPathText}`,
     )(
-      yield* api.request("PATCH", p, {
+      yield* api.request("PATCH", branchPathText, {
         body: {
           // The list replaces the cluster's: keep what is enabled.
           extensions: Array.sort(Array.dedupe([...enabled, ...names]), Order.String),

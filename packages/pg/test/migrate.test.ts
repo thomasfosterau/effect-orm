@@ -45,7 +45,7 @@ const objects = Effect.flatMap(
     UNION ALL SELECT 'index:' || indexname FROM pg_indexes WHERE indexname = 'notes_person_idx'
     UNION ALL SELECT 'trigger:' || tgname FROM pg_trigger WHERE NOT tgisinternal
     ORDER BY 1`).withoutTransform,
-).pipe(Effect.map((rows) => rows.map((r) => r.o)));
+).pipe(Effect.map((rows) => rows.map((row) => row.o)));
 
 const head = (statement: string) => statement.split(/[\s(]/).slice(0, 3).join(" ");
 
@@ -228,8 +228,8 @@ END`,
           ...peopleColumns(),
           age: Column.bigint().nullable(),
         });
-        const view2 = View.make("happy_people", (q) =>
-          q
+        const view2 = View.make("happy_people", (queryBuilders) =>
+          queryBuilders
             .select({ id: people2.id, name: people2.name, age: people2.age })
             .from(people2)
             .where(eq(people2.mood, "happy")),
@@ -280,7 +280,9 @@ END`,
         );
         yield* Migrator.apply(Database.make("app", { table, total }));
         const rows = Table.make("rows", { id: Column.integer().primaryKey() });
-        const view = View.make("entries", (q) => q.select({ id: rows.id }).from(rows));
+        const view = View.make("entries", (queryBuilders) =>
+          queryBuilders.select({ id: rows.id }).from(rows),
+        );
         const total2 = Function.make("total", signature, () =>
           Function.sql(
             expression`${scalar(Query.unbound.select({ n: count() }).from(view))}`.as(
@@ -306,9 +308,9 @@ END`,
     () =>
       run(
         Effect.gen(function* () {
-          const old = Table.make("old", { id: Column.integer(), code: Column.text() }, (t) => [
-            Constraint.primaryKey({ name: "shared_pkey", columns: [t.id] }),
-            Constraint.unique("shared_key").on(t.code),
+          const old = Table.make("old", { id: Column.integer(), code: Column.text() }, (table) => [
+            Constraint.primaryKey({ name: "shared_pkey", columns: [table.id] }),
+            Constraint.unique("shared_key").on(table.code),
           ]);
           const books = Table.make("books", {
             id: Column.integer().primaryKey(),
@@ -317,8 +319,8 @@ END`,
           });
           yield* Migrator.apply(Database.make("app", { old, books }));
 
-          const fresh = Table.make("fresh", { id: Column.integer() }, (t) => [
-            Constraint.primaryKey({ name: "shared_pkey", columns: [t.id] }),
+          const fresh = Table.make("fresh", { id: Column.integer() }, (table) => [
+            Constraint.primaryKey({ name: "shared_pkey", columns: [table.id] }),
           ]);
           const books2 = Table.make(
             "books",
@@ -327,7 +329,7 @@ END`,
               owner: Column.integer().references(() => fresh.id, { name: "books_owner" }),
               code: Column.text(),
             },
-            (t) => [Constraint.unique("shared_key").on(t.code)],
+            (table) => [Constraint.unique("shared_key").on(table.code)],
           );
           const next = Database.make("app", { fresh, books: books2 });
           const plan = yield* Migrator.apply(next, { allowDestructive: true });
@@ -345,25 +347,25 @@ END`,
     run(
       Effect.gen(function* () {
         const columns = { id: Column.integer(), code: Column.text() };
-        const left = Table.make("left_side", columns, (t) => [
-          Constraint.primaryKey({ name: "one", columns: [t.id] }),
-          Constraint.unique("three").on(t.code),
+        const left = Table.make("left_side", columns, (table) => [
+          Constraint.primaryKey({ name: "one", columns: [table.id] }),
+          Constraint.unique("three").on(table.code),
         ]);
-        const right = Table.make("right_side", columns, (t) => [
-          Constraint.primaryKey({ name: "two", columns: [t.id] }),
+        const right = Table.make("right_side", columns, (table) => [
+          Constraint.primaryKey({ name: "two", columns: [table.id] }),
         ]);
         yield* Migrator.apply(Database.make("app", { left, right }));
 
-        const added = Table.make("added", { id: Column.integer() }, (t) => [
-          Constraint.primaryKey({ name: "three", columns: [t.id] }),
+        const added = Table.make("added", { id: Column.integer() }, (table) => [
+          Constraint.primaryKey({ name: "three", columns: [table.id] }),
         ]);
         // The two keys swap names, and the new table that "left_side" points to takes the third.
-        const left2 = Table.make("left_side", columns, (t) => [
-          Constraint.primaryKey({ name: "two", columns: [t.id] }),
-          Constraint.foreignKey({ columns: [t.id], foreignColumns: [added.id] }),
+        const left2 = Table.make("left_side", columns, (table) => [
+          Constraint.primaryKey({ name: "two", columns: [table.id] }),
+          Constraint.foreignKey({ columns: [table.id], foreignColumns: [added.id] }),
         ]);
-        const right2 = Table.make("right_side", columns, (t) => [
-          Constraint.primaryKey({ name: "one", columns: [t.id] }),
+        const right2 = Table.make("right_side", columns, (table) => [
+          Constraint.primaryKey({ name: "one", columns: [table.id] }),
         ]);
         const next = Database.make("app", { left: left2, right: right2, added });
         yield* Migrator.apply(next);

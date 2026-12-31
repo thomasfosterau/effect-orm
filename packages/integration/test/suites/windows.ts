@@ -36,23 +36,23 @@ export const windows = (h: Harness) => {
   const { seeded } = fixture(h);
 
   describe("window functions", () => {
-    seeded("ranking within partitions", (db, s) =>
+    seeded("ranking within partitions", (db, state) =>
       Effect.gen(function* () {
-        const byViews = { partitionBy: [s.posts.authorId], orderBy: [desc(s.posts.views)] };
-        const q = db
+        const byViews = { partitionBy: [state.posts.authorId], orderBy: [desc(state.posts.views)] };
+        const selectQuery = db
           .select({
-            title: s.posts.title,
+            title: state.posts.title,
             n: rowNumber().over(byViews),
-            rank: rank().over({ orderBy: [s.posts.status] }),
-            dense: denseRank().over({ orderBy: [s.posts.status] }),
-            half: ntile(2).over({ orderBy: [s.posts.id] }),
+            rank: rank().over({ orderBy: [state.posts.status] }),
+            dense: denseRank().over({ orderBy: [state.posts.status] }),
+            half: ntile(2).over({ orderBy: [state.posts.id] }),
           })
-          .from(s.posts)
-          .orderBy(s.posts.id);
-        expect(q.toSQL().sql).toContain(
+          .from(state.posts)
+          .orderBy(state.posts.id);
+        expect(selectQuery.toSQL().sql).toContain(
           `row_number() OVER (PARTITION BY "posts"."author_id" ORDER BY "posts"."views" DESC)`,
         );
-        expect(yield* q).toEqual([
+        expect(yield* selectQuery).toEqual([
           { title: "Effect", n: 1, rank: 3, dense: 2, half: 1 },
           { title: "Drizzle", n: 3, rank: 1, dense: 1, half: 1 },
           { title: "Hello world", n: 1, rank: 3, dense: 2, half: 1 },
@@ -62,16 +62,16 @@ export const windows = (h: Harness) => {
       }),
     );
 
-    seeded("distribution", (db, s) =>
+    seeded("distribution", (db, state) =>
       Effect.gen(function* () {
         const rows = yield* db
           .select({
-            title: s.posts.title,
-            pct: percentRank().over({ orderBy: [s.posts.views] }),
-            cume: cumeDist().over({ orderBy: [s.posts.views] }),
+            title: state.posts.title,
+            pct: percentRank().over({ orderBy: [state.posts.views] }),
+            cume: cumeDist().over({ orderBy: [state.posts.views] }),
           })
-          .from(s.posts)
-          .orderBy(s.posts.views);
+          .from(state.posts)
+          .orderBy(state.posts.views);
         expect(rows).toEqual([
           { title: "Hello world", pct: 0, cume: 0.2 },
           { title: "Drizzle", pct: 0.25, cume: 0.4 },
@@ -82,80 +82,82 @@ export const windows = (h: Harness) => {
       }),
     );
 
-    seeded("aggregates over windows and frames", (db, s) =>
+    seeded("aggregates over windows and frames", (db, state) =>
       Effect.gen(function* () {
-        const byId = { orderBy: [s.posts.id] };
+        const byId = { orderBy: [state.posts.id] };
         const rows = yield* db
           .select({
-            running: sum(s.posts.views).over({
+            running: sum(state.posts.views).over({
               ...byId,
               frame: { rows: ["unboundedPreceding", "currentRow"] },
             }),
-            perAuthor: sum(s.posts.views).over({ partitionBy: [s.posts.authorId] }),
+            perAuthor: sum(state.posts.views).over({ partitionBy: [state.posts.authorId] }),
             total: count().over(),
-            moving: avg(s.posts.views).over({
+            moving: avg(state.posts.views).over({
               ...byId,
               frame: { rows: [{ preceding: 1 }, { following: 1 }] },
             }),
-            peers: sum(s.posts.views).over({
-              orderBy: [s.posts.status],
+            peers: sum(state.posts.views).over({
+              orderBy: [state.posts.status],
               frame: { groups: ["currentRow", "currentRow"] },
             }),
-            top: max(s.posts.views).over({ partitionBy: [s.posts.status] }),
+            top: max(state.posts.views).over({ partitionBy: [state.posts.status] }),
           })
-          .from(s.posts)
-          .orderBy(s.posts.id);
-        expect(rows.map((r) => Option.getOrNull(r.running))).toEqual([100, 110, 110, 160, 190]);
-        expect(rows.map((r) => Option.getOrNull(r.perAuthor))).toEqual([140, 140, 0, 50, 140]);
-        expect(rows.map((r) => r.total)).toEqual([5, 5, 5, 5, 5]);
+          .from(state.posts)
+          .orderBy(state.posts.id);
+        expect(rows.map((row) => Option.getOrNull(row.running))).toEqual([100, 110, 110, 160, 190]);
+        expect(rows.map((row) => Option.getOrNull(row.perAuthor))).toEqual([140, 140, 0, 50, 140]);
+        expect(rows.map((row) => row.total)).toEqual([5, 5, 5, 5, 5]);
         const moving = [55, 110 / 3, 20, 80 / 3, 40];
-        const actual = yield* Effect.fromOption(Option.all(rows.map((r) => r.moving)));
-        actual.forEach((value, i) => expect(value).toBeCloseTo(Array.getUnsafe(moving, i), 6));
-        expect(rows.map((r) => Option.getOrNull(r.peers))).toEqual([130, 60, 130, 60, 130]);
-        expect(rows.map((r) => Option.getOrNull(r.top))).toEqual([100, 50, 100, 50, 100]);
+        const actual = yield* Effect.fromOption(Option.all(rows.map((row) => row.moving)));
+        actual.forEach((value, index) =>
+          expect(value).toBeCloseTo(Array.getUnsafe(moving, index), 6),
+        );
+        expect(rows.map((row) => Option.getOrNull(row.peers))).toEqual([130, 60, 130, 60, 130]);
+        expect(rows.map((row) => Option.getOrNull(row.top))).toEqual([100, 50, 100, 50, 100]);
       }),
     );
 
-    seeded("offsets and values", (db, s) =>
+    seeded("offsets and values", (db, state) =>
       Effect.gen(function* () {
-        const byId = { orderBy: [s.posts.id] };
+        const byId = { orderBy: [state.posts.id] };
         const whole = {
           ...byId,
           frame: { rows: ["unboundedPreceding", "unboundedFollowing"] },
         } as const;
         const rows = yield* db
           .select({
-            previous: lag(s.posts.title).over(byId),
-            twoBack: lag(s.posts.views, 2).over(byId),
-            next: lead(s.posts.views, 1, -1).over(byId),
-            first: firstValue(s.posts.title).over(byId),
-            last: lastValue(s.posts.title).over(whole),
-            second: nthValue(s.posts.title, 2).over(whole),
+            previous: lag(state.posts.title).over(byId),
+            twoBack: lag(state.posts.views, 2).over(byId),
+            next: lead(state.posts.views, 1, -1).over(byId),
+            first: firstValue(state.posts.title).over(byId),
+            last: lastValue(state.posts.title).over(whole),
+            second: nthValue(state.posts.title, 2).over(whole),
           })
-          .from(s.posts)
-          .orderBy(s.posts.id);
-        expect(rows.map((r) => Option.getOrNull(r.previous))).toEqual([
+          .from(state.posts)
+          .orderBy(state.posts.id);
+        expect(rows.map((row) => Option.getOrNull(row.previous))).toEqual([
           null,
           "Effect",
           "Drizzle",
           "Hello world",
           "Prisma",
         ]);
-        expect(rows.map((r) => Option.getOrNull(r.twoBack))).toEqual([null, null, 100, 10, 0]);
-        expect(rows.map((r) => r.next)).toEqual([10, 0, 50, 30, -1]);
-        expect(Array.dedupe(rows.map((r) => r.first))).toEqual(["Effect"]);
-        expect(Array.dedupe(rows.map((r) => r.last))).toEqual([Option.some("SQL")]);
-        expect(Array.dedupe(rows.map((r) => r.second))).toEqual([Option.some("Drizzle")]);
+        expect(rows.map((row) => Option.getOrNull(row.twoBack))).toEqual([null, null, 100, 10, 0]);
+        expect(rows.map((row) => row.next)).toEqual([10, 0, 50, 30, -1]);
+        expect(Array.dedupe(rows.map((row) => row.first))).toEqual(["Effect"]);
+        expect(Array.dedupe(rows.map((row) => row.last))).toEqual([Option.some("SQL")]);
+        expect(Array.dedupe(rows.map((row) => row.second))).toEqual([Option.some("Drizzle")]);
       }),
     );
 
-    seeded("ordering by a window function, and filtering on one in a subquery", (db, s) =>
+    seeded("ordering by a window function, and filtering on one in a subquery", (db, state) =>
       Effect.gen(function* () {
         const reversed = yield* db
-          .select({ title: s.posts.title })
-          .from(s.posts)
-          .orderBy(desc(rowNumber().over({ orderBy: [s.posts.id] })));
-        expect(reversed.map((r) => r.title)).toEqual([
+          .select({ title: state.posts.title })
+          .from(state.posts)
+          .orderBy(desc(rowNumber().over({ orderBy: [state.posts.id] })));
+        expect(reversed.map((result) => result.title)).toEqual([
           "SQL",
           "Prisma",
           "Hello world",
@@ -164,130 +166,135 @@ export const windows = (h: Harness) => {
         ]);
         const ranked = db
           .select({
-            title: s.posts.title,
+            title: state.posts.title,
             r: rowNumber().over({
-              partitionBy: [s.posts.authorId],
-              orderBy: [desc(s.posts.views)],
+              partitionBy: [state.posts.authorId],
+              orderBy: [desc(state.posts.views)],
             }),
           })
-          .from(s.posts)
+          .from(state.posts)
           .as("ranked");
         const top = yield* db
           .select({ title: ranked.title })
           .from(ranked)
           .where(eq(ranked.r, 1))
           .orderBy(asc(ranked.title));
-        expect(top.map((r) => r.title)).toEqual(["Effect", "Hello world", "Prisma"]);
+        expect(top.map((result) => result.title)).toEqual(["Effect", "Hello world", "Prisma"]);
       }),
     );
 
-    seeded("JSON values, empty frames and outer joins", (db, s) =>
+    seeded("JSON values, empty frames and outer joins", (db, state) =>
       Effect.gen(function* () {
-        const a = { tags: ["a"], featured: true };
-        const b = { tags: ["b"], featured: false };
-        yield* db.insert(s.documents).values([{ meta: a }, { meta: b }]);
-        const byId = { orderBy: [s.documents.id] };
+        const first = { tags: ["a"], featured: true };
+        const second = { tags: ["b"], featured: false };
+        yield* db.insert(state.documents).values([{ meta: first }, { meta: second }]);
+        const byId = { orderBy: [state.documents.id] };
         const docs = yield* db
           .select({
-            id: s.documents.id,
-            first: firstValue(s.documents.meta).over(byId),
+            id: state.documents.id,
+            first: firstValue(state.documents.meta).over(byId),
             // A JSON expression is selected as text on Postgres; so is its window.
-            obj: lastValue(Json.object({ id: s.documents.id, meta: s.documents.meta })).over(byId),
-            prev: lag(s.documents.meta).over(byId),
-            prevOr: lag(s.documents.meta, 1, a).over(byId),
+            obj: lastValue(
+              Json.object({ id: state.documents.id, meta: state.documents.meta }),
+            ).over(byId),
+            prev: lag(state.documents.meta).over(byId),
+            prevOr: lag(state.documents.meta, 1, first).over(byId),
             // Empty on the first row: the frame ends before it starts.
-            before: firstValue(s.documents.meta).over({
+            before: firstValue(state.documents.meta).over({
               ...byId,
               frame: { rows: [{ preceding: 1 }, { preceding: 1 }] },
             }),
           })
-          .from(s.documents)
-          .orderBy(s.documents.id);
-        const [one, two] = docs.map((d) => d.id);
+          .from(state.documents)
+          .orderBy(state.documents.id);
+        const [one, two] = docs.map((doc) => doc.id);
         expect(docs).toEqual([
           {
             id: one,
-            first: a,
-            obj: { id: one, meta: a },
+            first,
+            obj: { id: one, meta: first },
             prev: Option.none(),
-            prevOr: a,
+            prevOr: first,
             before: Option.none(),
           },
           {
             id: two,
-            first: a,
-            obj: { id: two, meta: b },
-            prev: Option.some(a),
-            prevOr: a,
-            before: Option.some(a),
+            first,
+            obj: { id: two, meta: second },
+            prev: Option.some(first),
+            prevOr: first,
+            before: Option.some(first),
           },
         ]);
 
         // Dee has no posts: count and rank stay numbers, lag is NULL.
         const perUser = yield* db
           .select({
-            name: s.users.name,
-            n: count(s.posts.id).over({ partitionBy: [s.users.id] }),
-            r: rank().over({ orderBy: [s.posts.id] }),
-            prev: lag(s.posts.views).over({ orderBy: [s.posts.id] }),
+            name: state.users.name,
+            n: count(state.posts.id).over({ partitionBy: [state.users.id] }),
+            r: rank().over({ orderBy: [state.posts.id] }),
+            prev: lag(state.posts.views).over({ orderBy: [state.posts.id] }),
           })
-          .from(s.users)
-          .leftJoin(s.posts, eq(s.posts.authorId, s.users.id))
-          .where(eq(s.users.name, "Dee"));
+          .from(state.users)
+          .leftJoin(state.posts, eq(state.posts.authorId, state.users.id))
+          .where(eq(state.users.name, "Dee"));
         expect(perUser).toEqual([{ name: "Dee", n: 0, r: 1, prev: Option.none() }]);
       }),
     );
 
-    seeded("frames may exclude the current row, its peers or ties", (db, s) =>
+    seeded("frames may exclude the current row, its peers or ties", (db, state) =>
       Effect.gen(function* () {
         // Partition by author; views desc. Ada: 100, 30, 10. Bob: 0. Cy: 50.
         const whole = { rows: ["unboundedPreceding", "unboundedFollowing"] } as const;
-        const byAuthor = { partitionBy: [s.posts.authorId], orderBy: [s.posts.id] };
+        const byAuthor = { partitionBy: [state.posts.authorId], orderBy: [state.posts.id] };
         const rows = yield* db
           .select({
-            others: sum(s.posts.views).over({
+            others: sum(state.posts.views).over({
               ...byAuthor,
               frame: { ...whole, exclude: "currentRow" },
             }),
-            all: sum(s.posts.views).over({ ...byAuthor, frame: { ...whole, exclude: "noOthers" } }),
+            all: sum(state.posts.views).over({
+              ...byAuthor,
+              frame: { ...whole, exclude: "noOthers" },
+            }),
           })
-          .from(s.posts)
-          .orderBy(s.posts.id);
+          .from(state.posts)
+          .orderBy(state.posts.id);
         // by id: Effect 100 (Ada), Drizzle 10 (Ada), Hello 0 (Bob), Prisma 50 (Cy), SQL 30 (Ada)
-        expect(rows.map((r) => Option.getOrNull(r.others))).toEqual([40, 130, null, null, 110]);
-        expect(rows.map((r) => Option.getOrNull(r.all))).toEqual([140, 140, 0, 50, 140]);
+        expect(rows.map((row) => Option.getOrNull(row.others))).toEqual([40, 130, null, null, 110]);
+        expect(rows.map((row) => Option.getOrNull(row.all))).toEqual([140, 140, 0, 50, 140]);
         // Peers: rows with the same status. GROUP leaves out the whole peer
         // group, TIES only the others in it.
         const byStatus = {
-          orderBy: [s.posts.status],
+          orderBy: [state.posts.status],
           frame: { range: ["unboundedPreceding", "unboundedFollowing"] },
         } as const;
         const peers = yield* db
           .select({
-            group: count(s.posts.id).over({
+            group: count(state.posts.id).over({
               ...byStatus,
               frame: { ...byStatus.frame, exclude: "group" },
             }),
-            ties: count(s.posts.id).over({
+            ties: count(state.posts.id).over({
               ...byStatus,
               frame: { ...byStatus.frame, exclude: "ties" },
             }),
           })
-          .from(s.posts)
-          .orderBy(s.posts.id);
+          .from(state.posts)
+          .orderBy(state.posts.id);
         // published: Effect, Hello, SQL (3); draft: Drizzle, Prisma (2)
-        expect(peers.map((r) => r.group)).toEqual([2, 3, 2, 3, 2]);
-        expect(peers.map((r) => r.ties)).toEqual([3, 4, 3, 4, 3]);
+        expect(peers.map((peer) => peer.group)).toEqual([2, 3, 2, 3, 2]);
+        expect(peers.map((peer) => peer.ties)).toEqual([3, 4, 3, 4, 3]);
       }),
     );
 
-    seeded("frame offsets are checked", (_db, s) =>
+    seeded("frame offsets are checked", (_db, state) =>
       Effect.sync(() => {
-        expect(() => sum(s.posts.views).over({ frame: { rows: [{ preceding: -1 }] } })).toThrow(
+        expect(() => sum(state.posts.views).over({ frame: { rows: [{ preceding: -1 }] } })).toThrow(
           "A frame offset must be a whole number",
         );
         expect(() => ntile(0)).toThrow("ntile takes a whole number");
-        expect(() => nthValue(s.posts.title, 0)).toThrow("nth_value takes a row number");
+        expect(() => nthValue(state.posts.title, 0)).toThrow("nth_value takes a row number");
       }),
     );
   });

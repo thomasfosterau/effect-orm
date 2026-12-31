@@ -72,8 +72,11 @@ const describe = (self: {
 }) => {
   const original = self.cause.reason.cause;
   if (Predicate.hasProperty(original, "message")) return globalThis.String(original.message);
-  const table = Option.match(self.table, { onNone: () => "", onSome: (t) => ` on ${t}` });
-  const constraint = Option.match(self.constraint, { onNone: () => "", onSome: (c) => ` (${c})` });
+  const table = Option.match(self.table, { onNone: () => "", onSome: (text) => ` on ${text}` });
+  const constraint = Option.match(self.constraint, {
+    onNone: () => "",
+    onSome: (character) => ` (${character})`,
+  });
   return `${self._tag}${table}${constraint}`;
 };
 
@@ -156,17 +159,17 @@ const violationTags: HashSet.HashSet<string> = HashSet.fromIterable([
   "ExclusionViolation",
 ]);
 
-export const isConstraintViolation = (u: unknown): u is ConstraintViolation =>
-  u instanceof UniqueViolation ||
-  u instanceof ForeignKeyViolation ||
-  u instanceof NotNullViolation ||
-  u instanceof CheckViolation ||
-  u instanceof ExclusionViolation ||
-  (Predicate.hasProperty(u, "_tag") &&
-    Predicate.isString(u._tag) &&
-    HashSet.has(violationTags, u._tag) &&
-    Predicate.hasProperty(u, "cause") &&
-    isSqlError(u.cause));
+export const isConstraintViolation = (input: unknown): input is ConstraintViolation =>
+  input instanceof UniqueViolation ||
+  input instanceof ForeignKeyViolation ||
+  input instanceof NotNullViolation ||
+  input instanceof CheckViolation ||
+  input instanceof ExclusionViolation ||
+  (Predicate.hasProperty(input, "_tag") &&
+    Predicate.isString(input._tag) &&
+    HashSet.has(violationTags, input._tag) &&
+    Predicate.hasProperty(input, "cause") &&
+    isSqlError(input.cause));
 
 /**
  * Whether running the statement again may succeed: a `SqlError` whose
@@ -199,12 +202,12 @@ type Handlers = Readonly<globalThis.Record<string, (violation: ConstraintViolati
 export const mapConstraint =
   <const H extends Handlers>(handlers: H) =>
   <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E | ReturnType<H[keyof H]>, R> =>
-    Effect.mapError(self, (e): E | ReturnType<H[keyof H]> => {
-      if (!isConstraintViolation(e) || Option.isNone(e.constraint)) return e;
-      const name = e.constraint.value;
+    Effect.mapError(self, (entry): E | ReturnType<H[keyof H]> => {
+      if (!isConstraintViolation(entry) || Option.isNone(entry.constraint)) return entry;
+      const name = entry.constraint.value;
       const handler = Object.hasOwn(handlers, name) ? handlers[name] : undefined;
       // SAFETY: `handler` is the handler of `H` for this constraint.
-      return handler ? (handler(e) as ReturnType<H[keyof H]>) : e;
+      return handler ? (handler(entry) as ReturnType<H[keyof H]>) : entry;
     });
 
 // ---------------------------------------------------------------------------
@@ -256,44 +259,54 @@ const known = new WeakMap<Table.AnyTable, ReadonlyArray<Known>>();
 const knownConstraints = (table: Table.AnyTable, dialect: Dialect): ReadonlyArray<Known> => {
   let list = known.get(table);
   if (list) return list;
-  const m = Table.meta(table);
+  const tableMeta = Table.meta(table);
   const out: globalThis.Array<Known> = [];
-  Array.forEach(Record.values(m.columns), (col) => {
+  Array.forEach(Record.values(tableMeta.columns), (col) => {
     const cfg = col.config;
     if (cfg.primaryKey)
       out.push({
         type: "primaryKey",
-        name: Constraint.defaultName(m.sqlName, "primaryKey", [col.name]),
+        name: Constraint.defaultName(tableMeta.sqlName, "primaryKey", [col.name]),
         columns: [col.name],
       });
     if (cfg.unique)
       out.push({
         type: "unique",
-        name: Constraint.defaultName(m.sqlName, "unique", [col.name]),
+        name: Constraint.defaultName(tableMeta.sqlName, "unique", [col.name]),
         columns: [col.name],
       });
     if (cfg.references)
       out.push({
         type: "foreignKey",
         name:
-          cfg.referenceOptions?.name ?? Constraint.defaultName(m.sqlName, "foreignKey", [col.name]),
+          cfg.referenceOptions?.name ??
+          Constraint.defaultName(tableMeta.sqlName, "foreignKey", [col.name]),
         columns: [col.name],
       });
   });
-  Array.forEach(Table.constraints(table), (c) => {
-    const s = Constraint.snapshot(c, m.name, m.sqlName, dialect);
-    out.push({ type: s.type, name: s.name, columns: "columns" in s ? s.columns : [] });
+  Array.forEach(Table.constraints(table), (constraint) => {
+    const constraintSnapshot = Constraint.snapshot(
+      constraint,
+      tableMeta.name,
+      tableMeta.sqlName,
+      dialect,
+    );
+    out.push({
+      type: constraintSnapshot.type,
+      name: constraintSnapshot.name,
+      columns: "columns" in constraintSnapshot ? constraintSnapshot.columns : [],
+    });
   });
   list = out;
   known.set(table, list);
   return list;
 };
 
-const str = (u: unknown, key: string): Option.Option<string> =>
-  Predicate.hasProperty(u, key)
+const str = (input: unknown, key: string): Option.Option<string> =>
+  Predicate.hasProperty(input, key)
     ? Option.filter(
-        Option.some(u[key]),
-        (v): v is string => Predicate.isString(v) && String.isNonEmpty(v),
+        Option.some(input[key]),
+        (value): value is string => Predicate.isString(value) && String.isNonEmpty(value),
       )
     : Option.none();
 
@@ -301,7 +314,9 @@ const str = (u: unknown, key: string): Option.Option<string> =>
 const detailColumns = (detail: string): ReadonlyArray<string> => {
   const keys = detail.match(/^Key \((.*?)\)=\(/)?.[1];
   if (keys === undefined) return [];
-  return keys.split(", ").map((c) => (/^".*"$/.test(c) ? c.slice(1, -1).replace(/""/g, '"') : c));
+  return keys
+    .split(", ")
+    .map((part) => (/^".*"$/.test(part) ? part.slice(1, -1).replace(/""/g, '"') : part));
 };
 
 const pgKinds = HashMap.make<ReadonlyArray<readonly [string, Kind]>>(
@@ -330,7 +345,8 @@ const parsePostgres = (cause: unknown): Option.Option<Parsed> =>
           onNone: () =>
             Option.match(detail, {
               onNone: () => [],
-              onSome: (d) => (d.includes("is still referenced from table") ? [] : detailColumns(d)),
+              onSome: (digits) =>
+                digits.includes("is still referenced from table") ? [] : detailColumns(digits),
             }),
         }),
         detail,
@@ -359,20 +375,22 @@ const sqliteCodes = HashMap.fromIterable<string, number>(
 const sqliteCode = (cause: unknown): Option.Option<number> =>
   Array.findFirst(["errcode", "errno", "code", "extendedCode"], (key) => {
     if (!Predicate.hasProperty(cause, key)) return Option.none();
-    const v = cause[key];
-    if (Predicate.isNumber(v)) return Option.some(v);
-    return Predicate.isString(v) ? HashMap.get(sqliteCodes, v) : Option.none();
+    const causeEntry = cause[key];
+    if (Predicate.isNumber(causeEntry)) return Option.some(causeEntry);
+    return Predicate.isString(causeEntry) ? HashMap.get(sqliteCodes, causeEntry) : Option.none();
   });
 
 /** `u.a, u.b` → table `u`, columns `a`, `b`. */
 const sqliteColumns = (list: string) => {
-  const parts = list.split(", ").map((p) => {
-    const dot = p.lastIndexOf(".");
-    return dot === -1 ? { column: p } : { table: p.slice(0, dot), column: p.slice(dot + 1) };
+  const parts = list.split(", ").map((part) => {
+    const dot = part.lastIndexOf(".");
+    return dot === -1
+      ? { column: part }
+      : { table: part.slice(0, dot), column: part.slice(dot + 1) };
   });
   return {
-    table: Option.flatMap(Array.head(parts), (p) => Option.fromUndefinedOr(p.table)),
-    columns: parts.map((p) => p.column),
+    table: Option.flatMap(Array.head(parts), (part) => Option.fromUndefinedOr(part.table)),
+    columns: parts.map((part) => part.column),
   };
 };
 
@@ -388,8 +406,8 @@ const parseSqlite = (cause: unknown): Option.Option<Parsed> => {
   const code = sqliteCode(cause);
   const is = (expected: number) => Option.contains(code, expected);
   const after = (prefix: string): Option.Option<string> => {
-    const i = message.indexOf(prefix);
-    return i === -1 ? Option.none() : Option.some(message.slice(i + prefix.length).trim());
+    const found = message.indexOf(prefix);
+    return found === -1 ? Option.none() : Option.some(message.slice(found + prefix.length).trim());
   };
   const unique = after("UNIQUE constraint failed:");
   if (is(SQLITE_CONSTRAINT_UNIQUE) || is(SQLITE_CONSTRAINT_PRIMARYKEY) || Option.isSome(unique)) {
@@ -411,15 +429,17 @@ const parseSqlite = (cause: unknown): Option.Option<Parsed> => {
   if (is(SQLITE_CONSTRAINT_CHECK) || Option.isSome(check))
     // Named checks report their name; unnamed ones their expression.
     return Option.some(
-      makeParsed("check", { constraint: Option.filter(check, (c) => /^\w+$/.test(c)) }),
+      makeParsed("check", {
+        constraint: Option.filter(check, (character) => /^\w+$/.test(character)),
+      }),
     );
   if (is(SQLITE_CONSTRAINT_FOREIGNKEY) || message.includes("FOREIGN KEY constraint failed"))
     return Option.some(makeParsed("foreignKey"));
   return Option.none();
 };
 
-const sameColumns = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
-  a.length === b.length && a.every((c) => b.includes(c));
+const sameColumns = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
+  left.length === right.length && left.every((character) => right.includes(character));
 
 /** Fill in what the database left out from the tables' declarations. */
 const resolve = (
@@ -427,22 +447,26 @@ const resolve = (
   tables: ReadonlyArray<Table.AnyTable>,
   dialect: Dialect,
 ): Parsed => {
-  const candidates = tables.filter((t) =>
-    Option.match(parsed.table, { onNone: () => true, onSome: (n) => Table.meta(t).sqlName === n }),
+  const candidates = tables.filter((table) =>
+    Option.match(parsed.table, {
+      onNone: () => true,
+      onSome: (name) => Table.meta(table).sqlName === name,
+    }),
   );
-  const constraints = candidates.flatMap((t) => knownConstraints(t, dialect));
+  const constraints = candidates.flatMap((candidate) => knownConstraints(candidate, dialect));
   if (Option.isSome(parsed.constraint)) {
     if (Array.isReadonlyArrayNonEmpty(parsed.columns)) return parsed;
     const name = parsed.constraint.value;
-    const match = constraints.find((c) => c.name === name);
+    const match = constraints.find((constraint) => constraint.name === name);
     return match ? { ...parsed, columns: match.columns } : parsed;
   }
   if (parsed.kind !== "unique" || Array.isReadonlyArrayEmpty(parsed.columns)) return parsed;
   const match = constraints.find(
-    (c) =>
+    (constraint) =>
       (parsed.primaryKey
-        ? c.type === "primaryKey"
-        : c.type === "unique" || c.type === "primaryKey") && sameColumns(c.columns, parsed.columns),
+        ? constraint.type === "primaryKey"
+        : constraint.type === "unique" || constraint.type === "primaryKey") &&
+      sameColumns(constraint.columns, parsed.columns),
   );
   if (match) return { ...parsed, constraint: Option.some(match.name) };
   // An undeclared table, or a key SQLite made from `INTEGER PRIMARY KEY`.
@@ -473,13 +497,13 @@ export const fromSqlError = (
   return Option.map(
     dialect.name === "postgres" ? parsePostgres(reason.cause) : parseSqlite(reason.cause),
     (found) => {
-      const p = resolve(found, tables, dialect);
-      return new classes[p.kind]({
-        constraint: p.constraint,
-        table: p.table,
-        schema: p.schema,
-        columns: p.columns,
-        detail: p.detail,
+      const parsed = resolve(found, tables, dialect);
+      return new classes[parsed.kind]({
+        constraint: parsed.constraint,
+        table: parsed.table,
+        schema: parsed.schema,
+        columns: parsed.columns,
+        detail: parsed.detail,
         cause: error,
       });
     },
@@ -495,6 +519,8 @@ export const fromSqlError = (
 export const classify =
   (dialect: Dialect, tables: ReadonlyArray<Table.AnyTable>) =>
   <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E | ConstraintViolation, R> =>
-    Effect.mapError(self, (e): E | ConstraintViolation =>
-      isSqlError(e) ? Option.getOrElse(fromSqlError(e, dialect, tables), () => e) : e,
+    Effect.mapError(self, (entry): E | ConstraintViolation =>
+      isSqlError(entry)
+        ? Option.getOrElse(fromSqlError(entry, dialect, tables), () => entry)
+        : entry,
     );

@@ -79,10 +79,10 @@ export const text = () => custom("text", Schema.String);
  * fail to encode, before the database would reject them.
  */
 export const varchar = (length?: number | { readonly length?: number }) => {
-  const n = Predicate.isNumber(length) ? length : length?.length;
-  return n === undefined
+  const currentLength = Predicate.isNumber(length) ? length : length?.length;
+  return currentLength === undefined
     ? custom("varchar", Schema.String)
-    : custom(`varchar(${n})`, Schema.String.check(isMaxChars(n)));
+    : custom(`varchar(${currentLength})`, Schema.String.check(isMaxChars(currentLength)));
 };
 export const boolean = () => custom("boolean", Schema.Boolean);
 export const uuid = () => custom("uuid", Schema.String);
@@ -323,14 +323,20 @@ const customRange = <S extends Range.Subtype>(type: RangeType<S>) => {
 
 /** A column of a custom range type (`Type.range`), decoded to a `Range`. */
 export const rangeOf = <S extends Range.Subtype>(type: RangeType<S>) => {
-  const r = customRange(type);
-  return custom(r.name, r.codecs.range, { readAs: "text", dependsOn: [type] });
+  const customRangeResult = customRange(type);
+  return custom(customRangeResult.name, customRangeResult.codecs.range, {
+    readAs: "text",
+    dependsOn: [type],
+  });
 };
 
 /** A column of a custom range type's multirange, decoded to an array of `Range`s. */
 export const multirangeOf = <S extends Range.Subtype>(type: RangeType<S>) => {
-  const r = customRange(type);
-  return custom(r.multi, r.codecs.multirange, { readAs: "text", dependsOn: [type] });
+  const customRangeResult = customRange(type);
+  return custom(customRangeResult.multi, customRangeResult.codecs.multirange, {
+    readAs: "text",
+    dependsOn: [type],
+  });
 };
 
 // ---------------------------------------------------------------------------
@@ -344,7 +350,7 @@ const NumericText: Schema.Codec<string, string | number> = Schema.Union([
 ]).pipe(
   Schema.decodeTo(
     Schema.String,
-    SchemaTransformation.transform({ decode: (v) => String(v), encode: (v) => v }),
+    SchemaTransformation.transform({ decode: (value) => String(value), encode: (value) => value }),
   ),
 );
 
@@ -413,8 +419,8 @@ export function numeric(
 const hexBytes = (str: string): Option.Option<Uint8Array> => {
   if (!/^\\x([0-9a-fA-F]{2})*$/.test(str)) return Option.none();
   return Option.some(
-    Uint8Array.from({ length: (str.length - 2) / 2 }, (_, i) =>
-      Number.parseInt(str.slice(2 + i * 2, 4 + i * 2), 16),
+    Uint8Array.from({ length: (str.length - 2) / 2 }, (_, index) =>
+      Number.parseInt(str.slice(2 + index * 2, 4 + index * 2), 16),
     ),
   );
 };
@@ -531,15 +537,16 @@ const HstoreFromText: Schema.Codec<
     SchemaTransformation.transform({
       decode: (str) =>
         Record.fromEntries(
-          [...str.matchAll(hstorePair)].map((m) => [
-            unquote(m[1] ?? ""),
-            Option.map(Option.fromUndefinedOr(m[2]), unquote),
+          [...str.matchAll(hstorePair)].map((match) => [
+            unquote(match[1] ?? ""),
+            Option.map(Option.fromUndefinedOr(match[2]), unquote),
           ]),
         ),
       encode: (map) =>
         Record.toEntries(map)
           .map(
-            ([k, v]) => `${quote(k)}=>${Option.match(v, { onNone: () => "NULL", onSome: quote })}`,
+            ([key, value]) =>
+              `${quote(key)}=>${Option.match(value, { onNone: () => "NULL", onSome: quote })}`,
           )
           .join(", "),
     }),
@@ -598,7 +605,7 @@ const isJson = (ast: SchemaAST.AST): boolean =>
   SchemaAST.isObjects(ast) ||
   SchemaAST.isArrays(ast) ||
   (SchemaAST.isUnion(ast) &&
-    ast.types.every((t) => SchemaAST.isObjects(t) || SchemaAST.isArrays(t)));
+    ast.types.every((type) => SchemaAST.isObjects(type) || SchemaAST.isArrays(type)));
 
 /**
  * What Postgres stores beyond the portable columns: a UUID string

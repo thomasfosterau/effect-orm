@@ -37,8 +37,10 @@ type AnyIndex = SchemaObject.SchemaObject & { readonly name: string };
 
 /** The `CREATE INDEX` statement the migrator would run for a declared index. */
 export const createIndexSql = (index: AnyIndex): string => {
-  const key = (o: WeakKey) =>
-    SchemaObject.isSchemaObject(o) ? Snapshot.keyOf(SchemaObject.snapshot(o, ctx)) : "table:?";
+  const key = (options: WeakKey) =>
+    SchemaObject.isSchemaObject(options)
+      ? Snapshot.keyOf(SchemaObject.snapshot(options, ctx))
+      : "table:?";
   const ctx: SchemaObject.SnapshotContext = {
     dialect: Dialect.postgres,
     keyOf: key,
@@ -119,7 +121,9 @@ export const explain = (
         const byHypoName = HashMap.fromIterable(
           hypothetical.map((h) => [h.hypoName, h.index.name] as const),
         );
-        const used = plan.indexes.map((n) => Option.getOrElse(HashMap.get(byHypoName, n), () => n));
+        const used = plan.indexes.map((index) =>
+          Option.getOrElse(HashMap.get(byHypoName, index), () => index),
+        );
         return {
           plan: plan.json,
           cost: Option.getOrElse(plan.root.totalCost, () => Number.NaN),

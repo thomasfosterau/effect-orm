@@ -24,10 +24,10 @@ export const merge = (h: Harness) => {
   const { seeded } = fixture(h);
 
   describe("MERGE", () => {
-    seeded("mergeInto renders MERGE on Postgres and throws on SQLite", (db, s) =>
+    seeded("mergeInto renders MERGE on Postgres and throws on SQLite", (db, state) =>
       Effect.sync(() => {
-        const samples = Pg.Table.of(s.samples);
-        const users = Pg.Table.of(s.users);
+        const samples = Pg.Table.of(state.samples);
+        const users = Pg.Table.of(state.users);
         const query = db
           .mergeInto(samples)
           .using(users, eq(samples.int, users.id))
@@ -50,11 +50,11 @@ export const merge = (h: Harness) => {
     );
 
     describe.runIf(h.dialect.name === "postgres")("on Postgres", () => {
-      seeded("MERGE updates matched rows and inserts unmatched ones (Postgres 15+)", (db, s) =>
+      seeded("MERGE updates matched rows and inserts unmatched ones (Postgres 15+)", (db, state) =>
         Effect.gen(function* () {
           if ((yield* serverVersion(db.sql)) < 150000) return;
-          const samples = Pg.Table.of(s.samples);
-          const users = Pg.Table.of(s.users);
+          const samples = Pg.Table.of(state.samples);
+          const users = Pg.Table.of(state.users);
           yield* db.insert(samples).values([
             { int: 1, text: "old" },
             { int: 3, text: "old" },
@@ -82,49 +82,51 @@ export const merge = (h: Harness) => {
         }),
       );
 
-      seeded("MERGE tries WHEN clauses in order, and reads a subquery (Postgres 15+)", (db, s) =>
-        Effect.gen(function* () {
-          if ((yield* serverVersion(db.sql)) < 150000) return;
-          const posts = Pg.Table.of(s.posts);
-          const users = Pg.Table.of(s.users);
-          // Authors of more than one post: only Ada (1).
-          const prolific = db
-            .select({ id: users.id })
-            .from(users)
-            .innerJoin(posts, eq(posts.authorId, users.id))
-            .groupBy(users.id)
-            .having(gt(count(), 1))
-            .as("prolific");
-          yield* db
-            .mergeInto(posts)
-            .using(prolific, eq(posts.authorId, prolific.id))
-            .whenMatched(eq(posts.status, "draft"))
-            .delete()
-            .whenMatched()
-            .update({ reviewerId: prolific.id })
-            .whenNotMatched()
-            .doNothing();
-          const rows = yield* db
-            .select({ id: posts.id, reviewer: posts.reviewerId })
-            .from(posts)
-            .orderBy(asc(posts.id));
-          // Ada's draft (2) is gone; her other posts are reviewed by her.
-          expect(plain(rows)).toEqual([
-            { id: 1, reviewer: 1 },
-            { id: 3, reviewer: null },
-            { id: 4, reviewer: null },
-            { id: 5, reviewer: 1 },
-          ]);
-        }),
+      seeded(
+        "MERGE tries WHEN clauses in order, and reads a subquery (Postgres 15+)",
+        (db, state) =>
+          Effect.gen(function* () {
+            if ((yield* serverVersion(db.sql)) < 150000) return;
+            const posts = Pg.Table.of(state.posts);
+            const users = Pg.Table.of(state.users);
+            // Authors of more than one post: only Ada (1).
+            const prolific = db
+              .select({ id: users.id })
+              .from(users)
+              .innerJoin(posts, eq(posts.authorId, users.id))
+              .groupBy(users.id)
+              .having(gt(count(), 1))
+              .as("prolific");
+            yield* db
+              .mergeInto(posts)
+              .using(prolific, eq(posts.authorId, prolific.id))
+              .whenMatched(eq(posts.status, "draft"))
+              .delete()
+              .whenMatched()
+              .update({ reviewerId: prolific.id })
+              .whenNotMatched()
+              .doNothing();
+            const rows = yield* db
+              .select({ id: posts.id, reviewer: posts.reviewerId })
+              .from(posts)
+              .orderBy(asc(posts.id));
+            // Ada's draft (2) is gone; her other posts are reviewed by her.
+            expect(plain(rows)).toEqual([
+              { id: 1, reviewer: 1 },
+              { id: 3, reviewer: null },
+              { id: 4, reviewer: null },
+              { id: 5, reviewer: 1 },
+            ]);
+          }),
       );
 
       seeded(
         "MERGE ... NOT MATCHED BY SOURCE with RETURNING merge_action() (Postgres 17+)",
-        (db, s) =>
+        (db, state) =>
           Effect.gen(function* () {
             if ((yield* serverVersion(db.sql)) < 170000) return;
-            const samples = Pg.Table.of(s.samples);
-            const users = Pg.Table.of(s.users);
+            const samples = Pg.Table.of(state.samples);
+            const users = Pg.Table.of(state.users);
             yield* db.insert(samples).values([
               { int: 1, text: "old" },
               { int: 99, text: "old" },
@@ -146,8 +148,8 @@ export const merge = (h: Harness) => {
             expect(
               Array.sort(
                 rows,
-                Order.mapInput(Order.Number, (r: (typeof rows)[number]) =>
-                  Option.getOrElse(r.int, () => 0),
+                Order.mapInput(Order.Number, (result: (typeof rows)[number]) =>
+                  Option.getOrElse(result.int, () => 0),
                 ),
               ),
             ).toEqual([
@@ -162,7 +164,7 @@ export const merge = (h: Harness) => {
               .whenNotMatchedBySource()
               .delete()
               .returning();
-            expect(plain(deleted.map((r) => r.int))).toEqual([99]);
+            expect(plain(deleted.map((result) => result.int))).toEqual([99]);
           }),
       );
     });

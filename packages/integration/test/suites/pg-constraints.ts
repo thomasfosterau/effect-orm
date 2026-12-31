@@ -12,12 +12,12 @@ import { failure, type Harness, rawQuery, rootCause, setup, test } from "../harn
 const sqlState = (cause: unknown): Option.Option<string> => rootCause(cause).code;
 
 const prices = (check?: "not valid" | "valid") =>
-  Table.make("prices", { id: Column.integer().primaryKey(), amount: Column.integer() }, (t) =>
+  Table.make("prices", { id: Column.integer().primaryKey(), amount: Column.integer() }, (table) =>
     check === undefined
       ? []
       : check === "not valid"
-        ? [Constraint.check("prices_amount_check", gte(t.amount, 0)).notValid()]
-        : [Constraint.check("prices_amount_check", gte(t.amount, 0))],
+        ? [Constraint.check("prices_amount_check", gte(table.amount, 0)).notValid()]
+        : [Constraint.check("prices_amount_check", gte(table.amount, 0))],
   );
 
 export const postgresConstraints = (h: Harness) => {
@@ -28,8 +28,10 @@ export const postgresConstraints = (h: Harness) => {
       during: Column.int4range(),
       cancelled: Column.boolean().default(false),
     },
-    (t) => [
-      Constraint.exclude("slots_no_overlap").on([t.during, "&&"]).where(eq(t.cancelled, false)),
+    (table) => [
+      Constraint.exclude("slots_no_overlap")
+        .on([table.during, "&&"])
+        .where(eq(table.cancelled, false)),
     ],
   );
   const parents = Table.make("parents", { id: Column.integer().primaryKey() });
@@ -40,11 +42,13 @@ export const postgresConstraints = (h: Harness) => {
       parentId: Column.integer().named("parent_id"),
       pos: Column.integer(),
     },
-    (t) => [
-      Constraint.foreignKey({ columns: [t.parentId], foreignColumns: [parents.id] }).deferrable({
-        initiallyDeferred: true,
-      }),
-      Constraint.unique("children_pos_key").on(t.pos).deferrable(),
+    (table) => [
+      Constraint.foreignKey({ columns: [table.parentId], foreignColumns: [parents.id] }).deferrable(
+        {
+          initiallyDeferred: true,
+        },
+      ),
+      Constraint.unique("children_pos_key").on(table.pos).deferrable(),
     ],
   );
   const app = Database.make("pgconstraints", { slots, parents, children });

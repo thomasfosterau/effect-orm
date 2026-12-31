@@ -16,7 +16,7 @@ const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
 const failed = <A, E extends { readonly _tag: string }, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(
     Effect.flip,
-    Effect.map((e) => e._tag),
+    Effect.map((value) => value._tag),
   );
 
 const versionColumns = () => ({
@@ -25,9 +25,9 @@ const versionColumns = () => ({
   words: Column.integer().default(0),
 });
 
-const versions = Table.make("versions", versionColumns(), (t) => [
-  Constraint.primaryKey({ columns: [t.id, t.version] }),
-  Constraint.check("versions_words_check", gte(t.words, 0)),
+const versions = Table.make("versions", versionColumns(), (table) => [
+  Constraint.primaryKey({ columns: [table.id, table.version] }),
+  Constraint.check("versions_words_check", gte(table.words, 0)),
 ]);
 
 const links = Table.make(
@@ -37,10 +37,10 @@ const links = Table.make(
     version: Column.integer(),
     url: Column.text(),
   },
-  (t) => [
-    Constraint.unique().on(t.versionId, t.version, t.url),
+  (table) => [
+    Constraint.unique().on(table.versionId, table.version, table.url),
     Constraint.foreignKey({
-      columns: [t.versionId, t.version],
+      columns: [table.versionId, table.version],
       foreignColumns: [versions.id, versions.version],
       onDelete: "cascade",
     }),
@@ -97,9 +97,9 @@ describe("SQLite constraints", () => {
         yield* Migrator.apply(app);
         const db = yield* Client.make(app);
         yield* db.insert(versions).values({ id: 1, version: 1, words: 3 });
-        const versions2 = Table.make("versions", versionColumns(), (t) => [
-          Constraint.primaryKey({ columns: [t.id, t.version] }),
-          Constraint.check("versions_words_check", gte(t.words, 1)),
+        const versions2 = Table.make("versions", versionColumns(), (table) => [
+          Constraint.primaryKey({ columns: [table.id, table.version] }),
+          Constraint.check("versions_words_check", gte(table.words, 1)),
         ]);
         const v2 = Database.make("app", { links, versions: versions2 });
         const plan = yield* Migrator.apply(v2);
@@ -127,13 +127,14 @@ describe("SQLite constraints", () => {
             name: Column.text(),
             ownerId: Column.integer().named("owner_id"),
           },
-          (t) => [
-            Constraint.unique("pets_name_key").on(t.name).onConflict("replace"),
-            Constraint.foreignKey({ columns: [t.ownerId], foreignColumns: [owners.id] }).deferrable(
-              {
-                initiallyDeferred: true,
-              },
-            ),
+          (table) => [
+            Constraint.unique("pets_name_key").on(table.name).onConflict("replace"),
+            Constraint.foreignKey({
+              columns: [table.ownerId],
+              foreignColumns: [owners.id],
+            }).deferrable({
+              initiallyDeferred: true,
+            }),
           ],
         );
         const petsDb = Database.make("pets", { owners, pets });
@@ -160,10 +161,10 @@ describe("SQLite constraints", () => {
   it.effect("refuses NULLS NOT DISTINCT", () =>
     run(
       Effect.gen(function* () {
-        const t = Table.make("t", { a: Column.integer().nullable() }, (tb) => [
+        const table = Table.make("t", { a: Column.integer().nullable() }, (tb) => [
           Constraint.unique().on(tb.a).nullsNotDistinct(),
         ]);
-        const error = yield* Migrator.apply(Database.make("x", { t })).pipe(Effect.flip);
+        const error = yield* Migrator.apply(Database.make("x", { t: table })).pipe(Effect.flip);
         expect(error._tag).toBe("UnsupportedChangeError");
       }),
     ),
@@ -172,8 +173,8 @@ describe("SQLite constraints", () => {
   it.effect("refuses tables in a namespace (a Postgres schema)", () =>
     run(
       Effect.gen(function* () {
-        const t = Table.makeIn("core")("t", { a: Column.integer() });
-        const error = yield* Migrator.apply(Database.make("x", { t })).pipe(Effect.flip);
+        const table = Table.makeIn("core")("t", { a: Column.integer() });
+        const error = yield* Migrator.apply(Database.make("x", { t: table })).pipe(Effect.flip);
         expect(error._tag).toBe("UnsupportedChangeError");
         expect(error.message).toContain("schema");
       }),
@@ -183,8 +184,8 @@ describe("SQLite constraints", () => {
   it.effect("refuses array columns", () =>
     run(
       Effect.gen(function* () {
-        const t = Table.make("t", { a: Column.text().array() });
-        const error = yield* Migrator.apply(Database.make("x", { t })).pipe(Effect.flip);
+        const table = Table.make("t", { a: Column.text().array() });
+        const error = yield* Migrator.apply(Database.make("x", { t: table })).pipe(Effect.flip);
         expect(error._tag).toBe("UnsupportedChangeError");
         expect(error.message).toContain("array");
       }),

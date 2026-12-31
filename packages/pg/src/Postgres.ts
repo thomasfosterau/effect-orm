@@ -79,11 +79,12 @@ const instant = (...args: ReadonlyArray<unknown>): AnyCodec =>
   resultOf(Schema.DateTimeUtcFromDate, ...args);
 const int = (...args: ReadonlyArray<unknown>): AnyCodec => resultOf(SqlInt, ...args);
 
-const arg = (a: unknown, schema: AnyCodec): Node => (isExpr(a) ? a.node : param(a, schema));
+const arg = (value: unknown, schema: AnyCodec): Node =>
+  isExpr(value) ? value.node : param(value, schema);
 
 const call = (name: string, args: ReadonlyArray<Node>): Node => {
   const parts: globalThis.Array<string | Node> = [`${name}(`];
-  args.forEach((a, i) => parts.push(...(i === 0 ? [a] : [", ", a])));
+  args.forEach((node, index) => parts.push(...(index === 0 ? [node] : [", ", node])));
   parts.push(")");
   return raw(...parts);
 };
@@ -94,8 +95,8 @@ const call = (name: string, args: ReadonlyArray<Node>): Node => {
 
 const text1 =
   (name: string) =>
-  <T extends Str, L extends string>(s: Expr<T, L>): Result<Nullable<T, string>, L> =>
-    make(call(name, [s.node]), text(s));
+  <T extends Str, L extends string>(expr: Expr<T, L>): Result<Nullable<T, string>, L> =>
+    make(call(name, [expr.node]), text(expr));
 
 /** `initcap(s)`: the first letter of each word upper case, the rest lower. */
 export const initcap = text1("initcap");
@@ -112,7 +113,7 @@ const padder =
     const N extends Arg<number>,
     const F extends Arg<string> = never,
   >(
-    s: Expr<T, L>,
+    expr: Expr<T, L>,
     length: N,
     fill?: F,
   ): Result<Nullable<T | ArgType<N> | ArgType<F>, string>, L | ArgTables<N> | ArgTables<F>> =>
@@ -120,10 +121,10 @@ const padder =
       call(
         name,
         fill === undefined
-          ? [s.node, arg(length, SqlInt)]
-          : [s.node, arg(length, SqlInt), arg(fill, Schema.String)],
+          ? [expr.node, arg(length, SqlInt)]
+          : [expr.node, arg(length, SqlInt), arg(fill, Schema.String)],
       ),
-      text(s, length, fill),
+      text(expr, length, fill),
     );
 
 /** `lpad(s, length, fill)`: padded on the left (with spaces by default), or cut, to `length`. */
@@ -133,10 +134,10 @@ export const rpad = padder("rpad");
 
 /** `repeat(s, n)`. */
 export const repeat = <T extends Str, L extends string, const N extends Arg<number>>(
-  s: Expr<T, L>,
-  n: N,
+  expr: Expr<T, L>,
+  value: N,
 ): Result<Nullable<T | ArgType<N>, string>, L | ArgTables<N>> =>
-  make(call("repeat", [s.node, arg(n, SqlInt)]), text(s, n));
+  make(call("repeat", [expr.node, arg(value, SqlInt)]), text(expr, value));
 
 /** `split_part(s, delimiter, n)`: the `n`th field (from 1; negative counts from the end). */
 export const splitPart = <
@@ -145,13 +146,13 @@ export const splitPart = <
   const D extends Arg<string>,
   const N extends Arg<number>,
 >(
-  s: Expr<T, L>,
+  expr: Expr<T, L>,
   delimiter: D,
-  n: N,
+  value: N,
 ): Result<Nullable<T | ArgType<D> | ArgType<N>, string>, L | ArgTables<D> | ArgTables<N>> =>
   make(
-    call("split_part", [s.node, arg(delimiter, Schema.String), arg(n, SqlInt)]),
-    text(s, delimiter, n),
+    call("split_part", [expr.node, arg(delimiter, Schema.String), arg(value, SqlInt)]),
+    text(expr, delimiter, value),
   );
 
 /**
@@ -164,19 +165,19 @@ export const regexpReplace = <
   const P extends Arg<string>,
   const R extends Arg<string>,
 >(
-  s: Expr<T, L>,
+  expr: Expr<T, L>,
   pattern: P,
   replacement: R,
   flags?: string,
 ): Result<Nullable<T | ArgType<P> | ArgType<R>, string>, L | ArgTables<P> | ArgTables<R>> =>
   make(
     call("regexp_replace", [
-      s.node,
+      expr.node,
       arg(pattern, Schema.String),
       arg(replacement, Schema.String),
       ...(flags === undefined ? [] : [param(flags, Schema.String)]),
     ]),
-    text(s, pattern, replacement, flags),
+    text(expr, pattern, replacement, flags),
   );
 
 /** `concat_ws(separator, ...parts)`: joined with `separator`, NULL parts skipped. */
@@ -188,8 +189,8 @@ export const concatWs = <const P extends ReadonlyArray<Arg<string>>>(
     call("concat_ws", [
       param(separator, Schema.String),
       // concat_ws takes "any": a plain value needs its type.
-      ...parts.map((p) =>
-        isExpr(p) ? p.node : raw("CAST(", param(p, Schema.String), " AS text)"),
+      ...parts.map((part) =>
+        isExpr(part) ? part.node : raw("CAST(", param(part, Schema.String), " AS text)"),
       ),
     ]),
     Schema.String,
@@ -200,29 +201,35 @@ const predicate = <T, L extends string>(node: Node, ...args: ReadonlyArray<unkno
 
 /** `s ~ pattern` (or `~*`, ignoring case): whether a POSIX regular expression matches. */
 export const matches = <T extends Str, L extends string, const P extends Arg<string>>(
-  s: Expr<T, L>,
+  expr: Expr<T, L>,
   pattern: P,
   options?: { readonly caseInsensitive?: boolean },
 ): Result<Nullable<T | ArgType<P>, boolean>, L | ArgTables<P>> =>
   predicate(
-    raw("(", s.node, options?.caseInsensitive ? " ~* " : " ~ ", arg(pattern, Schema.String), ")"),
-    s,
+    raw(
+      "(",
+      expr.node,
+      options?.caseInsensitive ? " ~* " : " ~ ",
+      arg(pattern, Schema.String),
+      ")",
+    ),
+    expr,
     pattern,
   );
 
 /** `s ILIKE pattern`: `LIKE`, ignoring case. */
 export const ilike = <T extends Str, L extends string, const P extends Arg<string>>(
-  s: Expr<T, L>,
+  expr: Expr<T, L>,
   pattern: P,
 ): Result<Nullable<T | ArgType<P>, boolean>, L | ArgTables<P>> =>
-  predicate(raw("(", s.node, " ILIKE ", arg(pattern, Schema.String), ")"), s, pattern);
+  predicate(raw("(", expr.node, " ILIKE ", arg(pattern, Schema.String), ")"), expr, pattern);
 
 /** `starts_with(s, prefix)` (Postgres 11+). */
 export const startsWith = <T extends Str, L extends string, const P extends Arg<string>>(
-  s: Expr<T, L>,
+  expr: Expr<T, L>,
   prefix: P,
 ): Result<Nullable<T | ArgType<P>, boolean>, L | ArgTables<P>> =>
-  predicate(call("starts_with", [s.node, arg(prefix, Schema.String)]), s, prefix);
+  predicate(call("starts_with", [expr.node, arg(prefix, Schema.String)]), expr, prefix);
 
 // ---------------------------------------------------------------------------
 // Time
@@ -348,8 +355,8 @@ export const genRandomUuid = (): Result<string, never> =>
 export const random = (): Result<number, never> => make(raw("random()"), SqlNumber);
 
 /** `pg_typeof(x)`: the type of a value, as its name. */
-export const pgTypeof = <T, L extends string>(x: Expr<T, L>): Result<string, L> =>
-  make(raw("pg_typeof(", x.node, ")::text"), Schema.String);
+export const pgTypeof = <T, L extends string>(expr: Expr<T, L>): Result<string, L> =>
+  make(raw("pg_typeof(", expr.node, ")::text"), Schema.String);
 
 // ---------------------------------------------------------------------------
 // Aggregates
@@ -369,32 +376,32 @@ export function arrayAgg<T, L extends string>(
   e: Expr<T, L>,
 ): Windowable<Option.Option<ReadonlyArray<T>>, L | PostgresOnly>;
 export function arrayAgg(
-  e: Expr<unknown, string>,
+  expr: Expr<unknown, string>,
   options?: AggregateOrder<string>,
 ): Windowable<unknown, string> | FilterableAggregate<unknown, string> {
-  const callNode = raw("array_agg(", e.node, ...aggregateOrder(options), ")");
-  const schema = nullable(Schema.Array(e.schema));
+  const callNode = raw("array_agg(", expr.node, ...aggregateOrder(options), ")");
+  const schema = nullable(Schema.Array(expr.schema));
   return options ? filterableAggregate(callNode, schema) : aggregate(callNode, schema);
 }
 
 /** `bool_and(p)`: whether `p` holds on every row (NULLs skipped), or NULL over none. */
 export const boolAnd = <L extends string>(
-  p: Expr<OrNullable<boolean>, L>,
+  expr: Expr<OrNullable<boolean>, L>,
 ): Windowable<Option.Option<boolean>, L | PostgresOnly> =>
-  aggregate(raw("bool_and(", p.node, ")"), nullable(SqlBoolean));
+  aggregate(raw("bool_and(", expr.node, ")"), nullable(SqlBoolean));
 
 /** `bool_or(p)`: whether `p` holds on some row (NULLs skipped), or NULL over none. */
 export const boolOr = <L extends string>(
-  p: Expr<OrNullable<boolean>, L>,
+  expr: Expr<OrNullable<boolean>, L>,
 ): Windowable<Option.Option<boolean>, L | PostgresOnly> =>
-  aggregate(raw("bool_or(", p.node, ")"), nullable(SqlBoolean));
+  aggregate(raw("bool_or(", expr.node, ")"), nullable(SqlBoolean));
 
 type Num = OrNullable<number>;
 
 const stat =
   (name: string) =>
-  <L extends string>(e: Expr<Num, L>): Windowable<Option.Option<number>, L | PostgresOnly> =>
-    aggregate(raw(`${name}(`, e.node, ")"), nullable(SqlNumber));
+  <L extends string>(expr: Expr<Num, L>): Windowable<Option.Option<number>, L | PostgresOnly> =>
+    aggregate(raw(`${name}(`, expr.node, ")"), nullable(SqlNumber));
 
 /** `stddev(e)` (the sample standard deviation), or NULL over fewer than two rows. */
 export const stddev = stat("stddev");
@@ -412,10 +419,10 @@ export const varSamp = stat("var_samp");
 const stat2 =
   (name: string) =>
   <L1 extends string, L2 extends string>(
-    y: Expr<Num, L1>,
-    x: Expr<Num, L2>,
+    firstExpr: Expr<Num, L1>,
+    secondExpr: Expr<Num, L2>,
   ): Windowable<Option.Option<number>, L1 | L2 | PostgresOnly> =>
-    aggregate(raw(`${name}(`, y.node, ", ", x.node, ")"), nullable(SqlNumber));
+    aggregate(raw(`${name}(`, firstExpr.node, ", ", secondExpr.node, ")"), nullable(SqlNumber));
 
 /** `corr(y, x)`: the correlation coefficient. */
 export const corr = stat2("corr");
@@ -433,13 +440,15 @@ export interface WithinGroup {
   readonly direction?: "asc" | "desc";
 }
 
-const withinGroup = (e: Expr<unknown, string>, options?: WithinGroup): Node =>
-  raw(" WITHIN GROUP (ORDER BY ", e.node, options?.direction === "desc" ? " DESC)" : ")");
+const withinGroup = (expr: Expr<unknown, string>, options?: WithinGroup): Node =>
+  raw(" WITHIN GROUP (ORDER BY ", expr.node, options?.direction === "desc" ? " DESC)" : ")");
 
-const fraction = (f: number): string => {
-  if (!(f >= 0 && f <= 1))
-    throw new DeclarationError({ message: `A percentile is a fraction from 0 to 1, not ${f}` });
-  return String(f);
+const fraction = (value: number): string => {
+  if (!(value >= 0 && value <= 1))
+    throw new DeclarationError({
+      message: `A percentile is a fraction from 0 to 1, not ${value}`,
+    });
+  return String(value);
 };
 
 /**
@@ -449,12 +458,12 @@ const fraction = (f: number): string => {
  * `.filter(...)` but no window.
  */
 export const percentileCont = <L extends string>(
-  f: number,
-  e: Expr<Num, L>,
+  value: number,
+  expr: Expr<Num, L>,
   options?: WithinGroup,
 ): FilterableAggregate<Option.Option<number>, L | PostgresOnly> =>
   filterableAggregate(
-    raw(`percentile_cont(${fraction(f)})`, withinGroup(e, options)),
+    raw(`percentile_cont(${fraction(value)})`, withinGroup(expr, options)),
     nullable(SqlNumber),
   );
 
@@ -464,13 +473,13 @@ export const percentileCont = <L extends string>(
  * type), or NULL over no rows.
  */
 export const percentileDisc = <T, L extends string>(
-  f: number,
-  e: Expr<T, L>,
+  value: number,
+  expr: Expr<T, L>,
   options?: WithinGroup,
 ): FilterableAggregate<Option.Option<T>, L | PostgresOnly> =>
   filterableAggregate(
-    raw(`percentile_disc(${fraction(f)})`, withinGroup(e, options)),
-    nullable(e.schema),
+    raw(`percentile_disc(${fraction(value)})`, withinGroup(expr, options)),
+    nullable(expr.schema),
   );
 
 /**
@@ -478,20 +487,20 @@ export const percentileDisc = <T, L extends string>(
  * in the sort order among ties), or NULL over no rows.
  */
 export const mode = <T, L extends string>(
-  e: Expr<T, L>,
+  expr: Expr<T, L>,
   options?: WithinGroup,
 ): FilterableAggregate<Option.Option<T>, L | PostgresOnly> =>
-  filterableAggregate(raw("mode()", withinGroup(e, options)), nullable(e.schema));
+  filterableAggregate(raw("mode()", withinGroup(expr, options)), nullable(expr.schema));
 
 const hypothetical =
   (name: string, schema: AnyCodec) =>
   <T, L extends string, L2 extends string = never>(
     value: NoInfer<T> | Expr<OrNullable<NoInfer<T>>, L2>,
-    e: Expr<T, L>,
+    expr: Expr<T, L>,
     options?: WithinGroup,
   ): NoInfer<FilterableAggregate<number, L | L2 | PostgresOnly>> =>
     filterableAggregate(
-      raw(`${name}(`, arg(value, e.schema), ")", withinGroup(e, options)),
+      raw(`${name}(`, arg(value, expr.schema), ")", withinGroup(expr, options)),
       schema,
     );
 
@@ -527,8 +536,8 @@ const quantifier =
       return make(raw(`${word} `, parenthesized(source)), schema);
     }
     // SAFETY: what is left of `Quantifier`'s arguments after a subquery is an array expression.
-    const e = source as Expr<unknown, string>;
-    return make(raw(`${word} (`, e.node, ")"), Schema.Unknown);
+    const currentSource = source as Expr<unknown, string>;
+    return make(raw(`${word} (`, currentSource.node, ")"), Schema.Unknown);
   };
 
 /**
@@ -559,8 +568,8 @@ const srfCalls = new WeakMap<
   }
 >();
 
-const seriesNumber = (n: number, type: string): Node =>
-  raw("CAST(", param(n, Schema.Finite), ` AS ${type})`);
+const seriesNumber = (count: number, type: string): Node =>
+  raw("CAST(", param(count, Schema.Finite), ` AS ${type})`);
 
 /**
  * `generate_series(start, stop, step)` as a source named `alias`: the
@@ -653,16 +662,16 @@ export const unnest = <
     throw new DeclarationError({ message: `unnest("${alias}") needs a column` });
   const codec = (col: UnnestColumn<any>): AnyCodec =>
     col.config.notNull ? col.schema : nullable(col.schema);
-  const casts = Record.toEntries(columns).map(([k, col]) => {
+  const casts = Record.toEntries(columns).map(([key, col]) => {
     // SAFETY: `arrays` holds an array for each declared column, by key.
-    const array = (arrays as globalThis.Record<string, ReadonlyArray<unknown>>)[k] ?? [];
+    const array = (arrays as globalThis.Record<string, ReadonlyArray<unknown>>)[key] ?? [];
     return raw("CAST(", param(array, Schema.Array(codec(col))), ` AS ${col.config.sqlType}[])`);
   });
-  const args = casts.flatMap((cast, i) => (i ? [", ", cast] : [cast]));
+  const args = casts.flatMap((cast, index) => (index ? [", ", cast] : [cast]));
   const ordinality = options?.ordinality;
   const names = [...keys, ...(ordinality ? [ordinality] : [])].map(quoteId).join(", ");
   const fields: globalThis.Record<string, AnyCodec> = Record.fromEntries(
-    Record.toEntries(columns).map(([k, col]) => [k, codec(col)]),
+    Record.toEntries(columns).map(([key, col]) => [key, codec(col)]),
   );
   const columnFields = { ...fields };
   if (ordinality) fields[ordinality] = SqlInt;
@@ -741,12 +750,12 @@ export const rowsFrom = <
         message: `rowsFrom("${alias}"): give ordinality to rowsFrom, not to its sources`,
       });
     calls.push(...srf.calls);
-    Array.forEach(Record.toEntries(srf.fields), ([k, codec]) => {
-      if (k in fields)
+    Array.forEach(Record.toEntries(srf.fields), ([key, codec]) => {
+      if (key in fields)
         throw new DeclarationError({
-          message: `rowsFrom("${alias}"): two sources have a column "${k}"`,
+          message: `rowsFrom("${alias}"): two sources have a column "${key}"`,
         });
-      fields[k] = nullable(codec);
+      fields[key] = nullable(codec);
     });
   });
   const ordinality = options?.ordinality;
@@ -761,7 +770,7 @@ export const rowsFrom = <
     source: variant({
       postgres: raw(
         "ROWS FROM (",
-        ...calls.flatMap((callNode, i) => (i ? [", ", callNode] : [callNode])),
+        ...calls.flatMap((callNode, index) => (index ? [", ", callNode] : [callNode])),
         `)${ordinality ? " WITH ORDINALITY" : ""} AS ${quoteId(alias)}(${names})`,
       ),
     }),
@@ -774,7 +783,7 @@ type Tables<Es extends ReadonlyArray<Expr<unknown, string>>> = Exclude<
 >;
 
 const list = (es: ReadonlyArray<Expr<unknown, string>>): globalThis.Array<Node | string> =>
-  es.flatMap((e, i) => (i ? [", ", e.node] : [e.node]));
+  es.flatMap((expr, index) => (index ? [", ", expr.node] : [expr.node]));
 
 const groupingSet = (node: Node): any => ({
   ...make(node, Schema.Unknown),
@@ -810,7 +819,7 @@ export const groupingSets = <const Ss extends ReadonlyArray<ReadonlyArray<Expr<u
   groupingSet(
     raw(
       "GROUPING SETS (",
-      ...sets.flatMap((set, i) => [...(i ? [", "] : []), "(", ...list(set), ")"]),
+      ...sets.flatMap((set, index) => [...(index ? [", "] : []), "(", ...list(set), ")"]),
       ")",
     ),
   );
@@ -879,23 +888,25 @@ export const tableSample = <T extends Table.AnyTable>(
   percent: number,
   options?: TableSampleOptions,
 ): T => {
-  const m = Table.meta(table);
+  const metaResult = Table.meta(table);
   const real = Table.qualifiedName(table);
   const node: SubqueryNode = {
     _tag: "Subquery",
-    render: (c) => {
-      let sql = (m.namespace ? `${c.quote(m.namespace)}.` : "") + c.quote(m.sqlName);
-      if (m.name !== m.sqlName) sql += ` AS ${c.quote(m.name)}`;
-      sql += ` TABLESAMPLE ${method.toUpperCase()} (${c.node(param(percent, Schema.Finite))})`;
+    render: (compiler) => {
+      let sql =
+        (metaResult.namespace ? `${compiler.quote(metaResult.namespace)}.` : "") +
+        compiler.quote(metaResult.sqlName);
+      if (metaResult.name !== metaResult.sqlName) sql += ` AS ${compiler.quote(metaResult.name)}`;
+      sql += ` TABLESAMPLE ${method.toUpperCase()} (${compiler.node(param(percent, Schema.Finite))})`;
       if (options?.repeatable !== undefined)
-        sql += ` REPEATABLE (${c.node(param(options.repeatable, Schema.Finite))})`;
+        sql += ` REPEATABLE (${compiler.node(param(options.repeatable, Schema.Finite))})`;
       return sql;
     },
     sources: [real],
   };
   return {
     ...table,
-    [Table.TableTypeId]: { ...m, source: variant({ postgres: node }) },
+    [Table.TableTypeId]: { ...metaResult, source: variant({ postgres: node }) },
   };
 };
 
@@ -911,12 +922,17 @@ const elementCodec = (codec: AnyCodec): AnyCodec => {
   const schema = nonNull(codec);
   // SAFETY: array schemas keep their element in `value` and unions their members in `members`;
   // reading an absent one is `undefined`.
-  const s = schema as { readonly value?: AnyCodec; readonly members?: ReadonlyArray<AnyCodec> };
-  if (s.value && schema.ast._tag === "Arrays") return s.value;
+  const currentSchema = schema as {
+    readonly value?: AnyCodec;
+    readonly members?: ReadonlyArray<AnyCodec>;
+  };
+  if (currentSchema.value && schema.ast._tag === "Arrays") return currentSchema.value;
   return Option.getOrElse(
-    Array.findFirst(s.members ?? [], (m) => {
-      const e = elementCodec(m);
-      return e !== Schema.Unknown ? Option.some(e) : Option.none();
+    Array.findFirst(currentSchema.members ?? [], (anyCodec) => {
+      const elementCodecResult = elementCodec(anyCodec);
+      return elementCodecResult !== Schema.Unknown
+        ? Option.some(elementCodecResult)
+        : Option.none();
     }),
     (): AnyCodec => Schema.Unknown,
   );
@@ -1038,10 +1054,13 @@ export const arrayCat = <
   B extends OrNullable<ReadonlyArray<NoInfer<Element<A>>>>,
   L2 extends string,
 >(
-  a: Expr<A, L>,
-  b: Expr<B, L2>,
+  firstExpr: Expr<A, L>,
+  secondExpr: Expr<B, L2>,
 ): Result<Nullable<A & B, ReadonlyArray<Element<A>>>, L | L2> =>
-  make(call("array_cat", [a.node, b.node]), nullable(Schema.Array(elementCodec(a.schema))));
+  make(
+    call("array_cat", [firstExpr.node, secondExpr.node]),
+    nullable(Schema.Array(elementCodec(firstExpr.schema))),
+  );
 
 /** `array_remove(array, value)`: `array` without the elements equal to `value`. */
 export const arrayRemove = <
@@ -1104,8 +1123,8 @@ type RangeArg<E> =
 /** An element of `E`, or a range or multirange over it. */
 type ElementOrRange<E> = Arg<E> | RangeArg<E>;
 
-const rangeInfo = (e: Expr<unknown, string>, fn: string): Range.RangeInfo => {
-  const info = Range.infoOf(e.schema);
+const rangeInfo = (expr: Expr<unknown, string>, fn: string): Range.RangeInfo => {
+  const info = Range.infoOf(expr.schema);
   if (Option.isNone(info))
     throw new DeclarationError({
       message: `Postgres.${fn} needs a range or multirange column or expression`,
@@ -1114,18 +1133,19 @@ const rangeInfo = (e: Expr<unknown, string>, fn: string): Range.RangeInfo => {
 };
 
 /** A range or multirange value, cast to its type; an expression as is. */
-const rangeOperand = (info: Range.RangeInfo, x: unknown): Node => {
-  if (isExpr(x)) return x.node;
-  if (globalThis.Array.isArray(x)) {
-    return raw("CAST(", param(x, info.multirangeCodec), ` AS ${info.multirangeType})`);
+const rangeOperand = (info: Range.RangeInfo, item: unknown): Node => {
+  if (isExpr(item)) return item.node;
+  if (globalThis.Array.isArray(item)) {
+    return raw("CAST(", param(item, info.multirangeCodec), ` AS ${info.multirangeType})`);
   }
-  return raw("CAST(", param(x, info.rangeCodec), ` AS ${info.base})`);
+  return raw("CAST(", param(item, info.rangeCodec), ` AS ${info.base})`);
 };
 
 /** An element, a range or a multirange, cast to its type; an expression as is. */
-const elementOrRange = (info: Range.RangeInfo, x: unknown): Node => {
-  if (isExpr(x) || globalThis.Array.isArray(x) || Range.isRange(x)) return rangeOperand(info, x);
-  return raw("CAST(", param(x, info.elementCodec), ` AS ${info.element})`);
+const elementOrRange = (info: Range.RangeInfo, item: unknown): Node => {
+  if (isExpr(item) || globalThis.Array.isArray(item) || Range.isRange(item))
+    return rangeOperand(info, item);
+  return raw("CAST(", param(item, info.elementCodec), ` AS ${info.element})`);
 };
 
 const rangeTest =
@@ -1135,17 +1155,17 @@ const rangeTest =
     L extends string,
     const X extends RangeArg<NoInfer<RangeElement<R>>>,
   >(
-    a: Expr<R, L>,
-    b: X,
+    expr: Expr<R, L>,
+    value: X,
   ): Result<Nullable<R | ArgType<X>, boolean>, L | ArgTables<X>> =>
     make(
-      raw("(", a.node, ` ${op} `, rangeOperand(rangeInfo(a, name), b), ")"),
-      resultOf(SqlBoolean, a, b),
+      raw("(", expr.node, ` ${op} `, rangeOperand(rangeInfo(expr, name), value), ")"),
+      resultOf(SqlBoolean, expr, value),
     );
 
 /**
  * `range @> x`: the range (or multirange) contains the element, range or
- * multirange `x`.
+ * multirange `item`.
  *
  *     where(Postgres.rangeContains(bookings.during, now))
  */
@@ -1155,25 +1175,25 @@ export const rangeContains = <
   const X extends ElementOrRange<NoInfer<RangeElement<R>>>,
 >(
   range: Expr<R, L>,
-  x: X,
+  item: X,
 ): Result<Nullable<R | ArgType<X>, boolean>, L | ArgTables<X>> =>
   make(
-    raw("(", range.node, " @> ", elementOrRange(rangeInfo(range, "rangeContains"), x), ")"),
-    resultOf(SqlBoolean, range, x),
+    raw("(", range.node, " @> ", elementOrRange(rangeInfo(range, "rangeContains"), item), ")"),
+    resultOf(SqlBoolean, range, item),
   );
 
-/** `x <@ range`: the element, range or multirange `x` is inside the range. */
+/** `x <@ range`: the element, range or multirange `item` is inside the range. */
 export const rangeContainedBy = <
   R extends OrNullable<AnyRange>,
   L extends string,
   const X extends ElementOrRange<NoInfer<RangeElement<R>>>,
 >(
-  x: X,
+  item: X,
   range: Expr<R, L>,
 ): Result<Nullable<R | ArgType<X>, boolean>, L | ArgTables<X>> =>
   make(
-    raw("(", elementOrRange(rangeInfo(range, "rangeContainedBy"), x), " <@ ", range.node, ")"),
-    resultOf(SqlBoolean, range, x),
+    raw("(", elementOrRange(rangeInfo(range, "rangeContainedBy"), item), " <@ ", range.node, ")"),
+    resultOf(SqlBoolean, range, item),
   );
 
 /** `a && b`: the ranges share a point. */
@@ -1196,12 +1216,12 @@ const rangeSet =
     L extends string,
     const X extends RangeArg<NoInfer<RangeElement<R>>>,
   >(
-    a: Expr<R, L>,
-    b: X,
+    expr: Expr<R, L>,
+    value: X,
   ): Result<Nullable<R | ArgType<X>, NonNull<R>>, L | ArgTables<X>> =>
     rangeValued(
-      raw("(", a.node, ` ${op} `, rangeOperand(rangeInfo(a, name), b), ")"),
-      resultOf(nonNull(a.schema), a, b),
+      raw("(", expr.node, ` ${op} `, rangeOperand(rangeInfo(expr, name), value), ")"),
+      resultOf(nonNull(expr.schema), expr, value),
     );
 
 /** `a + b`: the union of the ranges (an error if they don't touch; multiranges always). */
@@ -1249,13 +1269,13 @@ export const rangeMerge = <
   L extends string,
   const X extends RangeArg<NoInfer<RangeElement<R>>> = never,
 >(
-  a: Expr<R, L>,
-  b?: X,
+  expr: Expr<R, L>,
+  value?: X,
 ): Result<Nullable<R | ArgType<X>, Range.Range<RangeElement<R>>>, L | ArgTables<X>> => {
-  const info = rangeInfo(a, "rangeMerge");
+  const info = rangeInfo(expr, "rangeMerge");
   return rangeValued(
-    call("range_merge", b === undefined ? [a.node] : [a.node, rangeOperand(info, b)]),
-    resultOf(info.rangeCodec, a, b),
+    call("range_merge", value === undefined ? [expr.node] : [expr.node, rangeOperand(info, value)]),
+    resultOf(info.rangeCodec, expr, value),
   );
 };
 
@@ -1277,12 +1297,15 @@ export const range = <
 ): Result<Range.Range<Range.ElementOf<T>>, ArgTables<Lo> | ArgTables<Hi>> => {
   const element = Range.elementCodec(type);
   const info = { element: Range.elementSqlType(type) };
-  const renderBound = (x: unknown): Node =>
-    Option.isOption(x)
-      ? Option.match(x, { onNone: () => raw(`CAST(NULL AS ${info.element})`), onSome: renderBound })
-      : isExpr(x)
-        ? x.node
-        : raw("CAST(", param(x, element), ` AS ${info.element})`);
+  const renderBound = (item: unknown): Node =>
+    Option.isOption(item)
+      ? Option.match(item, {
+          onNone: () => raw(`CAST(NULL AS ${info.element})`),
+          onSome: renderBound,
+        })
+      : isExpr(item)
+        ? item.node
+        : raw("CAST(", param(item, element), ` AS ${info.element})`);
   return rangeValued(
     call(type, [renderBound(lower), renderBound(upper), param(bounds, Schema.String)]),
     Range.rangeCodec(type),

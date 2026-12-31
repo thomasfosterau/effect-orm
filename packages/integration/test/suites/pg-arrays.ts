@@ -98,8 +98,12 @@ export const postgresArrays = (h: Harness) => {
           .update(lists)
           .set({ tags: Postgres.arrayAppend(lists.tags, "new") })
           .where(eq(Postgres.cardinality(lists.tags), 0));
-        const b = yield* db.select({ tags: lists.tags }).from(lists).where(eq(lists.id, 2)).one();
-        expect(b.tags).toEqual(["new"]);
+        const oneResult = yield* db
+          .select({ tags: lists.tags })
+          .from(lists)
+          .where(eq(lists.id, 2))
+          .one();
+        expect(oneResult.tags).toEqual(["new"]);
       }),
     );
   });

@@ -127,11 +127,11 @@ describe("Client", () => {
         const replicas = [yield* memory(), yield* memory()];
         yield* Effect.forEach(
           replicas,
-          (sql, i) =>
+          (sql, index) =>
             Effect.andThen(
               migrate(app, sql),
               sql.unsafe(
-                `INSERT INTO users (name, email) VALUES ('replica ${i}', 'r${i}@example.com')`,
+                `INSERT INTO users (name, email) VALUES ('replica ${index}', 'r${index}@example.com')`,
               ),
             ),
           { concurrency: 1, discard: true },
@@ -143,7 +143,7 @@ describe("Client", () => {
           }),
         );
         const name = db.select({ name: users.name }).from(users).one();
-        const seen = [yield* name, yield* name, yield* name].map((r) => r.name);
+        const seen = [yield* name, yield* name, yield* name].map((result) => result.name);
         expect(seen).toEqual(["replica 0", "replica 1", "replica 0"]);
       }),
     ),

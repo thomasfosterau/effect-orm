@@ -16,11 +16,13 @@ const actions = (fk: { readonly onDelete?: string; readonly onUpdate?: string })
 
 /** The affinity a column's declared type gives it (SQLite's rules, in order). */
 const affinity = (type: string): "INTEGER" | "TEXT" | "BLOB" | "REAL" | "NUMERIC" => {
-  const t = type.toUpperCase();
-  if (t.includes("INT")) return "INTEGER";
-  if (t.includes("CHAR") || t.includes("CLOB") || t.includes("TEXT")) return "TEXT";
-  if (t === "" || t.includes("BLOB")) return "BLOB";
-  if (t.includes("REAL") || t.includes("FLOA") || t.includes("DOUB")) return "REAL";
+  const upperCase = type.toUpperCase();
+  if (upperCase.includes("INT")) return "INTEGER";
+  if (upperCase.includes("CHAR") || upperCase.includes("CLOB") || upperCase.includes("TEXT"))
+    return "TEXT";
+  if (upperCase === "" || upperCase.includes("BLOB")) return "BLOB";
+  if (upperCase.includes("REAL") || upperCase.includes("FLOA") || upperCase.includes("DOUB"))
+    return "REAL";
   return "NUMERIC";
 };
 
@@ -29,11 +31,18 @@ const affinity = (type: string): "INTEGER" | "TEXT" | "BLOB" | "REAL" | "NUMERIC
  * affinity gives, or `ANY` for numeric affinity.
  */
 export const strictType = (type: string): string => {
-  const t = type.toUpperCase();
-  if (t === "INT" || t === "INTEGER" || t === "REAL" || t === "TEXT" || t === "BLOB" || t === "ANY")
-    return t;
-  const a = affinity(t);
-  return a === "NUMERIC" ? "ANY" : a;
+  const upperCase = type.toUpperCase();
+  if (
+    upperCase === "INT" ||
+    upperCase === "INTEGER" ||
+    upperCase === "REAL" ||
+    upperCase === "TEXT" ||
+    upperCase === "BLOB" ||
+    upperCase === "ANY"
+  )
+    return upperCase;
+  const affinityText = affinity(upperCase);
+  return affinityText === "NUMERIC" ? "ANY" : affinityText;
 };
 
 /**
@@ -71,33 +80,40 @@ export const columnDefinition = (col: Snapshot.ColumnSnapshot, strict: boolean =
   return line;
 };
 
-export const constraintDefinition = (table: string, c: Snapshot.ConstraintSnapshot): string => {
-  const body = constraintBody(c, {
+export const constraintDefinition = (
+  table: string,
+  constraintSnapshot: Snapshot.ConstraintSnapshot,
+): string => {
+  const body = constraintBody(constraintSnapshot, {
     columnList,
-    unique: (k) =>
-      k.nullsNotDistinct
-        ? Migration.unsupported(`SQLite has no UNIQUE NULLS NOT DISTINCT (${table}.${k.name})`)
-        : `UNIQUE (${columnList(k.columns)})`,
-    foreignKey: (k) =>
-      `FOREIGN KEY (${columnList(k.columns)}) REFERENCES ${quote(k.references.table)}(${columnList(k.references.columns)})${actions(k)}${k.deferrable ? ` DEFERRABLE INITIALLY ${k.deferrable === "deferred" ? "DEFERRED" : "IMMEDIATE"}` : ""}`,
-    exclude: (k) =>
-      Migration.unsupported(`SQLite has no exclusion constraints (${table}.${k.name})`),
+    unique: (unique) =>
+      unique.nullsNotDistinct
+        ? Migration.unsupported(`SQLite has no UNIQUE NULLS NOT DISTINCT (${table}.${unique.name})`)
+        : `UNIQUE (${columnList(unique.columns)})`,
+    foreignKey: (foreignKey) =>
+      `FOREIGN KEY (${columnList(foreignKey.columns)}) REFERENCES ${quote(foreignKey.references.table)}(${columnList(foreignKey.references.columns)})${actions(foreignKey)}${foreignKey.deferrable ? ` DEFERRABLE INITIALLY ${foreignKey.deferrable === "deferred" ? "DEFERRED" : "IMMEDIATE"}` : ""}`,
+    exclude: (exclude) =>
+      Migration.unsupported(`SQLite has no exclusion constraints (${table}.${exclude.name})`),
   });
-  if (c.deferrable !== undefined && c.type !== "foreignKey") {
-    return Migration.unsupported(`SQLite only defers foreign keys (${table}.${c.name})`);
+  if (constraintSnapshot.deferrable !== undefined && constraintSnapshot.type !== "foreignKey") {
+    return Migration.unsupported(
+      `SQLite only defers foreign keys (${table}.${constraintSnapshot.name})`,
+    );
   }
-  if (c.notValid) {
-    return Migration.unsupported(`SQLite has no NOT VALID constraints (${table}.${c.name})`);
+  if (constraintSnapshot.notValid) {
+    return Migration.unsupported(
+      `SQLite has no NOT VALID constraints (${table}.${constraintSnapshot.name})`,
+    );
   }
   const conflict =
-    c.onConflict === undefined
+    constraintSnapshot.onConflict === undefined
       ? ""
-      : c.type === "primaryKey" || c.type === "unique"
-        ? ` ON CONFLICT ${c.onConflict.toUpperCase()}`
+      : constraintSnapshot.type === "primaryKey" || constraintSnapshot.type === "unique"
+        ? ` ON CONFLICT ${constraintSnapshot.onConflict.toUpperCase()}`
         : Migration.unsupported(
-            `ON CONFLICT is for primary keys and unique constraints (${table}.${c.name})`,
+            `ON CONFLICT is for primary keys and unique constraints (${table}.${constraintSnapshot.name})`,
           );
-  return `CONSTRAINT ${quote(c.name)} ${body}${conflict}`;
+  return `CONSTRAINT ${quote(constraintSnapshot.name)} ${body}${conflict}`;
 };
 
 /** Table options of Postgres, which SQLite has no form of. */
@@ -123,8 +139,8 @@ export const createTable = (table: Snapshot.TableSnapshot, name: string = table.
     readonly withoutRowid?: boolean;
   };
   Option.map(
-    Array.findFirst(postgresOptions, (k) => k in options),
-    (k) => Migration.unsupported(`Table ${table.name}: SQLite has no ${k} (a Postgres option)`),
+    Array.findFirst(postgresOptions, (postgresOption) => postgresOption in options),
+    (key) => Migration.unsupported(`Table ${table.name}: SQLite has no ${key} (a Postgres option)`),
   );
   const strict = options.strict === true;
   const suffix = [
@@ -132,7 +148,9 @@ export const createTable = (table: Snapshot.TableSnapshot, name: string = table.
     ...(strict ? ["STRICT"] : []),
   ].join(", ");
   return `CREATE TABLE ${quote(name)} (\n  ${[
-    ...table.definition.columns.map((c) => columnDefinition(c, strict)),
-    ...(table.definition.constraints ?? []).map((c) => constraintDefinition(table.name, c)),
+    ...table.definition.columns.map((column) => columnDefinition(column, strict)),
+    ...(table.definition.constraints ?? []).map((constraintSnapshot) =>
+      constraintDefinition(table.name, constraintSnapshot),
+    ),
   ].join(",\n  ")}\n)${suffix ? ` ${suffix}` : ""}`;
 };

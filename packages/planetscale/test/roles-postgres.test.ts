@@ -70,7 +70,7 @@ describe.skipIf(url === undefined)("Postgres roles and grants (real Postgres)", 
         const left = yield* sql.unsafe<{ rolname: string }>(
           `SELECT rolname FROM pg_roles WHERE rolname IN ('reader_${id}', '${login}')`,
         );
-        expect(left.map((r) => r.rolname)).toEqual([login]);
+        expect(left.map((result) => result.rolname)).toEqual([login]);
         yield* sql.unsafe(`REVOKE USAGE ON SCHEMA "${schema}" FROM "${login}"`);
         yield* sql.unsafe(`DROP ROLE "${login}"`);
       }),

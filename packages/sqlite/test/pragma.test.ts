@@ -29,7 +29,7 @@ const posts = Table.make(
     author: Column.integer(),
     title: Column.text().default("untitled"),
   },
-  (t) => [Constraint.foreignKey({ columns: [t.author], foreignColumns: [authors.id] })],
+  (table) => [Constraint.foreignKey({ columns: [table.author], foreignColumns: [authors.id] })],
 );
 const byAuthor = Index.make("posts_by_author", posts, [posts.author]);
 const app = Database.make("x", { authors, posts, byAuthor });
@@ -58,7 +58,7 @@ describe("SQLite pragmas", () => {
         const sql = yield* SqlClient.SqlClient;
         yield* Migrator.apply(app);
         const info = yield* Pragma.tableInfo(posts);
-        expect(info.map((c) => c.name)).toEqual(["id", "author", "title"]);
+        expect(info.map((columnInfo) => columnInfo.name)).toEqual(["id", "author", "title"]);
         expect(info[0]).toMatchObject({ primaryKey: 1, notNull: false });
         expect(plain(info[1])).toMatchObject({ notNull: true, defaultValue: null, primaryKey: 0 });
         expect(info[2]?.defaultValue).toEqual(Option.some("'untitled'"));

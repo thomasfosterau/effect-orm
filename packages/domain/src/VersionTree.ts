@@ -77,6 +77,7 @@ import * as View from "@thomasfosterau/effect-orm/View";
 import * as Data from "effect/Data";
 import { cast } from "effect/Function";
 import * as Option from "effect/Option";
+import * as Order from "effect/Order";
 import * as Schema from "effect/Schema";
 import type * as DateTime from "effect/DateTime";
 import * as Model from "@thomasfosterau/effect-domain/VersionTree";
@@ -483,9 +484,9 @@ export function tables<
   const identity: Table.AnyTable = make(
     identityName,
     { id: idKey().defaultSql("gen_random_uuid()"), type: typeColumn(), ...root.identityColumns },
-    (t: any) => [
-      Constraint.unique(`${identityName}_id_type_unique`).on(t.id, t.type),
-      ...(root.identityConstraints?.(t) ?? []),
+    (target: any) => [
+      Constraint.unique(`${identityName}_id_type_unique`).on(target.id, target.type),
+      ...(root.identityConstraints?.(target) ?? []),
     ],
   );
   const identityId = columnOf(identity, "id");
@@ -500,10 +501,10 @@ export function tables<
       actor: configuredActorColumn(),
       ...root.versionColumns,
     },
-    (t: any) => [
-      Constraint.primaryKey({ name: `${versionName}_pkey`, columns: [t.id, t.version] }),
-      Constraint.check(`${versionName}_action_valid`, inList(t.action, VERSION_ACTIONS)),
-      ...(root.versionConstraints?.(t) ?? []),
+    (target: any) => [
+      Constraint.primaryKey({ name: `${versionName}_pkey`, columns: [target.id, target.version] }),
+      Constraint.check(`${versionName}_action_valid`, inList(target.action, VERSION_ACTIONS)),
+      ...(root.versionConstraints?.(target) ?? []),
     ],
   );
 
@@ -517,7 +518,10 @@ export function tables<
       fail(`level "${name}" is built after a level that needs it`),
     );
   // Parents first, so a level's parent tables exist when it is built.
-  const ordered = [...tree.levels].sort((a, b) => a.ancestors.length - b.ancestors.length);
+  const ordered = Array.sort(
+    tree.levels,
+    Order.mapInput(Order.Number, (level: (typeof tree.levels)[number]) => level.ancestors.length),
+  );
   Array.forEach(ordered, (level) => {
     const parent = Option.match(level.parent, {
       onNone: () => ({ name: identityName, stable: identity, version }),
@@ -555,11 +559,11 @@ export function tables<
         type: typeColumn(),
         ...hook.stableColumns,
       },
-      (t: any) => [
-        Constraint.unique(`${level.name}_id_type_unique`).on(t.id, t.type),
+      (target: any) => [
+        Constraint.unique(`${level.name}_id_type_unique`).on(target.id, target.type),
         Constraint.foreignKey({
           name: `${level.name}_id_type_fk`,
-          columns: [t.id, t.type],
+          columns: [target.id, target.type],
           // SAFETY: the parent's `(id, type)` key has the same column types as this level's.
           foreignColumns: [parentId, parentType] as any,
           ...definedKeys({
@@ -570,8 +574,8 @@ export function tables<
               : undefined,
           }),
         }),
-        Constraint.check(`${level.name}_type_valid`, inList(t.type, level.subtreeLeaves)),
-        ...(hook.stableConstraints?.(t) ?? []),
+        Constraint.check(`${level.name}_type_valid`, inList(target.type, level.subtreeLeaves)),
+        ...(hook.stableConstraints?.(target) ?? []),
       ],
     );
     const stableId = columnOf(stable, "id");
@@ -588,13 +592,16 @@ export function tables<
         ...versionOwn,
         ...hook.columns,
       },
-      (t: any) => [
-        Constraint.primaryKey({ name: `${level.name}_version_pkey`, columns: [t.id, t.version] }),
+      (target: any) => [
+        Constraint.primaryKey({
+          name: `${level.name}_version_pkey`,
+          columns: [target.id, target.version],
+        }),
         // Cascade, as the stable `id` key does: deleting a node deletes its
         // root version rows, which this key would otherwise refuse.
         Constraint.foreignKey({
           name: `${level.name}_version_${Table.getName(parentVersion)}_fk`,
-          columns: [t.id, t.version],
+          columns: [target.id, target.version],
           // SAFETY: the parent version table's `(id, version)` has the same column types as this
           // one's.
           foreignColumns: [
@@ -603,7 +610,7 @@ export function tables<
           ] as any,
           onDelete: "cascade",
         }),
-        ...(hook.constraints?.(t) ?? []),
+        ...(hook.constraints?.(target) ?? []),
       ],
     );
     MutableHashMap.set(built, level.name, { stable, version: levelVersion });
@@ -620,11 +627,11 @@ export function tables<
       levelFacts[key] = make(
         name,
         { id: idColumn(), version: versionColumn(), [key]: builder },
-        (t: any) => [
-          Constraint.primaryKey({ name: `${name}_pkey`, columns: [t.id, t.version] }),
+        (target: any) => [
+          Constraint.primaryKey({ name: `${name}_pkey`, columns: [target.id, target.version] }),
           Constraint.foreignKey({
             name: `${name}_${Table.getName(levelVersion)}_fk`,
-            columns: [t.id, t.version],
+            columns: [target.id, target.version],
             // SAFETY: the level version table's `(id, version)` has the same column types as the
             // fact table's.
             foreignColumns: [
@@ -653,11 +660,14 @@ export function tables<
         [key]: typeColumn(),
         ...spec.columns,
       },
-      (t: any) => [
-        Constraint.primaryKey({ name: `${name}_pkey`, columns: [t.id, t.version, t[key]] }),
+      (target: any) => [
+        Constraint.primaryKey({
+          name: `${name}_pkey`,
+          columns: [target.id, target.version, target[key]],
+        }),
         Constraint.foreignKey({
           name: `${name}_${Table.getName(leafVersion)}_fk`,
-          columns: [t.id, t.version],
+          columns: [target.id, target.version],
           // SAFETY: the leaf version table's `(id, version)` has the same column types as the keyed
           // table's.
           foreignColumns: [columnOf(leafVersion, "id"), columnOf(leafVersion, "version")] as any,
@@ -682,10 +692,10 @@ export function tables<
         actor: configuredActorColumn(),
         recordedAt: timestampColumn().named("recorded_at"),
       },
-      (t: any) => [
+      (target: any) => [
         Constraint.foreignKey({
           name: `${name}_${versionName}_fk`,
-          columns: [t.id, t.version],
+          columns: [target.id, target.version],
           // SAFETY: the version table's `(id, version)` has the same column types as the pointer
           // log's.
           foreignColumns: [columnOf(version, "id"), columnOf(version, "version")] as any,
@@ -1000,7 +1010,7 @@ export const views = <
 
   /** `NOT EXISTS` a root version of node `id` newer than `version`: keeps head rows only. */
   const noNewer = (
-    q: View.QueryBuilders,
+    queryBuilders: View.QueryBuilders,
     driver: Table.AnyTable,
     id: AnyExpr,
     version: AnyExpr,
@@ -1008,7 +1018,7 @@ export const views = <
     const newer = Table.alias(rootVersion, "newer");
     return notExists(
       // SAFETY: the views are built from the runtime tree, so their queries are untyped (`Query`).
-      (q.select({ one: sql`1` }) as Query)
+      (queryBuilders.select({ one: sql`1` }) as Query)
         .from(newer)
         .correlate(driver)
         .where(and(eq(columnOf(newer, "id"), id), gt(columnOf(newer, "version"), version))),
@@ -1028,7 +1038,7 @@ export const views = <
    * pointer's effective fact.
    */
   const leafQuery = (
-    q: View.QueryBuilders,
+    queryBuilders: View.QueryBuilders,
     view: string,
     leaf: string,
     options: {
@@ -1048,7 +1058,7 @@ export const views = <
         // SAFETY: the views are built from the runtime tree, so their queries are untyped
         // (`Query`).
         (
-          q.selectDistinctOn([columnOf(log, "id")], {
+          queryBuilders.selectDistinctOn([columnOf(log, "id")], {
             id: columnOf(log, "id"),
             version: columnOf(log, "version"),
             at: columnOf(log, "at"),
@@ -1092,7 +1102,7 @@ export const views = <
     ]);
     const joined = Option.isSome(fact) ? path : path.filter((name) => name !== leaf);
     // SAFETY: the views are built from the runtime tree, so their queries are untyped (`Query`).
-    let query: Query = (q.select(selection) as Query)
+    let query: Query = (queryBuilders.select(selection) as Query)
       .from(driver)
       .innerJoin(rootVersion, at(rootVersion))
       .innerJoin(identity, onId(id)(identity));
@@ -1113,15 +1123,17 @@ export const views = <
     );
     return query.where(
       headRow
-        ? noNewer(q, headRow, columnOf(headRow, "id"), columnOf(headRow, "version"))
-        : noNewer(q, driver, id, version),
+        ? noNewer(queryBuilders, headRow, columnOf(headRow, "id"), columnOf(headRow, "version"))
+        : noNewer(queryBuilders, driver, id, version),
     );
   };
 
   const leaves = Record.fromEntries(
     tree.leaves.map((leaf) => [
       leaf,
-      makeView(`${leaf}_view`, (q) => leafQuery(q, `view "${leaf}_view"`, leaf)),
+      makeView(`${leaf}_view`, (queryBuilders) =>
+        leafQuery(queryBuilders, `view "${leaf}_view"`, leaf),
+      ),
     ]),
   );
 
@@ -1140,7 +1152,12 @@ export const views = <
       if (spec === undefined) return [];
       const name = `${leaf}_${spec.name}_view`;
       return [
-        [leaf, makeView(name, (q) => leafQuery(q, `view "${name}"`, leaf, { keyed: spec.table }))],
+        [
+          leaf,
+          makeView(name, (queryBuilders) =>
+            leafQuery(queryBuilders, `view "${name}"`, leaf, { keyed: spec.table }),
+          ),
+        ],
       ];
     }),
   );
@@ -1171,7 +1188,9 @@ export const views = <
               const name = `${leaf}_${pointer}_view`;
               return [
                 leaf,
-                makeView(name, (q) => leafQuery(q, `view "${name}"`, leaf, { pointer: of })),
+                makeView(name, (queryBuilders) =>
+                  leafQuery(queryBuilders, `view "${name}"`, leaf, { pointer: of }),
+                ),
               ];
             }),
           ),
@@ -1183,8 +1202,11 @@ export const views = <
               return [
                 [
                   leaf,
-                  makeView(name, (q) =>
-                    leafQuery(q, `view "${name}"`, leaf, { keyed: spec.table, pointer: of }),
+                  makeView(name, (queryBuilders) =>
+                    leafQuery(queryBuilders, `view "${name}"`, leaf, {
+                      keyed: spec.table,
+                      pointer: of,
+                    }),
                   ),
                 ],
               ];
@@ -1232,11 +1254,11 @@ export const views = <
       );
     const projections = leavesBelow.map((leaf) => entry.project?.(leaf, pathColumns(leaf)) ?? {});
     const keys = Record.keys(projections[0] ?? {});
-    projections.forEach((projected, i) => {
+    projections.forEach((projected, index) => {
       const these = Record.keys(projected);
       if (these.join(",") !== keys.join(",")) {
         fail(
-          `branch "${name}"'s project returns (${these.join(", ")}) for "${leavesBelow[i]}" but (${keys.join(", ")}) for "${leavesBelow[0]}"`,
+          `branch "${name}"'s project returns (${these.join(", ")}) for "${leavesBelow[index]}" but (${keys.join(", ")}) for "${leavesBelow[0]}"`,
         );
       }
     });
@@ -1249,8 +1271,8 @@ export const views = <
         const first = Array.getUnsafe(values, 0);
         if (values.every((value) => value === first)) return [key, first];
         const arms = values.map(
-          (value, i) =>
-            sql`WHEN ${sql.raw(`'${Array.getUnsafe(leavesBelow, i).replaceAll("'", "''")}'`)} THEN ${value}`,
+          (value, index) =>
+            sql`WHEN ${sql.raw(`'${Array.getUnsafe(leavesBelow, index).replaceAll("'", "''")}'`)} THEN ${value}`,
         );
         return [key, sql`CASE ${type} ${sql.join(arms, " ")} END`.as(first.schema)];
       }),
@@ -1259,7 +1281,7 @@ export const views = <
     const read = HashSet.fromIterable(
       Record.values(projection).flatMap((value) => [...tablesOf(value.node)]),
     );
-    return makeView(`${name}_view`, (q) => {
+    return makeView(`${name}_view`, (queryBuilders) => {
       const versionZero = Table.alias(rootVersion, "version_zero");
       const driver = levelTables(name).version;
       const id = columnOf(driver, "id");
@@ -1281,7 +1303,7 @@ export const views = <
         { source: "project", selection: projection },
       ]);
       // SAFETY: the views are built from the runtime tree, so their queries are untyped (`Query`).
-      let query: Query = (q.select(selection) as Query)
+      let query: Query = (queryBuilders.select(selection) as Query)
         .from(driver)
         .innerJoin(rootVersion, at(rootVersion))
         .innerJoin(identity, onId(id)(identity))
@@ -1319,7 +1341,11 @@ export const views = <
         exists(
           // SAFETY: the views are built from the runtime tree, so their queries are untyped
           // (`Query`).
-          (q.select({ one: sql`1` }) as Query).from(table).correlate(driver).where(on).offset(0),
+          (queryBuilders.select({ one: sql`1` }) as Query)
+            .from(table)
+            .correlate(driver)
+            .where(on)
+            .offset(0),
         );
       const arms = leavesBelow.map((leaf) => {
         const present = [
@@ -1336,7 +1362,7 @@ export const views = <
       });
       const failClosed: Expr<boolean, string> =
         sql`CASE ${type} ${sql.join(arms, " ")} ELSE false END`.as(Schema.Boolean);
-      return query.where(and(noNewer(q, driver, id, version), failClosed));
+      return query.where(and(noNewer(queryBuilders, driver, id, version), failClosed));
     });
   }
 
@@ -1389,9 +1415,9 @@ export const group = (
     items.push(
       ...Record.values(derived.leaves),
       ...Record.values(derived.keyed),
-      ...Record.values(derived.pointers).flatMap((p) => [
-        ...Record.values(p.leaves),
-        ...Record.values(p.keyed),
+      ...Record.values(derived.pointers).flatMap((value) => [
+        ...Record.values(value.leaves),
+        ...Record.values(value.keyed),
       ]),
       ...Record.values(derived.branches),
     );

@@ -84,14 +84,14 @@ export type AnyExtension = Extension<string, any>;
 
 export const TypeId: unique symbol = Symbol.for("effect-orm/sqlite/Extension");
 
-/** Whether `u` is a SQLite extension. */
-export const isExtension = (u: unknown): u is AnyExtension =>
-  Predicate.isObjectOrArray(u) && TypeId in u;
+/** Whether `input` is a SQLite extension. */
+export const isExtension = (input: unknown): input is AnyExtension =>
+  Predicate.isObjectOrArray(input) && TypeId in input;
 
 const resolve = (load: ExtensionOptions["load"]): Option.Option<Load> =>
   Option.map(Option.fromUndefinedOr(load), (given) => {
-    const l = Predicate.isFunction(given) ? given() : given;
-    return Predicate.isString(l) ? { path: l } : l;
+    const currentGiven = Predicate.isFunction(given) ? given() : given;
+    return Predicate.isString(currentGiven) ? { path: currentGiven } : currentGiven;
   });
 
 /**
@@ -136,16 +136,16 @@ export const collect = (
 ): ReadonlyArray<AnyExtension> => {
   const out: globalThis.Array<AnyExtension> = [];
   const seen = MutableHashSet.empty<string>();
-  const visit = (e: AnyExtension) => {
-    if (MutableHashSet.has(seen, e.name)) return;
-    MutableHashSet.add(seen, e.name);
-    e.requires.forEach(visit);
-    out.push(e);
+  const visit = (anyExtension: AnyExtension) => {
+    if (MutableHashSet.has(seen, anyExtension.name)) return;
+    MutableHashSet.add(seen, anyExtension.name);
+    anyExtension.requires.forEach(visit);
+    out.push(anyExtension);
   };
   Array.forEach(items, (item) => {
     if (Database.isDatabase(item)) {
-      Array.forEach(Record.values(item.objects), (o) => {
-        if (isExtension(o)) visit(o);
+      Array.forEach(Record.values(item.objects), (value) => {
+        if (isExtension(value)) visit(value);
       });
     } else visit(item);
   });
@@ -174,15 +174,15 @@ export const loadInto = (
 ): Effect.Effect<void, SqlError> =>
   Effect.forEach(
     collect(...items),
-    (e) =>
+    (anyExtension) =>
       Effect.suspend((): Effect.Effect<void, SqlError> => {
-        const resolved = e.library();
+        const resolved = anyExtension.library();
         if (Option.isNone(resolved)) return Effect.void;
         const library = resolved.value;
         if (library.entryPoint !== undefined) {
           return Effect.die(
             new DeclarationError({
-              message: `Extension "${e.name}" has entry point ${library.entryPoint}, which @effect/sql-sqlite-node can't pass to sqlite3_load_extension`,
+              message: `Extension "${anyExtension.name}" has entry point ${library.entryPoint}, which @effect/sql-sqlite-node can't pass to sqlite3_load_extension`,
             }),
           );
         }

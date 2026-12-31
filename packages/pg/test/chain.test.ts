@@ -22,7 +22,7 @@ const users2 = Table.make(
     lastName: Column.text().named("last_name"),
     logins: Column.integer().default(0),
   },
-  (t) => [Constraint.check("users_logins_check", gte(t.logins, 0))],
+  (table) => [Constraint.check("users_logins_check", gte(table.logins, 0))],
 );
 const settings = Table.make("settings", {
   key: Column.text().primaryKey(),
@@ -102,7 +102,7 @@ describe("Database.add on Postgres", () => {
           // At version 2 already, with no steps recorded.
           yield* Migrator.apply(Database.make("app", { users: users2 }));
           const plan = yield* Migrator.plan(app);
-          expect(plan.steps.map((s) => s.step)).toEqual([2]);
+          expect(plan.steps.map((step) => step.step)).toEqual([2]);
           yield* Migrator.apply(app);
           expect((yield* (yield* Client.make(app)).select().from(settings)).length).toBe(1);
         }),

@@ -61,10 +61,10 @@ export const refresh = (
   options?: { readonly concurrently?: boolean },
 ): Effect.Effect<void, SqlError, SqlClient.SqlClient> =>
   Effect.flatMap(SqlClient.SqlClient, (sql) => {
-    const m = Table.meta(view);
+    const tableMeta = Table.meta(view);
     return Effect.asVoid(
       sql.unsafe(
-        `REFRESH MATERIALIZED VIEW${options?.concurrently ? " CONCURRENTLY" : ""} ${Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(m.namespace), m.sqlName)}`,
+        `REFRESH MATERIALIZED VIEW${options?.concurrently ? " CONCURRENTLY" : ""} ${Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(tableMeta.namespace), tableMeta.sqlName)}`,
       ),
     );
   });

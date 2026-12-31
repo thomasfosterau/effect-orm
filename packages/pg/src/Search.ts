@@ -61,7 +61,7 @@ const configNode = (value: Config<string>): Node =>
 
 const call = (name: string, args: ReadonlyArray<Node>): Node => {
   const parts: globalThis.Array<string | Node> = [`${name}(`];
-  args.forEach((a, i) => parts.push(...(i ? [", ", a] : [a])));
+  args.forEach((arg, index) => parts.push(...(index ? [", ", arg] : [arg])));
   return raw(...parts, ")");
 };
 
@@ -168,7 +168,7 @@ const rank =
   ): Expr<NullIf<T | Q, number>, L | R | PostgresOnly> => {
     const args: globalThis.Array<Node> = [];
     if (options.weights) {
-      if (options.weights.some((w) => !Number.isFinite(w)))
+      if (options.weights.some((weight) => !Number.isFinite(weight)))
         throw new DeclarationError({ message: `${name}: weights must be finite numbers` });
       args.push(raw(`'{${options.weights.join(",")}}'::float4[]`));
     }
@@ -224,8 +224,8 @@ type TextPair = <A extends Text<string>, B extends Text<string>>(
 
 const textPair =
   (name: string): TextPair =>
-  (a, b) =>
-    number(call(name, [textNode(a), textNode(b)]), a, b);
+  (firstValue, secondValue) =>
+    number(call(name, [textNode(firstValue), textNode(secondValue)]), firstValue, secondValue);
 
 /** `similarity`: from 0 (no trigram shared) to 1 (the same trigrams). */
 export const similarity: TextPair = textPair("similarity");
@@ -239,8 +239,11 @@ type TextMatch = <A extends Text<string>, B extends Text<string>>(
 
 const textMatch =
   (op: string): TextMatch =>
-  (a, b) =>
-    make(raw("(", textNode(a), ` ${op} `, textNode(b), ")"), resultOf(SqlBoolean, a, b));
+  (firstValue, secondValue) =>
+    make(
+      raw("(", textNode(firstValue), ` ${op} `, textNode(secondValue), ")"),
+      resultOf(SqlBoolean, firstValue, secondValue),
+    );
 
 /**
  * `a % b`: `similarity(a, b)` is above `pg_trgm.similarity_threshold`

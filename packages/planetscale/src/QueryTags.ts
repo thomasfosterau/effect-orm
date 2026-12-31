@@ -64,10 +64,12 @@ const firstInvalid = (tags: Tags): Option.Option<InvalidTagError> =>
 export const comment = (tags: Tags): string => {
   const entries = Array.sort(
     Record.toEntries(tags),
-    Order.mapInput(Order.String, ([k]: readonly [string, string]) => k),
+    Order.mapInput(Order.String, ([key]: readonly [string, string]) => key),
   );
   if (Array.isReadonlyArrayEmpty(entries)) return "";
-  const pairs = entries.map(([k, v]) => `${encodeURIComponent(k)}='${encodeURIComponent(v)}'`);
+  const pairs = entries.map(
+    ([key, value]) => `${encodeURIComponent(key)}='${encodeURIComponent(value)}'`,
+  );
   return `/*${pairs.join(",")}*/`;
 };
 
@@ -92,7 +94,7 @@ export interface Options {
   readonly traceparent?: boolean;
 }
 
-const hex = (s: string, length: number) => s.length === length && /^[0-9a-f]+$/.test(s);
+const hex = (text: string, length: number) => text.length === length && /^[0-9a-f]+$/.test(text);
 
 /**
  * An `effect/sql` statement transformer appending the current tags. It

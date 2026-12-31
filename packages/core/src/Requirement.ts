@@ -46,13 +46,13 @@ export type With<A, R extends string> = [R] extends [never] ? A : A & Requires<R
 /** Marks a value as needing `R`, for an object built at run time whose type must carry the requirement. */
 export const needing =
   <const R extends string>() =>
-  <A>(a: A): A & Requires<R> =>
+  <A>(value: A): A & Requires<R> =>
     // SAFETY: `Requires` is a phantom, never read at run time.
-    cast<A, A & Requires<R>>(a);
+    cast<A, A & Requires<R>>(value);
 
 /** Marks a value as providing `P`, for an object built at run time whose type must carry it. */
 export const providing =
   <const P extends string>() =>
-  <A>(a: A): A & Provides<P> =>
+  <A>(value: A): A & Provides<P> =>
     // SAFETY: `Provides` is a phantom, never read at run time.
-    cast<A, A & Provides<P>>(a);
+    cast<A, A & Provides<P>>(value);

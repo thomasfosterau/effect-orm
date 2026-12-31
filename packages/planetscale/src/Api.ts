@@ -126,7 +126,7 @@ export const make = (options: ApiOptions): Effect.Effect<ApiClient, never, HttpC
                   });
             if (response.status >= 200 && response.status < 300) return json;
             const body = Schema.decodeUnknownOption(ErrorBody)(json);
-            const code = Option.flatMap(body, (b) => Option.fromUndefinedOr(b.code));
+            const code = Option.flatMap(body, (other) => Option.fromUndefinedOr(other.code));
             const message =
               Option.isSome(body) && body.value.message !== undefined
                 ? body.value.message
@@ -214,7 +214,7 @@ export const RoleInfo = Schema.Struct({
 export type RoleInfo = typeof RoleInfo.Type;
 
 const path = (...segments: ReadonlyArray<string>) =>
-  segments.map((s) => `/${encodeURIComponent(s)}`).join("");
+  segments.map((segment) => `/${encodeURIComponent(segment)}`).join("");
 
 // ---------------------------------------------------------------------------
 // Branches
@@ -240,8 +240,8 @@ export interface CreateBranchOptions {
 export const createBranch = (database: string, options: CreateBranchOptions) =>
   Effect.gen(function* () {
     const api = yield* Api;
-    const p = path("databases", database, "branches");
-    const json = yield* api.request("POST", p, {
+    const pathText = path("databases", database, "branches");
+    const json = yield* api.request("POST", pathText, {
       body: {
         name: options.name,
         ...definedKeys({
@@ -254,14 +254,14 @@ export const createBranch = (database: string, options: CreateBranchOptions) =>
         }),
       },
     });
-    return yield* decode(BranchInfo, `POST ${p}`)(json);
+    return yield* decode(BranchInfo, `POST ${pathText}`)(json);
   });
 
 export const getBranch = (database: string, branch: string) =>
   Effect.gen(function* () {
     const api = yield* Api;
-    const p = path("databases", database, "branches", branch);
-    return yield* decode(BranchInfo, `GET ${p}`)(yield* api.request("GET", p));
+    const pathText = path("databases", database, "branches", branch);
+    return yield* decode(BranchInfo, `GET ${pathText}`)(yield* api.request("GET", pathText));
   });
 
 export const deleteBranch = (database: string, branch: string) =>
@@ -291,7 +291,7 @@ export const waitForBranch = (database: string, branch: string, options: WaitOpt
       () => new BranchNotReadyError({ database, branch }),
     ),
     Effect.retry({
-      while: (e) => Predicate.isTagged(e, "BranchNotReadyError"),
+      while: (error) => Predicate.isTagged(error, "BranchNotReadyError"),
       schedule: Schedule.spaced(options.interval ?? Duration.seconds(2)),
     }),
     Effect.timeoutOrElse({
@@ -320,14 +320,14 @@ export interface CreateRoleOptions {
 export const createRole = (database: string, branch: string, options: CreateRoleOptions = {}) =>
   Effect.gen(function* () {
     const api = yield* Api;
-    const p = path("databases", database, "branches", branch, "roles");
-    const json = yield* api.request("POST", p, {
+    const pathText = path("databases", database, "branches", branch, "roles");
+    const json = yield* api.request("POST", pathText, {
       body: {
         ...definedKeys({ name: options.name, ttl: options.ttl }),
         inherited_roles: options.inheritedRoles ?? [],
       },
     });
-    return yield* decode(RoleInfo, `POST ${p}`)(json);
+    return yield* decode(RoleInfo, `POST ${pathText}`)(json);
   });
 
 /**

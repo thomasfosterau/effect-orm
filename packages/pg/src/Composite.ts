@@ -72,71 +72,72 @@ export const parseRow = (text: string): Option.Option<ReadonlyArray<Option.Optio
   if (text[0] !== "(" || text[text.length - 1] !== ")") return Option.none();
   const out: globalThis.Array<Option.Option<string>> = [];
   const end = text.length - 1;
-  let i = 1;
+  let index = 1;
   for (;;) {
     // One field starts at i and runs to the next top-level "," or the closing ")".
-    if (i === end || text[i] === ",") {
+    if (index === end || text[index] === ",") {
       out.push(Option.none());
     } else {
       let value = "";
-      if (text[i] === '"') {
-        i++;
+      if (text[index] === '"') {
+        index++;
         for (;;) {
-          if (i >= end) return Option.none();
-          const c = text.charAt(i);
-          if (c === "\\") {
-            value += text[i + 1] ?? "";
-            i += 2;
-          } else if (c === '"') {
-            if (text[i + 1] === '"') {
+          if (index >= end) return Option.none();
+          const character = text.charAt(index);
+          if (character === "\\") {
+            value += text[index + 1] ?? "";
+            index += 2;
+          } else if (character === '"') {
+            if (text[index + 1] === '"') {
               value += '"';
-              i += 2;
+              index += 2;
             } else {
-              i++;
+              index++;
               break;
             }
           } else {
-            value += c;
-            i++;
+            value += character;
+            index++;
           }
         }
       } else {
-        while (i < end && text[i] !== ",") value += text[i++];
+        while (index < end && text[index] !== ",") value += text[index++];
       }
       out.push(Option.some(value));
     }
-    if (i === end) return Option.some(out);
-    if (text[i] !== ",") return Option.none();
-    i++;
+    if (index === end) return Option.some(out);
+    if (text[index] !== ",") return Option.none();
+    index++;
   }
 };
 
 /** A row's text form from its fields' texts (`none` for NULL). */
 export const formatRow = (fields: ReadonlyArray<Option.Option<string>>): string =>
   `(${fields
-    .map((f) =>
-      Option.match(f, {
+    .map((field) =>
+      Option.match(field, {
         onNone: () => "",
-        onSome: (t) => `"${t.replaceAll("\\", "\\\\").replaceAll('"', '""')}"`,
+        onSome: (text) => `"${text.replaceAll("\\", "\\\\").replaceAll('"', '""')}"`,
       }),
     )
     .join(",")})`;
 
 const hex = (bytes: Uint8Array) =>
-  `\\x${globalThis.Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
+  `\\x${globalThis.Array.from(bytes, (index) => index.toString(16).padStart(2, "0")).join("")}`;
 
 const isJson = (sqlType: string) => /^jsonb?$/i.test(sqlType);
 const decodeJsonText = SchemaParser.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
 /** A field's text as a driver would give its value, by its SQL type (JSON aside). */
 const fromText = (sqlType: string, text: string): string | number | boolean | Uint8Array => {
-  const t = sqlType.toLowerCase();
-  if (t === "boolean" || t === "bool") return text === "t" || text === "true";
-  if (/^(smallint|integer|int|int2|int4|real|float4|float8|double precision)$/.test(t))
+  const lowerCase = sqlType.toLowerCase();
+  if (lowerCase === "boolean" || lowerCase === "bool") return text === "t" || text === "true";
+  if (/^(smallint|integer|int|int2|int4|real|float4|float8|double precision)$/.test(lowerCase))
     return Number(text);
-  if (t === "bytea" && text.startsWith("\\x")) {
+  if (lowerCase === "bytea" && text.startsWith("\\x")) {
     const out = new Uint8Array((text.length - 2) / 2);
-    for (let i = 0; i < out.length; i++) out[i] = parseInt(text.slice(2 + i * 2, 4 + i * 2), 16);
+    for (let index = 0; index < out.length; index++)
+      out[index] = parseInt(text.slice(2 + index * 2, 4 + index * 2), 16);
     return out;
   }
   return text;
@@ -156,13 +157,16 @@ const toText = (value: unknown): string =>
           ? jsonText(value)
           : String(value);
 
-const fieldCodec = (b: AnyBuilder): AnyCodec => (b.config.notNull ? b.schema : nullable(b.schema));
+const fieldCodec = (anyBuilder: AnyBuilder): AnyCodec =>
+  anyBuilder.config.notNull ? anyBuilder.schema : nullable(anyBuilder.schema);
 
 const codecFor = <F extends Fields>(name: string, fields: F) => {
   const entries = Record.toEntries(fields);
   // SAFETY: the struct of the fields' decoded types decodes and encodes `Value<F>`.
   const typeSchema = Schema.Struct(
-    Record.fromEntries(entries.map(([k, b]) => [k, Schema.toType(fieldCodec(b))])),
+    Record.fromEntries(
+      entries.map(([key, anyBuilder]) => [key, Schema.toType(fieldCodec(anyBuilder))]),
+    ),
   ) as Schema.Codec<Value<F>, Value<F>, never, never>;
   // SAFETY: the text form decodes to `Value<F>` through the struct above.
   return Schema.String.pipe(
@@ -178,20 +182,21 @@ const codecFor = <F extends Fields>(name: string, fields: F) => {
           return Effect.map(
             Effect.forEach(
               entries,
-              ([, b], i) => {
-                const decode = SchemaParser.decodeUnknownEffect(fieldCodec(b));
-                return Option.match(Option.flatten(Array.get(parts, i)), {
+              ([, anyBuilder], index) => {
+                const decode = SchemaParser.decodeUnknownEffect(fieldCodec(anyBuilder));
+                return Option.match(Option.flatten(Array.get(parts, index)), {
                   onNone: () => decode(null),
                   onSome: (part) =>
-                    isJson(b.config.sqlType)
+                    isJson(anyBuilder.config.sqlType)
                       ? Effect.flatMap(decodeJsonText(part), decode)
-                      : decode(fromText(b.config.sqlType, part)),
+                      : decode(fromText(anyBuilder.config.sqlType, part)),
                 });
               },
               { concurrency: 1 },
             ),
             // SAFETY: the values are the fields' values, in the fields' order.
-            (values) => Record.fromEntries(entries.map(([k], i) => [k, values[i]])) as Value<F>,
+            (values) =>
+              Record.fromEntries(entries.map(([key], index) => [key, values[index]])) as Value<F>,
           );
         },
         encode: (value: Value<F>) =>
@@ -199,10 +204,16 @@ const codecFor = <F extends Fields>(name: string, fields: F) => {
             Effect.forEach(
               entries,
               // SAFETY: the value is a `Value<F>`, a record of the fields.
-              ([k, b]) => SchemaParser.encodeUnknownEffect(fieldCodec(b))((value as MutableRow)[k]),
+              ([key, anyBuilder]) =>
+                SchemaParser.encodeUnknownEffect(fieldCodec(anyBuilder))(
+                  (value as MutableRow)[key],
+                ),
               { concurrency: 1 },
             ),
-            (encoded) => formatRow(encoded.map((v) => Option.map(Option.fromNullishOr(v), toText))),
+            (encoded) =>
+              formatRow(
+                encoded.map((innerValue) => Option.map(Option.fromNullishOr(innerValue), toText)),
+              ),
           ),
       }),
     ),
@@ -222,9 +233,13 @@ export const make = <const F extends Fields>(
       name,
       namespace: options?.namespace,
       snapshot: (ctx) => ({
-        dependsOn: Record.values(fields).flatMap((b) => b.config.dependsOn.map(ctx.keyOf)),
+        dependsOn: Record.values(fields).flatMap((anyBuilder) =>
+          anyBuilder.config.dependsOn.map(ctx.keyOf),
+        ),
         definition: {
-          fields: Record.toEntries(fields).map(([k, b]) => [k, b.config.sqlType] as const),
+          fields: Record.toEntries(fields).map(
+            ([key, anyBuilder]) => [key, anyBuilder.config.sqlType] as const,
+          ),
         } satisfies CompositeDefinition,
       }),
     }),
@@ -240,49 +255,54 @@ export const make = <const F extends Fields>(
  */
 export const value = <F extends Fields>(
   type: Composite<F>,
-  v: Value<F>,
+  innerValue: Value<F>,
 ): Expr.Expr<Value<F>, PostgresOnly> =>
   Expr.make(
     Expr.raw(
       "CAST(",
       // SAFETY: the type's codec encodes its values.
-      Expr.param(v, type.codec as AnyCodec),
+      Expr.param(innerValue, type.codec as AnyCodec),
       ` AS ${Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(type.namespace), type.name)})`,
     ),
     type.codec,
   );
 
-const q = Dialect.postgres.quote;
-const qn = (o: Snapshot.ObjectSnapshot) =>
-  Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(o.namespace), o.name);
+const quote = Dialect.postgres.quote;
+const qn = (objectSnapshot: Snapshot.ObjectSnapshot) =>
+  Dialect.quoteQualified(
+    Dialect.postgres,
+    Option.fromUndefinedOr(objectSnapshot.namespace),
+    objectSnapshot.name,
+  );
 
 /** The migrator's renderer for `composite` objects. */
 export const kinds = {
   composite: Migration.kind<CompositeDefinition>({
-    create: (o) => [
-      `CREATE TYPE ${qn(o)} AS (${o.definition.fields.map(([k, t]) => `${q(k)} ${t}`).join(", ")})`,
+    create: (options) => [
+      `CREATE TYPE ${qn(options)} AS (${options.definition.fields.map(([key, text]) => `${quote(key)} ${text}`).join(", ")})`,
     ],
-    drop: (o) => [`DROP TYPE IF EXISTS ${qn(o)}`],
+    drop: (options) => [`DROP TYPE IF EXISTS ${qn(options)}`],
     // Postgres refuses to change the type of a field a column stores, so only a drop loses values.
     losses: (before, after) => {
-      const names = HashSet.fromIterable(after.definition.fields.map(([k]) => k));
+      const names = HashSet.fromIterable(after.definition.fields.map(([key]) => key));
       return before.definition.fields
-        .filter(([k]) => !HashSet.has(names, k))
-        .map(([k]) => `drop field ${k} of composite ${after.name}`);
+        .filter(([key]) => !HashSet.has(names, key))
+        .map(([key]) => `drop field ${key} of composite ${after.name}`);
     },
     // Fields are changed in place, so the columns of this type stay.
     replace: (before, after) => {
-      const b = HashMap.fromIterable(before.definition.fields);
-      const a = after.definition.fields;
-      const names = HashSet.fromIterable(a.map(([k]) => k));
+      const iterable = HashMap.fromIterable(before.definition.fields);
+      const fields = after.definition.fields;
+      const names = HashSet.fromIterable(fields.map(([key]) => key));
       const actions = [
         ...before.definition.fields
-          .filter(([k]) => !HashSet.has(names, k))
-          .map(([k]) => `DROP ATTRIBUTE ${q(k)}`),
-        ...a.flatMap(([k, t]) =>
-          Option.match(HashMap.get(b, k), {
-            onNone: () => [`ADD ATTRIBUTE ${q(k)} ${t}`],
-            onSome: (was) => (was !== t ? [`ALTER ATTRIBUTE ${q(k)} TYPE ${t} CASCADE`] : []),
+          .filter(([key]) => !HashSet.has(names, key))
+          .map(([key]) => `DROP ATTRIBUTE ${quote(key)}`),
+        ...fields.flatMap(([key, text]) =>
+          Option.match(HashMap.get(iterable, key), {
+            onNone: () => [`ADD ATTRIBUTE ${quote(key)} ${text}`],
+            onSome: (was) =>
+              was !== text ? [`ALTER ATTRIBUTE ${quote(key)} TYPE ${text} CASCADE`] : [],
           }),
         ),
       ];

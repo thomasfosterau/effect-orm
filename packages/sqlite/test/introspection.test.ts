@@ -25,8 +25,8 @@ import { posts, users } from "./schema.ts";
 import { run } from "./setup.ts";
 import * as Record from "effect/Record";
 
-const published = View.make("published", (q) =>
-  q
+const published = View.make("published", (queryBuilders) =>
+  queryBuilders
     .select({ id: posts.id, title: posts.title, author: users.name })
     .from(posts)
     .innerJoin(users, eq(posts.authorId, users.id))
@@ -45,10 +45,10 @@ const sortBy = <Q extends Query.AnySelect>(
   sort: ReadonlyArray<string>,
 ): Q => {
   const columns: globalThis.Record<string, Expr.AnyExpr> = Table.getColumns(table);
-  return sort.reduce((q, key) => {
+  return sort.reduce((accumulated, key) => {
     const column = columns[key.replace(/^-/, "")];
     if (column === undefined) throw new UnknownSortKey({ key });
-    return q.orderBy(key.startsWith("-") ? desc(column) : asc(column));
+    return accumulated.orderBy(key.startsWith("-") ? desc(column) : asc(column));
   }, query);
 };
 
@@ -76,14 +76,14 @@ describe("introspection", () => {
   it("getConfig lists keys, unique columns and foreign keys, column-level and table-level", () => {
     const config = Table.getConfig(posts);
     expect(config.sqlName).toBe("posts");
-    expect(config.primaryKey.map((c) => c.key)).toEqual(["id"]);
-    expect(Table.getConfig(users).uniques.map((u) => u.columns.map((c) => c.key))).toEqual([
-      ["email"],
-    ]);
+    expect(config.primaryKey.map((anyColumn) => anyColumn.key)).toEqual(["id"]);
+    expect(
+      Table.getConfig(users).uniques.map((unique) => unique.columns.map((column) => column.key)),
+    ).toEqual([["email"]]);
     expect(
       config.foreignKeys.map((fk) => [
-        fk.columns.map((c) => c.name),
-        fk.foreignColumns.map((c) => `${c.table}.${c.name}`),
+        fk.columns.map((column) => column.name),
+        fk.foreignColumns.map((foreignColumn) => `${foreignColumn.table}.${foreignColumn.name}`),
       ]),
     ).toEqual([
       [["author_id"], ["users.id"]],
@@ -97,30 +97,33 @@ describe("introspection", () => {
         followeeId: Column.integer().named("followee_id"),
         rank: Column.integer().nullable(),
       },
-      (t) => [
-        Constraint.primaryKey({ columns: [t.followerId, t.followeeId] }),
-        Constraint.unique("follows_rank").on(t.followerId, t.rank).nullsNotDistinct(),
+      (table) => [
+        Constraint.primaryKey({ columns: [table.followerId, table.followeeId] }),
+        Constraint.unique("follows_rank").on(table.followerId, table.rank).nullsNotDistinct(),
         Constraint.foreignKey({
-          columns: [t.followeeId],
+          columns: [table.followeeId],
           foreignColumns: [users.id],
           onDelete: "cascade",
         }),
-        Constraint.check("no_self_follow", ne(t.followerId, t.followeeId)),
+        Constraint.check("no_self_follow", ne(table.followerId, table.followeeId)),
       ],
     );
-    const f = Table.getConfig(follows);
-    expect(f.primaryKey.map((c) => c.key)).toEqual(["followerId", "followeeId"]);
-    expect(f.uniques).toEqual([
+    const tableConfig = Table.getConfig(follows);
+    expect(tableConfig.primaryKey.map((anyColumn) => anyColumn.key)).toEqual([
+      "followerId",
+      "followeeId",
+    ]);
+    expect(tableConfig.uniques).toEqual([
       {
         name: Option.some("follows_rank"),
         columns: [follows.followerId, follows.rank],
         nullsNotDistinct: true,
       },
     ]);
-    expect(f.foreignKeys.map((fk) => [Array.getUnsafe(fk.columns, 0).key, fk.onDelete])).toEqual([
-      ["followeeId", Option.some("cascade")],
-    ]);
-    expect(f.checks.map((c) => c.name)).toEqual(["no_self_follow"]);
+    expect(
+      tableConfig.foreignKeys.map((fk) => [Array.getUnsafe(fk.columns, 0).key, fk.onDelete]),
+    ).toEqual([["followeeId", Option.some("cascade")]]);
+    expect(tableConfig.checks.map((check) => check.name)).toEqual(["no_self_follow"]);
   });
 
   it("View.getConfig gives the view's query and the tables it reads", () => {

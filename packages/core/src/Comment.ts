@@ -21,8 +21,8 @@ export const comment = <O extends Table.AnyTable | SchemaObject.SchemaObject>(
     // SAFETY: `withComment` copies the schema object, changing only its comment.
     return SchemaObject.withComment(object, text) as O;
   }
-  const m = Table.meta(object);
-  return { ...object, [Table.TableTypeId]: { ...m, comment: text } };
+  const tableMeta = Table.meta(object);
+  return { ...object, [Table.TableTypeId]: { ...tableMeta, comment: text } };
 };
 
 /** An object's comment, if it has one. */

@@ -46,40 +46,41 @@ export interface CheckOptions {
 }
 
 /** `version "split-name"`, or `version step 2` for one without a name. */
-const label = (steps: ReadonlyArray<Database.Step>, i: number) =>
-  `version ${Migration.versionLabel(Array.getUnsafe(steps, i), i)}`;
+const label = (steps: ReadonlyArray<Database.Step>, index: number) =>
+  `version ${Migration.versionLabel(Array.getUnsafe(steps, index), index)}`;
 
-const nameAt = (database: Database.AnyDatabase, i: number) =>
-  Option.flatMap(Array.get(database.steps, i), (s) => s.name);
+const nameAt = (database: Database.AnyDatabase, index: number) =>
+  Option.flatMap(Array.get(database.steps, index), (step) => step.name);
 
-const namesOf = ({ steps }: Database.AnyDatabase) => steps.flatMap((s) => Option.toArray(s.name));
+const namesOf = ({ steps }: Database.AnyDatabase) =>
+  steps.flatMap((step) => Option.toArray(step.name));
 
 /** The base's versions have to come first, in the same order. */
 const orderProblems = ({ base, database }: CheckOptions): ReadonlyArray<string> => {
   const known = HashSet.fromIterable(namesOf(base));
   const kept = HashSet.fromIterable(namesOf(database));
-  const removed = base.steps.flatMap((step, i) => {
+  const removed = base.steps.flatMap((step, index) => {
     const gone = Option.match(step.name, {
       // Databases know it by its position, so it may have a name by now.
       onNone: () =>
-        i >= database.steps.length ||
-        Option.exists(nameAt(database, i), (name) => HashSet.has(known, name)),
+        index >= database.steps.length ||
+        Option.exists(nameAt(database, index), (name) => HashSet.has(known, name)),
       onSome: (name) => !HashSet.has(kept, name),
     });
     return gone
-      ? [`${label(base.steps, i)} is gone. Restore it, or rebase if this branch never had it.`]
+      ? [`${label(base.steps, index)} is gone. Restore it, or rebase if this branch never had it.`]
       : [];
   });
   if (Array.isReadonlyArrayNonEmpty(removed)) return removed;
   const moved = Array.findFirstIndex(
     base.steps,
-    (step, i) => Option.isSome(step.name) && !Equal.equals(step.name, nameAt(database, i)),
+    (step, index) => Option.isSome(step.name) && !Equal.equals(step.name, nameAt(database, index)),
   );
   return Option.toArray(
     Option.map(
       moved,
-      (i) =>
-        `${label(database.steps, i)} comes before ${label(base.steps, i)}, which the base has in its place. Keep the base's versions first, in the same order.`,
+      (index) =>
+        `${label(database.steps, index)} comes before ${label(base.steps, index)}, which the base has in its place. Keep the base's versions first, in the same order.`,
     ),
   );
 };
@@ -88,7 +89,7 @@ const statesOf = (
   { steps }: Database.AnyDatabase,
   last: Snapshot.Snapshot,
   renderer: Migration.Renderer,
-) => [...steps.map((s) => Snapshot.fromDatabase(s.before, renderer.dialect)), last];
+) => [...steps.map((step) => Snapshot.fromDatabase(step.before, renderer.dialect)), last];
 
 type State = HashMap.HashMap<string, Snapshot.ObjectSnapshot>;
 
@@ -107,36 +108,42 @@ const objectProblem = (
   after: ReadonlyArray<State>,
   versionAt: (state: number) => string,
 ): Option.Option<string> => {
-  const was = before.map((s) => HashMap.get(s, key));
-  const is = after.map((s) => HashMap.get(s, key));
+  const was = before.map((state) => HashMap.get(state, key));
+  const is = after.map((state) => HashMap.get(state, key));
   const latest = Array.getUnsafe(was, was.length - 1);
   const since = Option.match(
-    Array.findLastIndex(was, (o) => !Equal.equals(o, latest)),
-    { onNone: () => 0, onSome: (i) => i + 1 },
+    Array.findLastIndex(was, (option) => !Equal.equals(option, latest)),
+    { onNone: () => 0, onSome: (index) => index + 1 },
   );
-  const edited = Array.findFirstIndex(was, (o, i) => i < since && !Equal.equals(o, is[i]));
+  const edited = Array.findFirstIndex(
+    was,
+    (option, index) => index < since && !Equal.equals(option, is[index]),
+  );
   if (Option.isSome(edited)) {
-    const i = edited.value;
+    const value = edited.value;
     const changes = Snapshot.diff(
-      only(Array.getUnsafe(before, i), key),
-      only(Array.getUnsafe(after, i), key),
+      only(Array.getUnsafe(before, value), key),
+      only(Array.getUnsafe(after, value), key),
     );
     return Option.some(
-      `${versionAt(i)} was changed: ${changes.map(Snapshot.describe).join(", ")}. Restore it, and make the change in a new version.`,
+      `${versionAt(value)} was changed: ${changes.map(Snapshot.describe).join(", ")}. Restore it, and make the change in a new version.`,
     );
   }
-  const again = Array.findFirstIndex(is, (o, i) => i > since && !Equal.equals(o, is[i - 1]));
+  const again = Array.findFirstIndex(
+    is,
+    (option, index) => index > since && !Equal.equals(option, is[index - 1]),
+  );
   return Option.map(
     again,
-    (i) =>
-      `${versionAt(i)} was changed: it now changes ${key} too. Restore it, and make the change in a new version.`,
+    (index) =>
+      `${versionAt(index)} was changed: it now changes ${key} too. Restore it, and make the change in a new version.`,
   );
 };
 
-const describeRename = (r: Rename) =>
-  Predicate.isTagged(r, "Table")
-    ? `rename ${r.table.replace(":", " ")} to ${r.to}`
-    : `rename column ${r.table.replace(/^table:/, "")}.${r.from} to ${r.to}`;
+const describeRename = (rename: Rename) =>
+  Predicate.isTagged(rename, "Table")
+    ? `rename ${rename.table.replace(":", " ")} to ${rename.to}`
+    : `rename column ${rename.table.replace(/^table:/, "")}.${rename.from} to ${rename.to}`;
 
 /** What a version of the base does besides the objects it lists. */
 const stepProblems = (
@@ -165,19 +172,23 @@ const stepProblems = (
 const queried = HashSet.make("table", "view", "materializedView", "virtual_table", "function");
 
 /** Whether an insert that leaves the column out fails. */
-const required = (c: Snapshot.ColumnSnapshot) => c.notNull && !Snapshot.fillable(c);
+const required = (columnSnapshot: Snapshot.ColumnSnapshot) =>
+  columnSnapshot.notNull && !Snapshot.fillable(columnSnapshot);
 
 const breaks = (from: Snapshot.Snapshot, to: Snapshot.Snapshot): ReadonlyArray<string> => {
   return Snapshot.diff(from, to).flatMap((change) => {
     if (Predicate.isTagged(change, "Drop"))
       return HashSet.has(queried, change.object.kind) ? [Snapshot.describe(change)] : [];
     if (!Predicate.isTagged(change, "AlterTable")) return [];
-    const name = (c: Snapshot.ColumnSnapshot) => `column ${change.after.name}.${c.name}`;
-    return change.columns.flatMap((c) => {
-      if (Predicate.isTagged(c, "DropColumn")) return [`drop ${name(c.column)}`];
-      if (Predicate.isTagged(c, "AddColumn"))
-        return required(c.column) ? [`require ${name(c.column)}`] : [];
-      return required(c.after) && !required(c.before) ? [`require ${name(c.after)}`] : [];
+    const name = (columnSnapshot: Snapshot.ColumnSnapshot) =>
+      `column ${change.after.name}.${columnSnapshot.name}`;
+    return change.columns.flatMap((column) => {
+      if (Predicate.isTagged(column, "DropColumn")) return [`drop ${name(column.column)}`];
+      if (Predicate.isTagged(column, "AddColumn"))
+        return required(column.column) ? [`require ${name(column.column)}`] : [];
+      return required(column.after) && !required(column.before)
+        ? [`require ${name(column.after)}`]
+        : [];
     });
   });
 };
@@ -208,8 +219,8 @@ const checkEdit = (renderer: Migration.Renderer, from: Snapshot.Snapshot, to: Sn
     Option.none(),
     Effect.map(Migration.renderEffect(renderer, from, to), ({ losses, statements }) => ({
       problems: losses.map(
-        (l) =>
-          `no version declares that it would ${l.description}. Make the change in a new version (Database.add), and name it in drops or lossy.`,
+        (loss) =>
+          `no version declares that it would ${loss.description}. Make the change in a new version (Database.add), and name it in drops or lossy.`,
       ),
       change: { version: Option.none(), statements, accepted: [], breaking: breaks(from, to) },
     })),
@@ -219,28 +230,28 @@ const checkEdit = (renderer: Migration.Renderer, from: Snapshot.Snapshot, to: Sn
 const checkVersion = (
   renderer: Migration.Renderer,
   steps: ReadonlyArray<Database.Step>,
-  i: number,
+  index: number,
   from: Snapshot.Snapshot,
   to: Snapshot.Snapshot,
 ) => {
-  const step = Array.getUnsafe(steps, i);
-  const version = label(steps, i);
+  const step = Array.getUnsafe(steps, index);
+  const version = label(steps, index);
   return orUnsupported(
     version,
     step.name,
-    Effect.map(Migration.renderStep(renderer, step, i, from, to), (rendered) => {
-      const [accepted, undeclared] = Array.partition(rendered.losses, (l) =>
-        HashSet.has(rendered.accepts, l.key) ? Result.succeed(l) : Result.fail(l),
+    Effect.map(Migration.renderStep(renderer, step, index, from, to), (rendered) => {
+      const [accepted, undeclared] = Array.partition(rendered.losses, (loss) =>
+        HashSet.has(rendered.accepts, loss.key) ? Result.succeed(loss) : Result.fail(loss),
       );
       return {
         problems: undeclared.map(
-          (l) =>
-            `${version} would ${l.description}, and doesn't declare it. Name it in the version's drops or lossy.`,
+          (loss) =>
+            `${version} would ${loss.description}, and doesn't declare it. Name it in the version's drops or lossy.`,
         ),
         change: {
-          version: Option.some(Option.getOrElse(step.name, () => `step ${i + 1}`)),
+          version: Option.some(Option.getOrElse(step.name, () => `step ${index + 1}`)),
           statements: [...rendered.step.expand, ...rendered.step.contract],
-          accepted: accepted.map((l) => l.description),
+          accepted: accepted.map((loss) => loss.description),
           breaking: [...step.renames.map(describeRename), ...breaks(rendered.renamed, to)],
         },
       };
@@ -272,14 +283,14 @@ export const check = Effect.fn("effect-orm.versions.check")(function* (options: 
   const before = was.map(Snapshot.byKey);
   const after = is.slice(0, merged + 1).map(Snapshot.byKey);
   const keys = [
-    ...HashSet.fromIterable([...before, ...after].flatMap((s) => [...HashMap.keys(s)])),
+    ...HashSet.fromIterable([...before, ...after].flatMap((hashMap) => [...HashMap.keys(hashMap)])),
   ];
   const versionAt = (state: number) =>
     state === 0 ? "the first version" : label(base.steps, state - 1);
   const history = [
     ...keys.flatMap((key) => Option.toArray(objectProblem(key, before, after, versionAt))),
-    ...base.steps.flatMap((step, i) =>
-      stepProblems(label(base.steps, i), step, Array.getUnsafe(database.steps, i)),
+    ...base.steps.flatMap((step, index) =>
+      stepProblems(label(base.steps, index), step, Array.getUnsafe(database.steps, index)),
     ),
   ];
 
@@ -290,22 +301,22 @@ export const check = Effect.fn("effect-orm.versions.check")(function* (options: 
   );
   const versions = yield* Effect.forEach(
     database.steps.slice(merged),
-    (_, n) => {
-      const i = merged + n;
+    (_, index) => {
+      const sum = merged + index;
       return checkVersion(
         renderer,
         database.steps,
-        i,
-        Array.getUnsafe(is, i),
-        Array.getUnsafe(is, i + 1),
+        sum,
+        Array.getUnsafe(is, sum),
+        Array.getUnsafe(is, sum + 1),
       );
     },
     { concurrency: 1 },
   );
   const edited = Array.isReadonlyArrayNonEmpty(edit.change.statements);
   const report: Report = {
-    problems: [...history, ...edit.problems, ...versions.flatMap((v) => v.problems)],
-    changes: [...(edited ? [edit.change] : []), ...versions.map((v) => v.change)],
+    problems: [...history, ...edit.problems, ...versions.flatMap((version) => version.problems)],
+    changes: [...(edited ? [edit.change] : []), ...versions.map((version) => version.change)],
   };
 
   return report;

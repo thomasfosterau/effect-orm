@@ -50,9 +50,11 @@ const numbers = (text: string): globalThis.Array<number> =>
   (text.match(/[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?Infinity|NaN/g) ?? []).map(Number);
 
 const points = (ns: ReadonlyArray<number>): globalThis.Array<Point> =>
-  Array.chunksOf(ns, 2).flatMap(([x, y]) => (y === undefined ? [] : [{ x, y }]));
+  Array.chunksOf(ns, 2).flatMap(([xValue, yValue]) =>
+    yValue === undefined ? [] : [{ x: xValue, y: yValue }],
+  );
 
-const pt = (p: Point) => `(${p.x},${p.y})`;
+const pt = (point: Point) => `(${point.x},${point.y})`;
 
 const PointStruct = Schema.Struct({ x: Float, y: Float });
 
@@ -71,7 +73,7 @@ const textCodec = <T>(
             Effect.fromOption(parse(text)),
             () => new SchemaIssue.InvalidValue({ message: `Expected a ${name}` }, text),
           ),
-        encode: (v: T) => Effect.succeed(format(v)),
+        encode: (value: T) => Effect.succeed(format(value)),
       }),
     ),
   );
@@ -80,7 +82,7 @@ const textCodec = <T>(
 export const PointFromText = textCodec<Point>(
   "point",
   PointStruct,
-  (t) => Array.head(points(numbers(t))),
+  (text) => Array.head(points(numbers(text))),
   pt,
 );
 
@@ -88,45 +90,45 @@ export const PointFromText = textCodec<Point>(
 export const LineFromText = textCodec<Line>(
   "line",
   Schema.Struct({ a: Float, b: Float, c: Float }),
-  (t) => {
-    const [a, b, c] = numbers(t);
-    return a === undefined || b === undefined || c === undefined
+  (text) => {
+    const [first, second, third] = numbers(text);
+    return first === undefined || second === undefined || third === undefined
       ? Option.none()
-      : Option.some({ a, b, c });
+      : Option.some({ a: first, b: second, c: third });
   },
-  (l) => `{${l.a},${l.b},${l.c}}`,
+  (line) => `{${line.a},${line.b},${line.c}}`,
 );
 
 /** @internal */
 export const LsegFromText = textCodec<Lseg>(
   "lseg",
   Schema.Struct({ start: PointStruct, end: PointStruct }),
-  (t) => {
-    const [start, end] = points(numbers(t));
+  (text) => {
+    const [start, end] = points(numbers(text));
     return start && end ? Option.some({ start, end }) : Option.none();
   },
-  (l) => `[${pt(l.start)},${pt(l.end)}]`,
+  (lseg) => `[${pt(lseg.start)},${pt(lseg.end)}]`,
 );
 
 /** @internal */
 export const BoxFromText = textCodec<Box>(
   "box",
   Schema.Struct({ high: PointStruct, low: PointStruct }),
-  (t) => {
-    const [high, low] = points(numbers(t));
+  (text) => {
+    const [high, low] = points(numbers(text));
     return high && low ? Option.some({ high, low }) : Option.none();
   },
-  (b) => `${pt(b.high)},${pt(b.low)}`,
+  (box) => `${pt(box.high)},${pt(box.low)}`,
 );
 
 /** @internal */
 export const PathFromText = textCodec<Path>(
   "path",
   Schema.Struct({ points: Schema.Array(PointStruct), closed: Schema.Boolean }),
-  (t) => Option.some({ points: points(numbers(t)), closed: t.trim().startsWith("(") }),
-  (p) => {
-    const inner = p.points.map(pt).join(",");
-    return p.closed ? `(${inner})` : `[${inner}]`;
+  (text) => Option.some({ points: points(numbers(text)), closed: text.trim().startsWith("(") }),
+  (path) => {
+    const inner = path.points.map(pt).join(",");
+    return path.closed ? `(${inner})` : `[${inner}]`;
   },
 );
 
@@ -134,19 +136,19 @@ export const PathFromText = textCodec<Path>(
 export const PolygonFromText = textCodec<Polygon>(
   "polygon",
   Schema.Struct({ points: Schema.Array(PointStruct) }),
-  (t) => Option.some({ points: points(numbers(t)) }),
-  (p) => `(${p.points.map(pt).join(",")})`,
+  (text) => Option.some({ points: points(numbers(text)) }),
+  (polygon) => `(${polygon.points.map(pt).join(",")})`,
 );
 
 /** @internal */
 export const CircleFromText = textCodec<Circle>(
   "circle",
   Schema.Struct({ center: PointStruct, radius: Float }),
-  (t) => {
-    const [x, y, radius] = numbers(t);
-    return x === undefined || y === undefined || radius === undefined
+  (text) => {
+    const [xValue, yValue, radius] = numbers(text);
+    return xValue === undefined || yValue === undefined || radius === undefined
       ? Option.none()
-      : Option.some({ center: { x, y }, radius });
+      : Option.some({ center: { x: xValue, y: yValue }, radius });
   },
-  (c) => `<${pt(c.center)},${c.radius}>`,
+  (circle) => `<${pt(circle.center)},${circle.radius}>`,
 );

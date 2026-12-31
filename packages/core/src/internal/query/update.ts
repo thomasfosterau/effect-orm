@@ -41,21 +41,26 @@ import type { SelectionResult, Unbound } from "./selection.ts";
 import { mutationTarget, writeOf } from "./state.ts";
 
 /** The statement's SQL, rendered with `c` (a statement's own, or an outer one's for a CTE). */
-export const renderUpdate = (c: Compiler, s: MutationState, returning?: Plan): string => {
+export const renderUpdate = (
+  compiler: Compiler,
+  mutationState: MutationState,
+  returning?: Plan,
+): string => {
   // With other tables in scope, column references are qualified.
-  const qualify = (s.from?.length ?? 0) > 0;
-  let sql = `UPDATE${sqliteOr(c, "UPDATE OR ...", s.or)} ${quoteTable(c, s.table)} SET ${renderSet(c, s.table, s.set, qualify)}`;
-  sql += renderMutationFrom(c, "FROM", s);
-  if (s.where.length) sql += ` WHERE ${andAll(c, s.where, qualify)}`;
-  if (returning) sql += ` RETURNING ${renderFields(c, returning, qualifyReturning(c, qualify))}`;
+  const qualify = (mutationState.from?.length ?? 0) > 0;
+  let sql = `UPDATE${sqliteOr(compiler, "UPDATE OR ...", mutationState.or)} ${quoteTable(compiler, mutationState.table)} SET ${renderSet(compiler, mutationState.table, mutationState.set, qualify)}`;
+  sql += renderMutationFrom(compiler, "FROM", mutationState);
+  if (mutationState.where.length) sql += ` WHERE ${andAll(compiler, mutationState.where, qualify)}`;
+  if (returning)
+    sql += ` RETURNING ${renderFields(compiler, returning, qualifyReturning(compiler, qualify))}`;
   return sql;
 };
 
 export const compileUpdate =
-  (s: MutationState, returning?: Plan) =>
+  (mutationState: MutationState, returning?: Plan) =>
   (dialect: Dialect): Compiled => {
-    const c = new Compiler(dialect);
-    return c.done(renderUpdate(c, s, returning));
+    const compiler = new Compiler(dialect);
+    return compiler.done(renderUpdate(compiler, mutationState, returning));
   };
 
 export class UpdateQuery<
@@ -89,7 +94,7 @@ export class UpdateQuery<
       this.state.conn,
       this.state.table,
       mutationTarget("UPDATE", this.state.table),
-      (plan) => (c) => renderUpdate(c, this.state, plan),
+      (plan) => (compiler) => renderUpdate(compiler, this.state, plan),
       returningPlan(this.state.table, selection),
       returningKeys(this.state.table, mutationKeys(this.state), selection),
       writeOf(this.state.table),

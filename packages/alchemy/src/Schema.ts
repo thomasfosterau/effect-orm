@@ -71,7 +71,7 @@ const pickExport = (
   return fail(
     Array.isReadonlyArrayEmpty(databases)
       ? `${source.module} exports no Database`
-      : `${source.module} exports ${databases.length} databases (${databases.map(([n]) => n).join(", ")}): name one with \`export\``,
+      : `${source.module} exports ${databases.length} databases (${databases.map(([name]) => name).join(", ")}): name one with \`export\``,
   );
 };
 
@@ -287,14 +287,14 @@ export const schemaProps = (options: SchemaOptions) => {
         onNone: () =>
           loadDatabase(source).pipe(
             Effect.map(declare),
-            Effect.tap((d) => Effect.sync(() => (kept = Option.some(d)))),
+            Effect.tap((data) => Effect.sync(() => (kept = Option.some(data)))),
             Effect.orDie,
           ),
       }),
     );
     declared = {
-      database: Output.fromEffect(loaded.pipe(Effect.map((d) => d.database))),
-      snapshot: Output.fromEffect(loaded.pipe(Effect.map((d) => d.snapshot))),
+      database: Output.fromEffect(loaded.pipe(Effect.map((data) => data.database))),
+      snapshot: Output.fromEffect(loaded.pipe(Effect.map((data) => data.snapshot))),
     };
   } else {
     declared = declare(options.database);
@@ -379,14 +379,14 @@ export const SchemaProvider = () =>
               }),
             );
             if (Option.isSome(baselined.written) && Option.isSome(baselined.comparison)) {
-              const c = baselined.comparison.value;
+              const value = baselined.comparison.value;
               yield* session.note(
                 `Wrote baseline ${baselined.written.value} for ${news.database}, taking over from drizzle-kit` +
-                  (Array.isReadonlyArrayNonEmpty(c.differences)
-                    ? ` despite ${c.differences.length} differences`
+                  (Array.isReadonlyArrayNonEmpty(value.differences)
+                    ? ` despite ${value.differences.length} differences`
                     : "") +
-                  (Array.isReadonlyArrayNonEmpty(c.unchecked)
-                    ? ` (${c.unchecked.length} things left unchecked)`
+                  (Array.isReadonlyArrayNonEmpty(value.unchecked)
+                    ? ` (${value.unchecked.length} things left unchecked)`
                     : ""),
               );
             }

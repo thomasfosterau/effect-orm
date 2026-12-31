@@ -43,12 +43,12 @@ export const extension: Extension.Extension<"pg_duckdb"> = Extension.make("pg_du
 /** Options passed to DuckDB's reader as `name := value`: strings, numbers, booleans. */
 export type ReaderOptions = Readonly<globalThis.Record<string, string | number | boolean>>;
 
-const literal = (v: string | number | boolean | ReadonlyArray<string>) =>
-  globalThis.Array.isArray(v)
-    ? `ARRAY[${v.map((x) => pg.literal(x)).join(", ")}]`
-    : Predicate.isString(v)
-      ? pg.literal(v)
-      : String(v);
+const literal = (value: string | number | boolean | ReadonlyArray<string>) =>
+  globalThis.Array.isArray(value)
+    ? `ARRAY[${value.map((item) => pg.literal(item)).join(", ")}]`
+    : Predicate.isString(value)
+      ? pg.literal(value)
+      : String(value);
 
 /**
  * A DuckDB reader's rows, as a table to select from. Its SQL name is
@@ -70,25 +70,29 @@ const source = <
   options: ReaderOptions,
 ) => {
   const table = PgTable.make(alias, columns);
-  const m = Table.meta(table);
-  const q = pg.quote(alias);
+  const metaResult = Table.meta(table);
+  const quoteText = pg.quote(alias);
   const args = [
     literal(path),
-    ...Record.toEntries(options).map(([k, v]) => `${k} := ${literal(v)}`),
+    ...Record.toEntries(options).map(([key, value]) => `${key} := ${literal(value)}`),
   ].join(", ");
   const rebound: MutableRow = {};
-  Array.forEach(Record.toEntries(m.columns), ([key, column]) => {
+  Array.forEach(Record.toEntries(metaResult.columns), ([key, column]) => {
     // SAFETY: every column of a table has a name and a config with its SQL type.
-    const c = column as {
+    const currentColumn = column as {
       readonly name: string;
       readonly config: { readonly sqlType: string; readonly readAs?: string };
     };
     // A DuckDB row's column is `r['name']`, of an unresolved type until cast.
-    const node: Node = raw(`(${q}[${pg.literal(c.name)}])::${c.config.sqlType}`);
+    const node: Node = raw(
+      `(${quoteText}[${pg.literal(currentColumn.name)}])::${currentColumn.config.sqlType}`,
+    );
     rebound[key] = {
       ...column,
       node,
-      selectNode: c.config.readAs ? raw("CAST(", node, ` AS ${c.config.readAs})`) : undefined,
+      selectNode: currentColumn.config.readAs
+        ? raw("CAST(", node, ` AS ${currentColumn.config.readAs})`)
+        : undefined,
     };
   });
   // SAFETY: `rebound` holds every column of `table`, under the same keys, with only its nodes replaced.
@@ -98,10 +102,10 @@ const source = <
     ...table,
     ...columnsOut,
     [Table.TableTypeId]: {
-      ...m,
+      ...metaResult,
       sqlName: "",
       columns: columnsOut,
-      source: raw(`${fn}(${args}) AS ${q}`),
+      source: raw(`${fn}(${args}) AS ${quoteText}`),
     },
   });
 };

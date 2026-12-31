@@ -25,19 +25,23 @@ class Failed extends Data.TaggedError("Failed")<{}> {}
 
 describe("named versions: types", () => {
   it("the next version has the listed objects and the rest of the one before", () => {
-    const a = record.pipe(Database.add("a", { users: users2, tags }));
-    expectTypeOf(a.objects).toEqualTypeOf<{
+    const firstDatabase = record.pipe(Database.add("a", { users: users2, tags }));
+    expectTypeOf(firstDatabase.objects).toEqualTypeOf<{
       readonly users: typeof users2;
       readonly posts: typeof posts;
       readonly tags: typeof tags;
     }>();
-    const b = record.pipe(Database.add("b", {}, { drops: ["posts"] }));
-    expectTypeOf<Database.TableNames<typeof b>>().toEqualTypeOf<"users">();
-    const c = record.pipe(Database.add("c", { accounts }, { renames: { users: "accounts" } }));
-    expectTypeOf<Database.TableNames<typeof c>>().toEqualTypeOf<"accounts" | "posts">();
+    const secondDatabase = record.pipe(Database.add("b", {}, { drops: ["posts"] }));
+    expectTypeOf<Database.TableNames<typeof secondDatabase>>().toEqualTypeOf<"users">();
+    const thirdDatabase = record.pipe(
+      Database.add("c", { accounts }, { renames: { users: "accounts" } }),
+    );
+    expectTypeOf<Database.TableNames<typeof thirdDatabase>>().toEqualTypeOf<"accounts" | "posts">();
     // Declared as a list of objects, whose keys are only known at run time.
-    const d = listed.pipe(Database.add("d", { users: users2 }, { drops: ["posts", "users.name"] }));
-    expectTypeOf<Database.TableNames<typeof d>>().toEqualTypeOf<"users">();
+    const fourthDatabase = listed.pipe(
+      Database.add("d", { users: users2 }, { drops: ["posts", "users.name"] }),
+    );
+    expectTypeOf<Database.TableNames<typeof fourthDatabase>>().toEqualTypeOf<"users">();
   });
 
   it("the step is typed against both versions, and its error is the database's", () => {

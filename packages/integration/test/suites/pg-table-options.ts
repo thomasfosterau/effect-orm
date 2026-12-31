@@ -44,11 +44,11 @@ const state = () =>
     })),
   );
 
-const cache = (v: 1 | 2) => {
-  const t = Table.make("cache", { key: Column.text().primaryKey(), value: Column.text() });
-  return v === 1
-    ? Table.storage(Table.unlogged(t), { fillfactor: 70, autovacuum_enabled: false })
-    : Table.storage(t, { fillfactor: 80 });
+const cache = (value: 1 | 2) => {
+  const table = Table.make("cache", { key: Column.text().primaryKey(), value: Column.text() });
+  return value === 1
+    ? Table.storage(Table.unlogged(table), { fillfactor: 70, autovacuum_enabled: false })
+    : Table.storage(table, { fillfactor: 80 });
 };
 
 export const postgresTableOptions = (h: Harness) => {
@@ -124,11 +124,11 @@ export const postgresTableOptions = (h: Harness) => {
     test(h, "PARTITION OF: range, list and default partitions", () =>
       Effect.gen(function* () {
         const sales = Table.partitionBy(
-          Table.make("sales", columns(), (t) => [
-            Constraint.primaryKey({ columns: [t.id, t.year] }),
+          Table.make("sales", columns(), (table) => [
+            Constraint.primaryKey({ columns: [table.id, table.year] }),
           ]),
           "range",
-          [(t) => t.year],
+          [(target) => target.year],
         );
         const old = Table.partitionOf(Table.make("sales_old", columns()), sales, {
           from: [Table.minValue],
@@ -152,9 +152,9 @@ export const postgresTableOptions = (h: Harness) => {
           { id: 2, year: 2026, region: "nsw" },
           { id: 3, year: 2030, region: "qld" },
         ]);
-        const r = recent(2027);
+        const recentResult = recent(2027);
         expect(yield* db.select({ id: old.id }).from(old)).toEqual([{ id: 1 }]);
-        expect(yield* db.select({ id: r.id }).from(r)).toEqual([{ id: 2 }]);
+        expect(yield* db.select({ id: recentResult.id }).from(recentResult)).toEqual([{ id: 2 }]);
         expect(yield* db.select({ id: rest.id }).from(rest)).toEqual([{ id: 3 }]);
         // Narrowing a bound detaches and attaches the partition again.
         const plan2 = yield* h.migrator.apply(
@@ -166,7 +166,7 @@ export const postgresTableOptions = (h: Harness) => {
         ]);
         // A list-partitioned table, sub-partitioned.
         const byRegion = Table.partitionBy(Table.make("by_region", columns()), "list", [
-          (t) => t.region,
+          (target) => target.region,
         ]);
         const east = Table.partitionOf(Table.make("by_region_east", columns()), byRegion, {
           in: ["nsw", "vic"],

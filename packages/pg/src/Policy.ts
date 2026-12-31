@@ -91,12 +91,12 @@ export interface Policy<T extends Table.AnyTable = Table.AnyTable>
 
 const keywords = HashSet.fromIterable(["public", "current_user", "current_role", "session_user"]);
 
-const roleSql = (g: Grantee): string =>
-  !Predicate.isString(g)
-    ? Dialect.postgres.quote(g.name)
-    : HashSet.has(keywords, g.toLowerCase())
-      ? g.toUpperCase()
-      : Dialect.postgres.quote(g);
+const roleSql = (grantee: Grantee): string =>
+  !Predicate.isString(grantee)
+    ? Dialect.postgres.quote(grantee.name)
+    : HashSet.has(keywords, grantee.toLowerCase())
+      ? grantee.toUpperCase()
+      : Dialect.postgres.quote(grantee);
 
 export const make = <T extends Table.AnyTable>(
   name: string,
@@ -119,13 +119,13 @@ export const make = <T extends Table.AnyTable>(
       message: `Policy ${name}: a ${command.toUpperCase()} policy takes using only`,
     });
   }
-  const condition = (c?: Condition<T>): Option.Option<string> =>
-    Option.map(Option.fromUndefinedOr(c), (given) =>
+  const condition = (current?: Condition<T>): Option.Option<string> =>
+    Option.map(Option.fromUndefinedOr(current), (given) =>
       new Compiler(Dialect.postgres, true).node(
         (Predicate.isFunction(given) ? given(table) : given).node,
       ),
     );
-  const m = Table.meta(table);
+  const metaResult = Table.meta(table);
   return SchemaObject.make(
     {
       kind: "policy",
@@ -137,12 +137,14 @@ export const make = <T extends Table.AnyTable>(
         return {
           dependsOn: [
             ctx.keyOf(table),
-            ...(options.to ?? []).flatMap((g) => (Predicate.isString(g) ? [] : [ctx.keyOf(g)])),
+            ...(options.to ?? []).flatMap((grantee) =>
+              Predicate.isString(grantee) ? [] : [ctx.keyOf(grantee)],
+            ),
           ],
           definition: {
             policy: name,
-            table: m.sqlName,
-            ...definedKeys({ tableNamespace: m.namespace }),
+            table: metaResult.sqlName,
+            ...definedKeys({ tableNamespace: metaResult.namespace }),
             as: options.as === "restrictive" ? "RESTRICTIVE" : "PERMISSIVE",
             // SAFETY: `command` is one of the commands whose upper case `PolicyDefinition["for"]`
             // lists.
@@ -164,41 +166,49 @@ export const make = <T extends Table.AnyTable>(
 // Rendering
 // ---------------------------------------------------------------------------
 
-const q = Dialect.postgres.quote;
+const quote = Dialect.postgres.quote;
 
-const on = (d: PolicyDefinition) =>
-  `${q(d.policy)} ON ${Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(d.tableNamespace), d.table)}`;
+const on = (policyDefinition: PolicyDefinition) =>
+  `${quote(policyDefinition.policy)} ON ${Dialect.quoteQualified(Dialect.postgres, Option.fromUndefinedOr(policyDefinition.tableNamespace), policyDefinition.table)}`;
 
 /** The migrator's renderer for `policy` objects. */
 export const kinds = {
   policy: Migration.kind<PolicyDefinition>({
-    create: (o) => {
-      const d = o.definition;
+    create: (options) => {
+      const definition = options.definition;
       return [
-        `CREATE POLICY ${on(d)} AS ${d.as} FOR ${d.for} TO ${d.to.join(", ")}${d.using !== undefined ? ` USING (${d.using})` : ""}${d.withCheck !== undefined ? ` WITH CHECK (${d.withCheck})` : ""}`,
+        `CREATE POLICY ${on(definition)} AS ${definition.as} FOR ${definition.for} TO ${definition.to.join(", ")}${definition.using !== undefined ? ` USING (${definition.using})` : ""}${definition.withCheck !== undefined ? ` WITH CHECK (${definition.withCheck})` : ""}`,
       ];
     },
-    drop: (o) => [`DROP POLICY IF EXISTS ${on(o.definition)}`],
+    drop: (options) => [`DROP POLICY IF EXISTS ${on(options.definition)}`],
     // ALTER POLICY changes roles and conditions; a condition can't be
     // removed, and the command and kind can't change: recreate for those.
     replace: (before, after) => {
-      const b = before.definition;
-      const a = after.definition;
+      const firstDefinition = before.definition;
+      const secondDefinition = after.definition;
       if (
-        a.as !== b.as ||
-        a.for !== b.for ||
-        (b.using !== undefined && a.using === undefined) ||
-        (b.withCheck !== undefined && a.withCheck === undefined)
+        secondDefinition.as !== firstDefinition.as ||
+        secondDefinition.for !== firstDefinition.for ||
+        (firstDefinition.using !== undefined && secondDefinition.using === undefined) ||
+        (firstDefinition.withCheck !== undefined && secondDefinition.withCheck === undefined)
       ) {
         return Option.none();
       }
       const parts = [
-        ...(a.to.join() !== b.to.join() ? [`TO ${a.to.join(", ")}`] : []),
-        ...(a.using !== b.using ? [`USING (${a.using})`] : []),
-        ...(a.withCheck !== b.withCheck ? [`WITH CHECK (${a.withCheck})`] : []),
+        ...(secondDefinition.to.join() !== firstDefinition.to.join()
+          ? [`TO ${secondDefinition.to.join(", ")}`]
+          : []),
+        ...(secondDefinition.using !== firstDefinition.using
+          ? [`USING (${secondDefinition.using})`]
+          : []),
+        ...(secondDefinition.withCheck !== firstDefinition.withCheck
+          ? [`WITH CHECK (${secondDefinition.withCheck})`]
+          : []),
       ];
       return Option.some(
-        Array.isReadonlyArrayEmpty(parts) ? [] : [`ALTER POLICY ${on(a)} ${parts.join(" ")}`],
+        Array.isReadonlyArrayEmpty(parts)
+          ? []
+          : [`ALTER POLICY ${on(secondDefinition)} ${parts.join(" ")}`],
       );
     },
   }),

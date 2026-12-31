@@ -50,15 +50,16 @@ const at = DateTime.makeUnsafe("2026-12-12T01:02:03.456Z");
 
 export const fromSchema = (h: Harness) => {
   const members = Table.fromSchema("members", Member, {
-    id: (c) => c.primaryKey().autoIncrement(),
-    email: (c) => c.unique(),
+    id: (columnBuilder) => columnBuilder.primaryKey().autoIncrement(),
+    email: (columnBuilder) => columnBuilder.unique(),
   });
 
   // JSON documents need a column of the dialect: here the harness's, see
   // the dialect tests below for Pg/Sqlite.Table.fromSchema inferring them
   const notes = Table.fromSchema("notes", Note, {
-    id: (c) => c.primaryKey().autoIncrement(),
-    memberId: (c) => c.references(() => members.id, { onDelete: "cascade" }),
+    id: (columnBuilder) => columnBuilder.primaryKey().autoIncrement(),
+    memberId: (columnBuilder) =>
+      columnBuilder.references(() => members.id, { onDelete: "cascade" }),
     tags: h.columns.json(Note.fields.tags),
     meta: h.columns.json(Schema.toCodecJson(Meta)).nullable(),
   });
@@ -68,13 +69,13 @@ export const fromSchema = (h: Harness) => {
 
   const test = <A, E>(
     name: string,
-    f: (db: Client.Client<typeof app>) => Effect.Effect<A, E, Env>,
+    transform: (db: Client.Client<typeof app>) => Effect.Effect<A, E, Env>,
   ) =>
     registerTest(h, name, () =>
       Effect.gen(function* () {
         yield* h.migrator.apply(app);
         const db = yield* Client.make(app);
-        return yield* f(db);
+        return yield* transform(db);
       }),
     );
 
@@ -93,7 +94,10 @@ export const fromSchema = (h: Harness) => {
     test("infers SQL types from the schema", () =>
       Effect.sync(() => {
         const types = Record.fromEntries(
-          Record.toEntries(Table.getColumns(members)).map(([k, c]) => [k, c.config.sqlType]),
+          Record.toEntries(Table.getColumns(members)).map(([key, column]) => [
+            key,
+            column.config.sqlType,
+          ]),
         );
         expect(types).toEqual({
           id: "integer",
@@ -142,7 +146,7 @@ export const fromSchema = (h: Harness) => {
           .select()
           .from(members)
           .pipe(Relation.load(db, { notes: notesOf }));
-        expect(loaded?.notes.map((n) => n.body)).toEqual(["a", "b"]);
+        expect(loaded?.notes.map((note) => note.body)).toEqual(["a", "b"]);
       }));
   });
 
@@ -155,7 +159,7 @@ export const fromSchema = (h: Harness) => {
       createdAt: Model.DateTimeInsert,
     }) {}
     const articles = Table.fromModel("articles", Article, {
-      id: (c) => c.primaryKey().autoIncrement(),
+      id: (columnBuilder) => columnBuilder.primaryKey().autoIncrement(),
     });
     const modelApp = Database.make("app", { articles });
 
@@ -194,7 +198,7 @@ export const fromSchema = (h: Harness) => {
       createdAt: Model.DateTimeInsert,
     }) {}
     const drafts = Table.fromModel("drafts", Draft, {
-      id: (c) => c.primaryKey().autoIncrement(),
+      id: (columnBuilder) => columnBuilder.primaryKey().autoIncrement(),
     });
     const draftApp = Database.make("app", { drafts });
 
@@ -208,7 +212,7 @@ export const fromSchema = (h: Harness) => {
         yield* TestClock.adjust("1 hour");
         yield* insert;
         const rows = yield* db.select().from(drafts).orderBy(drafts.id);
-        expect(rows.map((r) => [r.label, DateTime.toEpochMillis(r.createdAt)])).toEqual([
+        expect(rows.map((row) => [row.label, DateTime.toEpochMillis(row.createdAt)])).toEqual([
           ["later", DateTime.toEpochMillis(at)],
           ["later", DateTime.toEpochMillis(at) + 3_600_000],
         ]);
@@ -253,16 +257,16 @@ export const fromSchema = (h: Harness) => {
       { sqlTable: { naming: "snake_case" } },
     ) {}
     const profiles = Table.fromSchema("profiles", Profile, {
-      profileId: (c) => c.primaryKey(),
-      lastSeenAt: (c) => c.named("seen"),
+      profileId: (columnBuilder) => columnBuilder.primaryKey(),
+      lastSeenAt: (columnBuilder) => columnBuilder.named("seen"),
     });
     const annotatedApp = Database.make("app", { profiles });
 
     registerTest(h, "names and types columns from annotations", () =>
       Effect.gen(function* () {
-        const columns = Record.values(Table.getColumns(profiles)).map((c) => [
-          c.name,
-          c.config.sqlType,
+        const columns = Record.values(Table.getColumns(profiles)).map((value) => [
+          value.name,
+          value.config.sqlType,
         ]);
         expect(columns).toEqual([
           ["profile_id", "integer"],
@@ -292,8 +296,12 @@ export const fromSchema = (h: Harness) => {
       takenAt: Schema.Date,
       data: Schema.Uint8Array,
     });
-    const uploads = Pg.Table.fromSchema("uploads", Upload, { id: (c) => c.primaryKey() });
-    const docs = Pg.Table.fromSchema("docs", Note, { id: (c) => c.primaryKey() });
+    const uploads = Pg.Table.fromSchema("uploads", Upload, {
+      id: (columnBuilder) => columnBuilder.primaryKey(),
+    });
+    const docs = Pg.Table.fromSchema("docs", Note, {
+      id: (columnBuilder) => columnBuilder.primaryKey(),
+    });
     const pgApp = Database.make("app", { uploads, docs });
 
     registerTest(h, "stores arrays and structs as jsonb", () =>
@@ -318,11 +326,9 @@ export const fromSchema = (h: Harness) => {
 
     registerTest(h, "stores UUIDs, Dates and bytes", () =>
       Effect.gen(function* () {
-        expect(Record.values(Table.getColumns(uploads)).map((c) => c.config.sqlType)).toEqual([
-          "uuid",
-          "timestamptz",
-          "bytea",
-        ]);
+        expect(
+          Record.values(Table.getColumns(uploads)).map((value) => value.config.sqlType),
+        ).toEqual(["uuid", "timestamptz", "bytea"]);
         yield* h.migrator.apply(pgApp);
         const db = yield* Client.make(pgApp);
         const row = {
@@ -338,8 +344,12 @@ export const fromSchema = (h: Harness) => {
   });
   describe.skipIf(h.dialect.name === "postgres")("tables from schemas: SQLite types", () => {
     const Blob = Schema.Struct({ id: Schema.Int, data: Schema.Uint8Array });
-    const blobs = Sqlite.Table.fromSchema("blobs", Blob, { id: (c) => c.primaryKey() });
-    const docs = Sqlite.Table.fromSchema("docs", Note, { id: (c) => c.primaryKey() });
+    const blobs = Sqlite.Table.fromSchema("blobs", Blob, {
+      id: (columnBuilder) => columnBuilder.primaryKey(),
+    });
+    const docs = Sqlite.Table.fromSchema("docs", Note, {
+      id: (columnBuilder) => columnBuilder.primaryKey(),
+    });
     const liteApp = Database.make("app", { blobs, docs });
 
     registerTest(h, "stores arrays and structs as JSON text", () =>

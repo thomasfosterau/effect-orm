@@ -42,11 +42,12 @@ const text = (...args: ReadonlyArray<unknown>): AnyCodec => resultOf(Schema.Stri
 const int = (...args: ReadonlyArray<unknown>): AnyCodec => resultOf(SqlInt, ...args);
 const number = (...args: ReadonlyArray<unknown>): AnyCodec => resultOf(SqlNumber, ...args);
 
-const arg = (a: unknown, schema: AnyCodec): Node => (isExpr(a) ? a.node : param(a, schema));
+const arg = (value: unknown, schema: AnyCodec): Node =>
+  isExpr(value) ? value.node : param(value, schema);
 
 const call = (name: string, args: ReadonlyArray<Node>): Node => {
   const parts: Array<string | Node> = [`${name}(`];
-  args.forEach((a, i) => parts.push(...(i === 0 ? [a] : [", ", a])));
+  args.forEach((node, index) => parts.push(...(index === 0 ? [node] : [", ", node])));
   parts.push(")");
   return raw(...parts);
 };
@@ -60,7 +61,7 @@ const call = (name: string, args: ReadonlyArray<Node>): Node => {
 const timeArgs = (at: Expr<Instant, string>, modifiers: ReadonlyArray<string>): Array<Node> => [
   raw(at.node, " / 1000.0"),
   raw("'unixepoch'"),
-  ...modifiers.map((m) => param(m, Schema.String)),
+  ...modifiers.map((modifier) => param(modifier, Schema.String)),
 ];
 
 /**
@@ -112,44 +113,46 @@ export const printf = <const A extends ReadonlyArray<Arg<unknown>>>(
     call("printf", [
       param(format, Schema.String),
       // SAFETY: widens the codec to the untyped one parameters take; a value binds as it is.
-      ...args.map((a) => (isExpr(a) ? a.node : param(a, Schema.Unknown as AnyCodec))),
+      ...args.map((value) =>
+        isExpr(value) ? value.node : param(value, Schema.Unknown as AnyCodec),
+      ),
     ]),
     Schema.String,
   );
 
 /** `s GLOB pattern`: a case-sensitive match with Unix wildcards (`*`, `?`, `[...]`). */
 export const glob = <T extends Str, L extends string, const P extends Arg<string>>(
-  s: Expr<T, L>,
+  expr: Expr<T, L>,
   pattern: P,
 ): Result<Nullable<T | ArgType<P>, boolean>, L | ArgTables<P>> =>
   make(
-    raw("(", s.node, " GLOB ", arg(pattern, Schema.String), ")"),
-    resultOf(SqlBoolean, s, pattern),
+    raw("(", expr.node, " GLOB ", arg(pattern, Schema.String), ")"),
+    resultOf(SqlBoolean, expr, pattern),
   );
 
 /** `hex(x)`: the upper-case hex of a blob, or of a value's text. */
-export const hex = <T, L extends string>(x: Expr<T, L>): Result<Nullable<T, string>, L> =>
-  make(call("hex", [x.node]), text(x));
+export const hex = <T, L extends string>(expr: Expr<T, L>): Result<Nullable<T, string>, L> =>
+  make(call("hex", [expr.node]), text(expr));
 
 /** `quote(x)`: the value as an SQL literal. */
-export const quote = <T, L extends string>(x: Expr<T, L>): Result<string, L> =>
-  make(call("quote", [x.node]), Schema.String);
+export const quote = <T, L extends string>(expr: Expr<T, L>): Result<string, L> =>
+  make(call("quote", [expr.node]), Schema.String);
 
 /** `typeof(x)`: the storage class of a value. */
 export const typeOf = <T, L extends string>(
-  x: Expr<T, L>,
+  expr: Expr<T, L>,
 ): Result<"null" | "integer" | "real" | "text" | "blob", L> =>
-  make(call("typeof", [x.node]), Schema.Literals(["null", "integer", "real", "text", "blob"]));
+  make(call("typeof", [expr.node]), Schema.Literals(["null", "integer", "real", "text", "blob"]));
 
 /** `unicode(s)`: the code point of the first character. */
 export const unicode = <T extends Str, L extends string>(
-  s: Expr<T, L>,
-): Result<Nullable<T, number>, L> => make(call("unicode", [s.node]), int(s));
+  expr: Expr<T, L>,
+): Result<Nullable<T, number>, L> => make(call("unicode", [expr.node]), int(expr));
 
 /** `randomblob(n)`: `n` random bytes. */
-export const randomblob = (n: number): Result<Uint8Array, never> =>
+export const randomblob = (count: number): Result<Uint8Array, never> =>
   // SAFETY: widens `Uint8Array`'s schema to the untyped codec expressions take.
-  make(call("randomblob", [param(n, SqlInt)]), Schema.Uint8Array as AnyCodec);
+  make(call("randomblob", [param(count, SqlInt)]), Schema.Uint8Array as AnyCodec);
 
 // ---------------------------------------------------------------------------
 // The connection

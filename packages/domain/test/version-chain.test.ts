@@ -145,7 +145,9 @@ describe("VersionChain", () => {
             yield* chain.film.update({ id, patch: { minutes: 116 }, actor: Option.none() });
           }),
         );
-        expect(Option.map(yield* chain.film.head(id), (e) => e.version)).toEqual(Option.some(1n));
+        expect(Option.map(yield* chain.film.head(id), (entry) => entry.version)).toEqual(
+          Option.some(1n),
+        );
 
         const book = yield* chain.book.create({ state: { title: "Dune" }, actor: Option.none() });
         yield* chain.book.setPointer({

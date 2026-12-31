@@ -36,8 +36,8 @@ export const notes = Table.make("notes", {
   pinned: Column.boolean().default(false),
 });
 
-export const happyPeople = View.make("happy_people", (q) =>
-  q
+export const happyPeople = View.make("happy_people", (queryBuilders) =>
+  queryBuilders
     .select({ id: people.id, name: people.name, age: people.age })
     .from(people)
     .where(eq(people.mood, "happy")),

@@ -57,8 +57,11 @@ export const windowTypeTests = () => {
   const byAuthor = { partitionBy: [posts.authorId], orderBy: [desc(posts.views)] };
 
   check("results are typed, and carry the window's tables", () => {
-    const n = rowNumber().over(byAuthor);
-    expectTypeOf<Col<typeof n>>().toEqualTypeOf<{ type: number; tables: "posts" | WindowMarker }>();
+    const overResult = rowNumber().over(byAuthor);
+    expectTypeOf<Col<typeof overResult>>().toEqualTypeOf<{
+      type: number;
+      tables: "posts" | WindowMarker;
+    }>();
     const total = count().over();
     expectTypeOf<Col<typeof total>>().toEqualTypeOf<{ type: number; tables: WindowMarker }>();
     const running = sum(posts.views).over({
@@ -85,7 +88,7 @@ export const windowTypeTests = () => {
   });
 
   check("in the selection and ORDER BY: rows are typed and the query runs", () => {
-    const q = db
+    const selectQuery = db
       .select({
         id: posts.id,
         n: rowNumber().over(byAuthor),
@@ -93,14 +96,14 @@ export const windowTypeTests = () => {
       })
       .from(posts)
       .orderBy(rank().over({ orderBy: [posts.views] }));
-    expectTypeOf<Rows<typeof q>>().toEqualTypeOf<
+    expectTypeOf<Rows<typeof selectQuery>>().toEqualTypeOf<
       ReadonlyArray<{
         readonly id: number;
         readonly n: number;
         readonly prev: Option.Option<number>;
       }>
     >();
-    expectTypeOf<Run<typeof q>>().toEqualTypeOf<never>();
+    expectTypeOf<Run<typeof selectQuery>>().toEqualTypeOf<never>();
   });
 
   check("not in WHERE, GROUP BY, HAVING or a join condition", () => {
@@ -119,8 +122,10 @@ export const windowTypeTests = () => {
   });
 
   check("the window's tables must be in the query", () => {
-    const q = db.select({ n: rowNumber().over({ partitionBy: [authors.name] }) }).from(posts);
-    expectTypeOf<Run<typeof q>>().toEqualTypeOf<TableNotInQuery<"authors">>();
+    const selectQuery = db
+      .select({ n: rowNumber().over({ partitionBy: [authors.name] }) })
+      .from(posts);
+    expectTypeOf<Run<typeof selectQuery>>().toEqualTypeOf<TableNotInQuery<"authors">>();
   });
 
   check("a window can't contain a window function", () => {
@@ -131,7 +136,7 @@ export const windowTypeTests = () => {
   });
 
   check("outer joins: ranking and aggregates stay non-null, values become nullable", () => {
-    const q = db
+    const selectQuery = db
       .select({
         n: count(posts.id).over({ partitionBy: [authors.id] }),
         r: rank().over({ orderBy: [posts.views] }),
@@ -139,7 +144,7 @@ export const windowTypeTests = () => {
       })
       .from(authors)
       .leftJoin(posts, eq(posts.authorId, authors.id));
-    expectTypeOf<Rows<typeof q>>().toEqualTypeOf<
+    expectTypeOf<Rows<typeof selectQuery>>().toEqualTypeOf<
       ReadonlyArray<{
         readonly n: number;
         readonly r: number;

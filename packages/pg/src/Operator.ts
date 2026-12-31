@@ -76,7 +76,8 @@ export type Operator<L extends AnyBuilder, R extends AnyBuilder, T> = SchemaObje
 
 const symbolPattern = /^[+\-*/<>=~!@#%^&|`?]+$/;
 
-const codecOf = (b: AnyBuilder): AnyCodec => (b.config.notNull ? b.schema : nullable(b.schema));
+const codecOf = (anyBuilder: AnyBuilder): AnyCodec =>
+  anyBuilder.config.notNull ? anyBuilder.schema : nullable(anyBuilder.schema);
 
 export const make = <
   L extends AnyBuilder = never,
@@ -92,8 +93,8 @@ export const make = <
     options.namespace === undefined
       ? symbol
       : `OPERATOR(${Dialect.postgres.quote(options.namespace)}.${symbol})`;
-  const operand = (v: unknown, b: AnyBuilder) =>
-    Expr.isExpr(v) ? v.node : Expr.param(v, codecOf(b));
+  const operand = (value: unknown, anyBuilder: AnyBuilder) =>
+    Expr.isExpr(value) ? value.node : Expr.param(value, codecOf(anyBuilder));
   const result = codecOf(options.returns);
   const fn = (...values: ReadonlyArray<unknown>) =>
     options.left === undefined
@@ -142,35 +143,37 @@ export const make = <
   }) as never;
 };
 
-const name = (o: Snapshot.ObjectSnapshot) => {
+const name = (objectSnapshot: Snapshot.ObjectSnapshot) => {
   // SAFETY: an operator's definition is an `OperatorDefinition`.
-  const d = o.definition as OperatorDefinition;
-  return o.namespace === undefined
-    ? d.symbol
-    : `${Dialect.postgres.quote(o.namespace)}.${d.symbol}`;
+  const definition = objectSnapshot.definition as OperatorDefinition;
+  return objectSnapshot.namespace === undefined
+    ? definition.symbol
+    : `${Dialect.postgres.quote(objectSnapshot.namespace)}.${definition.symbol}`;
 };
 
 /** The migrator's renderer for `operator` objects. */
 export const kinds = {
   operator: Migration.kind<OperatorDefinition>({
-    create: (o) => {
-      const d = o.definition;
+    create: (value) => {
+      const definition = value.definition;
       const options = [
-        `FUNCTION = ${d.function}`,
-        ...(d.left ? [`LEFTARG = ${d.left}`] : []),
-        `RIGHTARG = ${d.right}`,
-        ...(d.commutator ? [`COMMUTATOR = ${d.commutator}`] : []),
-        ...(d.negator ? [`NEGATOR = ${d.negator}`] : []),
-        ...(d.restrict ? [`RESTRICT = ${d.restrict}`] : []),
-        ...(d.join ? [`JOIN = ${d.join}`] : []),
-        ...(d.hashes ? ["HASHES"] : []),
-        ...(d.merges ? ["MERGES"] : []),
+        `FUNCTION = ${definition.function}`,
+        ...(definition.left ? [`LEFTARG = ${definition.left}`] : []),
+        `RIGHTARG = ${definition.right}`,
+        ...(definition.commutator ? [`COMMUTATOR = ${definition.commutator}`] : []),
+        ...(definition.negator ? [`NEGATOR = ${definition.negator}`] : []),
+        ...(definition.restrict ? [`RESTRICT = ${definition.restrict}`] : []),
+        ...(definition.join ? [`JOIN = ${definition.join}`] : []),
+        ...(definition.hashes ? ["HASHES"] : []),
+        ...(definition.merges ? ["MERGES"] : []),
       ];
-      return [`CREATE OPERATOR ${name(o)} (${options.join(", ")})`];
+      return [`CREATE OPERATOR ${name(value)} (${options.join(", ")})`];
     },
-    drop: (o) => {
-      const d = o.definition;
-      return [`DROP OPERATOR IF EXISTS ${name(o)} (${d.left ?? "NONE"}, ${d.right})`];
+    drop: (options) => {
+      const definition = options.definition;
+      return [
+        `DROP OPERATOR IF EXISTS ${name(options)} (${definition.left ?? "NONE"}, ${definition.right})`,
+      ];
     },
   }),
 } satisfies Record<string, Migration.KindRenderer>;

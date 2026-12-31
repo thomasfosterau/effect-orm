@@ -52,11 +52,11 @@ import {
   nullable,
 } from "@thomasfosterau/effect-orm/Expr";
 import * as Extension from "./Extension.ts";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { numericLiteral } from "@thomasfosterau/effect-orm/internal/numeric";
 
 const pg = Dialect.postgres;
-const lit = (v: string) => pg.literal(v);
+const lit = (value: string) => pg.literal(value);
 
 /** The `timescaledb` extension. */
 export const extension: Extension.Extension<"timescaledb"> = Extension.make("timescaledb");
@@ -93,10 +93,10 @@ export interface Hypertable extends Requirement.Requires<"timescaledb">, SchemaO
   readonly table: Table.AnyTable;
 }
 
-const columnName = (e: Expr<unknown, string>, what: string): string => {
-  if (e.node._tag !== "Column")
+const columnName = (expr: Expr<unknown, string>, what: string): string => {
+  if (expr.node._tag !== "Column")
     throw new DeclarationError({ message: `Hypertable: ${what} must be a column` });
-  return e.node.name;
+  return expr.node.name;
 };
 
 /** Make `table` a hypertable, partitioned into chunks by `time` (a timestamp, date or integer column). */
@@ -105,18 +105,18 @@ export const hypertable = <T extends Table.AnyTable>(
   time: Expr<unknown, Table.Scope<T>>,
   options: HypertableOptions<Table.Scope<T>> = {},
 ): Hypertable => {
-  const m = Table.meta(table);
+  const metaResult = Table.meta(table);
   return Requirement.needing<"timescaledb">()(
     SchemaObject.make(
       {
         kind: "hypertable",
-        name: m.sqlName,
-        ...definedKeys({ namespace: m.namespace }),
+        name: metaResult.sqlName,
+        ...definedKeys({ namespace: metaResult.namespace }),
         snapshot: (ctx) => ({
           dependsOn: [ctx.keyOf(table), ctx.keyOf(extension)],
           definition: {
-            table: m.sqlName,
-            ...definedKeys({ namespace: m.namespace }),
+            table: metaResult.sqlName,
+            ...definedKeys({ namespace: metaResult.namespace }),
             timeColumn: columnName(time, "the time column"),
             ...definedKeys({ chunkInterval: options.chunkInterval }),
             ...definedKeys({
@@ -141,14 +141,20 @@ export const hypertable = <T extends Table.AnyTable>(
   );
 };
 
-const relation = (d: HypertableDefinition) =>
-  lit(Dialect.quoteQualified(pg, Option.fromUndefinedOr(d.namespace), d.table));
+const relation = (hypertableDefinition: HypertableDefinition) =>
+  lit(
+    Dialect.quoteQualified(
+      pg,
+      Option.fromUndefinedOr(hypertableDefinition.namespace),
+      hypertableDefinition.table,
+    ),
+  );
 
-const createHypertable = (d: HypertableDefinition): Array<string> => [
-  `SELECT create_hypertable(${relation(d)}, by_range(${lit(d.timeColumn)}${d.chunkInterval !== undefined ? `, INTERVAL ${lit(d.chunkInterval)}` : ""})${d.createDefaultIndexes === false ? ", create_default_indexes => false" : ""}${d.migrateData ? ", migrate_data => true" : ""}, if_not_exists => true)`,
-  ...(d.hash
+const createHypertable = (hypertableDefinition: HypertableDefinition): Array<string> => [
+  `SELECT create_hypertable(${relation(hypertableDefinition)}, by_range(${lit(hypertableDefinition.timeColumn)}${hypertableDefinition.chunkInterval !== undefined ? `, INTERVAL ${lit(hypertableDefinition.chunkInterval)}` : ""})${hypertableDefinition.createDefaultIndexes === false ? ", create_default_indexes => false" : ""}${hypertableDefinition.migrateData ? ", migrate_data => true" : ""}, if_not_exists => true)`,
+  ...(hypertableDefinition.hash
     ? [
-        `SELECT add_dimension(${relation(d)}, by_hash(${lit(d.hash.column)}, ${numericLiteral(d.hash.partitions)}), if_not_exists => true)`,
+        `SELECT add_dimension(${relation(hypertableDefinition)}, by_hash(${lit(hypertableDefinition.hash.column)}, ${numericLiteral(hypertableDefinition.hash.partitions)}), if_not_exists => true)`,
       ]
     : []),
 ];
@@ -156,26 +162,26 @@ const createHypertable = (d: HypertableDefinition): Array<string> => [
 /** The migrator's renderer for `hypertable` objects. */
 export const kinds = {
   hypertable: Migration.kind<HypertableDefinition>({
-    create: (o) => createHypertable(o.definition),
+    create: (options) => createHypertable(options.definition),
     // A hypertable can't become a plain table again; dropping its table drops it.
     drop: () => [],
     replace: (before, after) => {
-      const b = before.definition;
-      const a = after.definition;
+      const firstDefinition = before.definition;
+      const secondDefinition = after.definition;
       if (
-        a.timeColumn !== b.timeColumn ||
-        !Equal.equals(a.hash, b.hash) ||
-        a.createDefaultIndexes !== b.createDefaultIndexes
+        secondDefinition.timeColumn !== firstDefinition.timeColumn ||
+        !Equal.equals(secondDefinition.hash, firstDefinition.hash) ||
+        secondDefinition.createDefaultIndexes !== firstDefinition.createDefaultIndexes
       ) {
         return Migration.unsupported(
           `Hypertable ${after.name}: only its chunk interval can change in place (its dimensions are fixed once it holds chunks)`,
         );
       }
       return Option.some(
-        a.chunkInterval === b.chunkInterval
+        secondDefinition.chunkInterval === firstDefinition.chunkInterval
           ? []
           : [
-              `SELECT set_chunk_time_interval(${relation(a)}, INTERVAL ${lit(a.chunkInterval ?? "7 days")})`,
+              `SELECT set_chunk_time_interval(${relation(secondDefinition)}, INTERVAL ${lit(secondDefinition.chunkInterval ?? "7 days")})`,
             ],
       );
     },
@@ -188,11 +194,11 @@ export const kinds = {
 
 const call = (name: string, args: ReadonlyArray<Node>): Node => {
   const parts: Array<string | Node> = [`${name}(`];
-  args.forEach((a, i) => parts.push(...(i ? [", ", a] : [a])));
+  args.forEach((arg, index) => parts.push(...(index ? [", ", arg] : [arg])));
   return raw(...parts, ")");
 };
 
-const interval = (i: Interval): Node => raw(param(i, Schema.String), "::interval");
+const interval = (id: Interval): Node => raw(param(id, Schema.String), "::interval");
 
 export interface TimeBucketOptions {
   /** Shift the buckets by this interval. */
@@ -279,12 +285,12 @@ export const histogram = <L extends string>(
 // ---------------------------------------------------------------------------
 
 const relationOf = (table: Table.AnyTable) => {
-  const m = Table.meta(table);
-  return Dialect.quoteQualified(pg, Option.fromUndefinedOr(m.namespace), m.sqlName);
+  const tableMeta = Table.meta(table);
+  return Dialect.quoteQualified(pg, Option.fromUndefinedOr(tableMeta.namespace), tableMeta.sqlName);
 };
 
 const before = (older: Interval | Date): string =>
-  P.isString(older)
+  Predicate.isString(older)
     ? `older_than => INTERVAL ${lit(older)}`
     : `older_than => ${lit(older.toISOString())}::timestamptz`;
 
@@ -298,7 +304,7 @@ export const showChunks = (
       .unsafe<{ chunk: string }>(
         `SELECT show_chunks(${lit(relationOf(table))}${options.olderThan !== undefined ? `, ${before(options.olderThan)}` : ""})::text AS chunk`,
       )
-      .pipe(Effect.map((rows) => rows.map((r) => r.chunk))),
+      .pipe(Effect.map((rows) => rows.map((row) => row.chunk))),
   );
 
 /**
@@ -314,7 +320,7 @@ export const dropChunks = (
       .unsafe<{ chunk: string }>(
         `SELECT drop_chunks(${lit(relationOf(table))}, ${before(olderThan)})::text AS chunk`,
       )
-      .pipe(Effect.map((rows) => rows.map((r) => r.chunk))),
+      .pipe(Effect.map((rows) => rows.map((row) => row.chunk))),
   );
 
 /** The hypertable's total size in bytes (`hypertable_size`), indexes and TOAST included. */

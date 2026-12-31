@@ -61,7 +61,7 @@ describe("PostGIS", () => {
             .from(places)
             .where(Postgis.dwithin(places.at, Postgis.makePoint(151.2093, -33.8688), 0.5))
             .orderBy(asc(places.name));
-          expect(near.map((r) => r.name)).toEqual(["Parramatta", "Sydney"]);
+          expect(near.map((result) => result.name)).toEqual(["Parramatta", "Sydney"]);
           expect(Array.getUnsafe(near, 1).km).toBe(0);
 
           const box = yield* db

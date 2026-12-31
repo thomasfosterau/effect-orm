@@ -35,7 +35,8 @@ export type Input = Query | string;
 
 const make = (text: string): Query => ({ [TypeId]: TypeId, text });
 
-export const isQuery = <A>(u: A): u is A & Query => Predicate.isObjectOrArray(u) && TypeId in u;
+export const isQuery = <A>(input: A): input is A & Query =>
+  Predicate.isObjectOrArray(input) && TypeId in input;
 
 /** TINQL's keywords, which a term must quote to mean the word. */
 const keywords = HashSet.fromIterable([
@@ -87,8 +88,8 @@ const of = (input: Input): Query => (isQuery(input) ? input : term(input));
 const operands = (inputs: ReadonlyArray<Input>): globalThis.Array<string> =>
   inputs
     .map(of)
-    .filter((q) => q.text !== "")
-    .map((q) => q.text);
+    .filter((query) => query.text !== "")
+    .map((query) => query.text);
 
 /**
  * TINQL you wrote: used as is. Never pass user input here; build the query
@@ -108,29 +109,29 @@ export const phrase = (
   words: string | ReadonlyArray<string | Option.Option<string> | ReadonlyArray<string>>,
   options?: { readonly slop?: number },
 ): Query => {
-  const parts = (Predicate.isString(words) ? words.trim().split(/\s+/) : words).map((w) =>
-    Option.isOption(w)
-      ? Option.match(w, { onNone: () => "_", onSome: phraseWord })
-      : Predicate.isString(w)
-        ? phraseWord(w)
-        : `[${w.map(phraseWord).join(" ")}]`,
+  const parts = (Predicate.isString(words) ? words.trim().split(/\s+/) : words).map((writer) =>
+    Option.isOption(writer)
+      ? Option.match(writer, { onNone: () => "_", onSome: phraseWord })
+      : Predicate.isString(writer)
+        ? phraseWord(writer)
+        : `[${writer.map(phraseWord).join(" ")}]`,
   );
   return make(`"${parts.join(" ")}"${options?.slop !== undefined ? `~${int(options.slop)}` : ""}`);
 };
 
-const int = (n: number): string => {
-  if (!Number.isInteger(n) || n < 0)
-    throw new DeclarationError({ message: `TINQL: expected a whole number, got ${n}` });
-  return String(n);
+const int = (count: number): string => {
+  if (!Number.isInteger(count) || count < 0)
+    throw new DeclarationError({ message: `TINQL: expected a whole number, got ${count}` });
+  return String(count);
 };
 
-const num = (n: number, min: number, max: number): string => {
-  if (!Number.isFinite(n) || n < min || n > max) {
+const num = (count: number, min: number, max: number): string => {
+  if (!Number.isFinite(count) || count < min || count > max) {
     throw new DeclarationError({
-      message: `TINQL: expected a number in [${min}..${max}], got ${n}`,
+      message: `TINQL: expected a number in [${min}..${max}], got ${count}`,
     });
   }
-  return String(n);
+  return String(count);
 };
 
 /** Escape a wildcard pattern's text, keeping its `*` and `?`. */
@@ -151,11 +152,11 @@ export const fuzzy = (
   distance: number,
   options?: { readonly prefixLength?: number },
 ): Query => {
-  const t = term(word).text;
-  if (t.startsWith(`"`))
+  const text = term(word).text;
+  if (text.startsWith(`"`))
     throw new DeclarationError({ message: `TINQL: fuzzy needs one word, got ${jsonText(word)}` });
   return make(
-    `${t}~${options?.prefixLength !== undefined ? `${int(options.prefixLength)}:` : ""}${int(distance)}`,
+    `${text}~${options?.prefixLength !== undefined ? `${int(options.prefixLength)}:` : ""}${int(distance)}`,
   );
 };
 
@@ -164,7 +165,7 @@ export const matches = (regex: string): Query => make(`MATCHES ${regex.replace(/
 
 /** `a TO b`: terms in the dictionary between `from` and `to`, inclusive. `Option.none()` leaves a bound open. */
 const end = (bound: Option.Option<string>) =>
-  Option.match(bound, { onNone: () => "*", onSome: (b) => term(b).text });
+  Option.match(bound, { onNone: () => "*", onSome: (right) => term(right).text });
 
 export const range = (from: Option.Option<string>, to: Option.Option<string>): Query => {
   return make(`(${end(from)} TO ${end(to)})`);
@@ -185,13 +186,13 @@ const join = (op: string, inputs: ReadonlyArray<Input>): Query => {
 
 /** `a AND b`: every query matches. Pass `not(...)` among them to exclude. */
 export const and = (...queries: ReadonlyArray<Input | Not>): Query => {
-  const positive = queries.filter((q): q is Input => !isNot(q));
+  const positive = queries.filter((query): query is Input => !isNot(query));
   const negative = queries.filter(isNot);
   const base = join("AND", positive).text;
   if (Array.isReadonlyArrayEmpty(negative)) return make(base);
   if (base === "")
     throw new DeclarationError({ message: "TINQL: NOT needs something to exclude from" });
-  return make(`(${base}${negative.map((n) => ` AND NOT ${of(n.query).text}`).join("")})`);
+  return make(`(${base}${negative.map((node) => ` AND NOT ${of(node.query).text}`).join("")})`);
 };
 
 /** `a OR b`: any query matches. */
@@ -205,7 +206,8 @@ export interface Not {
   readonly query: Input;
 }
 
-const isNot = (u: unknown): u is Not => Predicate.isObjectOrArray(u) && NotTypeId in u;
+const isNot = (input: unknown): input is Not =>
+  Predicate.isObjectOrArray(input) && NotTypeId in input;
 
 /** Exclude documents matching `query`, inside `and(...)`: `and("apple", not("peel"))`. */
 export const not = (query: Input): Not => ({ [NotTypeId]: NotTypeId, query });
@@ -228,45 +230,50 @@ export const atLeast = (
   );
 
 /** Every word of free text (typically a search box), as terms: `allWords("fuji apple")` is `fuji AND apple`. */
-export const allWords = (text: string): Query => and(...text.split(/\s+/).filter((w) => w !== ""));
+export const allWords = (text: string): Query =>
+  and(...text.split(/\s+/).filter((part) => part !== ""));
 
 /** Any word of free text, as terms. */
-export const anyWords = (text: string): Query => or(...text.split(/\s+/).filter((w) => w !== ""));
+export const anyWords = (text: string): Query =>
+  or(...text.split(/\s+/).filter((part) => part !== ""));
 
-const binary = (a: Input, op: string, b: Input): Query =>
-  make(`(${of(a).text} ${op} ${of(b).text})`);
+const binary = (firstInput: Input, op: string, secondInput: Input): Query =>
+  make(`(${of(firstInput).text} ${op} ${of(secondInput).text})`);
 
 /** `a NEAR/N b`: within `distance` extra words of each other, in either order. */
-export const near = (distance: number, a: Input, b: Input): Query =>
-  binary(a, `NEAR/${int(distance)}`, b);
+export const near = (distance: number, firstInput: Input, secondInput: Input): Query =>
+  binary(firstInput, `NEAR/${int(distance)}`, secondInput);
 
 /**
- * `a THEN/N b`: `a`, then `b` within `distance` extra words. (Not named
+ * `a THEN/N b`: `firstInput`, then `secondInput` within `distance` extra words. (Not named
  * `then`: a module exporting `then` is awaited as a promise.)
  */
-export const followedBy = (distance: number, a: Input, b: Input): Query =>
-  binary(a, `THEN/${int(distance)}`, b);
+export const followedBy = (distance: number, firstInput: Input, secondInput: Input): Query =>
+  binary(firstInput, `THEN/${int(distance)}`, secondInput);
 
 /** `q WITHIN N`: the match spans at most `width` words. */
 export const within = (query: Input, width: number): Query =>
   make(`(${of(query).text} WITHIN ${int(width)})`);
 
-/** `a ENCLOSES b`: matches of `a` that contain a match of `b`. */
-export const encloses = (a: Input, b: Input): Query => binary(a, "ENCLOSES", b);
+/** `a ENCLOSES b`: matches of `left` that contain a match of `right`. */
+export const encloses = (left: Input, right: Input): Query => binary(left, "ENCLOSES", right);
 /** `a NOT ENCLOSES b`. */
-export const notEncloses = (a: Input, b: Input): Query => binary(a, "NOT ENCLOSES", b);
-/** `a ENCLOSED BY b`: matches of `a` inside a match of `b`. */
-export const enclosedBy = (a: Input, b: Input): Query => binary(a, "ENCLOSED BY", b);
+export const notEncloses = (left: Input, right: Input): Query =>
+  binary(left, "NOT ENCLOSES", right);
+/** `a ENCLOSED BY b`: matches of `left` inside a match of `right`. */
+export const enclosedBy = (left: Input, right: Input): Query => binary(left, "ENCLOSED BY", right);
 /** `a NOT ENCLOSED BY b`. */
-export const notEnclosedBy = (a: Input, b: Input): Query => binary(a, "NOT ENCLOSED BY", b);
-/** `a OVERLAPPING b`: matches of `a` sharing a position with a match of `b`. */
-export const overlapping = (a: Input, b: Input): Query => binary(a, "OVERLAPPING", b);
+export const notEnclosedBy = (left: Input, right: Input): Query =>
+  binary(left, "NOT ENCLOSED BY", right);
+/** `a OVERLAPPING b`: matches of `left` sharing a position with a match of `right`. */
+export const overlapping = (left: Input, right: Input): Query => binary(left, "OVERLAPPING", right);
 /** `a NOT OVERLAPPING b`. */
-export const notOverlapping = (a: Input, b: Input): Query => binary(a, "NOT OVERLAPPING", b);
-/** `a BEFORE b`: matches of `a` starting before a match of `b`. */
-export const before = (a: Input, b: Input): Query => binary(a, "BEFORE", b);
-/** `a AFTER b`: matches of `a` starting after a match of `b`. */
-export const after = (a: Input, b: Input): Query => binary(a, "AFTER", b);
+export const notOverlapping = (left: Input, right: Input): Query =>
+  binary(left, "NOT OVERLAPPING", right);
+/** `a BEFORE b`: matches of `left` starting before a match of `right`. */
+export const before = (left: Input, right: Input): Query => binary(left, "BEFORE", right);
+/** `a AFTER b`: matches of `left` starting after a match of `right`. */
+export const after = (left: Input, right: Input): Query => binary(left, "AFTER", right);
 
 /** Where in the document a match must be. */
 export type Position =

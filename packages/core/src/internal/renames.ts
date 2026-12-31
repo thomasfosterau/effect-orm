@@ -34,69 +34,90 @@ export interface RenamePlan {
   readonly statements: ReadonlyArray<string>;
 }
 
-const tableKey = (r: { readonly table: string; readonly namespace?: string }) =>
-  SchemaObject.key("table", r.table, r.namespace);
+const tableKey = (result: { readonly table: string; readonly namespace?: string }) =>
+  SchemaObject.key("table", result.table, result.namespace);
 
 const isIndex = (
-  o: Snapshot.ObjectSnapshot,
-): o is Snapshot.ObjectSnapshot & { readonly definition: IndexDefinition } => o.kind === "index";
+  objectSnapshot: Snapshot.ObjectSnapshot,
+): objectSnapshot is Snapshot.ObjectSnapshot & { readonly definition: IndexDefinition } =>
+  objectSnapshot.kind === "index";
 
 const mapColumns = (
-  t: Snapshot.TableSnapshot,
-  f: (c: Snapshot.ColumnSnapshot) => Snapshot.ColumnSnapshot,
+  tableSnapshot: Snapshot.TableSnapshot,
+  transform: (c: Snapshot.ColumnSnapshot) => Snapshot.ColumnSnapshot,
 ): Snapshot.TableSnapshot => ({
-  ...t,
-  definition: { ...t.definition, columns: t.definition.columns.map(f) },
+  ...tableSnapshot,
+  definition: {
+    ...tableSnapshot.definition,
+    columns: tableSnapshot.definition.columns.map(transform),
+  },
 });
 
 const mapConstraints = (
-  t: Snapshot.TableSnapshot,
-  f: (c: Snapshot.ConstraintSnapshot) => Snapshot.ConstraintSnapshot,
+  tableSnapshot: Snapshot.TableSnapshot,
+  transform: (c: Snapshot.ConstraintSnapshot) => Snapshot.ConstraintSnapshot,
 ): Snapshot.TableSnapshot =>
-  t.definition.constraints === undefined
-    ? t
-    : { ...t, definition: { ...t.definition, constraints: t.definition.constraints.map(f) } };
+  tableSnapshot.definition.constraints === undefined
+    ? tableSnapshot
+    : {
+        ...tableSnapshot,
+        definition: {
+          ...tableSnapshot.definition,
+          constraints: tableSnapshot.definition.constraints.map(transform),
+        },
+      };
 
 /** `o`, with a column of its own table renamed: in a table's definition, or an index's. */
 const renameOwnColumn = (
   dialect: Dialect,
-  o: Snapshot.ObjectSnapshot,
+  objectSnapshot: Snapshot.ObjectSnapshot,
   from: string,
   to: string,
 ): Snapshot.ObjectSnapshot => {
-  const name = (n: string) => (n === from ? to : n);
+  const name = (text: string) => (text === from ? to : text);
   // These expressions are over one table, which they leave out.
-  const inSql = (s: string) => s.replaceAll(dialect.quote(from), () => dialect.quote(to));
-  if (Snapshot.isTable(o)) {
-    const columns = mapColumns(o, (c) => ({
-      ...c,
-      name: name(c.name),
+  const inSql = (text: string) => text.replaceAll(dialect.quote(from), () => dialect.quote(to));
+  if (Snapshot.isTable(objectSnapshot)) {
+    const columns = mapColumns(objectSnapshot, (columnSnapshot) => ({
+      ...columnSnapshot,
+      name: name(columnSnapshot.name),
       ...definedKeys({
-        generated: c.generated && { ...c.generated, expression: inSql(c.generated.expression) },
+        generated: columnSnapshot.generated && {
+          ...columnSnapshot.generated,
+          expression: inSql(columnSnapshot.generated.expression),
+        },
       }),
     }));
-    return mapConstraints(columns, (c) =>
-      c.type === "check"
-        ? { ...c, expression: inSql(c.expression) }
-        : c.type === "exclude"
+    return mapConstraints(columns, (constraintSnapshot) =>
+      constraintSnapshot.type === "check"
+        ? { ...constraintSnapshot, expression: inSql(constraintSnapshot.expression) }
+        : constraintSnapshot.type === "exclude"
           ? {
-              ...c,
-              elements: c.elements.map((e) => ({ ...e, expression: inSql(e.expression) })),
-              ...definedKeys({ where: c.where === undefined ? undefined : inSql(c.where) }),
+              ...constraintSnapshot,
+              elements: constraintSnapshot.elements.map((element) => ({
+                ...element,
+                expression: inSql(element.expression),
+              })),
+              ...definedKeys({
+                where:
+                  constraintSnapshot.where === undefined
+                    ? undefined
+                    : inSql(constraintSnapshot.where),
+              }),
             }
-          : { ...c, columns: c.columns.map(name) },
+          : { ...constraintSnapshot, columns: constraintSnapshot.columns.map(name) },
     );
   }
-  if (!isIndex(o)) return o;
-  const d = o.definition;
+  if (!isIndex(objectSnapshot)) return objectSnapshot;
+  const definition = objectSnapshot.definition;
   return {
-    ...o,
+    ...objectSnapshot,
     definition: {
-      ...d,
-      on: d.on.map(inSql),
+      ...definition,
+      on: definition.on.map(inSql),
       ...definedKeys({
-        where: d.where === undefined ? undefined : inSql(d.where),
-        include: d.include?.map(inSql),
+        where: definition.where === undefined ? undefined : inSql(definition.where),
+        include: definition.include?.map(inSql),
       }),
     },
   };
@@ -105,47 +126,72 @@ const renameOwnColumn = (
 /** One rename, in every object that names the table or column. */
 const applyRename =
   (dialect: Dialect, rename: Rename) =>
-  (o: Snapshot.ObjectSnapshot): Snapshot.ObjectSnapshot => {
-    const indexed = isIndex(o) && tableKey(o.definition) === rename.table;
+  (objectSnapshot: Snapshot.ObjectSnapshot): Snapshot.ObjectSnapshot => {
+    const indexed = isIndex(objectSnapshot) && tableKey(objectSnapshot.definition) === rename.table;
     if (Predicate.isTagged(rename, "Column")) {
       const own =
-        Snapshot.keyOf(o) === rename.table || indexed
-          ? renameOwnColumn(dialect, o, rename.from, rename.to)
-          : o;
+        Snapshot.keyOf(objectSnapshot) === rename.table || indexed
+          ? renameOwnColumn(dialect, objectSnapshot, rename.from, rename.to)
+          : objectSnapshot;
       if (!Snapshot.isTable(own)) return own;
-      const name = (n: string) => (n === rename.from ? rename.to : n);
+      const name = (text: string) => (text === rename.from ? rename.to : text);
       return mapConstraints(
-        mapColumns(own, (c) =>
-          c.references !== undefined && tableKey(c.references) === rename.table
-            ? { ...c, references: { ...c.references, column: name(c.references.column) } }
-            : c,
+        mapColumns(own, (columnSnapshot) =>
+          columnSnapshot.references !== undefined &&
+          tableKey(columnSnapshot.references) === rename.table
+            ? {
+                ...columnSnapshot,
+                references: {
+                  ...columnSnapshot.references,
+                  column: name(columnSnapshot.references.column),
+                },
+              }
+            : columnSnapshot,
         ),
-        (c) =>
-          c.type === "foreignKey" && tableKey(c.references) === rename.table
-            ? { ...c, references: { ...c.references, columns: c.references.columns.map(name) } }
-            : c,
+        (constraintSnapshot) =>
+          constraintSnapshot.type === "foreignKey" &&
+          tableKey(constraintSnapshot.references) === rename.table
+            ? {
+                ...constraintSnapshot,
+                references: {
+                  ...constraintSnapshot.references,
+                  columns: constraintSnapshot.references.columns.map(name),
+                },
+              }
+            : constraintSnapshot,
       );
     }
     const renamedKey = rename.toKey;
-    const dependsOn = o.dependsOn.map((k) => (k === rename.table ? renamedKey : k));
-    if (isIndex(o) && indexed)
-      return { ...o, dependsOn, definition: { ...o.definition, table: rename.to } };
-    if (!Snapshot.isTable(o)) return { ...o, dependsOn };
+    const dependsOn = objectSnapshot.dependsOn.map((key) =>
+      key === rename.table ? renamedKey : key,
+    );
+    if (isIndex(objectSnapshot) && indexed)
+      return {
+        ...objectSnapshot,
+        dependsOn,
+        definition: { ...objectSnapshot.definition, table: rename.to },
+      };
+    if (!Snapshot.isTable(objectSnapshot)) return { ...objectSnapshot, dependsOn };
     const moved: Snapshot.TableSnapshot = {
-      ...o,
+      ...objectSnapshot,
       dependsOn,
-      name: Snapshot.keyOf(o) === rename.table ? rename.to : o.name,
+      name: Snapshot.keyOf(objectSnapshot) === rename.table ? rename.to : objectSnapshot.name,
     };
     return mapConstraints(
-      mapColumns(moved, (c) =>
-        c.references !== undefined && tableKey(c.references) === rename.table
-          ? { ...c, references: { ...c.references, table: rename.to } }
-          : c,
+      mapColumns(moved, (columnSnapshot) =>
+        columnSnapshot.references !== undefined &&
+        tableKey(columnSnapshot.references) === rename.table
+          ? { ...columnSnapshot, references: { ...columnSnapshot.references, table: rename.to } }
+          : columnSnapshot,
       ),
-      (c) =>
-        c.type === "foreignKey" && tableKey(c.references) === rename.table
-          ? { ...c, references: { ...c.references, table: rename.to } }
-          : c,
+      (constraintSnapshot) =>
+        constraintSnapshot.type === "foreignKey" &&
+        tableKey(constraintSnapshot.references) === rename.table
+          ? {
+              ...constraintSnapshot,
+              references: { ...constraintSnapshot.references, table: rename.to },
+            }
+          : constraintSnapshot,
     );
   };
 
@@ -156,7 +202,9 @@ const dependencies = (snapshot: Snapshot.Snapshot, keys: ReadonlyArray<string>) 
   const visit = (key: string): void => {
     if (MutableHashSet.has(seen, key)) return;
     MutableHashSet.add(seen, key);
-    Option.map(HashMap.get(objects, key), (o) => o.dependsOn.forEach(visit));
+    Option.map(HashMap.get(objects, key), (objectSnapshot) =>
+      objectSnapshot.dependsOn.forEach(visit),
+    );
   };
   keys.forEach(visit);
   return seen;
@@ -173,19 +221,26 @@ const constraintRenames = (
   const declared = after.definition.constraints ?? [];
   const held = renamed.definition.constraints ?? [];
   // A table-level constraint is stored with its name, which may be derived from the old names.
-  const own = held.flatMap((c) => {
-    if (declared.some((n) => n.name === c.name)) return [];
+  const own = held.flatMap((constraintSnapshot) => {
+    if (declared.some((node) => node.name === constraintSnapshot.name)) return [];
     const next = Array.findFirst(
       declared,
-      (n) => Equal.equals({ ...c, name: n.name }, n) && !held.some((h) => h.name === n.name),
+      (node) =>
+        Equal.equals({ ...constraintSnapshot, name: node.name }, node) &&
+        !held.some((h) => h.name === node.name),
     );
-    return Option.toArray(Option.map(next, (n) => [c.name, n.name] as const));
+    return Option.toArray(
+      Option.map(next, (node) => [constraintSnapshot.name, node.name] as const),
+    );
   });
   const names = HashMap.fromIterable(own);
   return {
-    table: mapConstraints(renamed, (c) => ({
-      ...c,
-      name: Option.getOrElse(HashMap.get(names, c.name), () => c.name),
+    table: mapConstraints(renamed, (constraintSnapshot) => ({
+      ...constraintSnapshot,
+      name: Option.getOrElse(
+        HashMap.get(names, constraintSnapshot.name),
+        () => constraintSnapshot.name,
+      ),
     })),
     statements: [...onColumns, ...own]
       .filter(([from, to]) => from !== to)
@@ -203,10 +258,10 @@ export const planRenames = (
 ): RenamePlan => {
   if (Array.isReadonlyArrayEmpty(renames))
     return { without: before, renamed: before, statements: [] };
-  const transform = (o: Snapshot.ObjectSnapshot) =>
-    renames.reduce((object, rename) => applyRename(dialect, rename)(object), o);
+  const transform = (objectSnapshot: Snapshot.ObjectSnapshot) =>
+    renames.reduce((object, rename) => applyRename(dialect, rename)(object), objectSnapshot);
   const next = Snapshot.byKey(after);
-  const targets = HashSet.fromIterable(renames.map((r) => r.table));
+  const targets = HashSet.fromIterable(renames.map((rename) => rename.table));
   // What a table needs (a type, a default's function) can't be dropped under it.
   const underTables = dependencies(
     before,
@@ -215,52 +270,59 @@ export const planRenames = (
   const touched = MutableHashSet.fromIterable(targets);
   const recreated = MutableHashSet.empty<string>();
   // Dependencies come first, so one pass finds every dependent.
-  Array.forEach(before.objects, (o) => {
-    const key = Snapshot.keyOf(o);
-    if (Snapshot.isTable(o) || !o.dependsOn.some((d) => MutableHashSet.has(touched, d))) return;
+  Array.forEach(before.objects, (objectSnapshot) => {
+    const key = Snapshot.keyOf(objectSnapshot);
+    if (
+      Snapshot.isTable(objectSnapshot) ||
+      !objectSnapshot.dependsOn.some((digits) => MutableHashSet.has(touched, digits))
+    )
+      return;
     MutableHashSet.add(touched, key);
-    const moved = transform(o);
+    const moved = transform(objectSnapshot);
     const same = Option.exists(
       HashMap.get(next, key),
-      (n) =>
-        Equal.equals(moved.definition, n.definition) && Equal.equals(moved.dependsOn, n.dependsOn),
+      (node) =>
+        Equal.equals(moved.definition, node.definition) &&
+        Equal.equals(moved.dependsOn, node.dependsOn),
     );
     if (
       !MutableHashSet.has(underTables, key) &&
-      (!same || o.dependsOn.some((d) => MutableHashSet.has(recreated, d)))
+      (!same || objectSnapshot.dependsOn.some((digits) => MutableHashSet.has(recreated, digits)))
     )
       MutableHashSet.add(recreated, key);
   });
   const without: Snapshot.Snapshot = {
     ...before,
-    objects: before.objects.filter((o) => !MutableHashSet.has(recreated, Snapshot.keyOf(o))),
+    objects: before.objects.filter(
+      (objectSnapshot) => !MutableHashSet.has(recreated, Snapshot.keyOf(objectSnapshot)),
+    ),
   };
 
-  const quoteTable = (o: Snapshot.ObjectSnapshot) =>
-    quoteQualified(dialect, Option.fromUndefinedOr(o.namespace), o.name);
+  const quoteTable = (objectSnapshot: Snapshot.ObjectSnapshot) =>
+    quoteQualified(dialect, Option.fromUndefinedOr(objectSnapshot.namespace), objectSnapshot.name);
   const old = Snapshot.byKey(before);
-  const statements: globalThis.Array<string> = renames.flatMap((r) =>
+  const statements: globalThis.Array<string> = renames.flatMap((rename) =>
     Option.toArray(
-      Option.map(HashMap.get(old, r.table), (o) =>
-        Predicate.isTagged(r, "Column")
-          ? `ALTER TABLE ${quoteTable(o)} RENAME COLUMN ${dialect.quote(r.from)} TO ${dialect.quote(r.to)}`
-          : `ALTER TABLE ${quoteTable(o)} RENAME TO ${dialect.quote(r.to)}`,
+      Option.map(HashMap.get(old, rename.table), (objectSnapshot) =>
+        Predicate.isTagged(rename, "Column")
+          ? `ALTER TABLE ${quoteTable(objectSnapshot)} RENAME COLUMN ${dialect.quote(rename.from)} TO ${dialect.quote(rename.to)}`
+          : `ALTER TABLE ${quoteTable(objectSnapshot)} RENAME TO ${dialect.quote(rename.to)}`,
       ),
     ),
   );
-  const objects = without.objects.map((o) => {
-    const moved = transform(o);
+  const objects = without.objects.map((objectSnapshot) => {
+    const moved = transform(objectSnapshot);
     const declared = HashMap.get(next, Snapshot.keyOf(moved));
     if (
-      !HashSet.has(targets, Snapshot.keyOf(o)) ||
+      !HashSet.has(targets, Snapshot.keyOf(objectSnapshot)) ||
       Option.isNone(named) ||
       Option.isNone(declared) ||
-      !Snapshot.isTable(o) ||
+      !Snapshot.isTable(objectSnapshot) ||
       !Snapshot.isTable(moved) ||
       !Snapshot.isTable(declared.value)
     )
       return moved;
-    const constraints = constraintRenames(named.value, o, moved, declared.value);
+    const constraints = constraintRenames(named.value, objectSnapshot, moved, declared.value);
     statements.push(...constraints.statements);
     return constraints.table;
   });

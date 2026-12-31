@@ -11,7 +11,7 @@ const run = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
   effect.pipe(Effect.provide(layer({ filename: ":memory:" })));
 
 const tags = (options: { strict?: boolean; withoutRowid?: boolean }) => {
-  const t = Table.make(
+  const table = Table.make(
     "tags",
     {
       name: Column.text(),
@@ -23,7 +23,7 @@ const tags = (options: { strict?: boolean; withoutRowid?: boolean }) => {
     (tb) => [Constraint.primaryKey({ columns: [tb.name, tb.kind] })],
   );
   return Table.withoutRowid(
-    Table.strict(t, options.strict ?? false),
+    Table.strict(table, options.strict ?? false),
     options.withoutRowid ?? false,
   );
 };
@@ -69,11 +69,11 @@ describe("SQLite table options", () => {
       Effect.gen(function* () {
         // As Postgres's Table.unlogged stores it.
         const t0 = Table.make("t", { a: Column.integer() });
-        const t = {
+        const target = {
           ...t0,
           [Table.TableTypeId]: { ...Table.meta(t0), options: { unlogged: true } },
         };
-        const error = yield* Migrator.apply(Database.make("x", { t })).pipe(Effect.flip);
+        const error = yield* Migrator.apply(Database.make("x", { t: target })).pipe(Effect.flip);
         expect(error._tag).toBe("UnsupportedChangeError");
         expect(error.message).toContain("unlogged");
       }),

@@ -97,68 +97,79 @@ export interface MergeState {
 }
 
 /** The merge with its `INSERT` clauses' application-side defaults run. */
-export const resolveMerge = (s: MergeState): Effect.Effect<MergeState> =>
+export const resolveMerge = (mergeState: MergeState): Effect.Effect<MergeState> =>
   Effect.map(
     Effect.forEach(
-      s.clauses,
+      mergeState.clauses,
       (clause) =>
         clause.act._tag === "Insert"
-          ? Effect.map(withDefaults(s.table, clause.act.values), (values): MergeClause => ({
-              ...clause,
-              act: { _tag: "Insert", values },
-            }))
+          ? Effect.map(
+              withDefaults(mergeState.table, clause.act.values),
+              (values): MergeClause => ({
+                ...clause,
+                act: { _tag: "Insert", values },
+              }),
+            )
           : Effect.succeed(clause),
       { concurrency: 1 },
     ),
-    (clauses) => ({ ...s, clauses }),
+    (clauses) => ({ ...mergeState, clauses }),
   );
 
 /** `INSERT (a, b) VALUES (x, y)`, with application-side defaults applied. */
-export const renderMergeInsert = (c: Compiler, table: Table.AnyTable, values: MutableRow) => {
-  const m = Table.meta(table);
+export const renderMergeInsert = (
+  compiler: Compiler,
+  table: Table.AnyTable,
+  values: MutableRow,
+) => {
+  const tableMeta = Table.meta(table);
   const row = withSyncDefaults(table, values);
-  const columns = Record.values(m.columns).filter((col) => row[col.key] !== undefined);
+  const columns = Record.values(tableMeta.columns).filter((col) => row[col.key] !== undefined);
   if (Array.isReadonlyArrayEmpty(columns)) return "INSERT DEFAULT VALUES";
   const exprs = columns.map((col) => {
-    const v = row[col.key];
-    return c.node(isExpr(v) ? v.node : bindTo(col, v), true);
+    const rowEntry = row[col.key];
+    return compiler.node(isExpr(rowEntry) ? rowEntry.node : bindTo(col, rowEntry), true);
   });
-  return `INSERT (${columns.map((col) => c.quote(col.name)).join(", ")}) VALUES (${exprs.join(", ")})`;
+  return `INSERT (${columns.map((col) => compiler.quote(col.name)).join(", ")}) VALUES (${exprs.join(", ")})`;
 };
 
-export const renderMergeAct = (c: Compiler, table: Table.AnyTable, act: MergeAct): string =>
+export const renderMergeAct = (compiler: Compiler, table: Table.AnyTable, act: MergeAct): string =>
   Match.valueTags(act, {
-    Update: (a) => `UPDATE SET ${renderSet(c, table, a.set, true)}`,
-    Insert: (a) => renderMergeInsert(c, table, a.values),
+    Update: (update) => `UPDATE SET ${renderSet(compiler, table, update.set, true)}`,
+    Insert: (insert) => renderMergeInsert(compiler, table, insert.values),
     Delete: () => "DELETE",
     Nothing: () => "DO NOTHING",
   });
 
 /** The statement's SQL, rendered with `c` (a statement's own, or an outer one's for a CTE). */
-export const renderMerge = (c: Compiler, s: MergeState, returning?: Plan): string => {
-  postgresOnly(c, "MERGE statements");
-  let sql = `MERGE INTO ${renderTable(c, s.table)} USING ${renderTable(c, s.source)} ON ${c.node(s.on, true)}`;
-  Array.forEach(s.clauses, (clause) => {
+export const renderMerge = (
+  compiler: Compiler,
+  mergeState: MergeState,
+  returning?: Plan,
+): string => {
+  postgresOnly(compiler, "MERGE statements");
+  let sql = `MERGE INTO ${renderTable(compiler, mergeState.table)} USING ${renderTable(compiler, mergeState.source)} ON ${compiler.node(mergeState.on, true)}`;
+  Array.forEach(mergeState.clauses, (clause) => {
     sql += ` WHEN ${clause.when}`;
-    if (Option.isSome(clause.and)) sql += ` AND ${c.node(clause.and.value, true)}`;
-    sql += ` THEN ${renderMergeAct(c, s.table, clause.act)}`;
+    if (Option.isSome(clause.and)) sql += ` AND ${compiler.node(clause.and.value, true)}`;
+    sql += ` THEN ${renderMergeAct(compiler, mergeState.table, clause.act)}`;
   });
-  if (returning) sql += ` RETURNING ${renderFields(c, returning, true)}`;
+  if (returning) sql += ` RETURNING ${renderFields(compiler, returning, true)}`;
   return sql;
 };
 
 export const compileMerge =
-  (s: MergeState, returning?: Plan) =>
+  (mergeState: MergeState, returning?: Plan) =>
   (dialect: Dialect): Compiled => {
-    const c = new Compiler(dialect);
-    return c.done(renderMerge(c, s, returning));
+    const compiler = new Compiler(dialect);
+    return compiler.done(renderMerge(compiler, mergeState, returning));
   };
 
-export const mergeSources = (s: MergeState) =>
+export const mergeSources = (mergeState: MergeState) =>
   Array.dedupe([
-    ...writeSources(s.table, [
-      s.on,
-      ...s.clauses.flatMap((cl) => [
+    ...writeSources(mergeState.table, [
+      mergeState.on,
+      ...mergeState.clauses.flatMap((cl) => [
         ...Option.toArray(cl.and),
         ...(cl.act._tag === "Update"
           ? valueNodes(cl.act.set)
@@ -167,14 +178,16 @@ export const mergeSources = (s: MergeState) =>
             : []),
       ]),
     ]),
-    ...(Table.meta(s.source).sqlName === "" ? [] : [Table.qualifiedName(s.source)]),
+    ...(Table.meta(mergeState.source).sqlName === ""
+      ? []
+      : [Table.qualifiedName(mergeState.source)]),
   ]);
 
 /** A MERGE changes rows it can't name ahead of time: the whole table. */
-export const mergeKeys = (s: MergeState): Keys => writeKeys(s.table);
+export const mergeKeys = (mergeState: MergeState): Keys => writeKeys(mergeState.table);
 
-export const addClause = (s: MergeState, clause: MergeClause) =>
-  new MergeQuery<any, any>({ ...s, clauses: [...s.clauses, clause] });
+export const addClause = (mergeState: MergeState, clause: MergeClause) =>
+  new MergeQuery<any, any>({ ...mergeState, clauses: [...mergeState.clauses, clause] });
 
 /** Not runnable yet: add a `WHEN` clause. */
 export class MergeUsing<T extends Table.AnyTable, S extends string> {
@@ -308,12 +321,15 @@ export class MergeQuery<T extends Table.AnyTable, S extends string> extends Effe
       this.state.conn,
       this.state.table,
       mutationTarget("MERGE", this.state.table),
-      (plan) => (c) => renderMerge(c, this.state, plan),
+      (plan) => (compiler) => renderMerge(compiler, this.state, plan),
       returningPlan(this.state.table, selection),
       mergeKeys(this.state),
       writeOf(this.state.table),
       mergeSources(this.state),
-      Effect.map(resolveMerge(this.state), (s) => (plan) => (c) => renderMerge(c, s, plan)),
+      Effect.map(
+        resolveMerge(this.state),
+        (mergeState) => (plan) => (compiler) => renderMerge(compiler, mergeState, plan),
+      ),
     );
   }
   /** @internal */
@@ -326,10 +342,15 @@ export class MergeQuery<T extends Table.AnyTable, S extends string> extends Effe
     };
   }
   asEffect(): Effect.Effect<void, SqlError | EncodeError | ConstraintViolation, never> {
-    return Effect.flatMap(resolveMerge(this.state), (s) =>
-      executeRaw(s.conn, mutationTarget("MERGE", s.table), compileMerge(s), writeOf(s.table)).pipe(
-        classify(s.conn.dialect, [s.table]),
-        Effect.andThen(invalidate(s.conn, mergeKeys(s))),
+    return Effect.flatMap(resolveMerge(this.state), (mergeState) =>
+      executeRaw(
+        mergeState.conn,
+        mutationTarget("MERGE", mergeState.table),
+        compileMerge(mergeState),
+        writeOf(mergeState.table),
+      ).pipe(
+        classify(mergeState.conn.dialect, [mergeState.table]),
+        Effect.andThen(invalidate(mergeState.conn, mergeKeys(mergeState))),
       ),
     );
   }
@@ -342,19 +363,19 @@ export class MergeQuery<T extends Table.AnyTable, S extends string> extends Effe
    * columns' schemas.
    */
   toFragment(): Effect.Effect<Statement.Fragment, EncodeError> {
-    return Effect.flatMap(resolveMerge(this.state), (s) =>
-      toFragment(compileMerge(s)(s.conn.dialect)),
+    return Effect.flatMap(resolveMerge(this.state), (mergeState) =>
+      toFragment(compileMerge(mergeState)(mergeState.conn.dialect)),
     );
   }
   /** @internal One statement of `db.batch`. */
   [BatchStepId](): Effect.Effect<BatchStep<void>> {
-    return Effect.map(resolveMerge(this.state), (s) => ({
-      conn: s.conn,
-      compiled: compileMerge(s)(s.conn.dialect),
+    return Effect.map(resolveMerge(this.state), (mergeState) => ({
+      conn: mergeState.conn,
+      compiled: compileMerge(mergeState)(mergeState.conn.dialect),
       decode: () => Effect.void,
-      keys: mergeKeys(s),
-      table: s.table,
-      writes: Table.meta(s.table).sqlName,
+      keys: mergeKeys(mergeState),
+      table: mergeState.table,
+      writes: Table.meta(mergeState.table).sqlName,
     }));
   }
 }

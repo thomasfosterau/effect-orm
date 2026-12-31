@@ -41,7 +41,7 @@ export const postgresMaintenance = (h: Harness) => {
         // Again, on the index it was clustered on.
         yield* Maintenance.cluster(posts);
         const rows = yield* rawQuery<{ id: number }>(`SELECT id FROM posts LIMIT 3`);
-        expect(rows.map((r) => r.id)).toEqual([50, 49, 48]);
+        expect(rows.map((row) => row.id)).toEqual([50, 49, 48]);
       }),
     );
   });

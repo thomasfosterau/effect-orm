@@ -173,7 +173,8 @@ const makePrimaryKey = <L extends string>(
   name,
   columns,
   ...options,
-  deferrable: (d) => makePrimaryKey(name, columns, { ...options, deferral: deferral(d) }),
+  deferrable: (deferrableOptions) =>
+    makePrimaryKey(name, columns, { ...options, deferral: deferral(deferrableOptions) }),
   onConflict: (conflict) => makePrimaryKey(name, columns, { ...options, conflict }),
 });
 
@@ -196,7 +197,8 @@ const makeUnique = <L extends string>(
   nulls,
   ...options,
   nullsNotDistinct: () => makeUnique(name, columns, "not distinct", options),
-  deferrable: (d) => makeUnique(name, columns, nulls, { ...options, deferral: deferral(d) }),
+  deferrable: (deferrableOptions) =>
+    makeUnique(name, columns, nulls, { ...options, deferral: deferral(deferrableOptions) }),
   onConflict: (conflict) => makeUnique(name, columns, nulls, { ...options, conflict }),
 });
 
@@ -267,7 +269,8 @@ const makeForeignKey = <L extends string>(
   [TypeId]: phantom,
   _tag: "ForeignKey",
   ...fk,
-  deferrable: (d) => makeForeignKey({ ...fk, deferral: deferral(d) }),
+  deferrable: (deferrableOptions) =>
+    makeForeignKey({ ...fk, deferral: deferral(deferrableOptions) }),
   notValid: () => makeForeignKey({ ...fk, unvalidated: true }),
 });
 
@@ -277,7 +280,7 @@ const makeExclude = <L extends string>(
   [TypeId]: phantom,
   _tag: "Exclude",
   ...ex,
-  deferrable: (d) => makeExclude({ ...ex, deferral: deferral(d) }),
+  deferrable: (deferrableOptions) => makeExclude({ ...ex, deferral: deferral(deferrableOptions) }),
 });
 
 /**
@@ -314,8 +317,8 @@ export type ExcludeWhere<L extends string> = Exclude<L | PostgresOnly> & {
   readonly where: <W extends string>(condition: Expr<unknown, W>) => Exclude<L | W | PostgresOnly>;
 };
 
-export const isConstraint = (u: unknown): u is AnyConstraint =>
-  Predicate.isObjectOrArray(u) && TypeId in u;
+export const isConstraint = (input: unknown): input is AnyConstraint =>
+  Predicate.isObjectOrArray(input) && TypeId in input;
 
 // ---------------------------------------------------------------------------
 // Snapshots
@@ -366,11 +369,11 @@ export type ConstraintSnapshot = OptionsSnapshot &
       }
   );
 
-const optionsSnapshot = (c: Options): OptionsSnapshot => ({
+const optionsSnapshot = (options: Options): OptionsSnapshot => ({
   ...definedKeys({
-    deferrable: c.deferral,
-    notValid: c.unvalidated ? (true as const) : undefined,
-    onConflict: c.conflict,
+    deferrable: options.deferral,
+    notValid: options.unvalidated ? (true as const) : undefined,
+    onConflict: options.conflict,
   }),
 });
 
@@ -387,13 +390,13 @@ export const defaultName = (
 const columnNames = (table: string, label: string, columns: ReadonlyArray<KeyColumn>) => {
   if (Array.isReadonlyArrayEmpty(columns))
     throw new DeclarationError({ message: `${label} on ${table} has no columns` });
-  return columns.map((c) => {
-    if (c.table !== table) {
+  return columns.map((column) => {
+    if (column.table !== table) {
       throw new DeclarationError({
-        message: `${label} on ${table}: column ${c.table}.${c.name} is from another table`,
+        message: `${label} on ${table}: column ${column.table}.${column.name} is from another table`,
       });
     }
-    return c.name;
+    return column.name;
   });
 };
 
@@ -411,7 +414,8 @@ export const snapshot = (
   ...optionsSnapshot(constraint),
 });
 
-const sqlExpr = (dialect: Dialect, e: AnyExpr) => new Compiler(dialect, true).node(e.node, false);
+const sqlExpr = (dialect: Dialect, anyExpr: AnyExpr) =>
+  new Compiler(dialect, true).node(anyExpr.node, false);
 
 const snapshotFields = (
   constraint: AnyConstraint,
@@ -420,60 +424,62 @@ const snapshotFields = (
   dialect: Dialect,
 ): ConstraintSnapshot => {
   return Match.valueTags(constraint, {
-    Exclude: (k): ConstraintSnapshot => {
-      const columns = k.elements.map(([e]) =>
-        Predicate.isTagged(e.node, "Column") ? e.node.name : undefined,
+    Exclude: (key): ConstraintSnapshot => {
+      const columns = key.elements.map(([anyExpr]) =>
+        Predicate.isTagged(anyExpr.node, "Column") ? anyExpr.node.name : undefined,
       );
-      if (Option.isNone(k.name) && columns.some((c) => c === undefined)) {
+      if (Option.isNone(key.name) && columns.some((column) => column === undefined)) {
         throw new DeclarationError({
           message: `An exclusion k on ${sqlName} over expressions needs a name`,
         });
       }
       return {
         type: "exclude",
-        name: Option.getOrElse(k.name, () => `${sqlName}_${columns.join("_")}_excl`),
-        using: k.using,
-        elements: k.elements.map(([e, operator]) => ({
-          expression: Predicate.isTagged(e.node, "Column")
-            ? sqlExpr(dialect, e)
-            : `(${sqlExpr(dialect, e)})`,
+        name: Option.getOrElse(key.name, () => `${sqlName}_${columns.join("_")}_excl`),
+        using: key.using,
+        elements: key.elements.map(([anyExpr, operator]) => ({
+          expression: Predicate.isTagged(anyExpr.node, "Column")
+            ? sqlExpr(dialect, anyExpr)
+            : `(${sqlExpr(dialect, anyExpr)})`,
           operator,
         })),
         ...definedKeys({
-          where: Option.getOrUndefined(Option.map(k.where, (w) => sqlExpr(dialect, w))),
+          where: Option.getOrUndefined(
+            Option.map(key.where, (anyExpr) => sqlExpr(dialect, anyExpr)),
+          ),
         }),
       };
     },
-    PrimaryKey: (k): ConstraintSnapshot => {
-      const columns = columnNames(table, "Primary key", k.columns);
+    PrimaryKey: (key): ConstraintSnapshot => {
+      const columns = columnNames(table, "Primary key", key.columns);
       return {
         type: "primaryKey",
-        name: Option.getOrElse(k.name, () => defaultName(sqlName, "primaryKey", columns)),
+        name: Option.getOrElse(key.name, () => defaultName(sqlName, "primaryKey", columns)),
         columns,
       };
     },
-    Unique: (k): ConstraintSnapshot => {
-      const columns = columnNames(table, "Unique k", k.columns);
+    Unique: (key): ConstraintSnapshot => {
+      const columns = columnNames(table, "Unique k", key.columns);
       return {
         type: "unique",
-        name: Option.getOrElse(k.name, () => defaultName(sqlName, "unique", columns)),
+        name: Option.getOrElse(key.name, () => defaultName(sqlName, "unique", columns)),
         columns,
         ...definedKeys({
-          nullsNotDistinct: k.nulls === "not distinct" ? (true as const) : undefined,
+          nullsNotDistinct: key.nulls === "not distinct" ? (true as const) : undefined,
         }),
       };
     },
-    Check: (k): ConstraintSnapshot => {
+    Check: (key): ConstraintSnapshot => {
       return {
         type: "check",
-        name: k.name,
-        expression: new Compiler(dialect, true).node(k.expression.node, false),
+        name: key.name,
+        expression: new Compiler(dialect, true).node(key.expression.node, false),
       };
     },
-    ForeignKey: (k): ConstraintSnapshot => {
+    ForeignKey: (key): ConstraintSnapshot => {
       const label = "Foreign key";
-      const columns = columnNames(table, label, k.columns);
-      const foreign = k.foreignColumns;
+      const columns = columnNames(table, label, key.columns);
+      const foreign = key.foreignColumns;
       if (foreign.length !== columns.length) {
         throw new DeclarationError({
           message: `${label} on ${sqlName} (${columns.join(", ")}) references ${foreign.length} columns`,
@@ -483,7 +489,7 @@ const snapshotFields = (
       const namespace = Array.getUnsafe(foreign, 0).namespace;
       return {
         type: "foreignKey",
-        name: Option.getOrElse(k.name, () => defaultName(sqlName, "foreignKey", columns)),
+        name: Option.getOrElse(key.name, () => defaultName(sqlName, "foreignKey", columns)),
         columns,
         references: {
           table: target,
@@ -491,8 +497,8 @@ const snapshotFields = (
           columns: columnNames(target, label, foreign),
         },
         ...definedKeys({
-          onDelete: Option.getOrUndefined(k.onDelete),
-          onUpdate: Option.getOrUndefined(k.onUpdate),
+          onDelete: Option.getOrUndefined(key.onDelete),
+          onUpdate: Option.getOrUndefined(key.onUpdate),
         }),
       };
     },

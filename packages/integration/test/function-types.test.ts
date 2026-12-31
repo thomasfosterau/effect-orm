@@ -14,7 +14,7 @@ import {
   Trigger as SqliteTrigger,
 } from "@thomasfosterau/effect-orm-sqlite";
 
-const q = Query.unbound;
+const unbound = Query.unbound;
 
 const posts = Table.make("posts", {
   id: Column.integer().primaryKey(),
@@ -35,35 +35,35 @@ describe("function types", () => {
 
 export const functionTypeTests = () => {
   check("arguments are typed expressions, calls are typed expressions", () => {
-    const f = Function.make(
+    const typedFunction = Function.make(
       "f",
       { args: { a: Column.integer(), b: Column.text().nullable() }, returns: Column.text() },
-      ({ a, b }) => {
-        expectTypeOf(a).toEqualTypeOf<Expr<number>>();
-        expectTypeOf(b).toEqualTypeOf<Expr<Option.Option<string>>>();
+      ({ a: firstExpr, b: secondExpr }) => {
+        expectTypeOf(firstExpr).toEqualTypeOf<Expr<number>>();
+        expectTypeOf(secondExpr).toEqualTypeOf<Expr<Option.Option<string>>>();
         return Plpgsql.block([Plpgsql.return("x")]);
       },
     );
-    expectTypeOf(f({ a: posts.id, b: Option.none() })).toEqualTypeOf<
+    expectTypeOf(typedFunction({ a: posts.id, b: Option.none() })).toEqualTypeOf<
       Expr<string, "posts" | PostgresOnly>
     >();
-    expectTypeOf(f({ a: 1, b: "x" })).toEqualTypeOf<Expr<string, PostgresOnly>>();
+    expectTypeOf(typedFunction({ a: 1, b: "x" })).toEqualTypeOf<Expr<string, PostgresOnly>>();
     // @ts-expect-error a is a number
-    f({ a: "1", b: Option.none() });
+    typedFunction({ a: "1", b: Option.none() });
     // @ts-expect-error b is required
-    f({ a: 1 });
+    typedFunction({ a: 1 });
     // @ts-expect-error b is an Option<string>, not a number
-    f({ a: 1, b: posts.id });
+    typedFunction({ a: 1, b: posts.id });
   });
 
   check("arguments with a default are optional", () => {
-    const f = Function.make(
+    const typedFunction = Function.make(
       "f",
       { args: { a: Column.integer().default(1) }, returns: Column.integer() },
-      ({ a }) => Function.sql(a),
+      ({ a: expr }) => Function.sql(expr),
     );
-    expectTypeOf(f()).toEqualTypeOf<Expr<number, PostgresOnly>>();
-    expectTypeOf(f({ a: 2 })).toEqualTypeOf<Expr<number, PostgresOnly>>();
+    expectTypeOf(typedFunction()).toEqualTypeOf<Expr<number, PostgresOnly>>();
+    expectTypeOf(typedFunction({ a: 2 })).toEqualTypeOf<Expr<number, PostgresOnly>>();
   });
 
   check("a body's RETURN is checked against `returns`", () => {
@@ -92,16 +92,16 @@ export const functionTypeTests = () => {
   check("variables need a default unless nullable, and assignments are typed", () => {
     Plpgsql.block(
       { declare: { n: Column.integer().default(0), s: Column.text().nullable() } },
-      ({ n, s }) => {
-        expectTypeOf(n).toEqualTypeOf<Function.Var<number>>();
-        expectTypeOf(s).toEqualTypeOf<Function.Var<Option.Option<string>>>();
+      ({ n: firstVar, s: secondVar }) => {
+        expectTypeOf(firstVar).toEqualTypeOf<Function.Var<number>>();
+        expectTypeOf(secondVar).toEqualTypeOf<Function.Var<Option.Option<string>>>();
         return [
-          Plpgsql.assign(n, 1),
-          Plpgsql.assign(s, Option.none()),
+          Plpgsql.assign(firstVar, 1),
+          Plpgsql.assign(secondVar, Option.none()),
           // @ts-expect-error n is NOT NULL
-          Plpgsql.assign(n, Option.none()),
+          Plpgsql.assign(firstVar, Option.none()),
           // @ts-expect-error n is a number
-          Plpgsql.assign(n, "1"),
+          Plpgsql.assign(firstVar, "1"),
         ];
       },
     );
@@ -112,21 +112,23 @@ export const functionTypeTests = () => {
   check("INTO targets must hold the selected fields", () => {
     Plpgsql.block(
       { declare: { n: Column.integer().nullable(), t: Column.text().nullable() } },
-      ({ n, t }) => [
-        Plpgsql.into(q.select({ id: posts.id, title: posts.title }).from(posts), {
-          id: n,
-          title: t,
+      ({ n: firstVar, t: secondVar }) => [
+        Plpgsql.into(unbound.select({ id: posts.id, title: posts.title }).from(posts), {
+          id: firstVar,
+          title: secondVar,
         }),
         // @ts-expect-error title is a string, n holds numbers
-        Plpgsql.into(q.select({ title: posts.title }).from(posts), { title: n }),
+        Plpgsql.into(unbound.select({ title: posts.title }).from(posts), { title: firstVar }),
         // @ts-expect-error every field needs a target
-        Plpgsql.into(q.select({ id: posts.id, title: posts.title }).from(posts), { id: n }),
+        Plpgsql.into(unbound.select({ id: posts.id, title: posts.title }).from(posts), {
+          id: firstVar,
+        }),
       ],
     );
   });
 
   check("loop rows are typed from the query", () => {
-    Plpgsql.forEach(q.select({ id: posts.id, body: posts.body }).from(posts), (row) => {
+    Plpgsql.forEach(unbound.select({ id: posts.id, body: posts.body }).from(posts), (row) => {
       expectTypeOf(row.id).toEqualTypeOf<Expr<number>>();
       expectTypeOf(row.body).toEqualTypeOf<Expr<Option.Option<string>>>();
       return [];
@@ -134,23 +136,23 @@ export const functionTypeTests = () => {
   });
 
   check("NEW and OLD exist only for the events that have them", () => {
-    Function.trigger("t1", { table: posts, events: ["INSERT", "UPDATE"] }, (t) => {
-      expectTypeOf(t.NEW.title).toEqualTypeOf<Function.Var<string>>();
+    Function.trigger("t1", { table: posts, events: ["INSERT", "UPDATE"] }, (triggerContext) => {
+      expectTypeOf(triggerContext.NEW.title).toEqualTypeOf<Function.Var<string>>();
       // @ts-expect-error INSERT has no OLD
-      void t.OLD;
-      return Plpgsql.block([Plpgsql.return(t.NEW)]);
+      void triggerContext.OLD;
+      return Plpgsql.block([Plpgsql.return(triggerContext.NEW)]);
     });
-    Function.trigger("t2", { table: posts, events: ["DELETE"] }, (t) => {
-      expectTypeOf(t.OLD.title).toEqualTypeOf<Expr<string>>();
+    Function.trigger("t2", { table: posts, events: ["DELETE"] }, (triggerContext) => {
+      expectTypeOf(triggerContext.OLD.title).toEqualTypeOf<Expr<string>>();
       // @ts-expect-error DELETE has no NEW
-      void t.NEW;
-      return Plpgsql.block([Plpgsql.return(t.OLD)]);
+      void triggerContext.NEW;
+      return Plpgsql.block([Plpgsql.return(triggerContext.OLD)]);
     });
-    Function.trigger("t3", { table: posts, events: ["INSERT", "DELETE"] }, (t) =>
+    Function.trigger("t3", { table: posts, events: ["INSERT", "DELETE"] }, (target) =>
       Plpgsql.block([
-        Plpgsql.onEvent(t, {
+        Plpgsql.onEvent(target, {
           INSERT: ({ NEW }) => [Plpgsql.assign(NEW.body, "new")],
-          DELETE: ({ OLD }) => [q.insert(comments).values({ id: OLD.id, postId: OLD.id })],
+          DELETE: ({ OLD }) => [unbound.insert(comments).values({ id: OLD.id, postId: OLD.id })],
         }),
         Plpgsql.return(Option.none()),
       ]),
@@ -159,7 +161,7 @@ export const functionTypeTests = () => {
       "t4",
       { table: posts, events: ["INSERT"], forEach: "STATEMENT" },
       // @ts-expect-error statement-level triggers have no NEW
-      (t) => Plpgsql.block([Plpgsql.return(t.NEW)]),
+      (target) => Plpgsql.block([Plpgsql.return(target.NEW)]),
     );
     Function.trigger("t5", { table: posts, events: ["UPDATE"] }, ({ NEW, OLD }) =>
       Plpgsql.block([

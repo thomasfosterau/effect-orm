@@ -12,11 +12,14 @@ export interface ConstraintSql {
 }
 
 /** A table constraint's definition, without its name or options. */
-export const constraintBody = (c: ConstraintSnapshot, sql: ConstraintSql): string =>
-  Match.value(c).pipe(
+export const constraintBody = (
+  constraintSnapshot: ConstraintSnapshot,
+  sql: ConstraintSql,
+): string =>
+  Match.value(constraintSnapshot).pipe(
     Match.discriminatorsExhaustive("type")({
-      primaryKey: (k) => `PRIMARY KEY (${sql.columnList(k.columns)})`,
-      check: (k) => `CHECK (${k.expression})`,
+      primaryKey: (primaryKey) => `PRIMARY KEY (${sql.columnList(primaryKey.columns)})`,
+      check: (check) => `CHECK (${check.expression})`,
       unique: sql.unique,
       foreignKey: sql.foreignKey,
       exclude: sql.exclude,

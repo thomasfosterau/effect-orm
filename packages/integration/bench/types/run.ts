@@ -9,7 +9,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { generate, QUERIES, TABLES, VIEWS } from "./generate.ts";
 
@@ -28,15 +28,15 @@ try {
     { encoding: "utf8" },
   );
 } catch (error) {
-  console.error(P.hasProperty(error, "stdout") ? error.stdout : error);
+  console.error(Predicate.hasProperty(error, "stdout") ? error.stdout : error);
   console.error("The benchmark does not type-check.");
   process.exit(1);
 }
 
 const stat = (name: string) => {
-  const m = output.match(new RegExp(`^${name}:\\s+([\\d.]+)`, "m"));
-  if (!m) throw new Error(`No "${name}" in tsc output`);
-  return Number(m[1]);
+  const match = output.match(new RegExp(`^${name}:\\s+([\\d.]+)`, "m"));
+  if (!match) throw new Error(`No "${name}" in tsc output`);
+  return Number(match[1]);
 };
 const result = {
   instantiations: stat("Instantiations"),
@@ -57,10 +57,10 @@ if (process.argv.includes("--update")) {
   console.log("Budget updated:", budget);
 } else {
   const budget = Schema.decodeUnknownSync(Budget)(JSON.parse(readFileSync(budgetPath, "utf8")));
-  const over = (["instantiations", "types"] as const).filter((k) => result[k] > budget[k]);
+  const over = (["instantiations", "types"] as const).filter((key) => result[key] > budget[key]);
   if (over.length) {
     console.error(
-      `Over budget: ${over.map((k) => `${k} ${result[k]} > ${budget[k]}`).join(", ")}. ` +
+      `Over budget: ${over.map((key) => `${key} ${result[key]} > ${budget[key]}`).join(", ")}. ` +
         "Find what grew, or run with --update if the increase is intended.",
     );
     process.exit(1);
