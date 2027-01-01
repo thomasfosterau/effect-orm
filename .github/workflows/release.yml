@@ -1,6 +1,6 @@
 name: Release
 
-# Changesets, with the five library packages in one fixed group (see
+# Changesets, with the seven library packages in one fixed group (see
 # .changeset/config.json), so they always release together at one version.
 #
 # `select` picks the Changesets mode; `version` opens or updates the Version

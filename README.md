@@ -1152,6 +1152,37 @@ db.insert(articles).values({ title: "Hello" }); // id and createdAt filled
 
 `Pg.Table.fromModel` and `Sqlite.Table.fromModel` store what their `fromSchema` stores. `Model.FieldOption` fields (an `Option` stored as `NULL`) aren't supported yet.
 
+### From annotated models
+
+`Table.fromSchema` suits a schema that describes the row. When the model is a wire type that differs from the row, or lives in a package that can't import the ORM, annotate its fields with `@thomasfosterau/effect-orm-model` and derive the table:
+
+```ts
+// The models package: this module imports only effect.
+import * as Annotation from "@thomasfosterau/effect-orm-model/Annotation";
+
+const dbColumn = Annotation.dbColumnFor<"text" | "integer">();
+const Article = Schema.Struct({
+  title: dbColumn(Schema.NonEmptyString, { column: "title", kind: "text", notNull: true }),
+  words: dbColumn(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), {
+    column: "word_count",
+    kind: "integer",
+    notNull: true,
+  }),
+});
+
+// The database package.
+import { Derive } from "@thomasfosterau/effect-orm-model";
+
+const columns = Derive.columnsWith({ text: () => Column.text(), integer: () => Column.integer() });
+const articles = Table.make(
+  "articles",
+  { id: Column.integer().autoIncrement(), ...columns(Article.fields) },
+  Derive.checks(Article.fields), // CHECK ("word_count" >= 0)
+);
+```
+
+Literals and numeric bounds become CHECK constraints, and annotated references foreign keys. The package also has allow-listed sorting and keyset paging. See [its README](packages/model/README.md), and [Moving from effect-drizzle-ext](docs/moving-from-effect-drizzle-ext.md).
+
 ## Conditional and null expressions
 
 ```ts
@@ -1710,11 +1741,13 @@ packages/alchemy  @thomasfosterau/effect-orm-alchemy: the EffectOrm.Schema resou
                   Postgres / D1 / LibSQL client bindings for Alchemy stacks
 packages/planetscale  @thomasfosterau/effect-orm-planetscale: PlanetScale Postgres credentials for declared
                   roles, branches, replica routing and query tags
+packages/model    @thomasfosterau/effect-orm-model: tables, CHECKs, sorting and paging from annotated Effect Schemas
+packages/domain   @thomasfosterau/effect-orm-domain: effect-domain's versioned content trees on Postgres
 packages/integration  one integration suite run against SQLite, PGlite and real Postgres;
                   bugs it found (now fixed) are in packages/integration/BUGS.md
 ```
 
-`pnpm run build` compiles the five library packages to `lib/`; [docs/releasing.md](docs/releasing.md) covers publishing them to npm.
+`pnpm run build` compiles the seven library packages to `lib/`; [docs/releasing.md](docs/releasing.md) covers publishing them to npm.
 
 ## Design notes
 

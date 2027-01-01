@@ -1,0 +1,52 @@
+{
+  "name": "@thomasfosterau/effect-orm-model",
+  "version": "0.9.0",
+  "description": "Models first for Effect ORM: annotate an Effect Schema's fields with the columns they back, and derive the table's columns, CHECKs, foreign keys, sorts and keyset pages from them",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/thomasfosterau/effect-orm.git",
+    "directory": "packages/model"
+  },
+  "files": [
+    "lib",
+    "src"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts",
+    "./internal/*": null,
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./lib/index.d.ts",
+        "default": "./lib/index.js"
+      },
+      "./*": {
+        "types": "./lib/*.d.ts",
+        "default": "./lib/*.js"
+      },
+      "./internal/*": null,
+      "./package.json": "./package.json"
+    },
+    "access": "public"
+  },
+  "dependencies": {
+    "@thomasfosterau/effect-orm": "workspace:*"
+  },
+  "devDependencies": {
+    "@effect/sql-pglite": "catalog:",
+    "@effect/sql-sqlite-node": "catalog:",
+    "@electric-sql/pglite": "catalog:",
+    "@thomasfosterau/effect-orm-pg": "workspace:*",
+    "@thomasfosterau/effect-orm-sqlite": "workspace:*",
+    "effect": "catalog:"
+  },
+  "peerDependencies": {
+    "effect": "catalog:"
+  }
+}

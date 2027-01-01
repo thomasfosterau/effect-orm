@@ -365,6 +365,7 @@ export default defineConfig({
           "packages/core/src/internal/keys.ts",
           "packages/integration/test/harness.ts",
           "packages/integration/test/suites/properties.ts",
+          "packages/model/src/Page.ts",
           "packages/pg/src/Catalog.ts",
           "packages/pg/src/Column.ts",
           "packages/pg/src/Composite.ts",
@@ -399,6 +400,41 @@ export default defineConfig({
           "packages/integration/test/types.test.ts",
         ],
         rules: { "effecttsgo/any-unknown-in-error-context": "off" },
+      },
+      // Metadata carried in a type alone (an annotated schema, the columns,
+      // checks and trees derived from it, a page's key): the runtime value is
+      // the same whatever the type says, so each needs an assertion, with its
+      // reason beside it.
+      {
+        files: [
+          "packages/model/src/Annotation.ts",
+          "packages/model/src/Derive.ts",
+          "packages/model/src/Page.ts",
+          "packages/model/src/Sort.ts",
+          "packages/domain/src/ModelTree.ts",
+        ],
+        rules: {
+          "effect/no-chained-type-assertions": "off",
+          "typescript/no-unsafe-type-assertion": "off",
+        },
+      },
+      // `dbTableFor<Meta>()` takes its type by hand, so the next call infers the rest.
+      {
+        files: ["packages/model/src/Annotation.ts"],
+        rules: { "typescript/no-unnecessary-type-parameters": "off" },
+      },
+      // The annotations are for models that run without the ORM, in a browser
+      // say, so the module that declares them may not load any of it.
+      {
+        files: ["packages/model/src/Annotation.ts", "packages/model/src/internal/*.ts"],
+        rules: {
+          "eslint/no-restricted-imports": [
+            "error",
+            {
+              patterns: [{ group: ["@thomasfosterau/*", "../*"], message: "Import only effect." }],
+            },
+          ],
+        },
       },
       // A Geopoly table's polygon is its `_shape` column, which SQLite names.
       {

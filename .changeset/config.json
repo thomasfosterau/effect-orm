@@ -5,6 +5,7 @@
   "fixed": [
     [
       "@thomasfosterau/effect-orm",
+      "@thomasfosterau/effect-orm-model",
       "@thomasfosterau/effect-orm-pg",
       "@thomasfosterau/effect-orm-sqlite",
       "@thomasfosterau/effect-orm-alchemy",

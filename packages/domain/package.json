@@ -37,6 +37,7 @@
   },
   "dependencies": {
     "@thomasfosterau/effect-orm": "workspace:*",
+    "@thomasfosterau/effect-orm-model": "workspace:*",
     "@thomasfosterau/effect-orm-pg": "workspace:*"
   },
   "devDependencies": {

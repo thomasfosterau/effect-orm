@@ -1,6 +1,6 @@
 # Contributing
 
-A pnpm workspace: five published packages (`packages/core`, `sqlite`, `pg`, `alchemy`, `planetscale`) and the private `packages/integration` suite. The README's [Layout](../README.md#layout) section maps them.
+A pnpm workspace: seven published packages (`packages/core`, `sqlite`, `pg`, `alchemy`, `planetscale`, `model`, `domain`) and the private `packages/integration` suite. The README's [Layout](../README.md#layout) section maps them.
 
 ## Workflow
 
@@ -49,7 +49,7 @@ CI ([ci.yml](../.github/workflows/ci.yml)) runs `ci:check` and `ci:test` as two 
 
 ## Changesets
 
-Every change to a published package's behaviour, or to a doc comment that reaches its `.d.ts`, needs a changeset (`pnpm changeset`). Docs-, CI- and tooling-only changes need none. All five packages version together (one `fixed` group). Never version or publish by hand: the Release workflow opens the Version Packages PR and publishes once the owner merges it ([releasing.md](releasing.md)).
+Every change to a published package's behaviour, or to a doc comment that reaches its `.d.ts`, needs a changeset (`pnpm changeset`). Docs-, CI- and tooling-only changes need none. All seven packages version together (one `fixed` group). Never version or publish by hand: the Release workflow opens the Version Packages PR and publishes once the owner merges it ([releasing.md](releasing.md)).
 
 ## Dependencies
 

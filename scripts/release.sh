@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Publish the six library packages at the version Changesets set, then tag
+# Publish the seven library packages at the version Changesets set, then tag
 # them. Run by the Release workflow after a "Version Packages" PR merges, or
 # by hand for the very first release (see docs/releasing.md). A version
 # already on npm is skipped, so a re-run, or a run after a hand publish,
 # only tags.
 set -euo pipefail
 
-PACKAGES=(core pg sqlite alchemy planetscale domain)
+PACKAGES=(core pg sqlite alchemy planetscale model domain)
 PACKS="$(mktemp -d)"
 
 pnpm run build
