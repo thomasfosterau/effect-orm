@@ -1,6 +1,6 @@
 # Releasing
 
-Six packages are published to npm, always at the same version:
+Seven packages are published to npm, always at the same version:
 
 | Package                                  | Directory              |
 | ---------------------------------------- | ---------------------- |
@@ -9,6 +9,7 @@ Six packages are published to npm, always at the same version:
 | `@thomasfosterau/effect-orm-sqlite`      | `packages/sqlite`      |
 | `@thomasfosterau/effect-orm-alchemy`     | `packages/alchemy`     |
 | `@thomasfosterau/effect-orm-planetscale` | `packages/planetscale` |
+| `@thomasfosterau/effect-orm-model`       | `packages/model`       |
 | `@thomasfosterau/effect-orm-domain`      | `packages/domain`      |
 
 `@thomasfosterau/effect-orm-integration` is test-only and stays private.
@@ -19,7 +20,7 @@ Six packages are published to npm, always at the same version:
 
 ## Changesets
 
-Versions and changelogs come from [Changesets](https://github.com/changesets/changesets). The six packages are one **fixed** group (`.changeset/config.json`): every release bumps all of them to the same version, even a package with no changes of its own.
+Versions and changelogs come from [Changesets](https://github.com/changesets/changesets). The seven packages are one **fixed** group (`.changeset/config.json`): every release bumps all of them to the same version, even a package with no changes of its own.
 
 A PR that changes a published package adds a changeset:
 
@@ -33,7 +34,7 @@ That writes `.changeset/<name>.md`; commit it with the PR. A PR with no user-fac
 
 The **Release** workflow (`.github/workflows/release.yml`) runs on every push to `trunk`, and only there. A `select` job picks the mode; the `version` job opens the PR, and the `publish` job, the only one with `id-token: write`, runs in the `npm` environment. Every action is pinned to a commit SHA (Dependabot moves the pins), checkouts keep no credentials, and installs restore no cache and run no dependency lifecycle scripts (`--ignore-scripts`).
 
-1. While changesets are pending, it opens or updates a **Version Packages** PR. That PR applies them: one new version for all six packages, and their `CHANGELOG.md`s.
+1. While changesets are pending, it opens or updates a **Version Packages** PR. That PR applies them: one new version for all seven packages, and their `CHANGELOG.md`s.
 2. Merging that PR runs the workflow again. With nothing pending, it runs `pnpm run release` (`scripts/release.sh`): it builds, packs each package (pnpm replaces `workspace:` and `catalog:` with real versions and applies `publishConfig`), publishes each tarball with `npm publish`, skipping a version already on npm, and pushes a git tag and GitHub release per package.
 
 A prerelease version (`0.2.0-rc.1`, from `pnpm changeset pre enter rc`) is published under the `next` dist-tag, anything else under `latest`.
@@ -71,7 +72,7 @@ npm publish "$PACK_DIR/<tarball>" --access public
 npm logout
 ```
 
-Run from the repository root. Replace `<package-directory>` with only the unpublished package's directory (for example `packages/core`) and `<tarball>` with the filename printed by `pnpm pack`. For the initial release, repeat only these pack, login, publish and logout steps for each of the six unpublished packages; for a later package, repeat them only for that package. Never republish a version already on npm.
+Run from the repository root. Replace `<package-directory>` with only the unpublished package's directory (for example `packages/core`) and `<tarball>` with the filename printed by `pnpm pack`. For the initial release, repeat only these pack, login, publish and logout steps for each of the seven unpublished packages; for a later package, repeat them only for that package. Never republish a version already on npm.
 
 Do not push local tags, including with `git push origin --tags`. After the Version Packages PR merges, the release workflow skips versions already on npm and creates the tags and GitHub releases.
 

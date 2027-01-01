@@ -378,6 +378,9 @@ importers:
       '@thomasfosterau/effect-orm':
         specifier: workspace:*
         version: link:../core
+      '@thomasfosterau/effect-orm-model':
+        specifier: workspace:*
+        version: link:../model
       '@thomasfosterau/effect-orm-pg':
         specifier: workspace:*
         version: link:../pg
@@ -430,6 +433,31 @@ importers:
       workerd:
         specifier: 'catalog:'
         version: 1.20261223.1
+
+  packages/model:
+    dependencies:
+      '@thomasfosterau/effect-orm':
+        specifier: workspace:*
+        version: link:../core
+    devDependencies:
+      '@effect/sql-pglite':
+        specifier: 'catalog:'
+        version: 4.2.2(effect@4.2.2)
+      '@effect/sql-sqlite-node':
+        specifier: 'catalog:'
+        version: 4.2.2(effect@4.2.2)
+      '@electric-sql/pglite':
+        specifier: 'catalog:'
+        version: 0.6.4
+      '@thomasfosterau/effect-orm-pg':
+        specifier: workspace:*
+        version: link:../pg
+      '@thomasfosterau/effect-orm-sqlite':
+        specifier: workspace:*
+        version: link:../sqlite
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.2
 
   packages/pg:
     dependencies:

@@ -52,6 +52,10 @@
         "patterns": ["packages/planetscale/**"]
       },
       {
+        "name": "model",
+        "patterns": ["packages/model/**"]
+      },
+      {
         "name": "domain",
         "patterns": ["packages/domain/**"]
       },
@@ -82,8 +86,12 @@
         "allow": ["core", "pg"]
       },
       {
+        "from": "model",
+        "allow": ["core", "pg", "sqlite"]
+      },
+      {
         "from": "domain",
-        "allow": ["core", "pg"]
+        "allow": ["core", "model", "pg"]
       },
       {
         "from": "integration",
