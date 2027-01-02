@@ -85,6 +85,57 @@ describe("the types of a derived table", () => {
     >();
   });
 
+  it("adds the type of a typed reference, and keeps a generated column out of inserts", () => {
+    const linkColumn = Annotation.dbColumnFor<"integer" | "text", { readonly lowerOf: string }>();
+    const typed = { column: "type", kind: "text" } as const;
+    const links = Table.make(
+      "links",
+      Derive.columnsWith(
+        { integer: () => Column.integer(), text: () => Column.text() },
+        { generate: ({ lowerOf }: { readonly lowerOf: string }, column) => column(lowerOf) },
+      )({
+        sourceId: linkColumn(Schema.Int, {
+          column: "source_id",
+          kind: "integer",
+          notNull: true,
+          references: { table: "node", column: "id", typed },
+        }),
+        holder: Schema.OptionFromNullOr(
+          linkColumn(Schema.Int, {
+            column: "held_by_id",
+            kind: "integer",
+            notNull: false,
+            references: { table: "node", column: "id", typed },
+          }),
+        ),
+        label: linkColumn(Schema.String, { column: "label", kind: "text", notNull: true }),
+        folded: linkColumn(Schema.String, {
+          column: "folded",
+          kind: "text",
+          notNull: true,
+          generated: { lowerOf: "label" },
+        }),
+      }),
+    );
+    expectTypeOf<Table.Select<typeof links>>().branded.toEqualTypeOf<{
+      readonly sourceId: number;
+      readonly sourceType: string;
+      readonly holder: Option.Option<number>;
+      readonly holderType: Option.Option<string>;
+      readonly label: string;
+      readonly folded: string;
+    }>();
+    expectTypeOf<keyof Table.Insert<typeof links>>().toEqualTypeOf<
+      "sourceId" | "sourceType" | "holder" | "holderType" | "label"
+    >();
+  });
+
+  it("refuses a generated column the application hasn't described", () => {
+    const meta = { column: "folded", kind: "text", notNull: true, generated: "x" } as const;
+    // @ts-expect-error no type was given for `generated`
+    dbColumn(Schema.String, meta);
+  });
+
   it("refuses a kind the application doesn't have", () => {
     // @ts-expect-error "uuid" is not one of the kinds
     dbColumn(Schema.String, { column: "id", kind: "uuid", notNull: true });

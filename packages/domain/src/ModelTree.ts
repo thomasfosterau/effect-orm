@@ -53,8 +53,11 @@ export type SpecOf<S, B extends Derive.Builders> = {
   >;
 };
 
-/** How to make the columns: the builder of each kind, and where foreign keys point. */
-export interface Options<B extends Derive.Builders> extends Derive.ColumnsOptions {
+/** How to make the columns: the builder of each kind, where foreign keys point, and generated columns. */
+export interface Options<
+  B extends Derive.Builders,
+  Generated = never,
+> extends Derive.ColumnsOptions<Generated> {
   readonly builders: B;
 }
 
@@ -63,16 +66,17 @@ type FieldsSpec = Model.LevelSpec<string, Schema.Top>;
 /**
  * The version tree of a checked tree of annotated fields: every level as
  * declared, its annotated fields as columns. Fields without an annotation are
- * left out. A level's columns that no annotation can describe (a generated
- * one, say) go in `VersionTree.tables`'s `levels`.
+ * left out. A level's columns that no annotation describes go in
+ * `VersionTree.tables`'s `levels`, and so do its constraints, those of
+ * `Derive.typedReferences` included.
  *
  * Throws core's `DeclarationError` for a kind with no builder or a foreign
  * key without `resolveReference`, and effect-domain's for a tree that the
  * derived columns make invalid.
  */
-export const make = <S, const B extends Derive.Builders>(
+export const make = <S, const B extends Derive.Builders, Generated = never>(
   tree: Model.Tree<S>,
-  { builders, ...options }: Options<B>,
+  { builders, ...options }: Options<B, Generated>,
 ): VersionTree.Tree<SpecOf<S, B>> => {
   const columns = Derive.columnsWith(builders, options);
   // SAFETY: a checked tree's spec is a record of levels, and only fields carry annotations to read.
