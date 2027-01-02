@@ -1,5 +1,14 @@
 # @thomasfosterau/effect-orm-pg
 
+## 0.10.0
+
+### Patch Changes
+
+- ac7d3d8: Spell out the one-letter parameter names in the declarations and doc comments, so an editor shows what each argument is. Behaviour is unchanged.
+- Updated dependencies [5913377]
+- Updated dependencies [ac7d3d8]
+  - @thomasfosterau/effect-orm@0.10.0
+
 ## 0.9.0
 
 ### Minor Changes
