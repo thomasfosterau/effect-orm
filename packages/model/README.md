@@ -6,13 +6,13 @@ Derives [`@thomasfosterau/effect-orm`](https://www.npmjs.com/package/@thomasfost
 npm install effect @thomasfosterau/effect-orm @thomasfosterau/effect-orm-model
 ```
 
-| Module       | What it does                                                                                                                                      |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Annotation` | `dbColumn` and `dbTable` annotate a model, and readers give the annotations back. Imports only `effect`, so a models package never loads the ORM. |
-| `Derive`     | `columnsWith(builders)` turns a model's fields into columns; `checks(fields)` turns its literals and numeric bounds into CHECK constraints.       |
-| `References` | A registry of tables that resolves the foreign keys annotations name.                                                                             |
-| `Sort`       | Sorting by field name, from an allow-list, always ending in a unique column.                                                                      |
-| `Page`       | Offset paging with the total in the same query, and keyset paging with opaque cursors.                                                            |
+| Module       | What it does                                                                                                                                                                                                                 |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Annotation` | `dbColumn` and `dbTable` annotate a model, and readers give the annotations back. Imports only `effect`, so a models package never loads the ORM.                                                                            |
+| `Derive`     | `columnsWith(builders)` turns a model's fields into columns; `checks(fields)` turns its literals and numeric bounds into CHECK constraints, and `typedReferences(fields)` makes foreign keys that cover a row's id and type. |
+| `References` | A registry of tables that resolves the foreign keys annotations name.                                                                                                                                                        |
+| `Sort`       | Sorting by field name, from an allow-list, always ending in a unique column.                                                                                                                                                 |
+| `Page`       | Offset paging with the total in the same query, and keyset paging with opaque cursors.                                                                                                                                       |
 
 ## Annotate a model
 
@@ -96,6 +96,70 @@ export const articles = references.register(
 - Fields without an annotation are left out, so computed ones can stay in the model.
 - A foreign key names its table, so its column has the referenced type but not the table. Tell `Relation` which it is: `Relation.one(articles.authorId, { to: users })`.
 - `columns` takes any record of fields, such as an `effect-jsonapi` resource's `Resource.attributes(resource)`.
+
+- `check: false` in an annotation leaves that column out of `Derive.checks`, where you write its CHECK yourself.
+
+### Generated columns
+
+Name what an annotation may say of a generated column as `dbColumnFor`'s second type. It is plain data, so the models package still loads no ORM, and `columnsWith`'s `generate` turns it into the expression:
+
+```ts
+// The models package.
+interface Generated {
+  readonly search: ReadonlyArray<string>;
+}
+const dbColumn = Annotation.dbColumnFor<"text" | "tsvector", Generated>();
+const Page = {
+  heading: dbColumn(Schema.String, { column: "page_heading", kind: "text", notNull: true }),
+  search: dbColumn(Schema.String, {
+    column: "search",
+    kind: "tsvector",
+    notNull: true,
+    generated: { search: ["heading"] },
+  }),
+};
+
+// The database package.
+const columns = Derive.columnsWith(builders, {
+  generate: ({ search }: Generated, column) =>
+    sql`to_tsvector('english', ${sql.join(search.map(column), " || ' ' || ")})`,
+});
+```
+
+`column` finds another field's column by key. Generated columns drop out of inserts and updates.
+
+### References to several types
+
+When a row may point at any of a family of types, store the type beside the id and let one foreign key cover both:
+
+```ts
+const Claim = {
+  subjectId: dbColumn(Schema.String, {
+    column: "subject_id",
+    kind: "uuid",
+    notNull: false,
+    references: {
+      table: "node",
+      column: "id",
+      typed: { column: "type", kind: "text", family: ["person", "place"] },
+    },
+  }),
+};
+
+const claims = Table.make("claims", columns(Claim), (t) => [
+  ...Derive.checks(Claim)(t),
+  ...Derive.typedReferences(Claim, { resolveReference: references.resolve })(t),
+]);
+// subject_id    uuid
+// subject_type  text
+// claims_subject_null_pair  CHECK (subject_id IS NULL) = (subject_type IS NULL)
+// claims_subject_family     CHECK subject_type IN ('person', 'place')
+// claims_subject_fk         FOREIGN KEY (subject_id, subject_type) REFERENCES node (id, type)
+```
+
+- The derived key is `subjectType` and is typed like any other column. `node` needs a unique constraint over `(id, type)`.
+- `family` may be a function, for a list known only once every model has loaded. Without it there is no family CHECK.
+- `columns` makes the two columns only, so don't leave out `typedReferences`.
 
 When one schema can describe the row itself, `Table.fromSchema` in `effect-orm` infers each column from the schema and needs no annotations. Use this package when the model is a wire type that differs from the row, when its package can't import the ORM, or when models name their own column kinds.
 

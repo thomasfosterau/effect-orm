@@ -32,17 +32,41 @@ import { members } from "./internal/members.ts";
 export type ReferentialAction = "cascade" | "restrict" | "no action" | "set null" | "set default";
 
 /** The column a foreign key points at, by SQL name, since the annotation can't hold the table. */
-export interface DbColumnReference {
+export interface DbColumnReference<Kind extends string = string> {
   /** The referenced table's SQL name. */
   readonly table: string;
   /** The referenced column's SQL name. */
   readonly column: string;
   readonly onDelete?: ReferentialAction;
   readonly onUpdate?: ReferentialAction;
+  /** Set when the row may be any of several types, and its type is stored beside its id. */
+  readonly typed?: TypedReference<Kind>;
 }
 
-/** What a field says about the column it backs. `Kind` is the application's own set of column kinds. */
-export interface DbColumn<Kind extends string = string> {
+/**
+ * The second half of a foreign key that covers a row's id and its type, such
+ * as `(subject_id, subject_type)` to `node (id, type)`. The type's column is
+ * named after the id's: `subjectId` is stored with `subjectType`, and
+ * `subject_id` with `subject_type`. `Derive.columnsWith` makes that column,
+ * and `Derive.typedReferences` the constraints.
+ */
+export interface TypedReference<Kind extends string = string> {
+  /** The SQL name of the referenced table's type column. */
+  readonly column: string;
+  /** Which builder makes the type's column. */
+  readonly kind: Kind;
+  /**
+   * The types allowed. A function when they are known only once every model
+   * has loaded. Without it, any type the referenced table holds.
+   */
+  readonly family?: ReadonlyArray<string> | (() => ReadonlyArray<string>);
+}
+
+/**
+ * What a field says about the column it backs. `Kind` is the application's own
+ * set of column kinds, and `Generated` what it says of a generated column.
+ */
+export interface DbColumn<Kind extends string = string, Generated = unknown> {
   /** The column's SQL name (`published_at`). */
   readonly column: string;
   /** Which of the builders given to `Derive.columnsWith` makes the column. */
@@ -50,9 +74,16 @@ export interface DbColumn<Kind extends string = string> {
   readonly notNull: boolean;
   /** The SQL `DEFAULT`, encoded by the column's codec. */
   readonly default?: boolean | number | string;
-  readonly references?: DbColumnReference;
+  readonly references?: DbColumnReference<Kind>;
   /** Names the CHECK `Derive.checks` makes, in place of `<table>_<column>_<suffix>`. */
   readonly checkName?: string;
+  /** `false` leaves the column out of `Derive.checks`, where its CHECK is written by hand. */
+  readonly check?: false;
+  /**
+   * Set for a column the database computes: plain data that
+   * `Derive.columnsWith`'s `generate` option turns into the expression.
+   */
+  readonly generated?: Generated;
 }
 
 /** The annotation key `dbColumn` writes. */
@@ -79,10 +110,16 @@ export type DbColumnOf<S> = S extends { readonly [DbColumnTypeId]: infer M exten
  * other is a type error:
  *
  *     const dbColumn = Annotation.dbColumnFor<"text" | "integer">();
+ *
+ * A second type names what `generated` may hold, such as
+ * `{ readonly lowerOf: string }`. Without it, no column may be generated.
  */
 export const dbColumnFor =
-  <Kind extends string>() =>
-  <S extends Schema.Top, const M extends DbColumn<Kind>>(schema: S, meta: M): Annotated<S, M> =>
+  <Kind extends string, Generated = never>() =>
+  <S extends Schema.Top, const M extends DbColumn<Kind, Generated>>(
+    schema: S,
+    meta: M,
+  ): Annotated<S, M> =>
     // SAFETY: the added property is type-only, and `meta` is the annotation just attached.
     schema.annotate({ [DB_COLUMN_KEY]: meta }) as unknown as Annotated<S, M>;
 
@@ -95,7 +132,7 @@ export const dbColumnFor =
 export const dbColumn: <S extends Schema.Top, const M extends DbColumn>(
   schema: S,
   meta: M,
-) => Annotated<S, M> = dbColumnFor<string>();
+) => Annotated<S, M> = dbColumnFor<string, unknown>();
 
 const isDbColumn = (value: unknown): value is DbColumn =>
   Predicate.isObject(value) &&

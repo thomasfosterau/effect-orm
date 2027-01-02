@@ -8,6 +8,7 @@ import {
   sql,
   Table,
 } from "@thomasfosterau/effect-orm";
+import type { AnyExpr } from "@thomasfosterau/effect-orm/Expr";
 import { DeclarationError } from "@thomasfosterau/effect-orm/DeclarationError";
 import * as Pg from "@thomasfosterau/effect-orm-pg";
 import * as Sqlite from "@thomasfosterau/effect-orm-sqlite";
@@ -173,6 +174,119 @@ describe.each(dialects)("a table derived from a model on $name", ({ dialect, mak
   });
 });
 
+interface Generated {
+  readonly lowerOf: string;
+}
+
+const linkColumn = Annotation.dbColumnFor<"integer" | "text" | "uuid", Generated>();
+
+const Link = {
+  sourceId: linkColumn(Schema.String, {
+    column: "source_id",
+    kind: "uuid",
+    notNull: true,
+    references: {
+      table: "node",
+      column: "id",
+      onDelete: "cascade",
+      typed: { column: "type", kind: "text" },
+    },
+  }),
+  holder: Schema.OptionFromNullOr(
+    linkColumn(Schema.String, {
+      column: "held_by_id",
+      kind: "uuid",
+      notNull: false,
+      references: {
+        table: "node",
+        column: "id",
+        typed: { column: "type", kind: "text", family: () => ["people", "o'neills"] },
+      },
+    }),
+  ),
+  label: linkColumn(Schema.String, { column: "link_label", kind: "text", notNull: true }),
+  folded: linkColumn(Schema.String, {
+    column: "folded",
+    kind: "text",
+    notNull: true,
+    generated: { lowerOf: "label" },
+  }),
+  width: linkColumn(Schema.Int.check(Schema.isGreaterThan(0)), {
+    column: "width",
+    kind: "integer",
+    notNull: false,
+    check: false,
+  }),
+};
+
+const generate = ({ lowerOf }: Generated, column: (key: string) => AnyExpr) =>
+  sql`lower(${column(lowerOf)})`;
+
+describe.each(dialects)(
+  "typed references and generated columns on $name",
+  ({ dialect, make, builders }) => {
+    const node = make(
+      "node",
+      { id: builders.uuid().primaryKey(), type: builders.text() },
+      (self) => [Constraint.unique().on(self.id, self.type)],
+    );
+    const snapshotOf = (table: Table.AnyTable) =>
+      Snapshot.fromDatabase(Database.make("app", { node, table }), dialect);
+
+    const handWritten: Table.AnyTable = make(
+      "links",
+      {
+        sourceId: builders.uuid().named("source_id"),
+        sourceType: builders.text().named("source_type"),
+        holder: builders.uuid().named("held_by_id").nullable(),
+        holderType: builders.text().named("held_by_type").nullable(),
+        label: builders.text().named("link_label"),
+        folded: builders
+          .text()
+          .generatedAlwaysAs((): AnyExpr => sql`lower(${Table.getColumns(handWritten)["label"]})`),
+        width: builders.integer().nullable(),
+      },
+      (self) => [
+        Constraint.foreignKey({
+          name: "links_source_fk",
+          columns: [self.sourceId, self.sourceType],
+          foreignColumns: [node.id, node.type],
+          onDelete: "cascade",
+        }),
+        Constraint.check(
+          "links_held_by_null_pair",
+          sql`(${self.holder} IS NULL) = (${self.holderType} IS NULL)`,
+        ),
+        Constraint.check(
+          "links_held_by_family",
+          sql`${self.holderType} IN ('people', 'o''neills')`,
+        ),
+        Constraint.foreignKey({
+          name: "links_held_by_fk",
+          columns: [self.holder, self.holderType],
+          foreignColumns: [node.id, node.type],
+        }),
+      ],
+    );
+
+    const references = References.make();
+    const resolveReference = references.resolve;
+    const derived = make(
+      "links",
+      Derive.columnsWith(builders, { resolveReference, generate })(Link),
+      (self) => [
+        ...Derive.checks(Link)(self),
+        ...Derive.typedReferences(Link, { resolveReference })(self),
+      ],
+    );
+    references.register(node);
+
+    it("need no migration from their hand-written equivalent", () => {
+      expect(snapshotOf(derived)).toEqual(snapshotOf(handWritten));
+    });
+  },
+);
+
 describe("Derive.checks", () => {
   const model = {
     status: Article.fields.status,
@@ -234,6 +348,41 @@ describe("a declaration that can't be derived", () => {
   it("throws for a foreign key with no way to resolve it", () => {
     expect(() => Derive.columnsWith({ uuid: () => Column.text() })(fields)).toThrow(
       /no resolveReference/,
+    );
+  });
+
+  it("throws for a generated column with no expression, or one that reads no field", () => {
+    const text = { text: () => Column.text() };
+    const { folded } = Link;
+    expect(() => Derive.columnsWith(text)({ folded })).toThrow(/no generate was given/);
+    expect(() => Derive.columnsWith(text, { generate })({ folded })).toThrow(/reads "label"/);
+  });
+
+  it("throws for a typed reference whose type has nowhere to go, or no types to allow", () => {
+    const builders = { text: () => Column.text(), uuid: () => Column.text() };
+    const columns = Derive.columnsWith(builders);
+    expect(() => columns({ sourceId: Link.sourceId, sourceType: Link.label })).toThrow(
+      /"sourceType" has the key/,
+    );
+
+    const references = References.make();
+    references.register(Table.make("node", { id: Column.text(), type: Column.text() }));
+    const none = {
+      ownerId: linkColumn(Schema.String, {
+        column: "owner_id",
+        kind: "uuid",
+        notNull: true,
+        references: {
+          table: "node",
+          column: "id",
+          typed: { column: "type", kind: "text", family: [] },
+        },
+      }),
+    };
+    const constraints = Derive.typedReferences(none, { resolveReference: references.resolve });
+    expect(() => constraints(Table.make("owned", columns(none)))).toThrow(/allows no types/);
+    expect(() => constraints(Table.make("bare", { ownerId: Column.text() }))).toThrow(
+      /no column for it/,
     );
   });
 

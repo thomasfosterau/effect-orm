@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Model from "@thomasfosterau/effect-domain/VersionTree";
-import { Database, Dialect, Snapshot, type Table } from "@thomasfosterau/effect-orm";
+import { Database, Dialect, Snapshot, sql, type Table } from "@thomasfosterau/effect-orm";
 import { Annotation, Derive, References } from "@thomasfosterau/effect-orm-model";
 import { Column } from "@thomasfosterau/effect-orm-pg";
 import type * as Option from "effect/Option";
@@ -8,7 +8,11 @@ import * as Schema from "effect/Schema";
 import { expectTypeOf } from "vite-plus/test";
 import { ModelTree, VersionTree } from "../src/index.ts";
 
-const dbColumn = Annotation.dbColumnFor<"integer" | "text" | "uuid">();
+interface Generated {
+  readonly lowerOf: string;
+}
+
+const dbColumn = Annotation.dbColumnFor<"integer" | "text" | "uuid", Generated>();
 
 const Work = {
   title: dbColumn(Schema.String, { column: "work_title", kind: "text", notNull: true }),
@@ -25,6 +29,23 @@ const Book = {
     kind: "uuid",
     notNull: false,
     references: { table: "node", column: "id", onDelete: "set null" },
+  }),
+  subjectId: dbColumn(Schema.String, {
+    column: "subject_id",
+    kind: "uuid",
+    notNull: true,
+    references: {
+      table: "node",
+      column: "id",
+      typed: { column: "type", kind: "text", family: ["book"] },
+    },
+  }),
+  format: dbColumn(Schema.String, { column: "book_format", kind: "text", notNull: true }),
+  formatFolded: dbColumn(Schema.String, {
+    column: "format_folded",
+    kind: "text",
+    notNull: true,
+    generated: { lowerOf: "format" },
   }),
 };
 const Blurb = {
@@ -51,8 +72,16 @@ const tree = ModelTree.make(works, {
     uuid: () => Column.uuid(),
   },
   resolveReference: references.resolve,
+  generate: ({ lowerOf }: Generated, column) => sql`lower(${column(lowerOf)})`,
 });
-const levels = { book: { constraints: Derive.checks(Book) } };
+const levels = {
+  book: {
+    constraints: (self: Table.AnyTable) => [
+      ...Derive.checks(Book)(self),
+      ...Derive.typedReferences(Book, { resolveReference: references.resolve })(self),
+    ],
+  },
+};
 const tables = VersionTree.tables(tree, { levels });
 references.register(tables.root.identity);
 
@@ -71,6 +100,12 @@ describe("ModelTree", () => {
             .named("sequel_to")
             .nullable()
             .references(() => tables.root.identity.id, { onDelete: "set null" }),
+          subjectId: Column.uuid().named("subject_id"),
+          subjectType: Column.text().named("subject_type"),
+          format: Column.text().named("book_format"),
+          formatFolded: Column.text()
+            .named("format_folded")
+            .generatedAlwaysAs(sql`lower(${sql.identifier("book_format")})`),
         },
         keyed: { name: "locale", columns: { blurb: Column.text().nullable() } },
       },
@@ -89,6 +124,10 @@ describe("ModelTree", () => {
       readonly version: bigint;
       readonly pages: Option.Option<number>;
       readonly sequelTo: Option.Option<string>;
+      readonly subjectId: string;
+      readonly subjectType: string;
+      readonly format: string;
+      readonly formatFolded: string;
     }>();
     expectTypeOf<Table.Select<typeof tables.keyed.book>["blurb"]>().toEqualTypeOf<
       Option.Option<string>
